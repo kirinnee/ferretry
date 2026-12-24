@@ -1,0 +1,305 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { OWN_KILL_ENV } from '@ferretry/core-ferrets/contract';
+import { claudeOwnKillCommand } from '../../../daemon/lib/harness/signal-hook.ts';
+
+/**
+ * What a script calls is ours too, under Claude: the hook's `_fy_own_front` puts our folder first on PATH, at the start and at
+ * every `cd` under zsh, after a person's own direnv helper. The helper here is a STAND-IN with the real one's behaviour that
+ * matters (it follows `cd`, restores the PATH from before the project and keeps a cache keyed by the PATH it was made with,
+ * counting every refill); no file of anybody's is copied. The files of the process-ending pair are made-up stand-ins that print a word.
+ */
+const WORD = ['pk', 'ill'].join('');
+const WORD2 = ['kill', 'all'].join('');
+const shells = ['bash', 'zsh'].filter(name => Bun.which(name) !== null);
+let root: string;
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "fy-own-front it's-"));
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const HELPER = `
+_h_sync() {
+  _h_d=$PWD; _h_r=
+  while [ -n "$_h_d" ]; do if [ -f "$_h_d/.envrc" ]; then _h_r=$_h_d; break; fi; _h_d=\${_h_d%/*}; done
+  [ "$_h_r" = "\${_H_LOADED-}" ] && return 0
+  if [ -n "\${_H_LOADED-}" ]; then PATH=$_H_BASE; export PATH; _H_LOADED=; fi
+  [ -z "$_h_r" ] && return 0
+  _H_BASE=$PATH
+  _h_c="$_H_CACHE/\${_h_r##*/}"
+  if [ "$(cat "$_h_c" 2>/dev/null)" != "$PATH" ]; then echo reload >> "$_H_COUNT"; printf %s "$PATH" > "$_h_c"; fi
+  PATH="$_h_r/bin:$PATH"; export PATH; _H_LOADED=$_h_r
+}
+_h_sync
+if [ -n "$ZSH_VERSION" ]; then eval 'typeset -ga chpwd_functions; chpwd_functions+=(_h_sync)'; fi
+`;
+
+interface World {
+  readonly ours: string;
+  readonly a: string;
+  readonly b: string;
+  readonly cache: string;
+  readonly count: string;
+  readonly dir: string;
+}
+let worlds = 0;
+function world(): World {
+  worlds += 1;
+  const dir = join(root, `w${worlds}`);
+  const stand = (folder: string, word: string): void => {
+    mkdirSync(folder, { recursive: true });
+    for (const name of [WORD, WORD2]) {
+      writeFileSync(join(folder, name), `#!/bin/sh\necho ${word}\n`);
+      chmodSync(join(folder, name), 0o755);
+    }
+  };
+  const ours = join(dir, "our folder's own");
+  const a = join(dir, 'A');
+  const b = join(dir, 'B');
+  stand(ours, 'OURS');
+  stand(join(a, 'bin'), 'REAL-A');
+  stand(join(b, 'bin'), 'REAL-B');
+  stand(join(dir, 'wrapper'), 'REAL-W');
+  for (const project of [a, b]) {
+    writeFileSync(join(project, '.envrc'), '');
+    writeFileSync(join(project, 'sh.sh'), `#!/bin/sh\n${WORD}\n`, { mode: 0o755 });
+    writeFileSync(join(project, 'bash.sh'), `#!/usr/bin/env bash\n${WORD}\n`, { mode: 0o755 });
+  }
+  const cache = join(dir, 'cache');
+  mkdirSync(cache);
+  return { ours, a, b, cache, count: join(dir, 'count'), dir };
+}
+
+/** The hook's own output for a folder, appended to a file that already holds `before`. */
+function hook(w: World, name: string, before: string, folder = w.ours): string {
+  const file = join(w.dir, name);
+  writeFileSync(file, before);
+  const result = Bun.spawnSync(['sh', '-c', claudeOwnKillCommand()], {
+    env: { PATH: '/usr/bin:/bin', CLAUDE_ENV_FILE: file, [OWN_KILL_ENV]: folder },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.length + result.stderr.length).toBe(0);
+  return file;
+}
+
+function run(shell: string, w: World, files: readonly string[], command: string, path?: string) {
+  const source = files.map(file => `. ${JSON.stringify(file)}`).join('\n');
+  const result = Bun.spawnSync([shell, '-c', `${source}\n${command}`], {
+    cwd: w.a,
+    env: { PATH: path ?? `${join(w.dir, 'wrapper')}:/usr/bin:/bin`, _H_COUNT: w.count, _H_CACHE: w.cache },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  return {
+    out: new TextDecoder().decode(result.stdout).trim().split('\n'),
+    err: new TextDecoder().decode(result.stderr),
+  };
+}
+const reloads = (w: World): number => {
+  try {
+    return readFileSync(w.count, 'utf8').split('\n').filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+};
+
+for (const shell of shells) {
+  describe(`${shell}: our folder first behind a person's helper`, () => {
+    const FIVE = [
+      ['typed', WORD],
+      ['bash -c', `bash -c '${WORD}'`],
+      ['a bash script', './bash.sh'],
+      ['an sh script', './sh.sh'],
+      ['a task runner (sh -c)', `sh -c '${WORD}'`],
+    ] as const;
+
+    test('the five ways take ours, in the project the ferret started in', () => {
+      const w = world();
+      const file = hook(w, 'env.sh', HELPER);
+      for (const [name, command] of FIVE)
+        expect({ name, out: run(shell, w, [file], command).out }).toEqual({ name, out: ['OURS'] });
+    });
+
+    test('red without the change: without our function the project procps comes first for a new shell', () => {
+      const w = world();
+      const file = join(w.dir, 'env-today.sh');
+      writeFileSync(file, HELPER);
+      expect(run(shell, w, [file], `bash -c '${WORD}'`).out).toEqual(['REAL-A']);
+    });
+
+    test.skipIf(shell !== 'zsh')('`cd B && …` takes ours in every one of the five ways', () => {
+      const w = world();
+      const file = hook(w, 'env.sh', HELPER);
+      for (const [name, command] of FIVE) {
+        const inB = command.startsWith('./') ? `${command}` : command;
+        expect({ name, out: run(shell, w, [file], `cd ${JSON.stringify(w.b)} && ${inB}`).out }).toEqual({
+          name,
+          out: ['OURS'],
+        });
+      }
+    });
+
+    test.skipIf(shell !== 'zsh')(
+      'reloads exactly as often as the helper alone, also for `cd B && cd A && cd B` in ONE command',
+      () => {
+        const counts: number[] = [];
+        for (const withUs of [false, true]) {
+          const w = world();
+          const file = join(w.dir, 'env.sh');
+          if (withUs) hook(w, 'env.sh', HELPER);
+          else writeFileSync(file, HELPER);
+          run(shell, w, [file], 'true'); // fills A's cache
+          writeFileSync(w.count, '');
+          run(
+            shell,
+            w,
+            [file],
+            `cd ${JSON.stringify(w.b)} && cd ${JSON.stringify(w.a)} && cd ${JSON.stringify(w.b)} && true`,
+          );
+          const first = reloads(w);
+          for (let i = 0; i < 5; i += 1)
+            run(
+              shell,
+              w,
+              [file],
+              `cd ${JSON.stringify(w.b)} && cd ${JSON.stringify(w.a)} && cd ${JSON.stringify(w.b)} && true`,
+            );
+          counts.push(first, reloads(w) - first);
+        }
+        expect(counts.slice(0, 2)).toEqual(counts.slice(2));
+        expect(counts[1]).toBe(0); // five more such commands refill nothing
+      },
+    );
+
+    test('PATH after it: our folder, then exactly what was there in order, none lost, none twice', () => {
+      const w = world();
+      const file = hook(w, 'env.sh', '');
+      const cases: [string, string][] = [
+        ['/x:/y z:/w', `${w.ours}:/x:/y z:/w`],
+        [`/x:${w.ours}:/w`, `${w.ours}:/x:/w`],
+        [`${w.ours}:/x`, `${w.ours}:/x`],
+        [w.ours, w.ours],
+        ['/x::/y', `${w.ours}:/x::/y`],
+      ];
+      for (const [before, after] of cases)
+        expect(run(shell, w, [file], 'printf %s "$PATH"', before).out.join('\n')).toBe(after);
+    });
+
+    test('a folder that is gone leaves PATH as it is', () => {
+      const w = world();
+      const file = hook(w, 'env.sh', '');
+      rmSync(w.ours, { recursive: true });
+      expect(run(shell, w, [file], 'printf %s "$PATH"', '/x:/y').out).toEqual(['/x:/y']);
+    });
+
+    test('read twice (resume, compact): PATH once, and under zsh our function once in chpwd_functions', () => {
+      const w = world();
+      const file = hook(w, 'env.sh', '');
+      const probe = shell === 'zsh' ? 'print -r -- "${#${(M)chpwd_functions:#_fy_own_front}}"; ' : '';
+      const out = run(shell, w, [file, file], `${probe}printf %s "$PATH"`, '/x:/y').out;
+      expect(out.at(-1)).toBe(`${w.ours}:/x:/y`);
+      if (shell === 'zsh') expect(out[0]).toBe('1');
+    });
+
+    test('a person’s own pkill function or alias wins, and a person’s own chpwd function still runs', () => {
+      const w = world();
+      const file = hook(w, 'env.sh', HELPER);
+      const own = join(w.dir, 'own.sh');
+      writeFileSync(
+        own,
+        `${WORD}() { echo THEIRS; }\n${shell === 'zsh' ? "_mine() { echo MINE; }; eval 'chpwd_functions+=(_mine)'\n" : ''}`,
+      );
+      const out = run(shell, w, [file, own], `${WORD}; cd ${JSON.stringify(w.b)}`).out;
+      expect(out[0]).toBe('THEIRS');
+      if (shell === 'zsh') expect(out).toContain('MINE');
+    });
+
+    test.skipIf(shell !== 'zsh')(
+      'if ours ever came first, only a `cd` into another project falls back to today; nothing breaks',
+      () => {
+        const w = world();
+        const mine = hook(w, 'ours-first.sh', '');
+        const both = join(w.dir, 'order.sh');
+        writeFileSync(both, `${readFileSync(mine, 'utf8')}\n${HELPER}`);
+        const start = run(shell, w, [both], `bash -c '${WORD}'`);
+        const moved = run(shell, w, [both], `cd ${JSON.stringify(w.b)} && bash -c '${WORD}'`);
+        expect(start.err).toBe('');
+        expect(moved.err).toBe('');
+        expect(moved.out).toEqual(['REAL-B']);
+      },
+    );
+
+    test('the folder of our two programs holds nothing else after the hook ran', () => {
+      const w = world();
+      hook(w, 'env.sh', '');
+      expect(readdirSync(w.ours).sort()).toEqual([WORD2, WORD].sort());
+    });
+  });
+}
+
+describe('the hook with a session file that is missing, empty, read-only or broken', () => {
+  const cases: [string, (dir: string) => string | undefined][] = [
+    ['unset', () => undefined],
+    ['empty', () => ''],
+    ['a folder that does not exist', dir => join(dir, 'nodir', 'x.sh')],
+    ['a file that is not there yet', dir => join(dir, 'new.sh')],
+    [
+      'an empty file',
+      dir => {
+        const file = join(dir, 'empty.sh');
+        writeFileSync(file, '');
+        return file;
+      },
+    ],
+    [
+      'a read-only file',
+      dir => {
+        const file = join(dir, 'ro.sh');
+        writeFileSync(file, '# x\n');
+        chmodSync(file, 0o444);
+        return file;
+      },
+    ],
+    [
+      'a read-only folder',
+      dir => {
+        const folder = join(dir, 'rodir');
+        mkdirSync(folder);
+        chmodSync(folder, 0o555);
+        return join(folder, 'f.sh');
+      },
+    ],
+    [
+      'a directory',
+      dir => {
+        const folder = join(dir, 'adir');
+        mkdirSync(folder);
+        return folder;
+      },
+    ],
+    [
+      'a broken file',
+      dir => {
+        const file = join(dir, 'broken.sh');
+        writeFileSync(file, Buffer.from([0, 1, 2, 0x27, 0x22, 0x28]));
+        return file;
+      },
+    ],
+  ];
+  for (const [name, make] of cases) {
+    test(`${name}: exit 0, nothing printed`, () => {
+      const dir = join(root, `broken-${name.replaceAll(' ', '-')}`);
+      mkdirSync(dir, { recursive: true });
+      const target = make(dir);
+      const env: Record<string, string> = { PATH: '/usr/bin:/bin', [OWN_KILL_ENV]: '/some/folder' };
+      if (target !== undefined) env.CLAUDE_ENV_FILE = target;
+      const result = Bun.spawnSync(['sh', '-c', claudeOwnKillCommand()], { env, stdout: 'pipe', stderr: 'pipe' });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.length + result.stderr.length).toBe(0);
+    });
+  }
+});

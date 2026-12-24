@@ -123,15 +123,43 @@ const conversationHook = () => ({ type: 'command', command: claudeConversationCo
 
 /**
  * Ferretry's own pkill and killall in Claude's own shell (docs/ferret-limits.md, "pkill and killall"): a SessionStart hook that
- * appends two shell FUNCTIONS to the environment file Claude names (`CLAUDE_ENV_FILE`, a file of this session's own) and
- * changes no PATH, because a person's own direnv helper compares PATH with its cache and would reload before every command.
- * The functions call our files by absolute path. They are read after the snapshot Claude took, so they also replace Claude's
- * own pkill guard function. Written as `function pkill { …; }`, never `pkill() {`: an alias of the person's makes the second
- * form a parse error in zsh and bash.
+ * appends to the environment file Claude names (`CLAUDE_ENV_FILE`, a file of this session's own):
+ * - two shell FUNCTIONS that call our files by absolute path. They are read after the snapshot Claude took, so they also replace
+ *   Claude's own pkill guard function. Written as `function pkill { …; }`, never `pkill() {`: an alias of the person's makes the
+ *   second form a parse error in zsh and bash;
+ * - one small function, `_fy_own_front`, that puts our folder FIRST on `PATH` when it is not first, called once, and under zsh
+ *   added to `chpwd_functions` (once, however often the file is read). A function is not inherited by a new shell, so a
+ *   `bash -c`, a script or a task runner below would otherwise find the person's own `procps` first.
+ *
+ * THE ORDER IS A FACT ABOUT CLAUDE, not something we arrange: Claude 2.1.353 writes one file per start hook and reads them in
+ * order, the person's own settings hooks BEFORE the ones of `--settings` (measured 20 of 20 starts, also with a slow hook of the
+ * person's, and on resume). So ours runs after a person's direnv helper, at the start and at every `cd` (zsh), and only puts our
+ * folder back in front: it never changes what the helper compares, so the helper reloads exactly as often as without us. If ours
+ * ever came first, only a `cd` into another direnv project falls back to what it was before; nothing breaks.
  *
  * The hook prints nothing, never fails a start, does nothing without `CLAUDE_ENV_FILE` and the folder our launch part named
- * ({@link OWN_KILL_ENV}), quotes the folder for a path with a space or a quote, and writes nothing but that one file.
+ * ({@link OWN_KILL_ENV}), quotes the folder for a path with a space or a quote, and writes nothing but that one file. A folder
+ * that is gone leaves `PATH` as it is. `PATH` after it holds our folder and exactly what was there, in the same order, none lost
+ * and none twice. It sets no variable but those with our `_fy_` prefix.
  */
+const FRONT_FUNCTION = [
+  '_fy_own_front() {',
+  '  [ -d "$_fy_own_dir" ] || return 0',
+  '  case $PATH in "$_fy_own_dir"|"$_fy_own_dir":*) return 0 ;; esac',
+  '  _fy_p=":$PATH:"',
+  '  _fy_p=${_fy_p//":$_fy_own_dir:"/:}',
+  '  _fy_p=${_fy_p//":$_fy_own_dir:"/:}',
+  '  _fy_p=${_fy_p#:}',
+  '  _fy_p=${_fy_p%:}',
+  '  PATH=$_fy_own_dir${_fy_p:+:$_fy_p}',
+  '  export PATH',
+  '  unset _fy_p',
+  '}',
+  '_fy_own_front',
+  `if [ -n "$ZSH_VERSION" ]; then eval 'typeset -ga chpwd_functions; (( \${chpwd_functions[(Ie)_fy_own_front]} )) || chpwd_functions+=(_fy_own_front)'; fi`,
+];
+/** The end word of the heredoc that carries {@link FRONT_FUNCTION} inside the hook text. */
+const FRONT_END = 'FY_OWN_KILL_END';
 export const claudeOwnKillCommand = (): string =>
   [
     `( [ -n "$CLAUDE_ENV_FILE" ] && d="$${OWN_KILL_ENV}" && [ -n "$d" ] || exit 0`,
@@ -139,7 +167,10 @@ export const claudeOwnKillCommand = (): string =>
     'case $d in *[![:print:]]*) exit 0 ;; esac',
     `e=$(printf '%s' "$d" | sed "s/'/'\\\\\\\\''/g")`,
     `Q="'"`,
-    `{ printf 'function pkill { %s%s/pkill%s "$@"; }\\n' "$Q" "$e" "$Q"; printf 'function killall { %s%s/killall%s "$@"; }\\n' "$Q" "$e" "$Q"; } >> "$CLAUDE_ENV_FILE"`,
+    `{ printf 'function pkill { %s%s/pkill%s "$@"; }\\n' "$Q" "$e" "$Q"; printf 'function killall { %s%s/killall%s "$@"; }\\n' "$Q" "$e" "$Q"; printf '_fy_own_dir=%s%s%s\\n' "$Q" "$e" "$Q"; cat <<'${FRONT_END}'`,
+    ...FRONT_FUNCTION,
+    FRONT_END,
+    '} >> "$CLAUDE_ENV_FILE"',
     ') 2>/dev/null; exit 0',
   ].join('\n');
 
