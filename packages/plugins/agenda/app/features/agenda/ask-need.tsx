@@ -26,6 +26,12 @@ const SHORT = 16;
 /** The button that was pressed is gone, so the focus goes to the harmless answer. */
 const focusOnce = (button: HTMLButtonElement | null): void => button?.focus({ preventScroll: true });
 
+/** "it is free today." and "The spec is right." both read after "because": a leading capital that starts a plain word goes down, the closing stop goes. */
+const because = (why: string): string => {
+  const text = why.trim().replace(/[.]$/u, '');
+  return /^[A-Z][a-z]/u.test(text) ? `${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
+};
+
 export interface AskNeedProps {
   /** The ask itself, drawn as prose by the page. */
   readonly children?: ReactNode;
@@ -45,6 +51,8 @@ export interface AskNeedProps {
   readonly closing?: { readonly close: () => void; readonly keep: () => void } | undefined;
   /** One line under the options: what to type first, that it was sent, or the machine's refusal. */
   readonly note?: ReactNode;
+  /** A notice asks nothing: no "What I need from you" heading, only what it offers (Got it). */
+  readonly asksNothing?: boolean;
 }
 
 export function AskNeed({
@@ -58,29 +66,40 @@ export function AskNeed({
   onAsk,
   closing,
   note,
+  asksNothing = false,
 }: AskNeedProps) {
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
   const listed =
     choices.length > 3 || choices.some(choice => choice.detail !== undefined || choice.label.length > SHORT);
+  /** "Why" belongs to the picked option: inside its button, quiet, in a list; directly under the row, naming the pick, when the answers stand side by side. */
+  const picked =
+    whyLabel === 'Why:' && why !== undefined ? choices.find(choice => choice.recommended === true) : undefined;
   return (
-    <section aria-label="What I need from you" className="fy-ask-need" data-ask-answer="">
-      <div className="fy-ask-part__head">
-        <h2 className="fy-ask-part__label fy-ask-need__label">What I need from you</h2>
-        {onAsk === undefined ? null : (
-          <Button
-            aria-label="Ask about: What I need from you"
-            className="fy-ask-part__ask"
-            data-ask-about="need"
-            icon={<MessageCircleQuestion aria-hidden="true" size={15} />}
-            onClick={onAsk}
-            size="sm"
-            type="button"
-            variant="quiet"
-          >
-            Ask
-          </Button>
-        )}
-      </div>
+    <section
+      aria-label={asksNothing ? 'Got it' : 'What I need from you'}
+      className="fy-ask-need"
+      data-ask-answer=""
+      data-asks-nothing={asksNothing ? '' : undefined}
+    >
+      {asksNothing ? null : (
+        <div className="fy-ask-part__head">
+          <h2 className="fy-ask-part__label fy-ask-need__label">What I need from you</h2>
+          {onAsk === undefined ? null : (
+            <Button
+              aria-label="Ask about: What I need from you"
+              className="fy-ask-part__ask"
+              data-ask-about="need"
+              icon={<MessageCircleQuestion aria-hidden="true" size={15} />}
+              onClick={onAsk}
+              size="sm"
+              type="button"
+              variant="quiet"
+            >
+              Ask
+            </Button>
+          )}
+        </div>
+      )}
       {children}
       {owned}
       {choices.length === 0 ? null : (
@@ -103,14 +122,23 @@ export function AskNeed({
                   {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
                 </span>
                 {choice.detail === undefined ? null : <span className="fy-ask-choice__detail">{choice.detail}</span>}
+                {listed && choice === picked ? (
+                  <span className="fy-ask-choice__why" data-ask-recommend="">
+                    {why}
+                  </span>
+                ) : null}
               </span>
             </Button>
           ))}
         </div>
       )}
-      {why === undefined ? null : (
+      {why === undefined || (listed && picked !== undefined) ? null : picked === undefined ? (
         <p className="fy-ask-need__why" data-ask-recommend="">
           <strong>{whyLabel}</strong> {why}
+        </p>
+      ) : (
+        <p className="fy-ask-need__why" data-ask-recommend="">
+          <strong>{picked.label}</strong>, because {because(why)}
         </p>
       )}
       {note}

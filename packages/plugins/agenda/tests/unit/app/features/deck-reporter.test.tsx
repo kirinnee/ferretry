@@ -25,7 +25,7 @@ const until = async (done: () => boolean): Promise<void> => {
 };
 
 describe('the reporter of an item to its deck', () => {
-  it('keeps the act the bar holds working after the page draws with no Later (the item is put off)', async () => {
+  const setup = () => {
     const calls: (string | null)[] = [];
     const act: LaterAct = async until => {
       calls.push(until);
@@ -39,21 +39,39 @@ describe('the reporter of an item to its deck', () => {
       control.off = () => setLater(null);
       return <DeckReporter deck={seam} id="A1" later={later} version="1:" />;
     }
+    return { calls, facts, control, Page };
+  };
+
+  it('put off once: Undo and Change go on with that very act after the page says no Later, and after it is gone', async () => {
+    const { calls, facts, control, Page } = setup();
     mounted = await mountShell(<Page />);
     await until(() => facts.at(-1)?.later !== null && facts.length > 0);
     const held = facts.at(-1)?.later;
     expect(held).not.toBeNull();
-    // The item was put off: its page re-renders with no Later of its own.
+    // The Later is pressed while the page still has one.
+    await held?.('2099-01-01T09:00:00.000Z');
+    // The item is put off: its page re-renders with no Later of its own.
     await interact(() => control.off());
     await until(() => facts.at(-1)?.later === null);
-    // Undo runs the act the bar kept: it still reaches the machine.
     await held?.(null);
-    expect(calls).toEqual([null]);
-    // And a Change after the page is gone for good still reaches the machine.
+    await held?.('2099-01-01T10:00:00.000Z');
+    expect(calls).toEqual(['2099-01-01T09:00:00.000Z', null, '2099-01-01T10:00:00.000Z']);
+    // And once the page is gone for good.
     await mounted?.unmount();
     mounted = null;
-    await held?.('2099-01-01T09:00:00.000Z');
-    expect(calls).toEqual([null, '2099-01-01T09:00:00.000Z']);
+    await held?.(null);
+    expect(calls.at(-1)).toBeNull();
+  });
+
+  it('never put off from here and the page says no Later: refused, not run with an old act', async () => {
+    const { calls, facts, control, Page } = setup();
+    mounted = await mountShell(<Page />);
+    await until(() => facts.at(-1)?.later !== null && facts.length > 0);
+    const held = facts.at(-1)?.later;
+    await interact(() => control.off());
+    await until(() => facts.at(-1)?.later === null);
+    await expect(held?.('2099-01-01T09:00:00.000Z')).rejects.toThrow('cannot be put off');
+    expect(calls).toEqual([]);
   });
 
   it('says so when an item never had a Later', async () => {
