@@ -187,6 +187,19 @@ describe('Decisions', () => {
     expect([...other.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Yes', 'No', 'Later']);
   });
 
+  it('does not offer a yes that needs a typed word: it links the page that has the field, and keeps the other answers', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2)] });
+    world.agendas = { A2: openAgenda(2, { request: { match: { yes: 'yes', text: 'garden-plan' } } }) };
+    const root = await draw(world, { tab: 'decisions' });
+    const item = root.querySelector('[data-agenda="A2"]') as HTMLElement;
+    expect([...item.querySelectorAll('button')].map(each => each.textContent)).toEqual(['No', 'Later']);
+    expect(item.querySelector('[data-needs-word]')?.textContent).toBe('“Yes” needs a word typed first. Open it');
+    await click(item, '[data-open-page]');
+    expect(window.location.pathname).toContain('agenda');
+    expect(world.asked.some(each => each.route === 'POST /v1/agendas/:id/answer')).toBe(false);
+  });
+
   it('offers no answer while it cannot tell who asks, and offers them once Try again has read it', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2)] });

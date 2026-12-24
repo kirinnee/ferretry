@@ -73,6 +73,8 @@ const AgendaOpenReadSchema = z.object({
   action: AgendaActionSchema,
   /** The item page, kept whole and read loosely by `itemPageOf` (a row hides what the item leaves out); absent on an agenda that has none. */
   page: z.unknown().optional(),
+  /** Only the word a risky yes needs: that option is picked on the item's own page, which has the field for it. */
+  request: z.looseObject({ match: z.looseObject({ yes: z.string(), text: z.string() }).optional() }).optional(),
 });
 export type AgendaOpenRead = z.infer<typeof AgendaOpenReadSchema>;
 

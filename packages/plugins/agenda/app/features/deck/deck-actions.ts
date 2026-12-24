@@ -3,7 +3,7 @@
  * default time); no answer is ever on it.
  */
 
-import { SKIP_STAMP } from './deck-words.ts';
+import { laterStamp, SKIP_STAMP } from './deck-words.ts';
 import { laterUntil, type SortPreferences } from '../../lib/sort-preferences.ts';
 
 type SwipeAct = 'skip' | 'later' | 'nothing';
@@ -22,5 +22,12 @@ export const deckActions = (preferences: SortPreferences): DeckActions => ({
   laterAt: now => laterUntil(preferences.later, now),
 });
 
-/** The words on the ground a card uncovers while the finger is down. */
-export const STAMP: Record<SwipeAct, string> = { skip: SKIP_STAMP, later: 'Later', nothing: 'Does nothing' };
+/** "Later: tomorrow 9 AM" breaks only after the colon: the kind on one line, the when (its spaces held together) on the next, even in a narrow strip. */
+const twoLines = (text: string): string => {
+  const [head = '', ...rest] = text.split(': ');
+  return `${head}: ${rest.join(': ').replaceAll(' ', '\u00a0')}`;
+};
+
+/** The words on the ground a card uncovers while the finger is down: Later says WHEN (the usual time from Settings), as Skip says it stays open. */
+export const stamp = (act: SwipeAct, at: Date): string =>
+  act === 'skip' ? twoLines(SKIP_STAMP) : act === 'later' ? twoLines(laterStamp(at, new Date())) : 'Does nothing';
