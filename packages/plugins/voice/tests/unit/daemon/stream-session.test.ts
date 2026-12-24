@@ -259,6 +259,25 @@ describe('the voice stream: what the machine hears and shows', () => {
     expect(r.snapshot().state).toBe('listening');
   });
 
+  test.each([400, 30_000])(
+    'a chat whose first unit is muted, unmuted after %d ms: the next sentence is heard whole and sent',
+    async ms => {
+      const r = await rig();
+      r.start(chat);
+      await r.talk(40, { control: 'muted' });
+      await r.talk(ms);
+      expect(r.snapshot()).toMatchObject({ state: 'muted', turn: 0 });
+      await r.talk(40, { control: 'unmuted' });
+      await r.talk(400);
+      expect(r.snapshot().state).toBe('listening');
+      await r.talk(3_000, { loud: true });
+      await r.talk(4_000);
+      expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
+      expect(r.sent).toHaveLength(1);
+      expect(r.closes).toEqual([]);
+    },
+  );
+
   test('a long transcript arrives in fragments over several units and reassembles', async () => {
     const long = Array.from({ length: 400 }, (_, index) => `word${index} é 😀`).join(' ');
     const r = await rig({

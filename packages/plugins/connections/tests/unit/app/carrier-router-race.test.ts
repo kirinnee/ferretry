@@ -16,6 +16,7 @@ import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
+import type { PairedDaemon } from '@ferretry/app';
 import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
 
 const DIRECT = 'https://laptop.example.test';
@@ -102,6 +103,85 @@ describe('the head start', () => {
     expect(raceHeadStartMs(100)).toBe(400);
     expect(raceHeadStartMs(300)).toBe(1_200);
     expect(raceHeadStartMs(2_500)).toBe(2_000);
+  });
+});
+
+describe('a tunnel that came up after the page opened', () => {
+  test('the SAME transport walks it once the page walks again, and not before', async () => {
+    let stored: PairedDaemon | undefined;
+    const r = await rig(
+      { [TUNNEL_HOST]: carries('tunnel'), [RELAY_HOST]: carries('relay') },
+      [{ kind: 'relay', url: RELAY }],
+      'relay',
+      null,
+      undefined,
+      () => ({ ...noHistory(), chosen: () => false, stored: () => stored }),
+    );
+    const transport = await r.connect();
+    const ask = async () => (await transport?.request(request))?.status;
+    expect(await ask()).toBe(200);
+    stored = { ...r.daemon, carriers: [...PUBLISHED] };
+    expect(await ask()).toBe(200);
+    expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay', '/v1/carriers relay']);
+
+    r.router.rewalk(r.fx.daemonId);
+    expect(await ask()).toBe(200);
+    expect(carriedOver(r.fx).at(-1)).toBe('/v1/carriers tunnel');
+    expect(r.router.choice(r.fx.daemonId)).toMatchObject({ ok: true, method: { kind: 'tunnel' } });
+    r.fx.layer.close();
+  });
+
+  test('a record of another pairing is never walked for this one', async () => {
+    let stored: PairedDaemon | undefined;
+    const r = await rig(
+      { [TUNNEL_HOST]: carries('tunnel'), [RELAY_HOST]: carries('relay') },
+      [{ kind: 'relay', url: RELAY }],
+      'relay',
+      null,
+      undefined,
+      () => ({ ...noHistory(), chosen: () => false, stored: () => stored }),
+    );
+    const transport = await r.connect();
+    expect((await transport?.request(request))?.status).toBe(200);
+    for (const other of [{ deviceId: 'fy_device_other' }, { address: 'https://elsewhere.example.test' }]) {
+      stored = { ...r.daemon, ...other, carriers: [...PUBLISHED] };
+      r.router.rewalk(r.fx.daemonId);
+      expect((await transport?.request(request))?.status).toBe(200);
+      expect(carriedOver(r.fx).at(-1)).toBe('/v1/carriers relay');
+    }
+    r.fx.layer.close();
+  });
+});
+
+describe('while nothing has carried yet', () => {
+  test('a walk that is looking is "connecting", which ends with the carrier it finds or with none', async () => {
+    const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
+    let told = 0;
+    r.router.subscribe(() => (told += 1));
+    expect(r.router.connecting(r.fx.daemonId)).toBe(false);
+    const pending = ask();
+    await pause();
+    expect(r.router.connecting(r.fx.daemonId)).toBe(true);
+    expect(told).toBe(1);
+    r.timers.fireExactly(HEAD_START_MS);
+    expect(await pending).toBe(200);
+    expect(r.router.connecting(r.fx.daemonId)).toBe(false);
+    r.fx.layer.close();
+    // A session that ended is not a search: nothing is "connecting" while nothing looks.
+    r.router.rewalk(r.fx.daemonId);
+    expect(r.router.choice(r.fx.daemonId)).toBeUndefined();
+    expect(r.router.connecting(r.fx.daemonId)).toBe(false);
+  });
+
+  test('a walk closed before it found anything stops being "connecting", and says so', async () => {
+    const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: { kind: 'silent' } });
+    void ask();
+    await pause();
+    expect(r.router.connecting(r.fx.daemonId)).toBe(true);
+    r.fx.layer.close();
+    r.router.clearDaemon(r.fx.daemonId);
+    await pause();
+    expect(r.router.connecting(r.fx.daemonId)).toBe(false);
   });
 });
 

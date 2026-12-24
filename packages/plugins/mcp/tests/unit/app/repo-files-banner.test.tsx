@@ -7,7 +7,13 @@ import type { Mounted } from '@ferretry/app/testing';
 import { REPO_FILES_CONTENT_BOUNDARY, type RepoFilesRead } from '../../../contract/index.ts';
 import { McpServersPanel } from '../../../app/views/servers-panel.tsx';
 import { RepoFilesBanner } from '../../../app/views/repo-files-banner.tsx';
-import { repoFileGroups, repoFilesApprovedWords, repoFilesApproveLabel } from '../../../app/lib/repo-files-model.ts';
+import {
+  REPO_FILE_KIND_WORD,
+  repoFileEntryWord,
+  repoFileGroups,
+  repoFilesApprovedWords,
+  repoFilesApproveLabel,
+} from '../../../app/lib/repo-files-model.ts';
 import { type Call, scriptedClient } from './mcp-fixtures.ts';
 import { click, mountSettled, text } from './mcp-view-support.tsx';
 
@@ -147,7 +153,22 @@ describe('the repository-files banner', () => {
   });
 
   it('a single item and a start with nobody waiting are worded plainly', () => {
-    expect(repoFilesApproveLabel(1)).toBe('Approve 1 item for this repository');
+    expect(repoFilesApproveLabel([hook])).toBe('Approve 1 command for this repository');
+    expect(repoFilesApproveLabel([hook, env])).toBe('Approve 2 items for this repository');
+    expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.PreToolUse[0] · Bash' })).toBe(
+      'Runs a command before each Bash command',
+    );
+    expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.PreToolUse[0] · Edit' })).toBe(
+      'Runs a command before each Edit call',
+    );
+    expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.PostToolUse[0] · Bash' })).toBe(
+      'Runs a command after each Bash command',
+    );
+    expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.Stop[0].hooks[0]' })).toBe(
+      'Runs a command when it finishes',
+    );
+    expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.Brand[0]' })).toBe(REPO_FILE_KIND_WORD.hook);
+    expect(repoFileEntryWord({ kind: 'hook', label: 'hooks' })).toBe(REPO_FILE_KIND_WORD.hook);
     expect(repoFilesApprovedWords(0)).toContain('every branch and worktree');
     expect(repoFilesApprovedWords(1)).toBe('Approved. 1 ferret that was waiting is starting now.');
     expect(

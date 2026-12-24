@@ -46,7 +46,7 @@ function fakeRoots() {
     resolve: (relative: string) =>
       ok((relative.startsWith('/') ? relative : relative === '' ? HOME : `${HOME}/${relative}`) as FencedPath),
     list: async () => [],
-    lstat: async () => undefined,
+    lstat: async (path: FencedPath) => (written.has(path) ? { kind: 'file' } : undefined),
     makeDirectory: async () => undefined,
     entries: async () => [],
     stat: async () => undefined,
@@ -208,8 +208,8 @@ describe('the Codex harness', () => {
   it('writes AGENTS.md and config.toml inside the ferret’s home; with nothing to say only the update-prompt key', async () => {
     const { harness, written } = harnessOver(LOCATED);
     const empty = await harness.prepareHome(specOf());
-    should(empty.files).eql([`${HOME}/config.toml`]);
-    should([...written.keys()]).eql([`${HOME}/config.toml`]);
+    should(empty.files).eql([`${HOME}/config.toml`, `${HOME}/fy-compact-prompt.md`]);
+    should([...written.keys()]).eql([`${HOME}/config.toml`, `${HOME}/fy-compact-prompt.md`]);
     should(written.get(`${HOME}/config.toml`)).equal('check_for_update_on_startup = false\n');
 
     const plan = await harness.prepareHome(
@@ -220,7 +220,7 @@ describe('the Codex harness', () => {
         ],
       }),
     );
-    should(plan.files).eql([`${HOME}/AGENTS.md`, `${HOME}/config.toml`]);
+    should(plan.files).eql(['AGENTS.md', 'config.toml', 'fy-compact-prompt.md'].map(name => `${HOME}/${name}`));
     should(written.get(`${HOME}/AGENTS.md`)).equal('be brief\n');
     should(written.get(`${HOME}/config.toml`)).equal(
       'check_for_update_on_startup = false\n\n[mcp_servers.docs]\ncommand = "fy"\nargs = ["mcp"]\n',
@@ -318,14 +318,37 @@ describe('the Codex harness', () => {
     });
   });
 
-  it('hands Codex the compaction prompt on every start, so a compacted ferret re-reads its task and agenda', async () => {
+  for (const channel of ['typed', 'protocol'] as const)
+    it(`hands Codex the compaction prompt as a file on a ${channel} start and its resume, and no line of it on the command line`, async () => {
+      const { harness, written } = harnessOver(
+        ...([LOCATED, undefined, undefined, undefined, undefined, undefined, async () => channel] as const),
+      );
+      const { runner, seen } = fakeRunner();
+      const file = `${HOME}/fy-compact-prompt.md`;
+      const extras = { reabsorb: 'read your board task', keep: 'your task id', reread: 'the task' };
+      const spec = specOf({ parts: [{ kind: 'compaction', ...extras }] });
+      await harness.prepareHome(spec);
+      await harness.start(spec, runner, ENV);
+      await harness.resume(spec, runner, ENV, 'conv-1');
+
+      const prompt = codexCompactPrompt(FERRET, extras);
+      should(written.get(file)).equal(prompt);
+      should(seen).have.length(2);
+      for (const { call, spec: run } of seen) {
+        const line = run.command.join(' ');
+        // A protocol start runs two programs, the server and the window, and both are told.
+        const programs = channel === 'protocol' && call === 'start' ? 2 : 1;
+        should(line.split(`experimental_compact_prompt_file=${tomlString(file)}`)).have.length(programs + 1);
+        should(line.split('compact_prompt=""')).have.length(programs + 1);
+        for (const words of prompt.split('\n').filter(each => each.length > 20)) should(line).not.containEql(words);
+      }
+    });
+
+  it('starts Codex with its own prompt when the file is not in the home, because Codex does not start on a missing one', async () => {
     const { harness } = harnessOver(LOCATED);
     const { runner, seen } = fakeRunner();
     await harness.start(specOf({}), runner, ENV);
-    const command = seen[0]?.spec.command ?? [];
-    const at = command.indexOf(`compact_prompt=${tomlString(codexCompactPrompt(FERRET))}`);
-    should(at).be.greaterThan(0);
-    should(command[at - 1]).equal('-c');
+    should((seen[0]?.spec.command ?? []).join(' ')).not.containEql('compact_prompt');
   });
 
   it('passes the servers a launch pins as ONE top-layer override of mcp_servers, so a repository’s own file cannot turn one on', async () => {

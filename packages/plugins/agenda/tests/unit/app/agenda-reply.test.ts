@@ -78,6 +78,24 @@ describe('reading the round a button stands for', () => {
   });
 });
 
+describe('a default that needs a typed word', () => {
+  const guarded = (yes: string) =>
+    clientOf(() => ({
+      etag: 'A1.v3',
+      action: { type: 'choice', recommended: 'approve' },
+      request: { match: { yes, text: 'garden-plan' } },
+    }));
+
+  it('gives the row no button: the word is typed on the page; a default that needs none keeps its button', async () => {
+    expect(await readShown(guarded('approve'), 'A1')).toBeUndefined();
+    expect(await readShown(guarded('delete'), 'A1')).toEqual(CHOICE);
+  });
+
+  it('sends nothing when the word became needed after the row was drawn', async () => {
+    await expect(replyToAgenda(guarded('approve'), 'A1', CHOICE)).rejects.toThrow(ROUND_CHANGED);
+  });
+});
+
 describe('replying to the round the row showed', () => {
   it('answers a got-it with got-it, carrying the etag of the draw, under one request id', async () => {
     const sent: unknown[] = [];

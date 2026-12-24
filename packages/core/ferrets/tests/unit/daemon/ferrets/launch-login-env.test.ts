@@ -319,7 +319,8 @@ describe('a ferret launch carries its login’s environment', () => {
 
     expect(f.asked[0]?.FOO).toBe('login');
     expect(f.asked[0]?.GITHUB_TOKEN).toBe('${secret:GH_TOKEN}');
-    expect(f.asked[0]?.PATH).toBe('/nix/shell/bin');
+    // The shell's folders first, the login's PATH behind them (the login's own PATH was the pane's before the shell).
+    expect(f.asked[0]?.PATH).toBe('/nix/shell/bin:login-path');
   });
 
   test('a plugin env part wins over a shell export of the same FY_* name, whichever comes last; any other name goes to the last part', async () => {
@@ -546,7 +547,7 @@ describe('a ferret launch carries the environment Ferretry sets for its login’
     expect(f.asked[0]?.[STORE]).toBe('/the/store');
   });
 
-  test('a development shell cannot point the ferret at another home or daemon: its FY_* names are left out, its tools stay', async () => {
+  test('a development shell cannot point the ferret at another home or daemon: its FY_* names are left out, its tools stand in front', async () => {
     const f = fixture({
       parts: [
         { kind: 'env', env: { FY_PACK: '1' } },
@@ -562,10 +563,12 @@ describe('a ferret launch carries the environment Ferretry sets for its login’
       stores: () => [{ id: 'state-home', variable: 'FY_HOME', locate: async () => '/own' }],
       guards: () => [],
     };
+    f.ports.daemonPath = () => '/daemon/bin:/usr/bin';
 
     await f.service.start({ folder: '/work', harness: 'claude-code', by: 'owner' }, PERSON_ORIGIN);
 
-    expect(f.asked[0]).toMatchObject({ FY_HOME: '/own', FY_PACK: '1', PATH: '/nix/shell/bin' });
+    // Both rules at once: none of the shell's FY_* names, and its folders in front of the daemon's, never in their place.
+    expect(f.asked[0]).toMatchObject({ FY_HOME: '/own', FY_PACK: '1', PATH: '/nix/shell/bin:/daemon/bin:/usr/bin' });
     for (const name of ['FY_URL', 'FY_TOKEN']) expect(f.asked[0]).not.toHaveProperty(name);
   });
 

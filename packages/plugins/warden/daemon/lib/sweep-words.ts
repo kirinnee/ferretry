@@ -1,8 +1,9 @@
 /**
  * The sweep's pure wording and wire helpers, moved out of `sweep.ts` whole: the unwatched-fleet collapse, the words a clear and an
- * investigation cap are told in, and two one-line readers. Nothing here reads a port or a clock.
+ * investigation cap are told in, and two one-line readers. Nothing here reads a port or a clock (the caller passes `nowMs`).
  */
 import { zonedWords } from '@ferretry/std';
+import { dayTimeOf } from './time.ts';
 import type { WardenAnomaly } from './detect.ts';
 import type { WardenCap, WardenLayerStatus, WardenLeaveDuration, WardenSpend } from './protocol.ts';
 import { BACKOFF_CEILING_MS } from './backoff.ts';
@@ -101,6 +102,14 @@ export function pacedUntilLabel(pacedUntil: string | undefined, zone: string | u
   return pacedUntil === undefined ? 'the next hour' : zonedWords(Date.parse(pacedUntil), zone ?? 'UTC');
 }
 
+/**
+ * When a cap reached for the DAY is back: the next 00:00 UTC after `nowMs`, as the owner reads it, with the day (`Thu, Dec 24, 4:00 PM PST`),
+ * in `zone` — Pacific when no device reported one.
+ */
+export function capBackLabel(nowMs: number, zone: string | undefined): string {
+  return dayTimeOf((Math.floor(nowMs / 86_400_000) + 1) * 86_400_000, zone);
+}
+
 /** Whether a cap is reached only for this hour, not for the day. */
 export function capPaced(spend: Pick<WardenSpend, 'capsPaced'>, cap: WardenCap): boolean {
   return (spend.capsPaced ?? []).includes(cap);
@@ -112,6 +121,7 @@ export function investigationsOffMessage(
   waiting: number,
   spend: Pick<WardenSpend, 'capsPaced' | 'pacedUntil'>,
   zone: string | undefined,
+  nowMs: number,
 ): string {
   const flags = `${waiting} flag${waiting === 1 ? '' : 's'}${layers.jev.active ? ' Jev did not clear' : ''}`;
   const wait = waiting === 1 ? 'waits' : 'wait';
@@ -121,7 +131,7 @@ export function investigationsOffMessage(
     case 'investigation_cap':
       return capPaced(spend, 'investigation')
         ? `this hour’s share of the investigation cap is spent: ${flags} ${wait} until ${pacedUntilLabel(spend.pacedUntil, zone)}`
-        : `today’s investigation cap is reached: ${flags} ${wait} for you until midnight UTC`;
+        : `today’s investigation cap is reached: ${flags} ${wait} for you until ${capBackLabel(nowMs, zone)}`;
     default:
       return `investigations are off: ${flags} ${wait} for you and nothing is spent on ${waiting === 1 ? 'it' : 'them'}`;
   }

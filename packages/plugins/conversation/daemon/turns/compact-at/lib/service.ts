@@ -33,6 +33,8 @@ export interface CompactAtFacts {
    * told (nothing recorded), in which case a change is compared with what was in force before it.
    */
   readonly launched?: CompactAt | undefined;
+  /** Its last launch did not carry the ferret's own size: the sentence that launch left, saying so. */
+  readonly unused?: string;
 }
 
 export interface SessionCompactAtPorts {
@@ -69,8 +71,22 @@ const sentence = (value: CompactAt): string =>
     ? 'memory is compacted at the harness’s own trigger (Auto)'
     : `memory is compacted at ${describeCompactAt(value)} tokens`;
 
-/** Whether the running process is on something other than `effective`. Unknown launches compare with `before`. */
-const pending = (facts: CompactAtFacts, effective: CompactAt, before: CompactAt): boolean =>
+/**
+ * What a ferret without a size of its own is told. Its runtime may well set one, and nobody here knows it: so it is never
+ * called Auto.
+ */
+const NO_OWN_SIZE =
+  'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none or its model cannot take it.';
+
+/** Whether what a launch would use is not known here: no size of its own, and nobody said what its runtime sets. */
+const followsUnknown = (facts: Pick<CompactAtFacts, 'own' | 'accountDefault'>): boolean =>
+  facts.own === undefined && facts.accountDefault === undefined;
+
+/**
+ * Whether the running process is on something other than `effective`. Unknown launches compare with `before`; when that is
+ * not known either, it may be on another size, so a restart is asked for.
+ */
+const pending = (facts: CompactAtFacts, effective: CompactAt, before: CompactAt | undefined): boolean =>
   facts.running && (facts.launched ?? before) !== effective;
 
 const restartClause = (facts: CompactAtFacts): string =>
@@ -83,6 +99,20 @@ export class SessionCompactAtService {
 
   async get(sessionId: string, caller?: string): Promise<CompactAtReading> {
     const facts = await this.require(sessionId, caller);
+    if (facts.unused !== undefined)
+      return {
+        effective: 'auto',
+        ...(facts.own === undefined ? {} : { own: facts.own }),
+        restartRequired: false,
+        note: facts.unused,
+      };
+    if (followsUnknown(facts))
+      return {
+        effective: 'auto',
+        ...(facts.window === undefined ? {} : { window: facts.window }),
+        restartRequired: false,
+        note: NO_OWN_SIZE,
+      };
     const { effective, ignored } = resolveCompactAt(facts, facts.window);
     const source =
       facts.own === undefined && facts.accountDefault !== undefined && ignored === undefined
@@ -108,8 +138,23 @@ export class SessionCompactAtService {
     const value = wanted === 'inherit' ? undefined : wanted;
     const refusal = this.refusal(facts, value);
     if (refusal !== undefined) throw new SessionCompactAtError('invalid', refusal);
-    const before = resolveCompactAt(facts, facts.window).effective;
+    // It runs on Auto when its size was left out. Without a size of its own nobody knows here what it runs on.
+    const before =
+      facts.unused !== undefined
+        ? 'auto'
+        : followsUnknown(facts)
+          ? undefined
+          : resolveCompactAt(facts, facts.window).effective;
     await this.ports.write(sessionId, value, this.ports.now(), caller);
+    // The same size again changes nothing about why the last launch left it out.
+    if (facts.unused !== undefined && value === facts.own)
+      return { effective: 'auto', restartRequired: false, note: facts.unused };
+    if (followsUnknown({ own: value, accountDefault: facts.accountDefault })) {
+      if (before === undefined) return { effective: 'auto', restartRequired: false, note: NO_OWN_SIZE };
+      // Its runtime's size may well be another one, so this is always a change that a restart brings.
+      const when = facts.running ? restartClause(facts) : 'It takes effect at its next launch.';
+      return { effective: 'auto', restartRequired: facts.running, note: `${NO_OWN_SIZE} ${when}` };
+    }
     // A request that passed `refusal` resolves to a value the model honours, so nothing is dropped here.
     const { effective } = resolveCompactAt({ own: value, accountDefault: facts.accountDefault }, facts.window);
     const restartRequired = pending(facts, effective, before);

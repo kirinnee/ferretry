@@ -4,6 +4,7 @@ import {
   ALWAYS_ON_SECTIONS,
   BROWSER_INSTRUCTION,
   FERRET_SECTIONS,
+  launchInstructions,
   PACK_ROUTING_ENV,
 } from '../../../daemon/lib/account/fixed-layer.ts';
 import {
@@ -190,5 +191,78 @@ describe("Ferretry's own rules as launch parts", () => {
     expect(ids(await ask({}, env({ FY_PACK: '0', [PACK_ROUTING_FAILED_ENV]: '1' })))).not.toContain(
       PACK_ROUTING_MISSING_ID,
     );
+  });
+
+  it('tell a helper to tell its LEAD, never the owner, when the rules are missing or only the routing line is', async () => {
+    const broken = ownRuleParts(FY, {
+      build: () => () => {
+        throw new Error('x');
+      },
+    });
+
+    const all = await broken.after?.({ role: 'helper' } as unknown as Spec, []);
+    const routing = await ask({ role: 'helper' }, env({ FY_PACK: '1', [PACK_ROUTING_FAILED_ENV]: '1' }));
+
+    const allText = all?.map(part => (part.kind === 'instruction' ? part.text : '')).join('') ?? '';
+    const routingText = routing.find(part => part.id === PACK_ROUTING_MISSING_ID)?.text ?? '';
+    for (const text of [allText, routingText]) {
+      expect(text).toContain('Tell your lead');
+      expect(text).toContain('never the owner');
+      expect(text).not.toContain('Tell the person');
+    }
+  });
+
+  it('let a shell export of the routing keys change nothing: the plugin keys win, both are always there', async () => {
+    const failed = await ask(
+      {},
+      shell({ FY_PACK_ROUTING: 'shell line', FY_PACK_ROUTING_FAILED: '0' }),
+      env({ FY_PACK: '1', FY_PACK_ROUTING: '', [PACK_ROUTING_FAILED_ENV]: '1' }),
+    );
+    const fine = await ask(
+      {},
+      shell({ [PACK_ROUTING_FAILED_ENV]: '1' }),
+      env({ FY_PACK: '1', FY_PACK_ROUTING: 'the line', [PACK_ROUTING_FAILED_ENV]: '0' }),
+    );
+
+    expect(JSON.stringify(failed)).not.toContain('shell line');
+    expect(ids(failed)).toContain(PACK_ROUTING_MISSING_ID);
+    expect(ids(fine)).not.toContain(PACK_ROUTING_MISSING_ID);
+    expect(fine.find(part => part.id === ownRuleId('pack'))?.text).toContain('the line');
+  });
+
+  it('say exactly the sections the launch record names (launchInstructions), so a section added there cannot be forgotten here', async () => {
+    const cases: { who: Parameters<typeof ask>[0]; values: Record<string, string> }[] = [
+      {
+        who: {},
+        values: {
+          FY_SESSION_MODE: 'interactive',
+          FY_HYPERMEDIA: '1',
+          FY_PACK: '1',
+          FY_AGENDA: '1',
+          FY_PACK_ROUTING: 'pick well',
+        },
+      },
+      {
+        who: { role: 'helper' as const },
+        values: { FY_SUB_FERRET: '1', FY_HYPERMEDIA: '1', FY_PACK: '1', FY_AGENDA: '1', FY_BROWSER_STEALTH: '1' },
+      },
+      {
+        who: { mode: 'auto' as const },
+        values: { FY_SESSION_MODE: 'auto', FY_HYPERMEDIA: '0', FY_PACK: '0', FY_AGENDA: '0' },
+      },
+      { who: {}, values: { FY_HYPERMEDIA: '0', FY_PACK: '1', FY_AGENDA: '1', FY_BROWSER_STEALTH: '1' } },
+    ];
+    for (const { who, values } of cases) {
+      const parts = await ask(who, env(values));
+      const recorded = launchInstructions(FY, values).sections.filter(
+        section => !NOT_SAID_AT_LAUNCH.includes(section.id),
+      );
+      expect(
+        parts.map(part => part.id),
+        JSON.stringify(values),
+      ).toEqual(recorded.map(section => ownRuleId(section.id)));
+      for (const section of recorded)
+        expect(parts.find(part => part.id === ownRuleId(section.id))?.text.length, section.id).toBe(section.chars);
+    }
   });
 });
