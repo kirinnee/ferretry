@@ -81,6 +81,7 @@ describe('what a lead is told about a ferret that died', () => {
     ['parent_stopped', { code: 'parent_stopped' }, 'above it was stopped'],
     ['crash_repeat', { code: 'crash_repeat' }, 'crashed by itself'],
     ['lease_held', { code: 'lease_held' }, 'Another writer holds its conversation'],
+    ['unrecorded_exit', { code: 'unrecorded_exit' }, 'How it ended was not recorded'],
     ['switched_off', { code: 'switched_off' }, 'Auto-resume after restart is switched off'],
     ['revive_off', { code: 'revive_off' }, 'revive.enabled'],
     ['resume_not_allowed', { code: 'resume_not_allowed' }, 'mayActAlone.resume'],
@@ -676,6 +677,9 @@ describe('the first line of a death by what is known', () => {
   it('should say per reason why a ferret was left stopped, and only what is known', () => {
     should(line(left({ code: 'stopped' }))).equal('It was stopped on purpose. Nothing to do.');
     should(line(left({ code: 'lease_held' }))).equal('It is stopped. Start it again when the other writer is done.');
+    should(line(left({ code: 'unrecorded_exit' }))).equal(
+      'It is stopped, and nobody recorded why. Start it again if it should still run; leave it if it ended on purpose.',
+    );
     should(line(left({ code: 'breaker_open', until: '2026-12-18T21:00:00.000Z' }))).equal(
       'It is stopped. Start it again after Dec 18, 1:00 PM PST if it is still stopped.',
     );
