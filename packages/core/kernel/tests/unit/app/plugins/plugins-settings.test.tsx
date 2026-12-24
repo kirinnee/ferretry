@@ -289,6 +289,7 @@ describe('Settings › General › Plugins', () => {
       if (route === 'GET /v1/config/file')
         return { path: 'plugins.yaml', exists: true, text: machine.waits?.text ?? machine.text, etag: 'now' };
       if (route === 'POST /v1/plugins/switch') return machine.onSwitch;
+      if (route === 'POST /v1/daemon/restart') return { restarting: true };
       if (route === 'POST /v1/config/confirm') {
         machine.confirmed.push(init?.body);
         machine.text = machine.waits?.text ?? machine.text;
@@ -358,6 +359,27 @@ describe('Settings › General › Plugins', () => {
     machine.text = '';
     await changed();
     expect(view.container.querySelector('[data-plugins-banner]')).toBeNull();
+    view.unmount();
+  });
+
+  it('says Applied when Board runs after the restart, though Voice, on in the file, failed to start', async () => {
+    const { machine, client } = fileMachine({
+      on: { board: false, voice: false },
+      text: 'work: off\nplugins:\n  voice: on\n',
+    });
+    machine.onSwitch = applied('on', ['board']);
+    clock = installManualClock();
+    const view = await mount(screen(client, { pollMs: 5 }, 'voice-fails'));
+    await settle();
+    await press(switchFor(view.container, 'board'));
+    machine.text = 'work: on\nplugins:\n  voice: on\n';
+    await press(buttonNamed(view.container, 'Restart now'));
+    await later(20);
+    expect(view.container.textContent).toContain('Restarting…');
+    machine.on = { board: true, voice: false };
+    await later(20);
+    await settle();
+    expect(view.container.querySelector('[data-plugins-banner="applied"]')?.textContent).toContain('Applied');
     view.unmount();
   });
 

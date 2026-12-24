@@ -127,6 +127,10 @@ type Phase = 'idle' | 'restarting' | 'applied';
 export interface SwitchState {
   /** Plugins whose switch is written but not running yet: id → what the machine will do with it. */
   readonly waiting: Readonly<Record<string, Direction>>;
+  /** Those of `waiting` a press on this page asked for: a restart waits for these, never for what only the file says. */
+  readonly pressed?: readonly string[];
+  /** What a restart did not bring (a plugin that failed to start): not offered again by the file's word alone. */
+  readonly missed?: Readonly<Record<string, Direction>>;
   /** What waits in the file for the person's confirmation. */
   readonly held?: HeldSwitches | undefined;
   readonly phase: Phase;
@@ -163,17 +167,31 @@ export function step(state: SwitchState, action: Action): SwitchState {
       const waiting = answer.restartNeeded
         ? { ...without(state.waiting, answer.shown), ...Object.fromEntries(answer.shown.map(id => [id, answer.to])) }
         : without(state.waiting, answer.shown);
-      return { waiting, held, phase: state.phase === 'applied' ? 'idle' : state.phase };
+      const others = (state.pressed ?? []).filter(id => !answer.shown.includes(id));
+      return {
+        waiting,
+        pressed: answer.restartNeeded ? [...others, ...answer.shown] : others,
+        missed: without(state.missed ?? {}, answer.shown),
+        held,
+        phase: state.phase === 'applied' ? 'idle' : state.phase,
+      };
     }
     case 'restarting':
       return { ...state, phase: 'restarting' };
     case 'restart-refused':
       return { ...state, phase: 'idle' };
     case 'running': {
-      const done = Object.entries(state.waiting).every(([id, to]) => action.running.get(id) === (to === 'on'));
-      if (Object.keys(state.waiting).length > 0 && !done) return state;
-      if (state.phase === 'restarting' && done) return { ...state, waiting: {}, phase: 'applied' };
-      return { ...state, waiting: {} };
+      const entries = Object.entries(state.waiting);
+      const runs = ([id, to]: readonly [string, Direction]): boolean => action.running.get(id) === (to === 'on');
+      const rest = { pressed: [], waiting: {} };
+      if (state.phase !== 'restarting')
+        return entries.length > 0 && entries.every(runs) ? { ...state, ...rest } : state;
+      // The restart did what was pressed. With nothing pressed (a yes given elsewhere), the first change that shows it is
+      // the sign that the machine came back: another plugin the file names may have failed to start, and never comes.
+      const own = entries.filter(([id]) => state.pressed?.includes(id) === true);
+      const done = own.length > 0 ? own.every(runs) : entries.length === 0 || entries.some(runs);
+      if (!done) return state;
+      return { ...state, ...rest, missed: Object.fromEntries(entries.filter(entry => !runs(entry))), phase: 'applied' };
     }
     case 'file': {
       // A restart is on: what it waits for was settled when it was pressed.
@@ -182,11 +200,11 @@ export function step(state: SwitchState, action: Action): SwitchState {
       for (const [id, to] of action.says) {
         const running = action.running.get(id);
         if (running === undefined) continue;
-        if (running === (to === 'on')) delete waiting[id];
+        if (running === (to === 'on') || state.missed?.[id] === to) delete waiting[id];
         else waiting[id] = to;
       }
       const phase = state.phase === 'applied' && Object.keys(waiting).length > 0 ? 'idle' : state.phase;
-      return { waiting, held: action.held, phase };
+      return { ...state, waiting, held: action.held, phase };
     }
     case 'dismissed':
       return state.phase === 'applied' ? { ...state, phase: 'idle' } : state;
