@@ -421,3 +421,64 @@ test('Loops repairs a missing or ended stamp while its member row is active and 
     expect(w.records.get('root')?.loopRun, tamper).toEqual({ task: 'F12', generation: 1 });
   }
 });
+
+for (const scope of ['project-day', 'machine-day'] as const)
+  test(`R8: raising and allowing a ${scope} limit still stops the next generation that same day, after a crash`, async () => {
+    const w = await world();
+    const initial = await w.deps.facts('F12');
+    if (initial === undefined) throw new Error('no task');
+    w.deps.facts = async task => ({ ...initial, task, specVersion: 1 });
+    let ceiling = 1;
+    w.deps.limits = () =>
+      effectiveLimits(
+        { budget: {}, stop: {} },
+        { ...DEFAULT_PROJECT_LOOP_SETTINGS, ...(scope === 'project-day' ? { usdPerDay: ceiling } : {}) },
+        { ...DEFAULT_MACHINE_LOOP_CEILING, ...(scope === 'machine-day' ? { usdPerDay: ceiling } : {}) },
+      );
+    await w.add('first-builder', 1.1);
+    await w.money.tick();
+    const first = (await w.store.stops())[0];
+    expect(first?.scope).toBe(scope);
+    ceiling = 2;
+    const consent = await w.money.snapshot('F12');
+    await w.money.allow('F12', consent);
+    expect(await w.store.stops()).toEqual([]);
+    await w.r.runs.start('owner', 'second-money-generation', {
+      task: 'F12',
+      project: w.run.project,
+      lead: w.run.lead,
+      config: w.run.config,
+      at: w.r.fakes.now,
+      specVersion: 1,
+      specDigest: initial.specDigest,
+    });
+    const second = await w.r.runs.get('F12');
+    if (second === undefined) throw new Error('no second run');
+    const old = w.records.get('first-builder');
+    if (old === undefined) throw new Error('no first record');
+    w.records.set('second-builder', {
+      ...old,
+      id: 'second-builder' as FerretId,
+      state: 'working',
+      loopRun: { task: 'F12', generation: second.generation },
+    });
+    w.spends.set('second-builder', priced(1.1, w.r.fakes.now));
+    await w.store.admit({
+      id: 'second-builder',
+      task: second.task,
+      generation: second.generation,
+      project: second.project,
+      startedAt: w.r.fakes.now,
+      endedAt: null,
+      live: true,
+    });
+    // Die after the durable stop decision, before any lifecycle stop. A new process must finish it.
+    expect((await w.money.check(second, false)).kind).toBe('stop');
+    await new MoneyService(w.deps).tick();
+    expect((await w.r.run())?.state).toBe('tripped');
+    expect(w.stopped).toContain('second-builder');
+    const next = (await w.store.stops())[0];
+    expect(next?.scope).toBe(scope);
+    expect(next?.key).not.toBe(first?.key);
+    expect(new Set(w.told.flat().map(stop => stop.key)).size).toBe(2);
+  });

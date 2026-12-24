@@ -249,7 +249,9 @@ export class MoneyService implements RoundMoney {
             : scope === 'task-day'
               ? run.task
               : key;
-      const stopKey = `${scope}:${subject}:${scope.endsWith('-day') ? String(day.startMs) : String(run.generation)}`;
+      // A cleared stop remains history. Its replacement needs a fresh request/item identity even on the same day.
+      // The transaction below stamps every affected run before a lifecycle stop, so retries adopt that exact identity.
+      const stopKey = `${scope}:${subject}:${scope.endsWith('-day') ? String(day.startMs) : String(run.generation)}:${crypto.randomUUID()}`;
       const affected = (await this.deps.runs.active()).filter(
         each =>
           scope === 'machine-day' ||
