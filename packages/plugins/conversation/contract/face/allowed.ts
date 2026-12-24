@@ -26,6 +26,7 @@ export const FACE_HTML_ELEMENTS = [
   'table',
   'thead',
   'tbody',
+  'tfoot',
   'tr',
   'th',
   'td',
@@ -64,7 +65,7 @@ export const FACE_SVG_ELEMENTS = [
 ] as const;
 
 /** Attributes any allowed element may carry (`aria-*` is a prefix, below). */
-export const FACE_ATTRIBUTES = ['class', 'style', 'role', 'alt', 'viewBox', 'id', 'tabindex'] as const;
+export const FACE_ATTRIBUTES = ['class', 'style', 'role', 'alt', 'id', 'tabindex'] as const;
 export const FACE_ATTRIBUTE_PREFIXES = ['aria-'] as const;
 
 /** `tabindex` takes only these two. */
@@ -72,6 +73,8 @@ export const FACE_TABINDEX_VALUES = ['0', '-1'] as const;
 
 /** The numbers and paint of the SVG shapes. */
 export const FACE_SVG_ATTRIBUTES = [
+  'viewBox',
+  'preserveAspectRatio',
   'x',
   'y',
   'x1',
@@ -83,32 +86,40 @@ export const FACE_SVG_ATTRIBUTES = [
   'r',
   'rx',
   'ry',
+  'fx',
+  'fy',
+  'dx',
+  'dy',
   'width',
   'height',
   'd',
   'points',
+  'pathLength',
   'transform',
   'fill',
+  'fill-opacity',
+  'fill-rule',
   'stroke',
   'stroke-width',
+  'stroke-opacity',
   'stroke-linecap',
   'stroke-linejoin',
+  'stroke-miterlimit',
   'stroke-dasharray',
   'stroke-dashoffset',
   'opacity',
-  'fill-opacity',
-  'stroke-opacity',
-  'fill-rule',
-  'clip-rule',
   'clip-path',
+  'clip-rule',
   'mask',
   'offset',
   'stop-color',
   'stop-opacity',
   'gradientUnits',
   'gradientTransform',
+  'spreadMethod',
   'clipPathUnits',
   'maskUnits',
+  'maskContentUnits',
   'text-anchor',
   'dominant-baseline',
   'font-size',
@@ -134,11 +145,22 @@ export const FACE_PRESS_ELEMENTS = [
   'text',
 ] as const;
 
+/** What single elements take beyond that: plain numbers, one word, and a picture's own bytes. */
+export const FACE_ELEMENT_ATTRIBUTES = {
+  canvas: ['width', 'height'],
+  'fy-ferret': ['ferret', 'pose'],
+  'fy-part': ['name', 'ferret'],
+  img: ['src', 'width', 'height'],
+  progress: ['value', 'max'],
+  td: ['colspan', 'rowspan'],
+  th: ['colspan', 'rowspan'],
+} as const;
+
+/** `fy-part` takes these, nothing else. */
+export const FACE_PART_ATTRIBUTES = FACE_ELEMENT_ATTRIBUTES['fy-part'];
+
 /** `src` only as a built-in picture of these kinds, never an address. */
 export const FACE_IMAGE_TYPES = ['png', 'jpeg', 'webp'] as const;
-
-/** `fy-part` takes `name` and `ferret`, nothing else. */
-export const FACE_PART_ATTRIBUTES = ['name', 'ferret'] as const;
 
 /** Named, so a check can say what to use instead. None of these is allowed. */
 export const FACE_FORBIDDEN_ELEMENTS = [
@@ -183,6 +205,7 @@ export const FACE_CSS_FUNCTIONS = [
   'min',
   'max',
   'clamp',
+  'env',
   // colours
   'rgb',
   'rgba',
@@ -195,25 +218,44 @@ export const FACE_CSS_FUNCTIONS = [
   'oklch',
   'color',
   'color-mix',
+  'light-dark',
   // gradients
   'linear-gradient',
   'radial-gradient',
   'conic-gradient',
   'repeating-linear-gradient',
   'repeating-radial-gradient',
+  'repeating-conic-gradient',
+  // sizes of a grid
+  'minmax',
+  'repeat',
+  'fit-content',
   // transforms
+  'matrix',
+  'matrix3d',
   'translate',
   'translateX',
   'translateY',
+  'translateZ',
+  'translate3d',
   'rotate',
+  'rotateX',
+  'rotateY',
+  'rotateZ',
+  'rotate3d',
   'scale',
   'scaleX',
   'scaleY',
+  'scaleZ',
+  'scale3d',
+  'skew',
   'skewX',
   'skewY',
+  'perspective',
   // timing of a `@keyframes` animation or a transition
   'cubic-bezier',
   'steps',
+  'linear',
   // filters
   'blur',
   'brightness',
@@ -230,6 +272,9 @@ export const FACE_CSS_FUNCTIONS = [
   'ellipse',
   'inset',
   'polygon',
+  'path',
+  'rect',
+  'xywh',
 ] as const;
 
 // url(#name) ──────────────────────────────────────────────────────────────────────────────────────────────────────
