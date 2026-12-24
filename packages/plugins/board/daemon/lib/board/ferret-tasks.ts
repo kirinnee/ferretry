@@ -178,6 +178,13 @@ export interface OpenedTask {
 export const taskTitle = (name: string | undefined, brief: string): string =>
   (name === undefined ? null : deriveTaskTitle(name)) ?? taskTitleFor(brief, 'Task');
 
+/**
+ * The title a task is BORN with when a session starts with no task of its own named: what the brief says, else "New work". A ferret's
+ * name (what the start event carries as `name`) is its callsign, never a title: the owner reads a title as the work, and a callsign told him
+ * nothing about it ("Approve the plan: Maelee"). The lead names the task properly later.
+ */
+export const bornTitle = (brief: string): string => deriveTaskTitle(brief) ?? 'New work';
+
 /** A brief as a task's ask: verbatim, cut only at the field's limit. */
 export const askOf = (text: string, source: string): TaskMessage => ({ text: clip(text, MAX_ASK_LENGTH), source });
 
@@ -462,7 +469,7 @@ export class FerretTasks {
       const task = await this.ports.board.spawn(
         id,
         startRequest({
-          title: taskTitle(start.name, brief),
+          title: bornTitle(brief),
           brief,
           ask: askOf(
             brief,

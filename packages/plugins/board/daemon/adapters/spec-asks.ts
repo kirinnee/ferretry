@@ -26,8 +26,8 @@ const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
 /** How much of the task's name the first line takes, so the line stays short. */
 const SPEC_NAME_LENGTH = 60;
 
-/** What the title takes of the task's own: "Approve the spec of " is 21 of the 50. */
-const APPROVAL_TITLE_TASK = 29;
+/** What the title takes of the task's own: "Approve the plan: " is 18 of the 50. */
+const APPROVAL_TITLE_TASK = 32;
 
 /**
  * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
@@ -46,7 +46,7 @@ export class AsksSpecAsks implements SpecAsks {
     const because = draft.reasons.join('; ');
     await this.raise(specEntry(draft.task.id, draft.version), {
       agenda: {
-        title: `Approve the spec of ${clipAtWord(draft.task.title, APPROVAL_TITLE_TASK)}`,
+        title: `Approve the plan: ${clipAtWord(draft.task.title, APPROVAL_TITLE_TASK)}`,
         topic: AskIdSchema.parse(draft.topic.id),
         premise: `${name} has a spec that needs your yes before it moves on.`,
         context: [
