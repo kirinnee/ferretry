@@ -11,7 +11,9 @@ import {
   type WorkSearchResponse,
 } from '../../contract/index.ts';
 import { CHECK_READ_BYTES, checkMessage, diagnosticText, findingLine } from './check.ts';
+import { checkFace, FACE_CHECK_NOTE, looksLikeFace } from './face-check.ts';
 import { RENDER_GUIDE_TOPICS, renderGuideSection, renderGuideSectionName } from './guide.ts';
+import { FACE_EXAMPLES_TEXT, FACE_GUIDE_TEXT, FACE_TYPES_TEXT } from './guide-face-text.ts';
 import { RENDER_GUIDE_SECTION } from './guide-text.ts';
 
 /**
@@ -129,6 +131,7 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
     return new Date(clock.nowMs() - ago).toISOString();
   };
   const guarded =
+    // biome-ignore lint/suspicious/noConfusingVoidType: a verb returns an exit code, or nothing for 0
     (run: (invocation: VerbInvocation) => Promise<number | void>): VerbHandler =>
     async invocation => {
       try {
@@ -140,8 +143,18 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
     };
   const print = (text: string): void => io.out(text.endsWith('\n') ? text : `${text}\n`);
 
+  /** The topics of faces (piece 7) have a text of their own, made from docs/fy-face.md and the seam (`guide-face-text.ts`). */
+  const FACE_TOPICS: Readonly<Record<string, string>> = {
+    face: FACE_GUIDE_TEXT,
+    'face-types': FACE_TYPES_TEXT,
+    'face-examples': FACE_EXAMPLES_TEXT,
+  };
   const guide = guarded(async invocation => {
     const topic = invocation.args[0];
+    if (topic !== undefined && Object.hasOwn(FACE_TOPICS, topic)) {
+      print(FACE_TOPICS[topic] as string);
+      return;
+    }
     if (topic === undefined) {
       const commands = RENDER_GUIDE_TOPICS.map(each => `${BIN} render guide ${each}`).join('\n');
       print(`${section('overview')}\n\n${commands}`);
@@ -164,6 +177,13 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
     const text = await readText(path, CHECK_READ_BYTES).catch(() => {
       throw new Usage(`cannot read ${diagnosticText(path)}`);
     });
+    // A face file (its first line, or an .html path) is read by the face rules: it never runs the face.
+    if (looksLikeFace(path, text)) {
+      const faceFindings = checkFace(text);
+      const lines = faceFindings.map(findingLine);
+      print([...(lines.length === 0 ? ['no problems found'] : lines), `(${FACE_CHECK_NOTE})`].join('\n'));
+      return faceFindings.some(finding => finding.level === 'error') ? 1 : 0;
+    }
     const findings = checkMessage(text);
     if (findings.length === 0) return print('no problems found');
     print(findings.map(findingLine).join('\n'));
