@@ -383,6 +383,51 @@ describe('the composer under an open ask', () => {
     expect(posts()).toEqual([]);
   });
 
+  it('Change on the Board’s question moves the words of the message box into its own box: no question, one send, both empty', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+      recommended: 'approve',
+      why: 'The spec is right.',
+    };
+    const { root, posts, type, box } = await open({ type: 'agenda', raiser: 'board' }, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          waiting: 'owner',
+          topic: 'A7',
+          action,
+          agenda: {
+            title: 'Approve the spec',
+            topic: 'A7',
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action, after: 'Approve starts it.' }],
+          },
+        };
+      },
+    });
+    await type('the lid should be round');
+    await click(root, '[data-answer="change"]');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    expect(box.draft).toBe('');
+    expect(root.querySelector<HTMLTextAreaElement>('[data-ask-change] textarea')?.value).toBe('the lid should be round');
+    expect(posts()).toEqual([]);
+    await click(root, '[data-ask-change-send]');
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'change', text: 'the lid should be round' } },
+    ]);
+    expect(box.draft).toBe('');
+  });
+
   it('never leaves words behind a round’s pick unsaid: it asks first, for those words only', async () => {
     const action = {
       type: 'choice',
