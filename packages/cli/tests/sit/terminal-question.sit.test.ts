@@ -60,12 +60,18 @@ const daemon = (answers: Readonly<Record<string, unknown>>) =>
       : Response.json(answer, { headers: { etag: '"1"' } });
   });
 
-/** Runs `fy <args>` on a pseudo-terminal and types `answer` once `asks` is on the screen. */
-async function atTerminal(url: string, args: readonly string[], asks: string, answer: string) {
+/** Runs `fy <args>` on a pseudo-terminal and types `answer` (Enter unless `end` says another key) once `asks` is on the screen. */
+async function atTerminal(
+  url: string,
+  args: readonly string[],
+  asks: string,
+  answer: string,
+  { end = '\r', env = {} }: { readonly end?: string; readonly env?: Readonly<Record<string, string>> } = {},
+) {
   let screen = '';
   let asked = false;
   const child = Bun.spawn([...command, ...args], {
-    env: environment(url),
+    env: { ...environment(url), ...env },
     timeout: 25_000,
     killSignal: 'SIGKILL',
     terminal: {
@@ -75,7 +81,7 @@ async function atTerminal(url: string, args: readonly string[], asks: string, an
         screen += new TextDecoder().decode(chunk);
         if (asked || !screen.includes(asks)) return;
         asked = true;
-        terminal.write(`${answer}\r`);
+        terminal.write(`${answer}${end}`);
       },
     },
   });
@@ -101,18 +107,30 @@ describe('a sign-in at a real terminal (SIT)', () => {
       'POST /v1/logins/sign-in/flow-1': { outcome: 'accepted', flow: { ...flow, state: 'complete' } },
     });
 
-  it('asks for the code after the whole link, and hands it in', async () => {
+  it('asks for the code after the whole link, never shows it, and hands it in', async () => {
     const { seen, url } = signIn();
     const code = 'made-up-code#made-up-state';
 
-    const ran = await atTerminal(url, ['login', 'signin', 'claude-login'], 'Paste the code the page shows:', code);
+    const ran = await atTerminal(url, ['login', 'signin', 'claude-login'], 'Paste the code the page shows', code);
 
     expect(ran.screen).toContain(link);
+    expect(ran.screen).not.toContain('made-up-code');
     expect(ran.screen).not.toContain('without a terminal');
     expect(ran.screen).toContain('Signed in. claude-login is ready to use.');
     expect(ran.code).toBe(0);
     const sent = seen.find(request => request.method === 'POST' && request.path.endsWith('/flow-1'));
     expect(JSON.parse(sent?.body ?? '{}')).toEqual({ code });
+  });
+
+  it('stops the sign-in on the machine too when a person presses Ctrl-C at the code', async () => {
+    const { seen, url } = signIn();
+    const ran = await atTerminal(url, ['login', 'signin', 'claude-login'], 'Paste the code the page shows', '', {
+      end: '\u0003',
+    });
+    expect(ran.asked, ran.screen).toBe(true);
+    expect(ran.code).toBe(130);
+    expect(seen.some(request => request.method === 'DELETE' && request.path.endsWith('/flow-1'))).toBe(true);
+    expect(seen.some(request => request.method === 'POST' && request.path.endsWith('/flow-1'))).toBe(false);
   });
 
   it('asks nothing when its output is a pipe: it refuses, and stops the sign-in it began', async () => {
@@ -332,6 +350,21 @@ describe('every plugin whose commands ask, asks at a real terminal (SIT)', () =>
       const ran = await atTerminal(url, args, asks, types);
       expect(ran.asked, ran.screen).toBe(true);
       expect(ran.screen.slice(ran.screen.indexOf(asks) + asks.length)).toContain(says);
+    });
+
+  // A terminal is not yet a person: a program that wants JSON and a ferret in its own pane would wait for ever.
+  for (const [where, more, env] of [
+    ['with --json', ['--json'], {}],
+    ["in a ferret's own pane", [], { FY_SESSION_ID: 'made-up-ferret' }],
+  ] as const)
+    it(`asks nothing ${where}, though there is a terminal`, async () => {
+      const row = ASKING.find(({ plugin }) => plugin === 'plugins/runtimes');
+      if (row === undefined) throw new Error('no row to ask with');
+      const { seen, url } = daemon(row.answers ?? {});
+      const ran = await atTerminal(url, [...row.args, ...more], row.asks, 'y', { env });
+      expect(ran.asked, ran.screen).toBe(false);
+      expect(ran.code).not.toBe(0);
+      expect(seen.some(request => request.path.endsWith('/apply'))).toBe(false);
     });
 
   it('leaves out no plugin that asks: a new one needs a row here', async () => {
