@@ -3427,3 +3427,47 @@ describe('the wiring of forced job stopping, until it is built', () => {
     );
   });
 });
+
+/**
+ * `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` in warden.yaml do nothing today. PROOF (a): rg over packages/ finds `waitMinutes` only in the schema, the default,
+ * the settings form and its tests (no daemon file), and the wiring's `stopsJobs` is false (050-moves.feature.ts:159). PROOF (b), here: the same limited ferret with a blocking background job is refused the
+ * same way, with no move and no stop, at the shortest and the longest wait.
+ */
+describe('autoMove.forceStopBackground changes nothing while the wiring cannot stop jobs', () => {
+  it('should hold for the jobs the same way, stopping nothing, with force-stop on or off', async () => {
+    const run = async (forceStopBackground: boolean) => {
+      const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
+      const settings = config({ forceStopBackground });
+      await sweep(NOW, settings);
+      const outcome = await approve(settings);
+      return { outcome, moves: recorded.moves, stopped: recorded.stoppedFor };
+    };
+    const off = await run(false);
+    should(off.moves).deepEqual([]);
+    should(off.stopped).deepEqual([]);
+    should(await run(true)).deepEqual(off);
+  });
+});
+
+describe('autoMove.waitMinutes changes nothing', () => {
+  it('should refuse, move and stop the same whatever wait the file names', async () => {
+    // WITH a job that blocks the move (the wiring cannot stop jobs): the move is refused whatever the wait says.
+    const run = async (waitMinutes: number) => {
+      const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
+      const settings = config({ waitMinutes });
+      await sweep(NOW, settings);
+      const outcome = await approve(settings);
+      return {
+        outcome,
+        moves: recorded.moves,
+        stopped: recorded.stoppedFor,
+        events: recorded.events.map(event => event.type),
+      };
+    };
+    const shortest = await run(1);
+    should((shortest.outcome as { refused: string }).refused).containEql('its background jobs are still running');
+    should(shortest.moves).deepEqual([]);
+    should(shortest.stopped).deepEqual([]);
+    should(await run(60)).deepEqual(shortest);
+  });
+});

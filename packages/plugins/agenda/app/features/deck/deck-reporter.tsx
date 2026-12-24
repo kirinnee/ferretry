@@ -15,22 +15,20 @@ export function DeckReporter({
   readonly later: LaterAct | null;
 }) {
   // The page makes a new function on every render; the deck gets one that never changes for this item and calls the newest.
-  const newest = useRef(later);
-  newest.current = later;
-  // The act that was really pressed: once an item is put off its page draws with no Later, yet Undo and Change go on with that very act.
-  const kept = useRef<LaterAct | null>(null);
+  const newest = useRef({ version, later });
+  newest.current = { version, later };
   const canLater = later !== null;
   const stable = useRef<LaterAct>(until => {
-    const act = newest.current ?? kept.current;
-    if (act === null) return Promise.reject(new Error('This item cannot be put off.'));
-    return act(until).then(outcome => {
-      // Only an act the machine took is kept (an Undo ends it): a refused or unsure first Later keeps nothing.
-      if (outcome === 'sent') kept.current = until === null ? null : act;
-      return outcome;
-    });
+    const act = newest.current.later;
+    return act === null ? Promise.reject(new Error('This item cannot be put off.')) : act(until);
   });
   useEffect(() => {
-    deck.facts({ id, version, later: canLater ? stable.current : null });
+    deck.facts({
+      id,
+      version,
+      later: canLater ? stable.current : null,
+      capture: () => (newest.current.version === version ? newest.current.later : 'changed'),
+    });
   }, [deck, id, version, canLater]);
   return null;
 }
