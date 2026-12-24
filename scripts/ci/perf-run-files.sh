@@ -49,7 +49,14 @@ for file in "$@"; do
   echo "▶ perf ${share} file ${index}/${total}: ${file#./}"
   started="$(date +%s)"
   base="${FY_TEST_TMP_BASE:-}"
-  if grep -qxF -- "${file#./}" "${disk_list}"; then base=""; fi
+  # 0 = listed, 1 = not listed; anything else is a list that could not be read, never "not listed".
+  listed=0
+  grep -qxF -- "${file#./}" "${disk_list}" || listed=$?
+  case "${listed}" in
+  0) base="" ;;
+  1) ;;
+  *) echo "❌ ${disk_list} could not be read (grep exit ${listed})" >&2 && exit 2 ;;
+  esac
   # FY_TEST_GROUP names the file in the kill message; the group cap IS the file cap (one process per file).
   FY_TEST_TMP_BASE="${base}" FY_TEST_GROUP="${file#./}" FY_TEST_GROUP_SECONDS="${file_seconds}" FY_TEST_FILE_SECONDS="${file_seconds}" \
     ./scripts/test/swept.sh bun scripts/test/stall-watch.ts "${FY_TEST_STALL_SECONDS:-300}" -- \
