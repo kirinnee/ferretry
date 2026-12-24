@@ -203,6 +203,19 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # The devshell is built from a small folder of the files it depends on (scripts/local/devshell-source.sh, the
+    # list's one owner), so a new worktree does not copy the whole repository into /nix/store. This evaluates the
+    # shell from that folder and from the repository and fails when they differ: a nix file that starts reading
+    # anything outside the list is red here, never a silently stale shell. Needs `nix` (bun-script keeps the PATH).
+    a-devshell-inputs = {
+      enable = true;
+      name = "Devshell input list";
+      entry = bun-script "scripts/validate/devshell-inputs.sh";
+      files = "^(flake\\.(nix|lock)|nix/.*|\\.envrc|scripts/local/devshell-source\\.sh|scripts/validate/devshell-inputs\\.sh)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # The hosted relay is the one subsystem whose configuration meets its code only in production:
     # no test reads a wrangler config or a workflow's shell. Includes the adapter sources because
     # the gate cross-checks the routes and Durable Object classes they declare against the two.
