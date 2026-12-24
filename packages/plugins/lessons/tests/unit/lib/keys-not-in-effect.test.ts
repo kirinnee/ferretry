@@ -41,10 +41,10 @@ test('the file warns once, naming only the keys that are not at their default', 
   expect(both).toHaveLength(1);
   expect(both[0]).toMatchObject({
     message:
-      'Not in effect yet, so a change does nothing: how many lesson miners one run may start (maxMinersPerRun); the minutes between two lesson miners (minSpawnGapMinutes). A scan starts only when somebody starts one, with mining on or off. What limits a scan today: how many ferrets one run reads (maxFerretsPerRun) and how many go into one batch (batchSize).',
+      'Not in effect yet: how many lesson miners one run may start (maxMinersPerRun); the minutes between two lesson miners (minSpawnGapMinutes). This version does not use them; a later update may, with the values that stand here. A scan starts only when somebody starts one, with mining on or off. What limits a scan today: how many ferrets one run reads (maxFerretsPerRun) and how many go into one batch (batchSize).',
   });
   expect(JSON.stringify(LESSONS_FILE.notes?.({ maxMinersPerRun: 2, minSpawnGapMinutes: 7 }))).toContain(
-    'does nothing: the minutes between two lesson miners (minSpawnGapMinutes).',
+    'Not in effect yet: the minutes between two lesson miners (minSpawnGapMinutes). This version does not use it',
   );
   expect(LESSONS_FILE.notes?.({ maxMinersPerRun: 2, minSpawnGapMinutes: 30, enabled: true })).toEqual([]);
   const schedule = JSON.stringify(LESSONS_FILE.notes?.({ enabled: false, intervalMinutes: 5 }));

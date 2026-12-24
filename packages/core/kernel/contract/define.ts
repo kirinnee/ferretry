@@ -407,8 +407,11 @@ export function notInEffectYet(settings: readonly string[], instead?: string): r
   if (settings.length === 0) return [];
   return [
     {
-      message: `Not in effect yet, so a change does nothing: ${settings.join('; ')}.${instead === undefined ? '' : ` ${instead}`}`,
-      fix: 'They change nothing today, so do not rely on them. Nothing else needs doing; take them out if you do not want this reminder.',
+      message: `Not in effect yet: ${settings.join('; ')}. ${settings.length === 1 ? 'This version does not use it; a later update may, with the value that stands here.' : 'This version does not use them; a later update may, with the values that stand here.'}${instead === undefined ? '' : ` ${instead}`}`,
+      fix:
+        settings.length === 1
+          ? 'Do not rely on it today. Write only a value that may hold later, or take it out.'
+          : 'Do not rely on them today. Write only values that may hold later, or take them out.',
     },
   ];
 }

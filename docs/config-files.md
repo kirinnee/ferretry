@@ -1057,8 +1057,7 @@ with a degraded banner when a board, the reports or the sweep could not be read.
 ## Settings that are saved but not in effect
 
 A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning
-(`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "Not in effect yet, so a
-change does nothing: how many lesson miners one run may start (maxMinersPerRun)." It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
+(`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "Not in effect yet: how many lesson miners one run may start (maxMinersPerRun). This version does not use it; a later update may, with the value that stands here." (several keys: "does not use them" and "the values that stand here"; the update is never promised, so a high amount written today is not a safe yes) It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
 key goes on this list only with two proofs: the trace of why it has no effect (no code reads it, or what reads it is wired so that it does nothing), and a
 test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `maxMinersPerRun` and
 `minSpawnGapMinutes`; `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
