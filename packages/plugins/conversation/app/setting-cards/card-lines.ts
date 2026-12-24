@@ -3,7 +3,7 @@
  * command (checked again against this app's own list), what this device holds now, and what its person kept before
  * (`kept-changes.ts`). What the command printed is never read. Pure.
  */
-import type { SettingHere } from '@ferretry/app';
+import type { SettingBinding, SettingHere } from '@ferretry/app';
 import { readSettingRequests, type SettingRequest, steppedValue, valueLabel } from '@ferretry/kernel/manifest';
 import type { ConversationRowFyCommand } from '../../contract/index.ts';
 import type { KeptChange } from './kept-changes.ts';
@@ -90,6 +90,15 @@ export const deviceState = (asked: readonly AskedSetting[]): string =>
     }),
   );
 
+/** The value as the press saw it; a note this device cannot read (browser storage can hold anything) is not a reason to fail the row. */
+function ownValue(binding: SettingBinding, mark: string, now: string): string {
+  try {
+    return binding.readAt?.(mark) ?? now;
+  } catch {
+    return now;
+  }
+}
+
 /** `picked`: the value the person moved the card to with − and +, before pressing. */
 export function lineOf(asked: AskedSetting, record: KeptChange | undefined, picked: string | undefined): CardLine {
   const { binding } = asked.here;
@@ -98,7 +107,7 @@ export function lineOf(asked: AskedSetting, record: KeptChange | undefined, pick
   const now = binding.read();
   if (record !== undefined && record.undone !== true) {
     // What the press changed, seen as it saw it: a window turned to another width since does not make it another's.
-    const own = record.mark === undefined ? now : (binding.readAt?.(record.mark) ?? now);
+    const own = record.mark === undefined ? now : ownValue(binding, record.mark, now);
     return say(record.value === own ? { kind: 'kept', now: own, record } : { kind: 'changed', now });
   }
   // Once pressed, the value is the pressed one for good: "one step slower" is a step from the value it was asked at.
@@ -183,8 +192,10 @@ export async function keepEverywhere(lines: readonly CardLine[], at: number): Pr
         }
       }
       const why = error instanceof Error ? error.message : 'the machine did not take it';
+      // A write whose answer was lost may have been kept: that is said as it is, never as "nothing was changed".
+      const unsure = error instanceof Error && (error as { maybeKept?: unknown }).maybeKept === true;
       throw new Error(
-        `${stuck.length === 0 ? 'Nothing was changed.' : `Look at ${stuck.join(', ')} in Settings: it could not be put back.`} ${here.decl.title}: ${why}`,
+        `${unsure ? '' : stuck.length === 0 ? 'Nothing was changed. ' : `Look at ${stuck.join(', ')} in Settings: it could not be put back. `}${here.decl.title}: ${why}`,
       );
     }
   }

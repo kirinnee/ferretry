@@ -76,7 +76,7 @@ describe('SettingCard', () => {
     expect(speed.value).toBe('1.0');
     expect(card().dataset['settingCard']).toBe('kept');
     expect(view.container.querySelector('[role="status"]')?.textContent).toBe(
-      'Changed on this device: Reading speed 1.0x.',
+      'Changed on this device: Reading speed: 1.0x.',
     );
     expect(document.activeElement).toBe(button('Undo'));
     await press('Undo');

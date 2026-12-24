@@ -28,10 +28,27 @@ function rig(options: { viewport?: Viewport; base?: Layout; shared?: boolean } =
   let viewport: Viewport = options.viewport ?? 'wide';
   let base = options.base ?? DEFAULT_LAYOUT;
   // The machine: the one key the card writes, and the text of its `layout.yaml` that goes with it.
-  const machine = { raw: undefined as string | undefined, patches: [] as unknown[], puts: [] as string[], reads: 0 };
-  const fileText = (): string =>
-    machine.raw === undefined ? 'overrides: {}\n' : `overrides:\n  nav:\n    side: ${machine.raw}\n`;
-  const served = (): Layout => withSide((machine.raw as 'left' | 'bottom' | undefined) ?? 'left');
+  const machine = {
+    raw: undefined as string | undefined,
+    phoneRaw: undefined as string | undefined,
+    patches: [] as unknown[],
+    puts: [] as string[],
+    reads: 0,
+    /** Runs at every read of the file: another device may write between two of this device's steps. */
+    onRead: undefined as (() => void) | undefined,
+    /** The machine takes a change and its answer is lost on the way. */
+    loseAnswer: false,
+  };
+  const fileText = (): string => {
+    const lines = ['overrides:'];
+    if (machine.raw !== undefined) lines.push('  nav:', `    side: ${machine.raw}`);
+    if (machine.phoneRaw !== undefined) lines.push('  phone:', '    nav:', `      side: ${machine.phoneRaw}`);
+    return lines.length === 1 ? 'overrides: {}\n' : `${lines.join('\n')}\n`;
+  };
+  const served = (): Layout => ({
+    ...withSide((machine.raw as 'left' | 'bottom' | undefined) ?? 'left'),
+    ...(machine.phoneRaw === undefined ? {} : { phone: { nav: { side: machine.phoneRaw as 'left' | 'bottom' } } }),
+  });
   const failing = { read: false };
   const quiet = {
     subscribe:
@@ -48,8 +65,11 @@ function rig(options: { viewport?: Viewport; base?: Layout; shared?: boolean } =
       expect(route).toBe('PATCH /v1/layouts/current');
       const body = init?.body as { changes: { path: string; value: string }[] };
       machine.patches.push(body);
-      const change = body.changes[0];
-      if (change?.path === 'nav.side') machine.raw = change.value;
+      for (const change of body.changes) {
+        if (change.path === 'nav.side') machine.raw = change.value;
+        if (change.path === 'phone.nav.side') machine.phoneRaw = change.value;
+      }
+      if (machine.loseAnswer) throw new Error('the answer was lost');
       return { current: served() } as A;
     },
   };
@@ -59,6 +79,7 @@ function rig(options: { viewport?: Viewport; base?: Layout; shared?: boolean } =
       if (route === 'GET /v1/config/file') {
         if (failing.read) throw new Error('This device may not read that file.');
         machine.reads += 1;
+        machine.onRead?.();
         return { path: 'layout.yaml', exists: true, text: fileText(), etag: `e${String(machine.reads)}` } as A;
       }
       expect(route).toBe('PUT /v1/config/file');
@@ -66,6 +87,7 @@ function rig(options: { viewport?: Viewport; base?: Layout; shared?: boolean } =
       expect(body.path).toBe('layout.yaml');
       machine.puts.push(body.text);
       machine.raw = overrideIn(body.text, 'nav.side');
+      machine.phoneRaw = overrideIn(body.text, 'phone.nav.side');
       return { path: 'layout.yaml', etag: 'e-new', outcome: 'applied' } as A;
     },
   };
@@ -104,10 +126,37 @@ describe('the key in force at this width', () => {
     const { menu, layouts } = rig();
     expect(menu?.read()).toBe('side');
     menu?.write('bottom');
-    expect(layouts.snapshot()).toEqual({ nav: { side: 'bottom' } });
+    // The phones stay where they are: their key is written beside it, with what a phone shows today.
+    expect(layouts.snapshot()).toEqual({ nav: { side: 'bottom' }, phone: { nav: { side: 'left' } } });
     expect(menu?.read()).toBe('bottom');
     menu?.write('side');
-    expect(layouts.snapshot()).toEqual({ nav: { side: 'left' } });
+    expect(layouts.snapshot()).toEqual({ nav: { side: 'left' }, phone: { nav: { side: 'left' } } });
+    expect(menu?.read()).toBe('side');
+  });
+
+  test('a wide press leaves a phone where it was: read at the phone width, it is unchanged', () => {
+    const { menu, density, at } = rig();
+    menu?.write('bottom');
+    density?.write('compact');
+    at('phone');
+    expect([menu?.read(), density?.read()]).toEqual(['side', 'comfortable']);
+  });
+
+  test('a phone that already has its own key (this device’s or the layout’s) is left alone', () => {
+    const own = rig();
+    own.layouts.set(DEFAULT_LAYOUT, 'phone.nav.side', 'bottom');
+    own.menu?.write('bottom');
+    expect(own.layouts.snapshot()).toEqual({ nav: { side: 'bottom' }, phone: { nav: { side: 'bottom' } } });
+    const layoutOwn = rig({ base: withSide('left', { phone: { nav: { side: 'bottom' } } as Layout['phone'] }) });
+    layoutOwn.menu?.write('side');
+    expect(layoutOwn.layouts.snapshot()).toEqual({ nav: { side: 'left' } });
+  });
+
+  test('a phone press never touches the wide key', () => {
+    const { menu, layouts, at } = rig({ viewport: 'phone' });
+    menu?.write('bottom');
+    expect(layouts.snapshot()).toEqual({ phone: { nav: { side: 'bottom' } } });
+    at('wide');
     expect(menu?.read()).toBe('side');
   });
 
@@ -179,14 +228,25 @@ describe('Undo', () => {
     expect(layouts.snapshot()).toEqual({ nav: { side: 'left' }, density: 'compact' });
   });
 
+  test('removes the phone key a wide press wrote beside, and the empty objects, with the wide key', () => {
+    const { menu, layouts, storage } = rig();
+    const mark = menu?.mark?.() as string;
+    menu?.write('bottom');
+    expect(layouts.snapshot()).toEqual({ nav: { side: 'bottom' }, phone: { nav: { side: 'left' } } });
+    menu?.restore?.(mark);
+    expect(layouts.snapshot()).toEqual({});
+    expect(storage.entries()).toEqual({});
+  });
+
   test('reads the setting at the width it was pressed at, so a window turned since is still its own change', () => {
     const { menu, at } = rig({ viewport: 'wide' });
     menu?.write('bottom');
     const mark = menu?.mark?.() ?? '';
     at('phone');
-    expect(menu?.read()).toBe('bottom');
-    menu?.write('side');
+    // The phone stays as it was; a press at the phone width is its own.
     expect(menu?.read()).toBe('side');
+    menu?.write('bottom');
+    expect(menu?.read()).toBe('bottom');
     expect(menu?.readAt?.(mark)).toBe('bottom');
     at('wide');
     expect(menu?.readAt?.(mark)).toBe('bottom');
@@ -248,10 +308,23 @@ describe('On all my devices', () => {
     const { menu, layouts, machine } = rig();
     layouts.set(DEFAULT_LAYOUT, 'nav.side', 'left');
     const mark = await menu?.everywhere?.write('bottom');
-    expect(machine.patches).toEqual([{ changes: [{ path: 'nav.side', value: 'bottom' }] }]);
+    // One step: the wide key, and the phone's beside it at what a phone shows today.
+    expect(machine.patches).toEqual([
+      {
+        changes: [
+          { path: 'nav.side', value: 'bottom' },
+          { path: 'phone.nav.side', value: 'left' },
+        ],
+      },
+    ]);
     expect(layouts.snapshot()).toEqual({});
     expect(menu?.read()).toBe('bottom');
-    expect(JSON.parse(mark as string)).toEqual({ path: 'nav.side', device: 'left', shared: null });
+    expect(JSON.parse(mark as string)).toEqual({
+      path: 'nav.side',
+      device: 'left',
+      shared: null,
+      beside: { path: 'phone.nav.side', device: null, value: 'left', shared: null },
+    });
   });
 
   test('on a phone it is the phone’s key', async () => {
@@ -268,7 +341,9 @@ describe('On all my devices', () => {
     // The machine's file has no side again, as it had none, and this device has the key it had.
     expect(machine.puts).toHaveLength(1);
     expect(overrideIn(machine.puts[0] as string, 'nav.side')).toBeUndefined();
+    expect(overrideIn(machine.puts[0] as string, 'phone.nav.side')).toBeUndefined();
     expect(machine.raw).toBeUndefined();
+    expect(machine.phoneRaw).toBeUndefined();
     expect(layouts.snapshot()).toEqual({ nav: { side: 'left' } });
     expect(menu?.read()).toBe('side');
   });
@@ -294,6 +369,53 @@ describe('On all my devices', () => {
     machine.raw = 'left';
     await expect(menu?.everywhere?.undo(mark, 'bottom')).rejects.toThrow('Another device changed it');
     expect(machine.puts).toEqual([]);
+  });
+
+  test('Undo takes the read and the write as one step: a change between them is not written over', async () => {
+    const { menu, machine } = rig();
+    const mark = (await menu?.everywhere?.write('bottom')) as string;
+    // Another device writes after the served layout was compared and before the file is read.
+    let reads = 0;
+    machine.onRead = () => {
+      reads += 1;
+      if (reads === 1) machine.raw = 'left';
+    };
+    await expect(menu?.everywhere?.undo(mark, 'bottom')).rejects.toThrow('Another device changed it');
+    expect(machine.puts).toEqual([]);
+  });
+
+  test('a lost answer to the write is looked up in the file: it was kept, so it goes on', async () => {
+    const { menu, machine } = rig();
+    machine.loseAnswer = true;
+    const mark = await menu?.everywhere?.write('bottom');
+    expect(machine.raw).toBe('bottom');
+    expect(JSON.parse(mark as string).path).toBe('nav.side');
+  });
+
+  test('a lost answer with the file unreadable is said as "may not have been kept", never "nothing was changed"', async () => {
+    const { menu, machine, failing } = rig();
+    machine.loseAnswer = true;
+    machine.onRead = () => {
+      if (machine.reads === 1) failing.read = true;
+    };
+    const failed = menu?.everywhere?.write('bottom');
+    await expect(failed).rejects.toThrow('may not have been kept');
+  });
+
+  test('a refused write that reached nothing keeps the refusal', async () => {
+    const { menu, machine } = rig();
+    machine.loseAnswer = true;
+    machine.onRead = () => {
+      // The machine did not take it: the file still shows the old key.
+      machine.raw = undefined;
+    };
+    await expect(menu?.everywhere?.write('bottom')).rejects.toThrow('the answer was lost');
+  });
+
+  test('on a phone it writes no wide key beside', async () => {
+    const { menu, machine } = rig({ viewport: 'phone' });
+    await menu?.everywhere?.write('bottom');
+    expect(machine.patches).toEqual([{ changes: [{ path: 'phone.nav.side', value: 'bottom' }] }]);
   });
 
   test('Undo refuses when this device chose its own since', async () => {

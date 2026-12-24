@@ -191,13 +191,16 @@ export function SettingCard({
     setFailure(undefined);
     setOpened(true);
     setHeight(card.current?.getBoundingClientRect().height);
-    focusNext.current = true;
     setBusy(true);
     run()
       .catch((error: unknown) =>
         setFailure(error instanceof Error ? error.message : 'It did not work. Nothing was changed.'),
       )
-      .finally(() => setBusy(false));
+      .finally(() => {
+        // Asked for together with the end of the wait: the button to focus is a disabled one until then.
+        focusNext.current = true;
+        setBusy(false);
+      });
   };
   const use = (): void => act(() => record.keep(keepLines(offered, now())));
   const useEverywhere = (): void =>
@@ -263,7 +266,13 @@ export function SettingCard({
   const notes = [
     ...new Set(lines.flatMap(({ asked: { here } }) => (here.decl.note === undefined ? [] : [here.decl.note]))),
   ];
-  const forgets = kept.some(line => line.asked.here.binding?.kept?.() === false);
+  // A line kept on the machine for every device does not depend on what this browser stores.
+  const forgets = kept.some(
+    line =>
+      line.state.kind === 'kept' &&
+      line.state.record.scope !== 'everywhere' &&
+      line.asked.here.binding?.kept?.() === false,
+  );
   const href = asked[0]?.here.href;
   const only = offered.length === 1 && asked.length === 1 ? offered[0] : undefined;
   return (
@@ -360,7 +369,7 @@ export function SettingCard({
 const targetText = ({ asked, state }: CardLine): string =>
   state.kind === 'offer' || state.kind === 'already' ? shown(asked.here, state.target) : '';
 const spoken = ({ asked, state }: CardLine): string =>
-  state.kind === 'kept' ? `${asked.here.decl.title} ${shown(asked.here, state.now)}` : asked.here.decl.title;
+  state.kind === 'kept' ? `${asked.here.decl.title}: ${shown(asked.here, state.now)}` : asked.here.decl.title;
 
 function Line({
   line,
