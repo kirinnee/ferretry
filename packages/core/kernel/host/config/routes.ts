@@ -17,7 +17,9 @@ import { parseBody } from '../../contract/body.ts';
 import { ApiError, errorResponse, headerValue, jsonResponse, queryValue } from '../../contract/http.ts';
 import type { ConfigFileIssue, ConfigFilesWriter, ConfigTarget } from '../../contract/ports.ts';
 import type { RouteHandler } from '../../contract/route.ts';
+import type { SettableDecl } from '../../manifest/settables.ts';
 import { currentActor, currentStanding } from '../call-scope.ts';
+import { changedSettings } from './changed-settings.ts';
 import { countProblems } from './check.ts';
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
 import type { HeldRequests } from './held-requests.ts';
@@ -45,6 +47,8 @@ export interface ConfigRouteSources {
   readonly home: string;
   /** The binary's name, for the sentences that name a command. */
   readonly binary: string;
+  /** Every setting a manifest declares: which of them the last change of a file moved is said with it. Absent: none. */
+  readonly settables?: readonly SettableDecl[];
   /** The raiser of the owner's Requests for held edits: the person's own save claims itself, so it is never "nobody's". */
   readonly held?: Pick<HeldRequests, 'writing'>;
 }
@@ -164,6 +168,16 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
           : shown.kind === 'shown'
             ? [shown.text, [...found, ...hiddenValueIssues(read.path, shown.hidden, sources.binary)]]
             : [withheldComment(shown.reason), [...found, withheldIssue(read.path, shown.reason)]];
+      const changed =
+        read.before === undefined || state !== 'ok' || shown?.kind === 'withheld'
+          ? undefined
+          : changedSettings(
+              sources.settables ?? [],
+              read.path,
+              read.before,
+              each => shownConfigText(target.def, read.path, each, sources.binary),
+              shown?.text,
+            );
       return jsonResponse({
         path: read.path,
         absolutePath: `${sources.home}/config/${read.path}`,
@@ -175,6 +189,7 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
         etag: read.etag,
         state,
         issues,
+        ...(changed === undefined ? {} : { changed }),
       });
     },
 

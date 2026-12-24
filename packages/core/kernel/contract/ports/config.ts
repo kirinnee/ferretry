@@ -336,6 +336,18 @@ export interface ConfigFileIssue {
 }
 
 /** A config file as it is on disk, for an editor: its text, etag and state. */
+/** The version of a file that counted before the one in effect, for an Undo; kept only for a file that holds a declared setting. */
+export interface ConfigBefore {
+  /** `null`: there was no file. */
+  readonly text: string | null;
+  /** When it was replaced, epoch ms. */
+  readonly at: number;
+  /** The ferret whose own config door wrote what replaced it. */
+  readonly ferret?: string;
+  /** What replaced it was found in the file: an editor's save, by nobody the daemon can name. */
+  readonly found?: true;
+}
+
 export interface ConfigFileRead {
   readonly path: string;
   readonly exists: boolean;
@@ -351,6 +363,8 @@ export interface ConfigFileRead {
    * disk's, and a hand-written file there may be one that the kernel refused because reading it would never end.
    */
   readonly written?: unknown;
+  /** What the text on disk replaced; absent when that is not known, or while the text on disk is not the one in effect. */
+  readonly before?: ConfigBefore;
 }
 
 /** An edit held for the owner (the tighter version stays in effect until it is confirmed or discarded). */
@@ -402,6 +416,8 @@ export interface ConfigFilesWriter {
        * the owner and neither `confirmedLoosening` nor a judge confirms it (NN2).
        */
       readonly byAgent?: true;
+      /** The ferret an agent's write is by, for the chat's box about the change (`ConfigBefore.ferret`). It decides nothing. */
+      readonly ferret?: string;
     },
   ): Promise<ConfigWriteOutcome>;
   remove(

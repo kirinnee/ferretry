@@ -22,9 +22,11 @@ import type { ToolCall, TranscriptEntry } from '../chat/transcript-entries.ts';
 
 export interface ChangedSetting {
   readonly here: SettingHere;
-  /** What the ferret set; `undefined` for a text only the printed line told of, which gives its `mark`. */
+  /** What the ferret set; `undefined` for a text only the printed line told of, which gives its `mark`, and for a key it took out. */
   readonly value: string | undefined;
   readonly mark?: string;
+  /** The ferret took the key out, and a file without it means no fixed value. */
+  readonly gone?: true;
   /** What was there before: `null` when the key was not in the file, `undefined` when nobody here knows. */
   readonly old: string | null | undefined;
 }
@@ -36,9 +38,11 @@ export interface ComputerChange {
   readonly settings: readonly ChangedSetting[];
   /** Nothing but printed text says so: it counts only when the file holds what the line says (`computer-card.tsx`). */
   readonly told?: true;
+  /** The daemon found the change in the file: an editor's save, by nobody it can name. */
+  readonly found?: true;
 }
 
-const takes = (decl: SettableDecl, word: string): boolean => {
+export const takesWord = (decl: SettableDecl, word: string): boolean => {
   const read = readSettingRequests([decl.name, word], [decl]);
   const change = read.ok ? read.requests[0]?.change : undefined;
   return change?.kind === 'value' && change.value === word;
@@ -60,9 +64,9 @@ const changedOf = (
     return printed.cut && asked !== undefined ? { here, value: asked, old: undefined } : undefined;
   const value = asked ?? answer.value;
   // An answer to another request, or to none: nothing it says is used.
-  if (value === undefined || (answer.value !== undefined && answer.value !== value) || !takes(decl, value))
+  if (value === undefined || (answer.value !== undefined && answer.value !== value) || !takesWord(decl, value))
     return undefined;
-  return { here, value, old: answer.old === null || takes(decl, answer.old) ? answer.old : undefined };
+  return { here, value, old: answer.old === null || takesWord(decl, answer.old) ? answer.old : undefined };
 };
 
 /** The changes that only the printed lines of `call` tell of; `named` are the settings its readable commands named. */
@@ -77,9 +81,9 @@ const toldChanges = (
     const here = own.find(each => each.decl.name === name);
     const file = here?.decl.stored?.file;
     if (here === undefined || file === undefined || named.has(name)) continue;
-    if (value === undefined ? mark === undefined : !takes(here.decl, value)) continue;
+    if (value === undefined ? mark === undefined : !takesWord(here.decl, value)) continue;
     // With nothing to go back to, there is nothing this line could add to what Settings says.
-    if (old !== null && !takes(here.decl, old)) continue;
+    if (old !== null && !takesWord(here.decl, old)) continue;
     files.set(file, [...(files.get(file) ?? []), { here, value, old, ...(mark === undefined ? {} : { mark }) }]);
   }
   return [...files].map(([file, settings]) => ({
@@ -128,11 +132,21 @@ export function computerChanges(
   });
 }
 
+/** `before`: `null` when the key was not there, absent when the daemon can not say it. */
+interface FileChanged {
+  readonly at: string;
+  readonly ferret?: string | undefined;
+  readonly found?: true | undefined;
+  readonly settings: readonly { readonly name: string; readonly before?: string | null | undefined }[];
+}
+
 /** The file as this device read it. */
 export interface ReadFile {
   readonly root: unknown;
   /** `pending`: a change of it waits for the owner, and is what the text says. `invalid`: its last good version counts. */
   readonly state: string;
+  /** The last change of the file, as the daemon tells it (`docs/chat-settings.md`). */
+  readonly changed?: FileChanged;
 }
 
 export type ChangedState =
@@ -144,8 +158,10 @@ export type ChangedState =
   | 'other';
 
 /** Whether `now` is what the ferret set. */
-export const isWhatWasSet = ({ value, mark }: ChangedSetting, now: string | undefined): boolean =>
-  now !== undefined && (value === undefined ? settingMark(now) === mark : now === value);
+export const isWhatWasSet = ({ value, mark, gone }: ChangedSetting, now: string | undefined): boolean =>
+  gone === true
+    ? now === undefined
+    : now !== undefined && (value === undefined ? settingMark(now) === mark : now === value);
 
 export const stateOfChange = (
   setting: ChangedSetting,

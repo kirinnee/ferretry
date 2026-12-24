@@ -44,7 +44,22 @@ the button says what it would write ("Undo: back to 20").
 setting all the same. Then the printed line alone tells of it, and the box is drawn only when the file holds what the line says. A
 long text is known by a short mark, so an Undo is still refused once somebody changed it again.
 
-**Gap: a file changed another way** (`config_write`, `fy config write`, an editor) draws no box yet.
+## A file changed another way
+
+A ferret can also change a setting with `config_write`, an editor or a shell command. The same box stands under that row.
+
+1. When another version of a file with a declared setting comes into effect, the daemon keeps the ONE version it replaced, in a
+   record of its own (`state/kernel/config-before/`). The accepted record, which the holds stand on, is untouched. This record
+   may be lost: then there is no box, and nothing else changes.
+2. `GET /v1/config/file` then says `changed`: when, which declared settings moved and what they were, and `ferret` when a
+   ferret's own config door wrote it. A save found in the file says `found` instead: the daemon knows what changed, not who.
+   Of the old text nothing else leaves the daemon, and a value the read mask cuts is left out.
+3. The row that names the file and began last before that moment draws the box. For a `found` change it says "Changed in the
+   file packs.yaml."
+4. Undo is the same press as above.
+
+**Only the newest change of a file is known.** A box that is on the page says "changed again since"; after a reload an older
+change draws none. A change that waited and was allowed later is not tied to a row.
 
 A person who runs `fy setting set` in their own terminal changes the file as themselves, over `PUT /v1/config/file`.
 

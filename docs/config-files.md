@@ -302,6 +302,10 @@ so a last good version survives a restart and a confirmed loosening is not asked
 unreadable record reads as empty — every file judged against the defaults — which holds back any loosening
 until it is confirmed again.
 
+Of a file that holds a setting a ferret can change by name ([chat-settings.md](chat-settings.md)), the one version BEFORE is
+kept too, in a second record (`state/kernel/config-before/`), for the Undo in the chat. Nothing is judged by it, and losing it
+loses that Undo alone.
+
 The watcher reads a fingerprint of the tree (size, modification time and inode per file) when one of the
 tree's directories reports a file event, and every 30 seconds anyway for an event the platform lost — once
 a second where there are no file events — and loads after a 300 ms quiet period. Every directory is
@@ -440,7 +444,8 @@ left out.
 **What `GET /v1/config/file` says differs in three values from the fixed file-kind list it replaces**: `kind` is the id of the
 plugin that declares the file (it was a file-kind name such as `machine`), `schema` is the schema file's name
 (`updates.json`; it was a schema id such as `warden`), and a file that is not there yet begins as its modeline alone
-(there are no per-kind starter texts). The members, their types and the other values are unchanged, and no consumer reads
+(there are no per-kind starter texts). One member is new: `changed`, which declared settings the last change of the file moved
+([chat-settings.md](chat-settings.md)). The other members, their types and values are unchanged, and no consumer reads
 `kind` or `schema`. A confirmation names the held edit by its path and its FULL etag, and the daemon compares that etag
 with the disk inside its write queue, so a file that changed after the review is never confirmed.
 

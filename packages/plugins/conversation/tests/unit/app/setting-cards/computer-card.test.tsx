@@ -104,6 +104,16 @@ describe('ComputerSettingCard', () => {
     expect(card.button()?.textContent).toBe('Undo');
   });
 
+  test('a press keeps the height the card had: the chat under it does not jump', async () => {
+    const { view, press, text } = await draw(FILE, [lowered]);
+    const card = view.container.querySelector<HTMLElement>('[data-setting-card]') as HTMLElement;
+    expect(card.style.minHeight).toBe('');
+    card.getBoundingClientRect = () => ({ height: 152 }) as DOMRect;
+    await press();
+    expect(text()).toContain('Back at 5.');
+    expect(card.style.minHeight).toBe('152px');
+  });
+
   test('a key that was not there goes again', async () => {
     const card = await draw(FILE, [{ ...lowered, old: null }]);
     expect(card.button()?.textContent).toBe('Undo: back to 20');

@@ -4,12 +4,12 @@
  * desk too, and a card from last month says what is true today. It writes only on the person's press.
  */
 import { Button, RouteLink } from '@ferretry/app/ui';
-import { type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { SettingHere } from '@ferretry/app';
 import { valueLabel } from '@ferretry/kernel/manifest';
 import type { TranscriptEntry } from '../chat/transcript-entries.ts';
 import { useConversationClient } from '../client.ts';
-import { useComputerFile } from './computer-file.ts';
+import { type ComputerFile, useComputerFile } from './computer-file.ts';
 import {
   type ChangedSetting,
   type ComputerChange,
@@ -17,16 +17,64 @@ import {
   type ReadFile,
   stateOfChange,
 } from './computer-lines.ts';
+import {
+  changeOfWrite,
+  type FileWrite,
+  fileWritesOf,
+  lastWriteBefore,
+  noteWrite,
+  subscribeToWrites,
+} from './file-writes.ts';
 
 export function ComputerSettingCards({
   entry,
   settings,
+  ferret,
 }: {
   readonly entry: TranscriptEntry;
   readonly settings: readonly SettingHere[];
+  readonly ferret: string;
 }) {
   const changes = useMemo(() => computerChanges(entry, settings), [entry, settings]);
-  return changes.map(change => <ComputerSettingCard change={change} key={change.key} />);
+  const writes = useMemo(() => fileWritesOf(entry, settings), [entry, settings]);
+  return (
+    <>
+      {changes.map(change => (
+        <ComputerSettingCard change={change} key={change.key} />
+      ))}
+      {writes.map(write => (
+        <FileWriteCard ferret={ferret} key={write.key} settings={settings} write={write} />
+      ))}
+    </>
+  );
+}
+
+/**
+ * A call that may have written a configuration file: nothing until the daemon says that it changed a setting, then the same
+ * card. The daemon knows the newest change of a file alone, so what was seen is held here while the row is on the page; after
+ * a reload an older change draws no card.
+ */
+function FileWriteCard({
+  write,
+  ferret,
+  settings,
+}: {
+  readonly write: FileWrite;
+  readonly ferret: string;
+  readonly settings: readonly SettingHere[];
+}) {
+  const computer = useComputerFile(useConversationClient(), write.file);
+  const { file } = computer;
+  const [seen, setSeen] = useState<ComputerChange>();
+  useEffect(() => noteWrite(ferret, write), [ferret, write]);
+  const at = file === undefined || file === 'refused' ? Number.NaN : Date.parse(file.changed?.at ?? '');
+  const isLast = (): boolean => (lastWriteBefore(ferret, write.file, at) ?? write.from) <= write.from;
+  const mine = useSyncExternalStore(subscribeToWrites, isLast, isLast);
+  const change =
+    !mine || file === undefined || file === 'refused' ? undefined : changeOfWrite(write, ferret, settings, file);
+  if (change !== undefined && change.key !== seen?.key) setSeen(change);
+  const shown = change ?? seen;
+  return shown === undefined ? null : <ChangeCard change={shown} computer={computer} key={shown.key} />;
 }
 
 /** The longest old value the button says; the box says it in any case ("was …"). */
@@ -38,11 +86,22 @@ const oldLabel = ({ here: { decl }, old }: ChangedSetting): string => {
   return word === undefined ? 'not set' : valueLabel(decl, word);
 };
 
-export function ComputerSettingCard({ change: { file: path, settings, told } }: { readonly change: ComputerChange }) {
-  const { file, look, undo } = useComputerFile(useConversationClient(), path);
+export function ComputerSettingCard({ change }: { readonly change: ComputerChange }) {
+  return <ChangeCard change={change} computer={useComputerFile(useConversationClient(), change.file)} />;
+}
+
+function ChangeCard({
+  change: { file: path, settings, told, found },
+  computer: { file, look, undo },
+}: {
+  readonly change: ComputerChange;
+  readonly computer: ComputerFile;
+}) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [shown, setShown] = useState(told !== true);
+  /** How high the card was at the press: with its button gone it would shrink, and the chat under it would jump. */
+  const [height, setHeight] = useState<number>();
   const titleId = useId();
   const card = useRef<HTMLElement>(null);
   const read = file === undefined || file === 'refused' ? undefined : file;
@@ -63,6 +122,7 @@ export function ComputerSettingCard({ change: { file: path, settings, told } }: 
   const press = async (run: () => Promise<void>): Promise<void> => {
     setFailure(undefined);
     setBusy(true);
+    setHeight(card.current?.getBoundingClientRect().height);
     try {
       await run();
       // The button that was pressed goes away with what it did: a keyboard stays at this card.
@@ -83,6 +143,7 @@ export function ComputerSettingCard({ change: { file: path, settings, told } }: 
       data-transcript-density="message"
       ref={card}
       tabIndex={-1}
+      {...(height === undefined ? {} : { style: { minHeight: height } })}
     >
       <header className="fy-setting-head">
         <b id={titleId}>{only?.here.decl.title ?? `${String(settings.length)} settings`}</b>
@@ -103,6 +164,7 @@ export function ComputerSettingCard({ change: { file: path, settings, told } }: 
           {note}
         </p>
       ))}
+      {found === true ? <p className="fy-setting-note">Changed in the file {path}.</p> : null}
       {waits ? (
         <p className="fy-setting-note" data-tone="warn">
           It allows more than before, so it waits for you. Until you allow it, the old setting counts.
