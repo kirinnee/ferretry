@@ -19,6 +19,8 @@ import {
   type UpdatePlan,
   type UpdateReport,
 } from '@ferretry/plugin-updates/contract';
+import type { DaemonStartHandle } from '../daemon/ports.ts';
+import type { RecordedBind } from '../daemon/restart-bind.ts';
 import type { InstalledDaemonBinary } from './machine.ts';
 import type { IClockPort, IDaemonOutput, IDaemonPrompt, IServiceFilePort } from './machine.ts';
 import { formatElapsed, type IProgress, NO_PROGRESS } from './progress.ts';
@@ -80,6 +82,12 @@ export interface DaemonUpdaterDeps {
   readonly pollMs?: number;
   /** What a long update shows while it works. Absent, it shows nothing. */
   readonly progress?: IProgress;
+}
+
+/** What the first restart of an update learned, for its way back. */
+interface RestartRecord {
+  incumbent: RecordedBind | undefined;
+  launched: DaemonStartHandle | undefined;
 }
 
 /** Raised for an update refused before anything changed; the message is the whole story. */
@@ -720,8 +728,14 @@ export class DaemonUpdater {
           : `run ${this.deps.clientName} daemon install from a new shell to point the service at ${applied.daemonPath}`;
       return await this.#commit(applied, `${name} updated to ${installed}${newer}; it was not running — ${next}`);
     }
-    const failure = await this.#restartInto(intent, applied.daemonPath, installed, options);
-    if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options);
+    // What the first restart learns: the address of the very process it stops (read inside the claim, before the stop,
+    // so it survives a start that fails) and the process it launched. A failed update restarts a second time, and then
+    // nothing answers any more.
+    const restarted: RestartRecord = { incumbent: undefined, launched: undefined };
+    const failure = await this.#restartInto(intent, applied.daemonPath, installed, options, restarted);
+    if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options, restarted.incumbent);
+    const moved = await this.deps.lifecycle.movedFrom?.(restarted.incumbent);
+    if (moved !== undefined) this.deps.out.warn(moved);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
     return await this.#commit(applied, `${name} updated ${intent.current} → ${installed}${newer} in ${took}`);
   }
@@ -752,12 +766,18 @@ export class DaemonUpdater {
     daemonPath: string,
     installed: string,
     options: DaemonUpdateOptions,
+    restarted: RestartRecord,
   ): Promise<string | undefined> {
     try {
       if (daemonPath === intent.daemon.path) {
         const ferretsKeepRunning = await this.#midTurn();
         this.#guardRestart(intent, daemonPath, options);
-        await this.deps.lifecycle.restart({ ferretsKeepRunning });
+        restarted.launched = await this.deps.lifecycle.restart({
+          ferretsKeepRunning,
+          onIncumbent: bind => {
+            restarted.incumbent = bind;
+          },
+        });
       } else {
         this.#guardRestart(intent, daemonPath, options);
         await this.deps.lifecycle.installAt(daemonPath);
@@ -766,18 +786,26 @@ export class DaemonUpdater {
       if (error instanceof DaemonUpdateRefusedError) throw error;
       return `the new ${this.deps.daemonName} did not start: ${errorText(error)}`;
     }
-    return (await this.#serves(installed))
+    return (await this.#serves(installed, this.deps.lifecycle, restarted.launched))
       ? undefined
       : `the new ${this.deps.daemonName} did not report ${installed} within ${String(Math.round(this.healthTimeoutMs / 1_000))}s`;
   }
 
-  /** Poll `/healthz` until it reports `version`, or the health deadline passes. */
-  async #serves(version: string, lifecycle = this.deps.lifecycle): Promise<boolean> {
+  /**
+   * Poll `/healthz` until it reports `version`, or the health deadline passes. With `launched` (the process a restart
+   * started) only that process counts, wherever else something answers; `at` asks at exactly the saved address.
+   */
+  async #serves(
+    version: string,
+    lifecycle = this.deps.lifecycle,
+    launched?: DaemonStartHandle,
+    at?: RecordedBind,
+  ): Promise<boolean> {
     const deadline = this.deps.clock.now() + this.healthTimeoutMs;
-    if ((await lifecycle.probe())?.version === version) return true;
+    if ((await lifecycle.probe(launched, at))?.version === version) return true;
     this.progress.start(`Waiting for ${this.deps.daemonName} to report ${version}`);
     while (true) {
-      if ((await lifecycle.probe())?.version === version) {
+      if ((await lifecycle.probe(launched, at))?.version === version) {
         this.progress.succeed();
         return true;
       }
@@ -794,8 +822,10 @@ export class DaemonUpdater {
     applied: Extract<Applied, { kind: 'applied' }>,
     why: string,
     options: DaemonUpdateOptions,
+    incumbent?: RecordedBind,
   ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
     this.progress.start(`Rolling back to ${intent.current}`);
+    let launched: DaemonStartHandle | undefined;
     const cannot = await applied.undo();
     if (cannot !== undefined) {
       return { outcome: 'failed', message: `${why}; ${cannot} — see ${this.deps.clientName} daemon logs` };
@@ -807,7 +837,12 @@ export class DaemonUpdater {
     try {
       if (applied.daemonPath === intent.daemon.path) {
         this.#guardRestart(intent, applied.daemonPath, options);
-        await this.deps.lifecycle.restart();
+        // The old build still serves (a restart refused before the stop never touched it): it is not restarted again.
+        // It is asked at the SAVED address and must be the very process that was serving: with no home named and its run
+        // record gone, the general lookup falls back to 7457, where ANOTHER daemon of the old version may answer.
+        const standing = await this.deps.lifecycle.probe(undefined, incumbent);
+        if (standing?.version !== intent.current || (incumbent !== undefined && standing.pid !== incumbent.pid))
+          launched = await this.deps.lifecycle.restart(incumbent === undefined ? undefined : { returnTo: incumbent });
       }
     } catch (error: unknown) {
       return {
@@ -815,7 +850,8 @@ export class DaemonUpdater {
         message: `${why}; rolled back, but ${intent.current} did not start: ${errorText(error)}`,
       };
     }
-    if (!(await this.#serves(intent.current))) {
+    // The old build may write no run record (v4): it is asked at the SAVED address and judged by the process launched.
+    if (!(await this.#serves(intent.current, this.deps.lifecycle, launched, incumbent))) {
       return {
         outcome: 'failed',
         message: `${why}; rolled back, but ${intent.current} is not serving — see ${this.deps.clientName} daemon logs`,
