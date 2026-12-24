@@ -20,18 +20,13 @@ export const DEFAULT_HOSTED_APP_ORIGIN = 'https://ferretry-v5.pages.dev';
 /** The build define; absent in a source run and a test. */
 declare const __FY_HOSTED_APP_ORIGIN__: string | undefined;
 
-/**
- * The origin a build carries: the compiled define when it is a plain https origin, else the default. A define that is
- * not one (a path, a credential, another scheme) is ignored rather than trusted, because a link built on it would be
- * handed to a browser launcher; the build script refuses such a value earlier, with its reason.
- */
-export function hostedAppOrigin(compiled: string | undefined): string {
-  if (compiled === undefined || compiled.trim() === '') return DEFAULT_HOSTED_APP_ORIGIN;
+/** `origin` as a plain https origin (no path, query, fragment or credentials), or `undefined`. */
+function plainOrigin(text: string): string | undefined {
   let url: URL;
   try {
-    url = new URL(compiled);
+    url = new URL(text);
   } catch {
-    return DEFAULT_HOSTED_APP_ORIGIN;
+    return undefined;
   }
   const plain =
     url.protocol === 'https:' &&
@@ -40,10 +35,61 @@ export function hostedAppOrigin(compiled: string | undefined): string {
     url.pathname === '/' &&
     url.search === '' &&
     url.hash === '';
-  return plain ? url.origin : DEFAULT_HOSTED_APP_ORIGIN;
+  return plain ? url.origin : undefined;
+}
+
+/**
+ * The origin a build carries: the compiled define when it is a plain https origin, else the default. A define that is
+ * not one (a path, a credential, another scheme) is ignored rather than trusted, because a link built on it would be
+ * handed to a browser launcher; the build script refuses such a value earlier, with its reason.
+ */
+export function hostedAppOrigin(compiled: string | undefined): string {
+  if (compiled === undefined || compiled.trim() === '') return DEFAULT_HOSTED_APP_ORIGIN;
+  return plainOrigin(compiled) ?? DEFAULT_HOSTED_APP_ORIGIN;
 }
 
 /** The hosted app's origin for THIS build. */
 export const HOSTED_APP_ORIGIN = hostedAppOrigin(
   typeof __FY_HOSTED_APP_ORIGIN__ === 'string' ? __FY_HOSTED_APP_ORIGIN__ : undefined,
 );
+
+/**
+ * THE ADDRESSES A BUILD ALSO ACCEPTS, beside the main one (owner decision, 2026-12-23: accept two). A BUILD CONSTANT: never read from a
+ * setting, from the environment of a running daemon or from the network, because an address that decides who may unlock a machine must
+ * not be one a process can be talked into. EMPTY today; a second name goes here, in the first release that carries it, and a daemon
+ * knows only the addresses it was built with. The main address above is the only one a link, a notice or a catalog names.
+ */
+export const ALSO_ACCEPTED_HOSTED_APP_ORIGINS: readonly string[] = [];
+
+/** The main address first, then each plain https address of `also` once. An entry that is not a plain https origin is dropped, never trusted. */
+export function acceptedHostedAppOrigins(main: string, also: readonly string[]): readonly string[] {
+  const accepted = [main];
+  for (const entry of also) {
+    const origin = plainOrigin(entry);
+    if (origin !== undefined && !accepted.includes(origin)) accepted.push(origin);
+  }
+  return accepted;
+}
+
+/**
+ * EVERY address this build ACCEPTS: a passkey and its step-up, the direct and tunnel connection, registry member passkeys, the browsers'
+ * pairing-screen guard. Everything that ACCEPTS asks this one list; everything that SAYS an address (a link) uses
+ * {@link HOSTED_APP_ORIGIN}. A place that tests against the main address alone refuses the second one.
+ */
+export const ACCEPTED_HOSTED_APP_ORIGINS: readonly string[] = acceptedHostedAppOrigins(
+  HOSTED_APP_ORIGIN,
+  ALSO_ACCEPTED_HOSTED_APP_ORIGINS,
+);
+
+/** Whether this build accepts a page at `origin`. */
+export function isAcceptedHostedAppOrigin(
+  origin: string,
+  accepted: readonly string[] = ACCEPTED_HOSTED_APP_ORIGINS,
+): boolean {
+  return accepted.includes(origin);
+}
+
+/** "A" for one address, "A or B" for two: the words of "serves only the hosted copy of the app, at ...". */
+export function servedAddressWords(accepted: readonly string[] = ACCEPTED_HOSTED_APP_ORIGINS): string {
+  return accepted.join(' or ');
+}

@@ -489,6 +489,19 @@ hosted app** (a passkey and each browser's device key belong to the address, so 
   A test build is known by its switch (`FY_TRY_INSTANCE=1`), not by the address: the same address without it is a real build. The origin itself is spelled in
   one module, `packages/core/kernel/contract/hosted-app.ts`, and `scripts/validate/hosted-app-origin.sh` refuses a second
   literal.
+- **One main address, and a list of others a build also accepts.** `hosted-app.ts` holds ONE main address (links, notices and the catalog
+  name only that one) and `ALSO_ACCEPTED_HOSTED_APP_ORIGINS`, a list that is part of the build (never a setting, the environment of a
+  running daemon or the network) and EMPTY today. Everything that ACCEPTS an address asks `ACCEPTED_HOSTED_APP_ORIGINS` (the main one
+  plus the list): passkeys and step-up, the direct and tunnel connection, registry member passkeys, the browsers' pairing-screen guard. A
+  daemon knows only the addresses it was built with, so a new name must be in the list of the first release that should accept it. The
+  same bytes and key are right at every address; a device key and a passkey belong to ONE address, so the same phone at the second one pairs
+  once more. The test build is stricter: exactly the preview's own address, never "any accepted one".
+- **The served bytes are checked at every accepted address.** `scripts/ci/check-served-app.sh <origin>` reads the signed list from that
+  address, proves its signature with the committed key, fetches EVERY listed file as a browser gets it and compares its SHA-256. A wrong
+  byte names the file and says a Cloudflare helper may have changed it: a name behind a Cloudflare zone can have Email Address
+  Obfuscation (on by default), analytics or script helpers rewrite the HTML, and the app refuses a file that is not the signed one.
+  `pwa-pages-v5.yaml` runs it after each deploy (job `served-app`, no secret) and `int-after.yaml` once a night (a helper can be switched
+  on later; that schedule fires only from the default branch).
 - **What keeps it from releasing, and where that stops.** `scripts/validate/release-guards.sh` holds the workflow files
   to `main`: Release is triggered only by CI on `main` (and a `workflow_run` workflow runs the DEFAULT branch's file, so
   main's copy governs and this branch's copy decides nothing), CD's `main-only` job proves a tag is on `main` before it

@@ -6,6 +6,7 @@ set -euo pipefail
 #
 #   hosted-app-origin.sh                 the origin this build links to (stdout)
 #   hosted-app-origin.sh --default       the default origin, read from the source module
+#   hosted-app-origin.sh --accepted      every address a build accepts, one per line: the default, then ALSO_ACCEPTED_HOSTED_APP_ORIGINS
 #   hosted-app-origin.sh --key-file      the release public key file this build signs and verifies against
 #   hosted-app-origin.sh --next-key-file the next-key file that goes with it
 #   hosted-app-origin.sh --try-instance  `true` for a TRY build (see below), else `false`
@@ -105,6 +106,12 @@ fi
 case "${1:-}" in
 '') printf '%s\n' "${origin}" ;;
 --default) printf '%s\n' "${default_origin}" ;;
+--accepted)
+  printf '%s\n' "${default_origin}"
+  # The list is one line in the source module (`= ['https://a', 'https://b'];`); an entry that is not a plain https origin is not listed.
+  also_line="$(sed -n "s/^export const ALSO_ACCEPTED_HOSTED_APP_ORIGINS: readonly string\[\] = \[\(.*\)\];$/\1/p" "${source_module}")"
+  grep -oE "'https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'" <<<"${also_line}" | tr -d "'" | grep -vxF "${default_origin}" || true
+  ;;
 --try-instance) printf '%s\n' "${try_instance}" ;;
 --key-file) key_file ;;
 --next-key-file)
@@ -127,15 +134,18 @@ case "${1:-}" in
   fi
   # ALWAYS both lines, the default app too: nothing downstream may read "no define" as "the default". The default app's key is
   # committed with the source, so a missing file is an error; a try app's key is committed on the branch that deploys it (a warning).
-  printf '__FY_HOSTED_APP_ORIGIN__="%s"\n' "${origin}"
+  # Everything is decided BEFORE anything is printed, so a refusal leaves no half answer.
+  key_define=''
   if [[ -f ${key} ]]; then
-    printf '__FY_HOSTED_APP_RELEASE_KEY__=%s\n' "$(json_string <"${key}")"
+    key_define="__FY_HOSTED_APP_RELEASE_KEY__=$(json_string <"${key}")"
   elif [[ ${origin} == "${default_origin}" ]]; then
     fail "${key} is missing: the default app's release key is committed with the source"
   else
     echo "⚠️  ${key} is not committed yet: this daemon will not trust the catalog ${origin} serves (commit the key)" >&2
   fi
+  printf '__FY_HOSTED_APP_ORIGIN__="%s"\n' "${origin}"
+  [[ -z ${key_define} ]] || printf '%s\n' "${key_define}"
   if [[ $try_instance == true ]]; then printf '__FY_TRY_INSTANCE__=true\n'; fi
   ;;
-*) fail "usage: hosted-app-origin.sh [--default | --key-file | --next-key-file | --try-instance | --defines]" ;;
+*) fail "usage: hosted-app-origin.sh [--default | --accepted | --key-file | --next-key-file | --try-instance | --defines]" ;;
 esac

@@ -647,6 +647,36 @@ jobs:
           wrangler pages deploy "${RUNNER_TEMP}/dist" \
             --project-name=ferretry-v5 --branch=rebuild/5.0 --commit-hash="${GITHUB_SHA}"
 
+  # The app a hosted ADDRESS serves is the signed release, byte for byte, at EVERY accepted address. It holds NO secret and no environment: it
+  # reads public files and the committed key (scripts/ci/check-served-app.sh). A name behind a Cloudflare zone may have its HTML rewritten
+  # (Email Address Obfuscation, analytics, script helpers); the app refuses any file whose SHA-256 is not the signed one. `deploy` must have
+  # SUCCEEDED (no status function here).
+  served-app:
+    timeout-minutes: 15
+    name: The served app is the signed release
+    needs: [gate, deploy]
+    if: github.ref == 'refs/heads/rebuild/preview' && needs.gate.outputs.deploy == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Check every accepted address
+        run: |
+          set -euo pipefail
+          origins="$(./scripts/ci/hosted-app-origin.sh --accepted)"
+          while IFS= read -r origin; do
+            # A fresh deploy takes a moment to reach every edge: three tries, a minute apart.
+            ok=0
+            for _ in 1 2 3; do
+              ./scripts/ci/check-served-app.sh "${origin}" && ok=1 && break
+              sleep 60
+            done
+            [ "${ok}" = 1 ] || exit 1
+          done <<<"${origins}"
+
   publish-build:
     timeout-minutes: 20
     name: Publish the build of this app
