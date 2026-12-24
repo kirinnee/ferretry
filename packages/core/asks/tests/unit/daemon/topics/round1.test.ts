@@ -158,10 +158,11 @@ describe('a rewrite and a reply to one agenda are never both half way through (G
       .registerSource({ apply: async () => 'applied' });
   });
 
-  test('a later reply is checked inside the same queue: it must fit the round', async () => {
+  // Replaces "it must fit the round": the owner said Later works on every open round (2026-12-23), so a choice round parks.
+  test('a later reply is checked inside the same queue and parks any open round', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: CHOICE, after: 'It goes out.' }]);
-    expect((await answer(made.id, made.etag, { type: 'later', until: FAR })).status).toBe(400);
+    expect((await answer(made.id, made.etag, { type: 'later', until: FAR })).status).toBe(200);
   });
 });
 
@@ -550,7 +551,7 @@ describe('pick-many values are the options the field offered (GPT 9)', () => {
     expect((await reply({ regions: ['mars'] })).status).toBe(400);
     expect((await reply({ regions: 'eu' })).status).toBe(400);
     expect((await reply({ regions: ['eu', 'eu'] })).status).toBe(400);
-    expect((await reply({ regions: [] })).status).toBe(400);
+    // nothing is required (&F922): an empty list is a field left empty, and the form can still be answered
     expect((await reply({ regions: ['eu', 'us'] })).status).toBe(200);
     const read = await readAgenda(made.id);
     expect(read.state).toBe('answered');

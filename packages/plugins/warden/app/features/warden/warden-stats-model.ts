@@ -21,7 +21,7 @@ import type { WardenActor, WardenActorCounts, WardenDayStats, WardenOutcome, War
 import type { MetricChartPoint, MetricChartSeries } from '@ferretry/app/ui';
 import { jevCost } from './warden-jev-line.ts';
 import { usd } from './warden-overview-model.ts';
-import { wardenPacedUntil } from './warden-status-model.ts';
+import { wardenCapBackAt, wardenPacedUntil } from './warden-status-model.ts';
 import { ACTOR_LABEL } from './warden-vocabulary.ts';
 
 export type WardenPeriod = 'today' | 'week';
@@ -215,7 +215,7 @@ export const layerLines = (status: WardenStatusView, clock: ViewerClock = {}): r
       paced !== undefined
         ? ` · Jev paused until ${paced}: this hour’s share of the cap reached`
         : capped
-          ? ' · Jev paused: daily cap reached, back at midnight UTC'
+          ? ` · Jev paused: daily cap reached, back at ${wardenCapBackAt(spend, clock)}`
           : '';
     const work =
       checks === undefined
@@ -243,7 +243,12 @@ export const layerLines = (status: WardenStatusView, clock: ViewerClock = {}): r
   if (config.layers.llm) {
     const paced = wardenPacedUntil(status, 'investigation', clock);
     const capped = spend.capsHit.includes('investigation');
-    const pause = paced !== undefined ? ` · paused until ${paced}` : capped ? ' · cap hit, back at midnight UTC' : '';
+    const pause =
+      paced !== undefined
+        ? ` · paused until ${paced}`
+        : capped
+          ? ` · cap hit, back at ${wardenCapBackAt(spend, clock)}`
+          : '';
     const pending = spend.pendingInvestigations > 0 ? ` · ${spend.pendingInvestigations} pending` : '';
     const ratio = ratioOf(spend.investigationUsd, spend.investigationCapUsd);
     lines.push({

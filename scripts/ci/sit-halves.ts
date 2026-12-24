@@ -5,6 +5,7 @@
  * `SIT (b)`, each one half of the files, so the compile chain is one half long instead of the whole.
  *
  *   sit-halves.ts <a|b>     the files of that half, one `./path` per line (what `test.sh sit <half>` runs)
+ *   sit-halves.ts <a|b>-tail   the files of that half that run in their own second process (ISOLATED); `<a|b>` then prints the others
  *   sit-halves.ts list      every SIT file, one `./path` per line (what a whole-tier run, `test.sh sit`, runs)
  *   sit-halves.ts check     the halves together are exactly the list and share no file; exit 1 and say which, if not
  *
@@ -21,6 +22,26 @@ import { join } from 'node:path';
 export const HALVES = ['a', 'b'] as const;
 type Half = (typeof HALVES)[number];
 export const TABLE = 'config/sit-seconds.tsv';
+export const HEAVY_TABLE = 'config/sit-heavy.tsv';
+
+/** The files named in `config/sit-heavy.tsv` (first column of every non-comment line). */
+export const parseHeavy = (text: string): string[] =>
+  text
+    .split('\n')
+    .filter(line => line.trim() !== '' && !line.startsWith('#'))
+    .map(line => line.split('\t')[0]!);
+
+/**
+ * THE FILES THAT RUN IN A PROCESS OF THEIR OWN. These two boot TWO compiled daemons at once and move several 1 MB chunks between them
+ * (run 51437007957, train 24j: SIT (b) was `Killed`, exit 137, at the start of `import.sit` on a 4 GB runner, after the children and the RAM-backed
+ * test homes of the 22 files before it). Each half still deals them (the seconds stay counted), but `test.sh sit <half>` runs them in a SECOND
+ * `bun test` after the first one has ended and been swept, so nothing of the earlier files is alive or on the tmpfs when they start. No runner is added.
+ */
+export const ISOLATED: readonly string[] = [
+  'packages/plugins/relocate/tests/sit/import.sit.test.ts',
+  'packages/plugins/relocate/tests/sit/two-daemons.sit.test.ts',
+];
+const isolated = (file: string): boolean => ISOLATED.includes(file);
 
 /** `file -> seconds`; a bad row throws, naming its line. */
 export const parseSeconds = (text: string): Map<string, number> => {
@@ -54,13 +75,26 @@ export const sitFiles = (root: string): string[] => {
 };
 
 /** Deal the files into the halves, longest first to the lighter one. Pure and total: every file lands in exactly one half. */
-export const deal = (files: readonly string[], seconds: ReadonlyMap<string, number>): Record<Half, string[]> => {
+export const deal = (
+  files: readonly string[],
+  seconds: ReadonlyMap<string, number>,
+  heavy: readonly string[] = [],
+): Record<Half, string[]> => {
   const known = files.map(file => seconds.get(file)).filter((value): value is number => value !== undefined);
   const mean = known.length === 0 ? 0 : known.reduce((a, b) => a + b, 0) / known.length;
   const weight = (file: string): number => seconds.get(file) ?? mean;
   const halves: Record<Half, string[]> = { a: [], b: [] };
   const load: Record<Half, number> = { a: 0, b: 0 };
-  for (const file of [...files].sort((x, y) => weight(y) - weight(x) || x.localeCompare(y))) {
+  const count: Record<Half, number> = { a: 0, b: 0 };
+  const byWeight = (x: string, y: string): number => weight(y) - weight(x) || x.localeCompare(y);
+  // THE HEAVY FILES FIRST, to the half holding fewer of them (ties: the lighter half), so no half holds more than half of them.
+  for (const file of files.filter(name => heavy.includes(name)).sort(byWeight)) {
+    const half: Half = count.b < count.a || (count.b === count.a && load.b < load.a) ? 'b' : 'a';
+    halves[half].push(file);
+    count[half] += 1;
+    load[half] += weight(file);
+  }
+  for (const file of files.filter(name => !heavy.includes(name)).sort(byWeight)) {
     const half: Half = load.b < load.a ? 'b' : 'a';
     halves[half].push(file);
     load[half] += weight(file);
@@ -69,8 +103,23 @@ export const deal = (files: readonly string[], seconds: ReadonlyMap<string, numb
   return halves;
 };
 
+/** Every SIT file needs a row in `config/sit-seconds.tsv`: a file without one weighed the table's mean (tools-hand-over, 25 s, weighed 6 s) and was dealt as a light one. */
+export const missingRows = (whole: readonly string[], seconds: ReadonlyMap<string, number>): string[] =>
+  whole
+    .filter(file => !seconds.has(file))
+    .map(
+      file =>
+        `${TABLE} has no row for ${file}. WHAT TO DO: add one line "<seconds><TAB>${file}" with the seconds the file really takes, ` +
+        `from a GitHub round's SIT log (the time from this file's group line to the next one) or, until there is one, the sum of its cases from \`SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml ./${file}\` after \`COMPILE_TARGETS=linux-x64-baseline ./scripts/release/compile.sh\`. ` +
+        `If the file starts real Codex/Claude/daemon children (a pile of processes alive until the run ends), also name it in ${HEAVY_TABLE}.`,
+    );
+
 /** What is wrong with a deal against the whole list (empty = right): a file in no half, in two, or a half that is empty. */
-export const problems = (halves: Record<Half, readonly string[]>, whole: readonly string[]): string[] => {
+export const problems = (
+  halves: Record<Half, readonly string[]>,
+  whole: readonly string[],
+  heavy: readonly string[] = [],
+): string[] => {
   const out: string[] = [];
   const seen = new Map<string, Half>();
   for (const half of HALVES) {
@@ -83,6 +132,18 @@ export const problems = (halves: Record<Half, readonly string[]>, whole: readonl
   }
   for (const file of whole) if (!seen.has(file)) out.push(`${file} is in no half`);
   for (const file of seen.keys()) if (!whole.includes(file)) out.push(`${file} is dealt but is not a SIT file`);
+  for (const file of heavy)
+    if (!whole.includes(file))
+      out.push(
+        `${HEAVY_TABLE} names ${file}, which is not a SIT file. WHAT TO DO: the file was renamed or deleted: rename or delete its line in ${HEAVY_TABLE} (and in ${TABLE}) too`,
+      );
+  for (const half of HALVES) {
+    const held = halves[half].filter(file => heavy.includes(file)).length;
+    if (held > Math.ceil(heavy.length / 2))
+      out.push(
+        `half ${half} holds ${held} of the ${heavy.length} memory-heavy files (${HEAVY_TABLE}); no half may hold more than ${Math.ceil(heavy.length / 2)}. WHAT TO DO: the deal in sit-halves.ts gives them out alternately, so this means the deal or the table was changed by hand: restore the deal, or fix ${HEAVY_TABLE}. A 4 GB runner was killed with all of them in one process`,
+      );
+  }
   return out;
 };
 
@@ -90,13 +151,15 @@ const main = (): number => {
   const [command] = process.argv.slice(2);
   const whole = sitFiles('.');
   const seconds = existsSync(TABLE) ? parseSeconds(readFileSync(TABLE, 'utf8')) : new Map<string, number>();
-  const halves = deal(whole, seconds);
+  const heavy = existsSync(HEAVY_TABLE) ? parseHeavy(readFileSync(HEAVY_TABLE, 'utf8')) : [];
+  const halves = deal(whole, seconds, heavy);
+  const wrongDeal = (): string[] => [...problems(halves, whole, heavy), ...missingRows(whole, seconds)];
   if (command === 'list') {
     console.log(whole.map(file => `./${file}`).join('\n'));
     return 0;
   }
   if (command === 'check') {
-    const wrong = problems(halves, whole);
+    const wrong = wrongDeal();
     for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
     if (wrong.length === 0)
       console.log(
@@ -105,15 +168,31 @@ const main = (): number => {
     return wrong.length === 0 ? 0 : 1;
   }
   if (command === 'a' || command === 'b') {
-    const wrong = problems(halves, whole);
+    const wrong = wrongDeal();
     if (wrong.length > 0) {
       for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
       return 1;
     }
-    console.log(halves[command].map(file => `./${file}`).join('\n'));
+    console.log(
+      halves[command]
+        .filter(file => !isolated(file))
+        .map(file => `./${file}`)
+        .join('\n'),
+    );
     return 0;
   }
-  console.error('usage: sit-halves.ts a | b | list | check');
+  if (command === 'a-tail' || command === 'b-tail') {
+    const wrong = wrongDeal();
+    if (wrong.length > 0) {
+      for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
+      return 1;
+    }
+    const half = command === 'a-tail' ? 'a' : 'b';
+    const tail = halves[half].filter(isolated);
+    if (tail.length > 0) console.log(tail.map(file => `./${file}`).join('\n'));
+    return 0;
+  }
+  console.error('usage: sit-halves.ts a | b | a-tail | b-tail | list | check');
   return 2;
 };
 
