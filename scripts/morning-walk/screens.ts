@@ -9723,7 +9723,7 @@ async function s95(rig: Rig, w: World): Promise<void> {
           return '';
         }
       };
-      const count = (word: string, cmd: string): number =>
+      const countStandin = (word: string, cmd: string): number =>
         logText()
           .split('\n')
           .filter(l => l.includes(` ${word}`) && l.includes(cmd)).length;
@@ -9746,6 +9746,52 @@ async function s95(rig: Rig, w: World): Promise<void> {
           return [];
         }
       };
+      const real = (process.env.MW_REAL_CLAUDE ?? '') !== '';
+      const modelLog = (): string[] => {
+        try {
+          return readFileSync('/tmp/mw-real-model.log', 'utf8')
+            .split('\n')
+            .filter(l => l !== '');
+        } catch {
+          return [];
+        }
+      };
+      const letterOf = (cmd: string): string => /echo (\w) >>/u.exec(cmd)?.[1] ?? '?';
+      const count = (word: string, cmd: string): number => {
+        if (!real) return countStandin(word, cmd);
+        const asks = modelLog().filter(l => / k=0 command=/u.test(l) && l.includes(`command=${cmd}`)).length;
+        const runs = ranLines().filter(l => l === letterOf(cmd)).length;
+        const answered = modelLog().filter(l => / k=1 /u.test(l)).length;
+        const asksAll = modelLog().filter(l => / k=0 command=(?!-)/u.test(l)).length;
+        if (word === 'SHOWN') return asks;
+        if (word === 'RUN') return runs;
+        if (word === 'DENIED') return answered >= asksAll ? Math.max(0, asks - runs) : 0;
+        return 0;
+      };
+      if (real) {
+        const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+        const etag = (() => {
+          try {
+            return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+          } catch {
+            return '';
+          }
+        })();
+        const put = await rig.api(m, 'PUT', '/v1/config/file', {
+          path: 'harness-claude-code.yaml',
+          text: 'permissionMode: auto\n',
+          etag,
+        });
+        const conf = await rig.api(m, 'POST', '/v1/config/confirm', {});
+        mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+        writeFileSync(
+          join(PROJECT, '.claude', 'settings.json'),
+          JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }),
+        );
+        api.seen(
+          `REAL Claude Code: harness-claude-code.yaml permissionMode auto: ${String(put.status)} (confirm ${String(conf.status)}); project rule permissions.ask = [Bash(echo *)] written; the model is made up, the program and its dialog are real`,
+        );
+      }
       const CMD_A = 'echo A >> permit-ran.txt';
       const CMD_B = 'echo B >> permit-ran.txt';
       // ── Part A

@@ -64,6 +64,145 @@ if (process.argv.includes('--version') || process.argv.includes('-v')) {
   process.exit(0);
 }
 
+// ── REAL MODE (MW_REAL_CLAUDE=<path of the real Claude Code program>): the real program runs in this pane, pointed at a made-up
+// /v1/messages model server started here (no network, no login: its key is made up). A message holding a "PERMIT: <command>" line makes the
+// model ask for ONE Bash call with that command (no description); anything else gets a short text reply. The daemon, the Warden and the
+// app then see the harness as it really is (its own dialogs, hooks and transcript); only the model is made up.
+if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '') {
+  const flatText = (c: unknown): string =>
+    typeof c === 'string'
+      ? c
+      : Array.isArray(c)
+        ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n')
+        : '';
+  const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
+  const sseOf = (events: [string, unknown][]): Response =>
+    new Response(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`).join(''), {
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  const modelServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    idleTimeout: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (request.method === 'GET') return Response.json({ data: [], has_more: false });
+      const text = await request.text();
+      if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
+      const body = (() => {
+        try {
+          return JSON.parse(text) as {
+            stream?: boolean;
+            model?: string;
+            messages?: { role?: string; content?: unknown }[];
+            tools?: unknown[];
+          };
+        } catch {
+          return {} as {
+            stream?: boolean;
+            model?: string;
+            messages?: { role?: string; content?: unknown }[];
+            tools?: unknown[];
+          };
+        }
+      })();
+      const msgs = body.messages ?? [];
+      const message = {
+        id: `msg_${Date.now()}`,
+        type: 'message',
+        role: 'assistant',
+        model: body.model ?? 'fake',
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 5 },
+      };
+      if (body.stream !== true)
+        return Response.json({ ...message, content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' });
+      let lastPrompt = -1;
+      msgs.forEach((m, i) => {
+        if (m.role === 'user' && !hasToolResult(m.content) && flatText(m.content).trim() !== '') lastPrompt = i;
+      });
+      let k = 0;
+      msgs.forEach((m, i) => {
+        if (i > lastPrompt && m.role === 'user' && hasToolResult(m.content)) k += 1;
+      });
+      let prompt = lastPrompt >= 0 ? flatText(msgs[lastPrompt]?.content) : '';
+      const fileM = /(\/\S*turns\/turn-\d+\.md)/u.exec(prompt);
+      if (fileM !== null) {
+        try {
+          prompt += `\n${readFileSync(fileM[1] as string, 'utf8')}`;
+        } catch {
+          // none
+        }
+      }
+      const command = k === 0 ? (/^PERMIT: (.+)$/mu.exec(prompt)?.[1]?.trim() ?? '') : '';
+      appendFileSync(
+        '/tmp/mw-real-model.log',
+        `${new Date().toISOString()} k=${String(k)} command=${command || '-'} prompt=${prompt.slice(-90).replace(/\s+/gu, ' ')}\n`,
+      );
+      const ev: [string, unknown][] = [
+        ['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }],
+      ];
+      if (command !== '')
+        ev.push(
+          [
+            'content_block_start',
+            {
+              type: 'content_block_start',
+              index: 0,
+              content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${String(k)}`, name: 'Bash', input: {} },
+            },
+          ],
+          [
+            'content_block_delta',
+            {
+              type: 'content_block_delta',
+              index: 0,
+              delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command }) },
+            },
+          ],
+          ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+          [
+            'message_delta',
+            {
+              type: 'message_delta',
+              delta: { stop_reason: 'tool_use', stop_sequence: null },
+              usage: { output_tokens: 5 },
+            },
+          ],
+        );
+      else
+        ev.push(
+          ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+          [
+            'content_block_delta',
+            { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Done (made-up model).' } },
+          ],
+          ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+          [
+            'message_delta',
+            {
+              type: 'message_delta',
+              delta: { stop_reason: 'end_turn', stop_sequence: null },
+              usage: { output_tokens: 5 },
+            },
+          ],
+        );
+      ev.push(['message_stop', { type: 'message_stop' }]);
+      return sseOf(ev);
+    },
+  });
+  const realChild = spawn(process.env.MW_REAL_CLAUDE, process.argv.slice(2), {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${String(modelServer.port)}`,
+      ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN ?? 'made-up-key',
+    },
+  });
+  realChild.on('close', code => process.exit(code ?? 0));
+  await new Promise<never>(() => undefined);
+}
+
 let sid = '';
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 1) {
