@@ -173,7 +173,10 @@ config, which outranks repo, worktree and global files; an inherited `GIT_CONFIG
    and hands that to `goreleaser release --release-notes`. It does not push to Gemfury. Before the compile it stops a stable tag that
    is not VERSION and both stamped manifests. Just before GoReleaser it looks once at `origin/main` and the tags: when a higher stable tag of the
    same major is on main, the release is **overtaken**; it still publishes its page and files, but moves no shared channel (not `latest`, no cask, no apt/dnf).
-   A re-run of an older release is therefore harmless for the channels. What stays open is the short time between that look and GoReleaser's cask commit,
+   A re-run runs the OLD tag's own workflow and `publish.sh`, so it is harmless for the channels only as a **full** re-run of a release that
+   carries this guard and was overtaken inside its own major. **Never re-run** a release made before this guard (every 4.x up to now) once 5.x is out,
+   nor the apt/dnf job alone (it reuses the old answer): either would put the plain cask, `ferretry@4` or apt/dnf back. Make a new release instead.
+   What stays open is the short time between that look and GoReleaser's cask commit,
    and the apt/dnf push after it: CD is not serialised (a GitHub concurrency group would drop a waiting run when a third arrives).
 
 A no-release cycle simply stops after step 3 with no tag, and CD never runs.

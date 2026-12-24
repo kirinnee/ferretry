@@ -135,8 +135,8 @@ whose major is not that number (a 5.x now; a late 4.x repair once everybody has 
 - the plain Homebrew cask `ferretry` is not updated (it stays on 4.x),
 - nothing is pushed to the apt/yum channel.
 
-A person who wants a held major installs it by name: `brew install --cask kirinnee/ferretry/ferretry@5` (every stable 5.x release
-updates that cask, held or not). If the fact file or the tag cannot be read, the release stops and nothing is published as open.
+A person who wants a held major installs it by name: `brew install --cask kirinnee/ferretry/ferretry@5` (a stable 5.x release
+updates that cask, held or not, unless a newer 5.x on main has overtaken it; until the first one has run, install by the exact tag). If the fact file or the tag cannot be read, the release stops and nothing is published as open.
 To give everybody the next major, change the number in `scripts/release/everyone-major` (4 to 5) in a pull request titled
 `feat(release): ...`; the release it makes goes everywhere. Until a 5.x release has run, `Casks/ferretry@5.rb` does not exist.
 

@@ -157,7 +157,7 @@ jobs:
     timeout-minutes: 15
     name: Push Linux packages to Gemfury
     needs: goreleaser
-    # Not for a pre-release, and not for a HELD release (a major above scripts/release/everyone-major): a deb/rpm pushed to the
+    # Not for a pre-release, and not for a HELD release (a major that is not the one in scripts/release/everyone-major): a deb/rpm pushed to the
     # apt/yum channel is what `apt upgrade` offers a v4 machine. Only an output that says exactly 'false' pushes, so a missing
     # output (a job that never reached publish.sh's answer) pushes nothing.
     if: ${{ !cancelled() && needs.goreleaser.result == 'success' && !contains(github.ref_name, '-') && needs.goreleaser.outputs.held == 'false' }}
