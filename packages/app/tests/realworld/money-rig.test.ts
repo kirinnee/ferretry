@@ -16,6 +16,7 @@ import { moneyDaemon, TALK_FERRET } from '../../../../scripts/test/loop-money/da
 import { buildSite, serveSite } from './bad-network/site.ts';
 
 test('the money walk rig stays open', async () => {
+const ORDINARY_PATH = process.env.PATH ?? '';
 const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
   const CTL = Number(process.env.RIG_CTL ?? 7510);
   const CDP = Number(process.env.RIG_CDP ?? 7511);
@@ -116,6 +117,7 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
     isMobile: width < 800,
     hasTouch: width < 800,
     serviceWorkers: 'block',
+    env: { ...process.env, PATH: ORDINARY_PATH } as Record<string, string>,
     args: [
       `--remote-debugging-port=${CDP}`,
       '--proxy-server=socks5://127.0.0.1:9',
