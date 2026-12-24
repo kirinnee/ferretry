@@ -6,7 +6,7 @@ import { type Observation, StartableWatchSpecSchema, type WatchSpec } from '../.
 import { bindingDigest } from '../../daemon/lib/watch/approval.ts';
 import type { ProbeRun, ProbeRunner } from '../../daemon/lib/watch/probes.ts';
 import { WatchStore } from '../../daemon/lib/watch/store.ts';
-import { type TaskEnd, type TimerDeps, WatchTimer } from '../../daemon/lib/watch/timer.ts';
+import { type TaskRead, type TimerDeps, WatchTimer } from '../../daemon/lib/watch/timer.ts';
 import type { FilterInput, Verdicts } from '../../daemon/lib/watch/filters.ts';
 import type { WakeSender } from '../../daemon/lib/watch/wake.ts';
 import { memoryDb } from './memory-db.ts';
@@ -100,7 +100,7 @@ export async function timerRig(
   let standing: 'live' | 'gone' | 'unknown' =
     options.leadExists === 'unknown' ? 'unknown' : (options.leadExists ?? true) ? 'live' : 'gone';
   /** What the Board says of each task: set by the test; `off` answers nothing, `throws` is a Board that cannot be read. */
-  const taskEnds = new Map<string, TaskEnd>();
+  const taskEnds = new Map<string, TaskRead>();
   let board: 'on' | 'off' | 'throws' = 'on';
   const boardAsked: string[] = [];
   const deps: TimerDeps = {
@@ -160,7 +160,7 @@ export async function timerRig(
     /** A daemon restart: a new timer on the same rows and the same ports. */
     restart: () => new WatchTimer(deps),
     /** The Board says this task ended. */
-    endTask: (task: string, how: TaskEnd) => taskEnds.set(task, how),
+    endTask: (task: string, how: TaskRead) => taskEnds.set(task, how),
     /** The task is back in work. */
     reopenTask: (task: string) => taskEnds.delete(task),
     /** `off`: the Board answers nothing; `throws`: it cannot be read. */

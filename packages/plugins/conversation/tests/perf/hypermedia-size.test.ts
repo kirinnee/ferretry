@@ -149,6 +149,26 @@ describe('the transcript bundle', () => {
     expect(shell).toEqual([]);
   });
 
+  test('NOTHING that only a plugin-changed text, a file, the parser worker or a tapped picture needs is in the first load of the transcript: it comes with its own chunk', () => {
+    // A plugin redraws a message only when a plugin of this machine asked for it (`useHasProcessors`, the small question that stays):
+    // the drawing, the asking and the reading of an answer are `plugin-run.tsx` and what it imports. A link that names another file
+    // is read only for a FILE's text (`use-file-links.ts`), the picture viewer opens by a tap (`image-viewer-piece.ts`, fetched when a picture is on screen), and the `fy-render` grammar
+    // (`render/fy-render.ts` and what it imports) is read in the worker. THIS ENTRY IS THE TRANSCRIPT ONLY: the whole chat still loads the grammar
+    // through `chat/reference-surface.ts` (its fences draw a block), so this list does not claim it for the chat. None of these costs belongs in
+    // the transcript's first load.
+    const only = real.firstModules.filter(path =>
+      /\/(packages\/app\/src\/(hooks\/(processed-text|post-process)\.tsx?|ui\/image-viewer(-model)?\.tsx?)|packages\/plugins\/conversation\/app\/hypermedia\/(plugin-run\.tsx|file-link\.ts|fy-render-parse\.ts|fy-render-read-body\.ts)|packages\/plugins\/conversation\/(app\/render\/(fy-render|authoring-noise)|contract\/fy-render)\.ts|packages\/app\/src\/hooks\/bus\.ts|packages\/core\/ferrets\/contract\/file-reference\.ts)$/u.test(
+        path,
+      ),
+    );
+    expect(only).toEqual([]);
+    // They are still built: each is in a chunk of its own, not dropped.
+    const lazyModules = real.lazy.flatMap(chunk => chunk.modules);
+    expect(lazyModules.some(path => path.endsWith('hypermedia/plugin-run.tsx'))).toBe(true);
+    expect(lazyModules.some(path => path.endsWith('hypermedia/file-link.ts'))).toBe(true);
+    expect(lazyModules.some(path => path.endsWith('ui/image-viewer.tsx'))).toBe(true);
+  });
+
   test('Durian’s stylesheet IS in the first load: the plugin keeps the bare import of a side-effect-free package', () => {
     // Durian's own selectors, not ours: the animation stage's mode button and the part chrome.
     const css = real.firstStyles.map(style => style.text).join('\n');

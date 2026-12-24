@@ -17,6 +17,7 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { instantFromEpochMs } from '@ferretry/std';
 import half from '../../../app/index.ts';
+import { leaveNotSaved, nowSaved } from '../../../app/features/setup-flow/not-saved.ts';
 import { markProjectSetupShown } from '../../../app/features/setup-flow/project-resume.ts';
 import { browserLedgerStorage } from '../../../app/features/setup-flow/use-setup-flow.ts';
 import { createStepsOpener } from '../../../app/views/steps-opener.tsx';
@@ -623,5 +624,43 @@ describe('C59 O8-13 project setup left unfinished resumes on a relaunch, without
       [fakeReachRow({ daemon: B, client: b.client }), fakeReachRow({ daemon: A, client: a.client })],
     );
     expect(went).toEqual([flowOf(A)]);
+  });
+});
+
+describe('a setup that went to the ferret with steps not saved', () => {
+  afterEach(() => leaveNotSaved(A, new Map()));
+  const line = (): HTMLElement | null => view?.container.querySelector('[data-setup-unread="unsaved"]') ?? null;
+  const left = (...names: string[]) => leaveNotSaved(A, new Map(names.map(name => [name.toLowerCase(), name])));
+
+  it('says which in one line on the page the person is on, and takes back what the machine saved after all', async () => {
+    const { went } = await open([A], `/d/${A}/ferrets/f1/chat`);
+    expect(line()).toBeNull();
+    await interact(() => left('Lessons', 'Shells'));
+    expect(line()?.querySelector('p')?.textContent).toMatch(/^Not saved on .+: Lessons, Shells\.$/);
+    await interact(() => nowSaved(A, 'shells'));
+    expect(line()?.querySelector('p')?.textContent).toMatch(/: Lessons\.$/);
+    pass(1_000);
+    await interact(() => line()?.querySelector<HTMLButtonElement>('[data-setup-unread-open]')?.click());
+    expect(went).toEqual([`/d/${A}/onboarding/setup?phase=daemon&journey=add-daemon`]);
+    await interact(() => nowSaved(A, 'lessons'));
+    expect(line()).toBeNull();
+  });
+
+  it('counts what is past three names, and Dismiss lets it go', async () => {
+    await open([A], `/d/${A}/ferrets/f1/chat`);
+    await interact(() => left('One', 'Two', 'Three', 'Four', 'Five'));
+    expect(line()?.textContent).toContain('One, Two, Three and 2 more.');
+    pass(1_000);
+    await interact(() => line()?.querySelector<HTMLButtonElement>('[data-setup-unread-dismiss]')?.click());
+    expect(line()).toBeNull();
+  });
+
+  it('is not said on that machine’s own setup page, nor for a machine that is gone', async () => {
+    left('Lessons');
+    await open([B], `/d/${B}/ferrets/f1/chat`);
+    expect(line()).toBeNull();
+    await view?.unmount();
+    await open([A], `/d/${A}/onboarding/setup`);
+    expect(line()).toBeNull();
   });
 });

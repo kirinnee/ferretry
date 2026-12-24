@@ -5,10 +5,11 @@ import type { TerminalIo } from '@ferretry/kernel/manifest';
 import { DAEMON_RELEASE_KEYS } from '@ferretry/plugin-updates/contract';
 import { resolveDaemonBinaryPath } from '../../lib/daemon/binary.ts';
 import { resolveDaemonLayout } from '../../lib/daemon/layout.ts';
-import type { IStateHomeClaimPort } from '../../lib/daemon/ports.ts';
+import type { IStateHomeClaimPort, LocalUpdateHealth } from '../../lib/daemon/ports.ts';
 import { DirectSupervisor, LaunchdSupervisor, SystemdSupervisor } from '../../lib/daemon/supervisor.ts';
 import type { Environment } from '../../lib/credential.ts';
 import { daemonRunPath, explicitHome } from '../../lib/home.ts';
+import { recordedBindAddress } from '@ferretry/kernel/contract';
 import { parseDaemonRun, resolveDaemonUrl } from '../../lib/address.ts';
 import { UpdateLifecycle } from '../../lib/update/lifecycle.ts';
 import type { IDaemonUpdateViewPort } from '../../lib/update/ports.ts';
@@ -17,7 +18,8 @@ import { PlainProgress } from '../../lib/update/progress.ts';
 import type { DaemonUpdaterDeps } from '../../lib/update/updater.ts';
 import { executable } from '../daemon/executable.ts';
 import { ServingSchema } from '../daemon/health.ts';
-import { readDaemonRunDocument, readHomePort } from '../daemon/run-file.ts';
+import { portProblem } from '../daemon/port-free.ts';
+import { readDaemonRunDocument, readHomePort, readRestartFacts } from '../daemon/run-file.ts';
 import { FileDaemonLifecycleLock } from '../daemon/lifecycle-lock.ts';
 import { NixStoreGcRoot } from '../daemon/nix-gc-root.ts';
 import { BunDaemonProcess } from '../daemon/process.ts';
@@ -54,6 +56,17 @@ export function versionOf(path: string): string | undefined {
   const result = Bun.spawnSync([path, '--version'], { stdout: 'pipe', stderr: 'ignore', timeout: 5_000 });
   if (result.exitCode !== 0) return undefined;
   return new TextDecoder().decode(result.stdout).trim() || undefined;
+}
+
+/** What answers `/healthz` at `url`, or nothing. */
+async function serving(url: string): Promise<LocalUpdateHealth | undefined> {
+  try {
+    const response = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(3_000) });
+    if (!response.ok) return undefined;
+    return ServingSchema.parse(await response.json());
+  } catch {
+    return undefined;
+  }
 }
 
 export function buildUpdateMachine(
@@ -133,22 +146,25 @@ export function buildUpdateMachine(
     executable,
     verifyIsolated: (path, version, timeoutMs) =>
       verifyIsolatedDaemon(path, version, timeoutMs, environment.PATH ?? ''),
+    restartFacts: () => readRestartFacts(environment, inputs.home),
+    portProblem,
     health: async () => {
       try {
         // Always this home's own listener, as the kernel recorded it. FY_URL may name a forwarded or remote daemon.
-        const url = resolveDaemonUrl(
-          '',
-          parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
-          await readHomePort(inputs.home),
-          explicitHome(environment, inputs.home, inputs.clientName),
+        return await serving(
+          resolveDaemonUrl(
+            '',
+            parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
+            await readHomePort(inputs.home),
+            explicitHome(environment, inputs.home, inputs.clientName),
+          ),
         );
-        const response = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(3_000) });
-        if (!response.ok) return undefined;
-        return ServingSchema.parse(await response.json());
       } catch {
         return undefined;
       }
     },
+    // Exactly the saved address, never the general lookup: an old build with no run record serves where it was started.
+    healthAt: async (host, port) => await serving(recordedBindAddress({ host, port })),
   });
   const facts = new HostInstallFacts({
     product,
@@ -159,9 +175,13 @@ export function buildUpdateMachine(
   return {
     deps: {
       home: inputs.home,
-      lifecycleForHome: home =>
-        buildUpdateMachine({ ...inputs, home, environment: { ...environment, FY_HOME: home } }, updateView).deps
-          .lifecycle,
+      lifecycleForHome: home => {
+        // This shell's FY_PORT is meant for the home this command runs in, never for another one that recovery starts again.
+        const { FY_PORT: port, ...rest } = environment;
+        const own = home === inputs.home && port !== undefined ? { FY_PORT: port } : {};
+        return buildUpdateMachine({ ...inputs, home, environment: { ...rest, ...own, FY_HOME: home } }, updateView).deps
+          .lifecycle;
+      },
       facts,
       latest: new GitHubLatestRelease(product),
       packages,

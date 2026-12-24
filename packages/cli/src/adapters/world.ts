@@ -74,7 +74,14 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       spawnDetached:
         inputs.process?.spawnDetached ??
         ((command, env) => {
-          Bun.spawn([...command], { env: { ...env }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref();
+          const child = Bun.spawn([...command], {
+            env: { ...env },
+            stdin: 'ignore',
+            stdout: 'ignore',
+            stderr: 'ignore',
+          });
+          child.unref();
+          return child;
         }),
       probe,
       sleep: milliseconds => Bun.sleep(milliseconds),
@@ -98,6 +105,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
     probe,
     launch,
     prompt: terminalPrompt,
+    stderrIsTty: Boolean(process.stderr.isTTY),
     statusline: createStatuslinePorts(home),
     promptHidden: terminalHiddenPrompt,
     runningUnit: createRunningUnitReader({
@@ -156,6 +164,21 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       );
       await new DaemonUpdater(machine.deps).update(options);
       return machine.exitCode();
+    },
+    async foreignHome(options) {
+      // FY_URL names ANOTHER computer's daemon: this `fy` then talks to that one and the folder here does not matter (a Ferretry 4
+      // puts its own loopback FY_URL into its ferrets' environment, so only a non-loopback address lets a verb through). The
+      // `daemon` verbs act on this computer and are looked at all the same.
+      const url = environment.FY_URL?.trim() ?? '';
+      if (url !== '' && options?.actsHere !== true && !isLocalDaemonUrl(url)) return undefined;
+      const { foreignHomeAnswerFor } = await import('./daemon/foreign-home.ts');
+      return foreignHomeAnswerFor({
+        home,
+        selfPath: inputs.selfPath,
+        product: inputs.product,
+        userHome: inputs.userHome,
+        binary: identity.binary,
+      });
     },
     async connect({ asOwner, ferretBearer }): Promise<Connection> {
       // A verb that acts only as its ferret presents that credential and nothing else: no `FY_TOKEN`, no `--as-owner`, no admin token.

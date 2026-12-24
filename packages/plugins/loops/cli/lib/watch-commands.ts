@@ -74,13 +74,15 @@ const pacificAt = (instant: string): string =>
  * himself (the daemon refuses a ferret). A watch whose folder cannot be read cannot be approved now, so it names no command.
  */
 const statusOf = (row: WatchRow, onAgenda: boolean = WATCH_APPROVAL_ON_AGENDA): string => {
+  // A watch that is over waits for nobody: it says what it is.
+  if (row.state !== 'active') return `${row.state}: nothing runs`;
   if (row.approval === 'approved')
     return row.folder === undefined
       ? 'approved, but the folder cannot be read now: nothing runs until it can'
       : 'approved';
   return row.folder === undefined
     ? "WAITING FOR THE OWNER: it cannot be approved now, the lead's folder cannot be read; nothing runs"
-    : `WAITING FOR THE OWNER: only he approves this, ${onAgenda ? 'on its agenda item or ' : ''}by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} himself; nothing runs until then`;
+    : `WAITING FOR THE OWNER: only the owner approves this, ${onAgenda ? 'on its agenda item or ' : ''}by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} themselves; nothing runs until then`;
 };
 
 function renderWatch(row: WatchRow): string {

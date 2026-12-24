@@ -112,6 +112,20 @@ describe('the line under "Running …" (never "up to date" for a latest nobody c
       'The last check for a newer release failed (network unreachable), so this daemon may not be up to date.',
     );
   });
+  test('"no release yet" is the one sentence, not a failure', () => {
+    const sentence = headlineSentence(
+      view({
+        current: '5.0.0',
+        available: false,
+        check: {
+          state: 'failed',
+          checkedAt: '2026-10-18T09:00:00.000Z',
+          reason: 'No 5.x release found yet. This looks like a test build.',
+        },
+      }),
+    );
+    expect(sentence).toBe('No 5.x release found yet. This looks like a test build.');
+  });
   test('a failed check that still has an earlier answer keeps that answer and flags the failure', () => {
     const sentence = headlineSentence(
       view({

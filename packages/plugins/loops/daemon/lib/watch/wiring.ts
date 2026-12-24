@@ -18,7 +18,7 @@ import { WatchFilters } from './filters.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
-import { type TaskEnd, WatchTimer } from './timer.ts';
+import { type TaskRead, WatchTimer } from './timer.ts';
 import type { WakeSender } from './wake.ts';
 import { WindowEndStore } from './window-end-store.ts';
 import { WindowEnds } from './window-ends.ts';
@@ -38,12 +38,18 @@ export interface WatchWiring {
  * How the Board says a task ended, only when it says so for certain (dropped, done or superseded; the stage and the drop record agree on
  * it). A Board that is off, cannot read the task or does not know it answers `undefined`: nothing ends and the watch is asked about again.
  */
-export const taskEndOf = async (board: () => BoardApi | undefined, task: string): Promise<TaskEnd | undefined> => {
+export const taskEndOf = async (board: () => BoardApi | undefined, task: string): Promise<TaskRead | undefined> => {
   const view = await board()?.card(task as TaskId);
   if (view === undefined) return undefined;
   const stage = view.work?.stage;
   if (stage === 'dropped' || stage === 'done' || stage === 'superseded') return stage;
-  return view.dropped === null ? undefined : 'dropped';
+  if (view.dropped !== null) return 'dropped';
+  // `fy task supersede`: a plan the OWNER approved was replaced and the one that stands has no yes yet. A plan rewritten before anybody ever
+  // approved it (a later version, no yes in the history) is not this case. The history is the newest events: an approval older than that
+  // window is not seen, and the watch goes on (it never rests on a guess).
+  const spec = view.work?.spec;
+  if (spec === undefined || spec.approved !== undefined) return undefined;
+  return view.history.some(event => event.type === 'spec-approved' && event.via === 'owner') ? 'rests' : undefined;
 };
 
 export function buildWatches(input: {

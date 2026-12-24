@@ -27,6 +27,8 @@ export type ConversationPlace = { readonly recordId: string } | { readonly ident
 interface HistoryDeps {
   readonly page: (query: ConversationQuery, press?: ReadPress) => Promise<ConversationPage>;
   readonly around?: (place: ConversationPlace) => Promise<ConversationAround>;
+  /** Runs `run` once after `ms`, unless the returned function is called first. The browser's own timer when absent. */
+  readonly after?: (ms: number, run: () => void) => () => void;
 }
 interface ConversationHoleState {
   readonly loading: boolean;
@@ -39,6 +41,13 @@ export interface ConversationHistoryView {
   readonly error: string | null;
   readonly heldAt: number | undefined;
   readonly status: ObjectView['status'];
+  /**
+   * The machine has no live rows of this ferret: it said gone, and has given none since. It is asked again as long as this holds,
+   * whatever is drawn meanwhile: an ended ferret's rows are read as pages, and a resume must still bring its answers here.
+   */
+  readonly absent: boolean;
+  /** The machine just called this log gone, and the rows it gave are still drawn: see {@link GONE_ROWS_MS}. */
+  readonly missing: boolean;
   readonly holes: ReadonlyMap<string, ConversationHoleState>;
 }
 
@@ -47,6 +56,13 @@ interface Hole {
   readonly direction?: 'down';
   pending?: Promise<void>;
 }
+
+/**
+ * How long the rows stay on screen after the machine called their log gone. A machine that has just started says it until its
+ * transcript reader has the ferret, a fraction of a second later, and the chat would go blank at every update. It is a limit in
+ * time, not in answers: a lost link brings none, and what this device may not read any more must not stay.
+ */
+export const GONE_ROWS_MS = 5_000;
 
 /** History lives beside the shared sync object, never in its cache or its resume version. */
 export class ConversationHistory {
@@ -58,8 +74,12 @@ export class ConversationHistory {
     error: null,
     heldAt: undefined,
     status: 'loading',
+    absent: false,
+    missing: false,
     holes: new Map(),
   };
+  /** Calls off the end of the kept rows, while there is one. */
+  #cancelKept: (() => void) | undefined;
   #object: ObjectView | undefined;
   #liveRows: readonly ChatLogRow[] = [];
   #generation = 0;
@@ -79,8 +99,29 @@ export class ConversationHistory {
     this.#view = { ...this.#view, ...patch };
     for (const listener of this.#listeners) listener();
   }
+  /** The rows of a log that is called gone stay until this ends, or an answer comes first. */
+  #keepRows(): void {
+    const after =
+      this.deps.after ??
+      ((ms: number, run: () => void) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      });
+    this.#cancelKept?.();
+    this.#cancelKept = after(GONE_ROWS_MS, () => {
+      const last = this.#object;
+      this.#reset();
+      if (last?.value === undefined) return this.#say({ absent: true, status: 'gone', heldAt: undefined });
+      // The log is there and still holds nothing: then it is an empty conversation.
+      this.#object = undefined;
+      this.accept(last);
+    });
+  }
   #reset(): void {
+    this.#cancelKept?.();
+    this.#cancelKept = undefined;
     this.#generation += 1;
+    this.#epoch = undefined;
     this.#cursor = undefined;
     this.#pending = undefined;
     this.#holes.clear();
@@ -89,6 +130,8 @@ export class ConversationHistory {
       ...this.#view,
       generation: this.#generation,
       rows: [],
+      absent: false,
+      missing: false,
       holes: new Map(),
       history: 'unavailable',
       error: null,
@@ -115,26 +158,46 @@ export class ConversationHistory {
     if (this.#stopped || object === this.#object) return;
     const previous = this.#object;
     this.#object = object;
+    const { absent, missing } = this.#view;
+    // A reader that has only just started has the log and no row of it yet: that is not the log being back.
+    if (
+      absent &&
+      this.#view.rows.length > 0 &&
+      previous?.generation === object.generation &&
+      Array.isArray(object.value) &&
+      object.value.length === 0
+    )
+      return;
+    // The log is back after it was called gone: what it holds now takes the place of every row kept, and of any read under way,
+    // in this one step. Nothing says that the rows kept are all still in it.
+    const back = missing && object.value !== undefined;
     if (
       previous !== undefined &&
       (previous.generation !== object.generation ||
+        back ||
         (object.version !== undefined && this.#epoch !== undefined && object.version.epoch !== this.#epoch))
     )
       this.#reset();
-    // Asked again while it is gone (`GONE_RETRY_MS`): the notice and the older rows read meanwhile stay until there is an answer.
-    if (
-      this.#view.status === 'gone' &&
-      previous?.generation === object.generation &&
-      object.value === undefined &&
-      (object.status === 'loading' || object.status === 'gone')
-    )
+    // Asked again while it is gone (`GONE_RETRIES_MS`): the notice, and the rows drawn meanwhile, stay until there is an answer.
+    const nothingNew = object.value === undefined && (object.status === 'loading' || object.status === 'gone');
+    if (this.#view.absent && nothingNew) return;
+    if (object.status === 'gone' && this.#view.rows.length > 0) {
+      this.#keepRows();
+      this.#say({ absent: true, missing: true });
       return;
+    }
+    // Any other answer without a log ends the wait: nothing says these rows are still there.
+    if (this.#view.missing) this.#reset();
     this.#epoch = object.version?.epoch ?? this.#epoch;
     const reconnected = previous?.status !== 'live' && object.status === 'live';
     if (reconnected) for (const id of this.#holes.keys()) void this.fillGap(id);
     if (object.value === undefined || object.status === 'gone') {
       if (object.status === 'gone') this.#reset();
-      this.#say({ status: object.status, heldAt: this.#view.rows.length === 0 ? undefined : object.asOf });
+      this.#say({
+        absent: object.status === 'gone',
+        status: object.status,
+        heldAt: this.#view.rows.length === 0 ? undefined : object.asOf,
+      });
       return;
     }
     if (
@@ -147,7 +210,12 @@ export class ConversationHistory {
     }
     let rows = readConversationRows(object.value);
     if (rows === undefined) {
-      this.#say({ status: 'unreadable', error: 'Transcript: the conversation log could not be read.' });
+      if (missing) this.#reset();
+      this.#say({
+        absent: false,
+        status: 'unreadable',
+        error: 'Transcript: the conversation log could not be read.',
+      });
       return;
     }
     const beforeValue = previous?.value,
@@ -188,6 +256,7 @@ export class ConversationHistory {
     const history = this.#view.history === 'unavailable' ? (object.more ? 'more' : 'start') : this.#view.history;
     this.#say({
       ...inserted,
+      absent: false,
       status: object.status,
       heldAt: object.status === 'live' ? undefined : object.asOf,
       history,
@@ -273,6 +342,8 @@ export class ConversationHistory {
         if (this.#stopped || generation !== this.#generation) return;
         if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
           throw new Error('The conversation log changed while older rows were loading.');
+        // Rows read before the log ever came: when it comes with another epoch, they are of a log that is no more.
+        this.#epoch ??= page.head?.epoch;
         const sameAnchor = this.#view.rows[0]?.id === first?.id;
         const inserted = this.#insert(page.rows);
         const extendsStart = page.rows.some(row => row.id === inserted.rows[0]?.id);
@@ -298,6 +369,21 @@ export class ConversationHistory {
       });
     return this.#pending;
   };
+
+  /**
+   * An ended ferret has no live rows to wait for: its newest page takes the place of the rows kept, in one step. When it cannot be
+   * read, or holds nothing, the kept rows end after their time like any others.
+   */
+  async replaceKept(): Promise<void> {
+    const generation = this.#generation;
+    const page = await this.deps.page({}).catch(() => undefined);
+    if (this.#stopped || generation !== this.#generation || !this.#view.missing) return;
+    if (page === undefined || page.rows.length === 0) return;
+    this.#reset();
+    this.#epoch = page.head?.epoch;
+    this.#cursor = page.next === null ? undefined : { before: page.next };
+    this.#say({ ...this.#insert(page.rows), absent: true, status: 'live', heldAt: undefined, history: page.below });
+  }
 
   /**
    * Brings the rows around `place` into the chat through the same merge as every other piece (`#insert`, the epoch check, the
@@ -330,9 +416,12 @@ export class ConversationHistory {
 
   start(): void {
     this.#stopped = false;
+    if (this.#view.missing) this.#keepRows();
   }
   stop(): void {
     this.#stopped = true;
+    this.#cancelKept?.();
+    this.#cancelKept = undefined;
     this.#generation += 1;
     this.#pending = undefined;
     for (const hole of this.#holes.values()) hole.pending = undefined;

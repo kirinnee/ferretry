@@ -782,7 +782,9 @@ export const pushSources = async (stdin: string, remote: string): Promise<Source
   const tips: string[] = [];
   const tags: string[] = [];
   const refs: string[] = [];
-  const exclude: string[] = [`--remotes=${remote}`];
+  // git gives a remote NAME for `git push origin`, and the address itself for `git push <url>`: only a name can be asked what it has.
+  const known = (await gitLines(['remote'])).lines;
+  const exclude: string[] = [known.includes(remote) ? `--remotes=${remote}` : '--remotes'];
   for (const row of stdin.split('\n')) {
     const parts = row.trim().split(/\s+/u);
     if (parts.length < 4) continue;
@@ -825,10 +827,18 @@ const messageHits = async (
       read(chunk.slice(at + 1), sha, MESSAGE);
     }
   }
-  for (const tag of sources.tags ?? []) {
-    const { text } = await gitText(['cat-file', 'tag', tag]);
-    const body = text.indexOf('\n\n');
-    if (body !== -1) read(text.slice(body + 2), tag, TAG_MESSAGE);
+  for (const first of sources.tags ?? []) {
+    // A tag may point at another tag: every message on the chain is public, so every one is read (a loop is cut off).
+    const seen = new Set<string>();
+    let tag = first;
+    while (tag !== '' && !seen.has(tag) && seen.size < 50) {
+      seen.add(tag);
+      const { text } = await gitText(['cat-file', 'tag', tag]);
+      const body = text.indexOf('\n\n');
+      if (body !== -1) read(text.slice(body + 2), tag, TAG_MESSAGE);
+      const header = body === -1 ? text : text.slice(0, body);
+      tag = /^type tag$/mu.test(header) ? (/^object ([0-9a-f]{40,64})$/mu.exec(header)?.[1] ?? '') : '';
+    }
   }
   if (sources.messageFile !== undefined) {
     const own = (await sources.ownId?.()) ?? '';
