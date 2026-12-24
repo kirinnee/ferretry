@@ -14,6 +14,7 @@ import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
 import type { TopicReadView } from '../../../lib/topic-read.ts';
 import { Button } from '../../../shell.ts';
 import { TopicTabBody } from '../topic-tab-body.tsx';
+import { useAnsweredLead } from '../answered-by.ts';
 import { ItemParts } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
@@ -116,8 +117,10 @@ function Parts({
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
+  const lead = useAnsweredLead(runtime, read);
   return (
     <ItemParts
+      answeredLead={lead}
       daemon={runtime.connection.daemonId}
       disabled={disabled}
       sendDisabled={sendDisabled}
