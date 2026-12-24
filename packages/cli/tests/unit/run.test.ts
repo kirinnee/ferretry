@@ -109,7 +109,7 @@ describe('runFy', () => {
     should(io.stderr()).equal('Cards are on the Work page.\n');
   });
 
-  it('should hand a plugin verb the terminal question, and none when nobody is at a terminal', async () => {
+  it('should hand a plugin verb the terminal question, and none where no person would see it', async () => {
     const said: unknown[] = [];
     const asking = entry(
       boardManifest,
@@ -124,15 +124,24 @@ describe('runFy', () => {
         },
       }),
     );
-    for (const isTty of [true, false]) {
+    // At a terminal; off one; its errors redirected; for a program; in a ferret's own pane.
+    for (const place of [
+      { isTty: true },
+      { isTty: false },
+      { isTty: true, stderrIsTty: false },
+      { isTty: true, args: ['--json'] },
+      { isTty: true, environment: { FY_SESSION_ID: 'made-up-ferret' } },
+    ]) {
       const { world, io } = fakeWorld({ registry: registryOf(asking) });
-      await runFy(['board'], {
+      await runFy(['board', ...(place.args ?? [])], {
         ...world,
-        io: Object.assign(io, { isTty }),
+        ...(place.stderrIsTty === undefined ? {} : { stderrIsTty: place.stderrIsTty }),
+        environment: { ...world.environment, ...place.environment },
+        io: Object.assign(io, { isTty: place.isTty }),
         prompt: { ask: async question => (question === 'Go on? [y/N]' ? ' Yes ' : question) },
       });
     }
-    should(said).eql(['Name?', true, false, undefined, undefined, undefined]);
+    should(said).eql(['Name?', true, false, ...Array<undefined>(12).fill(undefined)]);
   });
 
   it('should hand a plugin verb events through the guarded connection, opened when it first listens', async () => {
