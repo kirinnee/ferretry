@@ -39,6 +39,12 @@ export const aboutOf = (ask: Pick<AskFull, 'title' | 'why' | 'howToResolve'>): s
   return said ? undefined : ask.why;
 };
 
+/** The small line of a ROW: its summary, unless the words only repeat the title (the same rule as the opened page's {@link aboutOf}, not a copy of it). */
+export const summaryOf = (row: {
+  readonly title: string;
+  readonly summary?: string | undefined;
+}): string | undefined => (row.summary === undefined ? undefined : aboutOf({ title: row.title, why: row.summary }));
+
 /** The background as words. Data another plugin's card reads (a JSON object) is not for a person, so it is never drawn. */
 export const backgroundOf = (context: string | undefined): string | undefined => {
   const text = context?.trim() ?? '';

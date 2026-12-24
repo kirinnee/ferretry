@@ -897,7 +897,7 @@ jobs:
         run: ./scripts/ci/binaries-manifest.sh check dist/bin
 
   # SIT IN TWO HALVES (scripts/ci/sit-halves.ts deals the files by GitHub's own seconds, config/sit-seconds.tsv): the black-box tests of the
-  # SHIPPED bytes, one bun process per half, on the very files `compile` uploaded (downloaded and held to the manifest, never a rebuild).
+  # SHIPPED bytes, one bun process per half and then each isolated file of the half in a process of its own (sit-halves.ts ISOLATED), on the very files `compile` uploaded (downloaded and held to the manifest, never a rebuild).
   # It used to be the last step of `compile`, ~230 s after the upload on a 2x4, with the smokes waiting behind it. Two 2x4 legs beside each
   # other: the root's t=0 budget stays 62 of 64 (`compile` holds 2), and from the moment `compile` ends (~110 s) it is 64 of 64
   # (docs/standards/ci-cd, "Where the 64 Namespace cores go"). `needs.sit.result` is the aggregate of both legs and `full-status.sh` takes

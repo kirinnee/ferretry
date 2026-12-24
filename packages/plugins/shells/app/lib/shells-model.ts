@@ -1,4 +1,5 @@
 /** Pure helpers for the Shells tab: the words on screen and the request a form makes. No React, no daemon. */
+import { waitingChangeWords } from '@ferretry/kernel/contract';
 import type { ShellAddRequest, ShellBuildState, ShellSummary } from '../../contract/index.ts';
 import { ShellNameSchema } from '../../contract/index.ts';
 
@@ -55,3 +56,25 @@ export function addRequestOf(draft: AddDraft): { ok: true; request: ShellAddRequ
   if (packages.length === 0) return { ok: false, why: 'List at least one package.' };
   return { ok: true, request: { name: name.data, item: { packages, floating: false } } };
 }
+
+/**
+ * What the page says after a save the OWNER still has to confirm. The daemon stores no lock for it, so the shell is not pinned
+ * or re-locked yet. The waiting sentences are the kernel's (`waitingChangeWords`: each quoted, separated, made safe for one
+ * line, and it names Settings › Files); the way on after the confirmation is the CLI's: resolve it again, then re-lock it.
+ */
+export const heldRelockWords = (name: string, held: readonly string[], hasLock: boolean): string =>
+  `${name} ${hasLock ? 'still uses its old lock.' : 'is not pinned yet.'} ${waitingChangeWords(held)} Once you have confirmed it, press Resolve again on ${name}, then Re-lock it.`;
+
+/** What a held note says once its edit is no longer waiting (the owner decided, here or elsewhere): the frame cannot say which way. */
+export const decidedAddWords = (name: string): string =>
+  `${name} is not pinned yet. Press Resolve again on ${name}, then Re-lock it.`;
+
+/** A held relock of a shell that HAS a lock: the old one stays in use whichever way the owner decided. */
+export const decidedMovedWords = (name: string): string =>
+  `${name} still uses its old lock. To use a new one, press Resolve again, then Re-lock it.`;
+
+/** The shell a `kernel.config-changed` frame of Shells is about (`shells/<name>.yaml`), or undefined for any other path. */
+export const shellOfPath = (path: string): string | undefined => /^shells\/([^/]+)\.yaml$/u.exec(path)?.[1];
+
+export const heldAddWords = (name: string, held: readonly string[]): string =>
+  `${name} is not pinned yet. ${waitingChangeWords(held)} Once you have confirmed it, press Resolve again on ${name}, then Re-lock it.`;

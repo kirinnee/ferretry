@@ -48,6 +48,21 @@ describe('W2-a autoResumeAnswer', () => {
     });
   });
 
+  test('a runtime is judged only once the publish after start has ended; the switch waits for nothing', async () => {
+    const { asked, resolve } = resolving(READY);
+    const published = Promise.withResolvers<void>();
+    const answer = autoResumeAnswer({ switchOn: () => true, resolve, published: async () => await published.promise });
+    expect(await answer({ ask: 'switch' })).toEqual({ allow: true });
+
+    const runtime = answer({ ask: 'runtime', ferret: FERRET, harness: 'claude-code', runtime: 'claude-work' });
+    await new Promise<void>(done => setImmediate(done));
+    expect(asked).toEqual([]);
+    published.resolve();
+
+    expect(await runtime).toEqual({ allow: true });
+    expect(asked).toEqual(['claude-work' as RuntimeId]);
+  });
+
   test('W2-a the runtime: yes only when it resolves; otherwise its own sentence', async () => {
     const ready = resolving(READY);
     expect(
