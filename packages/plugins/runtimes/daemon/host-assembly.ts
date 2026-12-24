@@ -119,6 +119,9 @@ async function publishedFleet(
 /** The job that rebuilds an unreadable manifest: once after start, and whenever a launch reader meets the damage. */
 export const MANIFEST_REPAIR_JOB = 'runtimes.manifest-repair';
 
+/** The job that publishes once more when the last rows' models no longer stand (`lib/models/last-row.ts`). */
+export const FIRST_MOMENT_JOB = 'runtimes.first-moment';
+
 /**
  * Who owns the manifest repair: the repair job, from the moment an attempt begins until one succeeds. It spans the
  * attempt that is RUNNING and the backoff that follows a failed one (the runner's retry timer is the job's own), so a
@@ -439,6 +442,8 @@ export function fileAssembly(
     readonly uses?: { readonly usage: { current(): Pick<UsageApi, 'pauses'> | undefined } };
   },
   publication: FleetPublication,
+  /** Whether the models of the last rows stand for now (`lib/models/last-row.ts`). */
+  keepsModels: () => boolean = () => false,
 ): Pick<ReturnType<typeof assembleServices>, 'catalog' | 'setup'> & {
   /** The etag of one profile file right now: the revision a change to it is pinned to. */
   readonly profileEtag: (profile: string) => Promise<string>;
@@ -541,6 +546,7 @@ export function fileAssembly(
   });
   const catalog: FleetCatalogServiceDeps = {
     ...unguarded,
+    keepsModels,
     // What the last auto-resume pass after a restart did, for the Machine view; Ferrets keeps it (`null` before any pass).
     lastAutoResume: async () => {
       const report = await ctx.needs.ferrets.lastAutoResume?.();

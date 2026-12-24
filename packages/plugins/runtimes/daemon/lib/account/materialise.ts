@@ -41,11 +41,13 @@ import type { CompactAtSchema, RuntimesHarnessKit } from '../../../contract/inde
 import { harnessAsset, ownedSkillEntriesOf } from '../assets.ts';
 import {
   buildFleetManifest,
+  type FleetManifest,
   type FleetManifestModel,
   type FleetManifestModelCatalog,
   type HarnessKind,
 } from '../manifest.ts';
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
+import { lastCatalog } from '../models/last-row.ts';
 import { type RuntimeModels, runtimeModels } from '../models/runtime.ts';
 import { expandAssetPath, expandHomePath, joinPath } from '../paths.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation, MaterialisedRecord } from '../provisioning.ts';
@@ -81,6 +83,7 @@ import {
   credentialLaunchEnvironment,
   resolveCredentialStore,
 } from './credentials.ts';
+import { pinGoneSentence } from './derived-runtimes.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
 import {
   applyFixedLayer,
@@ -179,6 +182,8 @@ export interface MaterialiseInput {
    * catalog offers its models and gets its tier pins; absent, every runtime offers its profile's model set.
    */
   readonly modelCatalogs?: ModelCatalogSources;
+  /** The rows published last, when their models stand for now (`../models/last-row.ts`). */
+  readonly last?: Pick<FleetManifest, 'accounts' | 'runtimes'>;
   /**
    * Where Logins keeps each Ferretry-kept login (`LoginsApi.launchStores`): the one place a runtime's wrapper and home
    * learn the store, so a person-run wrapper is signed in where a ferret is. Absent: no `ferretry` login is reachable.
@@ -444,14 +449,27 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
           });
     for (const problem of adapted.problems) problems.push({ runtime: name, message: problem.message });
 
+    // The login's catalog, with the models of the last row while those stand.
+    const known =
+      input.modelCatalogs === undefined ? undefined : loginModelCatalog(credential, harness, input.modelCatalogs);
+    const lastId = input.last?.runtimes.find(row => row.name === name)?.id;
+    const lastRow = input.last?.accounts.find(row => row.id === lastId);
+    const loginEnv = store.store === 'environment' ? store.env : {};
+    const catalog = lastCatalog(known?.catalog, harness, lastRow, resolved.modelSet, loginEnv);
     // The launch environment: the credential's, the profile's, the MCP servers' forwarded secrets,
     // then Ferretry's own. A refused variable is a configuration to fix, never silently dropped.
     const derived = runtimeModels({
       harness,
       modelSet: resolved.modelSet,
       ...(availableModels === undefined ? {} : { availableModels }),
-      ...(input.modelCatalogs === undefined ? {} : loginModelCatalog(credential, harness, input.modelCatalogs)),
+      ...known,
+      ...(catalog === undefined ? {} : { catalog }),
     });
+    // A pinned model is not gone while the last models stand and it can be used: a local server says at once when one left.
+    const standing =
+      catalog === known?.catalog
+        ? []
+        : derived.models.filter(entry => entry.available).map(entry => pinGoneSentence(entry.id, runtime.credential));
     const profileEnv = Object.fromEntries(
       Object.entries(resolved.env).map(([variable, { value }]) => [variable, value]),
     );
@@ -529,7 +547,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     // The wrapper refuses only what stops EVERY launch. An auto launch the harness cannot honour is refused inside the
     // wrapper's auto block and published as `autoRefusal`, so a start admits it per launch mode and the runtime stays
     // available for every other mode.
-    const blocked = reasons.length === 0 ? undefined : reasons.join('; ');
+    const stopping = reasons.filter(reason => !standing.includes(reason));
+    const blocked = stopping.length === 0 ? undefined : stopping.join('; ');
     const wrapperBlocked = blocked;
     operations.push({
       kind: 'file',
