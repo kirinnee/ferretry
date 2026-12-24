@@ -3,6 +3,7 @@ export * from './config.ts';
 export * from './decisions.ts';
 export * from './ids.ts';
 export * from './effective.ts';
+export * from './not-in-effect.ts';
 export * from './limits.ts';
 export * from './loop-file.ts';
 export * from './loosens.ts';
