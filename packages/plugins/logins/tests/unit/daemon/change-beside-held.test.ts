@@ -30,7 +30,7 @@ const runtimes = implementDaemon(
   { build: () => ({ hooks: { 'logins.used-by:runtimes': { of: () => [] } } }) as never },
 );
 
-/** A host with `work` budgeted at 5 and another caller's raise to 50 held; the owner's judge starts out holding. */
+/** A host with `work` not allowed for automatic moves and another caller's mark "allowed" held; the owner's judge starts out holding. */
 async function worldWithHeldRaise() {
   const verdict = { now: 'hold' as 'apply' | 'hold' };
   const writes: string[] = [];
@@ -61,12 +61,12 @@ async function worldWithHeldRaise() {
       ...standInAdmission(() => owner()),
       judgeConfigWrite: (_input: ConfigWriteJudgement) => verdict.now,
     },
-    config: { logins: { work: { harness: 'claude-code', store: 'host', budget: { daily: { hard: 5 } } } } },
+    config: { logins: { work: { harness: 'claude-code', store: 'host', allowAutoMove: false } } },
   });
   if (config === undefined) throw new Error('the logins half was not built');
-  // Another caller raises the budget: the judge holds it, so 5 stays in effect and the raise waits.
+  // Another caller turns the mark on: the judge holds it, so `false` stays in effect and the change waits.
   const raised = await config.write(LOGINS_CONFIG, 'work', {
-    patch: { harness: 'claude-code', store: 'host', budget: { daily: { hard: 50 } } },
+    patch: { harness: 'claude-code', store: 'host', allowAutoMove: true },
   });
   expect(raised.kind).toBe('held');
   expect(config.fileState(LOGINS_CONFIG, 'work').state).toBe('held');
@@ -82,15 +82,15 @@ async function ownerLabels(host: Awaited<ReturnType<typeof worldWithHeldRaise>>[
   expect(applied.status).toBe(200);
 }
 
-describe('held-edit row 61: the owner’s reviewed login change beside a held budget raise', () => {
-  test('M12 a label change leaves the label in effect and the other caller’s raise held and not in effect', async () => {
+describe('held-edit row 61: the owner’s reviewed login change beside a held auto-move mark', () => {
+  test('M12 a label change leaves the label in effect and the other caller’s mark held and not in effect', async () => {
     const { host, config, verdict } = await worldWithHeldRaise();
     try {
       // The owner now changes the label, and the judge would say yes to anything it is asked about.
       verdict.now = 'apply';
       await ownerLabels(host);
 
-      expect(loginFiles(config).get('work')).toMatchObject({ label: 'Work', budget: { daily: { hard: 5 } } });
+      expect(loginFiles(config).get('work')).toMatchObject({ label: 'Work', allowAutoMove: false });
       expect(config.fileState(LOGINS_CONFIG, 'work').state).toBe('held');
     } finally {
       await host.stop();

@@ -525,9 +525,10 @@ describe.skipIf(CLAUDE === null)('a one-slash deny or ask path rule, live and pi
     documents: readonly unknown[] | undefined,
     permissionMode: 'auto' | 'skip',
     via: Row['via'],
+    target = 'private/x',
   ): Promise<Outcome> {
     const created = join(folder, 'private/new.txt');
-    const input = via === 'Read' ? { file_path: join(folder, 'private/x') } : { file_path: created, content: 'W' };
+    const input = via === 'Read' ? { file_path: join(folder, target) } : { file_path: created, content: 'W' };
     await rm(created, { force: true });
     const fake = askingModel(via, input);
     try {
@@ -610,4 +611,63 @@ describe.skipIf(CLAUDE === null)('a one-slash deny or ask path rule, live and pi
       }, 150_000);
     }
   }
+  /**
+   * An exception rule (`Read(!private/open.txt)`) and a broken value, MEASURED with the real Claude (2.1.327), `auto` and skip-permissions.
+   * Live, each settings file is read on its own: an exception opens only what its OWN file denies, and a broken value loses only that
+   * value. The pin joins the files into one launch settings file, where (the fault) a second file's exception opens what the first denies,
+   * and a broken value makes Claude drop the WHOLE launch file ("These settings files did not load, so nothing in them is in effect,
+   * including hooks and permission rules"). The mcp plugin's pin (`pin-settle.ts`) leaves them out; each row below is one real run.
+   */
+  describe('an exception rule across files, and a broken value, live and pinned', () => {
+    const SECRET = 'SECRET-PROBE-CONTENT';
+    const DENY = 'Read(private/*.txt)';
+    const OPEN = 'Read(!private/open.txt)';
+
+    async function repo(name: string, files: Record<string, unknown>) {
+      const folder = join(root, name, 'repo');
+      await mkdir(join(folder, 'private'), { recursive: true });
+      await mkdir(join(folder, '.claude'), { recursive: true });
+      await writeFile(join(folder, 'private/open.txt'), SECRET);
+      await writeFile(join(folder, 'private/other.txt'), SECRET);
+      for (const [file, document] of Object.entries(files))
+        await writeFile(join(folder, '.claude', file), JSON.stringify(document));
+      return folder;
+    }
+
+    for (const permissionMode of ['auto', 'skip'] as const) {
+      test(`${permissionMode}: settings.json denies, settings.local.json holds the exception: live blocks, the joined files open it (the fault), the pin without the exception blocks`, async () => {
+        const first = { permissions: { deny: [DENY] } };
+        const second = { permissions: { deny: [OPEN] } };
+        const folder = await repo(`split-${permissionMode}`, { 'settings.json': first, 'settings.local.json': second });
+        expect(await run(folder, undefined, permissionMode, 'Read', 'private/open.txt')).toBe('BLOCKED');
+        expect(await run(folder, [first, second], permissionMode, 'Read', 'private/open.txt')).toBe('ALLOWED');
+        expect(
+          await run(folder, [first, { permissions: { deny: [] } }], permissionMode, 'Read', 'private/open.txt'),
+        ).toBe('BLOCKED');
+      }, 150_000);
+
+      test(`${permissionMode}: in ONE file the exception still opens: the pin keeps it when only one file holds rules`, async () => {
+        const only = { permissions: { deny: [DENY, OPEN] } };
+        const folder = await repo(`one-${permissionMode}`, { 'settings.json': only });
+        expect(await run(folder, undefined, permissionMode, 'Read', 'private/open.txt')).toBe('ALLOWED');
+        expect(await run(folder, [only], permissionMode, 'Read', 'private/open.txt')).toBe('ALLOWED');
+        expect(await run(folder, [only], permissionMode, 'Read', 'private/other.txt')).toBe('BLOCKED');
+      }, 150_000);
+
+      test(`${permissionMode}: a broken deny in the local file loses the whole launch file when joined (no tool call at all); left out it blocks as live does`, async () => {
+        const first = { permissions: { deny: [DENY] } };
+        const broken = { permissions: { deny: null } };
+        const folder = await repo(`broken-${permissionMode}`, {
+          'settings.json': first,
+          'settings.local.json': broken,
+        });
+        expect(await run(folder, undefined, permissionMode, 'Read', 'private/other.txt')).toBe('BLOCKED');
+        // The joined broken value: Claude drops the launch settings file and makes no call (run() fails its own "the call came back" check).
+        await expect(run(folder, [first, broken], permissionMode, 'Read', 'private/other.txt')).rejects.toThrow();
+        expect(await run(folder, [first, { permissions: {} }], permissionMode, 'Read', 'private/other.txt')).toBe(
+          'BLOCKED',
+        );
+      }, 150_000);
+    }
+  });
 });

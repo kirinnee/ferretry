@@ -670,3 +670,39 @@ describe('the Layout tab', () => {
     await view.unmount();
   });
 });
+
+describe('the Layout tab through a short drop of the machine', () => {
+  test('what was read stays where it is while the machine is away, and is read again behind it when it is back', async () => {
+    const script = scriptedLayouts();
+    const view = await mount(<LayoutSettings connection={script.connection} />);
+    await settle();
+    const navigation = group(view.container, 'Navigation');
+    const readsBefore = script.reads();
+    expect(readsBefore).toBeGreaterThan(0);
+
+    await view.render(<LayoutSettings connection={script.connection} away />);
+    await settle();
+    expect(group(view.container, 'Navigation')).toBe(navigation);
+    expect(view.container.querySelector('[data-loading]')).toBeNull();
+
+    await view.render(<LayoutSettings connection={script.connection} away={false} backSignal={1} />);
+    await settle();
+    expect(group(view.container, 'Navigation')).toBe(navigation);
+    expect(view.container.querySelector('[data-loading]')).toBeNull();
+    expect(script.reads()).toBeGreaterThan(readsBefore);
+    await view.unmount();
+  });
+
+  test('nothing read yet: no loader turns while the machine is away', async () => {
+    const script = scriptedLayouts();
+    script.readFails = undefined;
+    const never = {
+      ...script.connection,
+      call: () => new Promise(() => undefined),
+    } as unknown as typeof script.connection;
+    const view = await mount(<LayoutSettings connection={never} away />);
+    await settle();
+    expect(view.container.querySelector('[data-loading]')).toBeNull();
+    await view.unmount();
+  });
+});
