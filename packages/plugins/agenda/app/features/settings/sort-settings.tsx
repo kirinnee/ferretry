@@ -33,14 +33,20 @@ function Choice<T>({
   value,
   options,
   onPick,
+  grid = false,
 }: {
+  /** Two by two: four options never leave one alone on a second row. */
+  readonly grid?: boolean;
   readonly name: string;
   readonly value: string;
   readonly options: readonly { readonly key: string; readonly label: string; readonly value: T }[];
   readonly onPick: (next: T) => void;
 }) {
   return (
-    <fieldset aria-label={name} className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0">
+    <fieldset
+      aria-label={name}
+      className={cn('m-0 min-w-0 gap-2 border-0 p-0', grid ? 'grid grid-cols-2' : 'flex flex-wrap')}
+    >
       {options.map(option => {
         const on = option.key === value;
         return (
@@ -76,14 +82,14 @@ export interface SortSettingsViewProps {
 export function SortSettingsView({ preferences, onChange }: SortSettingsViewProps) {
   const { later } = preferences;
   return (
-    <section className="flex flex-col gap-4" aria-label="Agenda">
-      <h2 className="m-0 text-ui font-semibold text-fg">Agenda</h2>
+    <section className="mt-8 flex flex-col gap-4 border-t border-border-soft pt-6" aria-label="Agenda">
+      <h2 className="m-0 text-title font-semibold leading-tight text-fg">Agenda</h2>
       <p className="m-0 text-ui leading-base text-muted">Kept on this device.</p>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">Swipe left</span>
         <Choice name="Swipe left" value={preferences.left} options={swipeOptions} onPick={left => onChange({ left })} />
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">Swipe right</span>
         <Choice
           name="Swipe right"
@@ -92,9 +98,11 @@ export function SortSettingsView({ preferences, onChange }: SortSettingsViewProp
           onPick={right => onChange({ right })}
         />
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">Later means</span>
+        <p className="m-0 text-ui leading-base text-muted">When the clock and a Later swipe bring it back.</p>
         <Choice
+          grid
           name="Later means"
           value={laterKey(later)}
           options={LATER_CHOICES}
@@ -132,7 +140,7 @@ export function SortSettingsView({ preferences, onChange }: SortSettingsViewProp
           </div>
         )}
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">In Sort quickly, show Skip and Later as</span>
         <Choice
           name="Show Skip and Later as"

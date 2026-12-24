@@ -1,7 +1,7 @@
-/** THE HEAD OF AN OPEN ASK: its topic (two lines at most), an X that closes it, and under it, small, a state that matters. */
+/** THE HEAD OF AN OPEN ASK: its topic (always whole, never cut), an X that closes it, and under it, small, a state that matters. */
 
 import { X } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button } from '../../shell.ts';
 
 export function AskHead({
@@ -19,21 +19,11 @@ export function AskHead({
   readonly tools?: ReactNode;
   readonly children?: ReactNode;
 }) {
-  // Cut only past two lines: a tap shows the rest (a phone has no hover), and the whole title is always what is read aloud.
-  const [whole, setWhole] = useState(false);
   return (
     <header className="fy-ask-head">
       <div className="fy-ask-head__row">
-        <h1 className="fy-ask-page__title" data-whole={whole ? '' : undefined}>
-          <button
-            aria-expanded={whole}
-            className="fy-ask-head__title"
-            onClick={() => setWhole(!whole)}
-            title={title}
-            type="button"
-          >
-            {title}
-          </button>
+        <h1 className="fy-ask-page__title">
+          <span className="fy-ask-head__title">{title}</span>
         </h1>
         {tools}
         <Button
