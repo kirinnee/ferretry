@@ -11030,6 +11030,26 @@ async function s100(rig: Rig, w: World): Promise<void> {
           };
           await press();
           const after = marked();
+          {
+            const read = (f: string): string => {
+              try {
+                return JSON.stringify(readFileSync(join(PROJECT, f), 'utf8').slice(0, 60));
+              } catch {
+                return 'MISSING';
+              }
+            };
+            const what =
+              c.key === 'newfile'
+                ? `permit-new-${String(cols)}x${String(rows)}.txt = ${read(`permit-new-${String(cols)}x${String(rows)}.txt`)} (asked: "hello")`
+                : c.key === 'editfile'
+                  ? `permit-edit.txt = ${read('permit-edit.txt')} (before "hello world", asked hello -> howdy)`
+                  : c.key === 'overwrite'
+                    ? `permit-over.txt = ${read('permit-over.txt')} (before "old", asked "new")`
+                    : c.key === 'notebook'
+                      ? `permit-nb.ipynb cell source = ${read('permit-nb.ipynb').slice(0, 60)}`
+                      : '';
+            if (what !== '') row(`${tag}-effect`, `after the press the file on disk: ${what}`);
+          }
           row(
             `${tag}-answer`,
             `${c.answer === 'allow' ? 'Allow once' : 'Deny'} pressed: the demo file now has ${String(after.length - before)} new line(s): ${
