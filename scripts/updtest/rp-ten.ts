@@ -1,0 +1,243 @@
+/**
+ * rp-ten.ts — E2: TEN FERRET STARTS AT ONCE, with and without a gh the daemon trusts (4681, keli). UT_PROG=cc (the REAL Claude Code at a made-up model server)
+ * or cx (the REAL Codex at a made-up Responses server), through the compiled daemon in UT_CBIN; no login of a person, no token, relay off.
+ * UT_ROUNDS = comma list: none (no gh), gh (a link <daemon HOME>/.nix-profile/bin/gh to UT_GH, the real gh of the nix store, NEVER signed in). A 'gh' round counts only if
+ * <FY_HOME>/state/git-accounts/agent-homes/gh/shims/gh exists. Per round: starts accepted, refused (with the words), first message once each, name + folder, closed-config warnings in the log.
+ */
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { BIN, HOME, PROJ, USER_HOME, call, envFor, fy, prepWorld, run, say, sleep, startDaemon, stopDaemon } from './lib.ts';
+
+const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
+const PROG = process.env.UT_PROG ?? 'cc';
+const ROUNDS = (process.env.UT_ROUNDS ?? 'none,gh,gh').split(',');
+const ROWS = (process.env.UT_ROWS ?? 'e2').split(',');
+const GH = process.env.UT_GH ?? '';
+const out = (line = ''): void => console.log(line);
+const KEY = `made-up-key-${crypto.randomUUID()}`;
+const NAMES_ALL = ['Jamshop', 'Labelprinter', 'Openhours', 'Dolores-menu', 'Cafe-menu', 'Unicode-naive', 'Plain', 'Startpage', 'Alongname' + 'x'.repeat(12), 'Pricelist-50'];
+const NAMES = NAMES_ALL.slice(0, Number(process.env.UT_N ?? '10'));
+const countIn = (s: string, n: string): number => s.split(n).length - 1;
+type Seen = { mk: string; first: boolean; fresh?: boolean };
+const seen: Seen[] = [];
+const occ = new Map<string, number>();
+const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
+const flatText = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' || b?.type === 'input_text' ? String(b.text) : '')).join('\n') : '');
+const withFile = (prompt: string): string => { let p = prompt; const fm = /(\/\S*turns\/turn-\d+\.md)/.exec(p); if (fm !== null) { try { p += ' ' + readFileSync(fm[1] as string, 'utf8'); } catch { /* none */ } } return p; };
+const mkOf = (prompt: string): string => { let p = prompt; const fm = /(\/\S*turns\/turn-\d+\.md)/.exec(p); if (fm !== null) { try { p += ' ' + readFileSync(fm[1] as string, 'utf8'); } catch { /* none */ } } return /MK-[\w-]+/.exec(p)?.[0] ?? 'none'; };
+const sseEvent = (e: Record<string, unknown>): Uint8Array => new TextEncoder().encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`);
+let nModel = 0;
+const server: ReturnType<typeof Bun.serve> = Bun.serve({
+  hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+  async fetch(request) {
+    try { return await handle(request); } catch (e) { console.log('MODEL SERVER ERROR: ' + String((e as Error)?.stack ?? e).slice(0, 400)); return new Response('x', { status: 500 }); }
+  },
+});
+async function handle(request: Request): Promise<Response> {
+  {
+    const url = new URL(request.url);
+    if (request.method === 'GET') return Response.json({ data: [], has_more: false });
+    const text = await request.text();
+    if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
+    const body = (() => { try { return JSON.parse(text); } catch { return {}; } })() as Record<string, any>;
+    const n = ++nModel;
+    for (const t of ['MK-F3', 'MK-F3-MSG', 'MK-F3-RES', 'MK-F3-AFTER']) { const c = countIn(text, `${t} `) + countIn(text, `${t}\"`); if (c > 0) occ.set(t, Math.max(occ.get(t) ?? 0, c)); }
+    if (PROG === 'cc') {
+      const msgs = (body.messages ?? []) as { role?: string; content?: unknown }[];
+      if (body.stream !== true) return Response.json({ id: `m${n}`, type: 'message', role: 'assistant', model: 'fake', content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 5, output_tokens: 2 } });
+      const users = msgs.filter(m => m.role === 'user' && flatText(m.content).trim() !== '');
+      const mk = mkOf(flatText(users[users.length - 1]?.content));
+      if (mk !== 'none' && (body.tools?.length ?? 0) > 0) seen.push({ mk, first: !msgs.some(m => m.role === 'assistant') });
+      for (const t of ['MK-UP-A', 'MK-UP-B', 'MK-DOWN-A', 'MK-DOWN-B']) { const c = countIn(text, t); if (c > 0) occ.set(t, Math.max(occ.get(t) ?? 0, c)); }
+      const lastMsg = msgs[msgs.length - 1];
+      const fresh = lastMsg?.role === 'user' && !hasToolResult(lastMsg?.content);
+      if ((body.tools?.length ?? 0) > 0) for (const t of new Set(withFile(flatText(users[users.length - 1]?.content)).match(/MK-[\w-]+/g) ?? [])) if (t !== mk) seen.push({ mk: t, first: false, fresh });
+      const lastPromptIdx = msgs.lastIndexOf(users[users.length - 1] as never);
+      const k = msgs.slice(lastPromptIdx + 1).filter(m => m.role === 'user' && hasToolResult(m.content)).length;
+      const ptxt = withFile(flatText(users[users.length - 1]?.content));
+      let command = '';
+      const X = `export FY_HOME='${HOME}' FY_PORT='${process.env.UT_PORT}' FY_URL='http://127.0.0.1:${process.env.UT_PORT}'; `;
+      if (/MK-LEAD/.test(ptxt)) { if (k === 0) command = X + `fy new --runtime cc-env --cwd ${PROJ} --name Hela 'MK-HA first task' > /tmp/e18-a.txt 2>&1 & fy new --runtime cc-env --cwd ${PROJ} --name Helb 'MK-HB first task' > /tmp/e18-b.txt 2>&1 & wait; echo A=$(tail -1 /tmp/e18-a.txt) B=$(tail -1 /tmp/e18-b.txt); sleep 20`; else if (k === 1) command = X + `A=$(grep -o '[a-z0-9]\\{8\\}-[0-9a-f]\\{8\\}' /tmp/e18-a.txt | head -1); B=$(grep -o '[a-z0-9]\\{8\\}-[0-9a-f]\\{8\\}' /tmp/e18-b.txt | head -1); echo down-to $A $B; fy send $A 'MK-DOWN-A hello helper a'; fy send $B 'MK-DOWN-B hello helper b'; sleep 15`; }
+      else if (/MK-HA/.test(ptxt) && k === 0) command = X + `fy send leadx 'MK-UP-A from helper a'`;
+      else if (/MK-HB/.test(ptxt) && k === 0) command = X + `fy send leadx 'MK-UP-B from helper b'`;
+      const message = { id: `msg_${n}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
+      if (command !== '') { const evt: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }], ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${n}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]]; return new Response(evt.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } }); }
+      const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }], ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `REPLY(${mk})` } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]];
+      return new Response(ev.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+    }
+    const inputs = (body.input ?? []) as { role?: string; content?: unknown }[];
+    const userTexts = inputs.filter(i => i.role === 'user').map(i => flatText(i.content));
+    const mk = mkOf(userTexts[userTexts.length - 1] ?? '');
+    if (mk !== 'none') seen.push({ mk, first: !inputs.some(i => i.role === 'assistant') });
+    const out_text = `REPLY(${mk})`;
+    const item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: out_text, annotations: [] }] };
+    const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
+    return new Response(new ReadableStream({ start(c) {
+      c.enqueue(sseEvent({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } }));
+      c.enqueue(sseEvent({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } }));
+      c.enqueue(sseEvent({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: out_text }));
+      c.enqueue(sseEvent({ type: 'response.output_item.done', output_index: 0, item }));
+      c.enqueue(sseEvent({ type: 'response.completed', response }));
+      c.close();
+    } }), { headers: { 'content-type': 'text/event-stream' } });
+  }
+}
+say(`made-up ${PROG === 'cc' ? 'messages' : 'responses'} server on 127.0.0.1:${server.port}`);
+
+prepWorld();
+const real = PROG === 'cc' ? (process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude') : (process.env.CODEX_SIT_BINARY ?? join(process.env.HOME ?? '', '.cache/ferretry/codex/0.170.0/codex'));
+const prog = PROG === 'cc' ? 'claude' : 'codex';
+rmSync(join(BIN, prog), { force: true }); symlinkSync(real, join(BIN, prog)); chmodSync(join(BIN, prog), 0o755);
+if (process.env.UT_CBIN !== undefined) { rmSync(join(BIN, 'fy'), { force: true }); symlinkSync(join(process.env.UT_CBIN, 'fy'), join(BIN, 'fy')); }
+const bash = Bun.which('bash'); if (bash !== null && !existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
+const ver = Bun.spawnSync([join(BIN, prog), '--version'], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString().trim();
+const cbin = process.env.UT_CBIN as string;
+out(`##### RP-TEN ${PROG} build ${cbin.split('/').pop()} rounds ${ROUNDS.join(',')}; program ${ver}; made-up model; no login of a person; gh to link: ${GH || '(none)'}`);
+
+let runtime = '';
+let harness = '';
+if (PROG === 'cx') {
+  const codexHome = join(USER_HOME, '.codex'); mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  writeFileSync(join(codexHome, 'config.toml'), `model = "fake-model"\nmodel_provider = "fake"\ncheck_for_update_on_startup = false\n[model_providers.fake]\nname = "fake"\nbase_url = "http://127.0.0.1:${server.port}/v1"\nwire_api = "responses"\n[analytics]\nenabled = false\n`);
+  writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
+}
+const up = await startDaemon('rpten', TREE);
+if (!up.ready) { out('DAEMON DID NOT START'); process.exit(2); }
+if (PROG === 'cc') {
+  const s = fy(TREE, ['secret', 'set', 'CC_MADE_UP_KEY'], KEY);
+  fy(TREE, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cc-host']);
+  const r = fy(TREE, ['login', 'add', 'claude-code', '--id', 'cc-env', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`]);
+  out(`setup: secret ${s.code}; login cc-env -> ${r.code}`);
+  await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+  runtime = 'cc-env'; harness = 'claude-code';
+} else {
+  const link = fy(TREE, ['runtime', 'link', 'codex', '--yes', '--name', 'cx-host']);
+  out(`runtime link codex -> ${link.code}`);
+  runtime = 'cx-host'; harness = 'codex';
+}
+out(`runtimes: ${fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 260)}`);
+await sleep(Number(process.env.UT_FIRST_DELAY ?? '25') * 1000);
+
+const ghLink = join(USER_HOME, '.nix-profile/bin/gh');
+const shim = join(HOME, 'state/git-accounts/agent-homes/gh/shims/gh');
+const logWarn = (): number => { let n = 0; const dir = join(HOME, 'logs'); try { for (const f of readdirSync(dir)) { if (!/fyd/.test(f)) continue; const t = readFileSync(join(dir, f), 'utf8'); n += countIn(t, 'closed gh config could not be made ready') + countIn(t, 'GitHub client unavailable'); } } catch { /* none */ } return n; };
+
+let ri = 0;
+for (const mode of ROWS.includes('e2') ? ROUNDS : []) {
+  ri++;
+  mkdirSync(join(USER_HOME, '.nix-profile/bin'), { recursive: true });
+  rmSync(ghLink, { force: true });
+  if (mode === 'gh') { if (GH === '') { out(`ROUND ${ri} gh: NOT LOOKED AT (UT_GH empty)`); continue; } symlinkSync(GH, ghLink); }
+  const warn0 = logWarn();
+  const t0 = Date.now();
+  const tag = `T${ri}`;
+  // the real gh (never signed in) answers its own version through the link, so the link is a working program
+  const ghVer = mode === 'gh' ? Bun.spawnSync([ghLink, '--version'], { stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GH_CONFIG_DIR: '/nonexistent' } }).stdout.toString().split('\n')[0] : '';
+  const results = await Promise.all(NAMES.map(async (name, i) => {
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: `${name}-${tag.toLowerCase()}`, prompt: `MK-${tag}-${i} first task` }).catch(e => ({ status: 0, text: String(e), json: undefined }));
+    return { i, name, status: r.status, id: String(r.json?.id ?? ''), text: r.status < 300 ? '' : String(r.text).slice(0, 160) };
+  }));
+  const refused = results.filter(r => r.status >= 300 || r.id === '');
+  out(`ROUND ${ri} (${mode}) at once: accepted ${results.length - refused.length}/${NAMES.length} in ${Date.now() - t0} ms; REFUSED ${refused.length}${refused.length === 0 ? '' : ': ' + refused.map(r => `#${r.i} ${r.status} ${r.text}`).join(' | ')}`);
+  out(`  gh link ${mode === 'gh' ? 'present -> ' + ghVer : 'absent'}; shim file ${existsSync(shim) ? 'EXISTS' : 'not there'} (${shim.replace(HOME, '<FY_HOME>')})${mode === 'gh' && !existsSync(shim) ? '  => THIS ROUND DOES NOT COUNT' : ''}`);
+  for (let k = 0; k < 90; k++) { if (results.every(r => r.id === '' || seen.some(s => s.mk === `MK-${tag}-${r.i}`))) break; await sleep(1000); }
+  await sleep(3000);
+  const problems: string[] = [];
+  for (const r of results) {
+    if (r.id === '') continue;
+    const mk = `MK-${tag}-${r.i}`;
+    const first = seen.filter(s => s.mk === mk && s.first).length;
+    const rec = await call('GET', `/v1/ferrets/${r.id}`).catch(() => undefined);
+    const j = JSON.stringify(rec?.json ?? {});
+    const want = `${r.name}-${tag}`.toLowerCase(); const nameOk = j.toLowerCase().includes(want);
+    const folderOk = j.includes(PROJ);
+    if (first !== 1 || !nameOk || !folderOk) problems.push(`#${r.i} first message x${first}, name ${nameOk ? 'ok' : 'WRONG'}, folder ${folderOk ? 'ok' : 'WRONG'}`);
+  }
+  out(`  first message once each / right name / right folder: ${problems.length === 0 ? 'ALL ' + (results.length - refused.length) + ' OK' : 'PROBLEMS: ' + problems.join(' | ')}; closed-config / client-unavailable lines added to the log: ${logWarn() - warn0}`);
+  for (const r of results) if (r.id !== '') fy(TREE, ['stop', r.id]);
+  await sleep(4000);
+}
+
+// ---------------- E10 / E11: words of fy from a terminal (a FERRET's own, and the owner's)
+const fyBin = join(process.env.UT_CBIN as string, 'fy');
+const ferretEnv = (id: string): Record<string, string> | undefined => {
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try { const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0'); if (env.includes(`FY_SESSION_ID=${id}`) && env.some(e => e.startsWith('FY_SESSION_TOKEN='))) return Object.fromEntries(env.filter(e => e.includes('=')).map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])); } catch { /* gone */ }
+  }
+  return undefined;
+};
+const hashDir = (dir: string): string => { const h = createHash('sha256'); const walk = (d: string): void => { for (const n of readdirSync(d).sort()) { const p = join(d, n); try { const st = lstatSync(p); if (st.isDirectory()) walk(p); else if (st.isFile()) h.update(n).update(readFileSync(p)); } catch { /* gone */ } } }; try { walk(dir); } catch { /* none */ } return h.digest('hex').slice(0, 10); };
+if (ROWS.includes('e18') && PROG === 'cc') {
+  out('--- E18: ONE lead starts TWO helpers by fy new from its own shell at the same moment');
+  const t0 = Date.now();
+  const r0 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Leadx', prompt: 'MK-LEAD start two helpers' });
+  out(`lead ${String(r0.json?.id)} (HTTP ${r0.status})`);
+  for (let i = 0; i < 120; i++) { if (['MK-HA', 'MK-HB', 'MK-DOWN-A', 'MK-DOWN-B', 'MK-UP-A', 'MK-UP-B'].every(m => seen.some(x => x.mk === m)) ) break; await sleep(1000); }
+  await sleep(8000);
+  const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+  for (const sock of socks) for (const line of Bun.spawnSync(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index}'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '')) out(`  pane ${line}: ${Bun.spawnSync(['tmux', '-S', sock, 'capture-pane', '-p', '-t', line], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().replace(/\s+/g, ' ').trim().slice(-500)}`);
+  out(`  model server saw MK-LEAD x${seen.filter(x => x.mk === 'MK-LEAD').length}; all tokens: ${[...new Set(seen.map(x => x.mk))].join(',')}`);
+  const cnt = (m: string): number => seen.filter(x => x.mk === m && (x.fresh === true || x.first)).length;
+  out(`  most times a message was inside ONE request of the model (1 = it arrived once, 2+ = twice): ${['MK-UP-A', 'MK-UP-B', 'MK-DOWN-A', 'MK-DOWN-B'].map(t => `${t} x${occ.get(t) ?? 0}`).join(', ')}`);
+  out(`after ${Math.round((Date.now() - t0) / 1000)} s: first message of helper A x${cnt('MK-HA')}, helper B x${cnt('MK-HB')}; helper -> lead: A x${cnt('MK-UP-A')}, B x${cnt('MK-UP-B')}; lead -> helper: A x${cnt('MK-DOWN-A')}, B x${cnt('MK-DOWN-B')} (each want 1)`);
+  const ps = fy(TREE, ['ps', '--all']).out.split('\n').slice(0, 8).map(l => l.replace(/\s+/g, ' ').slice(0, 110)).join(' | ');
+  out(`ferrets now: ${ps}`);
+  out(`log lines about a refused/failed start: ${logWarn()}`);
+}
+if (ROWS.includes('e19')) {
+  out('--- F3: one ferret: start, message, stop, resume, Restart CLI; the pane command line; first message once');
+  const waitR = async (id: string, mk: string): Promise<number> => { const t0 = Date.now(); for (let i = 0; i < 90; i++) { if (fy(TREE, ['transcript', id, '--json', '--limit', '120']).out.includes(`REPLY(${mk})`)) return Date.now() - t0; await sleep(1000); } return -1; };
+  const st = async (id: string): Promise<string> => String((await call('GET', `/v1/ferrets/${id}`)).json?.state ?? '?');
+  const cmdlines = (id: string): string => { const rows: string[] = []; for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) { try { const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0'); if (!env.includes(`FY_SESSION_ID=${id}`)) continue; const c = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(a => a !== '').join(' '); if (/codex|sh /.test(c)) rows.push(`pid ${pid} (${c.length} chars): ${c.slice(0, 110)}`); } catch { /* gone */ } } return rows.length === 0 ? '(none seen)' : rows.join(' || '); };
+  const r0 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Ftree', prompt: 'MK-F3 first task' });
+  const id = String(r0.json?.id ?? ''); out(`start: HTTP ${r0.status} id ${id}`);
+  out(`  first answer after ${await waitR(id, 'MK-F3')} ms (-1 = none)`);
+  out(`  pane command lines of the live ferret: ${cmdlines(id)}`);
+  const filesA = Bun.spawnSync(['find', join(HOME, 'state/codex/agent-homes', id), '-maxdepth', '2', '-type', 'f', '-printf', '%p %m %s\\n'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => /start|launch|script|\.sh/.test(l)).slice(0, 5);
+  out(`  start script file(s) in the ferret's Codex home (path mode size): ${filesA.join(' ; ') || 'none named like a script'}`);
+  const m1 = fy(TREE, ['send', id, 'MK-F3-MSG hello']); out(`  send -> exit ${m1.code}; answer after ${await waitR(id, 'MK-F3-MSG')} ms`);
+  const sp = fy(TREE, ['stop', 'orphan', id]); await sleep(6000); out(`  stop -> exit ${sp.code}; state ${await st(id)}`);
+  const rs = fy(TREE, ['resume', id, 'MK-F3-RES back again']); out(`  resume -> exit ${rs.code} ${(rs.out + rs.err).replace(/\s+/g, ' ').slice(0, 120)}; answer after ${await waitR(id, 'MK-F3-RES')} ms; state ${await st(id)}`);
+  const rc = fy(TREE, ['restart', id]); await sleep(15000); out(`  Restart CLI (fy restart) -> exit ${rc.code} ${(rc.out + rc.err).replace(/\s+/g, ' ').slice(0, 140)}; state ${await st(id)}`);
+  out(`  pane command lines after the restart: ${cmdlines(id)}`);
+  const m2 = fy(TREE, ['send', id, 'MK-F3-AFTER after the restart']); out(`  send -> exit ${m2.code}; answer after ${await waitR(id, 'MK-F3-AFTER')} ms`);
+  out(`  times each message stood inside ONE model request (max): ${['MK-F3', 'MK-F3-MSG', 'MK-F3-RES', 'MK-F3-AFTER'].map(t => `${t} x${occ.get(t) ?? 0}`).join(', ')} (want 1 each: the first message was not sent again by resume or restart)`);
+  out(`  requests that carried the first message as the NEWEST text (fresh): ${seen.filter(x => x.mk === 'MK-F3' && (x.first || x.fresh)).length}`);
+}
+if (ROWS.some(r => r === 'e10' || r === 'e11')) {
+  const r0 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Words ferret', prompt: 'MK-W first task' });
+  const wid = String(r0.json?.id ?? ''); out(`words ferret ${wid} (HTTP ${r0.status})`);
+  await sleep(15000);
+  const fenv = ferretEnv(wid);
+  out(`the ferret's own environment found: ${fenv === undefined ? 'NO (NOT LOOKED AT)' : 'yes (token never printed)'}`);
+  const one = (who: 'ferret' | 'owner', args: string[]): string => {
+    const env = who === 'ferret' ? { PATH: `${BIN}:/usr/bin:/bin`, HOME: USER_HOME, LANG: 'C.UTF-8', ...Object.fromEntries(Object.entries(fenv ?? {}).filter(([k]) => /^FY_/.test(k))), FY_HOME: HOME, FY_URL: envFor().FY_URL as string, FY_PORT: envFor().FY_PORT as string } : envFor();
+    const r = run([fyBin, ...args], { cwd: PROJ, env });
+    return `  [${who}] fy ${args.join(' ')} -> exit ${r.code}: ${(r.out + ' ' + r.err).replace(/\s+/g, ' ').trim().slice(0, 420)}`;
+  };
+  if (ROWS.includes('e10')) {
+    out('--- E10: budget as a ferret, shell add words');
+    out(one('owner', ['login', 'budget', '--help']).slice(0, 700));
+    const cfg0 = hashDir(join(HOME, 'config'));
+    out(one('ferret', ['login', 'budget', runtime]));
+    out(one('ferret', ['login', 'budget', runtime, '--json']));
+    out(one('ferret', ['login', 'budget', runtime, '--daily-hard', '5']));
+    out(`  config files hash before ${cfg0} / after the ferret's change ${hashDir(join(HOME, 'config'))} (same = nothing was changed)`);
+    out(one('owner', ['login', 'budget', runtime, '--daily-hard', '5']));
+    out(one('ferret', ['login', 'budget', runtime]));
+    out(one('ferret', ['shell', 'add', 'walkshell', '--packages', 'hello', '--yes']));
+    out(one('ferret', ['shell', 'relock', 'walkshell', '--yes']));
+  }
+  if (ROWS.includes('e11')) {
+    out('--- E11: compact size words');
+    for (const a of [[], ['250k'], ['250k'], [], ['50k'], ['abc'], ['1m'], ['500k'], ['inherit'], ['auto']]) out(one('owner', ['session', 'compact-at', wid, ...a]));
+    out(one('owner', ['compact-at', wid]));
+    out(one('owner', ['status', wid]).slice(0, 500));
+  }
+}
+out('\nRP-TEN DONE');
+server.stop(true);
+await stopDaemon('SIGTERM').catch(() => undefined);
+void lstatSync;
+process.exit(0);
