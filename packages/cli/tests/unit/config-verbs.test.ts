@@ -112,6 +112,26 @@ describe('fy config check (V-0190)', () => {
     should(io.stdout().trim()).equal('3 files checked: 0 errors, 0 warnings, 0 waiting for confirmation.');
   });
 
+  it('keeps the lines of a sentence that holds YAML to copy: indentation intact, nothing collapsed, control characters still removed', async () => {
+    const { world: w, io } = world({
+      'GET /v1/config/status': STATUS({
+        issues: [
+          {
+            path: 'logins/walk-2.yaml',
+            severity: 'warning',
+            message:
+              'This limit is not in effect. Limits live in config/usage.yaml:\nbudgets:\n  walk-2:\n    daily: { hard: 10.50 }\u001b[31m',
+            fix: 'move it',
+          },
+        ],
+      }),
+    });
+    should(await runFy(['config', 'check'], w)).equal(0);
+    should(io.stdout()).containEql(
+      'logins/walk-2.yaml warning: This limit is not in effect. Limits live in config/usage.yaml:\nbudgets:\n  walk-2:\n    daily: { hard: 10.50 }[31m\n  fix: move it',
+    );
+  });
+
   it('should list each problem as path:line:col with its fix, and exit 1 on an error', async () => {
     const { world: w, io } = world({
       'GET /v1/config/status': STATUS({

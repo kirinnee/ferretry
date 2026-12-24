@@ -110,11 +110,12 @@ passkey in the app), exactly like every other loosening
 are all held: moving a reset boundary could otherwise lift an over-budget day's hold. A device report writes
 no config file at all and cannot do that.
 
-A budget can also be taken away without touching `budget:`, so these are held as removals too:
+A budget can also be taken away without touching `budget:`, so this is held as a removal too:
 
-- **deleting the login file** of a login with a budget (with or without its runtimes) — and a login made
-  again under the same id is judged against the one still in effect, so delete-then-recreate cannot drop it;
-- **moving a runtime off a budgeted login** — its `credential` re-pointed, or its file deleted. A budget
+- **Deleting a login** is not held, whatever limits `usage.yaml` names for it: the limit stays in `usage.yaml` under that id,
+  keeps meaning nothing while no such login exists, and applies again to a login made under the same id. (It was never held for a
+  `usage.yaml` limit; only a limit written in the login's own file, which nothing measured, used to hold it.)
+- **moving a runtime off a login** (any login: the file judge cannot see which logins have limits, so it fails closed) — its `credential` re-pointed, or its file deleted. A budget
   counts the spend of the runtimes on its login and stops their ferrets, so a runtime that leaves takes its
   week of spend and its running ferrets out of the budget's reach.
 

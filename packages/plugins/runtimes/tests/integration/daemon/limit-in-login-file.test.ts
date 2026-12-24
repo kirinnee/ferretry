@@ -16,7 +16,7 @@ let daemon: FreshDaemon;
 const LOGIN = 'store: environment\nenv:\n  SYNTHETIC: fixture\nharness: claude-code\n';
 const LIMITS = 'budget:\n  daily:\n    trigger: 5.25\n    hard: 10.5\n';
 const SENTENCE =
-  'Limits live in one place: config/usage.yaml. Write them there:\n  budgets:\n    walk-2:\n      daily: { trigger: 5.25, hard: 10.50 }';
+  'Limits live in one place: config/usage.yaml. Write them there:\nbudgets:\n  walk-2:\n    daily: { trigger: 5.25, hard: 10.50 }';
 
 async function put(file: string, text: string) {
   return await daemon.call('PUT', '/v1/config/file', { path: file, text });
@@ -80,7 +80,7 @@ it('the same login without a limit is accepted; the limit in usage.yaml is measu
     path: 'logins/walk-2.yaml',
     severity: 'warning',
     message: `This limit is not in effect. ${SENTENCE.replace('Limits live in one place: config/usage.yaml. Write them there:', 'Limits live in config/usage.yaml:')}`,
-    fix: 'Write the limit in config/usage.yaml, then take `budget` out of this file.',
+    fix: 'Write the limit in config/usage.yaml (if it already has `budgets:`, add the login under the `budgets` you already have), then take `budget` out of this file.',
   });
   expect(status.files).toContainEqual(expect.objectContaining({ path: 'logins/walk-2.yaml', state: 'ok' }));
 

@@ -13,15 +13,18 @@ export const exactAmount = (amount: number): string =>
 
 const limitsOf = (budget: unknown): Budget => (budget !== null && typeof budget === 'object' ? (budget as Budget) : {});
 
-/** The lines to write in config/usage.yaml for the limits a login file names, with the login's id and exact amounts. */
+/**
+ * The lines to write in config/usage.yaml for the limits a login file names, with the login's id and exact amounts: `budgets:` at
+ * column 0, the id at 2, the period at 4, so they are valid YAML beside the file's own `timeZone:`.
+ */
 export function usageYamlLines(id: string, budget: unknown): string {
   const limits = limitsOf(budget);
   const periods = PERIODS.flatMap(period => {
     const level = limits[period];
     const parts = LEVELS.flatMap(name => (level?.[name] === undefined ? [] : [`${name}: ${exactAmount(level[name])}`]));
-    return parts.length === 0 ? [] : [`      ${period}: { ${parts.join(', ')} }`];
+    return parts.length === 0 ? [] : [`    ${period}: { ${parts.join(', ')} }`];
   });
-  return ['  budgets:', `    ${id}:`, ...periods].join('\n');
+  return ['budgets:', `  ${id}:`, ...periods].join('\n');
 }
 
 const hasLimit = (budget: Budget): boolean => PERIODS.some(period => LEVELS.some(l => budget[period]?.[l] !== undefined));
@@ -42,7 +45,7 @@ export function budgetRefusal(
   return [
     {
       message: `Limits live in one place: config/usage.yaml. Write them there:\n${usageYamlLines(id, written)}`,
-      fix: 'put the limit in config/usage.yaml as shown, and leave `budget` out of this login file',
+      fix: 'put the limit in config/usage.yaml as shown (if it already has `budgets:`, add the login under the `budgets` you already have), and leave `budget` out of this login file',
     },
   ];
 }
@@ -54,7 +57,7 @@ export function budgetNote(written: unknown, id = 'this login'): readonly { mess
   return [
     {
       message: `This limit is not in effect. Limits live in config/usage.yaml:\n${usageYamlLines(id, budget)}`,
-      fix: 'Write the limit in config/usage.yaml, then take `budget` out of this file.',
+      fix: 'Write the limit in config/usage.yaml (if it already has `budgets:`, add the login under the `budgets` you already have), then take `budget` out of this file.',
     },
   ];
 }

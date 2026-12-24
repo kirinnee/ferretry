@@ -13,22 +13,22 @@ describe('a spend limit written in a login file', () => {
 
   test('the lines name the login’s id, every period and both limits, daily before weekly', () => {
     expect(usageYamlLines('walk-2', { weekly: { hard: 70 }, daily: { trigger: 5.25, hard: 10.5 } })).toBe(
-      '  budgets:\n    walk-2:\n      daily: { trigger: 5.25, hard: 10.50 }\n      weekly: { hard: 70.00 }',
+      'budgets:\n  walk-2:\n    daily: { trigger: 5.25, hard: 10.50 }\n    weekly: { hard: 70.00 }',
     );
-    expect(usageYamlLines('x', undefined)).toBe('  budgets:\n    x:');
-    expect(usageYamlLines('x', { daily: {} })).toBe('  budgets:\n    x:');
+    expect(usageYamlLines('x', undefined)).toBe('budgets:\n  x:');
+    expect(usageYamlLines('x', { daily: {} })).toBe('budgets:\n  x:');
   });
 
   test('a new or changed limit is refused with the exact sentence and fix', () => {
     const after = { budget: { daily: { trigger: 5.25, hard: 10.5 } } };
     const [first] = budgetRefusal(undefined, after, 'walk');
     expect(first?.message).toBe(
-      'Limits live in one place: config/usage.yaml. Write them there:\n  budgets:\n    walk:\n      daily: { trigger: 5.25, hard: 10.50 }',
+      'Limits live in one place: config/usage.yaml. Write them there:\nbudgets:\n  walk:\n    daily: { trigger: 5.25, hard: 10.50 }',
     );
     expect(first?.fix).toContain('leave `budget` out');
     expect(budgetRefusal({ budget: { daily: { hard: 9 } } }, after, 'walk')).toHaveLength(1);
     expect(budgetRefusal({ budget: { daily: { trigger: 5.25 } } }, after, 'walk')).toHaveLength(1);
-    expect(budgetRefusal(undefined, after)[0]?.message).toContain('    this login:');
+    expect(budgetRefusal(undefined, after)[0]?.message).toContain('  this login:');
   });
 
   test('a save that leaves it as it was, takes it out, or names none is accepted', () => {
@@ -43,11 +43,12 @@ describe('a spend limit written in a login file', () => {
   test('a file that already has one warns that it is not in effect, with its own fix', () => {
     const [note] = budgetNote({ budget: { weekly: { hard: 70 } } }, 'walk');
     expect(note?.message).toBe(
-      'This limit is not in effect. Limits live in config/usage.yaml:\n  budgets:\n    walk:\n      weekly: { hard: 70.00 }',
+      'This limit is not in effect. Limits live in config/usage.yaml:\nbudgets:\n  walk:\n    weekly: { hard: 70.00 }',
     );
-    expect(note?.fix).toBe('Write the limit in config/usage.yaml, then take `budget` out of this file.');
+    expect(note?.fix).toBe('Write the limit in config/usage.yaml (if it already has `budgets:`, add the login under the `budgets` you already have), then take `budget` out of this file.');
     expect(budgetNote({}, 'walk')).toEqual([]);
     expect(budgetNote(null, 'walk')).toEqual([]);
-    expect(budgetNote({ budget: { daily: { hard: 1 } } })[0]?.message).toContain('    this login:');
+    expect(budgetNote({ budget: { daily: { hard: 1 } } })[0]?.message).toContain('  this login:');
   });
+
 });

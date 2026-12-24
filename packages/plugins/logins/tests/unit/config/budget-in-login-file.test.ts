@@ -38,7 +38,7 @@ test('a new limit is refused with the exact lines for usage.yaml, naming the id 
   expect(result.kind).toBe('refused');
   if (result.kind !== 'refused') return;
   expect(result.issues[0]?.message).toBe(
-    'Limits live in one place: config/usage.yaml. Write them there:\n  budgets:\n    walk-2:\n      daily: { trigger: 5.25, hard: 10.50 }\n      weekly: { hard: 70.00 }',
+    'Limits live in one place: config/usage.yaml. Write them there:\nbudgets:\n  walk-2:\n    daily: { trigger: 5.25, hard: 10.50 }\n    weekly: { hard: 70.00 }',
   );
   expect(fs.snapshot().has(`${HOME}/config/logins/walk-2.yaml`)).toBe(false);
 });
@@ -63,8 +63,8 @@ test('a file that already has one loads, everything else in it is in effect, and
       path: 'logins/walk.yaml',
       severity: 'warning',
       message:
-        'This limit is not in effect. Limits live in config/usage.yaml:\n  budgets:\n    walk:\n      daily: { trigger: 5.25, hard: 10.50 }\n      weekly: { hard: 70.00 }',
-      fix: 'Write the limit in config/usage.yaml, then take `budget` out of this file.',
+        'This limit is not in effect. Limits live in config/usage.yaml:\nbudgets:\n  walk:\n    daily: { trigger: 5.25, hard: 10.50 }\n    weekly: { hard: 70.00 }',
+      fix: 'Write the limit in config/usage.yaml (if it already has `budgets:`, add the login under the `budgets` you already have), then take `budget` out of this file.',
     }),
   ]);
 });
