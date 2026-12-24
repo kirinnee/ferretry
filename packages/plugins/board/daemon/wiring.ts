@@ -353,6 +353,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     host: service,
     asks,
     projectName: async project => (await projectBoards.project(project))?.name ?? project,
+    // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
+    dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
+    note: async (task, text, requestId) => {
+      await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
+    },
   });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(
