@@ -53,6 +53,27 @@ describe('SettingSaveBar', () => {
     expect([saves, discards]).toEqual([1, 1]);
   });
 
+  it('is sticky from the first edit until clean again: unsaved, saving, failed and saved all stay in the window', async () => {
+    const states: readonly [
+      string,
+      boolean,
+      { dirty: boolean; saving?: boolean; saved?: boolean; error?: string | null },
+    ][] = [
+      ['clean', false, { dirty: false }],
+      ['dirty', true, { dirty: true }],
+      ['saving', true, { dirty: true, saving: true }],
+      ['failed', true, { dirty: true, error: 'Not saved' }],
+      ['saved', true, { dirty: false, saved: true }],
+    ];
+    for (const [state, expected, props] of states) {
+      mounted = await mount(<SettingSaveBar {...props} onSave={noop} onDiscard={noop} />);
+      expect(bar(mounted.container).getAttribute('data-state')).toBe(state);
+      expect(bar(mounted.container).className.includes('sticky'), state).toBe(expected);
+      await mounted.unmount();
+      mounted = undefined;
+    }
+  });
+
   it('keeps Save off for a form that cannot be saved as typed, while Discard stays on', async () => {
     mounted = await mount(<SettingSaveBar dirty blocked onSave={noop} onDiscard={noop} />);
     expect(button(mounted.container, 'Save').disabled).toBe(true);

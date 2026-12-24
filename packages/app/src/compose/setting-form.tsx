@@ -94,10 +94,11 @@ export function SettingSaveBar(props: SettingSaveBarProps) {
       data-state={state}
       {...props.marks}
       className={cn(
-        // In flow while clean, so a resting bar covers no row. Sticky at the foot only while something is unsaved (the owner is editing and
-        // needs Save in reach). The hairline above it is the form's edge.
+        // In flow while clean, so a resting bar covers no row. Sticky at the foot from the first edit until the state is clean again
+        // (unsaved, saving, failed or saved), so the receipt of a press made in the middle of a long page is still in the window. No timer,
+        // and the page is never scrolled. The hairline above it is the form's edge.
         'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border bg-bg px-panel py-2',
-        dirty && 'sticky bottom-0 z-10',
+        state !== 'clean' && 'sticky bottom-0 z-10',
       )}
     >
       <span
