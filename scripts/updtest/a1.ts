@@ -51,7 +51,8 @@ const claudeSrv = Bun.serve({
     note(prompt, k === 0);
     const slow = /SLOW(\d+)/.exec(prompt);
     const tm = /TOOL (\w+)/.exec(prompt);
-    const command = /SIG/.test(prompt) && k === 0 ? `timeout 25 fy signal done > ${process.env.UT_ROOT}/sigdone.txt 2>&1; echo rc=$? >> ${process.env.UT_ROOT}/sigdone.txt` : tm !== null && k === 0 ? `echo ran >> ${process.env.UT_ROOT}/tool-${tm[1]}` : /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask which one do you want" --kind choice --option Alpha --option Beta --title "Walk question" --premise "the walk needs one answer" --context "made-up test question" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
+    const rzm = /RAISE (\w+)/.exec(prompt);
+    const command = rzm !== null && k === 0 ? `{ command -v fy; fy agenda add "MK-in-${rzm[1]} please pick one" --kind reply --title "In shell ${rzm[1]}" --premise walk --context made-up; echo rc=$?; } > ${process.env.UT_ROOT}/raise-${rzm[1]}.txt 2>&1` : /SIG/.test(prompt) && k === 0 ? `timeout 25 fy signal done > ${process.env.UT_ROOT}/sigdone.txt 2>&1; echo rc=$? >> ${process.env.UT_ROOT}/sigdone.txt` : tm !== null && k === 0 ? `echo ran >> ${process.env.UT_ROOT}/tool-${tm[1]}` : /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask which one do you want" --kind choice --option Alpha --option Beta --title "Walk question" --premise "the walk needs one answer" --context "made-up test question" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
     const mm = /MCP (\w+) (\w+)/.exec(prompt);
     if (mm !== null && k >= 1) { const lm = msgs[msgs.length - 1]; const blocks = Array.isArray(lm?.content) ? (lm?.content as { type?: string; content?: unknown }[]) : []; const tr = blocks.find(b => b.type === 'tool_result'); mcpRes.set(mm[1] as string, (typeof tr?.content === 'string' ? tr.content : JSON.stringify(tr?.content ?? '')).replace(/\s+/g, ' ').slice(0, 300)); }
     const mcpName = mm === null ? '' : ([...mcpNames].find(x => x === mm[2] || x.endsWith('__' + mm[2])) ?? 'mcp__ferretry__' + mm[2]);
@@ -87,13 +88,14 @@ const codexSrv = Bun.serve({
     const mk = /MK-\w+/.exec(last)?.[0] ?? 'none';
     const lastIn = inputs[inputs.length - 1];
     const tmx = /TOOL (\w+)/.exec(last);
-    const wantTool = tmx !== null && lastIn?.type !== 'function_call_output';
+    const rzx = /RAISE (\w+)/.exec(last);
+    const wantTool = (tmx !== null || rzx !== null) && lastIn?.type !== 'function_call_output';
     const mmx = /MCP (\w+) (\w+)/.exec(last);
     if (mmx !== null && lastIn?.type === 'function_call_output') mcpRes.set(mmx[1] as string, JSON.stringify((lastIn as { output?: unknown }).output ?? '').replace(/\s+/g, ' ').slice(0, 300));
     const wantMcp = mmx !== null && lastIn?.type !== 'function_call_output';
     const mcpCx = mmx === null ? '' : ([...cxTools].find(x => x === mmx[2] || x.endsWith('__' + mmx[2]) || x.endsWith(mmx[2] as string)) ?? 'mcp__ferretry__' + mmx[2]);
     const toolName = [...cxTools].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
-    const toolCmd = `echo ran >> ${process.env.UT_ROOT}/tool-${tmx?.[1] ?? 'x'}`;
+    const toolCmd = rzx !== null ? `{ command -v fy; fy agenda add "MK-in-${rzx[1]} please pick one" --kind reply --title "In shell ${rzx[1]}" --premise walk --context made-up; echo rc=$?; } > ${process.env.UT_ROOT}/raise-${rzx[1]}.txt 2>&1` : `echo ran >> ${process.env.UT_ROOT}/tool-${tmx?.[1] ?? 'x'}`;
     const item = wantMcp ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: mcpCx, ...(([...cxTools].find(x => /^mcp__/.test(x) && !x.includes('terminal') && !x.includes('browser')) ?? '') !== '' ? { namespace: [...cxTools].find(x => /^mcp__/.test(x) && !x.includes('terminal') && !x.includes('browser')) } : {}), arguments: '{}', status: 'completed' } : wantTool ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: toolName, arguments: JSON.stringify(toolName === 'exec_command' ? { cmd: toolCmd } : { command: ['bash', '-lc', toolCmd] }), status: 'completed' } : { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: /summar|compact/i.test(last) ? 'S' : `REPLY(${mk})`, annotations: [] }] };
     const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
     return new Response(new ReadableStream({ start(c) { c.enqueue(sseE({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } })); c.enqueue(sseE({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', ...(item.type === 'message' ? { content: [] } : {}) } })); if (item.type === 'message') c.enqueue(sseE({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: (item as { content: { text: string }[] }).content[0]?.text })); c.enqueue(sseE({ type: 'response.output_item.done', output_index: 0, item })); c.enqueue(sseE({ type: 'response.completed', response })); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
@@ -337,6 +339,30 @@ const alphaB = asked.get('Alpha') ?? 0;
 const preAns = await call('POST', '/v1/ferrets/' + (ferrets.m1 as string) + '/agenda', { action: 'resolve', id: a1id, response: { kind: 'multiple-choice', choice: 'Alpha' } });
 out('  OWNER ANSWER just before the swap (old build, m1 state ' + fy(TREE, ['ps']).out.split('\n').filter(l => /m1-mid/.test(l)).join(' ').replace(/\s+/g, ' ').slice(0, 60) + ') ^' + a1id + ' choice Alpha -> HTTP ' + preAns.status + ' ' + j(preAns.text, 160));
 
+const raiseInShell = async (who: string, tag: string, label: string): Promise<string> => {
+  const fl = join(process.env.UT_ROOT as string, 'raise-' + tag + '.txt');
+  rmSync(fl, { force: true });
+  const s = fy(TREE, ['send', ferrets[who] as string, 'MK-' + tag + ' RAISE ' + tag]);
+  for (let i = 0; i < 30 && !existsSync(fl); i++) await sleep(2000);
+  await sleep(4000);
+  const txt = existsSync(fl) ? readFileSync(fl, 'utf8') : '(no file: the command did not run)';
+  const id = /\^?([A-Z]+\d+)/.exec(txt.replace(/rc=\d+/, ''))?.[1] ?? '';
+  out('  IN-SHELL raise ' + label + ' (' + who + '): send ' + s.code + '; the pane printed: ' + j(txt, 260));
+  if (id !== '') raised.push({ id, who, title: 'In shell ' + tag });
+  return id;
+};
+const answerIdle = async (who: string, id: string, tag: string, label: string): Promise<void> => {
+  if (id === '') { out('  ANSWER idle ' + label + ': no item id'); return; }
+  const mark = 'MK-ans' + tag; const before = asked.get(mark) ?? 0;
+  const sh0 = fy(TREE, ['agenda', 'show', id, '--session', ferrets[who] as string]);
+  const r = await call('POST', '/v1/ferrets/' + (ferrets[who] as string) + '/agenda', { action: 'resolve', id, response: { kind: 'open-question', answer: mark + ' raspberry' } });
+  await sleep(30_000);
+  out('  ANSWER idle ' + label + ' ^' + id + ' (ferret ' + who + ' idle) -> HTTP ' + r.status + '; model asked with ' + mark + ': ' + ((asked.get(mark) ?? 0) - before) + ' time(s); item as the ferret reads it before: ' + j(sh0.out, 120));
+};
+out('\n=== NON-BLOCKING item raised INSIDE the ferret shell on the OLD build, answered with the ferret idle');
+const r0 = await raiseInShell('c2', 'r0', 'non-blocking, OLD build');
+await answerIdle('c2', r0, 'r0', 'OLD build');
+
 // ---- P1: swap to the NEW build
 await stopDaemon('SIGTERM');
 process.env.UT_CBIN = NEW; relink(NEW);
@@ -344,6 +370,10 @@ up = await startDaemon('a1-new', TREE);
 out('\n=== P1 SWAP old -> new (e82d5f1b5a): ready=' + up.ready);
 await sleep(20_000);
 hold('P1 new, after the swap');
+out('\n=== AFTER the swap, ferrets of the OLD build (no restart) raise from their own pane');
+const r1 = await raiseInShell('c1', 'r1', 'Claude Code, made BEFORE the swap, no restart');
+const r2 = await raiseInShell('x1', 'r2', 'Codex, made BEFORE the swap, no restart');
+await answerIdle('c1', r1, 'r1', 'new build (item raised by an old-rules Claude)');
 items = agendaState('P1 NEW, right after the swap');
 await sleep(25_000);
 out('  Alpha answer delivered to m1: asked ' + ((asked.get('Alpha') ?? 0) - alphaB) + ' time(s) (exactly 1); queued messages asked: q1 ' + (asked.get('MK-q1') ?? 0) + ' q2 ' + (asked.get('MK-q2') ?? 0) + ' q3 ' + (asked.get('MK-q3') ?? 0) + ' (exactly 1 each)');
