@@ -195,7 +195,15 @@ export function SettingCard({
           <span className="fy-setting-quiet">
             {heading}: {superseded ? 'asked again further down' : 'asked a while ago, not changed'}
           </span>
-          <Button className="fy-setting-press" onClick={() => setOpened(true)} variant="quiet">
+          <Button
+            className="fy-setting-press"
+            onClick={() => {
+              // At the end of a chat the opened card grows upwards, and "Use" stands where this button stood.
+              lastPress.current = now();
+              setOpened(true);
+            }}
+            variant="quiet"
+          >
             Open again
           </Button>
         </div>
