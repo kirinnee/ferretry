@@ -258,6 +258,24 @@ describe('who draws an ask’s own part', () => {
     expect(askFromOf(full(9, { from: 'f2' }), names)).toEqual({ ferret: 'f2', ferretName: 'F2' });
   });
 
+  it('draws MCP’s repository-files approval in the plan slot (replacing Approve/Reject), the evening list as details, and nothing for its other asks', () => {
+    const repo = { ...full(10), raiser: 'mcp', raiseKey: 'mcp.repo-files:' + 'a'.repeat(24) };
+    const drawn = askRendererFor(repo, from);
+    expect(drawn?.key).toBe('ask:overnight-sign-ins');
+    expect(drawn?.slot).toBe('plan');
+    const forms = askFormFor('d1', repo, from);
+    expect(forms.details).toBeUndefined();
+    expect((forms.planForm as ReactElement<{ rendererKey: string }>).props.rendererKey).toBe('ask:overnight-sign-ins');
+    const evening = askFormFor('d1', { ...full(11), raiser: 'mcp', raiseKey: 'mcp.evening:2026-12-23' }, from);
+    expect(evening.planForm).toBeUndefined();
+    expect(evening.details).toBeDefined();
+    // "Sign in again" has no card: its own words (where to sign in) are the page's to draw.
+    expect(askRendererFor({ ...full(12), raiser: 'mcp', raiseKey: 'mcp.sign-in:example:1' }, from)).toBeUndefined();
+    // The raiser still decides: another plugin's ask with that key gets no MCP slot.
+    expect(askRendererFor({ ...repo, raiser: 'vault' }, from)).toBeUndefined();
+    expect(askRendererFor({ ...repo, raiser: undefined }, from)).toBeUndefined();
+  });
+
   it('draws nothing for a Vault ask of another kind', () => {
     expect(askRendererFor({ ...full(4), type: 'task' as const, raiser: 'vault' }, from)).toBeUndefined();
   });

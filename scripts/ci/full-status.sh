@@ -159,11 +159,12 @@ verdict | judge)
   fi
   # The strict count is a STEP of the Integration Tests judge (its outcome is the job output `strict`): only the literal word
   # `success` passes. Empty (the judge never reached the step), skipped, cancelled or failure is red, and when it is the only red
-  # thing it says so in its own sentence (short: a status description holds 140 characters, the tested tree included).
+  # thing it says so in its own sentence (short: a status description holds 140 characters, the tested tree included). A count that FAILED says
+  # so whatever else is red: it turns the judge red too, so the general sentence would otherwise always win and hide it.
   if [[ ${proof_reused} != true && ${FY_STRICT_GUARANTEES_BLOCKING:-} != false ]]; then
     strict_outcome="$(jq -r '.int.outputs.strict // ""' <<<"${NEEDS:?job results required}")"
     if [[ ${strict_outcome} != success ]]; then
-      [[ ${state} != success ]] || description="the strict count did not pass (outcome: ${strict_outcome:-missing}); it is a step of Integration Tests"
+      [[ ${state} != success && ${strict_outcome} != failure ]] || description="the strict count did not pass (outcome: ${strict_outcome:-missing}); it is a step of Integration Tests"
       state=failure
     fi
   fi

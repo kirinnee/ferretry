@@ -4,6 +4,7 @@
  */
 
 import { type ClosedCursor, closedCursorBefore } from '@ferretry/core-asks/contract/v2';
+import { full } from './ask-world.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { closedPlace } from '../../../app/lib/topic-model.ts';
 import type { AgendaOpenRead, AgendaSummaryRead, TopicReadView } from '../../../app/lib/topic-read.ts';
@@ -99,6 +100,8 @@ export interface TopicWorld {
   /** What `GET /v1/topics/:id/previous` answers (the version the last rewrite replaced); none: refused 404. */
   previous: unknown;
   agendas: Record<string, AgendaOpenRead>;
+  /** The whole ask (`GET /v1/agenda/asks/:ask`) by id: its raiser and raise key. None: an ordinary board ask. `null`: the read fails. */
+  asks: Record<string, { raiser?: string; raiseKey?: string } | null>;
   closed: { agendas: AgendaSummaryRead[]; next?: string } | { status: number };
   /** When set, answers every read of a page of closed agendas (the daemon's own paging, see {@link closedServer}) in place of `closed`. */
   closedFn:
@@ -134,6 +137,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
     asked,
     topic: topicRead(),
     agendas: {},
+    asks: {},
     closed: { agendas: [] },
     closedFn: undefined,
     closedGate: undefined,
@@ -157,6 +161,11 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
         return world.topic;
       }
       if (route === 'GET /v1/topics/:id/previous') return world.previous ?? refuse(404);
+      if (route === 'GET /v1/agenda/asks/:ask') {
+        const found =
+          world.asks[init?.params?.ask ?? ''] === undefined ? { raiser: 'board' } : world.asks[init?.params?.ask ?? ''];
+        return found === null ? refuse(502) : full(Number((init?.params?.ask ?? 'A0').slice(1)), found as never);
+      }
       if (route === 'GET /v1/agendas/:id') {
         const found = world.agendas[init?.params?.id ?? ''];
         return found ?? refuse(404);

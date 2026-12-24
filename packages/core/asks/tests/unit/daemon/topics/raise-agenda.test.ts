@@ -203,3 +203,38 @@ test('an agenda answer grants nothing when the agenda has no such option now, no
   for (const object of [undefined, noOption, notAChoice, { body_json: '{"rounds":"nope"}' }, body([])])
     await refused(through(object).setTopicAutonomy('board', made.id, 'own', proof, meta()), 'chosen option');
 });
+
+test('a held change is opened, never answered: a choice is refused and the ask stays open, and any other kernel ask answers', async () => {
+  const made = await topic();
+  const held = await topics.raiseAgenda('kernel', agenda(made.id, 'Held change to voice.yaml'), {
+    ...meta(),
+    raiseKey: 'config-held:0a1b2c3d4e5f60718293a4b5',
+  });
+  const plain = await topics.raiseAgenda('kernel', agenda(made.id, 'Another kernel ask'), {
+    ...meta(),
+    raiseKey: 'kernel.other:1',
+  });
+  const read = async (id: AskId) => {
+    const found = await topics.readAgenda(id, { existing: false });
+    if (found === undefined) throw new Error('no agenda');
+    return found;
+  };
+
+  await refused(
+    topics.answerAgenda(
+      'asks',
+      held,
+      { etag: (await read(held)).etag, reply: { type: 'choice', choice: 'ask' } },
+      { ...meta(), by: 'host' },
+    ),
+    'Open Settings › Files',
+  );
+  expect((await read(held)).state).toBe('open');
+  await topics.answerAgenda(
+    'asks',
+    plain,
+    { etag: (await read(plain)).etag, reply: { type: 'choice', choice: 'ask' } },
+    { ...meta(), by: 'host' },
+  );
+  expect((await read(plain)).state).not.toBe('open');
+});

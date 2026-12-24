@@ -262,6 +262,14 @@ describe('This computer (home.today)', () => {
     ]);
     const busy = computerFacts(systemView({ load: { perCpu: 0.91, cpus: 8, problem: true } }));
     expect(busy[0]).toEqual({ label: 'Processor', value: '91% busy', tone: 'warn' });
+    // More work than the processor can do is "full", never a figure over 100; the tone stays the daemon's own word.
+    const processor = (perCpu: number, problem: boolean) =>
+      computerFacts(systemView({ load: { perCpu, cpus: 8, problem } }))[0];
+    expect(processor(0.99, true)).toEqual({ label: 'Processor', value: '99% busy', tone: 'warn' });
+    expect(processor(0.996, true)).toEqual({ label: 'Processor', value: 'full', tone: 'warn' });
+    expect(processor(1, true)).toEqual({ label: 'Processor', value: 'full', tone: 'warn' });
+    expect(processor(2.45, true)).toEqual({ label: 'Processor', value: 'full', tone: 'warn' });
+    expect(processor(2.45, false)).toEqual({ label: 'Processor', value: 'full' });
     const unknown = computerFacts(systemView({ memory: { freeBytes: null, totalBytes: null, problem: false } }));
     expect(unknown[1]).toEqual({ label: 'Memory', value: 'not known' });
     expect(computerFacts(undefined).map(fact => fact.value)).toEqual(['not known', 'not known', 'not known']);

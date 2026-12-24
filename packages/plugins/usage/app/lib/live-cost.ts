@@ -17,7 +17,7 @@ export type LiveSpend =
   | { readonly kind: 'read'; readonly cost: LiveCost; readonly own: CostSession | undefined }
   | { readonly kind: 'unavailable' };
 
-const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortSignal): Promise<LiveCost> =>
+export const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortSignal): Promise<LiveCost> =>
   LiveCostSchema.parse(
     await client.call('GET /v1/usage/cost', {
       query: { under },

@@ -21,11 +21,11 @@ describe('the open notices about ferrets', () => {
     expect(await agenda.openFerretNotices()).toEqual([]);
     await agenda.notice('zoe', {
       sourceRef: 'warden-dialog:d1',
-      subject: 'Zoe is waiting on a trust prompt',
+      subject: 'Zoe waits for your answer in its terminal',
       ...words,
     });
     const open = await agenda.openFerretNotices();
-    expect(open).toMatchObject([{ ferret: 'zoe', title: 'Zoe is waiting on a trust prompt', why: words.why }]);
+    expect(open).toMatchObject([{ ferret: 'zoe', title: 'Zoe waits for your answer in its terminal', why: words.why }]);
     await agenda.closeNotice('zoe', 'warden-dialog:d1');
     expect(await agenda.openFerretNotices()).toEqual([]);
   });

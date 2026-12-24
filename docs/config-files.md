@@ -98,7 +98,7 @@ that is not there). Three rules, in order:
 2. **Loosening waits for the owner.** An edit that loosens what the machine may spend or what agents may do
    is HELD and the tighter version stays in effect: a Warden layer that spends switched on (Jev, LLM),
    a cap raised, something it may now do alone, its concurrency raised or its cadence shortened; lesson mining turned on or its caps raised; Pack mode switched on, Jev choosing sub-ferret models, a sub-ferret limit or depth raised; an agent control turned on (Ferretry
-   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit raised or removed, a budgeted login deleted or a runtime moved off one, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a secret's limits widened — a host or program added, a list cleared to any, or the file deleted ([secrets.md](secrets.md#per-secret-limits)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
+   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit in `usage.yaml` raised or removed (a `budget` in a login file is refused when written and warned about when found: nothing measures it), a runtime moved off a login, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a secret's limits widened — a host or program added, a list cleared to any, or the file deleted ([secrets.md](secrets.md#per-secret-limits)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
    applies at once. A plugin's own write holds every `${secret:NAME}` reference it adds; its one exception is
    `ConfigPort.writeAsCaller`, judged exactly as `write` except that the reference goes into effect when the
    ambient call (read by the kernel, never passed by the plugin, and judged from the standing as it is when the write
@@ -193,7 +193,7 @@ that is not there). Three rules, in order:
    In a terminal it names only `fy config confirm` without a file, which lists what waits.
    A ferret's words are made safe for one line first (`contract/terminal-line.ts`).
    These `fy` verbs exit non-zero when the save they made is held:
-   `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`,
+   `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`, `shell add` and `shell relock`,
    and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
 
    **What agents may control is saved one switch at a time.** `PATCH /v1/ferrets/agent-control` (Ferrets owns it) takes
@@ -1056,11 +1056,13 @@ with a degraded banner when a board, the reports or the sweep could not be read.
 Because the files are the settings, moving settings between machines is moving files — minus secrets, which
 no file holds and no route returns.
 
-- **Not offered at the moment (2026-12-23):** the app shows "Copying a setup from another computer comes later. Sign in on this computer instead."
-  in both places, because a copy is refused for every setup (`copy-offered.ts`, `COPY_OFFERED`). What follows describes
-  the flow as it returns.
+- **What a copy does not carry:** hooks, runtimes of tools other than Claude Code and Codex, and the Warden, Voice and Lessons
+  settings. Each one stays behind and is named with its reason, before anything is written. Skills, MCP servers and tool
+  settings are handed to the plugin that owns them, as an import does; what is built in is used as it is and never written.
+  A skill's file that looks like it holds a key stays behind too. A copy adds such parts and never changes or removes one that
+  is here already: a repeat copy says so on the item, and Replace leaves them where they are.
 - **Copy settings from another machine** (Settings › a machine › Runtimes › Export & copy, and New machine setup's
-  _Start from…_ step) runs in the browser, which holds both pairings. It reads `warden.yaml`, `learning.yaml`
+  _Start from…_ step) runs in the browser, which holds both pairings. It reads `warden.yaml`, `lessons.yaml`
   and `voice.yaml` from the source with `GET /v1/config/file`. **A first copy writes each here with
   `PUT /v1/config/file`** against this machine's current etag; **a repeat copy merges them key by key**
   (below). Either way the loosening rule applies exactly as to any other editor: a copied file that loosens (a
@@ -1074,7 +1076,7 @@ no file holds and no route returns.
   settings are not left to that field: they travel sealed, for one passkey on the source, in the same Copy
   ([secrets.md](secrets.md#sign-ins-are-not-copied-api-keys-are)); a sign-in never does.
 - **A repeat copy merges settings per key, never whole-file.** `POST /v1/fleet/clone/review` and
-  `clone.import` in `update` mode take the source's `warden.yaml`, `learning.yaml`, `voice.yaml` (as text; a file
+  `clone.import` in `update` mode take the source's `warden.yaml`, `lessons.yaml`, `voice.yaml` (as text; a file
   the source has none of is the empty text) and its **controls** (`agentControl.*`,
   `defaultRuntime`, as JSON) and compare them with this machine's own, key by key, against what the source held
   at the last copy (a record of digests: [design §3.8](design/account-model.md#the-last-copied-record)).
@@ -1179,7 +1181,8 @@ mode (docs/harness-dialogs.md). Not reached yet, each a declared GAP:
 `instructions/<name>.yaml` (Runtimes) and `codex/hooks/<name>.yaml` (Codex) ARE reached, by owner ruling: an agent may
 write them, but **every add and every change is held** for the owner (each file's rule holds all of them, not only a
 loosening), because instructions are what a ferret is told and a hook is a shell command. The owner's write through `fy`, the app or
-`PUT /v1/config/file` is never held; a hand edit or a file copied onto disk is held like any unacknowledged edit until
+`PUT /v1/config/file` is never held (a paired device confirms it with a passkey: saving or deleting an instructions item in the app
+asks for it before anything is written, because a change that is held is not written at all); a hand edit or a file copied onto disk is held like any unacknowledged edit until
 `fy config confirm`.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It

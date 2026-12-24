@@ -84,6 +84,7 @@ import {
   assertRequestLive,
   assertRequestLiveBetweenWrites,
   partlyAppliedOf,
+  writesInstructions,
 } from './apply-bracket.ts';
 import {
   type CatalogFacts,
@@ -330,6 +331,8 @@ export interface FleetCatalogServiceDeps {
   loginStores?(): Promise<readonly LoginLaunchStore[]>;
   /** The fleet manifest as it is published now, unparsed; `undefined` when there is none. */
   publishedManifest?(): Promise<unknown>;
+  /** Whether a publish keeps the models of the last rows for now (`models/last-row.ts`). */
+  keepsModels?(): boolean;
   /** The last auto-resume pass after a restart, for the Machine view; `null` when none has run. */
   lastAutoResume?(): Promise<AutoResumeSummary | null>;
   /** What agents may control now: `limits.yaml` is Ferrets' file, and the Machine view shows what it says, never a copy. */
@@ -629,10 +632,12 @@ export class FleetCatalogService {
       throw new FleetCatalogRefusal('fleet_change_refused', unreadableSentence(reading.unreadable));
     const standingIn = standInsNamedBy(reading.model, reading.stoodInLogins);
     if (standingIn.length > 0) throw new FleetCatalogRefusal('fleet_change_refused', stoodInLoginSentence(standingIn));
+    const published = (await this.deps.publishedManifest?.()) as FleetManifest | undefined;
     let plan: FleetModelApplyPlan;
     try {
       plan = materialiseFleet({
         model: reading.model,
+        ...(this.deps.keepsModels?.() === true && published !== undefined ? { last: published } : {}),
         layout: this.deps.layout,
         ids: (await this.deps.ids()) ?? EMPTY_RUNTIME_IDS,
         mint: () => this.deps.mint(),
@@ -650,9 +655,8 @@ export class FleetCatalogService {
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_refused', errorMessage(error));
     }
-    const published = await this.deps.publishedManifest?.();
     if (onlyMissing) {
-      const rows = missingRows(published as FleetManifest | undefined, plan.manifest);
+      const rows = missingRows(published, plan.manifest);
       if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
     }
     if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
@@ -758,8 +762,12 @@ export class FleetCatalogService {
       // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
       // current-model check, so no path runs an import outside it.
       // Logins holds the exact derived edit; checking the submitted credential shape misses preset metadata.
-      const addsSecretReference = record.payload.kind === 'login' && record.payload.addsSecretReferences;
-      act = bracket?.open?.(kind, addsSecretReference);
+      const { payload } = record;
+      const needsOwnConfirmation =
+        payload.kind === 'login'
+          ? payload.addsSecretReferences
+          : payload.kind === 'apply' && writesInstructions(payload.documents);
+      act = bracket?.open?.(kind, needsOwnConfirmation);
       await this.#assertCurrent(record);
       assertRequestLive(bracket);
     } catch (error) {

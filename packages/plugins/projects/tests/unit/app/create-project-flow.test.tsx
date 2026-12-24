@@ -25,17 +25,17 @@ const scanned = (answer: unknown) => ({
   repos: answer,
   startedAt: '2026-12-12T09:00:00.000Z',
 });
-/** Two GitHub repos under one owner, both written with the nickname `github-atomi`. */
-const NITROSO = {
+/** Two GitHub repos under one owner, both written with the nickname `github-acorn`. */
+const LANTERN = {
   repos: [
     {
       path: 'zinc',
-      remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+      remote: 'https://github.com/AcmeHarbor/lantern.zinc',
       provider: 'github',
-      via: 'github-atomi',
+      via: 'github-acorn',
       checkouts: 2,
     },
-    { path: 'other', remote: 'https://github.com/AtomiCloud/other', provider: 'github', via: 'github-atomi' },
+    { path: 'other', remote: 'https://github.com/AcmeHarbor/other', provider: 'github', via: 'github-acorn' },
   ],
   truncated: false,
 };
@@ -102,7 +102,7 @@ describe('Create a project', () => {
   it('goes folder → name → repos → GitHub → defaults → done: the person picks the account by hand and one press links it', async () => {
     const calls: Call[] = [];
     const client = base(calls, {
-      [REPOS]: scanned(NITROSO),
+      [REPOS]: scanned(LANTERN),
       [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['github-2'] },
     });
     const mounted = await mount(page(client));
@@ -140,7 +140,7 @@ describe('Create a project', () => {
 
   it('lets GitHub be skipped, saying what that means; nothing is linked or written', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(page(base(calls, { [REPOS]: scanned(NITROSO) })));
+    const mounted = await mount(page(base(calls, { [REPOS]: scanned(LANTERN) })));
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
@@ -314,7 +314,7 @@ describe('the broad-root warning on the folder step (F6061 U4)', () => {
 describe('the Repos step and the waits around it (B5-19 S8)', () => {
   const REPO_ANSWER = {
     repos: [
-      { path: 'zinc', remote: 'https://github.com/AtomiCloud/nitroso.zinc', provider: 'github', checkouts: 2 },
+      { path: 'zinc', remote: 'https://github.com/AcmeHarbor/lantern.zinc', provider: 'github', checkouts: 2 },
       { path: 'local' },
     ],
     truncated: true,
@@ -337,7 +337,7 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
     expect(must(again.container.querySelector('h1'), 'the title').textContent).toBe('Repos in scratch');
     expect(again.container.querySelector('[data-repos-summary]')?.textContent).toBe('2 repos, 3 checkouts.');
     expect([...again.container.querySelectorAll('[data-repo-row]')].map(row => row.textContent)).toEqual([
-      'AtomiCloud/nitroso.zinc2 checkouts · GitHub',
+      'AcmeHarbor/lantern.zinc2 checkouts · GitHub',
       'locallocal only',
     ]);
     expect(again.container.querySelector('[data-repos-note]')?.textContent).toContain('Stopped after 4,000 folders');
@@ -426,8 +426,8 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
   });
 
   it('offers to open the project a folder is inside, and makes no second one', async () => {
-    const inside = Object.assign(refusal(422, 'that folder is inside nitroso', 'inside_project'), {
-      body: { project: { id: PROJECT_ID, name: 'nitroso' } },
+    const inside = Object.assign(refusal(422, 'that folder is inside lantern', 'inside_project'), {
+      body: { project: { id: PROJECT_ID, name: 'lantern' } },
     });
     const mounted = await mount(page(base([], { [REGISTER]: inside })));
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
@@ -436,8 +436,8 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
     await step(mounted, 'name');
     await press(button(mounted, 'Create project'));
     await settled(mounted, c => c.querySelector('[data-create-inside]') !== null, 'the offer');
-    expect(must(mounted.container.querySelector('[data-create-inside]'), 'offer').textContent).toContain('nitroso');
-    await press(button(mounted, 'Open nitroso'));
+    expect(must(mounted.container.querySelector('[data-create-inside]'), 'offer').textContent).toContain('lantern');
+    await press(button(mounted, 'Open lantern'));
     expect(window.location.pathname).toBe(`/d/workstation/projects/${PROJECT_ID}`);
     await mounted.unmount();
   });

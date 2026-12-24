@@ -6,7 +6,8 @@
  * - THE LIST is the machine's own held edits (`GET /v1/config/status`, a quiet read), so a card is the edit as it is now,
  *   in the daemon's own sentences; a change is a `kernel.config-changed` frame.
  * - ALLOW is `POST /v1/config/confirm {path, etag}`: exactly the Gate check and `loosen-config` passkey Settings › Files
- *   gets (the shell raises the passkey around the call). REFUSE is `POST /v1/config/discard {path, etag}`.
+ *   gets. The passkey is asked for right after the press and before anything is sent, through the shell's one prompt
+ *   (`usePasskeyAsk`), because this card's client can not ask (below); a prompt that is dismissed sends nothing. REFUSE is `POST /v1/config/discard {path, etag}`.
  * - A STALE etag (the edit moved after it was read) is said, and the card reads again.
  * - WHO made it is one sentence the daemon wrote (the ferret by callsign, from the session credential, or "not known").
  * - AN EDIT THAT MOVED UNDER THE CARD cannot ride on a look at the old one: when the etag OR the sentences of a path differ
@@ -18,7 +19,8 @@
  *   Refuse on this card succeeds.
  * Nothing here reads a file.
  *
- * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself.
+ * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself, so a paired device's
+ * Allow was always refused before the card asked for the passkey itself.
  */
 import {
   type BackgroundViewProps,
@@ -26,6 +28,7 @@ import {
   type RequestCard,
   type RequestKind,
   useOptionalRouter,
+  usePasskeyAsk,
   useRegisterRequestKind,
 } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
@@ -38,6 +41,7 @@ import { type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from '
 type Doing =
   | { readonly status: 'idle' }
   | { readonly status: 'busy'; readonly act: 'allow' | 'refuse' }
+  | { readonly status: 'done'; readonly act: 'allow' | 'refuse' }
   | { readonly status: 'failed'; readonly sentence: string };
 
 /** Who made the edit when the daemon did not say (a daemon that names no author, a card read before one was known). */
@@ -52,12 +56,25 @@ export const EDITED_WORDS =
 export const REFUSE_ALSO_DROPS =
   'Refuse puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.';
 
+/**
+ * What the card says when no passkey was confirmed: nothing was sent, so the edit still waits. The prompt may have been dismissed or
+ * never have opened, so the words blame nobody.
+ */
+export const NOT_CONFIRMED = 'No passkey was confirmed, so this change still waits.';
+
+/** How long the card says what was decided before the window closes by itself. */
+const DECIDED_STAYS_MS = 3_000;
+
+/** The shell's passkey prompt for putting one held edit into effect: `true` once the person confirmed. */
+export type AskPasskey = (path: string) => Promise<boolean>;
+
 /** One held edit: what it changes, who made it, and the two acts. */
 export function HeldChangeCard({
   client,
   pending,
   edited = false,
   reviewTo,
+  askPasskey,
   onLooked,
   onDone,
   onRefresh,
@@ -68,6 +85,8 @@ export function HeldChangeCard({
   readonly edited?: boolean;
   /** Settings › Files for this machine: where the owner reads the file itself. */
   readonly reviewTo?: string;
+  /** Asks for the passkey Allow needs; absent where nothing can ask, and the daemon then decides by itself. */
+  readonly askPasskey?: AskPasskey;
   /** The owner pressed "I have looked at it again" (or followed Review): this etag is now the one they have seen. */
   readonly onLooked?: (etag: string) => void;
   readonly onDone: () => void;
@@ -81,9 +100,11 @@ export function HeldChangeCard({
   const decide = (act: 'allow' | 'refuse'): void => {
     if (!mayDecide) return;
     setDoing({ status: 'busy', act });
-    void (act === 'allow' ? confirmHeld(client, pending) : discardHeld(client, pending)).then(sentence => {
+    const allow = async (): Promise<string | null> =>
+      askPasskey === undefined || (await askPasskey(pending.path)) ? await confirmHeld(client, pending) : NOT_CONFIRMED;
+    void (act === 'allow' ? allow() : discardHeld(client, pending)).then(sentence => {
       if (sentence === null) {
-        setDoing({ status: 'idle' });
+        setDoing({ status: 'done', act });
         onDone();
         return;
       }
@@ -93,6 +114,19 @@ export function HeldChangeCard({
     });
   };
   const busy = doing.status === 'busy';
+  // Decided: nothing waits any more, so nothing is left to press.
+  if (doing.status === 'done')
+    return (
+      <p
+        className="m-0 break-words text-ui font-semibold leading-base text-ok"
+        role="status"
+        data-held-change-decided={doing.act}
+      >
+        {doing.act === 'refuse'
+          ? 'Refused. The earlier version stays in effect.'
+          : `${pending.removal === true ? 'The removal of' : 'The change to'} ${pending.path} is in effect now.`}
+      </p>
+    );
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-change={pending.path}>
       <p className="m-0 break-words text-ui leading-base text-fg">
@@ -237,6 +271,7 @@ export function heldChangeCard(
   pending: ConfigPending,
   reviewTo?: string,
   daemon: string = '',
+  askPasskey?: AskPasskey,
 ): RequestCard {
   const key = `config-held:${pending.path}@${pending.etag}`;
   const memory = `${daemon}\u0000${key}`;
@@ -256,12 +291,14 @@ export function heldChangeCard(
     rank: 1,
     raisedAt,
     title: `Held change to ${pending.path}`,
+    leaveAfterMs: DECIDED_STAYS_MS,
     render: ({ onDone, onRefresh }) => (
       <HeldChangeCard
         client={client}
         pending={pending}
         edited={edited}
         {...(reviewTo === undefined ? {} : { reviewTo })}
+        {...(askPasskey === undefined ? {} : { askPasskey })}
         onLooked={() => seen.looked(daemon, pending.path, now)}
         onDone={() => {
           // Only the owner's own Allow or Refuse on this card ends what was shown of this path.
@@ -276,18 +313,32 @@ export function heldChangeCard(
 }
 
 /** The kind over one machine's client. */
-export function heldChangeKind(client: KernelClient, daemon?: string): RequestKind {
+export function heldChangeKind(client: KernelClient, daemon?: string, askPasskey?: AskPasskey): RequestKind {
   const reviewTo = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'kernel', 'files');
   return {
     list: async () =>
-      (await readConfigStatus(client)).pending.map(pending => heldChangeCard(client, pending, reviewTo, daemon)),
+      (await readConfigStatus(client)).pending.map(pending =>
+        heldChangeCard(client, pending, reviewTo, daemon, askPasskey),
+      ),
     subscribe: changed => client.subscribe?.(ConfigChanged, changed) ?? (() => undefined),
   };
 }
 
 /** Mounted once per paired machine (`shell.background`): gives that machine's held changes to the Requests modal. Draws nothing. */
 export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
-  const kind = useMemo(() => heldChangeKind(client, daemon), [client, daemon]);
+  const ask = usePasskeyAsk();
+  const askPasskey = useMemo<AskPasskey | undefined>(
+    () =>
+      ask === undefined
+        ? undefined
+        : async path =>
+            // A prompt that broke confirmed nothing: the card says so and stays usable.
+            await ask(daemon, { actId: 'loosen-config', act: `put the change to ${path} into effect` }).catch(
+              () => false,
+            ),
+    [ask, daemon],
+  );
+  const kind = useMemo(() => heldChangeKind(client, daemon, askPasskey), [client, daemon, askPasskey]);
   useRegisterRequestKind(daemon, 'config-held', kind);
   return null;
 }

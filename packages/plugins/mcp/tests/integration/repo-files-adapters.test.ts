@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AskConflictError, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { checkNoticeWords, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { diskRoot } from '@ferretry/kernel/testing';
 import { AsksRepoFiles } from '../../daemon/adapters/repo-files-asks.ts';
 import { RootRepoFilesReader } from '../../daemon/adapters/repo-files-reader.ts';
 import { McpDocumentUnreadable } from '../../daemon/lib/inventory/service.ts';
+import { repoFilesAskWords } from '../../daemon/lib/repo-files/service.ts';
 
 /** The adapters of the repository-files approval, on a real folder and the real asks store (docs/repo-trust.md). */
 
@@ -146,7 +147,7 @@ describe('AsksRepoFiles', () => {
   const request = {
     key: 'claude\ngithub.com/o/r\nabc',
     ferret: 'ferret-1',
-    title: 'Approve the harness files of r',
+    title: 'Approve the commands of r',
     why: 'it would run something',
     context: '- .claude/settings.json › hooks: echo',
     howToResolve: 'Open the panel',
@@ -166,6 +167,23 @@ describe('AsksRepoFiles', () => {
     expect((await store.view('mcp').show(id as never))?.state).not.toBe('open');
   });
 
+  test('open: an open ask waits for the person; a closed, put-off or gone one does not; an unreadable one is unknown', async () => {
+    const store = new StubAsksV2Store();
+    const adapter = new AsksRepoFiles(() => store.view('mcp'));
+    const id = (await adapter.raise(request)) as string;
+    expect(await adapter.open(id)).toBe('open');
+    await adapter.close(id, 'Approved.');
+    expect(await adapter.open(id)).toBe('closed');
+    const shows = (found: unknown) => new AsksRepoFiles(() => ({ show: async () => found }) as never);
+    expect(await shows({ state: 'open', waiting: 'snoozed' }).open('A1')).toBe('later');
+    expect(await shows({ state: 'dismissed', waiting: 'nobody' }).open('A1')).toBe('closed');
+    expect(await shows(undefined).open('A1')).toBe('closed');
+    const broken = new AsksRepoFiles(() => ({ show: async () => Promise.reject(new Error('down')) }) as never);
+    expect(await broken.open('A1')).toBeUndefined();
+    expect(await adapter.open('not an id')).toBeUndefined();
+    expect(await new AsksRepoFiles(() => undefined).open('A1')).toBeUndefined();
+  });
+
   test('a raise that fails is no ask, and a conflict finds the first', async () => {
     const failing = {
       raise: async () => Promise.reject(new Error('down')),
@@ -177,11 +195,11 @@ describe('AsksRepoFiles', () => {
       raise: async () => Promise.reject(new AskConflictError('same key')),
       find: async () => ({ rows: [{ id: 'ask_9' }], next: null }),
       close: async () => undefined,
-    } as unknown as Pick<AsksApiV2, 'raise' | 'close' | 'find'>;
+    } as unknown as Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>;
     expect(await new AsksRepoFiles(() => conflict).raise(request)).toBe('ask_9');
     const lost = { ...conflict, find: async () => Promise.reject(new Error('x')) } as unknown as Pick<
       AsksApiV2,
-      'raise' | 'close' | 'find'
+      'raise' | 'close' | 'find' | 'show'
     >;
     expect(await new AsksRepoFiles(() => lost).raise(request)).toBeUndefined();
     const closing = { ...failing, close: async () => Promise.reject(new Error('x')) };
@@ -223,5 +241,23 @@ describe('Kiro directory documents', () => {
     await rm(join(folder, '.kiro/hooks/link.json'));
     for (let i = 0; i < 257; i++) await writeFile(join(folder, '.kiro/hooks/h' + i + '.json'), '{}');
     await expect(reader.documents('f1', folder, '.kiro/hooks')).rejects.toThrow('too many');
+  });
+});
+
+describe('the words of the ask for a repository’s files', () => {
+  test('the longest folder name is cut at a word in the title and whole below; the first line is short and says no word of ours', () => {
+    const where = 'a-repository-with-a very-long-folder name-that-goes-on-and-on';
+    const entry = { kind: 'hook', file: '.kiro/hooks/a.json', label: 'on start', text: 'echo hi' };
+    const words = repoFilesAskWords(
+      { state: 'changed', entries: Array.from({ length: 12 }, () => entry) } as never,
+      where,
+    );
+    checkNoticeWords(words);
+    expect(words.title).toStartWith('Approve 12 commands in a-repository');
+    expect(words.why.split('\n')[0]).toBe(
+      'These changed since you approved them. The ferret waits, and starts by itself once you approve.',
+    );
+    expect(words.why).toContain('`.kiro/hooks/a.json`');
+    expect(words.why).toContain(where);
   });
 });

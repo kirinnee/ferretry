@@ -13,7 +13,8 @@ export function LastReported({ members, nowMs }: { readonly members: readonly Me
   if (reports.length === 0)
     return (
       <p className="fy-pk-empty" data-pack-feed="">
-        No ferret in this pack has reported yet. A ferret's note or message appears here as soon as it writes one.
+        No ferret in this pack has reported yet. A note on its task, or a message to the lead of this pack, appears here
+        as soon as it is written.
       </p>
     );
   return (

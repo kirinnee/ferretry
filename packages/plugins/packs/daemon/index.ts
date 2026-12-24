@@ -34,7 +34,8 @@ import { maskedText, maskedTexts } from './lib/masked.ts';
 import type { ModelCatalogView } from './lib/catalog.ts';
 import { CleanUpService } from './lib/cleanup/service.ts';
 import { GuideFileService } from './lib/cleanup/file.ts';
-import { launchEnvironment, limitedParent, scratchDecision, startDecision } from './lib/hooks.ts';
+import { milliseconds } from '@ferretry/std';
+import { launchEnvironment, limitedParent, scratchDecision, startDecision, withinTime } from './lib/hooks.ts';
 import { ProbeCache } from './lib/probe.ts';
 import { PACK_ROUTING_MAX_AGE_MS, PackRoutingKeep } from './lib/routing-keep.ts';
 import { readFerretResult, ResultUncheckedError } from './lib/result.ts';
@@ -44,6 +45,7 @@ import { packSwitchOutcome } from './lib/switch.ts';
 import { COMMON_SCRATCH_ROOTS, resolveScratchRoots } from './lib/scratch.ts';
 import { shareInFlight } from './lib/in-flight.ts';
 import { buildPackEvents, type PackEventFact } from './lib/pack-events.ts';
+import { lastSentBy } from './lib/last-sent.ts';
 import { buildPackMessages, type MemberMail, reduceMail } from './lib/pack-messages.ts';
 import { memoFigures, readFigures } from './lib/figures.ts';
 import { mapBounded } from './lib/bounded.ts';
@@ -57,6 +59,9 @@ const SCRATCH_ROOTS: readonly string[] = [...COMMON_SCRATCH_ROOTS, tmpdir()];
 
 /** The summary a `signal done` with no message writes: not a result, so it reads as none. */
 const DEFAULT_COMPLETION_SUMMARY = 'Task completed; inspect chat and repository diff.\n';
+
+/** How long the routing line may take at a launch: past it the line is left out and the rest of Pack mode starts. */
+const ROUTING_DEADLINE_MS = 5000;
 
 /**
  * Packs (daemon half, §2.3): Pack mode. `recommend`, the pack table, the routing prompt and its clean-up ferret, each
@@ -260,6 +265,13 @@ export default implementDaemon(manifest, {
           figures,
           spend,
           mayReadSpend: reach,
+          // What the members sent the asking ferret (the pack's root for a person): ONE queue read, whatever the pack's size.
+          sent: async members => {
+            const mailbox = uses.mailbox.current();
+            return mailbox === undefined
+              ? new Map()
+              : lastSentBy((await mailbox.queue((caller ?? root.id) as FerretId)).messages, members);
+          },
           // A ferret above the asked one is shown under the very test that let the caller ask: it is in the caller's lineage.
           mayShowAbove: above =>
             caller === undefined ||
@@ -455,7 +467,11 @@ export default implementDaemon(manifest, {
                     ownSwitch: await switches.get(spec.ferret),
                     depth: await packFerrets.depth(spec.ferret),
                   },
-                  async () => await routingKeep.line(),
+                  async () =>
+                    await withinTime(routingKeep.line(), ROUTING_DEADLINE_MS, (ms, fn) =>
+                      kernel.clock.after(milliseconds(ms), fn),
+                    ),
+                  message => kernel.log.warn(message),
                 );
                 return [{ kind: 'env' as const, env }];
               },

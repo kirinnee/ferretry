@@ -1,4 +1,5 @@
 import type { ApiOf, FerretId, KernelPorts } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { FerretsPort } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { maskedText } from '../../masked-text.ts';
@@ -7,14 +8,14 @@ import { AsksRepoFiles } from '../../adapters/repo-files-asks.ts';
 import { RootRepoFilesReader } from '../../adapters/repo-files-reader.ts';
 import { McpInventoryRefusal } from '../../lib/inventory/service.ts';
 import { RepoFilesGate } from '../../lib/repo-files/gate.ts';
-import { RepoFiles, type RepoFilesDeps } from '../../lib/repo-files/service.ts';
+import { RepoFiles, type RepoFilesDeps, resumeAnswerOf } from '../../lib/repo-files/service.ts';
 import { repoFilesFamilyOfKey } from '../../lib/repo-files/surface.ts';
 import type { RepoFilesSubsystem } from '../../routes.ts';
 
 export interface RepoFilesFeatureDeps {
-  readonly kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'redaction' | 'clock'>;
+  readonly kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'redaction' | 'clock' | 'log' | 'lifecycle'>;
   readonly ferrets: Pick<ApiOf<typeof FerretsPort>, 'get' | 'resume'>;
-  readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find'> | undefined;
+  readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'> | undefined;
   /** `state/mcp/catalog.json`, changed through the catalog's one write queue. */
   readonly state: RepoFilesDeps['state'];
   readonly orgs: () => readonly string[];
@@ -29,6 +30,10 @@ export interface RepoFilesFeatureDeps {
 export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
   readonly subsystem: RepoFilesSubsystem;
   readonly gate: RepoFilesGate;
+  /** A ferret changed (`ferret.changed`): an ask that waits for nobody any more is closed. */
+  readonly changed: RepoFiles['changed'];
+  /** A boot: a ferret approved a moment ago and never started is tried by itself (never one approved long ago). */
+  readonly boot: RepoFiles['boot'];
 } {
   const { kernel, ferrets } = deps;
   const subjects: RepoFilesDeps['ferrets'] = {
@@ -38,8 +43,21 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
         ? undefined
         : { id: ferret.id, harness: ferret.harness, folder: ferret.folder };
     },
+    status: async id => {
+      const ferret = await ferrets.get(id as FerretId);
+      return ferret === undefined
+        ? undefined
+        : {
+            stopped: ferret.state === 'stopped',
+            stoppedOnPurpose: ferret.cause?.kind === 'stopped',
+            refusedStart: ferret.cause?.kind === 'start_failed',
+            // Anything written to the ferret moves its state time or its count of launches.
+            mark: `${ferret.stateAt}|${ferret.launchCount ?? 0}`,
+          };
+    },
+    // Only the code `refused` can have come before a pane was started; any other answer is never tried again by itself.
     resume: async id =>
-      (await ferrets.resume(id as FerretId, undefined, { origin: { kind: 'person' }, automatic: true })).ok,
+      resumeAnswerOf(await ferrets.resume(id as FerretId, undefined, { origin: { kind: 'person' }, automatic: true })),
   };
   const files = new RepoFiles({
     reader: new RootRepoFilesReader(
@@ -56,6 +74,13 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
     asks: new AsksRepoFiles(() => deps.asks),
     redact: maskedText(kernel.redaction),
     now: () => new Date(kernel.clock.nowMs()).toISOString(),
+    log: line => kernel.log.warn(line),
+    retry: {
+      sleep: async ms => await kernel.clock.sleep(milliseconds(ms), kernel.lifecycle.signal).catch(() => undefined),
+      nowMs: () => kernel.clock.nowMs(),
+      stopped: () => kernel.lifecycle.stopping(),
+      log: line => kernel.log.info(line),
+    },
   });
   /** The ferret a repository-files read or approval is about, as the files family and folder it is judged by. */
   const subject = async (id: string) => {
@@ -69,5 +94,7 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
       approve: async (id, request) => await files.approve(await subject(id), request.digest),
     },
     gate: new RepoFilesGate(files),
+    changed: (ferret, change, replacing) => files.changed(ferret, change, replacing),
+    boot: () => files.boot(),
   };
 }
