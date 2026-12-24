@@ -629,7 +629,7 @@ export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
 export { MachineOfflineLine, useMachineAway, useMachineBack } from './shell/settings-offline-line.tsx';
 
 // ─── a face in the app (docs/fy-face.md, piece 7 lane B): the two presses of the line under a preview, and what a `face.feed` panel tells the app ───
-/** @public docs/fy-face.md: Conversation's button calls these two, from a person's press and nowhere else. */
-export { chooseFace, undoFace } from './face/app/look.ts';
+/** @public docs/fy-face.md: Conversation's button calls `chooseFace` and `undoFace`, from a person's press and nowhere else; its preview line reads `useActiveFace` (is this file the look in use). */
+export { chooseFace, undoFace, useActiveFace } from './face/app/look.ts';
 /** @public docs/fy-face.md: what Ferrets and Asks hand the face's world: no title, no folder, no word a person typed (`face/app/feed.ts`). */
 export { type FaceFeed, type FaceFeedFerret, isFaceFeed } from './face/app/feed.ts';
