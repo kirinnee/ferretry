@@ -11,11 +11,16 @@
  *  - Another machine starts from nothing in the SAME render (the state is read through the daemon id it belongs to).
  *  - Order: every read is numbered when it BEGINS; an answer or a refusal is shown when its number is higher than the
  *    last one shown, so a read overtaken by a newer answer is dropped, but redraws that come faster than answers never
- *    starve the page (a read is not cancelled by the next one beginning). A save's answer ({@link QuietPage.replace})
- *    counts as showing the newest number begun so far: every read begun before it stays out. Leaving the page or the
- *    machine drops every read still out.
+ *    starve the page (a read is not cancelled by the next one beginning). A save is numbered when it STARTS, like a read
+ *    ({@link QuietPage.begin}); its answer ({@link QuietPage.commit}) shows only if nothing newer was shown, so it stands
+ *    over every read begun before it and gives way to a refusal or an answer that began after it; one fresh read begins
+ *    behind it. Leaving the page or the machine drops every read still out.
+ *  - A machine that locked itself while the page is open takes the rights, devices and entries off the screen at once,
+ *    also while the unlock prompt is up: a read nobody pressed for waits for the unlock and never settles, so the page asks
+ *    the shell's own set of locked machines (`useLockedDaemons`, which the page's own 401 fills too). While the machine is in
+ *    it nothing is standing (a closed connection cannot bring the old page back); after the unlock the waiting read answers.
  */
-import { isCarrierOutage } from '@ferretry/app';
+import { isCarrierOutage, useLockedDaemons } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 type QuietState<T> =
@@ -26,8 +31,18 @@ type QuietState<T> =
 export interface QuietPage<T> {
   /** What this page shows for the daemon it is drawn for; `loading` for a daemon nothing was read for yet. */
   readonly state: QuietState<T>;
-  /** A save's own answer: it stands over every read that began before it came back. */
-  readonly replace: (value: T) => void;
+  /** Numbers a save (or a re-read the page makes itself) at the moment it starts. */
+  readonly begin: () => Ticket;
+  /** Its answer: shown when nothing newer was shown; then one fresh read begins behind it (unless the answer was itself a read: `fresh: false`). */
+  readonly commit: (ticket: Ticket, value: T, fresh?: boolean) => void;
+  /** Whether the shell says this machine is locked: the page is empty and what was typed there is to go. */
+  readonly locked: boolean;
+}
+
+/** A save's place in line: its number and the machine it was begun for. */
+interface Ticket {
+  readonly number: number;
+  readonly epoch: number;
 }
 
 interface Held<T> {
@@ -43,6 +58,7 @@ const LOADING: QuietState<never> = { kind: 'loading' };
  */
 export function useQuietRead<T>(daemonId: string, read: () => Promise<T>, onAnswer?: (value: T) => void): QuietPage<T> {
   const [held, setHeld] = useState<Held<T>>({ daemonId, state: LOADING });
+  const locked = useLockedDaemons().includes(daemonId);
   /** The number of the newest read begun. */
   const begun = useRef(0);
   /** The number of the newest read (or save) shown; an answer is shown only above it. */
@@ -65,37 +81,74 @@ export function useQuietRead<T>(daemonId: string, read: () => Promise<T>, onAnsw
     };
   }, [daemonId]);
 
-  useEffect(() => {
-    const mine = epoch.current;
-    begun.current += 1;
-    const number = begun.current;
-    read().then(
-      value => {
-        if (epoch.current !== mine || number <= shownAt.current) return;
-        shownAt.current = number;
-        standing.current = daemonId;
-        setHeld({ daemonId, state: { kind: 'ready', value } });
-        answered.current?.(value);
-      },
-      (cause: unknown) => {
-        if (epoch.current !== mine || number <= shownAt.current) return;
-        // The connection closed with something standing: nothing was said, so nothing is shown and nothing is overtaken.
-        if (standing.current === daemonId && isCarrierOutage(cause)) return;
-        shownAt.current = number;
-        standing.current = undefined;
-        setHeld({ daemonId, state: { kind: 'failed', cause } });
-      },
-    );
-  }, [read, daemonId]);
+  const latestRead = useRef(read);
+  latestRead.current = read;
 
-  const replace = useCallback(
-    (value: T) => {
-      shownAt.current = begun.current;
-      standing.current = daemonId;
-      setHeld({ daemonId, state: { kind: 'ready', value } });
+  const run = useCallback(
+    (load: () => Promise<T>) => {
+      const mine = epoch.current;
+      begun.current += 1;
+      const number = begun.current;
+      load().then(
+        value => {
+          if (epoch.current !== mine || number <= shownAt.current) return;
+          shownAt.current = number;
+          standing.current = daemonId;
+          setHeld({ daemonId, state: { kind: 'ready', value } });
+          answered.current?.(value);
+        },
+        (cause: unknown) => {
+          if (epoch.current !== mine || number <= shownAt.current) return;
+          // The connection closed with something standing: nothing was said, so nothing is shown and nothing is overtaken.
+          if (standing.current === daemonId && isCarrierOutage(cause)) return;
+          shownAt.current = number;
+          standing.current = undefined;
+          setHeld({ daemonId, state: { kind: 'failed', cause } });
+        },
+      );
     },
     [daemonId],
   );
 
-  return { state: held.daemonId === daemonId ? held.state : LOADING, replace };
+  useEffect(() => {
+    run(read);
+  }, [read, run]);
+
+  // The moment the machine is locked, what was read is dropped for good: after the unlock the page is a loader until it answers.
+  // Every read begun until now is older than the lock and is never shown; the unlock reads once more, so the page is back.
+  const wasLocked = useRef(false);
+  useEffect(() => {
+    if (!locked) {
+      if (wasLocked.current) {
+        wasLocked.current = false;
+        run(latestRead.current);
+      }
+      return;
+    }
+    wasLocked.current = true;
+    shownAt.current = begun.current;
+    standing.current = undefined;
+    setHeld({ daemonId, state: LOADING });
+  }, [locked, daemonId, run]);
+
+  const begin = useCallback((): Ticket => {
+    begun.current += 1;
+    return { number: begun.current, epoch: epoch.current };
+  }, []);
+
+  const commit = useCallback(
+    (ticket: Ticket, value: T, fresh = true) => {
+      if (ticket.epoch !== epoch.current) return;
+      if (ticket.number > shownAt.current) {
+        shownAt.current = ticket.number;
+        standing.current = daemonId;
+        setHeld({ daemonId, state: { kind: 'ready', value } });
+      }
+      // What was read while the save was out may or may not include it: one fresh read settles that.
+      if (fresh) run(latestRead.current);
+    },
+    [daemonId, run],
+  );
+
+  return { state: held.daemonId === daemonId && !locked ? held.state : LOADING, begin, commit, locked };
 }

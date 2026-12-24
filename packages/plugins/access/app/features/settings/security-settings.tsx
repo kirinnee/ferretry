@@ -200,7 +200,7 @@ export function SecuritySurface({
     return { client, view: await fetchPasskeys(client) };
   }, [connection, createClient]);
   const page = useQuietRead(String(connection.daemonId), read);
-  const replaceView = page.replace;
+  const { begin, commit } = page;
   const loaded: Loaded =
     page.state.kind === 'ready'
       ? { kind: 'ready', client: page.state.value.client, view: page.state.value.view }
@@ -222,12 +222,13 @@ export function SecuritySurface({
       return;
     }
     try {
-      replaceView({ client, view: await fetchPasskeys(client) });
+      const ticket = begin();
+      commit(ticket, { client, view: await fetchPasskeys(client) }, false);
     } catch {
       setFailure(REFRESH_FAILURE);
     }
     setBusy(false);
-  }, [connection.daemonId, credentials, loaded, origin, replaceView, supported]);
+  }, [connection.daemonId, credentials, loaded, origin, begin, commit, supported]);
   return (
     <AccessTab name="security">
       {loaded.kind === 'ready' ? (

@@ -391,7 +391,7 @@ export function GrantsSurface({
   const loaded = page.state.kind === 'ready' ? { daemonId: connection.daemonId, view: page.state.value.view } : null;
   const loadFailure =
     page.state.kind === 'failed' ? { daemonId: connection.daemonId, reason: message(page.state.cause) } : null;
-  const replaceView = page.replace;
+  const { begin, commit } = page;
   const [changeFailure, setChangeFailure] = useState<string | null>(null);
 
   const change = useCallback(
@@ -403,15 +403,17 @@ export function GrantsSurface({
       if (grantAlreadyReads(view, capability, axis, next)) return;
       setBusy(true);
       setChangeFailure(null);
+      const ticket = begin();
       try {
         const updated = await changeGrants(client, grantPatch(capability, axis, next));
-        replaceView({ client, view: updated });
+        commit(ticket, { client, view: updated });
       } catch (cause) {
         // The setting changed: say so in the one sentence, and read it again so the page shows what holds.
         if (cause instanceof FyHttpError && cause.code === SETTING_MOVED_CODE) {
           setChangeFailure(SETTING_MOVED_SENTENCE);
+          const again = begin();
           await readGrants(client).then(
-            fresh => replaceView({ client, view: fresh }),
+            fresh => commit(again, { client, view: fresh }, false),
             () => undefined,
           );
         } else setChangeFailure(message(cause));
@@ -419,7 +421,7 @@ export function GrantsSurface({
         setBusy(false);
       }
     },
-    [client, connection.daemonId, loaded, replaceView],
+    [client, connection.daemonId, loaded, begin, commit],
   );
 
   /**
@@ -434,13 +436,16 @@ export function GrantsSurface({
     setBusy(true);
     setChangeFailure(null);
     try {
-      if (await requestStepUp(connection)) replaceView({ client, view: await readGrants(client) });
+      if (await requestStepUp(connection)) {
+        const ticket = begin();
+        commit(ticket, { client, view: await readGrants(client) }, false);
+      }
     } catch (cause) {
       setChangeFailure(message(cause));
     } finally {
       setBusy(false);
     }
-  }, [client, connection, loaded?.daemonId, replaceView, requestStepUp]);
+  }, [client, connection, loaded?.daemonId, begin, commit, requestStepUp]);
 
   if (loaded?.daemonId === connection.daemonId)
     return (

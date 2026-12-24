@@ -1,7 +1,7 @@
 import '../../support/app/dom.ts';
 import { describe, expect, it } from 'bun:test';
 import { DaemonCallError, useViewPlace } from '@ferretry/app';
-import { WithViewPlace } from '@ferretry/app/testing';
+import { ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import {
   CAPABILITY_NAMES,
   type CapabilityGrants,
@@ -185,11 +185,33 @@ function Redrawn({ children }: { readonly children: () => ReactNode }) {
 }
 
 let setOnline: (online: boolean) => void = () => undefined;
+let setLocked: (locked: boolean) => void = () => undefined;
+/** The shell's own set of locked machines, as far as the pages ask it (`useLockedDaemons`). */
+const lockedSet = { ids: [] as readonly string[], listeners: new Set<() => void>() };
+const fakeShell = {
+  plan: { panels: () => [] },
+  runtime: {
+    passkey: () => undefined,
+    lockedDaemons: () => lockedSet.ids,
+    subscribe: (listener: () => void) => {
+      lockedSet.listeners.add(listener);
+      return () => lockedSet.listeners.delete(listener);
+    },
+  },
+};
 function Place({ children }: { readonly children: () => ReactNode }) {
   const [online, set] = useState(true);
   setOnline = set;
+  setLocked = locked => {
+    lockedSet.ids = locked ? ['daemon-alpha'] : [];
+    for (const listener of lockedSet.listeners) listener();
+  };
   const place = { daemon: 'daemon-alpha', machine: 'daemon-alpha', online, authority: () => ({ kind: 'open' }) };
-  return <WithViewPlace place={place as never}>{children()}</WithViewPlace>;
+  return (
+    <ShellContext.Provider value={fakeShell as never}>
+      <WithViewPlace place={place as never}>{children()}</WithViewPlace>
+    </ShellContext.Provider>
+  );
 }
 
 const typeInto = (input: HTMLInputElement, value: string) => {
@@ -224,11 +246,11 @@ const DEVICES: Page = {
   Tab: devicesTab(client, useCurrent),
   first: {
     'GET /v1/pair/devices': now(devicesView(THIS)),
-    'GET /v1/pair/linked-hosts': now({ hosts: [] }),
+    'GET /v1/hosts': now({ hosts: [] }),
   },
   changed: {
     'GET /v1/pair/devices': now(devicesView(THIS, PHONE)),
-    'GET /v1/pair/linked-hosts': now({ hosts: [] }),
+    'GET /v1/hosts': now({ hosts: [] }),
   },
   shown: container => attrs(container, '[data-device-capabilities]', 'data-device-capabilities'),
   ready: container => container.querySelector('[data-add-device-surface]') !== null,
@@ -454,6 +476,47 @@ for (const page of [DEVICES, GRANTS, SECURITY, AUDIT]) {
       await shown.unmount();
     });
 
+    it('a machine that locks itself takes the page off the screen at once, and it comes back once unlocked', async () => {
+      current = ALPHA;
+      world.answers = { ...page.first };
+      const Tab = page.Tab;
+      const shown = await mount(<Place>{() => <Tab />}</Place>);
+      await settleUntil(() => page.ready(shown.container), `${page.name} to draw`, runAsync);
+      await interact(async () => setLocked(true));
+      expect(page.ready(shown.container), 'nothing of the machine stays behind the unlock prompt').toBe(false);
+      expect(page.shown(shown.container)).toBe('');
+      // the machine is locked: a connection that closes now cannot bring the old page back either
+      world.answers = Object.fromEntries(Object.keys(page.first).map(key => [key, failing(closed())]));
+      await again();
+      await turns();
+      expect(page.ready(shown.container)).toBe(false);
+      world.answers = { ...page.first };
+      await interact(async () => setLocked(false));
+      await settleUntil(() => page.ready(shown.container), `${page.name} to come back`, runAsync);
+      await shown.unmount();
+    });
+
+    it('a read that waits for the unlock never settles: nothing of the old answer stays on screen, and the page is back once unlocked and answered', async () => {
+      current = ALPHA;
+      world.answers = { ...page.first };
+      const Tab = page.Tab;
+      const shown = await mount(<Place>{() => <Tab />}</Place>);
+      await settleUntil(() => page.ready(shown.container), `${page.name} to draw`, runAsync);
+      const waiting = holdAll(page.first);
+      world.answers = waiting.answers;
+      await interact(async () => setLocked(true));
+      await again();
+      await turns();
+      expect(page.ready(shown.container)).toBe(false);
+      expect(page.shown(shown.container)).toBe('');
+      expect(shown.container.querySelector('[data-linked-hosts]'), 'no linked hosts behind the prompt').toBeNull();
+      await interact(async () => setLocked(false));
+      expect(page.ready(shown.container), 'never the old answer shown first').toBe(false);
+      waiting.release();
+      await settleUntil(() => page.ready(shown.container), `${page.name} to come back after the unlock`, runAsync);
+      await shown.unmount();
+    });
+
     it('a first read that failed has nothing to keep: the error stands, the next redraw reads again', async () => {
       current = ALPHA;
       world.answers = Object.fromEntries(Object.keys(page.first).map(key => [key, failing(closed())]));
@@ -505,14 +568,16 @@ describe('a save is not overtaken by an older read', () => {
   it('Devices: a revoke answered while an older list read is out keeps the revoke', async () => {
     const shown = await open(DEVICES, {
       'GET /v1/pair/devices': now(devicesView(THIS, PHONE)),
-      'GET /v1/pair/linked-hosts': now({ hosts: [] }),
+      'GET /v1/hosts': now({ hosts: [] }),
     });
     expect(DEVICES.shown(shown.container)).toContain(PHONE.id);
     const slow = held();
     world.answers = { ...world.answers, 'GET /v1/pair/devices': slow.answer };
     await again();
+    // The read already out stays stale; the fresh read that follows the save hears the truth.
     world.answers = {
       ...world.answers,
+      'GET /v1/pair/devices': now(devicesView(THIS)),
       'DELETE /v1/pair/devices/:deviceId': now(devicesView(THIS)),
     };
     const revoke = shown.container.querySelector(`[data-pair-revoke-device="${PHONE.id}"]`) as HTMLElement;
@@ -538,6 +603,8 @@ describe('a save is not overtaken by an older read', () => {
       'PATCH /v1/grants': now({ ...stepped, ...grantsView(false), steppedUp: true, hostLocal: true }),
     };
     await again();
+    const after = { ...stepped, ...grantsView(false), steppedUp: true, hostLocal: true };
+    world.answers = { 'GET /v1/grants': now(after), 'PATCH /v1/grants': now(after) };
     const toggle = shown.container.querySelector('[data-grant-axis="fleet.use"]') as HTMLElement;
     const control = (
       toggle.matches('[role="switch"]') ? toggle : toggle.querySelector('[role="switch"]')
@@ -558,6 +625,11 @@ describe('a save is not overtaken by an older read', () => {
     const on = { ...SETTINGS, settings: { ...SETTINGS.settings, stepUpOnActions: true } };
     world.answers = { ...slow.answers, 'PATCH /v1/security': now({ view: on, devicesExpiring: 0 }) };
     await again();
+    world.answers = {
+      ...SECURITY.first,
+      'GET /v1/security': now(on),
+      'PATCH /v1/security': now({ view: on, devicesExpiring: 0 }),
+    };
     const control = shown.container.querySelector(
       '[data-security-switch="stepUpOnActions"] [role="switch"]',
     ) as HTMLElement;
@@ -623,6 +695,208 @@ describe('Security limits: a typed number over a value that moved elsewhere', ()
     await turns();
     expect(input(shown.container, 'idleExpiryDays').value).toBe('4');
     expect(shown.container.textContent ?? '').not.toContain(SETTING_MOVED_SENTENCE);
+    await shown.unmount();
+  });
+});
+
+interface SaveCase {
+  readonly name: string;
+  readonly page: Page;
+  readonly first: Record<string, Answer>;
+  readonly route: string;
+  readonly saved: unknown;
+  readonly elsewhere: Record<string, Answer>;
+  readonly press: (container: HTMLElement) => Promise<void>;
+  readonly isSaved: (container: HTMLElement) => boolean;
+  readonly isElsewhere: (container: HTMLElement) => boolean;
+}
+const TABLET = device('e', 'Tablet');
+const click = async (container: HTMLElement, selector: string) => {
+  const node = container.querySelector(selector) as HTMLElement;
+  await interact(async () => node.click());
+};
+const grantsAt = (fleet: boolean, terminal: boolean) => ({
+  ...grantsView(fleet),
+  steppedUp: true,
+  hostLocal: true,
+  capabilities: grantsView(fleet).capabilities.map(entry =>
+    entry.capability === 'terminal' ? { ...entry, use: terminal, granted: { ...entry.granted, use: terminal } } : entry,
+  ),
+});
+const rights = (container: HTMLElement) =>
+  ['fleet.use', 'terminal.use'].map(axis => attrs(container, `[data-grant-axis="${axis}"]`, 'data-checked')).join(',');
+const switchOf = (container: HTMLElement, selector: string): HTMLElement => {
+  const node = container.querySelector(selector) as HTMLElement;
+  return (node.matches('[role="switch"]') ? node : node.querySelector('[role="switch"]')) as HTMLElement;
+};
+const ON = { ...SETTINGS, settings: { ...SETTINGS.settings, stepUpOnActions: true } };
+const stepUp = (container: HTMLElement) => attrs(container, '[data-security-switch="stepUpOnActions"]', 'data-checked');
+
+const SAVE_CASES: readonly SaveCase[] = [
+  {
+    name: 'Devices',
+    page: DEVICES,
+    first: { 'GET /v1/pair/devices': now(devicesView(THIS, PHONE)), 'GET /v1/hosts': now({ hosts: [] }) },
+    route: 'DELETE /v1/pair/devices/:deviceId',
+    saved: devicesView(THIS),
+    elsewhere: { 'GET /v1/pair/devices': now(devicesView(THIS, TABLET)), 'GET /v1/hosts': now({ hosts: [] }) },
+    press: async container => {
+      await click(container, `[data-pair-revoke-device="${PHONE.id}"]`);
+      await click(container, `[data-pair-revoke-device-confirm="${PHONE.id}"]`);
+    },
+    isSaved: container => !DEVICES.shown(container).includes(PHONE.id) && !DEVICES.shown(container).includes(TABLET.id),
+    isElsewhere: container => DEVICES.shown(container).includes(TABLET.id),
+  },
+  {
+    name: 'What devices may do',
+    page: GRANTS,
+    first: { 'GET /v1/grants': now(grantsAt(true, true)) },
+    route: 'PATCH /v1/grants',
+    saved: grantsAt(false, true),
+    elsewhere: { 'GET /v1/grants': now(grantsAt(false, false)) },
+    press: async container => {
+      const control = switchOf(container, '[data-grant-axis="fleet.use"]');
+      await interact(async () => control.click());
+    },
+    isSaved: container => rights(container) === 'no,yes',
+    isElsewhere: container => rights(container) === 'no,no',
+  },
+  {
+    name: 'Security',
+    page: SECURITY,
+    first: SECURITY.first,
+    route: 'PATCH /v1/security',
+    saved: { view: ON, devicesExpiring: 0 },
+    elsewhere: { 'GET /v1/passkeys': now(passkeysView('QUJD')), 'GET /v1/security': now(SETTINGS) },
+    press: async container => {
+      const control = switchOf(container, '[data-security-switch="stepUpOnActions"]');
+      await interact(async () => control.click());
+    },
+    isSaved: container => stepUp(container) === 'yes',
+    isElsewhere: container => stepUp(container) === 'no',
+  },
+];
+
+for (const spec of SAVE_CASES) {
+  describe(`${spec.name}: a save beside a read`, () => {
+    const refusals = () => Object.fromEntries(Object.keys(spec.first).map(key => [key, failing(refused())]));
+
+    it('a: a read begun after the save started, answering after it, shows what happened elsewhere', async () => {
+      const shown = await open(spec.page, spec.first);
+      const save = holdAll({ [spec.route]: now(spec.saved) });
+      world.answers = { ...spec.first, ...save.answers };
+      await spec.press(shown.container);
+      const reads = holdAll(spec.elsewhere);
+      world.answers = { ...reads.answers, ...save.answers };
+      await again();
+      save.release();
+      await settleUntil(() => spec.isSaved(shown.container), `the ${spec.name} save to show`, runAsync);
+      reads.release();
+      await settleUntil(() => spec.isElsewhere(shown.container), 'what happened elsewhere to show', runAsync);
+      await shown.unmount();
+    });
+
+    it('b: the same read, refused, shows the refusal and the rights leave', async () => {
+      const shown = await open(spec.page, spec.first);
+      const save = holdAll({ [spec.route]: now(spec.saved) });
+      world.answers = { ...spec.first, ...save.answers };
+      await spec.press(shown.container);
+      const reads = holdAll(refusals());
+      world.answers = { ...reads.answers, ...save.answers };
+      await again();
+      save.release();
+      await settleUntil(() => spec.isSaved(shown.container), `the ${spec.name} save to show`, runAsync);
+      reads.release();
+      await settleUntil(() => !spec.page.ready(shown.container), 'the refusal to show', runAsync);
+      await shown.unmount();
+    });
+
+    it('c: a refusal that was shown stays when the older save answer comes', async () => {
+      const shown = await open(spec.page, spec.first);
+      const save = holdAll({ [spec.route]: now(spec.saved) });
+      world.answers = { ...spec.first, ...save.answers };
+      await spec.press(shown.container);
+      world.answers = { ...refusals(), ...save.answers };
+      await again();
+      await settleUntil(() => !spec.page.ready(shown.container), 'the refusal to show', runAsync);
+      save.release();
+      await turns();
+      expect(spec.page.ready(shown.container), 'the rights are not back').toBe(false);
+      await shown.unmount();
+    });
+  });
+}
+
+describe('Devices: linked hosts read behind their rows', () => {
+  const HOST = { id: 'host-1', name: 'build box', pairedAt: '2026-12-19T08:00:00.000Z', local: false };
+  it('an open Revoke? question and the row stay while the list is read again', async () => {
+    const first = { ...DEVICES.first, 'GET /v1/hosts': now({ hosts: [HOST] }) };
+    const shown = await open(DEVICES, first);
+    await settleUntil(
+      () => shown.container.querySelector('[data-linked-host="host-1"]') !== null,
+      'the host row',
+      runAsync,
+    );
+    await click(shown.container, '[data-linked-host-revoke="host-1"]');
+    expect(shown.container.querySelector('[data-linked-host-confirming="host-1"]')).not.toBeNull();
+    const wait = holdAll(first);
+    world.answers = wait.answers;
+    await again();
+    await turns();
+    expect(shown.container.querySelector('[data-linked-host="host-1"]'), 'the row is not emptied').not.toBeNull();
+    expect(
+      shown.container.querySelector('[data-linked-host-confirming="host-1"]'),
+      'the question stays open',
+    ).not.toBeNull();
+    wait.release();
+    await shown.unmount();
+  });
+});
+
+describe('Security: what the last save said about a value that has since changed', () => {
+  it('goes when a read brings another value', async () => {
+    const shown = await open(SECURITY);
+    world.answers = {
+      ...SECURITY.first,
+      'PATCH /v1/security': now({ view: ON, devicesExpiring: 0 }),
+      'GET /v1/security': now(ON),
+    };
+    await interact(async () => switchOf(shown.container, '[data-security-switch="stepUpOnActions"]').click());
+    await settleUntil(() => (shown.container.textContent ?? '').includes('now on'), 'the save sentence', runAsync);
+    world.answers = { ...SECURITY.first, 'GET /v1/security': now(SETTINGS) };
+    await again();
+    await settleUntil(() => !(shown.container.textContent ?? '').includes('now on'), 'the sentence to go', runAsync);
+    expect(stepUp(shown.container)).toBe('no');
+    await shown.unmount();
+  });
+});
+
+describe('Audit log: an older page is announced only when it is drawn', () => {
+  const looked: string[][] = [];
+  const listener = (event: Event) => looked.push([...(event as CustomEvent<{ deviceIds: string[] }>).detail.deviceIds]);
+  const record = (event: string, over: object = {}) => ({ ...entry(event), ...over });
+  const page = (kept: object[], total: number) => ({ records: kept, kept, keptTotal: total, unreadable: 0 });
+  const SEEN = `fy_device_id_${'z'.repeat(22)}`;
+
+  it('a page that comes back after the first page changed is not drawn and not announced', async () => {
+    looked.length = 0;
+    window.addEventListener('ferretry:devices-looked', listener);
+    const queue: Answer[] = [now(page([record('grants.changed')], 3))];
+    const shown = await open(AUDIT, { 'GET /v1/audit': async () => await (queue.shift() ?? now(page([], 0)))() });
+    const olderRead = holdAll({ 'GET /v1/audit': now(page([record('device.paired', { subject: SEEN })], 3)) });
+    queue.push(olderRead.answers['GET /v1/audit'] as Answer);
+    await click(shown.container, '[data-security-log-older]');
+    queue.push(now(page([record('terminal.opened')], 3)));
+    await again();
+    await settleUntil(
+      () => attrs(shown.container, '[data-security-log-event]', 'data-security-log-event').includes('terminal.opened'),
+      'the changed first page',
+      runAsync,
+    );
+    olderRead.release();
+    await turns();
+    window.removeEventListener('ferretry:devices-looked', listener);
+    expect(looked.flat(), 'a device nobody saw is not marked as looked at').not.toContain(SEEN);
     await shown.unmount();
   });
 });

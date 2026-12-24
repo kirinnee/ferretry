@@ -281,7 +281,7 @@ export function AddDeviceSurface({
   const loaded = page.state.kind === 'ready' ? { daemonId: connection.daemonId, view: page.state.value.view } : null;
   const loadFailure =
     page.state.kind === 'failed' ? { daemonId: connection.daemonId, failure: pairingFailure(page.state.cause) } : null;
-  const replaceView = page.replace;
+  const { begin, commit } = page;
 
   /**
    * The countdown's clock, running ONLY while a code is on screen.
@@ -330,55 +330,58 @@ export function AddDeviceSurface({
   const revokeDevice = useCallback(
     async (deviceId: string) => {
       if (client === null || loaded?.daemonId !== connection.daemonId) return;
+      const ticket = begin();
       setBusy(true);
       setFailure(null);
       try {
-        replaceView({ client, view: await revokePairedDevice(client, deviceId) });
+        commit(ticket, { client, view: await revokePairedDevice(client, deviceId) });
       } catch (cause) {
         setFailure(pairingFailure(cause));
       } finally {
         setBusy(false);
       }
     },
-    [client, connection.daemonId, loaded?.daemonId, replaceView],
+    [client, connection.daemonId, loaded?.daemonId, begin, commit],
   );
 
   const changeGrants = useCallback(
     async (deviceId: string, patch: DeviceGrantsPatch) => {
       if (client === null || loaded?.daemonId !== connection.daemonId) return;
+      const ticket = begin();
       setBusy(true);
       setFailure(null);
       setGrantFailure(null);
       try {
         // The view the daemon answers with is what gets rendered: a toggle that guessed the new state is
         // how a refused widen reads as granted.
-        replaceView({ client, view: await changeDeviceGrants(client, deviceId, patch) });
+        commit(ticket, { client, view: await changeDeviceGrants(client, deviceId, patch) });
       } catch (cause) {
         setGrantFailure({ deviceId, failure: pairingFailure(cause) });
       } finally {
         setBusy(false);
       }
     },
-    [client, connection.daemonId, loaded?.daemonId, replaceView],
+    [client, connection.daemonId, loaded?.daemonId, begin, commit],
   );
 
   const changeUnlock = useCallback(
     async (deviceId: string, patch: DeviceUnlockPatch) => {
       if (client === null || loaded?.daemonId !== connection.daemonId) return;
+      const ticket = begin();
       setBusy(true);
       setFailure(null);
       setGrantFailure(null);
       try {
         // The list the daemon answers is what is drawn: a switch that guessed its new position would read a refused
         // loosening as done.
-        replaceView({ client, view: await changeDeviceUnlock(client, deviceId, patch) });
+        commit(ticket, { client, view: await changeDeviceUnlock(client, deviceId, patch) });
       } catch (cause) {
         setGrantFailure({ deviceId, failure: pairingFailure(cause) });
       } finally {
         setBusy(false);
       }
     },
-    [client, connection.daemonId, loaded?.daemonId, replaceView],
+    [client, connection.daemonId, loaded?.daemonId, begin, commit],
   );
 
   if (loaded?.daemonId === connection.daemonId)

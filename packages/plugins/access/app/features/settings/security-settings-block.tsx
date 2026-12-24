@@ -35,7 +35,7 @@ import {
   widensWithPasskey,
 } from '@ferretry/core-gate/contract';
 import { SettingGroup, SettingRow, SettingSaveBar, SettingStatus, Segmented } from '@ferretry/app';
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import { type DaemonConnection, FyHttpError } from '../../shell-grants.ts';
 import { AccessTab, LabelledSwitch, Notice, StateBlock } from './access-kit.tsx';
@@ -289,6 +289,15 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     const before = seen.current;
     seen.current = answer.view;
     if (before === undefined) return;
+    const changedElsewhere = (Object.keys(answer.view.settings) as SecuritySettingField[]).some(
+      field => before.settings[field] !== answer.view.settings[field],
+    );
+    if (changedElsewhere) {
+      // What the last save said ("now on") is about a value that has since changed.
+      setSwitchStatus(null);
+      setNotice(null);
+      setSaved(false);
+    }
     const moved = (Object.keys(draftsNow.current) as NumericSecuritySetting[]).filter(
       field => draftsNow.current[field] !== undefined && before.settings[field] !== answer.view.settings[field],
     );
@@ -300,7 +309,14 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     setSaved(false);
   }, []);
   const page = useQuietRead(String(connection.daemonId), read, answered);
-  const replaceView = page.replace;
+  const { begin, commit } = page;
+  // A machine that locked itself takes what was typed here with it: the page is a loader until it is unlocked and read.
+  const locked = page.locked;
+  useEffect(() => {
+    if (!locked) return;
+    setDrafts({});
+    setFormFailure(null);
+  }, [locked]);
   const loaded: Loaded =
     page.state.kind === 'ready'
       ? { kind: 'ready', client: page.state.value.client, view: page.state.value.view }
@@ -335,6 +351,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     fields: readonly SecuritySettingField[],
     from: 'switch' | 'form',
   ): Promise<void> => {
+    const ticket = begin();
     setBusy(true);
     setSwitchStatus(null);
     setFormFailure(null);
@@ -343,7 +360,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     try {
       const change = await changeSecuritySettings(client, patch);
       seen.current = change.view;
-      replaceView({ client, view: change.view });
+      commit(ticket, { client, view: change.view });
       setDrafts(current =>
         Object.fromEntries(Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField))),
       );
@@ -371,11 +388,12 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       if (from === 'form') setFormFailure(sentence);
       else setSwitchStatus({ field: field as SecuritySwitchField, tone: 'err', text: sentence });
       // The setting changed: read it again, so the page shows what holds before Save is pressed.
-      if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE)
+      if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE) {
+        const again = begin();
         await fetchSecuritySettings(client).then(
           fresh => {
             seen.current = fresh;
-            replaceView({ client, view: fresh });
+            commit(again, { client, view: fresh }, false);
             setDrafts(current =>
               Object.fromEntries(
                 Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField)),
@@ -384,6 +402,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
           },
           () => undefined,
         );
+      }
     }
     setBusy(false);
   };

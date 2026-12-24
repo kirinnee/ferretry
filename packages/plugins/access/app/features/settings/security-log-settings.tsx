@@ -39,7 +39,7 @@ import { ConfirmToSee, Loading } from '@ferretry/app/ui';
 import type { AuditView } from '@ferretry/core-gate/contract';
 import { SettingGroup } from '@ferretry/app';
 import { CircleAlert, TriangleAlert } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 
 import {
@@ -304,6 +304,9 @@ export function SecurityLogSurface({
     readonly firstPage: string;
     readonly older: OlderState;
   } | null>(null);
+  // What is on screen now: an older page that comes back after the first page changed is not drawn, so it is not announced.
+  const standingFirstPage = useRef({ daemonId: connection.daemonId, firstPage });
+  standingFirstPage.current = { daemonId: connection.daemonId, firstPage };
   const older =
     olderHeld !== null && olderHeld.daemonId === connection.daemonId && olderHeld.firstPage === firstPage
       ? olderHeld.older
@@ -331,7 +334,9 @@ export function SecurityLogSurface({
       .then(async client => await readSecurityLog(client, undefined, offset))
       .then(next => {
         update({ kept: [...loadedOlder.kept, ...next.kept], reading: false, failure: null });
-        announceDevicesLooked(daemonId, pairedDevicesShown(next.kept));
+        // Only what is really drawn counts as looked at: a hidden new device must still be told.
+        if (standingFirstPage.current.daemonId === daemonId && standingFirstPage.current.firstPage === base)
+          announceDevicesLooked(daemonId, pairedDevicesShown(next.kept));
       })
       .catch((cause: unknown) => {
         update({ ...loadedOlder, reading: false, failure: reasonOf(cause) || 'The older changes could not be read.' });
