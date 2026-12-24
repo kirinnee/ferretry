@@ -17,7 +17,33 @@
  * the sandbox-frame numbers below stay here beside the shells that read them.
  */
 
-export { FY_RENDER_LIMITS } from '@ferretry/plugin-conversation/contract';
+/**
+ * @public docs/fy-face.md: the seam of a face, passed on for the frame's shell and the plugins that must not import Conversation (Ferrets, Asks).
+ * ONE statement on purpose: this file is the shell's single, listed coupling to Conversation's contract
+ * (scripts/validate/shell-plugin-allowlist.d/app.txt), so a second import the ratchet would refuse is never added.
+ */
+export {
+  type AppToFace,
+  type DrawerToApp,
+  FACE_KEYS,
+  FACE_LIMITS,
+  FACE_PART_NAMES,
+  FACE_PLACES,
+  FACE_STATES,
+  type FaceEnd,
+  type FaceFerret,
+  type FaceHarness,
+  type FaceKey,
+  type FacePart,
+  type FacePartName,
+  type FacePlace,
+  type FaceState,
+  type FaceToDrawer,
+  type FaceWorld,
+  faceWorldProblem,
+  FY_RENDER_LIMITS,
+  publicName,
+} from '@ferretry/plugin-conversation/contract';
 
 /**
  * The bounds on the sandbox frame — every number the parent and the shell must
