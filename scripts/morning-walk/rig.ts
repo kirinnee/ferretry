@@ -310,6 +310,20 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     tls: { key: Bun.file(key), cert: Bun.file(cert) },
     fetch: async request => {
       const url = new URL(request.url);
+      // a walk step may hold or refuse ONE file (the picture viewer's chunk) by writing a word into this control file
+      const holdFile = join(work, 'front-hold.txt');
+      process.env.MW_FRONT_HOLD = holdFile;
+      if (/\/assets\/image-viewer-[^/]*\.js$/u.test(url.pathname)) {
+        const mode = (() => {
+          try {
+            return readFileSync(holdFile, 'utf8').trim();
+          } catch {
+            return '';
+          }
+        })();
+        if (mode === 'offline') return new Response('refused (walk: offline)', { status: 503 });
+        if (mode === 'slow') await new Promise(resolve => setTimeout(resolve, 10_000));
+      }
       const upstream = await fetch(`http://127.0.0.1:${plain.port}${url.pathname}${url.search}`, {
         headers: { 'accept-encoding': 'identity' },
       });

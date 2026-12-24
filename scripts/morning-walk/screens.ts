@@ -10542,7 +10542,7 @@ async function s99(rig: Rig, w: World): Promise<void> {
           );
         }
         R('0', `picture triggers in the chat: ${String(n)}: ${names.join(' | ')}`);
-        const dialog = page.locator('[role="dialog"]').first();
+        const dialog = page.getByRole('button', { name: /zoom in/i }).first();
         // 1 NORMAL
         for (let i = 0; i < Math.min(n, 2); i += 1) {
           const b = triggers().nth(i);
@@ -10563,20 +10563,18 @@ async function s99(rig: Rig, w: World): Promise<void> {
           );
         }
         // 2 SLOW and 3 OFFLINE: only the viewer's file
-        const hits: string[] = [];
         page.on('request', rq => {
           if (/\.js(\?|$)/u.test(rq.url()) && /viewer|image/iu.test(rq.url())) jsSeen.push(rq.url().slice(-60));
         });
         for (const mode of ['slow', 'offline'] as const) {
-          await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
-          hits.length = 0;
-          await page.route(/image-viewer|ImageViewer|viewer-[A-Za-z0-9_-]+\.js/u, async route => {
-            hits.push(route.request().url().slice(-50));
-            if (mode === 'slow') {
-              await new Promise(r => setTimeout(r, 10_000));
-              await route.continue().catch(() => undefined);
-            } else await route.abort('failed').catch(() => undefined);
-          });
+          writeFileSync(process.env.MW_FRONT_HOLD ?? '/tmp/mw-no-hold', mode);
+          await page
+            .evaluate(async () => {
+              const regs = await navigator.serviceWorker?.getRegistrations?.();
+              await Promise.all((regs ?? []).map(reg => reg.unregister()));
+              for (const k of await caches.keys()) await caches.delete(k);
+            })
+            .catch(() => undefined);
           await page.goto(`${APP}/d/${m.daemonId}/${chatPath(id)}`, { waitUntil: 'domcontentloaded' });
           const first = triggers().first();
           await first.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => undefined);
@@ -10592,14 +10590,14 @@ async function s99(rig: Rig, w: World): Promise<void> {
           const saysCould = /Could not load the picture viewer/u.test(early);
           R(
             mode,
-            `route hits on the viewer file: ${String(hits.length)} (${hits.slice(0, 2).join(', ')}); js files named viewer/image seen: ${jsSeen.slice(-3).join(', ')}; 0.7 s after the tap: "Opening the picture" ${String(saysOpening)}, "Could not load the picture viewer" ${String(saysCould)}`,
+            `viewer-file requests seen by the page: ${String(jsSeen.length)}; js files named viewer/image seen: ${jsSeen.slice(-3).join(', ')}; 0.7 s after the tap: "Opening the picture" ${String(saysOpening)}, "Could not load the picture viewer" ${String(saysCould)}`,
           );
           if (mode === 'slow') {
             api.picture(await rig.shot(p, `S99-slow-opening-w${tagW}`));
             await first.click({ timeout: 3000 }).catch(() => undefined); // 5: a second tap while slow
             await dialog.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => undefined);
             const dialogs = await page
-              .locator('[role="dialog"]')
+              .getByRole('button', { name: /zoom in/i })
               .count()
               .catch(() => 0);
             R(
@@ -10663,7 +10661,7 @@ async function s99(rig: Rig, w: World): Promise<void> {
               .click({ timeout: 4000 })
               .catch(() => undefined);
             await sleep(1500);
-            await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
+            writeFileSync(process.env.MW_FRONT_HOLD ?? '/tmp/mw-no-hold', '');
             const reload = page.getByRole('button', { name: /^reload$/i }).first();
             const hadReload = (await reload.count().catch(() => 0)) > 0;
             await reload.click({ timeout: 4000 }).catch(() => undefined);
@@ -10690,7 +10688,7 @@ async function s99(rig: Rig, w: World): Promise<void> {
             await page.keyboard.press('Escape').catch(() => undefined);
           }
         }
-        await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
+        writeFileSync(process.env.MW_FRONT_HOLD ?? '/tmp/mw-no-hold', '');
         void ctx;
       }
     },
