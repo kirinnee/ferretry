@@ -16,7 +16,21 @@ import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
 const SHA = 'b'.repeat(40);
-const MERGED_GREEN = '## Goal\n\nit is said\n\n## Built check\n\nmerged green\n';
+const MERGED_GREEN = [
+  '# Make spec',
+  '',
+  '## Goal',
+  '',
+  'Ship it.',
+  '',
+  '## Built check',
+  '',
+  'merged green',
+  '',
+  '## Proven check',
+  '',
+  'none',
+].join('\n');
 const OWNER = { kind: 'owner' } as const;
 const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
 const approved = (version: number) =>
@@ -53,7 +67,7 @@ describe('the rule: a ferret does not build a task nobody else has looked at', (
     const refused = reviewRefusal(make(), 'built', NONE);
 
     should(refused).equal(
-      'nobody else has looked at &F12 yet: start its rounds, they move it to built when they pass (fy round start F12 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>). If your change is already committed, take back your own commits of this task first (git revert, by name; never a reset, push nothing unsaid): the rounds build it from the plan',
+      'nobody else has looked at &F12 yet: start its rounds, they move it to built when they pass (fy round start F12 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>). If your change is already committed, take back your own commits of this task first (git revert, by name; never a reset, push nothing unsaid; if a revert clashes, leave everything as it is and say so): the rounds build it from the plan',
     );
     should(roundStartLine('F12')).equal(
       'fy round start F12 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>',
@@ -317,8 +331,21 @@ describe('the door for a plan the merge builds', () => {
     should(world.reviews.rows.size).equal(0);
   });
 
-  it('should hold it while a pull request is open or closed unmerged, or when there is none', async () => {
-    for (const prs of [[pr({ state: 'open', mergedAt: null })], [pr(), pr({ state: 'closed', mergedAt: null })], []]) {
+  it('should let a closed unmerged pull request go, as the watcher does: one closed and one merged may move', async () => {
+    const world = workWorld([
+      withPrs([pr(), pr({ number: 2, url: 'https://github.com/o/r/pull/2', state: 'closed', mergedAt: null })]),
+    ]);
+    world.reviews.mode = 'on';
+
+    await world.work.move('F12' as TaskId, { stage: 'built' }, LEAD);
+
+    should(stage(world)).equal('built');
+  });
+
+  it('should hold it while a pull request is open, when only closed ones are left, or when there is none', async () => {
+    const closed = pr({ state: 'closed', mergedAt: null });
+    const open = pr({ number: 2, url: 'https://github.com/o/r/pull/2', state: 'open', mergedAt: null });
+    for (const prs of [[open], [pr(), open], [closed], []]) {
       const world = workWorld([withPrs(prs)]);
       world.reviews.mode = 'on';
 

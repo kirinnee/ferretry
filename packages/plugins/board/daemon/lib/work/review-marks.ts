@@ -1,6 +1,6 @@
-import { livePrs, type Task, type TaskId } from '../../../contract/index.ts';
+import type { Task, TaskId } from '../../../contract/index.ts';
 import type { ReviewMark } from '../../../contract/reviews-file.ts';
-import { asksMergedGreen } from './github-moves.ts';
+import { asksMergedGreen, mergedAll } from './github-moves.ts';
 import type { ReviewStanding } from './review-gate.ts';
 
 /**
@@ -17,12 +17,11 @@ export interface ReviewMarks {
 
 /**
  * What a ferret's move or done is judged against: the mark file, except for a plan the MERGE builds (`Built check: merged green`), which no
- * round reads. For that plan a ferret may move the task once it has pull requests and every one is merged (checks that never read as
- * passing, or a watch that is off, would otherwise leave nobody able to); no mark is written, so the pages say "not reviewed".
+ * round reads. For that plan a ferret may move the task once a pull request is merged and none is open (a closed unmerged one is let go, as the
+ * watcher does; checks that never read as passing would otherwise leave nobody able to); no mark is written, so the pages say "not reviewed".
  */
 export const reviewStandingOf = async (task: Task, reviews: Pick<ReviewMarks, 'standing'>): Promise<ReviewStanding> => {
   const standing = await reviews.standing(task.id, task.work.spec?.version);
   if (standing.kind === 'off' || !asksMergedGreen(task.work.spec?.markdown)) return standing;
-  const prs = livePrs(task);
-  return { kind: 'merge-built', merged: prs.length > 0 && prs.every(pr => pr.state === 'merged') };
+  return { kind: 'merge-built', merged: mergedAll(task) };
 };

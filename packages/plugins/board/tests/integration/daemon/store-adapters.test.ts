@@ -240,6 +240,23 @@ describe('the review marks file', () => {
     });
   });
 
+  test('a pass for an older spec version is no pass for the one that stands: the reason is asked then', async () => {
+    const folder = new MemoryStateFolder();
+    const { diagnostics } = warnings();
+    const marks = new KernelReviewMarks(
+      folder.port([REVIEWS]),
+      REVIEWS as never,
+      () => true,
+      async id => task(id),
+      diagnostics,
+      async () => 'no-git',
+    );
+    await marks.mark('F1' as never, { specVersion: 1, sha: SHA, at: AT });
+
+    expect(await marks.standing('F1' as never, 1)).toEqual({ kind: 'passed', specVersion: 1 });
+    expect(await marks.standing('F1' as never, 2)).toEqual({ kind: 'none', noRounds: 'no-git' });
+  });
+
   test('says off while Loops is off, whatever the file holds', async () => {
     const { marks, folder } = setup({ on: false });
     expect(await marks.standing('F1' as never)).toEqual({ kind: 'off' });

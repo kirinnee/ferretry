@@ -1202,8 +1202,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   **Held back by nothing:** the owner's move, the rounds' own pass, a merged green pull request, a quick task (the quick mark alone: a tiny task is held like any other), every kind but `make`, a task
   that already stands at built (its move to proven or done keeps today's way, so old and merged tasks never hang), and a machine where Loops is not live (switched off, or one that failed to start: no round roles are
   contributed, so there is nobody to wait for: `standing` answers `off`). **A plan whose Built check is "merged green"** is built by the merge, which no round reads: a ferret
-  may move it once it has pull requests and every one is merged (checks that never read as passing, or a watch that is off, would otherwise leave nobody able to); no mark is
-  written, so the later piece shows it as "Built, not reviewed"; with one open or closed unmerged the refusal says "wait for its pull request to be merged green", with no rounds
+  may move it once a pull request is merged and none is open (a closed unmerged one is let go, by the watcher's own rule `mergedAll`; checks that never read as passing would otherwise leave nobody able to); no mark is
+  written, so the later piece shows it as "Built, not reviewed"; with one open, or only closed ones, the refusal says "wait for its pull request to be merged green", with no rounds
   line and no revert sentence. Declared gaps: the words "Built, not reviewed" on the pages are a later piece; after a pass that a wait refused, the lead may commit more and then move the task by hand (the mark keeps the sha it passed on, for that later piece).
 
 ### The spec and its yes

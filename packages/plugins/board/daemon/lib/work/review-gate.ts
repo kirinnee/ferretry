@@ -26,7 +26,7 @@ export type ReviewStanding =
   | { readonly kind: 'passed'; readonly specVersion: number }
   /** No pass. `noRounds` is set only when it is KNOWN that no review can run here (never guessed: unknown means rounds are possible). */
   | { readonly kind: 'none'; readonly noRounds?: NoRoundsWhy }
-  /** The task's plan is built by the merge of its pull requests (`Built check: merged green`): rounds do not read such a plan. `merged` = it has pull requests and every one of them is merged. */
+  /** The task's plan is built by the merge of its pull requests (`Built check: merged green`): rounds do not read such a plan. `merged` = a pull request is merged and none is open (`mergedAll`). */
   | { readonly kind: 'merge-built'; readonly merged: boolean }
   /** Loops is switched off: there are no rounds to wait for, so nothing is held back (today's way). */
   | { readonly kind: 'off' }
