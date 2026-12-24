@@ -43,8 +43,30 @@ test('a shown nix profile upgrade of the real entry always has the copy before i
         hit.text.indexOf('nix profile upgrade'),
       );
     } else {
-      // Anywhere else only a comment (it explains, it does not show) may name it, never a string or a template.
-      expect(/^\s*(\/\/|\*|\/\*)/u.test(hit.text), `${hit.file}:${hit.line}: ${hit.text.trim()}`).toBe(true);
+      // Anywhere else only a comment (it explains, it does not show) may name it, or steps in WORDS that say the copy first
+      // (the page's fallback for an entry name the line cannot hold); never a ready line without the copy.
+      const comment = /^\s*(\/\/|\*|\/\*)/u.test(hit.text);
+      const copyFirst =
+        hit.text.includes('copy the folder') &&
+        hit.text.indexOf('copy the folder') < hit.text.indexOf('nix profile upgrade');
+      expect(comment || copyFirst, `${hit.file}:${hit.line}: ${hit.text.trim()}`).toBe(true);
     }
   }
+});
+
+/**
+ * THE ONE ALLOWED EXCEPTION: `packages/plugins/updates/contract/install.ts`, the `nix-profile` plan's step `nix profile upgrade <element>`. It
+ * is data of a `kind: 'self'` plan, which is neither shown (the CLI and the app print `fy update` for a self plan and list steps only for a
+ * plan that is not self) nor run (the updater runs its own upgrade). This test goes red the day that plan stops being `self`, or a
+ * second such line appears there, because then the line could be shown without the copy.
+ */
+test('the nix-profile step of the update plan stays the one unshown exception', () => {
+  const file = 'packages/plugins/updates/contract/install.ts';
+  const lines = readFileSync(join(repository, file), 'utf8').split('\n');
+  const steps = lines.flatMap((text, index) => (/command: `nix profile upgrade \$\{/u.test(text) ? [index] : []));
+  expect(steps).toHaveLength(1);
+  const at = steps[0] ?? 0;
+  const around = lines.slice(Math.max(0, at - 3), at + 1).join('\n');
+  expect(around).toContain("case 'nix-profile'");
+  expect(around).toContain("kind: 'self'");
 });
