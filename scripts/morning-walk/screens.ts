@@ -11212,26 +11212,34 @@ async function s102(rig: Rig, w: World): Promise<void> {
       ];
       mkdirSync('/tmp/mw-frames', { recursive: true });
       for (const cols of [45, 100]) {
-        const id = await newFerret(rig, m, `Cut ${String(cols)}`, 'Wait for my next message.');
-        await sleep(8000);
-        const pane = paneOfFerret(id);
-        if (pane === undefined) {
-          row(`W${String(cols)}`, 'NOT SEEN: pane not found');
-          continue;
-        }
-        spawnSync('tmux', ['-S', pane.sock, 'resize-window', '-t', pane.target, '-x', String(cols), '-y', '50']);
-        await sleep(1500);
-        row(
-          `W${String(cols)}`,
-          `pane size now ${spawnSync('tmux', ['-S', pane.sock, 'display-message', '-p', '-t', pane.target, '#{pane_width}x#{pane_height}'], { encoding: 'utf8' }).stdout.trim()}`,
-        );
         for (const c of CASES) {
+          const id = await newFerret(rig, m, `Cut ${String(cols)} ${c.key}`, 'Wait for my next message.');
+          await sleep(8000);
+          const pane = paneOfFerret(id);
+          if (pane === undefined) {
+            row(`W${String(cols)}`, 'NOT SEEN: pane not found');
+            continue;
+          }
+          spawnSync('tmux', ['-S', pane.sock, 'resize-window', '-t', pane.target, '-x', String(cols), '-y', '50']);
+          await sleep(1500);
+          row(
+            `W${String(cols)}`,
+            `pane size now ${spawnSync('tmux', ['-S', pane.sock, 'display-message', '-p', '-t', pane.target, '#{pane_width}x#{pane_height}'], { encoding: 'utf8' }).stdout.trim()}`,
+          );
+
           const askedBefore = modelLog().filter(l => / k=0 command=(?!-)/u.test(l)).length;
           await rig.sayAs(m, id, `PERMIT: ${c.command} ## Write to the demo file`, 'owner');
           const end = Date.now() + 70_000;
           while (Date.now() < end && modelLog().filter(l => / k=0 command=(?!-)/u.test(l)).length === askedBefore)
             await sleep(700);
-          await sleep(6000);
+          for (let i = 0; i < 25; i += 1) {
+            const probe = spawnSync('tmux', ['-S', pane.sock, 'capture-pane', '-p', '-t', pane.target], {
+              encoding: 'utf8',
+            }).stdout;
+            if (/Do you want to proceed\?/u.test(probe)) break;
+            await sleep(800);
+          }
+          await sleep(1500);
           const shown = spawnSync('tmux', ['-S', pane.sock, 'capture-pane', '-p', '-S', '-300', '-t', pane.target], {
             encoding: 'utf8',
           }).stdout;
