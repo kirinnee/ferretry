@@ -5,6 +5,7 @@ import type { Harness, LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferret
 import type { FencedPath, KernelPorts, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
 import { catalogSpawn, type Started } from './catalog-child.ts';
+import { launchText } from './launch-text.ts';
 import daemon from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 
@@ -22,6 +23,12 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
     name === undefined ? def.name : `${def.name}/${name}`;
   const rootsUsed: { name: string; subfolder?: string }[] = [];
   const commands: RunSpec[] = [];
+  /** Per launch, everything it says ({@link launchText}), read when it starts: the next start writes the file anew. */
+  const texts: string[] = [];
+  const ran = (spec: RunSpec): void => {
+    commands.push(spec);
+    texts.push(launchText(spec.command, file => files.get(file) ?? ''));
+  };
   /** Every folder made (or narrowed) private through a root, as the kernel's ensurePrivateDirectory would. */
   const privateDirectories: string[] = [];
   let permissionMode = 'auto';
@@ -258,11 +265,11 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
   const build = () => buildHalf().hooks['harnesses:codex'] as Harness;
   const runner = {
     start: async (spec: RunSpec) => {
-      commands.push(spec);
+      ran(spec);
       return ok({ handle: '%1', startedAt: at });
     },
     resume: async (spec: RunSpec) => {
-      commands.push(spec);
+      ran(spec);
       return ok({ handle: '%1', startedAt: at });
     },
     stop: async () => undefined,
@@ -311,6 +318,7 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
     rootsUsed,
     privateDirectories,
     commands,
+    texts,
     queueRuns,
     /** What the next `env … codex queue` child answers. */
     answerQueue: (answer: typeof queueAnswer) => {

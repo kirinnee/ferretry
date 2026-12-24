@@ -11,6 +11,7 @@ import type { LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contrac
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
+import { launchText } from '../support/launch-text.ts';
 import { realClock } from '../support/ports.ts';
 import { selectEverything } from '../support/selected.ts';
 import { binary, skipSit } from '../support/sit-binary.ts';
@@ -115,7 +116,8 @@ for (const { channel, shell } of LAUNCHES.filter(each => existsSync(each.shell))
         makeDirectory: async () => undefined,
         entries: async () => [],
         stat: async () => undefined,
-        writeText: async () => undefined,
+        writeText: async (path: string, text: string, options?: { mode?: number }) =>
+          writeFileSync(path, text, { mode: options?.mode ?? 0o600 }),
         ensurePrivateDirectory: async () => undefined,
       } as unknown as RootHandle;
       const kernel = {
@@ -145,7 +147,7 @@ for (const { channel, shell } of LAUNCHES.filter(each => existsSync(each.shell))
       });
       const open = async (spec: RunSpec) => {
         launches += 1;
-        expect(spec.command.join(' ')).toContain('experimental_compact_prompt_file=');
+        expect(launchText(spec.command)).toContain('experimental_compact_prompt_file=');
         const made = tmux(
           ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
           ...['-e', 'FAKE_KEY=x', '-e', 'OTEL_SDK_DISABLED=true', '-e', 'DO_NOT_TRACK=1'],
