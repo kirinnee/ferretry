@@ -3,7 +3,15 @@
  * no sense before anything has run on the topic. The default is "ask me every time" and needs no question, so the first plan of a
  * topic comes to the owner as that one yes alone. The word is asked only after the owner's yes to a SECOND plan of the same topic (one
  * the owner already said yes to exists), as an item of its own, and never once the topic has a word (an answer given is never asked again).
+ * Never on the project's STANDING approvals topic: the question says "this topic", and a word given there would hold for every plan of the
+ * whole project.
  */
+
+/** The owner of a topic the board makes for a project's approvals (`AskRef.ferret`): the one standing topic, never a topic of a wish. */
+export const STANDING_TOPIC_FERRET = 'board';
+
+/** Whether a topic is the project's standing approvals topic: recognised from its ref, never by making one. */
+export const isStandingTopic = (topic: { readonly ferret: string }): boolean => topic.ferret === STANDING_TOPIC_FERRET;
 
 /** What the rule reads of a plan that is already on the topic. */
 interface PlanOnTopic {
@@ -16,6 +24,8 @@ interface PlanOnTopic {
 interface TopicWordCase {
   /** The topic already has a word (`own` or `ask`): never asked again. */
   readonly wordKnown: boolean;
+  /** The topic is the project's standing approvals topic: the word is never asked there. */
+  readonly standing: boolean;
   /** The plan being raised now needs the owner's yes: a plan that runs on by itself asks nothing. */
   readonly needsYes: boolean;
   /** The task whose plan is being raised. */
@@ -26,4 +36,7 @@ interface TopicWordCase {
 
 /** Whether the topic's word is raised now. */
 export const topicWordDue = (given: TopicWordCase): boolean =>
-  !given.wordKnown && given.needsYes && given.onTopic.some(plan => plan.ownerSaidYes && plan.task !== given.task);
+  !given.wordKnown &&
+  !given.standing &&
+  given.needsYes &&
+  given.onTopic.some(plan => plan.ownerSaidYes && plan.task !== given.task);

@@ -9,6 +9,7 @@ import {
   type SpecAsks,
   type SpecClose,
 } from '../lib/work/spec-service.ts';
+import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { boardKeyOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
@@ -18,6 +19,10 @@ export const SPEC_NOT_NOW = 'not-now';
 /** The options of the once-per-topic word (core/asks reads these two ids exactly when it applies the owner's answer). */
 export const AUTONOMY_OWN = 'own';
 export const AUTONOMY_ASK = 'ask';
+
+/** What the yes is about: the task's title, or, while it is still "New work", the first words of the plan's own goal. */
+const planName = (draft: SpecApprovalDraft): string =>
+  draft.task.title === NEW_WORK_TITLE ? (deriveTaskTitle(draft.intent) ?? draft.task.title) : draft.task.title;
 
 /** The same act is the same request id, so a retry is a replay and never a second agenda. */
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
@@ -46,7 +51,7 @@ export class AsksSpecAsks implements SpecAsks {
     const because = draft.reasons.join('; ');
     await this.raise(specEntry(draft.task.id, draft.version), {
       agenda: {
-        title: `Approve the plan: ${clipAtWord(draft.task.title, APPROVAL_TITLE_TASK)}`,
+        title: `Approve the plan: ${clipAtWord(planName(draft), APPROVAL_TITLE_TASK)}`,
         topic: AskIdSchema.parse(draft.topic.id),
         premise: `${name} has a spec that needs your yes before it moves on.`,
         context: [
@@ -127,6 +132,15 @@ export class AsksSpecAsks implements SpecAsks {
     const found = await this.asks.find({ key: boardKeyOf(entry), state: ['open', 'answered'] });
     for (const ask of found.rows)
       await this.asks.close(ask.id, { reason }, { requestId: requestIdOf('spec-close', ask.id, reason) });
+  }
+
+  async raised(entry: string): Promise<boolean> {
+    const found = await this.asks.find({
+      key: boardKeyOf(entry),
+      state: ['open', 'answered', 'dismissed', 'archived'],
+      limit: 1,
+    });
+    return found.rows.length > 0;
   }
 
   async open(entry: string): Promise<string | undefined> {

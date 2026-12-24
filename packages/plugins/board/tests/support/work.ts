@@ -103,6 +103,8 @@ export const workWorld = (
       if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
       if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
     },
+    raised: async entry =>
+      entry.startsWith('autonomy:') && raised.autonomy.some(each => entry === `autonomy:${each.topic.id}`),
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
@@ -146,7 +148,7 @@ export const workWorld = (
     options.pause === undefined ? {} : { pause: options.pause },
   );
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller), options.startRefused);
+  const work = new WorkService(workPorts, board, options.startRefused);
   return { store, ports, board, work, prove, rounds, spec, raised };
 };
 

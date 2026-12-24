@@ -29,6 +29,19 @@ const rig = (over: Partial<FerretStartedPorts['tasks']> = {}) => {
 const started = (over: Partial<FerretStartedPayload> = {}): FerretStartedPayload =>
   ({ ferret: 'child', name: 'wren', role: 'lead', folder: '/w', by: 'owner', ...over }) as FerretStartedPayload;
 
+test('a ferret started with a title of its own names its task by it, never by its callsign', async () => {
+  const opened: unknown[] = [];
+  const { ports } = rig({ open: async (input: unknown) => (opened.push(input), { notes: [] }) as never });
+  await ferretStartedTask(
+    {
+      ...ports,
+      ferrets: { stop: async () => undefined, get: async () => ({ title: 'Slug Length Limit' }) } as never,
+    },
+    started({ brief: 'Some of my garden notes have long titles.' }),
+  );
+  expect(opened).toMatchObject([{ name: 'wren', title: 'Slug Length Limit' }]);
+});
+
 test('a start naming a task that can be handed over takes it over, nothing is stopped', async () => {
   const { ports, stops, calls } = rig();
   await ferretStartedTask(ports, started({ card: 'F2' }));
