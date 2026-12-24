@@ -304,18 +304,32 @@ function SectionsBody({
                 You answered: {typeof answer === 'string' ? answer : answer.join(', ')}
               </p>
             )}
+            {/* What he had typed for an earlier wording of THIS question stands under it, never under another. */}
+            {open
+              ? shownLeft
+                  .filter(each => each.id === section.id)
+                  .map(each => (
+                    <LeftBlock
+                      key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+                      onRemove={() => removeLeft(each)}
+                      words={each}
+                    />
+                  ))
+              : null}
           </section>
         );
       })}
       {open ? orphans.map(([id, each]) => <WroteBlock key={id} named text={each.text} title={each.title} />) : null}
       {open
-        ? shownLeft.map(each => (
-            <LeftBlock
-              key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
-              onRemove={() => removeLeft(each)}
-              words={each}
-            />
-          ))
+        ? shownLeft
+            .filter(each => !sectionIds.has(each.id))
+            .map(each => (
+              <LeftBlock
+                key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+                onRemove={() => removeLeft(each)}
+                words={each}
+              />
+            ))
         : null}
       {fields.length === 0 || !open ? null : (
         <div className="fy-item__foot">

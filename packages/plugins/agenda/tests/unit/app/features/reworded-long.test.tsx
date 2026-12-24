@@ -114,6 +114,9 @@ describe('a LONG form keeps what was typed or picked for a reworded question', (
     const day = await daemonKey();
     keep(`${day}/A9/item/1`, entryFor(FIELDS(), { colour: 'Red' }, SECTIONS()));
     const root = await open(longRound('open', FIELDS('Which colour?'), SECTIONS()));
+    // It stands under the question it was typed for, not at the end of the page.
+    expect(root.querySelector('[data-section="colour"] [data-left-words]')?.textContent).toContain('Red');
+    expect(root.querySelector('[data-section="note"] [data-left-words]')).toBeNull();
     expect(left(root).join(' ')).toContain('The colour');
     expect(left(root).join(' ')).toContain('Red');
     expect(
