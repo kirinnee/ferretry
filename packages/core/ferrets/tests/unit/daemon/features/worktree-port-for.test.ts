@@ -40,15 +40,13 @@ describe('who is handed a worktree removal', () => {
 });
 
 describe('what a worktree for a run may ask for', () => {
-  const request = { sourcePath: '/w/p', branch: 'fy/f2-v1', group: 'p-1a2b' };
+  const request = { project: 'project-1', branch: 'fy/f2-v1' };
 
-  it('names its repository, its branch and its project’s group, and nothing that says where it goes', () => {
+  it('names its project and its branch, and nothing that says where it comes from or goes', () => {
     expect(RunWorktreeRequestSchema.parse(request)).toEqual({ ...request, base: { kind: 'auto' } });
-    const { group: _none, ...ungrouped } = request;
-    expect(RunWorktreeRequestSchema.safeParse(ungrouped).success).toBe(false);
-    for (const group of ['..', 'a/b', '/etc', ''])
-      expect(RunWorktreeRequestSchema.safeParse({ ...request, group }).success).toBe(false);
-    for (const more of [{ path: '/etc' }, { sessionId: 'lead' }])
+    const { project: _none, ...unnamed } = request;
+    expect(RunWorktreeRequestSchema.safeParse(unnamed).success).toBe(false);
+    for (const more of [{ sourcePath: '/w/p' }, { group: 'p-1a2b' }, { path: '/etc' }, { sessionId: 'lead' }])
       expect(RunWorktreeRequestSchema.safeParse({ ...request, ...more }).success).toBe(false);
   });
 });

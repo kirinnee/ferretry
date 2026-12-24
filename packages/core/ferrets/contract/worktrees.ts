@@ -341,8 +341,17 @@ export const CreateWorktreeRequestSchema = z.strictObject({
 });
 export type CreateWorktreeRequest = z.infer<typeof CreateWorktreeRequestSchema>;
 
-/** A checkout made for a task's rounds: the project's `group` is a must, and no ferret owns it (every role of the run works in it). */
-export const RunWorktreeRequestSchema = CreateWorktreeRequestSchema.omit({ sessionId: true }).required({ group: true });
+/**
+ * A checkout made for a task's rounds. It names the PROJECT and never a folder: the daemon takes the source folder and the group
+ * from the project's own record, so one project's checkout is never filed under another. No ferret owns it (every role of the run
+ * works in it).
+ */
+export const RunWorktreeRequestSchema = CreateWorktreeRequestSchema.pick({ branch: true, base: true }).extend({
+  /** The registered project's id. */
+  project: Text,
+  /** Which of the project's repositories, by its Git common directory; absent: the project's own. One the project does not hold is refused. */
+  commonDirectory: AbsoluteWorktreeSourcePath.optional(),
+});
 export type RunWorktreeRequest = z.input<typeof RunWorktreeRequestSchema>;
 
 export const CreatedWorktreeSchema = z.object({

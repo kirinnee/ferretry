@@ -137,7 +137,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       repoWorktrees: async (commonDir, only) => await worktrees.listRepo(commonDir, undefined, only).catch(refuse),
       checkWorktreeRemoval: async (path, cwd) => await worktrees.service.checkRemoval(path, cwd, true).catch(refuse),
       createRunWorktree: async request =>
-        await worktrees.service.create(RunWorktreeRequestSchema.parse(request)).catch(refuse),
+        await worktrees.createForProject(RunWorktreeRequestSchema.parse(request)).catch(refuse),
       removeWorktree: async request =>
         await worktrees.service
           .remove({

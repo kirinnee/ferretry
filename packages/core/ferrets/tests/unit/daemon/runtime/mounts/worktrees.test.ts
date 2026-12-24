@@ -496,6 +496,7 @@ describe('the managed-worktree mount', () => {
       ['no_managed_root', 409],
       ['branch_in_use', 409],
       ['destination_exists', 409],
+      ['project_unreachable', 409],
       ['unsafe_checkout_filter', 409],
       ['not_git_repository', 422],
       ['invalid_branch', 422],

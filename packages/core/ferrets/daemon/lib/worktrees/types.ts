@@ -219,6 +219,8 @@ export interface CreateManagedWorktreeInput {
   readonly managedRoot: string;
   /** An opaque folder under the managed root this checkout is filed in; absent files it directly under the root. */
   readonly group?: string;
+  /** The Git common directory the source must turn out to have; anything else is refused before Git changes a thing. */
+  readonly commonDir?: string;
   readonly base?: ManagedWorktreeBase;
   readonly timeoutMs?: number;
   readonly onPlanned?: (plan: ManagedWorktreePlan) => Promise<void>;

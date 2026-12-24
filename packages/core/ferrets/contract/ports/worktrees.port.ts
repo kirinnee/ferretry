@@ -32,9 +32,13 @@ export interface WorktreesApi {
   /** Read-only: never settles registry intents or changes a checkout. Missing evidence refuses removal. */
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   /**
-   * Loops' alone: makes the checkout a task's rounds work in, through the same lock, registry and Git steps as `POST /v1/worktrees`. WHERE it goes
-   * is never the caller's: always under this daemon's own managed folder, in the project's `group`. It is removed the way every managed
-   * worktree is (Tidy, after the merge); this makes no promise to take it away.
+   * Loops' alone: makes the checkout a task's rounds work in, through the same lock, registry and Git steps as `POST /v1/worktrees`. The caller
+   * names a registered PROJECT; the source folder and the group come from that project's record, proved again under the lock.
+   *
+   * THIS ASKS FOR NO GRANT, because a start by itself has no caller to ask. The authority is the owner's own yes to that version of the
+   * plan, and Loops checks it directly before this call; a start by hand keeps its lead's folder and never comes here.
+   *
+   * Nothing takes the checkout away by itself: a person does, as with every managed worktree.
    */
   createRunWorktree?(request: RunWorktreeRequest): Promise<CreatedWorktree>;
   /** Re-proves identity and occupancy through the existing managed/adopted removal path. */
