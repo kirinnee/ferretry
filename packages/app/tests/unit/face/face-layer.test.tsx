@@ -137,6 +137,10 @@ const open = async (options: { readonly chat?: boolean; readonly path?: string }
 const layer = (page: HTMLElement): HTMLElement | null => page.querySelector<HTMLElement>('.fy-face');
 const chatBox = (page: HTMLElement): HTMLElement =>
   must(page.querySelector<HTMLElement>('.fy-face__chat'), 'the chat box');
+const inertNow = (page: HTMLElement): boolean => {
+  const box = chatBox(page);
+  return box.inert || (box.querySelector<HTMLElement>('.fy-face__chat-body')?.inert ?? false);
+};
 const frame = () => must(seen.props, 'the frame');
 const parts = (ferret: number, over: Partial<{ x: number; y: number; w: number; h: number }> = {}) => [
   { name: 'chat' as const, ferret, x: 40, y: 60, w: 500, h: 400, ...over },
@@ -236,11 +240,11 @@ describe('our real chat in the hole', () => {
     lookStore.choose(FACE);
     const page = await open();
     await interact(() => frame().onParts?.(parts(1)));
-    expect(chatBox(page).inert).toBe(true);
+    expect(inertNow(page)).toBe(true);
     await pass(ARM_MS - 200);
-    expect(chatBox(page).inert).toBe(true);
+    expect(inertNow(page)).toBe(true);
     await pass(400);
-    expect(chatBox(page).inert).toBe(false);
+    expect(inertNow(page)).toBe(false);
   });
 
   test('a chat that MOVED takes no press for 750 ms again', async () => {
@@ -248,12 +252,12 @@ describe('our real chat in the hole', () => {
     const page = await open();
     await interact(() => frame().onParts?.(parts(1)));
     await pass(FOLLOW);
-    expect(chatBox(page).inert).toBe(false);
+    expect(inertNow(page)).toBe(false);
     await interact(() => frame().onParts?.(parts(1, { x: 120 })));
-    expect(chatBox(page).inert).toBe(true);
+    expect(inertNow(page)).toBe(true);
     expect(chatBox(page).style.left).toBe('120px');
     await pass(ARM_MS + 200);
-    expect(chatBox(page).inert).toBe(false);
+    expect(inertNow(page)).toBe(false);
   });
 
   test('while he types the hole may move, grow, leave or change ferret: nothing changes on screen', async () => {
@@ -397,7 +401,7 @@ describe('something real asks', () => {
     expect(layer(page)?.hasAttribute('data-asking')).toBe(true);
     expect(must(page.querySelector('.fy-face__stage'), 'the stage').hasAttribute('data-shown')).toBe(false);
     // Nothing of ours can be pressed meanwhile, and the app below is reachable again.
-    expect(chatBox(page).inert).toBe(true);
+    expect(inertNow(page)).toBe(true);
     for (const child of [...must(layer(page)?.parentElement, 'the frame').children].filter(c => c !== layer(page))) {
       expect((child as HTMLElement).inert).toBe(false);
     }
@@ -415,7 +419,7 @@ describe('something real asks', () => {
     await pass(300);
     const allow = must(page.querySelector<HTMLButtonElement>('[data-testid="allow"]'), 'Allow');
     await interact(() => allow.click());
-    expect(chatBox(page).inert).toBe(true);
+    expect(inertNow(page)).toBe(true);
     expect(pressed).toEqual([]);
   });
 
@@ -435,14 +439,14 @@ describe('something real asks', () => {
     for (let tapped = 0; tapped < 8; tapped += 1) {
       await pass(200);
       expect(cover()).not.toBeNull();
-      expect(chatBox(page).inert).toBe(true);
+      expect(inertNow(page)).toBe(true);
       await tap();
     }
     expect(pressed).toEqual([]);
     // Only a quiet 750 ms ends it.
     await pass(ARM_MS + 50);
     expect(cover()).toBeNull();
-    expect(chatBox(page).inert).toBe(false);
+    expect(inertNow(page)).toBe(false);
   });
 
   test('when the face goes away for a real ask, the app below takes no press until 750 ms pass without one', async () => {
@@ -706,9 +710,9 @@ describe('something real asks', () => {
     expect(chatBox(page).getAttribute('data-place')).toBe('whole');
     expect(chatBox(page).querySelector('.fy-face__name')?.textContent).toBe('The ferret “second” asks you something');
     // It takes a press after one quiet 750 ms, and the app below stays out of reach.
-    expect(chatBox(page).inert).toBe(true);
+    expect(inertNow(page)).toBe(true);
     await pass(ARM_MS + 100);
-    expect(chatBox(page).inert).toBe(false);
+    expect(inertNow(page)).toBe(false);
     expect(document.querySelector('.fy-body')?.closest('[inert]') ?? document.querySelector('[inert] .fy-body')).not.toBeNull();
     // Answered: the face comes back with the wait.
     await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
@@ -752,6 +756,52 @@ describe('something real asks', () => {
     expect(line).not.toContain('asks you something');
     expect(line).toContain('not in the list any more');
     await pass(ARM_MS + 100);
+    await interact(() => must(chatBox(page).querySelector<HTMLButtonElement>('.fy-face__back'), 'Back').click());
+    await pass(100);
+    expect(frame().shown).toBe(true);
+  });
+
+  test('the asking chat is on the screen, a window of the app comes and goes: a press 100 ms later presses nothing', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(FOLLOW);
+    await pass(ARM_MS + 200);
+    expect(inertNow(page)).toBe(false);
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    await interact(() => document.body.appendChild(sheet));
+    await pass(300);
+    await interact(() => sheet.remove());
+    await pass(100);
+    const allow = must(page.querySelector<HTMLButtonElement>('[data-testid="allow"]'), 'Allow');
+    await interact(() => allow.click());
+    expect(pressed).toEqual([]);
+  });
+
+  test('after the answer, with the caret still in the emptied box: the chat stays whole and the line does not say it asks', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(FOLLOW);
+    await pass(ARM_MS + 200);
+    const box = must(page.querySelector<HTMLTextAreaElement>('[data-testid="box"]'), 'the message box');
+    await interact(() => {
+      box.focus();
+      box.value = 'x';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await interact(() => {
+      box.value = '';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await pass(300);
+    expect(frame().shown).toBe(false);
+    const line = chatBox(page).querySelector('.fy-face__name')?.textContent ?? '';
+    expect(line).not.toContain('asks you something');
+    expect(line).toContain('Answered');
     await interact(() => must(chatBox(page).querySelector<HTMLButtonElement>('.fy-face__back'), 'Back').click());
     await pass(100);
     expect(frame().shown).toBe(true);
@@ -828,7 +878,7 @@ describe('something real asks', () => {
     await pass(FOLLOW);
     await pass(ARM_MS + 200);
     const allow = must(page.querySelector<HTMLButtonElement>('[data-testid="allow"]'), 'Allow');
-    expect(chatBox(page).inert).toBe(false);
+    expect(inertNow(page)).toBe(false);
     await interact(() => set('needs-you'));
     await pass(100);
     expect(frame().shown).toBe(false);

@@ -54,9 +54,17 @@
   border-radius: 0;
 }
 
-.fy-face__chat[inert] {
+.fy-face__chat[inert],
+.fy-face__chat-body[inert] {
   /* A chat that is not armed yet looks the same: nothing flickers, it only takes no press. */
   pointer-events: none;
+}
+
+.fy-face__chat-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .fy-face__back {

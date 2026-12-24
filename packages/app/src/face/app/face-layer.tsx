@@ -310,6 +310,9 @@ function FaceStage({
   const promptCard = shown !== undefined && harnessPromptCardsOf(shown.key).length > 0;
   const chatAsk = cardInChat || chatAsks || unknownLong || promptCard;
   const asking = modal || chatAsk;
+  // The face does not come back under words that are being typed (the chat stays whole until they are sent or cleared).
+  const [typingNow, setTypingNow] = useState(false);
+  const [wholeHold, setWholeHold] = useState(false);
   // A ferret that left the list while its chat is open does not hold the look for ever: with nothing typed in it, that chat is closed.
   const gone = unknownLong && !cardInChat && !chatAsks && !promptCard;
   useEffect(() => {
@@ -318,9 +321,6 @@ function FaceStage({
     setShown(undefined);
     setOpenKey(undefined);
   }, [gone, typingNow, shown]);
-  // The face does not come back under words that are being typed (the chat stays whole until they are sent or cleared).
-  const [typingNow, setTypingNow] = useState(false);
-  const [wholeHold, setWholeHold] = useState(false);
   useEffect(() => {
     if (chatAsk && shown !== undefined) setWholeHold(true);
     else if (!typingNow) setWholeHold(false);
@@ -454,11 +454,13 @@ function FaceStage({
     before.current = shown;
     if (moved) quiet('stage');
   }, [shown, quiet]);
-  const wasVisible = useRef(visible);
+  // Three things can be on the screen: the face, OUR chat over the whole window, or the app below. Each change between them starts the wait.
+  const onScreen = visible ? 'face' : chatHeld ? 'chat' : 'app';
+  const wasOnScreen = useRef(onScreen);
   useLayoutEffect(() => {
-    if (wasVisible.current !== visible) quiet('window');
-    wasVisible.current = visible;
-  }, [visible, quiet]);
+    if (wasOnScreen.current !== onScreen) quiet('window');
+    wasOnScreen.current = onScreen;
+  }, [onScreen, quiet]);
 
   // Focus is taken OUT of the frame the moment the face is hidden: a hidden face holds no keys either.
   useLayoutEffect(() => {
@@ -617,7 +619,7 @@ function FaceStage({
         <ChatHole
           boxRef={chat}
           place={chatHeld && shown !== undefined ? { kind: 'whole', key: shown.key } : shown}
-          name={chatLine(nameOf(snapshot.ferrets, shown, maker), chatHeld ? (gone ? 'gone' : 'asks') : undefined, held)}
+          name={chatLine(nameOf(snapshot.ferrets, shown, maker), chatHeld ? (gone ? 'gone' : chatAsk ? 'asks' : 'answered') : undefined, held)}
           bounds={view}
           daemon={daemon}
           armed={armed}
@@ -674,13 +676,15 @@ function DeadCover({ scope, onPress }: { readonly scope: 'stage' | 'window'; rea
 }
 
 /** The line of ours at the top of the chat: the real name; when the chat asks (the look is gone), who asks; and why a tap did nothing. */
-function chatLine(name: string, asking: 'asks' | 'gone' | undefined, held: boolean): string {
+function chatLine(name: string, asking: 'asks' | 'gone' | 'answered' | undefined, held: boolean): string {
   const base =
     asking === 'asks'
       ? `The ferret “${name}” asks you something`
       : asking === 'gone'
         ? `“${name}” is not in the list any more`
-        : name;
+        : asking === 'answered'
+          ? 'Answered. “Back” brings your look again'
+          : name;
   return held ? `${base} · Not sent yet: send or clear it first.` : base;
 }
 
@@ -751,14 +755,10 @@ function ChatHole({
     <div
       ref={boxRef}
       className="fy-face__chat"
-      onClickCapture={swallow}
-      onKeyDownCapture={swallow}
-      onPointerDownCapture={swallow}
-      onMouseDownCapture={swallow}
       data-place={place === undefined ? 'none' : wholeNow ? 'whole' : place.kind}
       data-armed={armed ? '' : undefined}
-      // Hidden or not yet armed: dead to every press and every key, not only to the pointer.
-      inert={!visible || !armed || place === undefined}
+      // Hidden: dead to every press and every key. (Not yet armed is the body's: Back stands outside it, it approves nothing.)
+      inert={!visible || place === undefined}
       style={style}
     >
       {place === undefined ? null : (
@@ -774,7 +774,17 @@ function ChatHole({
           ) : !present ? (
             <p className="fy-face__line">Conversation is off on this computer.</p>
           ) : (
-            <PanelSlot daemon={daemon} slot="face.chat" subject={place.key} props={{ ferret: place.key }} />
+            // A chat that is not armed takes no press, even one a script sends: the capture stops it before any button of the chat hears it.
+            <div
+              className="fy-face__chat-body"
+              inert={!armed}
+              onClickCapture={swallow}
+              onKeyDownCapture={swallow}
+              onPointerDownCapture={swallow}
+              onMouseDownCapture={swallow}
+            >
+              <PanelSlot daemon={daemon} slot="face.chat" subject={place.key} props={{ ferret: place.key }} />
+            </div>
           )}
         </>
       )}

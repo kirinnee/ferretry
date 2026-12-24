@@ -1,8 +1,8 @@
 /**
- * The `face.feed` panel `face-feed` of Asks (piece 7, lane B): HOW MANY things wait on the person, and whether something real asks.
+ * The `face.feed` panel `face-feed` of Asks (piece 7, lane B): HOW MANY things wait on the person.
  * It draws nothing. The numbers come from the machine's own summary (`useQuestionCount`): no title, no word of any ask, nobody's
- * name. `others` are the asks that are not questions (a prompt a ferret stopped at, a permission, a code, a sign-in): while one
- * waits, the app hides the face until it is answered, and the question is answered in our own windows.
+ * name. `others` are the asks that are not questions (a prompt a ferret stopped at, a permission, a code, a sign-in): they count in the
+ * corner button with everything else; they never hide the look (only a window of the app, or an ask of the chat open in the look, does).
  */
 import { isFaceFeed } from '@ferretry/app';
 import { useEffect } from 'react';
