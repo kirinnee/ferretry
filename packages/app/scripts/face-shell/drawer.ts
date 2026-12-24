@@ -5,7 +5,7 @@
  * in place (never written out and read again), and only then adopted. The frame's policy stands behind this as the
  * second wall; the drawer is written to hold without it, and is tested without it.
  */
-import { FACE_LIMITS } from '../../src/fy-render/bounds.ts';
+import { FACE_CSS_NEVER, FACE_LIMITS } from '../../src/fy-render/bounds.ts';
 import { pixelsOf } from './picture.ts';
 import { beforeLayout, weigh } from './weight.ts';
 import { attributeValue, cssAllowed, elementAllowed, faceId, REFERENCES } from './list.ts';
@@ -16,8 +16,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** Thrown for a drawing over a limit: the drawing before it stays. */
 export class DrawingRefused extends Error {}
 
-/** Named without a function, and still out: a mirror in a mirror doubles its cost each time, and a clock that scrolling turns cannot be weighed. */
-const NEVER = /box-reflect|timeline|animation-range|view-transition/u;
+const NEVER = new RegExp(`^(?:-webkit-)?(?:${FACE_CSS_NEVER.join('|')})`, 'u');
 
 const cleanDeclarations = (style: CSSStyleDeclaration): void => {
   for (const name of Array.from(style)) if (NEVER.test(name)) style.removeProperty(name);
