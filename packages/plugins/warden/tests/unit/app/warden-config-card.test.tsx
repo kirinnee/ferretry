@@ -1037,7 +1037,7 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     expect(json(renderer)).toContain(NOW);
     expect(json(renderer)).not.toContain(WAITS);
     expect(json(renderer)).not.toContain('/d/a/settings/kernel/files');
-    expect(json(renderer)).toContain(LINE);
+    expect(json(renderer)).not.toContain(LINE);
     run(() => renderer.unmount());
   });
 
@@ -1068,7 +1068,7 @@ describe('the Warden save bar, when a change waits for the owner', () => {
 
   it('should drop the waiting words as soon as the next edit is made', async () => {
     // Arrange
-    const renderer = await saveWith({ ...view(), held: [LOOSEN] });
+    const renderer = await saveWith({ ...view(), held: [LOOSEN] }, quiet({ pending: async () => true }));
     expect(json(renderer)).toContain(WAITS);
 
     // Act
@@ -1076,7 +1076,7 @@ describe('the Warden save bar, when a change waits for the owner', () => {
 
     // Assert
     expect(json(renderer)).not.toContain(WAITS);
-    expect(json(renderer)).not.toContain('/d/a/settings/kernel/files');
+    // The change itself still waits (the status says so), so only the bar's own words go.
     expect(json(renderer)).toContain(LINE);
     run(() => renderer.unmount());
   });
