@@ -208,7 +208,7 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
     } else {
       nixpkgs = item.nixpkgs;
       if (nixpkgs === undefined) {
-        const metadata = await nix.flakeMetadata('nixpkgs');
+        const metadata = await nix.defaultNixpkgs();
         if (!metadata.ok) return refuse(422, SHELL_CODES.invalid, `nixpkgs: ${metadata.error}`);
         nixpkgs = { rev: metadata.value.rev, narHash: metadata.value.narHash };
       }
