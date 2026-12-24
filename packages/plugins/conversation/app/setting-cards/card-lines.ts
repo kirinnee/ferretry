@@ -195,7 +195,7 @@ export async function keepEverywhere(lines: readonly CardLine[], at: number): Pr
       // A write whose answer was lost may have been kept: that is said as it is, never as "nothing was changed".
       const unsure = error instanceof Error && (error as { maybeKept?: unknown }).maybeKept === true;
       throw new Error(
-        `${unsure ? '' : stuck.length === 0 ? 'Nothing was changed. ' : `Look at ${stuck.join(', ')} in Settings: it could not be put back. `}${here.decl.title}: ${why}`,
+        `${stuck.length > 0 ? `Look at ${stuck.join(', ')} in Settings: it could not be put back. ` : unsure ? '' : 'Nothing was changed. '}${here.decl.title}: ${why}`,
       );
     }
   }
