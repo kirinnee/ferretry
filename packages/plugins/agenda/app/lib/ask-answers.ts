@@ -17,6 +17,8 @@ import {
   MemoryAgendaOutboxBackend,
   SETTLED_ELSEWHERE,
 } from '../features/outbox/agenda-outbox.ts';
+import { forgetKept } from '../hooks/use-kept.ts';
+import { olderFormKeptKey } from './older-form.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
@@ -47,7 +49,13 @@ export class AgendaAnswers {
         send: (entry, signal) => this.#send(entry, signal),
       }),
       // An answer queued before a reload reaches the daemon with nobody waiting: the lists are read again.
-      onAcknowledged: entry => this.answered(entry.daemonId as DaemonId),
+      onAcknowledged: (entry, answer) => {
+        this.answered(entry.daemonId as DaemonId);
+        // The daemon took an answer queued before a reload: the picks of an OLDER form that went with it are not "unsent" any more. When nobody
+        // knows (it may have applied), or another device answered first, they stay: they were never the answer that counts.
+        if (entry.itemId !== undefined && answer !== undefined && answer !== SETTLED_ELSEWHERE && answer !== MAY_HAVE_APPLIED)
+          forgetKept(this.store, olderFormKeptKey(entry.daemonId, entry.itemId));
+      },
     });
   }
 
