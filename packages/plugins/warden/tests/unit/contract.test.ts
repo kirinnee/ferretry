@@ -44,22 +44,20 @@ describe('warden wire schemas', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['budget_exceeded'] } })).toEqual([]);
     expect(wardenNotes(named)).toEqual([expect.stringContaining('"budget_exceeded", which is not active yet')]);
     expect(wardenNotes({ autoMove: { when: ['rate_limited'] } })).toEqual([]);
-    // autoMove.waitMinutes: no reader (proved in auto-move-service.test.ts), so a changed value is named, once, in the same warning.
-    expect(wardenNotes({ autoMove: { waitMinutes: 30 } })).toEqual([
-      expect.stringContaining(
-        'does nothing: how long the Warden waits for background jobs (autoMove.waitMinutes). The Warden',
-      ),
-    ]);
-    expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
+    // autoMove.waitMinutes is in effect (proved in auto-move-service.test.ts): changing it is never warned about.
+    expect(wardenNotes({ autoMove: { waitMinutes: 30 } })).toEqual([]);
     expect(wardenNotes({ autoMove: { waitMinutes: 10 } })).toEqual([]);
-    // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts); both keys together are still ONE warning.
+    expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
+    // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts), and the warning says the wait still happens.
     expect(wardenNotes({ autoMove: { forceStopBackground: true } })).toEqual([
-      expect.stringContaining('does nothing: stopping background jobs (autoMove.forceStopBackground). The Warden'),
+      expect.stringContaining(
+        'does nothing: stopping background jobs (autoMove.forceStopBackground). The Warden waits',
+      ),
     ]);
     expect(wardenNotes({ autoMove: { forceStopBackground: false } })).toEqual([]);
     expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([
       expect.stringContaining(
-        'waits for background jobs (autoMove.waitMinutes); stopping background jobs (autoMove.forceStopBackground). The Warden',
+        'does nothing: stopping background jobs (autoMove.forceStopBackground). The Warden waits',
       ),
     ]);
     expect(wardenNotes({})).toEqual([]);
