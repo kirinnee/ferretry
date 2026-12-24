@@ -1,16 +1,15 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { forgetPageLines, pageSays } from '@ferretry/app/testing';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { InstantSchema } from '@ferretry/std';
 import type { FerretPackPatchResult } from '../../../../../contract/index.ts';
 import type { PacksClient } from '../../../../../app/lib/client.ts';
 import { type Mounted, mount, must } from '../../../support/dom.ts';
-import { click, waitFor, waitForText } from '../../../support/learning-dom.ts';
+import { click, waitFor } from '../../../support/learning-dom.ts';
 import { mockUi } from '../../../support/ui-doubles.tsx';
 
 mockUi();
-const { PackNote, PackSwitchRow, usePackFerretSwitch } = await import(
-  '../../../../../app/features/pack/pack-ferret-switch.tsx'
-);
+const { PackSwitchRow, usePackFerretSwitch } = await import('../../../../../app/features/pack/pack-ferret-switch.tsx');
 
 interface Call {
   readonly key: string;
@@ -51,16 +50,12 @@ let mounted: Mounted | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
 });
 
 function Page({ client }: { readonly client: PacksClient }) {
   const control = usePackFerretSwitch({ client });
-  return (
-    <>
-      <PackSwitchRow ferretId="hadi-1" control={control} />
-      <PackNote note={control.note} dismiss={control.dismiss} />
-    </>
-  );
+  return <PackSwitchRow ferretId="hadi-1" control={control} />;
 }
 
 const toggle = (root: HTMLElement) =>
@@ -73,18 +68,15 @@ describe('Pack mode on one ferret', () => {
     const root = mounted.container;
     expect(toggle(root).checked).toBe(true);
     await click(toggle(root));
-    await waitForText(root, 'takes effect when the ferret restarts');
+    await waitFor(() => pageSays('answer').join().includes('takes effect when the ferret restarts'), 'the note');
     expect(daemon.calls).toEqual([
       {
         key: 'PATCH /v1/ferrets/:ferretId/pack',
         init: { params: { ferretId: 'hadi-1' }, body: { enabled: false } },
       },
     ]);
-    expect(must(root.querySelector('[data-pack-action-note]'), 'note').getAttribute('role')).toBe('status');
     // The daemon's answer is kept, so the switch does not flip back.
     await waitFor(() => !toggle(root).checked, 'the switch to read off');
-    await click(must(root.querySelector('button[aria-label="Dismiss"]'), 'Dismiss'));
-    expect(root.querySelector('[data-pack-action-note]')).toBeNull();
   });
 
   it('says why a refused switch did not change', async () => {
@@ -92,15 +84,34 @@ describe('Pack mode on one ferret', () => {
     daemon.refusals.push({ status: 403, message: 'operator access is closed', code: 'forbidden' });
     mounted = await mount(<Page client={daemon.client} />);
     await click(toggle(mounted.container));
-    await waitForText(mounted.container, 'operator access is closed');
+    await waitFor(() => pageSays().length === 1, 'the refusal');
+    expect(pageSays('refused')).toEqual(['A ferret’s Pack mode was not switched: operator access is closed']);
     expect(toggle(mounted.container).checked).toBe(true);
   });
+
+  for (const refused of [false, true])
+    it(`says ${refused ? 'a refusal' : 'the answer'} that arrives after the menu is gone`, async () => {
+      let settle: () => void = () => undefined;
+      const client = {
+        call: () =>
+          new Promise((resolve, reject) => {
+            settle = () => (refused ? reject(new Error('the daemon said no')) : resolve(answer(false)));
+          }),
+      } as unknown as PacksClient;
+      mounted = await mount(<Page client={client} />);
+      await click(toggle(mounted.container));
+      await mounted.unmount();
+      mounted = undefined;
+      settle();
+      await waitFor(() => pageSays().length === 1, 'the line');
+      expect(pageSays(refused ? 'refused' : 'answer')).toHaveLength(1);
+    });
 
   it('says plainly when the machine gave no words', async () => {
     const daemon = fakeDaemon();
     daemon.refusals.push({ status: 502 });
     mounted = await mount(<Page client={daemon.client} />);
     await click(toggle(mounted.container));
-    await waitForText(mounted.container, 'This machine refused the change (502).');
+    await waitFor(() => pageSays('refused').join().includes('This machine refused the change (502).'), 'the refusal');
   });
 });
