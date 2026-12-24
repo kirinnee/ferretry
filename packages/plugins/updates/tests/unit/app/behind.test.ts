@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { DAEMON_UPDATE_CODES, DaemonUpdateViewSchema, planUpdate } from '../../../contract/index.ts';
 import {
+  appStandingWords,
   behindSentence,
   headlineSentence,
   refusalSentence,
@@ -127,5 +128,13 @@ describe('the line under "Running …" (never "up to date" for a latest nobody c
     expect(sentence).toBe(
       'This daemon is up to date as of the last good check; the newest check failed (network unreachable).',
     );
+  });
+
+  test('an older app is told to reload, and to reload once more: the first load after a release may only fetch it', () => {
+    expect(appStandingWords({ kind: 'older' })).toEqual({
+      tone: 'warn',
+      text: 'Older than this machine',
+      hint: 'Reload to get the app that matches this machine. If it still says this, reload once more.',
+    });
   });
 });

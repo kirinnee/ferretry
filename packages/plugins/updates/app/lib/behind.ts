@@ -129,7 +129,7 @@ export function appStandingWords(standing: AppStanding): {
       return {
         tone: 'warn',
         text: 'Older than this machine',
-        hint: 'Reload to get the app that matches this machine.',
+        hint: 'Reload to get the app that matches this machine. If it still says this, reload once more.',
       };
     case 'unknown':
       return standing.why === 'no-build'
