@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { behindSentence, healsByItself, lockBehind, momentWords } from '../../daemon/lib/lock-lag.ts';
+import { behindSentence, healsByItself, momentWords, reasonWords } from '../../contract/lock-lag-words.ts';
+import { lockBehind } from '../../daemon/lib/lock-lag.ts';
 import type { ShellItem, ShellLock } from '../../contract/index.ts';
 import { HASH_A, HASH_B, REV_A, REV_B } from './support.ts';
 

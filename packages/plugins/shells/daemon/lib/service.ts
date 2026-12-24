@@ -37,7 +37,8 @@ import {
   ShellBuilt,
   ShellsChanged,
 } from '../../contract/index.ts';
-import { behindSentence, type LagReason, lockBehind } from './lock-lag.ts';
+import { behindSentence, healsByItself, type LagReason } from '../../contract/lock-lag-words.ts';
+import { lockBehind } from './lock-lag.ts';
 import {
   buildKey,
   cacheName,
@@ -116,6 +117,12 @@ export interface ShellsService {
    * began. Never throws for a nix failure: that is a `behind` with a reason.
    */
   refreshLock(name: ShellName): Promise<LockRefresh>;
+  /**
+   * Why the shell's newer lock is not there yet, while its lock IS behind its file; `undefined` for a shell that has no lock, is up to
+   * date, or is not there. Memory and the files only: no network, no nix. The one answer a ferret's start text, `fy shell` and the
+   * Shells page read, so they cannot disagree.
+   */
+  lagOf(name: ShellName): Promise<{ readonly reason: LagReason; readonly heals: boolean } | undefined>;
   /** What a launch on this runtime gets: its shell, or why it has none. Never throws. */
   launchParts(runtime: string | undefined): Promise<readonly LaunchPart[]>;
 }
@@ -303,6 +310,14 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
     },
 
     nix: () => nix.facts(),
+
+    async lagOf(name) {
+      const item = items().get(name);
+      const lock = await lockOfName(name);
+      if (item === undefined || lock === undefined || !lockBehind(item, lock)) return undefined;
+      const reason = lagging.get(name) ?? 'not-made';
+      return { reason, heals: healsByItself(reason) };
+    },
 
     async preview(request) {
       const nixReady = await needNix();

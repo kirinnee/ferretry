@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok, type Instant } from '@ferretry/std';
 
+import { behindSentence as sentenceOf } from '../../contract/lock-lag-words.ts';
 import { SHELLS_LOCKS, type ShellLock } from '../../contract/index.ts';
 import { type FakeNix, flakeFacts, HASH_A, HASH_B, REV_A, REV_B, shellsHarness } from './support.ts';
 
@@ -364,5 +365,52 @@ describe('a failed build goes with its lock', () => {
     await h.state.port.write(SHELLS_LOCKS, packagesLock(['hello', 'jq']), 'web'); // the same name added again, another content
     expect((await h.service.list())[0]?.build).toBe('not-built');
     h.nix.env = ok({ PATH: '/x' });
+  });
+});
+
+describe('why the newer lock is not there yet (lagOf): the one answer the start text, fy and the page read', () => {
+  test('a shell with no lock, an up to date one and one that is not there say nothing', async () => {
+    const h = shellsHarness({ zone: 'UTC' });
+    await lockedWith(h, packagesItem(['hello']));
+    expect(await h.service.lagOf('web')).toBeUndefined(); // no lock at all: 'not locked' is another fact
+    await lockedWith(h, packagesItem(['hello']), packagesLock(['hello']));
+    expect(await h.service.lagOf('web')).toBeUndefined();
+    expect(await h.service.lagOf('no-such-shell')).toBeUndefined();
+  });
+
+  test('behind and not yet looked at: not made yet, and it heals by itself', async () => {
+    const h = shellsHarness({ zone: 'UTC' });
+    await lockedWith(h, packagesItem(['hello', 'jq']), packagesLock(['hello']));
+    expect(await h.service.lagOf('web')).toEqual({ reason: 'not-made', heals: true });
+  });
+
+  test('the maker\u2019s own reason, each of the closed list, and whether it heals by itself', async () => {
+    const waits = shellsHarness({ zone: 'UTC' });
+    await lockedWith(waits, packagesItem(['hello', 'jq'], HASH_B), packagesLock(['hello']));
+    await waits.service.refreshLock('web');
+    expect(await waits.service.lagOf('web')).toEqual({ reason: 'waits-for-you', heals: false });
+    const noNix = shellsHarness({ zone: 'UTC' });
+    noNix.nix.facts = async () => ({ present: false, consequence: 'c', remedy: 'r' });
+    await lockedWith(noNix, packagesItem(['hello', 'jq']), packagesLock(['hello']));
+    await noNix.service.refreshLock('web');
+    expect(await noNix.service.lagOf('web')).toEqual({ reason: 'no-nix', heals: false });
+  });
+
+  test('once the lock is made the lag is gone', async () => {
+    const h = shellsHarness({ zone: 'UTC' });
+    await lockedWith(h, packagesItem(['hello', 'jq']), packagesLock(['hello']));
+    expect((await h.service.refreshLock('web')).kind).toBe('made');
+    expect(await h.service.lagOf('web')).toBeUndefined();
+  });
+
+  test('asking asks no nix and writes nothing, and its words are word for word the ferret\u2019s start text', async () => {
+    const h = shellsHarness({ zone: 'UTC', client: { name: 'fy', find: async () => undefined } });
+    await lockedWith(h, packagesItem(['hello', 'jq'], HASH_B), packagesLock(['hello']));
+    await h.service.refreshLock('web');
+    const asked = h.nix.asked.length;
+    const lag = await h.service.lagOf('web');
+    expect(h.nix.asked.length).toBe(asked);
+    const start = (await h.service.launchParts('web')).find(part => part.id === 'shell-web-is-behind')?.text;
+    expect(start).toBe(sentenceOf('web', packagesLock(['hello']), lag?.reason ?? 'not-made', 'fy', 'UTC'));
   });
 });

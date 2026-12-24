@@ -10,7 +10,7 @@
 import type { Cancel, Clock, ConfigCollectionDef, ConfigPort, Log } from '@ferretry/kernel/contract';
 import { minutes, seconds } from '@ferretry/std';
 import { SHELLS_CONFIG as SHELLS_CONFIG_DEF, type ShellItem } from '../../contract/index.ts';
-import type { LagReason } from './lock-lag.ts';
+import type { LagReason } from '../../contract/lock-lag-words.ts';
 import type { LockRefresh } from './service.ts';
 
 /** The contract widens its defs for the manifest; this reads them back with their shape. */
