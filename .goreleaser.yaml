@@ -161,7 +161,7 @@ homebrew_casks:
               end
             end
             if !found.empty? && !mine
-              raise "#{home} is not empty and has no home.json, so Ferretry will not use or change it. Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then run this Homebrew command again, then `fy daemon install`, and Ferretry starts empty. Nothing of Ferretry was installed or changed."
+              raise "#{home} is not empty and has no home.json, so Ferretry will not use or change it. Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then run this Homebrew command again, then `fy daemon install`, and Ferretry starts empty. Is `fy` gone, because Ferretry 4 was already uninstalled? `brew install --cask kirinnee/ferretry/ferretry@4` brings it back, with everything in this folder. Nothing of Ferretry was installed or changed."
             end
           end
           {{- end }}
