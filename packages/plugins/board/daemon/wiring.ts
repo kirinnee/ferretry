@@ -383,12 +383,21 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // Ferrets has no `kill_failed` state: a pane that would not stop reads as stopped (GAP).
     stuck: async () => new Map(),
     exclusive: async (id, work) => await serial.run(`board:start:${id}`, work),
-    start: async ({ card: task, folder, name, prompt }) => {
+    start: async ({ card: task, folder, title, prompt }) => {
       // Only the owner reaches this (`startOnTask` refuses any other caller before the port is asked), so it is a person's start.
       // The dependency admission runs BEFORE the launch (a blocked task launches nothing); the assignment re-judges it in its write.
       await service.requireHandOver(task.id);
-      const started = await ferrets.start({ folder, name, prompt, by: 'board' }, PERSON_ORIGIN);
-      if (!started.ok) throw new TaskStartRefused(started.error.reason);
+      // The task's title is the session's TITLE (free-form, cut to its 120): no callsign is asked for, so the ferret gets a free name
+      // and a title with a space, an emoji or a twin on another task starts.
+      const started = await ferrets.start(
+        { folder, prompt, by: 'board', options: { title: Array.from(title).slice(0, 120).join('') } },
+        PERSON_ORIGIN,
+      );
+      if (!started.ok) {
+        // ONE line for the log: the task and the reason, never its title.
+        kernel.log.warn(`no ferret started on ${task.id}: ${started.error.reason}`);
+        throw new TaskStartRefused(started.error.reason);
+      }
       const ferret = started.value;
       // The new ferret holds the task from the first turn: assigned as the owner's act, and its focus.
       await service

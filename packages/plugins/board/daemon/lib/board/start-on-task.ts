@@ -44,8 +44,8 @@ export interface NewFerretOnTask {
   readonly card: TaskView;
   /** The task's project's folder. */
   readonly folder: string;
-  /** What the session is called. */
-  readonly name: string;
+  /** The session's TITLE: the task's title, free-form. The ferret gets a free callsign of its own; a title is never a callsign. */
+  readonly title: string;
   /** The brief built from the task. */
   readonly prompt: string;
 }
@@ -216,7 +216,7 @@ export async function startOnTask(
       launched = await ports.start({
         card: task,
         folder,
-        name: task.title,
+        title: task.title,
         prompt: startOnTaskBrief(task, ports.bin, await ports.mergeTargetOf?.(id)),
       });
     } catch (error) {

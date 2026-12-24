@@ -77,7 +77,7 @@ describe('starting a ferret on a card', () => {
     should(result).eql({ card: 'F1', ferret: 'new-1', started: true });
     should(started).have.length(1);
     should(started[0]?.card.id).equal('F1');
-    should(started[0]?.name).equal('Board store');
+    should(started[0]?.title).equal('Board store');
     should(started[0]?.prompt).startWith('The owner asked you to take over task &F1.');
     should(started[0]?.prompt).containEql('Your task: &F1');
     should(started[0]?.prompt).containEql('build the board');
