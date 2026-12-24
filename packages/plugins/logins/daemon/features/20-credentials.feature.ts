@@ -124,7 +124,8 @@ export default {
     late.newUsage = async id => {
       try {
         const login = await view(id as LoginId);
-        if (login?.store !== 'ferretry' || login.status.word === 'needs_sign_in') return;
+        if (login?.store !== 'ferretry' || login.disabled !== undefined || login.status.word === 'needs_sign_in')
+          return;
         await credentials.observeAll([id]);
         kernel.events.publish(LoginChanged, { loginId: id as LoginId, change: 'status' });
       } catch {

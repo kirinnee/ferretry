@@ -170,17 +170,19 @@ describe('the quota of a new sign-in', () => {
     }
   });
 
-  test('an empty slot and a sign-in shared with the terminal ask nobody', async () => {
+  test('an empty slot, a login that is switched off and a sign-in shared with the terminal ask nobody', async () => {
     const w = await world({});
     try {
+      await w.put('off/.credentials.json', CLAUDE);
       w.host.setConfig('logins', {
         empty: { harness: 'claude-code', store: 'ferretry' },
+        off: { harness: 'claude-code', store: 'ferretry', disabled: {} },
         terminal: { harness: 'claude-code', store: 'host' },
       });
       await w.host.settle();
       await Bun.sleep(50);
       expect(w.asked).toEqual([]);
-      expect([w.announced('empty'), w.announced('terminal')]).toEqual([0, 0]);
+      expect([w.announced('empty'), w.announced('off'), w.announced('terminal')]).toEqual([0, 0, 0]);
     } finally {
       await w.host.stop();
     }
