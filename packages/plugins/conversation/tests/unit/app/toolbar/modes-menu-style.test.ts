@@ -9,13 +9,13 @@ import { readFileSync } from 'node:fs';
 const css = readFileSync(new URL('../../../../app/toolbar/modes-menu.css', import.meta.url), 'utf8');
 const rules = [...css.replace(/\/\*[\s\S]*?\*\//gu, '').matchAll(/([^{}]+)\{([^{}]*)\}/gu)].flatMap(
   ([, selectors = '', body = '']) =>
-    selectors.split(/,(?![^(]*\))/u).map(selector => ({ selector: selector.trim(), body })),
+    selectors.split(/,(?![^(]*\))/u).map(selector => ({ selector: selector.trim().replace(/\s+/gu, ' '), body })),
 );
 
 it('leaves the buttons and choices of a form or a question out of every row rule', () => {
   const rows = rules.map(rule => rule.selector).filter(selector => /\.fy-panel (\.kt-btn|label)/u.test(selector));
 
-  expect(rows.length).toBeGreaterThan(0);
+  expect(rows).toHaveLength(18);
   expect(
     rows.filter(
       selector => !/(\.kt-btn|label):where\(:not\(\.fy-action-form \*, \.fy-actions-confirm \*\)\)/u.test(selector),

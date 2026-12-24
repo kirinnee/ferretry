@@ -6,6 +6,10 @@
   align-items: center;
   padding-right: var(--flow-3, 12px);
 }
+/* The ferret moved away: only what a row opened, drawn on the page, is left. */
+.fy-modes[hidden] {
+  display: none;
+}
 .fy-modes__scrim {
   position: fixed;
   inset: 0;
