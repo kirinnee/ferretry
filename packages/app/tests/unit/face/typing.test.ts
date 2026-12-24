@@ -64,32 +64,41 @@ describe('isTyping', () => {
   });
 });
 
-describe('speaking, an attachment and a chosen answer count as typing', () => {
+describe('speaking, an attachment and a chosen answer count as typing, a pressed toggle does not', () => {
   const chatWith = (html: string): HTMLElement => {
     const box = document.createElement('div');
     box.innerHTML = html;
     document.body.appendChild(box);
     return box;
   };
-  test('a dictation that records', () => {
-    const box = chatWith('<button aria-pressed="true">Dictate</button>');
-    expect(isTyping(box, null)).toBe(true);
-    box.remove();
-  });
   test('a voice mode that is not idle, and one that is', () => {
-    const busy = chatWith('<span data-voice-phase="listening"></span>');
+    const busy = chatWith('<div data-voice-mode-controls=""><span data-voice-phase="listening"></span></div>');
     expect(isTyping(busy, null)).toBe(true);
     busy.remove();
-    const idle = chatWith('<span data-voice-phase="idle"></span><button aria-pressed="false">Dictate</button>');
+    const idle = chatWith('<div data-voice-mode-controls=""><span data-voice-phase="idle"></span></div>');
     expect(isTyping(idle, null)).toBe(false);
     idle.remove();
   });
-  test('an attachment or a chosen answer that says so', () => {
-    const attached = chatWith('<div data-fy-busy=""></div>');
+  test('a dictation that records or an attachment says so with data-fy-busy', () => {
+    const busy = chatWith('<form class="fy-composer"><button data-fy-busy="">Dictate</button></form>');
+    expect(isTyping(busy, null)).toBe(true);
+    busy.remove();
+    const attached = chatWith('<form class="fy-composer" data-fy-busy=""></form>');
     expect(isTyping(attached, null)).toBe(true);
     attached.remove();
-    const chosen = chatWith('<input type="checkbox" checked />');
+    const chosen = chatWith('<section class="fy-question-form" data-fy-busy=""></section>');
     expect(isTyping(chosen, null)).toBe(true);
     chosen.remove();
+    // The same attribute in a message a ferret wrote is nothing.
+    const hostile = chatWith('<p data-fy-busy="">a ferret\'s words</p>');
+    expect(isTyping(hostile, null)).toBe(false);
+    hostile.remove();
+  });
+  test('a chart legend, a chip or a default radio, pressed from the start, is not typing', () => {
+    const chart = chatWith(
+      '<button aria-pressed="true">Series A</button><input type="radio" checked /><input type="checkbox" checked disabled />',
+    );
+    expect(isTyping(chart, null)).toBe(false);
+    chart.remove();
   });
 });

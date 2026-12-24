@@ -283,16 +283,36 @@ describe('the computer of each file', () => {
 });
 
 describe('two windows side by side', () => {
-  test('a mark a living window wrote a moment ago is not blamed; an old one still is', () => {
+  const tabbed = (storage: FakeStorage, clock: { now: number }, tab: string): LookStore =>
+    new LookStore(storage, () => clock.now, () => tab);
+
+  test('the mark of THIS tab is blamed however young (a reload by itself)', () => {
     const storage = new FakeStorage();
     const clock = { now: 100_000 };
-    const first = storeAt(storage, clock);
+    const first = tabbed(storage, clock, 'a');
     first.choose(GARDEN);
     first.markStarting();
-    clock.now = 102_000;
-    expect(storeAt(storage, clock).decideStart('/app/')).toEqual({ mode: 'face', file: GARDEN });
-    storage.setItem(STARTING_KEY, String(100_000));
-    clock.now = 120_000;
-    expect(storeAt(storage, clock).decideStart('/app/')).toEqual({ mode: 'normal', note: 'did-not-end-well' });
+    clock.now = 101_000;
+    expect(tabbed(storage, clock, 'a').decideStart('/app/')).toEqual({ mode: 'normal', note: 'did-not-end-well' });
+  });
+
+  test('the mark of another tab a moment ago is a living window: no blame', () => {
+    const storage = new FakeStorage();
+    const clock = { now: 100_000 };
+    const first = tabbed(storage, clock, 'a');
+    first.choose(GARDEN);
+    first.markStarting();
+    clock.now = 101_000;
+    expect(tabbed(storage, clock, 'b').decideStart('/app/')).toEqual({ mode: 'face', file: GARDEN });
+  });
+
+  test('the mark of another tab ten seconds old is blamed', () => {
+    const storage = new FakeStorage();
+    const clock = { now: 100_000 };
+    const first = tabbed(storage, clock, 'a');
+    first.choose(GARDEN);
+    first.markStarting();
+    clock.now = 110_000;
+    expect(tabbed(storage, clock, 'b').decideStart('/app/')).toEqual({ mode: 'normal', note: 'did-not-end-well' });
   });
 });

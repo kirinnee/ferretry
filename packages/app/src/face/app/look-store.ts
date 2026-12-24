@@ -93,6 +93,8 @@ export class LookStore {
   constructor(
     private readonly storage: LookStorage | undefined,
     private readonly now: () => number,
+    /** The number of THIS tab (kept in its session storage: it outlives a reload and a crash of the tab, and another window has its own). */
+    private readonly tab: () => string = () => '',
   ) {}
 
   /** The look kept on this device, or `undefined`: no face was ever chosen. */
@@ -219,7 +221,7 @@ export class LookStore {
 
   /** Set BEFORE the frame is mounted. */
   markStarting(): void {
-    this.put(STARTING_KEY, String(this.now()));
+    this.put(STARTING_KEY, `${this.tab()}|${this.now()}`);
   }
 
   /** Taken away at an orderly goodbye: the Normal look, another look, the page going, the app going to the background. */
@@ -227,11 +229,18 @@ export class LookStore {
     this.drop(STARTING_KEY);
   }
 
-  /** A mark that was never taken away. One that a living window wrote a moment ago is that window's own: no blame (two windows side by side). */
+  /**
+   * A mark that was never taken away. The mark of THIS tab is blamed however young (a face that ate the memory and a phone that reloads the
+   * page by itself); the mark of another tab that a living window wrote a moment ago is that window's own and is not blamed (two windows
+   * side by side); an older one of another tab is blamed.
+   */
   private marked(): boolean {
     const raw = this.get(STARTING_KEY);
     if (raw === null) return false;
-    const at = Number(raw);
+    const cut = raw.indexOf('|');
+    const writer = cut < 0 ? '' : raw.slice(0, cut);
+    const at = Number(cut < 0 ? raw : raw.slice(cut + 1));
+    if (writer === this.tab()) return true;
     return !(Number.isFinite(at) && this.now() - at >= 0 && this.now() - at < MARK_ALIVE_MS);
   }
 

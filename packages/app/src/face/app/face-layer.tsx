@@ -217,6 +217,7 @@ function FaceStage({
     // A window that is late by more than a second in the last five has no orderly goodbye: a reload out of a frozen face keeps the mark.
     let lateAt = Number.NEGATIVE_INFINITY;
     let tickAt = Date.now();
+    const late = (): boolean => Date.now() - lateAt < 5_000 || Date.now() - tickAt > MARK_REFRESH_MS + 1_000;
     const beat = setInterval(() => {
       const now = Date.now();
       if (document.visibilityState !== 'hidden' && now - tickAt > MARK_REFRESH_MS + 1_000) lateAt = now;
@@ -224,12 +225,17 @@ function FaceStage({
       if (document.visibilityState !== 'hidden') lookStore.markStarting();
     }, MARK_REFRESH_MS);
     const goodbye = (): void => {
-      if (Date.now() - lateAt < 5_000) return;
+      if (late()) return;
       lookStore.markEnded();
     };
     const changed = (): void => {
-      if (document.visibilityState === 'hidden') lookStore.markEnded();
-      else lookStore.markStarting();
+      if (document.visibilityState === 'hidden') {
+        if (!late()) lookStore.markEnded();
+      } else {
+        // A phone that woke up is not "late": the beat starts again from now.
+        tickAt = Date.now();
+        lookStore.markStarting();
+      }
     };
     window.addEventListener('pagehide', goodbye);
     window.addEventListener('pageshow', changed);
@@ -286,6 +292,12 @@ function FaceStage({
   const [shown, setShown] = useState<ChatShown>(undefined);
   // Back on a chat the face still has a hole for: that FERRET stays away until the face has no hole for it any more or opens it again.
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
+  // The computer in front changed: the ferret the face opened and the one Back put away belonged to the computer before.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `daemon` is the trigger.
+  useEffect(() => {
+    setOpenKey(undefined);
+    setDismissed(undefined);
+  }, [daemon]);
   const rawChat = useMemo(
     (): ChatShown =>
       chooseChat(parts, openKey, id => maker.keyOf(id), { width: view.width, height: view.height, minTop: CORNER_ROOM_PX }),
@@ -318,7 +330,7 @@ function FaceStage({
     marks.observe(box, {
       subtree: true,
       attributes: true,
-      attributeFilter: ['aria-pressed', 'data-voice-phase', 'data-fy-busy', 'checked'],
+      attributeFilter: ['data-voice-phase', 'data-fy-busy'],
     });
     return () => {
       marks.disconnect();

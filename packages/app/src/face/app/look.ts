@@ -28,8 +28,24 @@ const lateStorage: LookStorage = {
   removeItem: key => browserStorage()?.removeItem(key),
 };
 
+/** The number of this tab: in its session storage, so a reload keeps it and another window has its own. */
+const TAB_KEY = 'fy.face.tab.v1';
+let pageTab: string | undefined;
+const tabNumber = (): string => {
+  try {
+    const kept = globalThis.sessionStorage?.getItem(TAB_KEY);
+    if (kept !== null && kept !== undefined && kept !== '') return kept;
+    const made = crypto.randomUUID().slice(0, 8);
+    globalThis.sessionStorage?.setItem(TAB_KEY, made);
+    return made;
+  } catch {
+    pageTab ??= crypto.randomUUID().slice(0, 8);
+    return pageTab;
+  }
+};
+
 /** The one store of this page. A test makes its own `LookStore` with a fake storage and clock. */
-export const lookStore = new LookStore(lateStorage, () => Date.now());
+export const lookStore = new LookStore(lateStorage, () => Date.now(), tabNumber);
 
 /** Why the app is in the Normal look although a face is kept, for the line that says so (and offers Try again). */
 export type LookNotice =
