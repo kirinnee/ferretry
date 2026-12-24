@@ -88,3 +88,6 @@ export const heavyOnTap = <P extends object>(what: string, Part: ComponentType<P
     );
   };
 };
+
+/** red-run stand-in: the old code remembers nothing. */
+export const forgetRemembered = (): void => undefined;
