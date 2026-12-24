@@ -213,7 +213,7 @@ describe('the ferrets cli half', () => {
     expect(sentBody(calls[0])).not.toHaveProperty('compactAt');
   });
 
-  test('V-0334 new sends today’s model routing; it names a runtime or passes --auto, never both', async () => {
+  test('V-0334 new sends today’s model routing to a NAMED runtime; --auto cannot choose and sends nothing', async () => {
     const { verb, calls, err } = run({ [FERRET_ROUTES.start]: { id: 'lead' }, [FERRET_ROUTES.get]: ferret });
     expect(await verb('new [words...]', ['look'], { runtime: 'codex-beta', cwd: '/abs' })).toBe(0);
     expect(calls[0]).toEqual({
@@ -225,7 +225,7 @@ describe('the ferrets cli half', () => {
     });
     expect(
       await verb('new [words...]', ['look'], {
-        auto: true,
+        runtime: 'codex-beta',
         model: 'opus',
         effort: 'high',
         name: 'Look',
@@ -243,22 +243,33 @@ describe('the ferrets cli half', () => {
         task: 'F3',
         model: 'opus',
         effort: 'high',
-        auto: true,
+        runtime: 'codex-beta',
         allowScratch: false,
       },
     });
     const before = calls.length;
-    expect(await verb('new [words...]', ['look'], { auto: true, runtime: 'codex-beta' })).toBe(2);
-    expect(err.at(-1)).toContain('--auto picks the runtime');
+    // `--auto` cannot choose a model yet: whatever else is typed, it refuses (exit 1) BEFORE anything is sent.
+    const refusedFlags: readonly Record<string, string | boolean>[] = [
+      { auto: true, cwd: '/abs' },
+      { auto: true, runtime: 'codex-beta', cwd: '/abs' },
+      { auto: true, model: 'opus', effort: 'high', task: 'F3', parent: 'lead', cwd: '/abs' },
+    ];
+    for (const typed of refusedFlags) {
+      expect(await verb('new [words...]', ['look'], typed)).toBe(1);
+      expect(err.at(-1)).toBe(
+        'fy new --auto cannot choose a model yet, so nothing was started. Run `fy recommend`: it lists the ready models, each with its start command.',
+      );
+    }
     expect(await verb('new [words...]', ['look'], { cwd: '/abs' })).toBe(2);
-    expect(err.at(-1)).toContain('name a --runtime, or pass --auto');
+    expect(err.at(-1)).toContain('name a --runtime');
+    expect(err.at(-1)).not.toContain('--auto');
     expect(calls).toHaveLength(before);
   });
 
   test('V-0334 fy new and fy start name the task with --task', async () => {
     const { verb, calls } = run({ [FERRET_ROUTES.start]: { id: 'lead' }, [FERRET_ROUTES.get]: ferret });
     const sent = (call: Call | undefined): unknown => sentBody(call)?.task;
-    expect(await verb('new [words...]', ['look'], { auto: true, task: 'F3', cwd: '/abs' })).toBe(0);
+    expect(await verb('new [words...]', ['look'], { runtime: 'codex-beta', task: 'F3', cwd: '/abs' })).toBe(0);
     expect(await verb('start [prompt...]', ['go'], { task: 'F5', cwd: '/abs' })).toBe(0);
     const posts = calls.filter(call => call.route === FERRET_ROUTES.start);
     expect(posts.map(sent)).toEqual(['F3', 'F5']);
@@ -284,10 +295,10 @@ describe('the ferrets cli half', () => {
 
   test('D-51 fy new --parent <id> sends the parent, as fy start does', async () => {
     const { verb, calls } = run({ [FERRET_ROUTES.start]: { id: 'kid' }, [FERRET_ROUTES.get]: ferret });
-    expect(await verb('new [words...]', ['look'], { auto: true, cwd: '/abs', parent: 'lead' })).toBe(0);
+    expect(await verb('new [words...]', ['look'], { runtime: 'codex-beta', cwd: '/abs', parent: 'lead' })).toBe(0);
     expect(sentBody(calls[0])?.parent).toBe('lead');
     const none = run({ [FERRET_ROUTES.start]: { id: 'kid' }, [FERRET_ROUTES.get]: ferret });
-    expect(await none.verb('new [words...]', ['look'], { auto: true, cwd: '/abs' })).toBe(0);
+    expect(await none.verb('new [words...]', ['look'], { runtime: 'codex-beta', cwd: '/abs' })).toBe(0);
     expect(sentBody(none.calls[0])).not.toHaveProperty('parent');
   });
 

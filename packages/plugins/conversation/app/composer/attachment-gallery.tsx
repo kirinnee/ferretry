@@ -26,7 +26,7 @@
  * the gallery takes the connection as a prop.
  */
 
-import { cn, ExternalLink as ExternalAnchor, ImageViewer, type ViewerImage } from '@ferretry/app/ui';
+import { cn, ExternalLink as ExternalAnchor, type ViewerImage } from '@ferretry/app/ui';
 import { Download, ExternalLink, FileText, ImageOff } from 'lucide-react';
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -37,6 +37,7 @@ import {
 } from './attachment-blob-cache.ts';
 import { AttachmentPlusButton, AttachmentPlusNote, AttachmentWithPlus, useAttachmentPlus } from './attachment-plus.tsx';
 import { loadAttachmentBlob } from './attachment-source.ts';
+import { LazyImageViewer, prefetchImageViewer } from '../image-viewer-piece.ts';
 import {
   attachmentTypeLabel,
   formatAttachmentSize,
@@ -334,6 +335,8 @@ const AttachmentThumbnail = ({ daemon, image, onOpen }: AttachmentThumbnailProps
   const { cache, load } = useAttachmentCache();
   const host = useRef<HTMLDivElement | null>(null);
   const visible = useNearViewport(host, image.kind === 'inline');
+  // A picture is on this row: the viewer it opens in is fetched now, so a tap shows no wait.
+  useEffect(prefetchImageViewer, []);
   const [src, setSrc] = useState(image.kind === 'inline' ? image.src : '');
   /** Why the picture is not there, or null while it is. Empty for a kind that states no reason. */
   const [failed, setFailed] = useState<string | null>(null);
@@ -498,7 +501,7 @@ const GalleryViewer = ({ daemon, entries, index, onIndexChange, onClose }: Galle
       ...(attachment && image.size !== undefined ? { meta: formatAttachmentSize(image.size) } : {}),
     };
   });
-  return <ImageViewer images={images} index={index} onClose={onClose} onIndexChange={onIndexChange} />;
+  return <LazyImageViewer images={images} index={index} onClose={onClose} onIndexChange={onIndexChange} />;
 };
 
 export interface TranscriptAttachmentGalleryProps {

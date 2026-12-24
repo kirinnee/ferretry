@@ -15,7 +15,7 @@ import { useContext } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
-import { GONE_RETRY_MS } from '../../../../app/chat/use-conversation-log.ts';
+import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
@@ -53,7 +53,7 @@ const withEvents = (client: FakeClient) => {
 
 const follows: string[] = [];
 const synced = new WeakMap<FakeClient, { readonly sync: DeviceSync; readonly publish: () => void }>();
-const daemon = (log: () => string, gone = false) => {
+const daemon = (log: () => string, absent: boolean | (() => boolean) = false) => {
   const client = fakeClient(
     {
       [VIEW]: call => ferretSummary(call.params['ferretId'] ?? ''),
@@ -66,6 +66,7 @@ const daemon = (log: () => string, gone = false) => {
   const listeners = new Set<() => void>();
   let value: ObjectView;
   const publish = () => {
+    const gone = typeof absent === 'function' ? absent() : absent;
     const rows = log()
       .split('\n')
       .filter(Boolean)
@@ -196,12 +197,14 @@ describe('the chat screen', () => {
   });
 
   test('a running ferret whose log cannot be read says so instead of an empty conversation, and asks again', async () => {
-    const real = globalThis.setInterval;
+    const real = globalThis.setTimeout;
     const asks: (() => void)[] = [];
-    const spy = spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void, ms?: number) => {
-      if (ms === GONE_RETRY_MS) asks.push(tick);
-      return real(tick, ms);
-    }) as typeof setInterval);
+    const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+      // Held here and run by hand below, never by the clock too.
+      if (ms !== GONE_RETRIES_MS[0]) return real(tick, ms);
+      asks.push(tick);
+      return real(() => undefined, 0);
+    }) as typeof setTimeout);
     try {
       const view = await open(
         daemon(() => '', true),
@@ -214,10 +217,131 @@ describe('the chat screen', () => {
       );
       expect(view.container.textContent).not.toContain('Beginning of the conversation');
       const before = follows.length;
-      asks.at(-1)?.();
-      expect(follows.slice(before)).toEqual(['conversation:shared']);
+      for (const ask of asks.splice(0)) ask();
+      expect(follows.slice(before)).toContain('conversation:shared');
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  test('a chat opened on a stopped ferret shows the answers after a resume, with no reload', async () => {
+    const real = globalThis.setTimeout;
+    const asks: (() => void)[] = [];
+    const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+      if (ms !== GONE_RETRIES_MS[0]) return real(tick, ms);
+      asks.push(tick);
+      return real(() => undefined, 0);
+    }) as typeof setTimeout);
+    try {
+      let resumed = false;
+      const client = daemon(
+        () => '[10:11:12] assistant/message: Before the stop\n[10:20:00] assistant/message: The answer after it',
+        () => !resumed,
+      );
+      const emit = withEvents(client);
+      client.on(VIEW, () =>
+        resumed
+          ? ferretSummary('shared')
+          : { ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' },
+      );
+      client.on('GET /v1/ferrets/:ferretId/conversation-rows', () => ({
+        rows: [{ id: 'invented-0', version: { epoch: 1, seq: 1 }, kind: 'assistant-text', text: 'Before the stop' }],
+        next: null,
+        below: 'start',
+        head: { epoch: 1, seq: 1 },
+      }));
+      const view = await open(client, 'shared');
+      const shown = () => view.container.textContent ?? '';
+      await waitFor(() => shown().includes('Before the stop'), 'the rows read', shown);
+      // Its rows are drawn, and the machine is still asked for its live ones.
+      const asked = () => {
+        const before = follows.length;
+        for (const ask of asks.splice(0)) ask();
+        return follows.slice(before);
+      };
+      expect(asked()).toEqual(['conversation:shared']);
+
+      // The resume starts the short waits again: nobody waits for the longest one.
+      resumed = true;
+      emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+      await waitFor(() => asked().length > 0, 'the short wait after the resume', shown);
+      await runAsync(async () => synced.get(client)!.publish());
+      await waitFor(() => shown().includes('The answer after it'), 'the answer', shown);
+      expect(shown().split('Before the stop')).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a ferret stopped under its open chat keeps its rows drawn, and reads its newest page once', async () => {
+    let stopped = false;
+    const client = daemon(
+      () => '[10:11:12] assistant/message: Before the stop',
+      () => stopped,
+    );
+    const emit = withEvents(client);
+    client.on(VIEW, () =>
+      stopped
+        ? { ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' }
+        : ferretSummary('shared'),
+    );
+    client.on('GET /v1/ferrets/:ferretId/conversation-rows', () => ({
+      rows: [
+        { id: 'invented-0', version: { epoch: 1, seq: 1 }, kind: 'assistant-text', text: 'Before the stop' },
+        { id: 'invented-1', version: { epoch: 1, seq: 2 }, kind: 'assistant-text', text: 'Its last words' },
+      ],
+      next: null,
+      below: 'start',
+      head: { epoch: 1, seq: 2 },
+    }));
+    const view = await open(client, 'shared');
+    const shown = () => view.container.textContent ?? '';
+    await waitFor(() => shown().includes('Before the stop'), 'the live rows', shown);
+    stopped = true;
+    await runAsync(async () => synced.get(client)!.publish());
+    expect(shown()).toContain('Before the stop');
+    emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+    await waitFor(() => shown().includes('Its last words'), 'the newest page', shown);
+    expect(shown().split('Before the stop')).toHaveLength(2);
+    expect(client.callsTo('GET /v1/ferrets/:ferretId/conversation-rows')).toHaveLength(1);
+  });
+
+  test('a log that is gone is asked for soon, then ever later, and no more once the chat has it or leaves', () => {
+    const waits: (number | undefined)[] = [];
+    let due: (() => void) | undefined;
+    let asked = 0;
+    const spies = [
+      spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+        waits.push(ms);
+        due = tick;
+        return 7;
+      }) as unknown as typeof setTimeout),
+      spyOn(globalThis, 'clearTimeout').mockImplementation((() => {
+        due = undefined;
+      }) as typeof clearTimeout),
+    ];
+    try {
+      const stop = askWhileGone(() => {
+        asked += 1;
+      });
+      for (let turn = 0; turn < 6; turn += 1) due?.();
+      expect(asked).toBe(6);
+      expect(waits).toEqual([300, 1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+      stop();
+      expect(due).toBeUndefined();
+
+      // The answer can come while it asks: then that question was the last.
+      const once = askWhileGone(() => {
+        asked += 1;
+        once();
+      });
+      const first = due;
+      first?.();
+      expect(due).toBeUndefined();
+      first?.();
+      expect(asked).toBe(7);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
   });
 

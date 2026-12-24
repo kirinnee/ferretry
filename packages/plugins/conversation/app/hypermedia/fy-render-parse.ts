@@ -1,7 +1,13 @@
 import type { BlockDef } from 'durian-hypermedia';
-import { tolerateAuthoringNoise } from '../render/authoring-noise.ts';
-import { parseFyRender } from '../render/fy-render.ts';
 import { type CommonMarkFence, DURIAN_FENCE, linesOf, type SettledFences } from './fence-boundaries.ts';
+import {
+  bodyKey,
+  type DrawableFyRenderBodiesMap,
+  FY_RENDER_BLOCK_NAME,
+  type FyRenderHostData,
+  isClosedFyRender,
+} from './fy-render-data.ts';
+import { readBody } from './fy-render-read-body.ts';
 
 /**
  * THE PARSER HALF OF `fy-render` AS ONE DURIAN HOST BLOCK (the renderer half is `fy-render-host.tsx`, which says what the
@@ -12,28 +18,6 @@ import { type CommonMarkFence, DURIAN_FENCE, linesOf, type SettledFences } from 
  * (micromark's tokens), before Durian splits the message; a block draws only where its fence was opened as exactly
  * `fy-render` AND has a real closing delimiter, and nothing at or after a fence still open at the tail draws at all.
  */
-
-export const FY_RENDER_BLOCK_NAME = 'fy-render';
-
-/** What the parser hands the component: whether the body is a block, and the body itself, as written. */
-export interface FyRenderHostData {
-  readonly ok: boolean;
-  readonly body: string;
-  /** Why it is plain code, when it is (the parser's own words, or the opening line's). */
-  readonly reason: string | null;
-  /** The description the author wrote, when it is a block: what another agent reads in its place. */
-  readonly alt: string | null;
-  /** The text Durian makes of this fence for an LLM when the author wrote none, or null: see {@link durianAsIs}. */
-  readonly generated: string | null;
-}
-
-/**
- * Is this CommonMark fence a block that may be read at all: opened as EXACTLY ` ```fy-render ` (no metadata) AND ended
- * by a real closing delimiter. CommonMark decided both (`fence-boundaries.ts`: indent, containers, tabs, a closer
- * indented four columns, a fence a container or the end of the text cut off); nothing here looks at a line again.
- */
-export const isClosedFyRender = (fence: CommonMarkFence | undefined): fence is CommonMarkFence =>
-  fence !== undefined && fence.info === FY_RENDER_BLOCK_NAME && fence.meta === '' && fence.close !== null;
 
 /**
  * Reads one `fy-render` fence. Total: never throws, never draws, never reaches a network. `fence` is what CommonMark
@@ -57,13 +41,6 @@ function parseFyRenderBlock(
 }
 
 /** The body of a fence already decided to be a closed, exactly-`fy-render` one, read by the grammar. */
-export function readBody(body: string, generated: string | null): FyRenderHostData {
-  const parsed = parseFyRender(tolerateAuthoringNoise(body));
-  return parsed.ok
-    ? { ok: true, body, reason: null, alt: parsed.block.alt, generated }
-    : { ok: false, body, reason: parsed.reason, alt: null, generated };
-}
-
 /**
  * What Durian itself puts in a part's `llm` when the author wrote no `:::llm` (the `as-is` rule of `src/core/dh-lib.ts`,
  * `llmFormOf`), or `null` when the opener is not a fence. It is how a part's own generated text is told from text the
@@ -116,24 +93,6 @@ export function fyRenderParseBlock(settled: SettledFences): BlockDef<FyRenderHos
         : [{ level: 'warn', message: `an fy-render fence is drawn as code: ${data.reason ?? 'it is not a block'}` }],
   };
 }
-
-/**
- * What the code slot is told is drawable ({@link drawableBodies}): a key that ignores indentation, and the bodies that
- * share it, each once, in the order their fences were written.
- */
-export type DrawableFyRenderBodiesMap = ReadonlyMap<string, readonly string[]>;
-
-/**
- * How the code slot's text is matched to CommonMark's body: EXACTLY, but for the one thing the Markdown renderer spells
- * its own way, the indent of each line (a tab-indented list item) and the newline that ends the text. Every other
- * character, whitespace inside a line included, must be the same, so two blocks that differ only by a space are two keys.
- */
-export const bodyKey = (text: string): string =>
-  text
-    .replace(/\n+$/u, '')
-    .split('\n')
-    .map(line => line.replace(/^[ \t]+/u, ''))
-    .join('\n');
 
 /**
  * The bodies of the fences of one message that may be drawn: opened as exactly `fy-render` and really closed, grouped by

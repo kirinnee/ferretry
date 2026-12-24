@@ -9,6 +9,7 @@
  * Every key is optional: what the file leaves out is the default's ({@link effectiveDecisionApi}).
  */
 import { z } from 'zod';
+import { asksWords, listWords, percent } from './held-words.ts';
 
 /** The providers the block can name. One today; the wire is Jev's (System One). */
 export const DECISION_API_PROVIDERS = ['jev'] as const;
@@ -72,6 +73,25 @@ export const effectiveDecisionApi = (file: DecisionApiFile | undefined, jevKeyNa
 });
 
 /**
+ * Where decisions go, by host only (an address can hold a key in its path, and the sentence is logged as written): another
+ * host, or another path on the same host.
+ */
+const addressWords = (now: string, was: string): string => {
+  try {
+    const next = new URL(now);
+    return next.host === new URL(was).host
+      ? `Decisions may be sent to another path on ${next.host}`
+      : `Decisions may be sent to another address: ${next.host}`;
+  } catch {
+    return 'Decisions may be sent to another address';
+  }
+};
+
+/** The models a decision may ask: a watch may ask only the cheap one, and a command prompt never does, so none is "first". */
+const modelWords = (settings: DecisionApiSettings): string =>
+  listWords(settings.cheapModel === undefined ? [settings.model] : [settings.model, settings.cheapModel]);
+
+/**
  * Which edits of `decisionApi` LOOSEN what the warden may spend or send (held for the owner, like every loosening of
  * `warden.yaml`). Turning the port on, aiming it elsewhere, asking another model, answering at a lower confidence and allowing more
  * asks an hour each widen it; the opposite moves never do.
@@ -84,10 +104,20 @@ export function decisionApiLoosens(
   const was = effectiveDecisionApi(before, true);
   const now = effectiveDecisionApi(after, true);
   const out: string[] = [];
-  if (!was.enabled && now.enabled) out.push('the decision API may spend the Jev key');
-  if (now.endpoint !== was.endpoint) out.push('the decision API is aimed at another address');
-  if (now.model !== was.model || now.cheapModel !== was.cheapModel) out.push('the decision API asks another model');
-  if (now.handoffConfidence < was.handoffConfidence) out.push('the decision API answers at a lower confidence');
-  if (now.callsPerHour > was.callsPerHour) out.push('more decision API asks an hour are allowed');
+  if (!was.enabled && now.enabled)
+    out.push(
+      `The Warden and Work may ask Jev (TypeSafe AI) up to ${asksWords(now.callsPerHour)} an hour, on top of Jev’s daily amount`,
+    );
+  if (now.endpoint !== was.endpoint) out.push(addressWords(now.endpoint, was.endpoint));
+  if (now.model !== was.model || now.cheapModel !== was.cheapModel)
+    out.push(
+      `Decisions may ask ${now.cheapModel === undefined ? 'this model' : 'these models'}: ${modelWords(now)} (was ${modelWords(was)})`,
+    );
+  if (now.handoffConfidence < was.handoffConfidence)
+    out.push(
+      `An answer counts from ${percent(now.handoffConfidence)} confidence (was ${percent(was.handoffConfidence)})`,
+    );
+  if (now.callsPerHour > was.callsPerHour)
+    out.push(`Up to ${asksWords(now.callsPerHour)} an hour (was ${String(was.callsPerHour)})`);
   return out;
 }
