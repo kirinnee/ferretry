@@ -190,6 +190,82 @@ files landed (CD's cask commit, a release stamp), no CI run, and so no Release, 
 releases again from the new head, at most three times. When code landed, that commit's own CI run
 releases it, so this run stops green with a notice rather than ship code no CI run has passed.
 
+## The day 5.0 is merged to `main`
+
+Goal: a Ferretry 4 user notices nothing, and a person who asks for 5.0 gets 5.0. The pieces that hold version 4
+(held channels, the cask `ferretry@5`, no deploy on the merge) are separate pull requests and must be in the 5.0 tree first.
+
+### Before the day: two owner acts
+
+1. **The release key for standalone updates** ([updating.md](../../updating.md), "No key, no self-update"): create and set it before 5.0.0 is released, **or** knowingly ship without it. Without it, standalone installs (the script) do not update themselves and print the install line instead. The release notes say so.
+2. **Let the two GitHub environments accept the release tags `v*.*.*`, before the merge:** run `scripts/local/setup-pwa-release-v5.sh --rules-only`. It only sets the deployment rules of `pwa-release-v5` and `pwa-deploy-v5`: no key, no secret, no prompt, and it is safe to repeat (`--dry-run` shows what it would do and calls nothing). Without it, the app run of 5.0.0 stops at the environment gate: the run is red and the old app stays.
+   To see that it is done, read the rules (read-only): `gh api repos/kirinnee/ferretry/environments/pwa-release-v5/deployment-branch-policies --jq '.branch_policies[] | "\(.type) \(.name)"'`, and the same for `pwa-deploy-v5`. Each must list the tag rule `v*.*.*`, beside the branch `rebuild/preview`. (The script change that adds the tag rule is part G, which must be in the tree you run it from.)
+
+### Steps
+
+| #   | Who          | Step                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Owner        | Say "go". From now **nobody else merges to `main`** until step 9 is done.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 2   | Release lead | Cut the branch for `main` from the **head of `rebuild/preview`**. The live app's commit must be an ancestor of it (the app's deploy refuses anything that is not a descendant). Its tree must equal `rebuild/5.0-after`. **From here until the app of 5.0.0 is live, nobody moves `rebuild/preview`, and the automatic preview rebuild is off**: the release's app must descend from the live app, and a slot that moved after step 5 turns the app run of 5.0.0 red.                                                                                                                                                                 |
+| 3   | Release lead | `git merge -s ours --no-commit origin/main`, then `git checkout origin/main -- Casks/`, then commit. One **merge** commit: its tree is 5.0's, except `Casks/`, which is exactly `main`'s. Push it and open the pull request to `main`.                                                                                                                                                                                                                                                                                                                                                                                                |
+| 4   | Release lead | Wait until the pull request's own CI is **green**.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 5   | Release lead | **Immediately before the merge, every time:** run `scripts/release/merge-check.sh <the pull request's exact head>`. Every line must say OK. It fetches `origin/main` and `origin/rebuild/5.0-after` itself, proves the live app record with its signature, and prints the shas it used. Any failure: stop. If `main` or the head is not what the check printed, or moved since: **back to step 2**.                                                                                                                                                                                                                                   |
+| 6   | Owner        | Merge it with **"Create a merge commit"**, never a squash (a squash drops the history that makes the live app's commit an ancestor). If somebody merged anything else first, **start again at step 2**: GitHub would make a tree nobody checked.                                                                                                                                                                                                                                                                                                                                                                                      |
+| 7   | Nobody       | Do not hand-deploy anything. The merge **itself** deploys nothing: no Pages workflow, no relay deploy. The release that follows publishes 5.0, and the 5.0 app then follows that release.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 8   | Release lead | Watch CI on `main`: it must be **green**, because the release only starts from it. A red CI on `main` means **no release**, and the freeze goes on until it is fixed. Then wait for the release commit (`release: x.y.z`).                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 9   | Release lead | Wait for the tag `v5.0.0` and for the release workflow (CD) to finish **green**, and see `v5.0.0`'s files and `Casks/ferretry@5.rb`. Only then may other merges resume: a second release that overtakes 5.0.0 would leave `ferretry@5` unwritten for 5.0.0. A **red** CD: the freeze stays. The freeze also needs the **app run of the tag green**: `scripts/ci/check-served-app.sh` says the served app is the signed release of that commit. If that run is red, follow "When the app of a release did not go live" in [pwa-release-signing.md](../../pwa-release-signing.md); the freeze (and the `rebuild/preview` freeze) stays. |
+| 10  | Release lead | Look at everything under "What to look at afterwards".                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+Step 2 cuts from the **slot's head, not from `rebuild/5.0-after`**. On purpose: the slot has a merge commit of its own, so `merge-check.sh` says "NOT an ancestor" for `rebuild/5.0-after` itself. That is expected; do not "repair" it.
+
+Why `Casks/` from `main`: the cask files on the 5.0 tree say 4.291.18 and `main`'s say 4.297.4. Homebrew calls a cask
+outdated when the version is _different_, so old files on `main` would send version 4 users **back** on the next `brew upgrade`.
+
+After 5.0.0, **never re-run the release workflow (CD) of a 4.x release made before this guard**: it runs the OLD workflow and would put the plain cask, `ferretry@4` and apt/dnf back. Make a new release instead.
+
+### What to look at afterwards
+
+Only after step 9, so a good-looking version 4 channel cannot hide a release that never came:
+
+1. GitHub has the release `v5.0.0` with its files, and `Casks/ferretry@5.rb` is on `main`.
+2. GitHub's latest release is **not** 5.x (still 4.297.4 until the later switch).
+3. The plain cask `Casks/ferretry.rb` on `main` still says a 4.x version.
+4. Nothing 5.x was pushed to Gemfury: apt and dnf still offer 4.x.
+5. The version 4 app (`https://ferretry.pages.dev`) still serves 4.297.4.
+6. The 5.0 app (the address below) serves the matching release once it has been published; the app follows releases through its own workflow.
+
+### The later switch for everybody
+
+The switch is one line, in `scripts/release/everyone-major`: `4` to `5`, as a `feat(release):` pull request the owner merges. The next release then goes everywhere.
+
+**NOT before the owner has decided how version 4 people are asked.** With that line at 5, an ordinary `brew` or `apt` upgrade replaces their version 4 by a 5.0 that starts empty. Lead's pick (2026-12-23): nobody on version 4 is ever moved by an ordinary upgrade, and 5 keeps a package name of its own everywhere. Until then the line stays 4.
+
+### Scheduled workflows start on the merge
+
+GitHub fires a `schedule` only from the default branch, so the day 5.0 is on `main`, these start by themselves (read at the 5.0 base: two files have a `schedule:`):
+
+- `int-after.yaml`: the nightly full tests, every day at **3 AM Pacific in winter (PST), 4 AM in summer (PDT)** (cron `0 11 * * *`, UTC). A red night opens or comments on one issue ("Nightly full CI red"); a green night closes it. Until now the lane lead dispatched it by hand.
+- `realworld.yaml`: the timing, memory and rate tier, every day at **1:17 AM Pacific in winter, 2:17 AM in summer** (cron `17 9 * * *`). A red run files or updates an issue. It is advisory and gates nothing.
+
+Neither publishes a release. `int-after.yaml` has `contents: read`, and its `preview` job (the only thing that can publish, the rolling pre-release) runs only when the ref is `rebuild/5.0-after`, which a schedule on `main` is not. `realworld.yaml` has `contents: read` and `issues: write`. Releases still start only from the CI workflow on `main`. Read, not run.
+
+### The hosted relay after the merge
+
+The relay is deployed **by hand only** (a manual run of `relay-hosted.yaml`). A deploy drops every connection; they come back, and the protocol promises no upper bound on how fast. By reading, the wire is the same for version 4 and 5.
+One stored name did change: `tunnel:retired:` became `tunnel:deleting:`, so a tunnel that was waiting for deletion is forgotten by the new Worker.
+**Deploy only a commit whose Worker reads both names** (`hosted-tunnel-control.ts`), and always start a **new** run: never re-run an old deploy run. Read, not run.
+
+### The app's signing key
+
+Who holds the 5.0 app's signing key, and what protects it, is in [pwa-release-signing.md](../../pwa-release-signing.md).
+
+### The app's address
+
+The 5.0 app is at `https://ferretry-v5.pages.dev`, and keeps it for now. This is the **one** place on this sheet that names it: if that changes, change only this paragraph.
+`merge-check.sh` does not hold the address either: it reads it from the commit it checks (`preview_origin` in `scripts/ci/hosted-app-origin.sh`),
+so it asks the address the app is deployed to today. After this address is the source's default, the check follows it without an edit.
+Because the app refuses a machine whose core contract differs, the address may only follow releases after 5.0.0.
+
 ## Acceptance gate
 
 ```bash
