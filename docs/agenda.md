@@ -1091,6 +1091,24 @@ reviews, a plugin's or the machine's raise and the owner are never compared. A n
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
 
+### Headers are one short line
+
+An item's `about` and a topic's `premise` and `context` are **headers**: one short line saying what the thing is, never the news or the
+answer (the ferret's start text says so: `asks.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
+(`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` and an empty topic `context` pass. Over the limit,
+`POST|PUT /v1/topics` (premise, context) and `POST|PUT /v1/agendas` through the item door (`about`) answer 400 `invalid` with ONE sentence
+that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
+put the rest on a page (tabs)`; for `about`: `put the rest in where or a tab`), before anything is stored. `about` stays capped at 320 characters
+by the item schema; the header limit is the tighter one for a ferret.
+
+It is never held for the owner, and never for a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP): nobody
+would read a refusal at night. A topic or item stored with a long header before the limit still reads, lists and is answered; a ferret that
+writes it back (`put`, also with `--still-true about`) is told to shorten it.
+
+The limit is held only where the start text sends a ferret: the item door and the topic routes. The older doors are **not held**, on purpose and
+measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
+so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
+
 ### Finished is a Got it
 
 `fy agenda done <id> --result "<what came out>"` (the ferret that raised it) turns an old-kind item into a **Got it** that stays open for the owner: the result, then what he decided

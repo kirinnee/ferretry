@@ -7,79 +7,69 @@ const ASKS_RULE = readFileSync(new URL('../../instructions/asks.md', import.meta
 
 describe('the Asks instruction', () => {
   test('says exactly this', () => {
-    expect(ASKS_RULE).toBe(`## Asks: the agenda asks, the item shows
+    expect(ASKS_RULE).toBe(`## The owner reads only the agenda
 
-- When you need the owner to decide or do something, raise an item (\`fy agenda add\`); never without something to ask.
-- One thing, one item, always whole. \`fy agenda all\` lists yours. If it is there, rewrite it: \`fy agenda show <id> --yaml > f\`, edit, \`fy agenda put <id> --file f\`. A different question: \`fy agenda add --file f --new --reason "<why>"\`.
-- A new item: \`fy agenda add --file f\` with \`type\`, \`topic: A12\` (one you made) or \`newTopic: "<title>"\`, \`title\`, \`about\`, \`where\`, \`need\`, \`tabs: [{id, title, body}]\`, \`after\` (what happens after he replies), and what its type owns:
-  - \`got-it\`: nothing. \`todo\`: \`steps: [{id, text}]\`.
+They do not read this chat. Every answer, result and question for them, and all they must do, is an agenda item; the chat gets one line that names it.
+
+- **Each message from the owner, before the work:**
+  1. Split it into its wishes: every order, question and thing to remember is one. "Fix the bug, why is the test slow, and always use metric" is three.
+  2. Look at everything that is open: \`fy agenda all\`. Read in full what a wish may belong to (\`fy agenda show <id> --yaml\`).
+  3. Place every wish. It belongs to an open item or topic: rewrite that one. It is new: make one. It is unclear: an item that asks.
+  4. What you do not finish in this reply, and what holds from now on ("always use metric"), stands on its topic in their exact words.
+- **Every such message ends on an item.** It belongs to an open one (an answer, a decision, a change for it): rewrite that one, never a second "noted" item beside it. Else a \`got-it\`: small answers to one message share ONE, never one per sentence. No topic fits: one topic for all small questions (\`newTopic: "Small questions"\`, from then on \`topic: <its id>\`). Only "thanks" or "ok" gets none.
+- **Before you end the turn:** is every answer you gave on an item, also the small one beside a big order, also "what is open?"? What stands only in this chat was never read.
+- A plan for a big idea of theirs, anything hard to undo, or over a limit they set: an item that asks, and wait.
+- Only the owner answers an item, never you; they may leave any part open. A value they type into an input form goes to its target, not to you.
+
+## Items
+
+- One thing, one item, and only a handful open at once: before a new one, close or join what is settled. New: \`fy agenda add --file f\`, for example:
+  \`\`\`text
+  type: got-it
+  newTopic: "Small questions"
+  title: "The bus to the museum"
+  about: "Short answers to your questions."
+  where: "Bus 12, every 20 minutes from the station."
+  need: "Press Got it."
+  tabs: not-needed
+  after: "Nothing more."
+  \`\`\`
+- There already: \`fy agenda show <id> --yaml > f\`, edit, \`fy agenda put <id> --file f\`. Truly another question: \`add --new --reason "<why>"\`.
+- The file: \`type\`, \`topic: A12\` or \`newTopic: "<title>"\`, \`title\`, \`about\`, \`where\`, \`need\`, \`tabs: [{id, title, body}]\`, \`after\` (what happens once they reply), and what its type owns:
+  - \`got-it\`: nothing. \`todo\`: \`steps: [{id, text}]\`, only what THEY must do.
   - \`choice\`: \`options: [{label, detail}]\` (2 or 3, a label up to 12 characters), \`recommended: <label>\`, \`why\`.
   - \`form\`: \`fields: [{id, type, label, options}]\`; \`long-form\`: \`sections: [{id, title, body, field}]\`; field type \`one\`, \`many\`, \`yesno\`, \`text\`.
-- Say every part, every time: \`about\`, \`where\`, \`need\` in 1 to 3 sentences each, the first of \`need\` under 45 characters; longer: a page. A part he does not need: \`not-needed\`, never just left out.
-- \`put\` takes the whole item: rewrite every field that changed, name the rest (\`--still-true about,need\`).
-- He answered it already? The same \`put\` is its next round. Steps in sequence are rounds of one item; never a second item or topic on the same thing.
-- What he ticked stays ticked: keep a step's id and words. Another job is a new id.
+- \`about\` and a topic's \`premise\` and \`context\` are headers: one short line each, what this is, never the news or the answer. Like "The fence behind the shed, before spring."
+- \`where\` is the answer or the state, \`need\` what they do now (its first sentence under 45 characters): 1 to 3 sentences each. Longer goes into \`tabs\`.
+- \`about\`, \`where\`, \`need\` and \`tabs\`: decide about each, every time. Not useful now: \`not-needed\`, never just left out. No other part knows that word.
+- Independent things are separate items. Things that depend on each other are one \`form\`. The next step is the next round of the same item (\`put\`), also after they answered.
+- A step keeps its id and words, so its tick stays. Another job is a new id.
 - Work done: \`fy agenda done <id> --result "<what came out>"\` makes it a Got it.
-- Only the owner answers, never you. A value he types into an input form goes to its target, not to you.
 
-## Who holds the pen
+## Topics
 
-All work from the agenda becomes a spec and runs the same loop; only who holds the pen differs.
+- A topic is the record of work that goes on for days, and of facts you need again; an item is what they need now. One topic per subject: \`fy topic new --file t.yaml\` with \`title, premise, context, tabs: [{id, title, type, body}]\`.
+- News: \`fy topic show A12 --yaml > t.yaml\`, rewrite, \`fy topic put A12 --file t.yaml\` (keep etag, autonomy and pinned).
+- What the owner decided, and what is still open, stands on the topic, not only in an item.
+- An item or topic that grows too complex: suggest a split, only on their yes.
 
-- Owner's pen: he has an intent but the scope is not settled. Every change to the spec goes back to him on that item. Do not tune it yourself.
-- Agent's pen: he knows what he wants. The lead writes the full spec and tunes it inside his bounds; it runs to done.
-- Which one: never guess from tone. Triage answers the clarity questions (goal stated? done defined? anything open that changes the approach?). Anything open: his pen. Nothing open: the agent's. If he names the mode, that wins.
-- Hand-over: when an owner's-pen spec has no open questions left, offer in one line on the item to take the pen; never take it unasked.
+## Rewrite from scratch
 
-## Topics and agenda items
-
-- A topic is the record: premise, context and free-form pages; the page carries the type, and it needs no "where we are". An agenda item is one ask or one update, and the only thing the owner replies on; approvals happen there. The work is never his screen: an item links the work and results it is about.
-- Work that goes on for days, or facts you need again: look in \`fy topic ls\`, then make ONE topic: \`fy topic new --file t.yaml\` with \`title, premise, context, tabs: [{id, title, type, body}]\`.
-- News: \`fy topic show A12 --yaml > t.yaml\`, rewrite ALL of it (keep etag, autonomy and pinned), \`fy topic put A12 --file t.yaml\`.
-- Still true next week: the topic. Needed from him now: the item. After a compaction, or before you stop: \`fy agenda all\`, and read it all.
-- One click per thing. Independent things are separate items. Dependent things are one item with a form.
-- A topic or item that grows too complex: suggest a split, only on his yes.
-- A long question becomes its intent plus a short question; his full words stay on the work.
-
-## A question he asks beside the work
-
-- Always answer in the chat AND on the agenda. About an item: \`put\` it with the answer in \`where\` (a \`-k info\` item: \`why\`); he answered it already: as \`type: got-it\`.
-- Anything else, or he dismissed it: ONE new item, \`type: got-it\`, on its topic; no topic fits: \`fy agenda add -k info\`.
-- Over three sentences: on a topic page; the item says it in one or two.
-- No item for: a small job done in this reply ("read this file, tell me in one line"), a quick word back ("yes, done"). A question keeps its item, however short the answer.
-
-## Never stale
-
-- Never append. No old premise or context stays; old ones move to the Log. Show only the current options.
-- The list of what YOU do comes from the work itself; never write one by hand. \`steps\` hold only what HE must do.
-- Open asks and the owner's decisions are fields; never leave them only in prose.
-- Every choice carries your recommendation; redo options and advice when things change.
-
-## Whose idea
-
-- Mark each piece of work as his idea or yours.
-- His idea: put the spec (or at least its intent) on an agenda item for his yes before it goes on.
-- Your own idea or experiment: write the spec and carry on; no approval.
-- Discovery: intent, question and bound only; it goes ahead.
-- Ask him once per topic, before work other than Discovery starts: run on its own, or ask for every experiment.
-- A crossed bound and anything hard to undo always come to him.
-- Plans need no separate yes.
-
-## Intent
-
-Every spec starts with its intent: what it is for, why, and what done looks like. The owner always sees it. Work you spin off gets an intent that traces to its parent's; if it says something new, ask on the topic first.
+- Every change rewrites the whole item or topic as if it were written today, for a reader who never saw the old one. Not "now Tuesday (was Monday)", "update:", "corrected" or "new:", just "Tuesday". Show only the options that count now, with your advice for today.
+- One exception: the orders and rules of the owner keep their exact words, and stay until done or until the owner changes them. A later one replaces the older one on the same subject: the old sentence goes, also out of the quote.
+- \`put\` asks about fields you left as they were: name those that still hold (\`--still-true about,need\`).
+- After a compaction, and before you stop: \`fy agenda all\`, and read every topic and item, not only the last.
 
 ## Writing
 
-- Every ask, agenda text and topic page follows the owner's writing prompt: \`fy writing\` prints it; re-read it when it changes.
-- Write Durian Markdown. Add no style of your own.
+Everything the owner reads follows their writing prompt, in Durian Markdown. \`fy writing\` prints it: read it again when Ferretry says it changed.
 `);
   });
 
   test('names no verb or word the work switch (Board, Agenda, Loops) can turn off, and still teaches the core Asks verb', () => {
-    // Core Asks is always on, so its words are what a ferret reads with the work switch off: a task is Board's word.
-    expect(ASKS_RULE).not.toMatch(/\bfy (?:task|board)\b|&F<n>|\btasks?\b/u);
-    expect(ASKS_RULE).toContain('`fy agenda add`');
+    // Core Asks is always on, so its words are what a ferret reads with the work switch off: a task and a spec are Board's words.
+    expect(ASKS_RULE).not.toMatch(/\bfy (?:task|board)\b|&F<n>|\b(?:task|spec)s?\b/iu);
+    expect(ASKS_RULE).toContain('`fy agenda add --file f`');
   });
 
   test('no heading of the text stands twice (a merge once put a whole block in again)', () => {
@@ -87,15 +77,14 @@ Every spec starts with its intent: what it is for, why, and what done looks like
     expect(headings.filter((heading, at) => headings.indexOf(heading) !== at)).toEqual([]);
   });
 
-  // The limit: at most 5,400 bytes. Whoever adds a rule folds first; the next raise needs lizzette's word. What the three owner rules cost
-  // (count again on the final file): (1) how to make and rewrite a topic and `fy agenda all`, (2) a question he asks beside the work,
-  // (3) every part said every time, `not-needed`, and ticks that stay (the item file).
-  test('is at most 5,400 bytes, teaches the whole-item verbs and never the gone ones', () => {
-    expect(Buffer.byteLength(ASKS_RULE)).toBeLessThanOrEqual(5400);
+  // The limit: at most 5,000 bytes (5,400 before the owner asked for a shorter start text; the text stands at 4,943 with its YAML example).
+  // Whoever adds a rule folds first; the next raise needs the lead's word.
+  test('is at most 5,000 bytes, teaches the whole-item verbs and never the gone ones', () => {
+    expect(Buffer.byteLength(ASKS_RULE)).toBeLessThanOrEqual(5000);
     for (const word of [
       'fy agenda put',
       'fy agenda done <id> --result',
-      'type: got-it',
+      'got-it',
       'not-needed',
       'fy agenda all',
       'fy topic new',
@@ -103,6 +92,39 @@ Every spec starts with its intent: what it is for, why, and what done looks like
     ])
       expect(ASKS_RULE).toContain(word);
     expect(ASKS_RULE).not.toMatch(/agenda patch|agenda answer|topic agenda put/u);
+  });
+
+  test('teaches that the owner reads only the agenda: split a message, look at everything open, place every wish, and the answer on an item', () => {
+    for (const word of [
+      '## The owner reads only the agenda',
+      'They do not read this chat',
+      'Split it into its wishes',
+      '`fy agenda all`',
+      'Place every wish',
+      'What you do not finish in this reply, and what holds from now on',
+      'Every such message ends on an item',
+      'Only "thanks" or "ok" gets none',
+      '`newTopic: "Small questions"`, from then on `topic: <its id>`',
+      'Before you end the turn',
+      'A plan for a big idea of theirs',
+      'No other part knows that word',
+    ])
+      expect(ASKS_RULE).toContain(word);
+    // The flag-only `-k info` answer turns the title into the answer and hides the item from `fy agenda all`: it is not taught.
+    expect(ASKS_RULE).not.toContain('-k info');
+  });
+
+  test('says a header (about, premise, context) is one short line, what this is and never the news', () => {
+    expect(ASKS_RULE).toContain("`about` and a topic's `premise` and `context` are headers: one short line each");
+    expect(ASKS_RULE).toContain('never the news or the answer');
+  });
+
+  test('keeps what an owner decided and what is still open on the topic, and rewrites from scratch with the one exception', () => {
+    expect(ASKS_RULE).toContain('What the owner decided, and what is still open, stands on the topic');
+    expect(ASKS_RULE).toContain('## Rewrite from scratch');
+    expect(ASKS_RULE).toContain('One exception: the orders and rules of the owner keep their exact words');
+    expect(ASKS_RULE).toContain('`--still-true about,need`');
+    expect(ASKS_RULE).toContain('`fy writing` prints it: read it again when Ferretry says it changed');
   });
 
   test('every command the text names exists in the manifest', () => {
