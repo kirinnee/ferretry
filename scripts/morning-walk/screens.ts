@@ -10366,6 +10366,19 @@ async function s98(rig: Rig, w: World): Promise<void> {
             `${tag}-record-answer`,
             `GET /v1/ferrets/<id> (one ferret's answer) fields: ${pick(flat(rec.text)) || flat(rec.text).slice(0, 500)}`,
           );
+          for (const route of [
+            '/v1/sessions',
+            `/v1/sessions/${id}`,
+            `/v1/ferrets/${id}/state`,
+            `/v1/ferrets/${id}/view`,
+            `/v1/sessions/${id}/state`,
+          ]) {
+            const ans = await rig.api(m, 'GET', route);
+            row(
+              `${tag}-route`,
+              `GET ${route.replace(id, '<id>')} -> ${String(ans.status)}: ${pick(flat(ans.text)) || flat(ans.text).slice(0, 160)}`,
+            );
+          }
           const ps = await rig.fy(m, ['ps']);
           row(`${tag}-fy-ps`, flat(ps.out + ps.err).slice(0, 300));
         }
