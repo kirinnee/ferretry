@@ -24,6 +24,13 @@ const notes = manifestOf('notes', {
 /** How many times the field page was mounted: a healthy start is ONE, whatever the feed does. */
 const mounts = { field: 0 };
 const mine = { mounts: 0 };
+const other = { mounts: 0 };
+function OtherField() {
+  useEffect(() => {
+    other.mounts += 1;
+  }, []);
+  return <input data-testid="other" defaultValue="" />;
+}
 function MineField() {
   useEffect(() => {
     mine.mounts += 1;
@@ -41,7 +48,7 @@ const notesEntry = entryOf(
   implementApp(notes, {
     build: () => ({
       screens: {},
-      settings: { field: () => <Field />, other: () => <p>other</p>, mine: () => <MineField /> },
+      settings: { field: () => <Field />, other: () => <OtherField />, mine: () => <MineField /> },
     }),
   }),
 );
@@ -270,6 +277,45 @@ describe('it heals more than once, leaves this-browser pages alone, and puts the
       await pass(300);
       expect(backLine(app)).toBeNull();
       expect(document.activeElement).toBe(app.view.container.querySelector('.fy-settings-page'));
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+});
+
+describe('the second page opened while the machine is away is healed too', () => {
+  const click = (app: Awaited<ReturnType<typeof boot>>, to: string) =>
+    interact(() => app.view.container.querySelector<HTMLAnchorElement>(`a[href*="notes/${to}"]`)?.click());
+
+  test('away with the line on page X, go to page Y, the machine is back: Y is mounted anew and reads', async () => {
+    other.mounts = 0;
+    const app = await boot();
+    try {
+      await pass(MACHINE_AWAY_MS + 500);
+      await click(app, 'other');
+      await pass(500);
+      expect(other.mounts).toBe(1);
+      await interact(async () => app.machine(MACHINE).transport.openFeed());
+      await pass(400);
+      expect(other.mounts).toBe(2);
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+
+  test('X, then Y, then X again while away: the machine is back and X is mounted anew', async () => {
+    mounts.field = 0;
+    const app = await boot();
+    try {
+      await pass(MACHINE_AWAY_MS + 500);
+      await click(app, 'other');
+      await pass(300);
+      await click(app, 'field');
+      await pass(300);
+      expect(mounts.field).toBe(2);
+      await interact(async () => app.machine(MACHINE).transport.openFeed());
+      await pass(400);
+      expect(mounts.field).toBe(3);
     } finally {
       await app.view.unmount();
     }

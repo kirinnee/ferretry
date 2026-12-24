@@ -13,7 +13,7 @@ const OPENS = 'summary,[role=tab],[aria-expanded],select,input,textarea,label,[c
 /**
  * A MACHINE PAGE OPENED WHILE ITS MACHINE WAS AWAY READS AGAIN WHEN THE MACHINE IS BACK. Such a page read once, got no answer or an
  * error, and most pages have no way to ask again (38 of 58 tabs stayed on "The connection to the machine closed."). Once the machine
- * is back the page is mounted anew ONCE: `round` goes up and the shell puts it in the page's key. Never for a page opened while the
+ * is back the page is mounted anew (at each return, until the machine stayed 3 s): `round` goes up and the shell puts it in the page's key. Never for a page opened while the
  * machine was online (a drop later leaves it standing: `useMachineAway` and the pages' own reads keep it). Never over something done
  * in the page (typed, chosen, opened): then `ask` is true and the shell says so in one line with one button, `readAgain`.
  *
@@ -32,7 +32,7 @@ export function useReopenedPage(
   const [asked, setAsked] = useState<string | undefined>(undefined);
   if (state.current === null || state.current.page !== pageKey) {
     // Another page (or this one again after another): nothing of the last one is asked, and what happened there is not this page's.
-    state.current = { page: pageKey, openedAway: !online, shown: false, touched: false };
+    state.current = { page: pageKey, openedAway: !online, shown: away, touched: false };
     if (asked !== undefined) setAsked(undefined);
   }
   useEffect(() => {
@@ -43,7 +43,7 @@ export function useReopenedPage(
     const now = state.current;
     if (!online || now === null || now.page === '') return;
     // Opened away AND the line was shown: every return of the machine mounts the page anew (or asks, if something was done in it),
-    // until the machine has been there for a whole MACHINE_AWAY_MS without a break; a return that fails again again heals the next time.
+    // until the machine has been there for a whole MACHINE_AWAY_MS without a break; a return that fails again heals at the next one.
     if (now.openedAway && now.shown) {
       if (now.touched) setAsked(now.page);
       else setRound(count => count + 1);
