@@ -6,6 +6,9 @@
  *   one, so the machine (which applies answers in arrival order) always ends on the latest intent and a retry sends only that.
  * - A client step is recorded on the device ledger (done) or the device's later list (later).
  * - A failed record never holds the person on a page: it is kept per step until it is saved (`failed`), and the end page says which.
+ * - When the machine is back after it was away (`returns`), what it did not take is sent again by itself, each answer at most twice: the
+ *   first send may still go out on the connection that died. A "later" or "skipped" goes out only when the machine has no answer to
+ *   that step meanwhile: another device may have finished it, and nobody pressed anything here.
  * - `applied` lists the defaulted steps whose registered save really ran in this run and that nobody has taken over since.
  * - WHAT A PAGE DRAWS COMES FROM STATE (`answered`, `unheard`), never from the refs beside it. A ref is changed without telling React:
  *   a draw it causes nothing for may still read it, React then throws that draw away as "nothing changed" but keeps the dependencies
@@ -13,7 +16,7 @@
  *   good that way: nothing was left to settle, and the effect that goes to the ferret had already been counted as run.
  */
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isUnknownStep, OnboardingEndpoints, type StepState } from '../../../contract/index.ts';
 import { type FlowStep, type LedgerStorage, recordClientStep } from '../../lib/index.ts';
 import type { Instant } from '@ferretry/std';
@@ -42,7 +45,10 @@ interface AnswerEnv {
   readonly current: { readonly storage: () => LedgerStorage | undefined; readonly now: () => Instant };
 }
 
-export function useAnswers(client: PluginClient, target: string | undefined, env: AnswerEnv) {
+/** How often one answer is sent by itself after one return of the machine. */
+const SENDS_PER_RETURN = 2;
+
+export function useAnswers(client: PluginClient, target: string | undefined, env: AnswerEnv, returns: number) {
   const [failed, setFailed] = useState<Readonly<Record<string, Unsaved>>>({});
   /** Each step's answer lane (one write in flight; a newer intent replaces the queued one). Replaced on every read. */
   const lanes = useRef(new Map<string, AnswerLane>());
@@ -139,8 +145,9 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
         if (step.key === PROJECT_SETUP_STEP) forgetProjectDraft(env.current.storage(), target);
       } else if (how === 'done' || how === 'found') {
         recordClientStep(env.current.storage(), step.plugin, step.id, daemon, env.current.now());
-        nowSaved(target, step.key);
       }
+      // Answered, or not needed on this device: nothing is left to say of it.
+      if (how !== 'later') nowSaved(target, step.key);
       // This device's own answers reach the closing summary from here (a machine step's come back from the machine).
       setOutcomes(known => ({ ...known, [step.key]: how }));
     },
@@ -158,19 +165,57 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
     },
     [record],
   );
-  const retryStep = useCallback(
-    (key: string): void => {
-      const unsaved = failed[key];
-      if (unsaved !== undefined) record(unsaved.step, unsaved.state);
-    },
-    [failed, record],
-  );
   const retrySave = useCallback((): void => {
     for (const unsaved of Object.values(failed)) record(unsaved.step, unsaved.state);
   }, [failed, record]);
+  const failedNow = useRef(failed);
+  failedNow.current = failed;
+  /** The return the sends are counted for, and each step's sends since. */
+  const sends = useRef({ returns: 0, of: new Map<string, number>() });
+  const sendAgain = useCallback(
+    async (due: readonly (readonly [string, Unsaved])[]): Promise<void> => {
+      const passes = (unsaved: Unsaved): boolean => unsaved.state === 'later' || unsaved.state === 'skipped';
+      const read = async () => await endpointsClient(OnboardingEndpoints, client).view({});
+      const view = due.some(([, unsaved]) => passes(unsaved))
+        ? await read()
+            .catch(read)
+            .catch(() => undefined)
+        : undefined;
+      for (const [key, unsaved] of due) {
+        // Answered anew meanwhile, or the run began again: the newer intent stands.
+        if (failedNow.current[key] !== unsaved) continue;
+        if (!passes(unsaved)) {
+          record(unsaved.step, unsaved.state);
+          continue;
+        }
+        // What the machine has could not be read: it stays named, with Try again.
+        if (view === undefined) continue;
+        const has = view.steps.find(step => `${step.plugin}.${step.id}` === key)?.state;
+        if (has !== 'done' && has !== 'found') {
+          record(unsaved.step, unsaved.state);
+          continue;
+        }
+        setFailed(known => Object.fromEntries(Object.entries(known).filter(([other]) => other !== key)));
+        setOutcomes(known => ({ ...known, [key]: has }));
+        if (target !== undefined) nowSaved(target, key);
+      }
+    },
+    [client, record, target],
+  );
+  useEffect(() => {
+    if (returns === 0) return;
+    if (sends.current.returns !== returns) sends.current = { returns, of: new Map() };
+    const { of } = sends.current;
+    const due = Object.entries(failed).filter(([key]) => (of.get(key) ?? 0) < SENDS_PER_RETURN);
+    if (due.length === 0) return;
+    for (const [key] of due) of.set(key, (of.get(key) ?? 0) + 1);
+    void sendAgain(due);
+  }, [failed, returns, sendAgain]);
   const settled = useCallback(
     (step: FlowStep, how: Settled, wrote: boolean): void => {
-      const first = !answeredNow.current.has(step.key);
+      // Left for later and landed after all counts as the first: it was this run's save.
+      const before = answeredNow.current.get(step.key);
+      const first = before === undefined || before === 'later';
       answer(step, how);
       if (first && how === 'done' && wrote) setApplied(known => new Set(known).add(step.key));
     },
@@ -198,7 +243,6 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
     answer,
     settled,
     tookOver,
-    retryStep,
     retrySave,
     reset,
   };

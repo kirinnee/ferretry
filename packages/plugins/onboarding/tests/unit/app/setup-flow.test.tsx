@@ -33,7 +33,7 @@ import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx
 import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
-import { endFinishing } from '../../../app/features/setup-flow/finishing.ts';
+import { endFinishing, finishingOf } from '../../../app/features/setup-flow/finishing.ts';
 import { leaveNotSaved, readNotSaved } from '../../../app/features/setup-flow/not-saved.ts';
 import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
@@ -310,7 +310,14 @@ function PickedPage({ step }: { readonly step: StepHost }): ReactNode {
   return <p data-picked="">{step.picked === undefined ? 'unanswered' : step.picked.join(',')}</p>;
 }
 
+/** A default that has nothing to do on this device, as Speed-ups while dictation is off. */
+function PassesPage({ step }: { readonly step: StepHost }): ReactNode {
+  useEffect(() => step.notNeeded(), [step]);
+  return null;
+}
+
 const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
+  'fake-pack.passes': step => <PassesPage step={step} />,
   'fake-pack.picked': step => <PickedPage step={step} />,
   'fake-pack.pick': step => <PickPage step={step} />,
   'fake-pack.alpha': step => <KindLikePage step={step} name="Alpha" />,
@@ -562,13 +569,15 @@ function setup(options: {
   };
   const harness = deviceViewHarness({ plugin: 'onboarding', fragments: [] });
   /** Every machine this device reaches; `reach(false)`: none of them for the moment, as while the shell reads a machine's list again. */
-  const reach = (on: boolean): void =>
+  const reach = (on: boolean, online = true, locked = false): void =>
     harness.setRows(
       on
         ? machines.map(machine =>
             fakeReachRow({
               daemon: machine.id,
               machine: machine.name,
+              online,
+              locked,
               client: must(clients.get(machine.id), 'a client'),
             }),
           )
@@ -1002,7 +1011,7 @@ describe('answers the machine did not take', () => {
       item.getAttribute('data-flow-unsaved-step'),
     );
 
-  it('keeps each failed answer per step to the end screen, which names them with a Try again', async () => {
+  it('keeps each failed answer per step to the end screen, which names them with one Try all again', async () => {
     const failSteps = new Set(['name', 'finish']);
     const run = setup({ failSteps });
     view = await mount(run.tree);
@@ -1010,21 +1019,142 @@ describe('answers the machine did not take', () => {
     await walkToEnd();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
     // choose and welcome were saved after name failed: they did not clear the name's failure.
-    expect(unsavedSteps()).toEqual(['onboarding.name', 'fake-pack.finish']);
+    const [, second = ''] = unsavedSteps();
+    expect(unsavedSteps()).toEqual(['Machine name', second]);
     expect(view.container.querySelector('[data-flow-end] [role="alert"]')?.textContent).toContain('2 answers');
-    // Retry one step: only that one leaves the list.
+    expect(view.container.querySelectorAll('[data-flow-retry-save]')).toHaveLength(1);
+    expect(view.container.querySelector('[data-flow-retry-save]')?.textContent).toBe('Try all again');
+    // Both are sent; only the one the machine took leaves the list.
     failSteps.delete('name');
-    await press('[data-flow-retry-save="onboarding.name"]');
+    await press('[data-flow-retry-save]');
     await settle();
-    expect(unsavedSteps()).toEqual(['fake-pack.finish']);
+    expect(unsavedSteps()).toEqual([second]);
+    expect(view.container.querySelector('[data-flow-retry-save]')?.textContent).toBe('Try again');
     expect(run.answers.filter(answer => answer.step === 'name')).toEqual([
       { daemon: A, plugin: 'onboarding', step: 'name', state: 'done' },
     ]);
     failSteps.delete('finish');
-    await press('[data-flow-retry-save="fake-pack.finish"]');
+    await press('[data-flow-retry-save]');
     await settle();
     expect(unsavedSteps()).toEqual([]);
     expect(view.container.querySelector('[data-onboarding-summary]')).not.toBeNull();
+  });
+
+  it('a machine that is away is said, with nothing to press, and what it did not take is sent by itself when it is back', async () => {
+    const failSteps = new Set(['name', 'finish']);
+    const run = setup({ failSteps });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    const says = (): string => view?.container.textContent ?? '';
+    await interact(() => run.reach(true, false));
+    await later(2_900);
+    expect(says()).not.toContain('This machine does not answer');
+    await later(200);
+    expect(says()).toContain('This machine does not answer');
+    expect(says()).toContain('This page goes on by itself when it is back.');
+    expect(says()).not.toContain('Checking this machine');
+    expect(unsavedSteps()).toHaveLength(2);
+    expect(view.container.querySelector('[data-flow-retry-save]')).toBeNull();
+    failSteps.clear();
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(unsavedSteps()).toEqual([]);
+    expect(says()).not.toContain('This machine does not answer');
+    expect(run.answers.filter(answer => ['name', 'finish'].includes(answer.step))).toHaveLength(2);
+  });
+
+  /** The walk to the end with one answer not saved, and the machine gone for good after it. */
+  const endThenAway = async (options: Parameters<typeof setup>[0], walk = walkToEnd) => {
+    const run = setup(options);
+    view = await mount(run.tree);
+    await settle();
+    await walk();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    return { run, sent: run.arrived.length };
+  };
+
+  it('the first send after the return may still be lost with the old connection: it is sent once more, and never a third time', async () => {
+    let lost = 0;
+    const { run, sent } = await endThenAway({
+      gate: async (_state, step) => {
+        if (step !== 'name' || lost === 2) return;
+        lost += 1;
+        throw new Error('the connection died');
+      },
+    });
+    expect(lost).toBe(1);
+    await interact(() => run.reach(true));
+    await later(200);
+    expect(lost).toBe(2);
+    expect(run.arrived.length - sent).toBe(2);
+    expect(unsavedSteps()).toEqual([]);
+    await view?.unmount();
+
+    const refused = await endThenAway({ failSteps: new Set(['name']) });
+    await interact(() => refused.run.reach(true));
+    await later(5_000);
+    expect(refused.run.arrived.length - refused.sent).toBe(2);
+    expect(unsavedSteps()).toHaveLength(1);
+    expect(view?.container.querySelector('[data-flow-retry-save]')).not.toBeNull();
+    // It is there again and one answer is open: nothing is "checked" for good.
+    expect(view?.container.textContent).not.toContain('Checking this machine');
+  });
+
+  it('a machine that is back but locked is sent nothing until it is unlocked', async () => {
+    const failSteps = new Set(['name']);
+    const { run, sent } = await endThenAway({ failSteps });
+    failSteps.clear();
+    await interact(() => run.reach(true, true, true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(sent);
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(run.arrived.length - sent).toBe(1);
+    expect(unsavedSteps()).toEqual([]);
+  });
+
+  it('a "later" that waited here never goes over what another device finished meanwhile', async () => {
+    for (const elsewhere of [true, false]) {
+      const machine = fakeDaemon(A, 'Studio');
+      const failSteps = new Set(['welcome']);
+      const { run, sent } = await endThenAway({ machines: [machine], failSteps }, async () => {
+        await next(); // name
+        await settle();
+        await click('Skip for now'); // welcome
+        await settle();
+        await walkToEnd();
+      });
+      expect(unsavedSteps()).toHaveLength(1);
+      if (elsewhere) {
+        const steps = machine.steps as unknown as { id: string; state: string }[];
+        for (const [index, step] of steps.entries())
+          if (step.id === 'welcome') steps[index] = { ...step, state: 'done' };
+      }
+      failSteps.clear();
+      await interact(() => run.reach(true));
+      await later(100);
+      expect(run.arrived.slice(sent)).toEqual(elsewhere ? [] : [{ step: 'welcome', state: 'later' }]);
+      expect(unsavedSteps()).toEqual([]);
+      await view?.unmount();
+    }
+  });
+
+  it('a short drop sends nothing again and says nothing', async () => {
+    const failSteps = new Set(['name']);
+    const run = setup({ failSteps });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    const sent = run.arrived.length;
+    await interact(() => run.reach(true, false));
+    await later(1_000);
+    await interact(() => run.reach(true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(sent);
+    expect(view.container.textContent).not.toContain('This machine does not answer');
+    expect(unsavedSteps()).toHaveLength(1);
   });
 
   it('one successful answer does not clear an earlier failure on the page either', async () => {
@@ -2297,7 +2427,7 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
   /** The first ferret has started and the setup is at its end, with these defaults still to settle; `gate` holds the machine's replies. */
   const CHAT = '/d/fy_daemon_a/ferrets/f1/chat';
   const toTheFerret = async (
-    defaults: readonly (readonly [plugin: string, id: string, title: string])[],
+    defaults: readonly (readonly [plugin: string, id: string, title: string, side?: 'client'])[],
     options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps'> = {},
   ) => {
     window.history.replaceState(null, '', '/d/fy_daemon_a/onboarding/setup');
@@ -2309,16 +2439,16 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     return run;
   };
   const finishingSetup = (
-    defaults: readonly (readonly [plugin: string, id: string, title: string])[],
+    defaults: readonly (readonly [plugin: string, id: string, title: string, side?: 'client'])[],
     options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps' | 'holdSteps'> = {},
   ) => {
     const base = atlas();
-    const steps = defaults.map(([plugin, id, title], index) => ({
+    const steps = defaults.map(([plugin, id, title, side], index) => ({
       plugin,
       id,
       title,
       order: 60 + index,
-      side: 'daemon' as const,
+      side: side ?? ('daemon' as const),
       stepHost: true as const,
       asked: false as const,
       state: 'pending' as const,
@@ -2502,6 +2632,47 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
       } finally {
         defaults.hold = undefined;
       }
+    });
+  });
+
+  it('a device step that is not needed after all is not said to be unsaved any more', async () => {
+    await asFerretStarts(async () => {
+      leaveNotSaved(A, new Map([['fake-pack.passes', 'Speed-ups']]));
+      const held: (() => void)[] = [];
+      await toTheFerret(
+        [
+          ['fake-pack', 'passes', 'Speed-ups', 'client'],
+          ['lessons', 'lessons', 'Lessons'],
+        ],
+        { gate: () => new Promise<void>(resolve => held.push(resolve)) },
+      );
+      await later(100);
+      expect(waiting()).toBe(true);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('a record the machine refused brings the closing page, and Try again waits anew instead of leaving at once', async () => {
+    await asFerretStarts(async () => {
+      const failSteps = new Set(['lessons']);
+      let hold = false;
+      await toTheFerret([['lessons', 'lessons', 'Lessons']], {
+        failSteps,
+        gate: () => (hold ? new Promise<void>(() => undefined) : Promise.resolve()),
+      });
+      await later(100);
+      expect(waiting()).toBe(false);
+      expect(finishingOf(A)).toBeUndefined();
+      await later(20_000);
+      failSteps.clear();
+      hold = true;
+      await press('[data-flow-retry-save]');
+      await later(500);
+      expect(waiting()).toBe(true);
+      expect(window.location.pathname).not.toBe(CHAT);
+      await later(9_100);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Lessons']);
     });
   });
 

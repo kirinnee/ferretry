@@ -17,7 +17,7 @@ import { type ReactNode, useMemo } from 'react';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import type { RuntimesRead } from './runtimes-made.ts';
 import type { StandingRow } from '../permissions/permissions-model.ts';
-import { DefaultsSummary } from './defaults-summary.tsx';
+import { DefaultsSummary, stepName } from './defaults-summary.tsx';
 import { leftToFinish, SetupSummary } from './setup-summary.tsx';
 import { RouterLink } from '../../views/steps-screen.tsx';
 import { addProjectHref, continueConversationHref, projectAction } from '../stepper/project-action.ts';
@@ -46,6 +46,7 @@ export function EndPage({
   unsaved = [],
   runtimesRead = 'made',
   onRetry,
+  away = false,
   offers = [],
   permissionsStanding,
   optionalTools,
@@ -57,9 +58,11 @@ export function EndPage({
   readonly opens?: { readonly label: string; readonly href: string } | undefined;
   readonly onBack: (() => void) | undefined;
   readonly summary: readonly SummaryStep[];
-  /** Answers the machine did not take: each is named, with its own Try again. */
+  /** Answers the machine did not take: each is named as the setup names it, with one button that sends them all again. */
   readonly unsaved?: readonly Unsaved[];
-  readonly onRetry?: (key: string) => void;
+  readonly onRetry?: () => void;
+  /** The machine has not been online for a while: the page says so, and what is left goes on by itself when it is back. */
+  readonly away?: boolean;
   /** The offers this page makes, by step key (`projects.github`): a card each, drawn after the summary. */
   readonly offers?: readonly string[];
   /** Where the machine's runtime check stands: until it has answered (or when it could not), the heading claims nothing. */
@@ -87,17 +90,24 @@ export function EndPage({
   // The runtime check decides "ready": while it is out (steps pending) or when it failed, the page says only that it is done.
   const failedRead = runtimesRead === 'unread' && summary.some(step => step.plugin === 'runtimes');
   const unsure = summary.some(step => step.state === 'pending') || failedRead;
-  const heading = unsure
-    ? { title: 'Done', line: failedRead ? "Could not check this machine's runtimes." : 'Checking this machine…' }
-    : left.length === 0
-      ? { title: "You're set.", line: 'Your machine is ready.' }
-      : { title: 'Setup is partly done', line: `Still to finish: ${left.join(', ')}.` };
+  // Only while something still needs the machine: a setup that is all saved stays "You're set."
+  const waiting = away && (unsure || unsaved.length > 0);
+  const notSaved = [...new Set(unsaved.map(item => stepName(item.step)))];
+  const heading = waiting
+    ? { title: 'This machine does not answer', line: 'It is offline. This page goes on by itself when it is back.' }
+    : unsaved.length > 0 && unsure && !failedRead
+      ? { title: 'Setup is partly done', line: 'Some of your answers are not saved yet.' }
+      : unsure
+        ? { title: 'Done', line: failedRead ? "Could not check this machine's runtimes." : 'Checking this machine…' }
+        : left.length === 0
+          ? { title: "You're set.", line: 'Your machine is ready.' }
+          : { title: 'Setup is partly done', line: `Still to finish: ${left.join(', ')}.` };
   const home = (): void => router?.navigate(opens?.href ?? daemonHomeHref(daemon));
   return (
     <StepPageFrame
       title={heading.title}
       line={heading.line}
-      pose={unsure ? 'think' : left.length === 0 ? 'cheer' : 'sit'}
+      pose={unsure || waiting ? 'think' : left.length === 0 ? 'cheer' : 'sit'}
       {...(onBack === undefined ? {} : { back: { onClick: onBack } })}
       next={{ label: opens?.label ?? 'Open this machine', onClick: home }}
     >
@@ -105,25 +115,33 @@ export function EndPage({
         {unsaved.length === 0 ? null : (
           <div className="fy-sf-unsaved fy-sf-unsaved--end" data-flow-unsaved="">
             <p role="alert" className="fy-sf-note">
-              {unsaved.length === 1 ? 'This answer was not saved:' : `${unsaved.length} answers were not saved:`}
+              {notSaved.length === 1 ? 'This answer was not saved:' : `${notSaved.length} answers were not saved:`}
             </p>
             <ul className="fy-sf-unsaved__list">
-              {unsaved.map(item => (
-                <li key={item.step.key} data-flow-unsaved-step={item.step.key}>
-                  <span>{item.step.title}</span>
-                  <Button size="sm" onClick={() => onRetry?.(item.step.key)} data-flow-retry-save={item.step.key}>
-                    Try again
-                  </Button>
+              {notSaved.map(name => (
+                <li key={name} data-flow-unsaved-step={name}>
+                  {name}
                 </li>
               ))}
             </ul>
+            {waiting ? null : (
+              <Button size="sm" onClick={onRetry} data-flow-retry-save="">
+                {notSaved.length === 1 ? 'Try again' : 'Try all again'}
+              </Button>
+            )}
           </div>
         )}
         <SetupSummary daemon={daemon} steps={summary} />
         <p className="fy-end__note" data-flow-end-conversations="">
           {PAST_CONVERSATIONS_LINE}
         </p>
-        <DefaultsSummary daemon={daemon} steps={summary} standing={permissionsStanding} onTakeOver={onTakeOver} />
+        <DefaultsSummary
+          daemon={daemon}
+          steps={summary}
+          standing={permissionsStanding}
+          still={waiting || unsaved.length > 0}
+          onTakeOver={onTakeOver}
+        />
         {lateInstalls === undefined ? null : (
           <p className="fy-end__note" role="status" data-flow-end-late-installs="">
             {lateInstalls}
