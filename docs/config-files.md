@@ -1065,6 +1065,14 @@ test where changing the value changes nothing. One proof is "not sure" and gets 
 registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` (the Warden stops no background job and does not move a ferret while background jobs that block the move are running). A page that draws one of them says "not in
 effect yet" beside it. No stored value is dropped.
 
+**Loops.** `loops.yaml` `usdPerDay`, `runsPerDay`, `startsPerMinute` and `queueMax`, and in `loop-projects/<project>.yaml` `run.usd`, `perLoop.*`,
+`haltAfter`, `selfHalt`, `usdPerDay` and `runsPerDay` are saved, shown and held, but the round runner is told only `concurrentRuns` and
+`run.minutes`; `effectiveLimits` has no caller. Today that matters little because no round starts by itself (a loop file's triggers are
+drawn, never fired; a round opens only when the owner or the lead ferret asks, and `tests/unit/round-starts-guard.test.ts` turns red the
+day that changes). A round started by hand is stopped by a login that is off or over its limit in `usage.yaml` (a new ferret is refused),
+`run.minutes`, `concurrentRuns` and the round breaker; it is not stopped by those dollar and run limits, nor by `work.yaml`'s daily limit, which
+only holds back what the Board starts itself. `fy loop settings` and the file check say so in the same words.
+
 ## Copy and Export
 
 Because the files are the settings, moving settings between machines is moving files — minus secrets, which
