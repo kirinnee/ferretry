@@ -120,7 +120,19 @@ export function undoFace(): void {
 }
 
 let started: ReturnType<LookStore['decideStart']> | undefined;
-const LOADED_AT_LOOK = globalThis.location?.pathname === '/look';
+/**
+ * The address the DOCUMENT was loaded with: the navigation entry of the browser does not change with pushState, and this module may be
+ * evaluated (a late chunk) after the router has already moved on. The page's own location is the fallback.
+ */
+const loadedPath = (): string | undefined => {
+  try {
+    const entry = globalThis.performance?.getEntriesByType?.('navigation')?.[0];
+    if (entry !== undefined) return new URL(entry.name).pathname;
+  } catch {
+    // fall through to the location
+  }
+  return globalThis.location?.pathname;
+};
 
 /**
  * What this page opened in, decided ONCE per page (a second call, a re-render or React's double render gets the same answer and
@@ -129,7 +141,7 @@ const LOADED_AT_LOOK = globalThis.location?.pathname === '/look';
 export function startOfPage(pathname: string): ReturnType<LookStore['decideStart']> {
   if (started !== undefined) return started;
   // `/look` is the way back and must always work: the address the page was LOADED at counts, also when the router has already moved on.
-  started = lookStore.decideStart(LOADED_AT_LOOK ? '/look' : pathname);
+  started = lookStore.decideStart(loadedPath() === '/look' ? '/look' : pathname);
   if (started.mode === 'normal' && started.note !== undefined && started.note !== 'address') {
     notice = { kind: 'start', note: started.note };
   }
