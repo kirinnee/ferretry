@@ -61,10 +61,23 @@ export async function launchEnvironment(
   const flag = packLaunchDefault(config, facts);
   if (flag !== '1') return { FY_PACK: flag };
   // A routing line that cannot be worked out drops the LINE only: Pack mode stays on, and the ferret is told the line is missing.
+  // BOTH keys are always set, so a shell's export can never supply the one that is missing.
   try {
-    return { FY_PACK: flag, FY_PACK_ROUTING: await routingLine() };
+    return { FY_PACK: flag, FY_PACK_ROUTING: await routingLine(), FY_PACK_ROUTING_FAILED: '0' };
   } catch {
     warn("Pack mode's routing line could not be worked out for a launch: Pack mode stays on without it");
-    return { FY_PACK: flag, FY_PACK_ROUTING_FAILED: '1' };
+    return { FY_PACK: flag, FY_PACK_ROUTING: '', FY_PACK_ROUTING_FAILED: '1' };
   }
+}
+
+/** Work that may not take longer than `ms`: past it, it fails with 'too slow' (the clock is the daemon's, passed in). */
+export function withinTime<T>(
+  work: Promise<T>,
+  ms: number,
+  after: (ms: number, fn: () => void) => () => void,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cancel = after(ms, () => reject(new Error('too slow')));
+    work.then(resolve, reject).finally(cancel);
+  });
 }

@@ -37,17 +37,17 @@ export interface CompactAtSaved {
 export function CompactAtForm({
   current,
   following,
-  unused,
+  standing,
   window,
   host,
   save,
 }: {
   /** This ferret's own value; absent when it follows its login's default. */
   readonly current: CompactAt | undefined;
-  /** What it uses now when it has none of its own — the login's default, or Auto. */
-  readonly following: CompactAt;
-  /** Why its own value is not used, when its last launch left it out: said for as long as that value is the one chosen. */
-  readonly unused?: string;
+  /** What it uses now when it has none of its own; `undefined` when that is not known, and then no choice is marked. */
+  readonly following: CompactAt | undefined;
+  /** The daemon's words on what holds now (no size of its own, or one that is not used): said until something else is chosen. */
+  readonly standing?: string;
   /** The model's window, when known, for the custom box's hint. */
   readonly window: number | undefined;
   readonly host: CompactAtFormHost;
@@ -55,7 +55,7 @@ export function CompactAtForm({
 }) {
   const id = useId();
   const shown = current ?? following;
-  const [choice, setChoice] = useState<CompactAtChoice>(choiceFor(shown));
+  const [choice, setChoice] = useState<CompactAtChoice | undefined>(shown === undefined ? undefined : choiceFor(shown));
   const [custom, setCustom] = useState(
     typeof shown === 'number' && choiceFor(shown) === 'custom' ? formatTokens(shown) : '',
   );
@@ -72,7 +72,7 @@ export function CompactAtForm({
     return { ok: true, value: Number(choice) };
   };
   const parsed = wanted();
-  const unchanged = parsed.ok && parsed.value === shown;
+  const unchanged = choice === undefined || (parsed.ok && parsed.value === shown);
 
   const run = async (target: CompactAt): Promise<void> => {
     if (lock.current) return;
@@ -93,12 +93,13 @@ export function CompactAtForm({
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (unchanged) return;
     if (!parsed.ok) {
       setError(parsed.reason);
       return;
     }
     setError(null);
-    if (!unchanged) await run(parsed.value);
+    await run(parsed.value);
   };
 
   const options: ReadonlyArray<{ readonly value: CompactAtChoice; readonly label: string }> = [
@@ -115,7 +116,7 @@ export function CompactAtForm({
       noValidate
       onSubmit={event => void submit(event)}
     >
-      <fieldset className="fy-action-form__fieldset">
+      <fieldset aria-describedby={`${id}-note`} className="fy-action-form__fieldset">
         <legend className="fy-action-form__label">Compact memory at</legend>
         <div className="fy-segmented">
           {options.map(option => (
@@ -165,11 +166,11 @@ export function CompactAtForm({
           />
         </FormField>
       ) : null}
-      <p className="fy-action-form__note">
-        {current === undefined && following !== 'auto'
+      <p className="fy-action-form__note" id={`${id}-note`}>
+        {current === undefined && following !== undefined && following !== 'auto'
           ? `Following this login’s default (${describeCompactAt(following)}). `
           : ''}
-        {unchanged && unused !== undefined ? unused : 'Takes effect when the ferret restarts.'}
+        {unchanged && standing !== undefined ? standing : 'Takes effect when the ferret restarts.'}
       </p>
       <FormFailure message={failure} />
       <FormFoot disabled={unchanged} onCancel={host.close} submitLabel="Save" submitting={submitting} />
