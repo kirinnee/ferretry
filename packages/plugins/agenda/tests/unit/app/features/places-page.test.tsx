@@ -197,7 +197,17 @@ describe('the Inbox', () => {
 
   it('offers Review, never Approve, on an approval with a card of its own: the tap opens the page and sends nothing', async () => {
     const { root, world, opened } = await draw(
-      { open: [row(1, { title: 'Approve 3 commands in app', type: 'permission', raiser: 'mcp', from: 'ferret-1' })] },
+      {
+        open: [
+          row(1, {
+            title: 'Approve 3 commands in app',
+            type: 'permission',
+            raiser: 'mcp',
+            raisedBy: 'daemon',
+            from: 'ferret-1',
+          }),
+        ],
+      },
       'inbox',
     );
     expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Review');

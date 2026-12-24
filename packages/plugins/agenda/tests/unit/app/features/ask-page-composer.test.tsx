@@ -179,6 +179,27 @@ describe('the composer under an open ask', () => {
     expect(root.textContent).toContain('forty two');
   });
 
+  it('an opened NOTICE asks nothing: no "What I need from you", only Got it; "…" keeps Copy link and has no Skip', async () => {
+    const { root } = await open({ type: 'notice' });
+    expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('Got it');
+    expect(root.textContent).not.toContain('What I need from you');
+    expect(root.querySelector('[data-ask-about="need"]')).toBeNull();
+    expect(root.querySelector('[data-answer="got-it"]')).not.toBeNull();
+    await click(root, '[data-ask-more]');
+    const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
+    expect(items).toContain('Copy link');
+    expect(items).not.toContain('Skip');
+  });
+
+  it('a choice keeps its "What I need from you" heading and its Skip', async () => {
+    const { root } = await open(CHOICE);
+    expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
+    expect(root.querySelector('[data-ask-about="need"]')).not.toBeNull();
+    await click(root, '[data-ask-more]');
+    const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
+    expect(items).toContain('Skip');
+  });
+
   it('quotes a part into the composer after what is already typed, and sends nothing', async () => {
     const { root, box, posts } = await open(CHOICE);
     box.draft = 'Hello';
@@ -194,10 +215,10 @@ describe('the composer under an open ask', () => {
     expect(box.draft).toContain('> What I need from you: Pick one place.');
     const pressEscape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     // An open menu takes the key for itself.
-    await click(root, '[data-ask-later]');
-    await interact(() => void root.querySelector('[data-ask-later]')?.dispatchEvent(pressEscape()));
+    await click(root, '[data-ask-more]');
+    await interact(() => void root.querySelector('[data-ask-more]')?.dispatchEvent(pressEscape()));
     expect(box.closed).toBe(0);
-    expect(root.querySelector('[data-ask-later]')?.getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector('[data-ask-more]')?.getAttribute('aria-expanded')).toBe('false');
     await interact(() => void root.querySelector('[data-recommended]')?.dispatchEvent(pressEscape()));
     expect(box.closed).toBe(1);
   });
@@ -249,6 +270,21 @@ describe('the composer under an open ask', () => {
     await spin();
     expect(posts()).toHaveLength(1);
     expect(box.draft).toBe('');
+  });
+
+  it('a reply that comes after the owner left never takes them away from what they opened since', async () => {
+    const { world, box } = await open({ type: 'reply' });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    world.daemon.routes = { 'POST /v1/ferrets/:ferretId/agenda': () => held.then(() => ({})) };
+    box.draft = 'Sunday Table';
+    await interact(() => (box.props.answerForm as () => void)());
+    // The owner closes the page while the answer is on its way (another item opens in its place).
+    await mounted?.unmount();
+    mounted = null;
+    release();
+    await spin();
+    expect(box.closed).toBe(0);
   });
 
   it('sends a question about a part as a message, never as the answer, until the owner says it is the answer', async () => {
@@ -392,6 +428,51 @@ describe('the composer under an open ask', () => {
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-2', reply: { type: 'choice', choice: 'approve' } }]);
   });
 
+  it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'allow', label: 'Overwrite' },
+        { id: 'deny', label: 'Keep' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda' }, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          request: { match: { yes: 'allow', text: 'garden-plan' } },
+          agenda: {
+            premise: 'A plan.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    const word = root.querySelector('[data-ask-confirm-word]') as HTMLInputElement;
+    await type('do it tonight');
+    // Words in the message box are never taken for the word.
+    await click(root, '[data-answer="allow"]');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    await typeInto(word, 'garden-plan');
+    await click(root, '[data-answer="allow"]');
+    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
+    await typeInto(word, 'garden');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    expect(posts()).toEqual([]);
+    await typeInto(word, 'garden-plan');
+    await click(root, '[data-answer="allow"]');
+    await click(root, { text: 'pick without them' });
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },
+    ]);
+  });
+
   it('holds the answers until the ferret’s notes for THIS version are read, and says when they could not be', async () => {
     const { root, world, posts } = await open(CHOICE, [{ name: 'Where we are', body: 'One copy is safe.' }]);
     expect(root.textContent).toContain('One copy is safe.');
@@ -425,16 +506,21 @@ describe('the composer under an open ask', () => {
     const { root } = await open({ type: 'input', raiser: 'vault', raiseKey: `vault.input:${'a'.repeat(32)}` });
     expect(root.querySelector('[data-stand-in-composer]')).toBeNull();
     expect(root.querySelector('textarea')).toBeNull();
-    expect(root.querySelector('[data-ask-skip]')).not.toBeNull();
+    expect(root.querySelector('[data-ask-more]')).not.toBeNull();
   });
 
   describe('Skip and Not needed', () => {
+    /** Presses an item of the "…" menu on top of the page. */
+    const fromMenu = async (root: ParentNode, text: string): Promise<void> => {
+      await click(root, '[data-ask-more]');
+      await click(document.body, { text });
+    };
     const NOT_NEEDED = { action: 'dismiss', id: 'A1', askVersion: 1 };
 
     it('Skip goes back and sends nothing: the item stays open, and the words stay in the box', async () => {
       const { root, box, posts } = await open({ type: 'yesno' });
       box.draft = 'half a thought';
-      await click(root, '[data-ask-skip]');
+      await fromMenu(root, 'Skip');
       expect(box.closed).toBe(1);
       await mounted?.unmount();
       mounted = null;
@@ -444,17 +530,13 @@ describe('the composer under an open ask', () => {
 
     it('Not needed asks once more, with the focus on the harmless answer, and sends nothing when it is kept or left', async () => {
       const { root, posts } = await open({ type: 'yesno' });
-      await interact(() => {
-        const button = root.querySelector<HTMLButtonElement>('[data-ask-not-needed]');
-        button?.click();
-        button?.click();
-      });
+      await fromMenu(root, 'Not needed');
       expect(root.querySelector('[data-ask-closing]')?.textContent).toContain('Close it without an answer?');
       expect(document.activeElement).toBe(root.querySelector('[data-ask-keep]'));
       await click(root, '[data-ask-keep]');
       expect(root.querySelector('[data-ask-closing]')).toBeNull();
-      expect(root.querySelector('[data-ask-not-needed]')).not.toBeNull();
-      await click(root, '[data-ask-not-needed]');
+      await fromMenu(root, 'Not needed');
+      expect(root.querySelector('[data-ask-closing]')).not.toBeNull();
       await mounted?.unmount();
       mounted = null;
       await spin();
@@ -464,7 +546,7 @@ describe('the composer under an open ask', () => {
     it('closes it once, with the words that were typed', async () => {
       const { root, box, posts } = await open({ type: 'yesno' });
       box.draft = 'we moved on';
-      await click(root, '[data-ask-not-needed]');
+      await fromMenu(root, 'Not needed');
       await interact(() => {
         const button = root.querySelector<HTMLButtonElement>('[data-ask-close-it]');
         button?.click();
@@ -474,12 +556,14 @@ describe('the composer under an open ask', () => {
       await spin();
       expect(posts().map(each => each.body)).toEqual([{ ...NOT_NEEDED, note: 'we moved on' }]);
       expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Closed as not needed.');
+      // The machine has it: the page leaves by itself.
+      expect(box.closed).toBe(1);
       expect(box.draft).toBe('');
     });
 
     it('takes the question away when the item is rewritten: only words on screen are ever closed', async () => {
       const { root, posts, world } = await open({ type: 'yesno' });
-      await click(root, '[data-ask-not-needed]');
+      await fromMenu(root, 'Not needed');
       world.daemon.asks.A1 = full(1, { from: FERRET, type: 'yesno', version: 2, title: 'Another question' });
       await interact(() => world.changed());
       await waitFor(() => root.querySelector('[data-ask-closing]') === null, 'the question taken away');

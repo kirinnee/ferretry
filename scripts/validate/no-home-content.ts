@@ -180,6 +180,151 @@ export const loadHome = (home: string): HomeLines => {
   return { lines, notCompared, existing, read };
 };
 
+export const MIN_NAME = 4;
+
+/** What a name is compared as: lower case, and a space, `-`, `_` or `.` between words all the same (a label `Zebrafish Main` and a file `zebrafish-main.json`). */
+export const canon = (text: string): string => text.toLowerCase().replace(/[\s_.-]+/gu, ' ');
+
+/** The value after `label:`: quoted (`"` or `'`) or plain up to a comment. Nothing else of the line is kept. */
+const fieldValue = (rest: string): string | undefined => {
+  const text = rest.trim();
+  if (text.startsWith('"')) return /^"((?:[^"\\]|\\.)*)"/u.exec(text)?.[1]?.replace(/\\(["\\])/gu, '$1');
+  if (text.startsWith("'")) return /^'((?:[^']|'')*)'/u.exec(text)?.[1]?.replace(/''/gu, "'");
+  const plain = text.replace(/[ \t]+#.*$/u, '').trim();
+  return plain === '' ? undefined : plain;
+};
+
+/**
+ * The names a login or runtime file gives itself. The real files hold `label:` (the name a person typed and sees; `LoginFileSchema` and
+ * `RuntimeFileSchema` in packages/plugins/{logins,runtimes}/contract); `name:` is kept for any file that has one. Top-level keys only.
+ */
+const nameFields = (text: string): string[] =>
+  [...text.matchAll(/^(?:label|name):(.*)$/gmu)]
+    .map(found => fieldValue(found[1] ?? ''))
+    .filter((value): value is string => value !== undefined);
+
+/** Where the logins and runtimes of both homes (version 4 and 5) keep one file each. */
+const NAME_FOLDERS = [
+  '.ferretry/config/logins',
+  '.ferretry/config/runtimes',
+  '.ferretry5/config/logins',
+  '.ferretry5/config/runtimes',
+];
+
+/**
+ * The names of the person's logins and runtimes, read at run time: a file's own name and its `name:` field, nothing else of a file. A
+ * file that looks like a credential (`cred`, `token`, `secret`, `auth` in its name) is not read and not named. Kept in memory only.
+ */
+export const loadNames = (home: string): string[] => {
+  const names = new Set<string>();
+  const add = (raw: string | undefined): void => {
+    const text = raw === undefined ? undefined : canon(raw.trim()).trim();
+    if (text === undefined || text.length < MIN_NAME || text.length > 80 || /\p{Cc}/u.test(text)) return;
+    if (
+      (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < MIN_NAME ||
+      /^\d+$/u.test(text) ||
+      ['null', 'true', 'false'].includes(text)
+    )
+      return;
+    names.add(text);
+  };
+  for (const folder of NAME_FOLDERS) {
+    let entries: string[];
+    try {
+      entries = readdirSync(join(home, folder));
+    } catch {
+      continue; // no such folder: another version, another computer
+    }
+    for (const entry of entries) {
+      if (/cred|token|secret|auth/iu.test(entry)) continue;
+      add(entry.replace(/\.(?:ya?ml|json|toml)$/u, ''));
+      if (!/\.ya?ml$/u.test(entry)) continue;
+      try {
+        const path = join(home, folder, entry);
+        if (statSync(path).size <= 65_536) for (const value of nameFields(readFileSync(path, 'utf8'))) add(value);
+      } catch {
+        /* unreadable: its own name stays */
+      }
+    }
+  }
+  return [...names];
+};
+
+/** One whole-word, case-insensitive match for any of the names (a name inside a longer word does not match). */
+export const nameRegex = (names: readonly string[]): RegExp | undefined =>
+  names.length === 0
+    ? undefined
+    : new RegExp(
+        `(?<![\\p{L}\\p{N}])(?:${[...names]
+          .sort((a, b) => b.length - a.length)
+          .map(name => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/ /gu, '[\\s_.-]+'))
+          .join('|')})(?![\\p{L}\\p{N}])`,
+        'iu',
+      );
+
+/** Every different name a line holds, lower case (the line is never kept). */
+export const namesIn = (text: string, names: RegExp): string[] => [
+  ...new Set([...text.matchAll(new RegExp(names.source, 'giu'))].map(found => canon(found[0]))),
+];
+
+/** Where a made-up key belongs to the story: scenes, fixtures, tests and docs. A key-shaped line elsewhere is not looked at. */
+export const KEY_PATH =
+  /(?:^|\/)(?:tests?|__tests__|fixtures?|scenes?|docs?|testing|realworld|mocks?)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$|\.mdx?$/u;
+/** A line that says it is pretend is not a finding: write `sk-example-not-a-key`. */
+const PRETEND = /example|fake|not-a-key|notakey/iu;
+/** The usual beginnings of a real key or token. */
+const KEY_SHAPES: readonly RegExp[] = [
+  /\bsk-[A-Za-z0-9_-]{16,}/u,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/u,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/u,
+  /\bxox[abeprs]-[A-Za-z0-9-]{10,}/u,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/u,
+];
+
+const entropy = (text: string): number => {
+  const counts = new Map<string, number>();
+  for (const char of text) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) bits -= (count / text.length) * Math.log2(count / text.length);
+  return bits;
+};
+
+/**
+ * Whether a line holds key-shaped text that does not say it is pretend: a usual key beginning (sk-, ghp_, xoxb-, AKIA, a JWT) or a
+ * run of 32 or more letters, digits, - or _ that mixes upper case, lower case and digits and is not an ordinary word (entropy 4 bits a
+ * character or more; a hex string is a hash, not a key). Pure; never returns the text.
+ */
+export const keyShaped = (text: string): boolean => {
+  // The mark must stand in the key itself: `api.example.com` elsewhere on the line says nothing about the key.
+  for (const shape of KEY_SHAPES)
+    for (const found of text.matchAll(new RegExp(shape.source, 'gu'))) if (!PRETEND.test(found[0])) return true;
+  for (const run of text.match(/[A-Za-z0-9_-]{32,}/gu) ?? []) {
+    if (PRETEND.test(run)) continue;
+    if (/^[0-9a-f]+$/u.test(run) || /^[0-9A-F]+$/u.test(run)) continue;
+    if (!/[a-z]/u.test(run) || !/[A-Z]/u.test(run) || !/\d/u.test(run)) continue;
+    if (entropy(run) >= 4) return true;
+  }
+  return false;
+};
+
+export interface KeyWarning {
+  readonly commit: string;
+  readonly path: string;
+  readonly line: number;
+  /** The trimmed line. Kept in memory for the base check; never printed. */
+  readonly form: string;
+}
+
+export interface Warning {
+  readonly commit: string;
+  readonly path: string;
+  /** 0 = the file's own name */
+  readonly line: number;
+  /** The matched name, lower case. Kept in memory for the base check; never printed. */
+  readonly name: string;
+}
+
 /** What a hit stands in. A file line has the repo path; the rest have a fixed word, so the refusal never repeats the text. */
 export const MESSAGE = 'commit-message';
 export const TAG_MESSAGE = 'tag-message';
@@ -204,6 +349,8 @@ export interface NotCompared {
 export interface ScanResult {
   readonly hits: Hit[];
   readonly notCompared: NotCompared[];
+  readonly warnings: Warning[];
+  readonly keys: KeyWarning[];
 }
 
 const unquote = (text: string): string =>
@@ -222,8 +369,14 @@ export interface Scanner {
  * What it cannot compare is collected, not passed in silence: a binary file, a file with more added lines than MAX_FILE_ADDED, and
  * any path with a line over MAX_LINE characters.
  */
-export const createScanner = (home: ReadonlyMap<string, string>): Scanner => {
+export const createScanner = (home: ReadonlyMap<string, string>, names?: RegExp): Scanner => {
   const hits: Hit[] = [];
+  const warnings: Warning[] = [];
+  const keys: KeyWarning[] = [];
+  const warn = (path: string, line: number, text: string): void => {
+    if (names === undefined) return;
+    for (const name of namesIn(text, names)) warnings.push({ commit, path, line, name });
+  };
   const skipped = new Map<string, NotCompared>();
   const skip = (path: string, why: string): void => {
     skipped.set(`${path}\0${why}`, { path, why });
@@ -262,6 +415,7 @@ export const createScanner = (home: ReadonlyMap<string, string>): Scanner => {
       if (!inHunk && line.startsWith('+++ ')) {
         const name = unquote(line.slice(4));
         path = name === '/dev/null' ? '' : name.replace(/^b\//u, '');
+        if (path !== '') warn(path, 0, path);
         return;
       }
       if (!inHunk && (line.startsWith('Binary files ') || line === 'GIT binary patch')) {
@@ -288,19 +442,21 @@ export const createScanner = (home: ReadonlyMap<string, string>): Scanner => {
       skip(path, `a line over ${MAX_LINE} characters`);
       return;
     }
+    warn(path, number, text);
     for (const form of forms(text)) {
       const label = home.get(form);
       if (label !== undefined) {
         hits.push({ commit, path, line: number, label, form });
-        break;
+        return; // a copy of a home line is red already: no second word about the same line
       }
     }
+    if (KEY_PATH.test(path) && keyShaped(text)) keys.push({ commit, path, line: number, form: text.trim() });
   };
-  return { push, finish: () => ({ hits, notCompared: [...skipped.values()] }) };
+  return { push, finish: () => ({ hits, notCompared: [...skipped.values()], warnings, keys }) };
 };
 
-export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, string>): ScanResult => {
-  const scanner = createScanner(home);
+export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, string>, names?: RegExp): ScanResult => {
+  const scanner = createScanner(home, names);
   for (const line of diff) scanner.push(line);
   return scanner.finish();
 };
@@ -330,6 +486,24 @@ export const scanMessage = (
     }
   }
   return hits;
+};
+
+/** The lines of a message that hold the name of a login or runtime (never the name itself). */
+export const scanMessageNames = (
+  text: string,
+  names: RegExp,
+  commit: string,
+  path: string,
+  skipComments = false,
+): Warning[] => {
+  const warnings: Warning[] = [];
+  const rows = text.split('\n');
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index] ?? '';
+    if ((skipComments && row.startsWith('#')) || row.length > MAX_LINE) continue;
+    for (const name of namesIn(row, names)) warnings.push({ commit, path, line: index + 1, name });
+  }
+  return warnings;
 };
 
 /** What a name is compared as: letters and digits only, lower case (`fix/never-leave-a-half-finished-sentence` equals the sentence). */
@@ -436,9 +610,9 @@ const gitText = async (args: string[]): Promise<{ text: string; code: number }> 
 };
 
 /** Streams the diff through the scanner: nothing is held but the hits. */
-const gitScan = async (args: string[], home: ReadonlyMap<string, string>): Promise<ScanResult> => {
+const gitScan = async (args: string[], home: ReadonlyMap<string, string>, names?: RegExp): Promise<ScanResult> => {
   const child = spawnGit(args);
-  const scanner = createScanner(home);
+  const scanner = createScanner(home, names);
   for await (const line of linesOf(child.stdout)) scanner.push(line);
   const code = await child.exited;
   if (code !== 0) throw new Error(`git ${args[0] ?? ''} failed (exit ${code})`);
@@ -454,6 +628,28 @@ const baseLinesOf = async (trees: readonly string[], forms_: readonly string[]):
   );
   if (code > 1) throw new Error(`git grep failed (exit ${code})`);
   return lines;
+};
+
+/** Which of the names stand anywhere in the base trees (an ordinary word of the product): one `git grep -o`, names on stdin. */
+const namesInBase = async (trees: readonly string[], names: readonly string[]): Promise<Set<string>> => {
+  if (trees.length === 0 || names.length === 0) return new Set();
+  // A name stands in the base when its words appear in a file, written with a space, `-`, `_` or `.` between them, or in a path.
+  const patterns = [...new Set(names.flatMap(name => [' ', '-', '_', '.'].map(sep => name.replaceAll(' ', sep))))];
+  const { lines, code } = await gitLines(
+    ['grep', '-o', '-h', '-w', '-i', '-F', '-I', '--no-color', '-f', '-', ...trees, '--'],
+    `${patterns.join('\n')}\n`,
+  );
+  if (code > 1) throw new Error(`git grep failed (exit ${code})`);
+  const found = new Set(lines.map(line => canon(line.trim())));
+  const missing = names.filter(name => !found.has(name));
+  const first = trees[0];
+  const asPath = missing.length === 0 || first === undefined ? undefined : nameRegex(missing);
+  if (asPath !== undefined && first !== undefined) {
+    const listed = await gitLines(['ls-tree', '-r', '--name-only', first]);
+    if (listed.code !== 0) throw new Error(`git ls-tree failed (exit ${listed.code})`);
+    for (const path of listed.lines) for (const name of namesIn(path, asPath)) found.add(name);
+  }
+  return found;
 };
 
 const isCommit = async (rev: string): Promise<boolean> =>
@@ -482,9 +678,22 @@ export interface Judgement {
   readonly allowed: Hit[];
   readonly unusedAllowed: Allowed[];
   readonly notCompared: NotCompared[];
+  /** A name of one of the person's logins or runtimes stands here: a warning, never red. */
+  readonly warnings: Warning[];
+  /** Key-shaped text that does not say it is pretend: a warning, never red. */
+  readonly keys: KeyWarning[];
+  /** Names that must not be printed: those that do NOT stand in the base. Kept in memory for the printing; never printed. */
+  readonly hide: string[];
+  /** The look-up of names in the base failed: the warnings may name ordinary words. */
+  readonly notChecked: boolean;
 }
 
-const judge = (found: Hit[], notCompared: NotCompared[], allowEnv: string | undefined): Judgement => {
+const judge = (
+  found: Hit[],
+  notCompared: NotCompared[],
+  warnings: Warning[],
+  allowEnv: string | undefined,
+): Judgement => {
   const allow = parseAllowed(allowEnv);
   const used = new Set<number>();
   const hits: Hit[] = [];
@@ -499,7 +708,16 @@ const judge = (found: Hit[], notCompared: NotCompared[], allowEnv: string | unde
       allowed.push(hit);
     }
   }
-  return { hits, allowed, unusedAllowed: allow.filter((_, index) => !used.has(index)), notCompared };
+  return {
+    hits,
+    allowed,
+    unusedAllowed: allow.filter((_, index) => !used.has(index)),
+    notCompared,
+    warnings,
+    keys: [],
+    hide: [],
+    notChecked: false,
+  };
 };
 
 interface Sources {
@@ -533,7 +751,7 @@ const staged = (): Sources => ({
 });
 
 const messageFileSources = (path: string): Sources => ({
-  base: async () => [],
+  base: staged().base,
   messageFile: path,
   ownId: stagedTree,
 });
@@ -586,8 +804,17 @@ export const pushSources = async (stdin: string, remote: string): Promise<Source
   return range(tips, exclude, { tags, refs });
 };
 
-const messageHits = async (sources: Sources, home: ReadonlyMap<string, string>): Promise<Hit[]> => {
+const messageHits = async (
+  sources: Sources,
+  home: ReadonlyMap<string, string>,
+  names: RegExp | undefined,
+): Promise<{ hits: Hit[]; warnings: Warning[] }> => {
   const hits: Hit[] = [];
+  const warnings: Warning[] = [];
+  const read = (text: string, commit: string, path: string, skipComments = false): void => {
+    hits.push(...scanMessage(text, home, commit, path, skipComments));
+    if (names !== undefined) warnings.push(...scanMessageNames(text, names, commit, path, skipComments));
+  };
   if (sources.messages !== undefined) {
     const { text, code } = await gitText(sources.messages);
     if (code !== 0) throw new Error(`git log failed (exit ${code})`);
@@ -595,20 +822,25 @@ const messageHits = async (sources: Sources, home: ReadonlyMap<string, string>):
       const at = chunk.indexOf('\n');
       const sha = (at === -1 ? chunk : chunk.slice(0, at)).trim();
       if (sha === '' || at === -1) continue;
-      hits.push(...scanMessage(chunk.slice(at + 1), home, sha, MESSAGE));
+      read(chunk.slice(at + 1), sha, MESSAGE);
     }
   }
   for (const tag of sources.tags ?? []) {
     const { text } = await gitText(['cat-file', 'tag', tag]);
     const body = text.indexOf('\n\n');
-    if (body !== -1) hits.push(...scanMessage(text.slice(body + 2), home, tag, TAG_MESSAGE));
+    if (body !== -1) read(text.slice(body + 2), tag, TAG_MESSAGE);
   }
   if (sources.messageFile !== undefined) {
     const own = (await sources.ownId?.()) ?? '';
-    const text = readFileSync(sources.messageFile, 'utf8').split(/^# -+ >8 -+$/mu)[0] ?? '';
-    hits.push(...scanMessage(text, home, own, MESSAGE, true));
+    let written: string;
+    try {
+      written = readFileSync(sources.messageFile, 'utf8');
+    } catch {
+      throw new Error('the message file cannot be read'); // never the path: it may hold a name
+    }
+    read(written.split(/^# -+ >8 -+$/mu)[0] ?? '', own, MESSAGE, true);
   }
-  return hits;
+  return { hits, warnings };
 };
 
 const refHits = (sources: Sources, home: ReadonlyMap<string, string>): Hit[] => {
@@ -626,11 +858,14 @@ export const judgeSources = async (
   sources: Sources,
   home: ReadonlyMap<string, string>,
   allowEnv: string | undefined,
+  names: readonly string[] = [],
+  homeTexts: readonly string[] = [],
 ): Promise<Judgement> => {
+  const pattern = nameRegex(names);
   const found =
     sources.diff === undefined
-      ? ({ hits: [], notCompared: [] } satisfies ScanResult)
-      : await gitScan(sources.diff, home);
+      ? ({ hits: [], notCompared: [], warnings: [], keys: [] } satisfies ScanResult)
+      : await gitScan(sources.diff, home, pattern);
   let kept: Hit[] = [];
   if (found.hits.length > 0) {
     const trees = await sources.base();
@@ -638,10 +873,51 @@ export const judgeSources = async (
     kept = withoutBase(found.hits, await baseLinesOf(trees, patterns));
   }
   const own = sources.ownId === undefined ? '' : await sources.ownId();
-  const all = [...kept, ...(await messageHits(sources, home)), ...refHits(sources, home)].map(hit =>
+  const fromMessages = await messageHits(sources, home, pattern);
+  const all = [...kept, ...fromMessages.hits, ...refHits(sources, home)].map(hit =>
     hit.commit === '' ? { ...hit, commit: own } : hit,
   );
-  return judge(all, found.notCompared, allowEnv);
+  // A name that stands anywhere in the base tree is an ordinary word of the product, not a login of this person.
+  let warnings = [...found.warnings, ...fromMessages.warnings];
+  // What may be printed: a name that stands in the base is an ordinary word, so a path under it is shown; one that does not is hidden.
+  // Only the newest base tree is asked (one `git grep`), and a look-up that fails says so instead of ending the run.
+  const candidates =
+    pattern === undefined
+      ? []
+      : [
+          ...new Set([
+            ...warnings.map(warning => warning.name),
+            ...found.notCompared.flatMap(skipped => namesIn(skipped.path, pattern)),
+            // the path of an exemption is printed back ("matched no line"), so its names are looked up too
+            ...parseAllowed(allowEnv).flatMap(entry => namesIn(entry.path, pattern)),
+            ...[...all.map(hit => hit.label), ...homeTexts].flatMap(text => namesIn(text, pattern)),
+          ]),
+        ];
+  let inBase = new Set<string>();
+  let notChecked = false;
+  if (candidates.length > 0) {
+    try {
+      inBase = await namesInBase((await sources.base()).slice(0, 1), candidates);
+    } catch {
+      notChecked = true;
+    }
+  }
+  warnings = warnings.filter(warning => !inBase.has(warning.name));
+  const hide = candidates.filter(name => !inBase.has(name));
+  const hideRe = nameRegex(hide);
+  const hiddenPaths = [...new Set(all.filter(hit => hideRe?.test(hit.path)).map(hit => hit.path))].sort();
+  const numbered = all.map(hit =>
+    hideRe?.test(hit.path) ? { ...hit, path: `#${hiddenPaths.indexOf(hit.path) + 1}` } : hit,
+  );
+  // Lines the base already has do not count for a key-shaped line either (compared trimmed, in memory).
+  let keys = found.keys;
+  if (keys.length > 0) {
+    const present = new Set(
+      (await baseLinesOf(await sources.base(), [...new Set(keys.map(key => key.form))])).map(row => row.trim()),
+    );
+    keys = keys.filter(key => !present.has(key.form));
+  }
+  return { ...judge(numbered, found.notCompared, warnings, allowEnv), keys, hide, notChecked };
 };
 
 // ---- the command ---------------------------------------------------------------------------------------------------
@@ -661,8 +937,16 @@ const out = (text: string): void => {
   process.stderr.write(`${text}\n`);
 };
 
+/** The path of a file whose name holds one of the person's names: said as this, in every line of output. */
+const HIDDEN = 'a file whose name holds one of your logins or runtimes';
+let hideIn: RegExp | undefined;
+const shown = (path: string): string => (hideIn?.test(path) ? HIDDEN : path);
+
+/** A hit under a hidden path carries its number (`#1`), which the printed escape names too. */
+const placeOf = (path: string): string => (path.startsWith('#') ? `${HIDDEN} ${path}` : shown(path));
+
 const where = (hit: Hit): string =>
-  `${hit.path}${hit.path === REF_NAME ? ` ${hit.line}` : `:${hit.line}`}${hit.commit === '' ? '' : ` (${hit.commit.slice(0, 10)})`}`;
+  `${placeOf(hit.path)}${hit.path === REF_NAME ? ` ${hit.line}` : `:${hit.line}`}${hit.commit === '' ? '' : ` (${hit.commit.slice(0, 10)})`}`;
 
 const token = (hit: Hit): string => `${hit.commit.slice(0, 12)}:${hit.path}:${hit.line}`;
 
@@ -735,10 +1019,19 @@ const choose = async (mode: string | undefined, argv: readonly string[]): Promis
 };
 
 const report = async (sources: Sources): Promise<number> => {
-  const home = loadHome(process.env.HOME ?? homedir());
-  for (const skipped of home.notCompared) out(`not compared: ${skipped.label} (${skipped.why})`);
-  if (home.existing === 0) return 0; // another person's computer, CI, a server: nothing to compare with
-  if (home.read === 0) {
+  const homePath = process.env.HOME ?? homedir();
+  const home = loadHome(homePath);
+  const names = loadNames(homePath);
+  hideIn = nameRegex(names); // until the base has been asked, every name is hidden
+  const sayHomeNotCompared = (): void => {
+    for (const skipped of home.notCompared) out(`not compared: ${shown(skipped.label)} (${skipped.why})`);
+  };
+  if (home.existing === 0 && names.length === 0) {
+    sayHomeNotCompared();
+    return 0; // another person's computer, CI, a server: nothing to compare with
+  }
+  if (home.existing > 0 && home.read === 0) {
+    sayHomeNotCompared();
     out(
       'no-home-content: none of your own files could be read, so nothing was compared. Fix the access, then run it again.',
     );
@@ -746,19 +1039,52 @@ const report = async (sources: Sources): Promise<number> => {
   }
   let result: Judgement;
   try {
-    result = await judgeSources(sources, home.lines, process.env.FY_HOME_CONTENT_OK);
+    result = await judgeSources(
+      sources,
+      home.lines,
+      process.env.FY_HOME_CONTENT_OK,
+      names,
+      home.notCompared.map(skipped => skipped.label),
+    );
   } catch (error) {
+    sayHomeNotCompared();
     out(`no-home-content: cannot judge: ${error instanceof Error ? error.message : 'git failed'}`);
     return 2;
   }
+  hideIn = nameRegex(result.hide);
+  sayHomeNotCompared();
+  if (result.notChecked)
+    out('names were not checked against the base (git failed): a warning below may name an ordinary word');
   const SHOWN = 30;
-  for (const skipped of result.notCompared.slice(0, SHOWN)) out(`not compared: ${skipped.path} (${skipped.why})`);
+  for (const skipped of result.notCompared.slice(0, SHOWN))
+    out(`not compared: ${shown(skipped.path)} (${skipped.why})`);
   if (result.notCompared.length > SHOWN) out(`not compared: ${result.notCompared.length - SHOWN} more file(s)`);
+  if (result.notCompared.some(skipped => skipped.why === 'binary'))
+    out(
+      "not compared: a picture or other binary file is not read. For a picture the text that was drawn counts, so look at the scene's data it was drawn from.",
+    );
+  const seenPlaces = new Set<string>();
+  const places = result.warnings.filter(warning => {
+    const place = `${warning.commit}\0${warning.path}\0${warning.line}`;
+    if (seenPlaces.has(place)) return false;
+    seenPlaces.add(place);
+    return true;
+  });
+  for (const warning of places.slice(0, SHOWN))
+    out(
+      `⚠️  ${warning.line > 0 ? `${shown(warning.path)}:${warning.line}` : 'a file name'}${warning.commit === '' ? '' : ` (${warning.commit.slice(0, 10)})`} holds the name of one of your logins or runtimes: is it a made-up one?`,
+    );
+  if (places.length > SHOWN) out(`⚠️  ${places.length - SHOWN} more place(s) hold such a name`);
+  for (const key of result.keys.slice(0, SHOWN))
+    out(
+      `⚠️  ${shown(key.path)}:${key.line}${key.commit === '' ? '' : ` (${key.commit.slice(0, 10)})`} holds text shaped like a key or token and does not say example, fake or not-a-key: if it is made up, write sk-example-not-a-key; if it is real, stop: do not push, replace the key (the text is not shown)`,
+    );
+  if (result.keys.length > SHOWN) out(`⚠️  ${result.keys.length - SHOWN} more place(s) hold key-shaped text`);
   for (const hit of result.allowed) out(`allowed by FY_HOME_CONTENT_OK: ${token(hit)}`);
   for (const entry of result.unusedAllowed)
-    out(`FY_HOME_CONTENT_OK entry ${entry.id}:${entry.path}:${entry.line} matched no line`);
+    out(`FY_HOME_CONTENT_OK entry ${entry.id}:${shown(entry.path)}:${entry.line} matched no line`);
   if (result.hits.length === 0) return 0;
-  for (const hit of result.hits) out(`❌ ${where(hit)} — this line stands in your own ${hit.label}`);
+  for (const hit of result.hits) out(`❌ ${where(hit)} — this line stands in your own ${shown(hit.label)}`);
   out(
     `${result.hits.length} line(s), message line(s) or ref name(s) copy your own files; the repo is public.\n` +
       "Go on: change the line. If it is really the repo's own text, the lead decides, and then\n" +

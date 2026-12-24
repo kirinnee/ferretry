@@ -119,6 +119,7 @@ import {
   roundsIn,
   sameReply,
 } from './agenda-answers.ts';
+import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
 import { deliveryText } from './delivery-text.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
@@ -919,7 +920,13 @@ export class AsksService {
   }
 
   /** An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. */
-  #deliver(row: AskDb, by: string, answerId: AnswerId, answer: AnswerInput): NonNullable<Decision['outbox']>[number][] {
+  #deliver(
+    row: AskDb,
+    by: string,
+    answerId: AnswerId,
+    answer: AnswerInput,
+    fields?: readonly AgendaFormField[],
+  ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
     return [
       {
@@ -927,7 +934,7 @@ export class AsksService {
         kind: 'deliver',
         payload: JSON.stringify({
           ferret: row.from_ferret,
-          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by),
+          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields),
         }),
       },
     ];
@@ -983,7 +990,7 @@ export class AsksService {
     // A late allow to an expired Request (the topics service decides that): recorded for its raiser, who raises it again. The raiser's `apply` never runs.
     if (answer.effect === 'ask-again') {
       if (!options.durable) throw new AskRefusedError('ask-again answers an expired Request only', 'invalid');
-      return this.#answered(row, by, answer, act, talk, options.durable);
+      return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
     }
     if (answer.effect === 'needs-info')
       return {
@@ -995,7 +1002,7 @@ export class AsksService {
     // producer: it is recorded here and the raiser's `apply` never runs (a source that refuses every answer, as Vault does for its inputs,
     // would otherwise make the one action the agenda names always fail). The request stays with its producer, which closes the agenda by key.
     if (options.durable && oneOffProducerKey(row.raise_key ?? undefined) !== undefined)
-      return this.#answered(row, by, answer, act, talk, options.durable);
+      return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
       ask: idText(row.id),
@@ -1035,7 +1042,7 @@ export class AsksService {
       if (holding) await this.#unmark(row.id, given.attempt);
       throw new AskRefusedError(applied.refused, 'source_refused');
     }
-    return this.#answered(row, by, answer, act, talk, options.durable);
+    return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
   }
 
   /** The decision that records an answer the raiser applied: the ask answered, the act in the feed, and (an agenda) the round no longer answering. */
@@ -1046,6 +1053,7 @@ export class AsksService {
     act: NewAct & { readonly answerId: AnswerId },
     talk: readonly Statement[],
     durable: boolean,
+    fields?: readonly AgendaFormField[],
   ): Decision {
     return {
       statements: [
@@ -1061,7 +1069,7 @@ export class AsksService {
         ...(durable ? [clearAnswering(row.id)] : []),
       ],
       changes: [mark(row.id)],
-      outbox: this.#deliver(row, by, act.answerId, answer),
+      outbox: this.#deliver(row, by, act.answerId, answer, fields),
       answered: { answerId: act.answerId, raiser: row.raiser },
     };
   }
@@ -1095,6 +1103,17 @@ export class AsksService {
         statements: [clearAnswering(id, attempt)],
       }),
     );
+  }
+
+  /** The fields of the form an agenda's current round asked, for the words a ferret is told; none for any other reply. */
+  async #formFields(row: AskDb, answer: AnswerInput): Promise<readonly AgendaFormField[] | undefined> {
+    if (row.kind !== 'agenda' || answer.values === undefined) return undefined;
+    const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
+    if (object === undefined || object === null) return undefined;
+    const rounds = (JSON.parse(object.body_json) as { rounds?: { action?: { type?: string; fields?: unknown } }[] })
+      .rounds;
+    const action = rounds?.at(-1)?.action;
+    return action?.type === 'form' ? (action.fields as readonly AgendaFormField[]) : undefined;
   }
 
   /** Whether the ask is a Request only the owner answers or closes: one in the Requests, or one whose default already ran. */
@@ -1273,7 +1292,15 @@ export class AsksService {
     };
     const message = pending.answer.text ?? pending.answer.choice;
     const talk = message === undefined ? [] : [insertMessage(row.id, pending.by, message, pending.at)];
-    const decision = this.#answered(row, pending.by, pending.answer, act, talk, true);
+    const decision = this.#answered(
+      row,
+      pending.by,
+      pending.answer,
+      act,
+      talk,
+      true,
+      await this.#formFields(row, pending.answer),
+    );
     const done = unwrap(
       await this.#deps.store.commit({
         request: {

@@ -672,6 +672,8 @@ export default implementDaemon(manifest, {
         void signInAsks.retry();
         // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
         await wrapping.boot();
+        // A ferret approved a moment ago and never started (the daemon was restarted first) starts by itself; the loop never holds the boot.
+        void repoFiles.boot().catch(() => undefined);
         await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id))));
       },
       subscribers: {

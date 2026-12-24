@@ -65,7 +65,22 @@ export async function collectLaunchParts(
           ? refused.error.message
           : 'a part of this launch that must be checked could not be read, so the ferret was not started',
     });
-  return ok(instructionsOnce(answers.flatMap(answer => (answer.ok ? answer.parts : []))));
+  const first = answers.flatMap(answer => (answer.ok ? answer.parts : []));
+  // A source whose words depend on a switch another source set answers again, now seeing what all of them said. It is only an
+  // addition: when it fails it is skipped, like an optional source.
+  const later = await Promise.all(
+    sources.map(async (source, at) => {
+      if (source.after === undefined || !answers[at]?.ok) return [];
+      try {
+        return await source.after(base, first);
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return ok(
+    instructionsOnce(answers.flatMap((answer, at) => [...(answer.ok ? answer.parts : []), ...(later[at] ?? [])])),
+  );
 }
 
 /**
