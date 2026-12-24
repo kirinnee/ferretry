@@ -26,6 +26,7 @@
  *
  * Pure and total: text in, a judgement out.
  */
+import { COMMAND_SHOWN_LIMIT } from '@ferretry/core-ferrets/contract';
 import { isAllowedRun } from './run-allowlist.ts';
 
 /** Why a command is not safe: the closed set the nudge is chosen by. */
@@ -62,8 +63,8 @@ export const REFUSAL_HINTS: Readonly<Record<RefusalKind, string>> = {
 export const refusalNudge = (kind: RefusalKind): string =>
   `Warden declined your last command prompt (it did not run). ${REFUSAL_HINTS[kind]}`;
 
-/** The longest command Claude's prompt shows whole; one that fills it was cut and cannot be judged. */
-export const COMMAND_SHOWN_LIMIT = 500;
+/** The longest command a card carries: the contract's one limit. A record's `what` that FILLS it was cut and cannot be judged. */
+export { COMMAND_SHOWN_LIMIT };
 
 const words = (value: string): ReadonlySet<string> => new Set(value.split(' '));
 
