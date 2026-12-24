@@ -355,6 +355,37 @@ describe('our real chat in the hole', () => {
     }
   });
 
+  test('a face that cannot draw what is new: the look stays on, our line says so once, with the words quoted', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onProblem?.({ words: 'too many ferrets to draw' }));
+    const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
+    expect(line.textContent).toContain('could not draw what is new. You may see an old picture.');
+    expect(line.textContent).toContain('It said: “too many ferrets to draw”');
+    expect(lookStore.active()).toBe(FACE);
+    expect(document.querySelector('.fy-face__stage')).not.toBeNull();
+    const buttons = [...line.querySelectorAll('button')].map(button => button.textContent);
+    expect(buttons).toEqual(['Normal look', 'Dismiss']);
+    // Dismissed: the same words do not bring it back; other words do.
+    await interact(() => must([...line.querySelectorAll('button')].find(button => button.textContent === 'Dismiss'), 'Dismiss').click());
+    expect(document.querySelector('.fy-face__notice')).toBeNull();
+    await interact(() => frame().onProblem?.({ words: 'too many ferrets to draw' }));
+    expect(document.querySelector('.fy-face__notice')).toBeNull();
+    await interact(() => frame().onProblem?.({ words: 'still too heavy' }));
+    expect(document.querySelector('.fy-face__notice')?.textContent).toContain('still too heavy');
+  });
+
+  test('the line of a problem: Normal look turns the look off and keeps the file', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onProblem?.({ words: 'too heavy' }));
+    const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
+    await interact(() => must([...line.querySelectorAll('button')].find(button => button.textContent === 'Normal look'), 'Normal look').click());
+    expect(lookStore.active()).toBeUndefined();
+    expect(lookStore.look()?.file).toBe(FACE);
+    expect(document.querySelector('.fy-face__notice')).toBeNull();
+  });
+
   test('a hole under 320 x 360 opens the chat over the whole face, with Back', async () => {
     lookStore.choose(FACE);
     const page = await open();

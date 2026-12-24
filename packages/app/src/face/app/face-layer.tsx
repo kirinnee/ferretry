@@ -49,6 +49,7 @@ import {
   dropIfComputerGone,
   lookStore,
   setComputerReader,
+  noteProblem,
   setNotice,
   startOfPage,
   useActiveFace,
@@ -223,6 +224,7 @@ function FaceStage({
   readonly onFind: (() => void) | undefined;
   readonly awayAtStart: boolean;
 }) {
+  const notice = useLookNotice();
   const { runtime } = useShell();
   const router = useRouter();
   const leave = useAskBeforeLeaving();
@@ -536,6 +538,7 @@ function FaceStage({
   const onEscape = useCallback(() => {
     if (!busyNow()) setOpenKey(undefined);
   }, [busyNow]);
+  const onProblem = useCallback((problem: FaceProblem) => noteProblem(problem.words), []);
   const onEnded = useCallback((why: FaceEnd, problem?: FaceProblem) => {
     lookStore.markEnded();
     lookStore.turnOff();
@@ -565,6 +568,7 @@ function FaceStage({
       data-visible={visible ? '' : undefined}
     >
       <FaceInert layer={layer} on={visible || chatHeld} />
+      {notice?.kind === 'problem' ? <LookNoticeBar /> : null}
       {dead === 'window' ? <DeadCover scope="window" onPress={again} /> : null}
       <CornerMenu
         title={file.title}
@@ -614,6 +618,7 @@ function FaceStage({
             onGo={onGo}
             onEscape={onEscape}
             onEnded={onEnded}
+            onProblem={onProblem}
           />
         )}
         <ChatHole
