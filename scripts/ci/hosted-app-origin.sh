@@ -65,6 +65,17 @@ if [[ ${FY_RELEASE_TAG:-} =~ ${release_tag_re} && ${1:-} != --default ]]; then
     fail "FY_RELEASE_TAG=${FY_RELEASE_TAG} is a release candidate, which is never a test build (it keeps its passkey); unset FY_TRY_INSTANCE"
   requested=''
 fi
+# ANY release tag (a stable one too) is a real build: the test switch beside it is refused, never ignored.
+[[ -z ${FY_RELEASE_TAG:-} || ${FY_TRY_INSTANCE:-} != 1 || ${1:-} == --default ]] ||
+  fail "FY_RELEASE_TAG=${FY_RELEASE_TAG} is a release, which is never a test build (it keeps its passkey); unset FY_TRY_INSTANCE"
+# The option that allows the test switch on the DEFAULT address (the preview's own compile). It is an ARGUMENT, so it is never inherited
+# from an environment the way the switch is. Taken out of the arguments here; every mode below reads the rest.
+preview_test_build=false
+args=()
+for argument in "$@"; do
+  if [[ ${argument} == --preview-test-build ]]; then preview_test_build=true; else args+=("${argument}"); fi
+done
+set -- ${args[@]+"${args[@]}"}
 origin="${default_origin}"
 if [[ -n ${requested} ]]; then
   [[ ${requested} =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$ ]] ||
@@ -97,7 +108,11 @@ try_instance=false
 if [[ ${FY_TRY_INSTANCE:-} == 1 && ${1:-} != --default ]]; then
   [[ $origin =~ $try_origin_re || $origin == "${default_origin}" ]] ||
     fail "FY_TRY_INSTANCE=1 needs a test origin (https://try-pr-<n>.ferretry-try.pages.dev or ${default_origin}), not '${origin}'"
+  [[ $origin != "${default_origin}" || ${preview_test_build} == true ]] ||
+    fail "FY_TRY_INSTANCE=1 on the default app ${default_origin} is refused: an ordinary build never carries the test switch. Only the preview's own compile passes --preview-test-build"
   try_instance=true
+elif [[ ${preview_test_build} == true ]]; then
+  fail "--preview-test-build without FY_TRY_INSTANCE=1 builds nothing: the option only allows the switch on the default app"
 fi
 
 # Every mode but --default (which ignores the switch) refuses an origin that has no key, before it prints or defines anything.

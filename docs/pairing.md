@@ -405,7 +405,7 @@ connect link on his agenda and use it when he gets to it (`fy-try link`, [script
   `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
 - **The 5.0 preview is a test build too (owner order, 2026-12-11).** The owner's `fy5` test install (`https://ferretry-v5.pages.dev`, port 7457,
   `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and an app connected to it says "TEST INSTANCE · PREVIEW · no passkey".
-  The define is set by the preview's daemon compile only (`FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package);
+  The define is set by the preview's daemon compile only (`FY_TRY_INSTANCE=1 ./scripts/release/compile.sh --preview-test-build`; the script refuses the switch on the default address without that argument, and beside any release tag, or the nix `#preview` package);
   `hosted-app-origin.sh` honours it on exactly the default origin (which IS the preview's address: Ferretry 5 keeps one) or a try origin. **A test build
   is known by its switch, never by the address**: without it the same address is a real build, and no default route carries the switch. **The hosted preview app is NOT built with it** (owner, 2026-12-12): it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
   so each daemon tells the app on `/v1/health` whether it is a test instance. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other

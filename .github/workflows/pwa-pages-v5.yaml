@@ -671,7 +671,7 @@ jobs:
             # A fresh deploy takes a moment to reach every edge: three tries, a minute apart.
             ok=0
             for _ in 1 2 3; do
-              ./scripts/ci/check-served-app.sh "${origin}" && ok=1 && break
+              ./scripts/ci/check-served-app.sh "${origin}" --commit "${GITHUB_SHA}" && ok=1 && break
               sleep 60
             done
             [ "${ok}" = 1 ] || exit 1

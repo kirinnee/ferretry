@@ -47,7 +47,14 @@ if [ "${1:-}" = "--list" ]; then
   shipped_bins
   exit 0
 fi
-[ "$#" -gt 0 ] && echo "❌ usage: compile.sh [--list]" >&2 && exit 2
+# `--preview-test-build` is the ONE way to compile the test build of the default app (the preview's own compile): hosted-app-origin.sh
+# refuses the test switch on the default address without it, and beside any release tag. An argument is never inherited from an environment.
+preview_test_build=()
+if [ "${1:-}" = "--preview-test-build" ]; then
+  preview_test_build=(--preview-test-build)
+  shift
+fi
+[ "$#" -gt 0 ] && echo "❌ usage: compile.sh [--list | --preview-test-build]" >&2 && exit 2
 
 ./scripts/ci/setup.sh
 
@@ -98,7 +105,7 @@ mkdir -p "${OUTDIR}"
 # Captured FIRST: a failure inside a process substitution is ignored even under `set -e`, so the loop would just get
 # no lines and compile a daemon with the wrong origin and key, silently. As an assignment, a failure stops here.
 hosted_app_defines=()
-hosted_app_output="$(./scripts/ci/hosted-app-origin.sh --defines)"
+hosted_app_output="$(./scripts/ci/hosted-app-origin.sh --defines ${preview_test_build[@]+"${preview_test_build[@]}"})"
 while IFS= read -r define; do
   [ -z "${define}" ] && continue
   hosted_app_defines+=(--define "${define}")

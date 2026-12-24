@@ -8,7 +8,7 @@ set -euo pipefail
 # origin is now a build-time fact, like the relay directory origin (scripts/ci/relay-directory-origin.sh): one source module,
 # one script that turns the switch (`FY_HOSTED_APP_ORIGIN`) into the app's define, the daemon's defines and the release key file.
 # Ferretry 5 keeps https://ferretry-v5.pages.dev (a passkey and each browser's device key belong to the address); version 4 keeps
-# https://ferretry-v5.pages.dev for itself, and no 5.x build names it.
+# https://ferretry.pages.dev for itself, and no 5.x build names it.
 #
 # WHAT IS CHECKED.
 #   1. Exactly one `export const DEFAULT_HOSTED_APP_ORIGIN` and one `export const HOSTED_APP_ORIGIN` exist under
@@ -29,11 +29,22 @@ set -euo pipefail
 #   7. Every tracked shell script under scripts/ is committed executable (mode 100755). The app build, the daemon
 #      compile and the signing scripts RUN them by path: a script committed 100644 fails with EACCES there, and a
 #      caller that read the failure as "no output" once compiled a daemon for the production app, silently.
+#   8. ADDRESS AND KEY BELONG TOGETHER (check_key_pairing). A passkey and each browser's device key hang on the address, and the signed
+#      app is checked against the key. `known_keys` below is a small table, origin -> SHA-256 of that app's public release key (its DER
+#      form, so line endings cannot matter). The default origin must have a line, and BOTH copies of the key
+#      (packages/app/release-signing-key.pub and PRODUCTION_RELEASE_KEY in the Logins module) must have that hash. Moving the address, or
+#      changing either key, fails until all three and the line are changed together, on purpose.
 #
 # SELF-TEST. Every run first plants each violation of (1) and (2) in a throwaway tree and requires the gate to catch
 # it, then requires a clean tree to pass. `--root <dir>` checks another tree and skips the self-test and (3) to (6).
 
 source_rel="packages/core/kernel/contract/hosted-app.ts"
+app_key_rel="packages/app/release-signing-key.pub"
+logins_key_rel="packages/plugins/logins/daemon/lib/shared/hosted.ts"
+# origin -> SHA-256 (hex) of the DER of that app's public release key. ONE LINE PER ADDRESS THE DEFAULT HAS EVER BEEN; see check_key_pairing.
+known_keys=(
+  "https://ferretry-v5.pages.dev a0e2a71920e5b8ff5b8d53e57c73bcbd0146895c8f632c74d598f36eaa4f12be"
+)
 production_host='ferretry-v5\.pages\.dev'
 
 fail() {
@@ -49,6 +60,33 @@ literal_hits() {
     --glob '!**/generated/**' --glob '!**/*.md' --glob '!**/scripts/validate/hosted-app-origin.sh' \
     --glob '!**/scripts/ci/hosted-app-origin.sh' --glob "!**/${source_rel}" \
     "${root}/packages" "${root}/scripts" "${root}/.github" 2>/dev/null || true
+}
+
+# The default origin and its two key copies belong together (item 8). Prints every problem; returns 1 if any.
+check_key_pairing() {
+  local root="$1" status=0 origin line expected="" from_file from_logins pem
+  origin="$(sed -n "s/^export const DEFAULT_HOSTED_APP_ORIGIN = '\(https:\/\/[^']*\)';$/\1/p" "${root}/${source_rel}")"
+  [[ -n ${origin} ]] || {
+    fail "cannot read DEFAULT_HOSTED_APP_ORIGIN from ${source_rel}"
+    return 1
+  }
+  for line in "${known_keys[@]}"; do
+    [[ ${line%% *} != "${origin}" ]] || expected="${line##* }"
+  done
+  local how="Moving the address or changing a key is a real move: passkeys and paired devices hang on the address, and the signed app on the key. Do it on purpose: change DEFAULT_HOSTED_APP_ORIGIN, ${app_key_rel}, PRODUCTION_RELEASE_KEY in ${logins_key_rel} AND the known_keys line in scripts/validate/hosted-app-origin.sh together."
+  if [[ -z ${expected} ]]; then
+    fail "the default origin ${origin} has no line in known_keys (origin -> SHA-256 of its public release key). ${how}" || true
+    return 1
+  fi
+  from_file="$(openssl pkey -pubin -in "${root}/${app_key_rel}" -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)" || from_file=''
+  # shellcheck disable=SC2016 # the backticks are the literal text of the TypeScript template string
+  pem="$(sed -n '/PRODUCTION_RELEASE_KEY = `/,/`;/p' "${root}/${logins_key_rel}" | sed -e 's/^.*`//' -e '/^;$/d' | sed -n '/BEGIN PUBLIC KEY/,/END PUBLIC KEY/p')"
+  from_logins="$(printf '%s\n' "${pem}" | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)" || from_logins=''
+  [[ ${from_file} == "${expected}" ]] ||
+    fail "${app_key_rel} does not have the key hash recorded for ${origin} (has ${from_file:-none}, the table says ${expected}). ${how}" || status=1
+  [[ ${from_logins} == "${expected}" ]] ||
+    fail "PRODUCTION_RELEASE_KEY in ${logins_key_rel} does not have the key hash recorded for ${origin} (has ${from_logins:-none}, the table says ${expected}). ${how}" || status=1
+  return "${status}"
 }
 
 check_owner() {
@@ -125,6 +163,42 @@ self_test() {
   dir="$(plant no-source)"
   rm "${dir}/${source_rel}"
   expect_fail no-source
+  self_test_key_pairing "${tmp}"
+}
+
+# Address and key together: plant a tree with two throwaway keys and the table for the first, and require each single change to be caught.
+self_test_key_pairing() {
+  local tmp="$1" a b origin=https://pair.example.test
+  a="$(openssl genpkey -algorithm ed25519 | openssl pkey -pubout)"
+  b="$(openssl genpkey -algorithm ed25519 | openssl pkey -pubout)"
+  tree() { # name, origin, app key, logins key
+    local dir="${tmp}/pair-$1"
+    mkdir -p "${dir}/$(dirname "${source_rel}")" "${dir}/$(dirname "${app_key_rel}")" "${dir}/$(dirname "${logins_key_rel}")"
+    echo "export const DEFAULT_HOSTED_APP_ORIGIN = '$2';" >"${dir}/${source_rel}"
+    printf '%s\n' "$3" >"${dir}/${app_key_rel}"
+    printf 'const PRODUCTION_RELEASE_KEY = \x60%s\n\x60;\n' "$4" >"${dir}/${logins_key_rel}"
+    printf '%s\n' "${dir}"
+  }
+  local hash_a
+  hash_a="$(printf '%s\n' "${a}" | openssl pkey -pubin -outform DER | sha256sum | cut -d' ' -f1)"
+  pairing() { (known_keys=("${origin} ${hash_a}") && check_key_pairing "$1") >/dev/null 2>&1; }
+  pairing "$(tree ok "${origin}" "${a}" "${a}")" || {
+    echo "❌ self-test: a tree whose address and both keys agree with the table was refused" >&2
+    exit 2
+  }
+  local case_name
+  for case_name in address-only app-key-only logins-key-only both-keys-no-line; do
+    case ${case_name} in
+    address-only) dir="$(tree "${case_name}" https://other.example.test "${a}" "${a}")" ;;
+    app-key-only) dir="$(tree "${case_name}" "${origin}" "${b}" "${a}")" ;;
+    logins-key-only) dir="$(tree "${case_name}" "${origin}" "${a}" "${b}")" ;;
+    both-keys-no-line) dir="$(tree "${case_name}" "${origin}" "${b}" "${b}")" ;;
+    esac
+    ! pairing "${dir}" || {
+      echo "❌ self-test: the address/key pairing did not catch: ${case_name}" >&2
+      exit 2
+    }
+  done
 }
 
 check_routes() {
@@ -134,7 +208,8 @@ check_routes() {
   rg -q 'hosted-app-origin\.sh --defines' scripts/release/compile.sh || fail "scripts/release/compile.sh must take the daemon's defines from ${script}" || status=1
   # Captured as an assignment, never read through a process substitution: a failure inside `< <(...)` is ignored even
   # under `set -e`, and the daemon then compiled for the production app, silently.
-  rg -q '^hosted_app_output="\$\(\./scripts/ci/hosted-app-origin\.sh --defines\)"$' scripts/release/compile.sh ||
+  # The one allowed addition is the preview option (an argument compile.sh was given, never an inherited variable).
+  rg -q '^hosted_app_output="\$\(\./scripts/ci/hosted-app-origin\.sh --defines( \$\{preview_test_build\[@\]\+"\$\{preview_test_build\[@\]\}"\})?\)"$' scripts/release/compile.sh ||
     fail "scripts/release/compile.sh must capture ${script} --defines in an assignment, so its failure stops the compile" || status=1
   if rg -q '< <\(\./scripts/ci/hosted-app-origin\.sh' scripts/release/compile.sh; then
     fail "scripts/release/compile.sh reads ${script} through a process substitution, which hides its failure" || status=1
@@ -164,9 +239,16 @@ check_routes() {
   [[ -e "$(dirname "${default_key}")/release-signing-key.preview.pub" ]] &&
     { fail "release-signing-key.preview.pub must not exist: the default app's key IS release-signing-key.pub" || status=1; }
   local test_defines
-  test_defines="$(env -u FY_HOSTED_APP_ORIGIN FY_TRY_INSTANCE=1 "${script}" --defines 2>/dev/null)" || test_defines=''
+  test_defines="$(env -u FY_HOSTED_APP_ORIGIN FY_TRY_INSTANCE=1 "${script}" --defines --preview-test-build 2>/dev/null)" || test_defines=''
   rg -q '^__FY_TRY_INSTANCE__=true$' <<<"${test_defines}" ||
-    fail "${script} must print the test switch for the default origin when FY_TRY_INSTANCE=1" || status=1
+    fail "${script} must print the test switch for the default origin when FY_TRY_INSTANCE=1 and --preview-test-build is given" || status=1
+  # An ordinary compile never carries the switch by itself: the environment alone, and any release tag beside it, are refused.
+  if env -u FY_HOSTED_APP_ORIGIN FY_TRY_INSTANCE=1 "${script}" --defines >/dev/null 2>&1; then
+    fail "${script} must refuse FY_TRY_INSTANCE=1 on the default origin without --preview-test-build" || status=1
+  fi
+  if env -u FY_HOSTED_APP_ORIGIN FY_RELEASE_TAG=v5.1.0 FY_TRY_INSTANCE=1 "${script}" --defines --preview-test-build >/dev/null 2>&1; then
+    fail "${script} must refuse FY_TRY_INSTANCE=1 beside any release tag, a stable one too" || status=1
+  fi
   if FY_HOSTED_APP_ORIGIN='https://ferretry-v5.pages.dev/path' "${script}" >/dev/null 2>&1; then
     fail "${script} must refuse an origin with a path" || status=1
   fi
@@ -252,16 +334,21 @@ check_nix() {
       [[ ${output} != "${attr}-v5" ]] || v5_phase="${phase}"
       # Whole ACTIVE lines, not a mention in a comment.
       # shellcheck disable=SC2016 # the literal text of the derivation's build script
-      has_line "${phase}" 'hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"' ||
+      has_line "${phase}" 'hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines "${hosted_app_flags[@]}")"' ||
         fail "the nix ${output} output must capture scripts/ci/hosted-app-origin.sh --defines in an assignment, as its own line" || status=1
       every_compile_passes_defines "${phase}" ||
         fail "the nix ${output} output must pass those defines to every compile" || status=1
       [[ ${phase} != *FY_HOSTED_APP_ORIGIN=* ]] ||
         fail "the nix ${output} output must not set FY_HOSTED_APP_ORIGIN: the origin is the script's default" || status=1
       # Run the script as that phase would: the only variable a phase may export is the test switch.
+      # The test build alone passes --preview-test-build (an argument, never inherited); no other build may name it.
       if has_line "${phase}" "export FY_TRY_INSTANCE=1"; then
-        defines="$(env -u FY_HOSTED_APP_ORIGIN -u FY_RELEASE_TAG FY_TRY_INSTANCE=1 ./scripts/ci/hosted-app-origin.sh --defines)" || defines=''
+        has_line "${phase}" "hosted_app_flags=(--preview-test-build)" ||
+          fail "the nix ${output} output sets the test switch but not hosted_app_flags=(--preview-test-build): its own compile would be refused" || status=1
+        defines="$(env -u FY_HOSTED_APP_ORIGIN -u FY_RELEASE_TAG FY_TRY_INSTANCE=1 ./scripts/ci/hosted-app-origin.sh --defines --preview-test-build)" || defines=''
       else
+        [[ ${phase} != *--preview-test-build* ]] ||
+          fail "the nix ${output} output names --preview-test-build, which only the test build may pass" || status=1
         defines="$(env -u FY_HOSTED_APP_ORIGIN -u FY_RELEASE_TAG -u FY_TRY_INSTANCE ./scripts/ci/hosted-app-origin.sh --defines)" || defines=''
       fi
       [[ ${defines} == *"__FY_HOSTED_APP_ORIGIN__=\"${expected_origin}\""* && ${defines} == *__FY_HOSTED_APP_RELEASE_KEY__=* ]] ||
@@ -305,6 +392,7 @@ main() {
   self_test
   local status=0
   check_owner "${root_dir}" || status=1
+  check_key_pairing "${root_dir}" || status=1
   check_routes || status=1
   check_nix || status=1
   check_executable || status=1

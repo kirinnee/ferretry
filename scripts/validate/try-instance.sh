@@ -22,8 +22,8 @@ set -euo pipefail
 #      real daemon enforces, and strand a device with no way to enrol or unlock.
 #
 # `scripts/local/try/` is the other place that sets it (the in-container compile); it is a local tool, never a CI or release route.
-# The preview's daemon is compiled by `scripts/release/compile.sh` (or the nix `#preview` package) with the caller's `FY_TRY_INSTANCE=1` in
-# its environment: compile.sh itself never names the switch, and the double lock in `hosted-app-origin.sh` refuses it on any other origin.
+# The preview's daemon is compiled by `scripts/release/compile.sh --preview-test-build` (or the nix `#preview` package) with the caller's `FY_TRY_INSTANCE=1` in
+# its environment: compile.sh itself never names the switch, and `hosted-app-origin.sh` refuses it on the default address without that argument, with any release tag, and on any other origin.
 # SELF-TEST: every run first plants a violation of each rule in a throwaway tree and requires the guard to catch it.
 # `--root <dir>` checks another tree and skips the self-test.
 

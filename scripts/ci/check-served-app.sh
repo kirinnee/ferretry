@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves that the app a hosted ADDRESS serves is the signed release, byte for byte (docs/pwa-release-signing.md).
 #
-#   scripts/ci/check-served-app.sh <origin> [--key <public-key.pem>]
+#   scripts/ci/check-served-app.sh <origin> [--key <public-key.pem>] [--commit <sha>]
 #
 # WHY. The app checks every file it loads against the signed list's SHA-256, so a file that arrives with one changed byte
 # makes the app refuse its update. At a name that sits behind a Cloudflare zone (a bought domain beside the pages.dev name)
@@ -13,6 +13,11 @@
 # committed key (scripts/ci/verify-pwa-release.sh); (3) fetches EVERY listed file as a browser gets it (the decoded body, after
 # redirects) and compares its SHA-256 with the signed list. A wrong byte names the file.
 #
+# --commit <sha>: the signed list must name EXACTLY this commit (the one that was just deployed), else it fails: an edge that still serves a
+# complete older release is a good signature on the wrong release. A caller that has no commit to name (the nightly run) passes none.
+# The list of files is read into a file first, jq's exit status is checked, the count must be above zero, and exactly as many files must
+# have been compared as the list names, so a failure to list can never end as a success with fewer files.
+#
 # It holds no secret and needs none: curl, openssl, jq and coreutils only. <origin> is https (http only on a loopback address,
 # for the test's own small server).
 set -euo pipefail
@@ -20,10 +25,12 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 origin=""
 key=""
+commit=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --key) key="${2:?--key needs a file}" && shift 2 ;;
-  -*) echo "usage: check-served-app.sh <origin> [--key <public-key.pem>]" >&2 && exit 2 ;;
+  --commit) commit="${2:?--commit needs a commit sha}" && shift 2 ;;
+  -*) echo "usage: check-served-app.sh <origin> [--key <public-key.pem>] [--commit <sha>]" >&2 && exit 2 ;;
   *) origin="$1" && shift ;;
   esac
 done
@@ -33,7 +40,8 @@ fail() {
   exit 1
 }
 
-[[ -n ${origin} ]] || fail "usage: check-served-app.sh <origin> [--key <public-key.pem>]"
+[[ -n ${origin} ]] || fail "usage: check-served-app.sh <origin> [--key <public-key.pem>] [--commit <sha>]"
+[[ -z ${commit} || ${commit} =~ ^[0-9a-f]{40}$ ]] || fail "--commit must be a full 40-character commit sha, not '${commit}'"
 [[ ${origin} =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$ || ${origin} =~ ^http://(127\.0\.0\.1|localhost):[0-9]{1,5}$ ]] ||
   fail "the origin must be a plain https origin (no path, query or credentials), not '${origin}'"
 [[ -n ${key} ]] || key="$("${script_dir}/hosted-app-origin.sh" --key-file)"
@@ -57,6 +65,18 @@ fetch release-manifest.sig "${work_dir}/signed/release-manifest.sig"
 jq -e '.files | type == "object" and length > 0' "${work_dir}/signed/release-manifest.json" >/dev/null 2>&1 ||
   fail "the signed list at ${origin} names no files"
 
+if [[ -n ${commit} ]]; then
+  signed_commit="$(jq -r '.commit // empty' "${work_dir}/signed/release-manifest.json")" || fail "the signed list at ${origin} could not be read"
+  [[ ${signed_commit} == "${commit}" ]] ||
+    fail "${origin} serves a signed release for commit '${signed_commit}', not the deployed commit ${commit} (an edge may still hold the older release)"
+fi
+
+# The list of files goes into a file FIRST: a failure of jq inside a process substitution is ignored, and the loop would run on nothing.
+jq -r '.files | to_entries[] | "\(.key)\t\(.value)"' "${work_dir}/signed/release-manifest.json" >"${work_dir}/listed.tsv" ||
+  fail "the signed list at ${origin} could not be turned into a list of files"
+listed="$(grep -c . "${work_dir}/listed.tsv" || true)"
+[[ ${listed} -gt 0 ]] || fail "the signed list at ${origin} names no files"
+
 count=0
 status=0
 while IFS=$'\t' read -r path hash; do
@@ -70,7 +90,8 @@ while IFS=$'\t' read -r path hash; do
     status=1
   fi
   count=$((count + 1))
-done < <(jq -r '.files | to_entries[] | "\(.key)\t\(.value)"' "${work_dir}/signed/release-manifest.json")
+done <"${work_dir}/listed.tsv"
 
 [[ ${status} -eq 0 ]] || exit 1
+[[ ${count} -eq ${listed} && ${count} -gt 0 ]] || fail "compared ${count} files but the signed list names ${listed}"
 echo "✅ ${origin} serves the signed release: ${count} files, every byte as signed"

@@ -202,13 +202,15 @@ let
         # The preview is a TEST build (no passkey, two-hour codes): the script honours the switch only for a test origin,
         # and this block exists only in the `-preview` derivations. scripts/validate/try-instance.sh holds both facts.
         export FY_TRY_INSTANCE=1
+        hosted_app_flags=(--preview-test-build)
       '';
       # Captured as an assignment, never through a process substitution: a failure inside `< <(...)` is
       # ignored even under `set -e`, and the daemon would compile for the wrong app, silently. Both the
       # origin and the release key must come out, or the build stops.
       definesStep = ''
+        hosted_app_flags=()
         ${tryInstanceStep}hosted_app_defines=()
-        hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"
+        hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines "''${hosted_app_flags[@]}")"
         while IFS= read -r define; do
           [ -z "$define" ] && continue
           hosted_app_defines+=(--define "$define")

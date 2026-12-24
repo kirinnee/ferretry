@@ -227,14 +227,51 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
       }
     });
 
-    test('the default address WITH the opt-in is the preview test build: the define is emitted and --try-instance says true', () => {
+    test('the default address WITH the opt-in AND --preview-test-build is the preview test build: the define is emitted and --try-instance says true', () => {
       const directory = tree();
-      expect(run(directory, ['--try-instance'], undefined, on).out).toBe('true\n');
-      expect(run(directory, ['--try-instance'], DEFAULT, on).out).toBe('true\n');
-      const defines = run(directory, ['--defines'], undefined, on).out.trimEnd().split('\n');
+      expect(run(directory, ['--try-instance', '--preview-test-build'], undefined, on).out).toBe('true\n');
+      expect(run(directory, ['--try-instance', '--preview-test-build'], DEFAULT, on).out).toBe('true\n');
+      const defines = run(directory, ['--defines', '--preview-test-build'], undefined, on).out.trimEnd().split('\n');
       expect(defines).toHaveLength(3);
       expect(defines[0]).toBe(`__FY_HOSTED_APP_ORIGIN__="${DEFAULT}"`);
       expect(defines).toContain('__FY_TRY_INSTANCE__=true');
+    });
+
+    test('the opt-in on the default address WITHOUT --preview-test-build is refused (the environment alone never makes a test build)', () => {
+      const directory = tree();
+      for (const mode of [[], ['--defines'], ['--try-instance']]) {
+        const result = run(directory, mode, undefined, on);
+        expect(result.status).toBe(1);
+        expect(result.out).toBe('');
+        expect(result.err).toContain('--preview-test-build');
+      }
+    });
+
+    test('--preview-test-build does not widen anything else: a try origin needs no option, no switch with the option builds nothing', () => {
+      const directory = tree({ tryKey: pem });
+      expect(run(directory, ['--try-instance'], tryOrigin, on).out).toBe('true\n');
+      expect(run(directory, ['--try-instance', '--preview-test-build'], tryOrigin, on).out).toBe('true\n');
+      const bare = run(directory, ['--defines', '--preview-test-build']);
+      expect(bare.status).toBe(1);
+      expect(bare.out).toBe('');
+      const wrong = run(directory, ['--defines', '--preview-test-build'], VERSION_4, on);
+      expect(wrong.status).toBe(1);
+    });
+
+    test('ANY release tag beside the switch is refused, a stable one too, even with --preview-test-build', () => {
+      const directory = tree({ tryKey: pem });
+      for (const tag of ['v5.1.0', 'v5.0.0', 'v4.1.0', 'v5.0.0-rc.1', 'v5-preview', 'nightly']) {
+        for (const mode of [['--defines'], ['--defines', '--preview-test-build'], ['--try-instance']]) {
+          const result = run(directory, mode, undefined, { ...on, FY_RELEASE_TAG: tag });
+          expect(result.status).toBe(1);
+          expect(result.out).toBe('');
+        }
+        const onTry = run(directory, ['--defines'], tryOrigin, { ...on, FY_RELEASE_TAG: tag });
+        expect(onTry.status).toBe(1);
+      }
+      expect(run(directory, ['--defines'], undefined, { FY_RELEASE_TAG: 'v5.1.0' }).out).not.toContain(
+        'FY_TRY_INSTANCE',
+      );
     });
 
     test('the SAME address WITHOUT the opt-in is a real build: never a test define', () => {

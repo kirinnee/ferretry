@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -63,9 +63,14 @@ function serve(
 }
 
 /** Async on purpose: the test's own server shares this process, and a blocking spawn would starve it. */
-async function check(origin: string, keyFile: string) {
-  const child = Bun.spawn(['bash', script, origin, '--key', keyFile], {
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+async function check(
+  origin: string,
+  keyFile: string,
+  extra: readonly string[] = [],
+  path = process.env.PATH ?? '/usr/bin:/bin',
+) {
+  const child = Bun.spawn(['bash', script, origin, '--key', keyFile, ...extra], {
+    env: { PATH: path },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -115,6 +120,62 @@ describe('scripts/ci/check-served-app.sh', () => {
     const result = await check(origin, keyFile);
     expect(result.status).toBe(1);
     expect(result.err).toContain('is not signed by the key');
+  });
+
+  describe('--commit: the signed list names exactly the deployed commit', () => {
+    test('the commit the list names passes; another one fails and names both', async () => {
+      const { origin, keyFile } = serve();
+      const same = await check(origin, keyFile, ['--commit', 'a'.repeat(40)]);
+      expect(same.err).toBe('');
+      expect(same.status).toBe(0);
+      const other = await check(origin, keyFile, ['--commit', 'b'.repeat(40)]);
+      expect(other.status).toBe(1);
+      expect(other.err).toContain('b'.repeat(40));
+      expect(other.err).toContain('a'.repeat(40));
+    });
+
+    test('a commit that is not a full sha is refused; no --commit (the nightly run) checks the files alone', async () => {
+      const { origin, keyFile } = serve();
+      for (const bad of ['abc', 'A'.repeat(40), ''])
+        expect((await check(origin, keyFile, ['--commit', bad])).status).toBe(1);
+      expect((await check(origin, keyFile)).status).toBe(0);
+    });
+  });
+
+  describe('reading the list of files', () => {
+    /** A directory first on PATH with a jq that misbehaves for the one call that lists the files, and is the real jq otherwise. */
+    function withJq(behaviour: string): string {
+      const directory = mkdtempSync(join(tmpdir(), 'check-served-app-jq-'));
+      scratch.push(directory);
+      const real = Bun.which('jq');
+      if (real === null) throw new Error('jq is needed');
+      const wrapper = join(directory, 'jq');
+      writeFileSync(wrapper, `#!/bin/bash\ncase "$*" in *to_entries*) ${behaviour} ;; esac\nexec ${real} "$@"\n`);
+      chmodSync(wrapper, 0o755);
+      return `${directory}:${process.env.PATH ?? '/usr/bin:/bin'}`;
+    }
+
+    test('a jq that fails while listing the files is RED, never a green run over no files', async () => {
+      const { origin, keyFile } = serve();
+      const result = await check(origin, keyFile, [], withJq('exit 3'));
+      expect(result.status).toBe(1);
+      expect(result.out).not.toContain('serves the signed release');
+    });
+
+    test('a list that yields no lines is RED', async () => {
+      const { origin, keyFile } = serve();
+      const result = await check(origin, keyFile, [], withJq('exit 0'));
+      expect(result.status).toBe(1);
+      expect(result.out).not.toContain('serves the signed release');
+    });
+
+    test('fewer files compared than the list names is RED: a last entry the loop cannot read is not skipped silently', async () => {
+      const { origin, keyFile } = serve();
+      // the real listing, but the last line has no newline: a plain `read` loop would stop one short
+      const result = await check(origin, keyFile, [], withJq(`${Bun.which('jq')} "$@" | head -c -1; exit 0`));
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('compared 2 files but the signed list names 3');
+    });
   });
 
   test('an origin with a path, or plain http on a public name, is refused', async () => {
