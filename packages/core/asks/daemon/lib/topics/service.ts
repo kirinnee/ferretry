@@ -24,6 +24,7 @@ import {
   MAX_CONTEXT,
   NOT_NEEDED,
   mergeTicks,
+  withAnswerDone,
   pageOf,
   projectItem,
   requireOwner,
@@ -832,7 +833,7 @@ export class TopicsService {
           throw new AskRefusedError(
             empty
               ? `^${verdict.item.id} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${verdict.item.id}\` in your file instead of \`newTopic:\`.`
-              : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic'),
+              : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic', 'item'),
             'invalid',
           );
         }
@@ -896,7 +897,7 @@ export class TopicsService {
                 );
                 return verdict === undefined
                   ? undefined
-                  : nearSentence(verdict, `^${verdict.item.id}`, 'fy', verdict.item.page === true ? 'item' : 'agenda');
+                  : nearSentence(verdict, `^${verdict.item.id}`, 'fy', verdict.item.page === true ? 'item' : 'agenda', 'item');
               },
             },
           }
@@ -966,17 +967,30 @@ export class TopicsService {
         const current = projection.rounds[0];
         const last = stored.rounds.at(-1) as AgendaRound;
         const written0 = answered ? stored.rounds.length + 1 : stored.rounds.length;
-        const merged = mergeTicks(stored.page?.ticks, stored.page?.steps, written0, projection.page.steps, sameJob);
+        // The status of the list stays across rewrites: his ticks AND what his answer finished (steps picked inside it, a one-step Got it).
+        const answeredTicks =
+          answered && row.answer_json !== null && stored.page !== undefined
+            ? withAnswerDone(
+                stored.page.steps,
+                stored.page.ticks,
+                JSON.parse(row.answer_json) as never,
+                (row.closed_at ?? stored.page.ticks.at ?? new Date().toISOString()) as never,
+              )
+            : stored.page?.ticks;
+        const merged = mergeTicks(answeredTicks, stored.page?.steps, written0, projection.page.steps, sameJob);
         if (merged.problems.length > 0) throw new AskRefusedError(merged.problems.join('; '), 'invalid');
         // His order: the status of the list stays across rewrites. The same list may come back while a step of it is still open; all ticked and sent, it is asked again.
         const stepsOpen = (projection.page.steps ?? []).some(step => !Object.hasOwn(merged.ticks.done, step.id));
+        const finishedOne =
+          (projection.page.steps?.length ?? 0) === 1 && last.action.type === 'got-it' && current.action.type === 'got-it';
         if (
           answered &&
           !stepsOpen &&
-          askedAgain(
-            { type: last.action.type, options: optionsOf(last.action) },
-            { type: current.action.type, options: optionsOf(current.action) },
-          )
+          (finishedOne ||
+            askedAgain(
+              { type: last.action.type, options: optionsOf(last.action) },
+              { type: current.action.type, options: optionsOf(current.action) },
+            ))
         )
           throw new AskRefusedError(
             'the owner already answered this: write the next question, or close the item',
