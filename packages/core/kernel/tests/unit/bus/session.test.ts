@@ -210,6 +210,27 @@ describe('beats', () => {
     expect(rig.hostT.closedWith?.code).toBe('missed-beats');
   });
 
+  test('a busy process whose beats are dropped behind its other frames lives as long as those arrive', async () => {
+    const rig = await makeRig();
+    const beats = (): number => rig.procT.sent.filter(sent => sent.t === 'beat').length;
+    const before = beats();
+    for (let tick = 0; tick < 4 * BUS_LIMITS.missedBeats; tick += 1) {
+      // An answer waits for the pipe at the moment of the beat, and gets out right after it.
+      rig.procT.setFull(true);
+      const answer = loose(rig.ask)(rid(`busy-${tick}`), 'read', tick);
+      await settle();
+      await rig.clock.advance(BUS_LIMITS.heartbeatMs);
+      rig.procT.setFull(false);
+      await answer;
+    }
+    expect(beats()).toBe(before);
+    expect(rig.host.state).toBe('ready');
+    // And silent from here on, it is ended like any other.
+    rig.procT.setFull(true);
+    await rig.clock.advance(BUS_LIMITS.heartbeatMs * (BUS_LIMITS.missedBeats + 2));
+    expect(rig.hostT.closedWith?.code).toBe('missed-beats');
+  });
+
   test('a beat that does not rise does not count', async () => {
     const rig = await makeRig();
     rig.procT.setFull(true);
