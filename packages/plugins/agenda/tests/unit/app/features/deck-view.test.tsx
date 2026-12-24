@@ -170,6 +170,95 @@ describe('the deck', () => {
     };
   };
 
+  /** A finger: `(pointer: coarse)` is true. */
+  const touch = () => {
+    const before = window.matchMedia;
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query.includes('coarse'),
+        addEventListener() {},
+        removeEventListener() {},
+      }) as unknown as MediaQueryList) as typeof window.matchMedia;
+    return () => {
+      window.matchMedia = before;
+    };
+  };
+
+  it('with a mouse a card cannot be swiped: mode Swipe shows Skip and Later in the header, the arrow keys in their titles', async () => {
+    const root = await open(worldOf(choice(1), choice(2)));
+    expect(root.querySelector('[data-deck-skip-button]')?.getAttribute('title')).toBe('Skip (Left arrow)');
+    expect(root.querySelector('[data-deck-later-button]')?.getAttribute('title')).toBe('Later (Right arrow)');
+    expect(root.querySelector('[data-deck-hint]')).toBeNull();
+  });
+
+  it('with a finger, mode Swipe says it can swipe, once on the first card, and has no Skip button', async () => {
+    const restore = touch();
+    try {
+      const root = await open(worldOf(choice(1), choice(2)));
+      expect(root.querySelector('[data-deck-hint]')?.textContent).toBe('Swipe left: skip. Right: later.');
+      expect(root.querySelector('[data-deck-skip-button]')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it('the hint says only what THIS card allows: a notice (no Later) does not say "Right: later."', async () => {
+    const restore = touch();
+    try {
+      const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
+      expect(root.querySelector('[data-deck-hint]')?.textContent).toBe('Swipe left: skip.');
+    } finally {
+      restore();
+    }
+  });
+
+  it('pulling toward a Later this card cannot take says "Only Skip here", in either direction', async () => {
+    for (const side of ['left', 'right'] as const) {
+      sortPreferencesStore().set(side === 'left' ? { left: 'later', right: 'skip' } : { left: 'skip', right: 'later' });
+      const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
+      const stage = root.querySelector<HTMLElement>('[data-deck-stage]');
+      if (stage === null) throw new Error('no stage');
+      const touchAt = (type: string, x: number) =>
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          pointerType: 'touch',
+          pointerId: 1,
+          clientX: x,
+          clientY: 200,
+          isPrimary: true,
+          button: 0,
+        });
+      await interact(() => {
+        stage.dispatchEvent(touchAt('pointerdown', 200));
+      });
+      await interact(() => {
+        stage.dispatchEvent(touchAt('pointermove', side === 'left' ? 140 : 260));
+      });
+      expect(root.querySelector('.fy-deck__ground')?.textContent).toBe('Only Skip here');
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  it('the hint stands on the first card only', async () => {
+    const restore = touch();
+    try {
+      const root = await open(worldOf(choice(1), choice(2)));
+      expect(root.querySelector('[data-deck-hint]')).not.toBeNull();
+      await skipFrom(root);
+      await settle();
+      expect(count(root)).toBe('2 of 2');
+      expect(root.querySelector('[data-deck-hint]')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it('a mouse on a card without a Later: Skip names its arrow, nothing names a key that does nothing', async () => {
+    const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
+    expect(root.querySelector('[data-deck-skip-button]')?.getAttribute('title')).toBe('Skip (Left arrow)');
+    expect(root.querySelector('[data-deck-later-button]')).toBeNull();
+  });
+
   it('shows one card at a time, "1 of 2", and the card is the ask page', async () => {
     const root = await open(worldOf(choice(1), choice(2)));
     expect(count(root)).toBe('1 of 2');
@@ -280,13 +369,13 @@ describe('the deck', () => {
     }
   });
 
-  it('show = swipe: arrows work, the Later button stays, and there is no Skip button', async () => {
+  it('show = swipe with a mouse: arrows work, and Skip and Later are both in the header (a card cannot be swiped there)', async () => {
     const restore = wide();
     try {
       sortPreferencesStore().set({ show: 'swipe' });
       const table = worldOf(choice(1), choice(2));
       const root = await open(table);
-      expect(root.querySelector('[data-deck-skip-button]')).toBeNull();
+      expect(root.querySelector('[data-deck-skip-button]')).not.toBeNull();
       expect(root.querySelector('[data-deck-later-button]')).not.toBeNull();
       await key(root, 'ArrowLeft');
       expect(count(root)).toBe('2 of 2');
@@ -529,6 +618,8 @@ describe('the deck', () => {
     expect(count(root)).toBe('1 of 1');
     await skipFrom(root);
     expect(root.querySelector('[data-deck-typed]')?.textContent).toBe('1 item wants a typed value. It is in the list.');
+    // Never "Nothing is open." beside items that still want a typed value.
+    expect(root.textContent).not.toContain('Nothing is open');
   });
 
   it('ends on "That was the last one. 1 stays open." when something was skipped', async () => {
@@ -553,6 +644,10 @@ describe('the deck', () => {
     await click(root, '[data-answer="choice-0"]');
     await spin();
     expect(root.querySelector('[data-deck-done]')?.textContent).toContain('All sorted');
+    // One heading and one line: the end never says itself twice.
+    expect(root.textContent?.match(/All sorted/gu)).toHaveLength(1);
+    expect(root.querySelector('[data-deck-done]')?.textContent).toContain('Nothing is open.');
+    expect(root.textContent).not.toContain('Nothing else is open');
     expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Back to Inbox')).toBe(true);
   });
 });
