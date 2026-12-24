@@ -20,6 +20,7 @@ import { configDef } from './config-def.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
 import { budgetNote, budgetRefusal } from './budget-place.ts';
+import { keyRouteSentences } from './key-routes.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
@@ -67,6 +68,14 @@ export * from './wire.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
 export * from './codex-provider.ts';
+export {
+  addressPlacesIn,
+  isKeyVariableName,
+  keyRouteSentences,
+  OWN_ADDRESS,
+  type Place as KeyPlace,
+  readAddress as readKeyAddress,
+} from './key-routes.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
@@ -416,8 +425,14 @@ export function loginLoosening(
   return marked;
 }
 
-/** The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". */
-export const loginFileLoosens: Loosens<LoginFile> = (before, after) => loginLoosening('this login', before, after);
+/**
+ * The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". It holds the mark "allowed for
+ * automatic moves" AND every edit that would send the login's key somewhere it did not go before (`keyRouteSentences`).
+ */
+export const loginFileLoosens: Loosens<LoginFile> = (before, after) => [
+  ...loginLoosening('this login', before, after),
+  ...keyRouteSentences('this login', before, after),
+];
 
 /** `config/logins/<id>.yaml`. `configure`-axis: a remote editor needs `fleet.configure`. */
 export const LOGINS_CONFIG = configDef(
