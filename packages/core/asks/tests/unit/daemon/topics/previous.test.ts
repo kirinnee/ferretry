@@ -37,7 +37,7 @@ beforeAll(async () => {
     publish: { changed: payload => void rig.published.changed.push(payload) },
     activity: ((key: string) => (key === 'loops' ? { active: async () => [] } : { runningOn: async () => 0 })) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 
@@ -74,13 +74,17 @@ const read = async (path: string, who = human): Promise<any> => jsonBody(await s
 
 describe('the previous stored version of a topic', () => {
   test('a topic written once has none: no `previous`, and its body is not found', async () => {
-    const made = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as { id: string };
+    const made = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as { id: string };
     expect((await read(`/v1/topics/${made.id}`)).previous).toBeUndefined();
     expect((await send('GET', `/v1/topics/${made.id}/previous`, human)).status).toBe(404);
   });
 
   test('a rewrite keeps the version it replaced, with its etag and time; the next one replaces it', async () => {
-    const made = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as {
+    const made = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as {
       id: string;
       etag: string;
     };
@@ -103,7 +107,9 @@ describe('the previous stored version of a topic', () => {
   });
 
   test('a rewrite that changes nothing keeps the older previous version', async () => {
-    const made = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as {
+    const made = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as {
       id: string;
       etag: string;
     };
@@ -118,7 +124,9 @@ describe('the previous stored version of a topic', () => {
   });
 
   test('an archive and the topic coming back move its version but never what is previous', async () => {
-    const made = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as {
+    const made = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as {
       id: string;
       etag: string;
     };
@@ -134,7 +142,9 @@ describe('the previous stored version of a topic', () => {
   });
 
   test('is only for a topic: an agenda, an old ask and an unknown id are not found', async () => {
-    const topic = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as { id: string };
+    const topic = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as { id: string };
     const made = jsonBody(await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agenda(topic.id) })) as {
       id: string;
     };
@@ -146,7 +156,9 @@ describe('the previous stored version of a topic', () => {
 
 describe('the version a rewrite replaced is never pruned by the rewrite itself', () => {
   test('a topic: 25 moves of its version with no row between two rewrites, and the replaced version is still read', async () => {
-    const made = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as {
+    const made = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as {
       id: string;
       etag: string;
     };
@@ -168,7 +180,9 @@ describe('the version a rewrite replaced is never pruned by the rewrite itself',
   });
 
   test('an agenda: the same, and its version rows stay bounded to twenty', async () => {
-    const topic = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as { id: string };
+    const topic = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as { id: string };
     const made = jsonBody(await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agenda(topic.id) })) as {
       id: string;
       etag: string;
@@ -210,7 +224,9 @@ describe('the version a rewrite replaced is never pruned by the rewrite itself',
 
 describe('the previous stored version of an agenda', () => {
   test('is the version a rewrite replaced, with its rounds as they stood and the topic it is on', async () => {
-    const topic = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as { id: string };
+    const topic = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as { id: string };
     const made = jsonBody(await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agenda(topic.id) })) as {
       id: string;
       etag: string;
@@ -237,7 +253,9 @@ describe('the previous stored version of an agenda', () => {
   });
 
   test('is only for an agenda: a topic and an unknown id are not found', async () => {
-    const topic = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as { id: string };
+    const topic = jsonBody(
+      await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } }),
+    ) as { id: string };
     expect((await send('GET', `/v1/agendas/${topic.id}/previous`, human)).status).toBe(404);
     expect((await send('GET', '/v1/agendas/A999999/previous', human)).status).toBe(404);
   });
