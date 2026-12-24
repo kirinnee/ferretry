@@ -359,11 +359,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
     },
   });
-  // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(
     workPorts,
     service,
-    (task, caller) => specs.service.topicWord(task, caller),
     // A task a helper holds under his ask could not start after the triage: its holder is told why.
     async (task, holder, sentence) => await messages.send(holder, sentence, `board-start-refused-${task.id}`),
   );

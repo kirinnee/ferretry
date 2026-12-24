@@ -128,6 +128,8 @@ describe('what a start card is called and asks', () => {
     // Act / Assert: the brief's words, else "New work"
     should(bornTitle('Some of my garden notes have very long titles.')).equal('Some of My Garden Notes');
     should(bornTitle('You are a ferret.')).equal('New work');
+    // The ferret's own title (`--name`) comes first, never its callsign.
+    should(bornTitle('Some of my garden notes have long titles.', 'Slug length limit')).equal('Slug Length Limit');
   });
 
   it('should keep the ask verbatim, cut only at the field', () => {
