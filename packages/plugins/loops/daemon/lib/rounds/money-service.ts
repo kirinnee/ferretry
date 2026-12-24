@@ -1008,7 +1008,6 @@ export class MoneyService implements RoundMoney {
       } catch (error) {
         failed('a decided money stop could not be written yet; it stays carried out', error, { key: pending.stop.key });
       }
-    if (this.#blind.isBlind) return;
     try {
       const runs = await this.blindRuns(active);
       if (runs.length === 0) {

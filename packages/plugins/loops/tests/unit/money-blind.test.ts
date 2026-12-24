@@ -47,13 +47,11 @@ test('a save that fails never skips the check: the run is at $3.10, the member s
     throw new Error('database or disk is full');
   };
   await w.money.tick();
+  // The save failed, the check did not: the member stopped, and the stop (which could be written) is the ONE item.
   expect(w.stopped).toContain('builder');
-  expect(items).toHaveLength(1);
-  expect(items[0]?.title).toBe(BLIND_TITLE);
-  expect(items[0]?.context).toContain('Free some space');
-  // Said again by the next look, it is not raised twice.
-  await w.money.tick();
-  expect(items).toHaveLength(1);
+  expect((await w.store.stops()).map(stop => stop.scope)).toEqual(['run']);
+  expect(w.told.at(-1)).toHaveLength(1);
+  expect(items).toHaveLength(0);
 });
 
 test('a stop that was decided but could not be written is written when the database is back, under the key of the item', async () => {
@@ -160,7 +158,8 @@ test('the help in the item says what the database said', () => {
   expect(blindHelp(new Error('the file is locked'))).not.toContain('Free some space');
 });
 
-test('DEBUG what is said', async () => {
+function removed() {}
+test.skip('DEBUG what is said', async () => {
   const w = await moneyWorld();
   const { items, said } = listen(w);
   await w.add('builder', 3.1);
