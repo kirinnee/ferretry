@@ -23,6 +23,9 @@ set -euo pipefail
 #       and closes the issue; `failure` is red, "a measurement is over its budget"; anything else (cancelled, skipped though the
 #       gate said run) is red, "the run did not finish". Red opens or comments on ONE issue "Daily speed check red" (label
 #       `speed-red`, assigned to FY_PERF_DAILY_OWNER) with the failing files, their numbers and the parts that did not finish.
+#       EXCEPTION, a SUPERSEDED push: the gate's concurrency group keeps one waiting job, so of three quick landings the middle one's gate ends
+#       `cancelled`. With a NEWER run of this workflow on this branch that is no red day: "superseded by run <id>", exit 0, no issue touched.
+#       A cancelled gate with no newer run, or a GitHub that cannot be asked, stays red.
 #       Exit 1 on red. FY_PERF_DAILY_ISSUE_TITLE renames the issue (a probe branch uses it so it never touches the real one).
 #
 #   perf-daily.sh watch
@@ -36,7 +39,7 @@ set -euo pipefail
 #       fix what it reads.
 #
 # What a run's measuring is, from GitHub (`run_state`): the workflow's `speed` job is a matrix of jobs named `Speed Tests (<i>/<n>)`.
-#   active          the gate or a part has not ended: the run is still going
+#   active          the gate or a part has not ended, or the gate has and GitHub does not list the parts yet: the run is still going
 #   measured-green  all n parts ended `success`
 #   measured-red    all n parts ended and at least one is `failure`
 #   unfinished      a part was cancelled, timed out or is missing: it measured nothing a verdict can stand on
@@ -61,7 +64,9 @@ run_state() {
     | [.jobs[] | select(.name | startswith("Speed Tests")) | (.conclusion // "active")] as $parts
     | ([.jobs[] | select(.name | startswith("Speed Tests")) | .name | capture("\\([0-9]+/(?<n>[0-9]+)\\)")? | .n | tonumber] | max // 0) as $want
     | ($parts | map(select(. != "skipped")) | length) as $ran
+    | ([.jobs[] | select(.name == "Verdict") | .conclusion] | first) as $judged
     | if $gate != null and $gate.conclusion == null then "active"
+      elif $gate != null and $gate.conclusion == "success" and ($parts | length) == 0 and $judged == null then "active"
       elif $ran == 0 then "none"
       elif ($parts | map(select(. == "active")) | length) > 0 then "active"
       elif ($parts | length) < $want then "unfinished"
@@ -135,12 +140,26 @@ unfinished_parts() {
     | $bad[], (if $want > 0 and ($bad | length) == 0 and $done < $want then "\($want - $done) of \($want) parts are missing" else empty end)' 2>/dev/null || true
 }
 
+# The id of a NEWER run of this workflow on this branch than this one (run ids grow with creation), or nothing. Fails when GitHub cannot be asked.
+newer_run() {
+  gh api "repos/${GITHUB_REPOSITORY:-}/actions/workflows/${workflow}/runs?branch=${GITHUB_REF_NAME:-}&per_page=50" \
+    --jq "[.workflow_runs[] | select(.id > ${GITHUB_RUN_ID:-0}) | .id] | max // empty"
+}
+
 verdict() {
   local dir=${1:?usage: $0 verdict <dir> <gate-result> <gate-run> <speed-result> [<covered-by> [<covered-at>]]}
   local gate_result=${2:?usage: $0 verdict <dir> <gate-result> <gate-run> <speed-result>} gate_run=${3-} speed_result=${4-}
   local covered_by=${5:-} covered_at=${6:-}
   local report="${dir}/report.md" headline=""
   mkdir -p "${dir}"
+  # A push whose WAITING gate a newer push replaced is not a day: that newer run decides.
+  if [[ ${gate_result} == "cancelled" && ${GITHUB_EVENT_NAME:-} == "push" ]]; then
+    local newer
+    if newer="$(newer_run)" && [[ -n ${newer} ]]; then
+      echo "📝 superseded by run ${newer}: this push's gate was cancelled by a newer push, which decides; nothing to judge, no issue opened or closed" | tee -a "${summary}"
+      return 0
+    fi
+  fi
   # The gate not succeeding means nothing was decided: the day was not measured. RED, never "skipped".
   if [[ ${gate_result} != "success" ]]; then
     headline="the gate did not succeed (${gate_result}): the speed check did not run for ${GITHUB_SHA:-this commit}"

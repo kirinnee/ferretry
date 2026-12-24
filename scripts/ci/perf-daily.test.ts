@@ -165,6 +165,19 @@ test('gate: a run still going holds the day, a part or the gate itself', () => {
   }
 });
 
+test('gate: a run whose gate just said run, before GitHub lists its parts, is going; one already judged without parts is not', () => {
+  const t = setup();
+  t.runs([{ id: 5, started: ago(0) }]);
+  t.put('jobs-5.json', { jobs: [gateJob] });
+  t.run(['gate']);
+  expect(t.output()).toContain('covered_by=5');
+  const judged = setup();
+  judged.runs([{ id: 5, started: ago(0) }]);
+  judged.put('jobs-5.json', { jobs: [gateJob, { id: 901, name: 'Verdict', conclusion: 'failure' }] });
+  judged.run(['gate']);
+  expect(judged.output()).toBe('run=true\n');
+});
+
 test('gate: a part cancelled, a part timed out, or a part missing holds NOTHING: the push measures', () => {
   for (const jobs of [
     jobsOf(six([4, 'cancelled'])),
@@ -386,6 +399,39 @@ test('verdict: a gate that did not succeed is RED, whatever else is known, and f
   }
   const odd = setup();
   expect(verdict(odd, 'success', '', 'skipped').status).toBe(1);
+});
+
+test('verdict: a gate cancelled by a NEWER push is superseded: green, names that run, touches no issue', () => {
+  const t = setup();
+  t.runs([
+    { id: 102, started: ago(0) },
+    { id: 101, started: ago(0) },
+    { id: 100, started: ago(0) },
+  ]);
+  const result = verdict(t, 'cancelled', '', 'skipped');
+  expect(result.status).toBe(0);
+  expect(t.read('summary')).toContain('superseded by run 102');
+  expect(issueCalls(t)).toEqual([]);
+});
+
+test('verdict: a cancelled gate stays RED with no newer run, when GitHub cannot be asked, and on a dispatch', () => {
+  const older = setup();
+  older.runs([
+    { id: 100, started: ago(0) },
+    { id: 99, started: ago(1) },
+  ]);
+  expect(verdict(older, 'cancelled', '', 'skipped').status).toBe(1);
+  const cases: Record<string, string>[] = [{ FAKE_GH_FAIL: 'runs' }, { GITHUB_EVENT_NAME: 'workflow_dispatch' }];
+  for (const extra of cases) {
+    const t = setup();
+    t.runs([{ id: 101, started: ago(0) }]);
+    expect(verdict(t, 'cancelled', '', 'skipped', extra).status).toBe(1);
+    expect(t.calls().some(call => call.startsWith('issue create'))).toBe(true);
+  }
+  // Only a CANCELLED gate can have been replaced: one that failed is red though a newer run exists.
+  const failed = setup();
+  failed.runs([{ id: 101, started: ago(0) }]);
+  expect(verdict(failed, 'failure', '', 'skipped').status).toBe(1);
 });
 
 test('verdict: the gate said no is green, names the run that measured, and touches no issue at all', () => {
