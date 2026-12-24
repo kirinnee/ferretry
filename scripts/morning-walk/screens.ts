@@ -10802,6 +10802,12 @@ async function s100(rig: Rig, w: World): Promise<void> {
         },
         { key: 'long', command: LONG, reason: 'Write one very long line to the demo file', answer: 'deny' },
         {
+          key: 'forty',
+          command: Array.from({ length: 40 }, (_, i) => `echo line${String(i + 1)} >> permit-k.txt`).join('\\n'),
+          reason: 'Write forty lines to the demo file',
+          answer: 'deny',
+        },
+        {
           key: 'deny',
           command: 'echo DENIED >> permit-k.txt',
           reason: 'This one is refused by the person',
@@ -10809,10 +10815,10 @@ async function s100(rig: Rig, w: World): Promise<void> {
         },
       ];
       for (const [cols, rows] of [
-        [40, 45],
-        [120, 45],
-        [40, 28],
-        [120, 28],
+        [40, 50],
+        [120, 50],
+        [40, 24],
+        [120, 24],
       ] as const) {
         const id = await newFerret(rig, m, `Card ${String(cols)}x${String(rows)}`, 'Wait for my next message.');
         await sleep(8000);
