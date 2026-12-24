@@ -16,6 +16,7 @@ import {
   type ListedFerret,
 } from '../../../../contract/index.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
+import { fakeSync } from '../list/fake-sync.ts';
 import { listDaemon, summary } from '../list/support.ts';
 
 let mounted: Mounted | undefined;
@@ -210,6 +211,44 @@ describe('a ferret that just asked something (its first minute, no line yet)', (
     prompts.f = new Error('down');
     const view = await draw([summary('f', { state: 'idle', stateAt: ago(10_000) })], { hook: agendaOn() });
     expect(view.total()).toBe('0|reading|');
+  });
+});
+
+describe('a list from Device Sync (a new array at every draw)', () => {
+  it('is read once for a just idle ferret, then settles on "nothing held" and keeps settled', async () => {
+    window.history.pushState(null, '', '/d/alpha');
+    const fake = fakeSync();
+    const idleAt = ago(10_000);
+    fake.setFleet([summary('q', { state: 'idle', stateAt: idleAt })]);
+    const list = listDaemon([]);
+    const listCall = list.client.call;
+    let promptReads = 0;
+    list.client.call = (async (route: string, init?: unknown) => {
+      if (route !== 'GET /v1/ferrets/:ferretId/prompt')
+        return await (listCall as (...a: unknown[]) => unknown)(route, init);
+      promptReads += 1;
+      return { turnState: 'your-turn' };
+    }) as typeof list.client.call;
+    mounted = await mount(
+      <WithAppHooks provided={{ [FERRETS_NEEDS_YOU_HOOK]: agendaOn() }} sync={() => fake.sync}>
+        <RouterProvider screens={[]}>
+          <NeedsBoard>
+            <Total />
+            <Held />
+            <HomeParked client={list.client} />
+          </NeedsBoard>
+        </RouterProvider>
+      </WithAppHooks>,
+    );
+    await settle();
+    const total = () => mounted?.container.querySelector('[data-total]')?.getAttribute('data-total');
+    expect(total()).toBe('0|read|');
+    expect(promptReads).toBe(1);
+    // The list moves (a ferret that is not idle changes): another array, the same idle ferrets, no new read and no flip.
+    fake.setFleet([summary('q', { state: 'idle', stateAt: idleAt }), summary('w', { state: 'working' })]);
+    await settle();
+    expect(total()).toBe('0|read|');
+    expect(promptReads).toBe(1);
   });
 });
 

@@ -17,7 +17,7 @@
  * page is visible, and only for the few ferrets that just went idle (none, when every ferret has long been idle).
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 
 export type JustAsked = 'yes' | 'no' | 'unknown';
@@ -26,8 +26,13 @@ export type JustAsked = 'yes' | 'no' | 'unknown';
 export const JUST_ASKED_WITHIN_MS = 100_000;
 /** How often the page asks again while it is open and visible: a line that stays after the question was answered is wrong. */
 export const JUST_ASKED_POLL_MS = 5_000;
-/** The most prompts one read looks at: a machine with many ferrets all idle in the same 100 seconds is not read in full. */
+/**
+ * The most prompts one read looks at (newest idle first). A machine with more ferrets than this all idle in the same 100 seconds is
+ * not read in full, and a read that left some out and found no question says "not known", never "no".
+ */
 const MOST_LOOKED_AT = 8;
+/** How long the last settled answer is kept while the next read is out: a refresh of the list must not flip the text. */
+export const JUST_ASKED_KEEP_MS = 15_000;
 
 const PROMPT_ROUTE = 'GET /v1/ferrets/:ferretId/prompt';
 
@@ -48,19 +53,37 @@ const refused = (failure: unknown): boolean => {
   return status === 401 || status === 403 || status === 404;
 };
 
+/** The ferrets that went idle in the last 100 seconds, newest first (the only ones a question can be parked on). */
+export function recentIdle(rows: readonly JustAskedRow[], now: number): readonly JustAskedRow[] {
+  const stamped = rows
+    .filter(row => row.state === 'idle')
+    .map(row => ({ row, ms: Date.parse(row.stateAt) }))
+    .filter(each => !Number.isNaN(each.ms));
+  const reached = stamped.reduce((newest, each) => Math.max(newest, each.ms), Number.NEGATIVE_INFINITY);
+  const daemonNow = Math.max(now, reached);
+  return stamped
+    .filter(each => daemonNow - each.ms < JUST_ASKED_WITHIN_MS)
+    .sort((a, b) => b.ms - a.ms)
+    .map(each => each.row);
+}
+
+/** What a list says to this hook, by content: a list built anew with the same idle ferrets is the same list. */
+const signatureOf = (rows: readonly JustAskedRow[]): string =>
+  rows
+    .filter(row => row.state === 'idle')
+    .map(row => `${row.id} ${row.stateAt}`)
+    .sort()
+    .join('\n');
+
 /** One read of whether a ferret just asked something. Total: it never throws. */
 export async function readJustAsked(
   client: JustAskedClient,
   rows: readonly JustAskedRow[],
   now: number,
 ): Promise<JustAsked> {
-  const stamped = rows.map(row => ({ ...row, ms: Date.parse(row.stateAt) })).filter(row => !Number.isNaN(row.ms));
-  const reached = stamped.reduce((newest, row) => Math.max(newest, row.ms), Number.NEGATIVE_INFINITY);
-  const daemonNow = Math.max(now, reached);
-  const recent = stamped
-    .filter(row => row.state === 'idle' && daemonNow - row.ms < JUST_ASKED_WITHIN_MS)
-    .slice(0, MOST_LOOKED_AT);
-  let unknown = false;
+  const all = recentIdle(rows, now);
+  const recent = all.slice(0, MOST_LOOKED_AT);
+  let unknown = all.length > recent.length;
   for (const row of recent) {
     try {
       const prompt = PromptSchema.safeParse(
@@ -76,23 +99,39 @@ export async function readJustAsked(
 }
 
 /**
- * The answer for a page, from the list it reads (`undefined` while that is not read: `unknown`). Asked when the list changes, while
- * the page stays open and visible, and at once when it is shown again.
+ * The answer for a page, from the list it reads (`undefined` while that is not read). The list is compared by CONTENT (the idle
+ * ferrets, id and instant), because a page may hand a new array at every draw. The last settled answer stands for 15 seconds
+ * while the next read is out, so a refresh of the list never flips the text; `unknown` is only for no answer yet, or a last read
+ * that failed. With no ferret idle for under 100 seconds the answer is `no` at once. A read that was started earlier never
+ * replaces the answer of a later one.
  */
 export function useFerretJustAsked(
   client: JustAskedClient | undefined,
   rows: readonly JustAskedRow[] | undefined,
   options: { readonly now?: () => number; readonly pollMs?: number } = {},
 ): JustAsked {
-  const [answer, setAnswer] = useState<{ readonly rows: unknown; readonly value: JustAsked } | undefined>(undefined);
+  const [last, setLast] = useState<
+    { readonly client: JustAskedClient; readonly at: number; readonly value: JustAsked } | undefined
+  >(undefined);
   const { now = Date.now, pollMs = JUST_ASKED_POLL_MS } = options;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `now` and `pollMs` are fixed for a page's life; a new client or list is a new read.
+  const newest = useRef(rows);
+  newest.current = rows;
+  const started = useRef(0);
+  const applied = useRef(0);
+  const key = rows === undefined ? undefined : signatureOf(rows);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `now` and `pollMs` are fixed for a page's life; a new client or a new list CONTENT is a new read.
   useEffect(() => {
-    if (client === undefined || rows === undefined) return undefined;
+    if (client === undefined || key === undefined) return undefined;
     let live = true;
     const read = async (): Promise<void> => {
-      const value = await readJustAsked(client, rows, now());
-      if (live) setAnswer({ rows, value });
+      const list = newest.current;
+      if (list === undefined) return;
+      started.current += 1;
+      const mine = started.current;
+      const value = await readJustAsked(client, list, now());
+      if (!live || mine < applied.current) return;
+      applied.current = mine;
+      setLast({ client, at: now(), value });
     };
     void read();
     // A page nobody is looking at asks nothing; showing it again asks at once.
@@ -108,8 +147,8 @@ export function useFerretJustAsked(
       clearInterval(timer);
       document.removeEventListener('visibilitychange', shown);
     };
-  }, [client, rows]);
+  }, [client, key]);
   if (client === undefined) return 'no';
-  // An answer about an OLDER list is not an answer about this one: until it is read again, not known.
-  return rows !== undefined && answer?.rows === rows ? answer.value : 'unknown';
+  if (rows !== undefined && recentIdle(rows, now()).length === 0) return 'no';
+  return last?.client === client && now() - last.at <= JUST_ASKED_KEEP_MS ? last.value : 'unknown';
 }

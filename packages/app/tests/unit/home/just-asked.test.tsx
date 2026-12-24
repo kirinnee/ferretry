@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
+  JUST_ASKED_KEEP_MS,
   JUST_ASKED_POLL_MS,
   JUST_ASKED_WITHIN_MS,
   type JustAsked,
   type JustAskedRow,
   readJustAsked,
+  recentIdle,
   useFerretJustAsked,
 } from '../../../src/home/just-asked.ts';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
@@ -13,6 +15,7 @@ import { interact, mount } from '../../support/dom.ts';
 const NOW = Date.parse('2026-01-01T12:00:00.000Z');
 const at = (agoMs: number): string => new Date(NOW - agoMs).toISOString();
 const row = (id: string, ago: number, state = 'idle'): JustAskedRow => ({ id, state, stateAt: at(ago) });
+
 let clock: ManualClock;
 beforeEach(() => {
   clock = installManualClock();
@@ -59,12 +62,27 @@ describe('a ferret that just asked something', () => {
     expect(c.asked).toEqual(['a']);
   });
 
-  test('is no with nothing listed, and is never read past the first eight recent ferrets', async () => {
+  test('is no with nothing listed', async () => {
     expect(await readJustAsked(clientOf(), [], NOW)).toBe('no');
-    const rows = Array.from({ length: 12 }, (_, i) => row(`f${i}`, 1_000));
+  });
+
+  test('reads the newest idle ferrets first, at most eight, and is not known when some were left out and none said yes', async () => {
+    const rows = Array.from({ length: 12 }, (_, i) => row(`f${i}`, 1_000 + i * 100));
     const c = clientOf(Object.fromEntries(rows.map(r => [r.id, { turnState: 'your-turn' }])));
-    await readJustAsked(c, rows, NOW);
-    expect(c.asked).toHaveLength(8);
+    expect(await readJustAsked(c, [...rows].reverse(), NOW)).toBe('unknown');
+    expect(c.asked).toEqual(['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']);
+  });
+
+  test('is yes when one of the eight newest is stopped on a question, even if more were left out', async () => {
+    const rows = Array.from({ length: 12 }, (_, i) => row(`f${i}`, 1_000 + i * 100));
+    const c = clientOf({ f2: { turnState: 'needs-input' } });
+    expect(await readJustAsked(c, rows, NOW)).toBe('yes');
+  });
+
+  test('is no when exactly eight were all read and none waits', async () => {
+    const rows = Array.from({ length: 8 }, (_, i) => row(`f${i}`, 1_000 + i));
+    const c = clientOf(Object.fromEntries(rows.map(r => [r.id, { turnState: 'your-turn' }])));
+    expect(await readJustAsked(c, rows, NOW)).toBe('no');
   });
 
   test('costs no prompt read when every ferret has long been idle, however many', async () => {
@@ -72,6 +90,7 @@ describe('a ferret that just asked something', () => {
     const c = clientOf();
     expect(await readJustAsked(c, rows, NOW)).toBe('no');
     expect(c.asked).toEqual([]);
+    expect(recentIdle(rows, NOW)).toEqual([]);
   });
 
   test('counts a ferret whose idle time lies in the phone future as just idle, and skips a time that is no time', async () => {
@@ -98,10 +117,14 @@ describe('a ferret that just asked something', () => {
 });
 
 /** The hook on a page, with the list, the client and the clock in the test's hand; `said` is everything it answered. */
-const page = async (client: ReturnType<typeof clientOf> | undefined, rows: readonly JustAskedRow[] | undefined) => {
+const page = async (
+  client: { readonly call: never } | undefined,
+  rows: readonly JustAskedRow[] | undefined,
+  now: () => number = () => NOW,
+) => {
   const said: JustAsked[] = [];
   function Probe({ list }: { readonly list: readonly JustAskedRow[] | undefined }) {
-    said.push(useFerretJustAsked(client, list, { now: () => NOW, pollMs: 20 }));
+    said.push(useFerretJustAsked(client, list, { now, pollMs: 20 }));
     return null;
   }
   const view = await mount(<Probe list={rows} />);
@@ -123,6 +146,15 @@ describe('the page hook', () => {
     await p.view.unmount();
   });
 
+  test('says "no" at once, with no wait and no read, when no ferret has been idle for under 100 s', async () => {
+    const c = clientOf();
+    const p = await page(c, [row('a', 3_600_000), row('w', 1_000, 'working')]);
+    expect(p.said).toEqual(['no']);
+    await wait(5);
+    expect(c.asked).toEqual([]);
+    await p.view.unmount();
+  });
+
   test('asks again while open, so a line does not stay after the question was answered', async () => {
     const c = clientOf({ a: { turnState: 'needs-input' } });
     const p = await page(c, [row('a', 1_000)]);
@@ -134,16 +166,81 @@ describe('the page hook', () => {
     await p.view.unmount();
   });
 
-  test('a new list is not answered by the old one: not known until it is read', async () => {
-    const c = clientOf({ a: { turnState: 'needs-input' }, b: { turnState: 'your-turn' } });
-    const first = [row('a', 1_000)];
-    const p = await page(c, first);
+  test('a list built anew at every draw with the same ferrets is one read, then a settled answer', async () => {
+    const c = clientOf({ a: { turnState: 'needs-input' } });
+    const p = await page(c, [row('a', 1_000)]);
+    await wait(5);
+    const reads = c.asked.length;
+    for (let draw = 0; draw < 4; draw += 1)
+      await p.view.render(<p.Probe list={[row('a', 1_000), row('w', 9, 'working')]} />);
+    expect(c.asked).toHaveLength(reads);
+    expect(p.said.slice(p.said.indexOf('yes'))).not.toContain('unknown');
+    expect(p.said.at(-1)).toBe('yes');
+    await p.view.unmount();
+  });
+
+  test('three refreshes of the list in a row never change the text while the next read is out', async () => {
+    const c = clientOf({ a: { turnState: 'needs-input' } });
+    const p = await page(c, [row('a', 1_000)]);
     await wait(5);
     expect(p.said.at(-1)).toBe('yes');
     const seen = p.said.length;
-    await p.view.render(<p.Probe list={[row('b', 1_000)]} />);
-    expect(p.said[seen]).toBe('unknown');
+    // Each refresh is another instant for the ferret: a new list by content, a new read, and the answer of the last one stands meanwhile.
+    for (const ago of [900, 800, 700]) await p.view.render(<p.Probe list={[row('a', ago)]} />);
+    expect(p.said.slice(seen)).not.toContain('unknown');
+    expect(p.said.slice(seen)).not.toContain('no');
     await wait(5);
+    expect(p.said.at(-1)).toBe('yes');
+    await p.view.unmount();
+  });
+
+  test('keeps the last answer for 15 s only: a read that stays out lets it go to "not known"', async () => {
+    let nowMs = NOW;
+    const hanging = { call: (async () => await new Promise(() => undefined)) as never };
+    const c = clientOf({ a: { turnState: 'needs-input' } });
+    const first = await page(c, [row('a', 1_000)], () => nowMs);
+    await wait(5);
+    expect(first.said.at(-1)).toBe('yes');
+    await first.view.render(<first.Probe list={[row('a', 900)]} />);
+    nowMs += JUST_ASKED_KEEP_MS + 1;
+    await first.view.render(<first.Probe list={[row('a', 900)]} />);
+    expect(first.said.at(-1)).toBe('unknown');
+    await first.view.unmount();
+    const never = await page(hanging, [row('a', 1_000)], () => nowMs);
+    await wait(30);
+    expect(never.said.at(-1)).toBe('unknown');
+    await never.view.unmount();
+  });
+
+  test('a failed read is "not known" at once, not a kept "no"', async () => {
+    const c = clientOf({ a: { turnState: 'your-turn' } });
+    const p = await page(c, [row('a', 1_000)]);
+    await wait(5);
+    expect(p.said.at(-1)).toBe('no');
+    c.prompts.a = new Error('down');
+    await wait(25);
+    expect(p.said.at(-1)).toBe('unknown');
+    await p.view.unmount();
+  });
+
+  test('an older read that comes back late does not replace the answer of a later one', async () => {
+    const replies: ((value: unknown) => void)[] = [];
+    const racing = {
+      call: (async () => await new Promise(resolve => replies.push(resolve))) as never,
+    };
+    const p = await page(racing, [row('a', 1_000)]);
+    await wait(25);
+    expect(replies).toHaveLength(2);
+    const [older, newer] = replies;
+    await interact(async () => {
+      newer?.({ turnState: 'your-turn' });
+      for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
+    });
+    expect(p.said.at(-1)).toBe('no');
+    await interact(async () => {
+      older?.({ turnState: 'needs-input' });
+      for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
+    });
     expect(p.said.at(-1)).toBe('no');
     await p.view.unmount();
   });
