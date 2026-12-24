@@ -246,7 +246,7 @@ describe('install.sh puts a working service behind the programs', () => {
   test('a link nobody used is said as that: Ferretry runs, and the new link has a command this terminal knows', async () => {
     const result = await run({ fy: 'echo "$*" >>"$LOG"; case "$1" in pair) exit 1 ;; esac' });
     expect(result.code).toBe(1);
-    expect(result.err).toContain('no browser is paired yet');
+    expect(result.err).toContain('nothing new was paired');
     expect(result.err).toContain('Ferretry itself is installed and running');
     expect(result.err).toContain(`${join(result.binDir, 'fy')} pair`);
     expect(result.err).not.toContain('no pairing link could be made');
@@ -453,12 +453,10 @@ describe('install.sh under dash, the interpreter of `curl | sh`', () => {
 
   test('ends by sending the person to the browser, and says what to do when nothing is paired yet', async () => {
     const result = await run();
-    expect(result.out).toContain('go on in the browser. Not paired yet? Open the link above.');
+    expect(result.out).toContain('go on in the browser. Nothing open there yet? Open the link above.');
     expect(result.out).not.toMatch(/no passkey/i);
     // Said last: after the pairing call, not before it.
-    expect(result.out.lastIndexOf('go on in the browser')).toBeGreaterThan(
-      result.out.indexOf('pairing your first browser'),
-    );
+    expect(result.out.lastIndexOf('go on in the browser')).toBeGreaterThan(result.out.indexOf('pairing a browser'));
   });
 });
 

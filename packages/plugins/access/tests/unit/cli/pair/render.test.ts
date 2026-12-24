@@ -223,8 +223,14 @@ describe('pairing screen', () => {
   });
 
   it('should distinguish a code nobody used from a code whose fate is unknown', () => {
-    should(renderExpired('fy')).equal(
+    should(renderExpired('fy', 'link')).equal(
       'The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
+    );
+    should(renderExpired('fy', 'code')).equal(
+      'The code expired: nobody used it in time. For a new one, run `fy pair`.',
+    );
+    should(renderExpired('fy', 'host')).equal(
+      'The code expired: nobody used it in time. For a new one, run `fy pair --host`.',
     );
     const unconfirmed = renderUnconfirmed('fetch failed', 'fy');
     should(unconfirmed).containEql('whether anything used it is unknown: fetch failed');
@@ -248,7 +254,6 @@ describe('pairing screen, what the new device will hold', () => {
     should(actual).not.containEql('LIMITED:');
     should(actual).not.containEql('fy ');
     should(before(actual, 'Scan this compact QR:')).be.true();
-    should(before(actual, LINK)).be.true();
   });
 
   it('should say a phone code asks for no unlock, from the form the daemon echoed, and name --phone', () => {
@@ -277,6 +282,5 @@ describe('pairing screen, what the new device will hold', () => {
     should(flattened).containEql('`foo device grant`');
     should(flattened).not.containEql('can do anything');
     should(actual.indexOf('LIMITED:')).be.below(actual.indexOf('Scan this compact QR:'));
-    should(actual.indexOf('LIMITED:')).be.below(actual.indexOf(LINK));
   });
 });

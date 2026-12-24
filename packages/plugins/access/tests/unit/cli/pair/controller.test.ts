@@ -296,6 +296,8 @@ describe('fy pair', () => {
 
     should(h.browser.opened).be.empty();
     should(h.screen.text).containEql('no link to open');
+    // No link was shown, so none is said to have expired.
+    should(h.progress.ending).equal('fail:The code expired: nobody used it in time. For a new one, run `fy pair`.');
   });
 
   it('should refuse a mint that is already dead instead of drawing a QR for it', async () => {
@@ -441,6 +443,17 @@ describe('fy pair --host', () => {
     should(screen).not.containEql('QR');
     should(h.browser.opened).eql([]);
     should(h.progress.events.join('\n')).containEql('build box is paired');
+  });
+
+  it('should name --host again when a host code expired: without it a new code would be for a device', async () => {
+    const h = harness({}, new ScriptedPairGateway([expired], HOST_MINT));
+
+    await h.subject.pair({ host: true });
+
+    should(h.progress.ending).equal(
+      'fail:The code expired: nobody used it in time. For a new one, run `fy pair --host`.',
+    );
+    should(h.exit.code).equal(1);
   });
 
   it.each([

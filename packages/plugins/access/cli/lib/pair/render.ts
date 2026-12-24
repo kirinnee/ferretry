@@ -158,7 +158,7 @@ function tooNarrow(invitation: PairingInvitation, qr: string, columns: number): 
   const notice =
     `The QR needs ${needed} columns and this window has ${columns}, so it is not drawn — a QR that ` +
     `wraps cannot be scanned. Widen the window and run \`${invitation.binaryName} pair\` again, or ` +
-    'open the link below on the phone.';
+    'open the link above on the phone.';
   return wrapText(notice, Math.max(1, columns - QR_INDENT))
     .map(line => `${INDENT}${line}`)
     .join('\n');
@@ -283,9 +283,16 @@ export function renderPaired(deviceName: string, daemonName: string, daemonHost?
   return `${deviceName} is paired with ${where} — it holds its own token now.`;
 }
 
-/** The other ordinary ending: nobody used the link or the code in time. */
-export function renderExpired(binaryName: string): string {
-  return `The link and its code expired: nobody used them in time. For new ones, run \`${binaryName} pair\`.`;
+/** What the screen offered, and so what expired: a link with its code, a code alone, or a code for a host. */
+export type ExpiredOffer = 'link' | 'code' | 'host';
+
+/** The other ordinary ending: nobody used what was offered in time. A new host code needs `--host`: without it a DEVICE code is minted. */
+export function renderExpired(binaryName: string, offered: ExpiredOffer): string {
+  const what =
+    offered === 'link'
+      ? 'The link and its code expired: nobody used them in time. For new ones, run'
+      : 'The code expired: nobody used it in time. For a new one, run';
+  return `${what} \`${binaryName} pair${offered === 'host' ? ' --host' : ''}\`.`;
 }
 
 /**

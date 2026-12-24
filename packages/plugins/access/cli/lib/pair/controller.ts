@@ -23,6 +23,7 @@ import type {
 import {
   type PairingOffer,
   renderBrowserRefused,
+  type ExpiredOffer,
   renderExpired,
   renderInvitation,
   renderNoLinkToOpen,
@@ -154,6 +155,7 @@ export class PairController {
     await this.#watch(
       mint,
       offer.kind,
+      offer.kind === 'refusal' ? 'code' : 'link',
       outcome.kind === 'invitation' ? pairingDaemonHost(outcome.daemonUrl) : undefined,
     );
   }
@@ -166,7 +168,7 @@ export class PairController {
     // Pairing was asked for and cannot happen, so this ends here with a failure and waits for nobody.
     if (!hostCanRedeem(mint, ownRelay)) return this.deps.exit.setExitCode(1);
     if (options.wait === false) return;
-    await this.#watch(mint, 'local-only', undefined);
+    await this.#watch(mint, 'local-only', 'host', undefined);
   }
 
   /**
@@ -235,6 +237,7 @@ export class PairController {
   async #watch(
     mint: PairingCodeMintResponse,
     offerKind: PairingOffer['kind'],
+    offered: ExpiredOffer,
     daemonHost: string | undefined,
   ): Promise<void> {
     const deadline = Date.parse(mint.expiresAt);
@@ -247,7 +250,7 @@ export class PairController {
           this.deps.progress.succeed(renderPaired(status.deviceName, mint.daemonName, daemonHost));
           return;
         }
-        if (status.status === 'expired') return this.#died();
+        if (status.status === 'expired') return this.#died(offered);
         // A daemon that answers again has cleared the doubt an earlier failure raised.
         unanswered = undefined;
       } catch (reason) {
@@ -255,14 +258,14 @@ export class PairController {
       }
       await this.deps.clock.sleep(PAIR_POLL_INTERVAL_MS);
     }
-    if (unanswered === undefined) return this.#died();
+    if (unanswered === undefined) return this.#died(offered);
     this.deps.progress.fail(renderUnconfirmed(unanswered, this.deps.binaryName));
     this.deps.exit.setExitCode(1);
   }
 
   /** The code died unused. A non-zero exit, because pairing is what was asked for and it did not happen. */
-  #died(): void {
-    this.deps.progress.fail(renderExpired(this.deps.binaryName));
+  #died(offered: ExpiredOffer): void {
+    this.deps.progress.fail(renderExpired(this.deps.binaryName, offered));
     this.deps.exit.setExitCode(1);
   }
 }

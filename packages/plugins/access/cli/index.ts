@@ -56,7 +56,11 @@ export default implementCli(manifest, {
           state === undefined ? undefined : { state, make: page => gateway.redirect(page) },
         ),
         redirectSweeper: { sweep: async () => void (await sweepPairingRedirectState(state, host.clock.now())) },
-        binaryName: typedCommand(BINARY_NAME, name => Bun.which(name) ?? undefined, process.execPath),
+        binaryName: typedCommand(BINARY_NAME, {
+          typed: process.argv0,
+          program: process.execPath,
+          found: Bun.which(BINARY_NAME) ?? undefined,
+        }),
       });
     };
 
