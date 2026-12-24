@@ -141,4 +141,19 @@ describe('done --result on an agenda', () => {
     expect(after.agenda.rounds[0]?.reply).toBeDefined();
     expect(after.agenda.whereWeAre).toContain('Finished: It is all finished.');
   });
+
+  test('a to-do of ONE step that he answered with Got it is finished, not refused as having an open step', async () => {
+    const lead = agentIn('f-fin-5');
+    const topic = await topicOf(lead, 'Finish one step');
+    const id = await raise(
+      lead,
+      item(topic, 'Restart it', { type: 'todo', steps: [{ id: 'restart', text: 'Restart the laptop' }] }),
+    );
+    const before = await readOf(id);
+    expect(
+      (await send('POST', `/v1/agendas/${id}/answer`, human, { etag: before.etag, reply: { type: 'got-it' } })).status,
+    ).toBe(200);
+    const done = await topics.finishAgenda(id as never, 'It restarted fine.', { requestId: 'fin-5', by: 'f-fin-5' });
+    expect(done.finished).toBe(true);
+  });
 });
