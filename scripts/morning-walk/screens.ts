@@ -10997,7 +10997,15 @@ async function s101(rig: Rig, w: World): Promise<void> {
         const textbox = (): ReturnType<typeof page.locator> => page.getByRole('textbox').last();
         // 1 ONE tap
         await freshLoad();
-        const pic = triggers().first();
+        const pic = page.getByRole('button', { name: /Open full size: A made-up striped picture/i }).first();
+        await pic.scrollIntoViewIfNeeded().catch(() => undefined);
+        let still = '';
+        for (let i = 0; i < 8; i += 1) {
+          const now = `${await boxOf(pic)} / ${await boxOf(textbox())}`;
+          if (now === still) break;
+          still = now;
+          await sleep(500);
+        }
         const picBefore = await boxOf(pic);
         const boxBefore = await boxOf(textbox());
         const tTap1 = Date.now() - t0;
@@ -11005,7 +11013,19 @@ async function s101(rig: Rig, w: World): Promise<void> {
         await sleep(900);
         const notice = page.getByText(/Opening the picture/u).first();
         const noticeUp = await notice.isVisible().catch(() => false);
-        const noticeBox = await boxOf(notice);
+        const noticeBox = await notice
+          .evaluate(el => {
+            let node: HTMLElement | null = el as HTMLElement;
+            let best = el.getBoundingClientRect();
+            for (let i = 0; i < 6 && node; i += 1) {
+              const r = node.getBoundingClientRect();
+              if (r.height > best.height) best = r;
+              node = node.parentElement;
+              if (r.height > 300) break;
+            }
+            return `panel x${String(Math.round(best.x))} y${String(Math.round(best.y))} ${String(Math.round(best.width))}x${String(Math.round(best.height))}`;
+          })
+          .catch(() => 'none');
         const picDuring = await boxOf(pic);
         const boxDuring = await boxOf(textbox());
         R(
