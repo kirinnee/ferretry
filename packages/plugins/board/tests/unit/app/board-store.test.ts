@@ -294,6 +294,27 @@ describe('DaemonBoardStore reads', () => {
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:doing']);
   });
 
+  it('paints nothing for a machine that was forgotten while its projects were still being read', async () => {
+    const daemon = fakeDaemon([boardTask('F1')]);
+    const port = keptDevice(daemon);
+    open(port).store.watch(query, [laptop]);
+    await flush();
+    const listed = deferred<void>();
+    const { store } = open({
+      ...port,
+      projects: async (...asked) => {
+        await listed.promise;
+        return await port.projects(...asked);
+      },
+    });
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    store.clearDaemon(laptop.daemonId);
+    listed.resolve();
+    await flush();
+    expect(store.view(key)?.slices.has(laptop.daemonId)).toBe(false);
+  });
+
   it('takes out of the view a task a re-read no longer finds, and keeps one it did not read', async () => {
     const daemon = fakeDaemon([boardTask('F1'), boardTask('F2')]);
     const { store, environment } = open(fakePort({ ...daemon.port }));

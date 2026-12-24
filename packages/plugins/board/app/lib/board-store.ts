@@ -529,7 +529,7 @@ export class DaemonBoardStore {
       const projects = new Set<BoardProjectId>([...before.projects, ...(listed ?? []).map(project => project.id)]);
       // What the device holds paints at once, then the daemon's answer replaces it.
       const first = this.#plan(view.query, projects, null);
-      if (before.status === 'idle') await this.#paintHeld(view, daemonId, machine, stamp, projects);
+      if (before.status === 'idle') await this.#paintHeld(view, daemonId, machine, stamp, projects, generation);
       const counts = lanesView ? await this.#port.counts(machine, view.query, press).catch(() => null) : null;
       let pressed = true;
       const units = counts === null ? first : this.#plan(view.query, projects, counts);
@@ -603,8 +603,8 @@ export class DaemonBoardStore {
     machine: DaemonConnection,
     stamp: number,
     projects: ReadonlySet<BoardProjectId>,
+    generation: number,
   ): Promise<void> {
-    const generation = this.#generation(daemonId);
     const counts = (await this.#port.peekCounts(machine, view.query).catch(() => undefined)) ?? null;
     const peeks = await Promise.all(
       this.#plan(view.query, projects, counts).map(async unit => ({
