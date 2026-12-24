@@ -128,6 +128,7 @@ describe('a declaration', () => {
       ['content', 'open-quote'],
       ['list-style-type', '"words"'],
       ['grid-row-start', 'calc(1000000 - 9)'],
+      ['grid-template-rows', 'repeat(auto-fill, 90px)'],
       ['grid-template-columns', 'repeat(max(9, 9999), 1px)'],
       ['filter', 'var(--f)'],
       ['transition-timing-function', 'cubic-bezier(0.3, 900, 0.6, 1)'],

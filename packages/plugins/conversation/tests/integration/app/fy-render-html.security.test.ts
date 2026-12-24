@@ -913,7 +913,16 @@ describe('a face — the walls', () => {
         '32 colours',
       ],
       ['<p>x</p>', 'p{display:grid;grid-template-columns:repeat(201,1px)}', '200 rows and columns'],
-      ['<p>x</p>', 'p{display:grid;grid-template-columns:repeat(auto-fill,1px)}', 'at least 20px'],
+      ['<p>x</p>', 'p{display:grid;grid-template-columns:repeat(auto-fill,1px)}', 'at least 80px'],
+      // Each alone is harmless; one in another they double the work, in Safari alone.
+      ['<div class="f">'.repeat(9), '.f{display:flex;flex-direction:column;height:100%}', 'more than 8 boxes'],
+      [
+        '<div class="a"><div class="b"><div class="c">'.repeat(3),
+        '.a{display:grid}.b{float:left}.c{position:absolute}',
+        'more than 8 boxes',
+      ],
+      ['<div class="i"><div class="h">'.repeat(5), '.i{display:inline-block}.h{height:50%}', 'more than 8 boxes'],
+      ['<div>'.repeat(34), '', 'more than 32 levels'],
       ['<p>x</p>', 'p{grid-row:9999}', '200 rows and columns'],
       ['<div class="a">'.repeat(5), '.a{overflow:auto}', '4 boxes that scroll'],
       [
@@ -1004,12 +1013,12 @@ describe('a face — the walls', () => {
       ],
       // Growing without end times no shadow at all is not a number, and that is never "more than" anything.
       [
-        `${'<div class="n">'.repeat(60)}${'<p></p>'.repeat(400)}${'</div>'.repeat(60)}`,
-        `p{position:absolute;inset:0;background:linear-gradient(red,blue)}.n{animation:${['a', 'b', 'c', 'd'].map(name => `${name} 9s cubic-bezier(.3,1.9,.6,1) infinite`).join(',')}}${['a', 'b', 'c', 'd'].map(name => `@keyframes ${name}{from{transform:scale(4);scale:4}}`).join('')}`,
+        `${'<div class="n">'.repeat(24)}${'<p></p>'.repeat(400)}${'</div>'.repeat(24)}`,
+        `p{position:absolute;inset:0;background:linear-gradient(red,blue)}.n{animation:${[...'abcdefghijkl'].map(name => `${name} 9s cubic-bezier(.3,1.9,.6,1) infinite`).join(',')}}${[...'abcdefghijkl'].map(name => `@keyframes ${name}{from{transform:scale(4);scale:4}}`).join('')}`,
         'too heavy',
       ],
       [
-        `<svg viewBox="0 0 1280 800">${'<g transform="scale(1e30)">'.repeat(90)}<rect width="1280" height="800"/>${'</g>'.repeat(90)}</svg>`,
+        `<svg viewBox="0 0 1280 800">${'<g transform="scale(1e30)">'.repeat(28)}<rect width="1280" height="800"/>${'</g>'.repeat(28)}</svg>`,
         '',
         'scaled up more than 100000 times',
       ],

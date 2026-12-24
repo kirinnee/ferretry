@@ -271,6 +271,11 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
  * WAYS ROUND THE COUNTING that two readers found on the frame before (2d8cc7ba57), one row each. Half of them name what a face may no longer
  * say at all: the row stays, so that nobody lets it in again without seeing why.
  */
+/** Boxes in one another by kind, as many chains as `n` elements make. */
+const LAYOUTS =
+  '.f{display:flex;flex-direction:column;height:100%}.g{display:grid;grid-template-columns:repeat(2,minmax(min-content,1fr));padding:1px}.s{overflow:auto;height:95%}.T{display:table;height:100%}.b{display:inline-block}.l{float:left}.a{position:absolute}';
+const chains = (n: number, kinds: string): string =>
+  `<main style="height:700px">${`${[...kinds].map(kind => `<div class="${kind}">`).join('')}many words stand here${'</div>'.repeat(kinds.length)}`.repeat(Math.ceil(n / kinds.length))}</main>`;
 const WAYS_ROUND: typeof KINDS = {
   'a filter on the page itself': n => ['<p>x</p>', `body{background:red;filter:${'blur(60px) '.repeat(n / 10)}}`],
   'a shadow on everything, also on the page': n => [
@@ -428,6 +433,21 @@ const WAYS_ROUND: typeof KINDS = {
     ).repeat(Math.ceil(n / 29)),
     '.s{overflow:auto;height:95%}.g{display:grid;grid-template-columns:repeat(2,minmax(min-content,1fr));padding:1px}.f{display:flex;flex-direction:column;height:100%}',
   ],
+  'eight flex columns in one another': n => [
+    chains(n, 'ffffffff'),
+    LAYOUTS,
+  ],
+  'five grids and three flex columns in one another': n => [chains(n, 'gggggfff'), LAYOUTS],
+  'four grids and four flex columns by turns': n => [chains(n, 'gfgfgfgf'), LAYOUTS],
+  'four that scroll and four tables by turns': n => [chains(n, 'sTsTsTsT'), LAYOUTS],
+  'four that scroll around four grids': n => [chains(n, 'ssssgggg'), LAYOUTS],
+  'three that scroll, two grids and three flex columns': n => [chains(n, 'sssggfff'), LAYOUTS],
+  'inline blocks, floats and hanging boxes by turns with flex columns': n => [chains(n, 'bflfafbf'), LAYOUTS],
+  'twenty flex columns in one another': n => [chains(n, 'f'.repeat(20)), LAYOUTS],
+  'grids in a very wide box': n => [
+    `<main>${'<p class="a"></p>'.repeat(n)}</main>`,
+    'main{width:30000000px;padding:0 30000000px}.a{display:grid;width:30000000px;min-width:30000000px;grid-template-columns:repeat(auto-fill,80px)}',
+  ],
   'spans that never end': n => ['<span>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
   'boxes that never end': n => ['<div>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
   'paragraphs that never end': n => ['<p>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
@@ -482,11 +502,11 @@ const WAYS_ROUND: typeof KINDS = {
     'main{color:transparent}main:hover{color:rgb(255 0 0/.01)}.a::before{content:"";position:absolute;inset:0;background-color:currentColor}',
   ],
   'growing without end': n => [
-    `${'<div class="n">'.repeat(60)}${'<p></p>'.repeat(n)}${'</div>'.repeat(60)}`,
-    `p{position:absolute;inset:0;background:linear-gradient(red,blue)}.n{animation:${['a', 'b', 'c', 'd'].map(name => `${name} 9s cubic-bezier(.3,1.9,.6,1) infinite`).join(',')}}${['a', 'b', 'c', 'd'].map(name => `@keyframes ${name}{from{transform:scale(4);scale:4}}`).join('')}`,
+    `${'<div class="n">'.repeat(24)}${'<p></p>'.repeat(n)}${'</div>'.repeat(24)}`,
+    `p{position:absolute;inset:0;background:linear-gradient(red,blue)}.n{animation:${[...'abcdefghijkl'].map(name => `${name} 9s cubic-bezier(.3,1.9,.6,1) infinite`).join(',')}}${[...'abcdefghijkl'].map(name => `@keyframes ${name}{from{transform:scale(4);scale:4}}`).join('')}`,
   ],
   'a drawing without an end of size': n => [
-    `<svg style="${FULL}" viewBox="0 0 1280 800">${'<g transform="scale(1e30)">'.repeat(90)}${'<rect width="1280" height="800"/>'.repeat(n)}${'</g>'.repeat(90)}</svg>`,
+    `<svg style="${FULL}" viewBox="0 0 1280 800">${'<g transform="scale(1e30)">'.repeat(28)}${'<rect width="1280" height="800"/>'.repeat(n)}${'</g>'.repeat(28)}</svg>`,
     '',
   ],
   'a dot of a drawing that comes to its size': n => [
@@ -556,10 +576,10 @@ const noBudget: BunPlugin = {
     build.onLoad({ filter: /contract\/face\/limits\.ts$/u }, async ({ path }) => {
       const before = await readFile(path, 'utf8');
       const after = before.replace(
-        /( {2,4}(?:drawingElements|outlineWidth|strokeWidth|fontSize|shadows|weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|colours|coloursTogether|scrollsInScrolls|picturePixels|tracks|tracksTogether|fillingGrids|spans|clipsInClips): )[\d_]+/gu,
+        /( {2,4}(?:drawingElements|outlineWidth|strokeWidth|fontSize|shadows|weight|readings|animations|gridsInGrids|boxesInBoxes|drawingDepth|drawnScale|rulesInRules|questions|colours|coloursTogether|scrollsInScrolls|picturePixels|tracks|tracksTogether|fillingGrids|spans|clipsInClips): )[\d_]+/gu,
         '$1Infinity',
       );
-      if (after.split('Infinity').length !== 22) throw new Error('the limits are spelled another way');
+      if (after.split('Infinity').length !== 24) throw new Error('the limits are spelled another way');
       return { contents: after, loader: 'ts' };
     });
   },

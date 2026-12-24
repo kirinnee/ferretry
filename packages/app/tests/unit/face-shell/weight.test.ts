@@ -36,6 +36,7 @@ describe('the rows and columns of a grid', () => {
       should(filled(good)).containEql({ fills: true, narrow: false });
     for (const bad of [
       '1px',
+      '79px',
       'minmax(5px, 200px)',
       '1%',
       '12em',

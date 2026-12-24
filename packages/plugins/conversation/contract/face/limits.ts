@@ -23,7 +23,7 @@ export const FACE_LIMITS = {
   /** Ferrets in a world; a person with more sees the first this many. */
   ferrets: 200,
   /** Elements in one another. */
-  drawingDepth: 100,
+  drawingDepth: 32,
   /** Pixels of all built-in pictures of one drawing together: a small file can unpack to a giant picture. */
   picturePixels: 8_000_000,
   /** Holes (`fy-part`) in one drawing that the app lays a real part over. */
@@ -50,9 +50,13 @@ export const FACE_LIMITS = {
     readings: 20_000,
     /** Elements looked at to find what a pointer can change. */
     pointed: 200_000,
-    /** In one another: grids and tables, flex boxes, boxes that scroll, `@media` in `@media`, clips and masks. */
+    /** In one another: grids and tables, boxes that scroll, `@media` in `@media`, clips and masks. */
     gridsInGrids: 5,
-    flexInFlex: 20,
+    /**
+     * And all boxes that lay out what is in them their own way, TOGETHER. MEASURED: in Safari's engine a flex column of `height: 100%`, and a grid,
+     * double the time with every one in another; twenty flex columns take four seconds.
+     */
+    boxesInBoxes: 8,
     scrollsInScrolls: 4,
     rulesInRules: 3,
     clipsInClips: 2,
@@ -63,6 +67,8 @@ export const FACE_LIMITS = {
     tracksTogether: 5_000,
     /** Grids with as many columns as fit (`auto-fill`). */
     fillingGrids: 12,
+    /** And the smallest such a column may be, in pixels. */
+    fillingColumn: 80,
     /** `colspan` times `rowspan` of every cell, added up; one of them is at most 20. */
     spans: 2_000,
     /** Of the gradients of one element, its layers counted together. MEASURED: one gradient of 800 ends the whole of Firefox 153. */

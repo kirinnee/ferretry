@@ -124,6 +124,9 @@ const transitions = (value: string): string => {
     : asked.map(one => (MOVES.has(one) ? one : 'fy-none')).join(', ');
 };
 
+/** `repeat(auto-fill, ...)` and `repeat(auto-fit, ...)`. */
+export const FILLS = /auto-fi(?:ll|t)(?![\w-])/iu;
+
 /** By how much a `transform` or a `scale` makes a thing larger; what cannot be read here is too much. */
 const scaledBy = (name: string, value: string): number => {
   const all = name === 'scale' ? [value] : Array.from(value.matchAll(/scale\w*\(([^)]*)\)/giu), ([, numbers = '']) => numbers);
@@ -159,6 +162,8 @@ export const admitted = (name: string, value: string, stand: Stand): string | nu
   if (/["']/u.test(value) && !QUOTES.test(plain)) return null;
   if (plain === 'content' && !CONTENT.test(value)) return null;
   if (plain.startsWith('grid') && reckonedLine(value)) return null;
+  // As many as fit, only side by side: there the window is the end (`cleanDeclarations`).
+  if (plain !== 'grid-template-columns' && FILLS.test(value)) return null;
   if (/^(?:transform|scale)$/u.test(plain) && scaledBy(plain, value) > FACE_LIMITS.scale) return null;
   if (plain === 'transform' && stand === 'moment' && !littleMove(value)) return null;
   // The colour of the words may change with the pointer and goes down to everything inside: a box painted with it would come unseen.
@@ -209,6 +214,11 @@ export const cleanDeclarations = (style: CSSStyleDeclaration, stand: Stand, name
   // What a browser keeps out of the list of long names is seen in the text.
   const left = unquoted(style.cssText);
   if (!cssAllowed(left) || /var\(|--|!|(?:^|;)\s*all\s*:/iu.test(left)) style.cssText = '';
+  // Never more columns than fit the window, however wide the grid or what is around it would like to be.
+  if (FILLS.test(style.getPropertyValue('grid-template-columns'))) {
+    style.setProperty('min-width', '0px', 'important');
+    style.setProperty('max-width', '100vw', 'important');
+  }
 };
 
 const KNOWN: ReadonlySet<string> = new Set([

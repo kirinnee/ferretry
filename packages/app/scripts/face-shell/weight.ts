@@ -14,7 +14,7 @@
  * counted. What only a pointer brings (`:hover`) is counted as if it were as large as the window.
  */
 import { FACE_LIMITS } from '../../src/fy-render/bounds.ts';
-import { bare, momentary, NUMBER, split } from './css.ts';
+import { bare, FILLS as FILLING, momentary, NUMBER, split } from './css.ts';
 
 type Look = (name: string) => string;
 interface Price {
@@ -253,7 +253,7 @@ export interface Asked {
 const FILLS = /repeat\(\s*auto-fi(?:ll|t)\s*,((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/giu;
 /** Any `repeat(...)`: how often, and what. */
 const REPEATS = /repeat\(([^,()]*),((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/giu;
-/** A column that is at least twenty pixels wide in every reading. What cannot be read is narrow: `em` depends on the letters. */
+/** A column that is wide enough in every reading. What cannot be read is narrow: `em` depends on the letters. */
 const isNarrow = (columns: string): boolean => {
   const lengths: number[] = [];
   const others = columns
@@ -262,7 +262,7 @@ const isNarrow = (columns: string): boolean => {
       return '';
     })
     .replaceAll(/(?<![\d.])100%|(?<![\w.])[\d.]+fr\b/giu, '');
-  return lengths.length === 0 || Math.min(...lengths) < 20 || /\d|calc\(/iu.test(others);
+  return lengths.length === 0 || Math.min(...lengths) < FACE_LIMITS.cost.fillingColumn || /\d|calc\(/iu.test(others);
 };
 
 /** The rows and columns written in a value, each `repeat(4, 1fr 2fr)` as many times as it says; `grid-row: 900` makes nine hundred. */
@@ -293,12 +293,26 @@ export const askedBy = (block: string): Asked => {
     if (/gradient\(/iu.test(value)) sum.colours += value.split(',').length;
     if (!name.startsWith('grid')) continue;
     const columns = Array.from(value.matchAll(FILLS), ([, one = '']) => one);
-    const fills = /auto-fi(?:ll|t)/iu.test(value);
+    const fills = FILLING.test(value);
     sum.tracks += tracksOf(value);
     sum.fills ||= fills;
     sum.narrow ||= columns.some(isNarrow) || (fills && columns.length === 0);
   }
   return sum;
+};
+
+/** Does this make a box that asks what is in it how large it would like to be, or lays it out in a way of its own? */
+const ownLayout = (style: CSSStyleDeclaration): boolean => {
+  const is = (what: RegExp, ...names: string[]): boolean => names.some(name => what.test(style.getPropertyValue(name)));
+  return (
+    is(/grid|flex|box|table|ruby|inline-/u, 'display') ||
+    is(/auto|scroll/u, 'overflow-x', 'overflow-y') ||
+    is(/left|right|inline/u, 'float') ||
+    is(/absolute|fixed/u, 'position') ||
+    is(/\d/u, 'aspect-ratio') ||
+    is(/%/u, 'height', 'min-height', 'max-height', 'flex-basis') ||
+    is(/(?:min|max|fit)-content/u, 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'flex-basis')
+  );
 };
 
 /** Asked BEFORE anything is laid out. The sentence why not, or null. */
@@ -320,7 +334,8 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
     return `more than ${FACE_LIMITS.drawingElements} elements: what ::before and ::after make counts too`;
 
   const grids = new Set<Element>(drawing.querySelectorAll('table'));
-  const flexes = new Set<Element>();
+  /** All that lay out what is in them their own way: most of these alone do no harm, but nobody has measured every mixture. */
+  const boxes = new Set<Element>(drawing.querySelectorAll('table'));
   const scrolls = new Set<Element>();
   const asked: Asked[] = [];
   const wearers: number[] = [];
@@ -330,7 +345,7 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
     const display = style.getPropertyValue('display');
     const kinds = [
       [/grid|table|ruby/u.test(display), grids],
-      [/flex|box/u.test(display), flexes],
+      [ownLayout(style), boxes],
       // With bars that take room, each one is laid out twice, and what is in it with it.
       [/auto|scroll/u.test(style.cssText.includes('overflow') ? `${style.overflowX} ${style.overflowY}` : ''), scrolls],
     ] as const;
@@ -359,7 +374,7 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
   if (over(together(one => one.colours) + stops.reduce((sum, many) => sum + many, 0), most.coloursTogether))
     return `more than ${most.coloursTogether} gradient colours in the whole drawing`;
   if (asked.some(one => one.narrow))
-    return 'repeat(auto-fill, ...) needs columns of at least 20px, as in repeat(auto-fill, minmax(160px, 1fr))';
+    return `repeat(auto-fill, ...) needs columns of at least ${most.fillingColumn}px, as in repeat(auto-fill, minmax(160px, 1fr))`;
   if (over(together(one => Number(one.fills)), most.fillingGrids))
     return `more than ${most.fillingGrids} grids with auto-fill or auto-fit`;
   if (asked.some(one => over(one.tracks, most.tracks))) return `a grid of more than ${most.tracks} rows and columns`;
@@ -387,7 +402,8 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
   if (over(deepest(new Set(drawing.querySelectorAll('[clip-path^="url("], [mask^="url("]'))), most.clipsInClips))
     return `more than ${most.clipsInClips} clips or masks in one another`;
   if (over(deepest(grids), most.gridsInGrids)) return `more than ${most.gridsInGrids} grids or tables in one another`;
-  if (over(deepest(flexes), most.flexInFlex)) return `more than ${most.flexInFlex} flex boxes in one another`;
+  if (over(deepest(boxes), most.boxesInBoxes))
+    return `more than ${most.boxesInBoxes} boxes with their own layout in one another: grid, flex, table, inline-block, float, absolute, scrolling and a height in % count together`;
   return null;
 };
 
