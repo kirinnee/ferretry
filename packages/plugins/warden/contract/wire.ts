@@ -279,12 +279,24 @@ export function effectiveWardenConfig(file: WardenFile): WardenConfig {
  * Reads the file as written, so a default never triggers it.
  */
 export function wardenNotes(written: unknown): readonly string[] {
-  const when = (written as { autoMove?: { when?: unknown } } | null | undefined)?.autoMove?.when;
-  return Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
-    ? [
-        `autoMove.when names "${NOT_ACTIVE_TRIGGERS.join('", "')}", which is not active yet: Ferretry stops a ferret at its login's hard spend limit but does not move it, so this does nothing.`,
-      ]
-    : [];
+  const moving = (written as { autoMove?: { when?: unknown; waitMinutes?: unknown } } | null | undefined)?.autoMove;
+  const when = moving?.when;
+  // ONE warning per file: the two sentences below share it. `waitMinutes` has no reader (the wait is the Warden's own: it names a
+  // ferret's background jobs and waits until they end), so a value other than the default promises a wait that is not there.
+  const waitIgnored = moving?.waitMinutes !== undefined && moving.waitMinutes !== DEFAULT_WARDEN_AUTO_MOVE.waitMinutes;
+  const parts = [
+    ...(waitIgnored
+      ? [
+          'autoMove.waitMinutes is not in effect yet: the Warden names a ferret’s background jobs and waits until they have ended, however many minutes you set.',
+        ]
+      : []),
+    ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
+      ? [
+          `autoMove.when names "${NOT_ACTIVE_TRIGGERS.join('", "')}", which is not active yet: Ferretry stops a ferret at its login's hard spend limit but does not move it, so this does nothing.`,
+        ]
+      : []),
+  ];
+  return parts.length === 0 ? [] : [parts.join(' ')];
 }
 
 /**

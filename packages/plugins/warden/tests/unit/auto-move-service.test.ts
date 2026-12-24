@@ -3427,3 +3427,28 @@ describe('the wiring of forced job stopping, until it is built', () => {
     );
   });
 });
+
+/**
+ * `autoMove.waitMinutes` in warden.yaml: nothing reads it. PROOF (a): rg over packages/ finds `waitMinutes` only in the schema, the default,
+ * the settings form and its tests; no daemon file. PROOF (b), here: the same limited ferret is proposed and moved the same way with the
+ * shortest and the longest wait.
+ */
+describe('autoMove.waitMinutes changes nothing', () => {
+  it('should propose, move and count the same whatever wait the file names', async () => {
+    const run = async (waitMinutes: number) => {
+      const { recorded, ledger, sweep, approve } = subject();
+      const settings = config({ waitMinutes });
+      await sweep(NOW, settings);
+      const outcome = await approve(settings);
+      return {
+        outcome,
+        moves: recorded.moves,
+        events: recorded.events.map(event => event.type),
+        ledger: ledger().sessions.s1?.moves,
+      };
+    };
+    const shortest = await run(1);
+    should(shortest.outcome).equal('moved');
+    should(await run(60)).deepEqual(shortest);
+  });
+});

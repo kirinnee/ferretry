@@ -1051,6 +1051,17 @@ against today's cap — even with the LLM layer off, because the owner asked. `G
 a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
 with a degraded banner when a board, the reports or the sweep could not be read.
 
+## Settings that are saved but not in effect
+
+A few money and authority keys are accepted and kept but **nothing reads them yet**. Each file that holds one gets ONE warning
+(`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "These settings are not in effect yet:
+a, b." It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
+key goes on this list only with two proofs: no code reads it (the search and where the value ends), and a test where changing the
+value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `maxMinersPerRun` and
+`minSpawnGapMinutes`; `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
+registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes`. A page that draws one of them says "not in
+effect yet" beside it. No stored value is dropped.
+
 ## Copy and Export
 
 Because the files are the settings, moving settings between machines is moving files — minus secrets, which

@@ -1,4 +1,4 @@
-import { defineConfig } from '@ferretry/kernel/contract';
+import { defineConfig, notInEffectYet } from '@ferretry/kernel/contract';
 import { type LessonsConfig, LessonsConfigSchema } from './wire.ts';
 
 /** The schedule a daemon with no `lessons.yaml` behaves as (today's `DEFAULT_LEARNING_CONFIG`). */
@@ -60,4 +60,15 @@ export const LESSONS_CONFIG = defineConfig({
   schema: LessonsFileSchema,
   axis: 'configure',
   loosens: lessonsLoosens,
+  // Nothing reads these two (a scan starts one miner per batch and never waits between them; docs/learning.md), so naming a
+  // value that is not the default promises a limit that is not there.
+  notes: written => {
+    const file = (written ?? {}) as Partial<Record<'maxMinersPerRun' | 'minSpawnGapMinutes', unknown>>;
+    return notInEffectYet(
+      (['maxMinersPerRun', 'minSpawnGapMinutes'] as const).filter(
+        key => file[key] !== undefined && file[key] !== DEFAULT_LESSONS_CONFIG[key],
+      ),
+      'A scan is limited by maxFerretsPerRun and batchSize.',
+    );
+  },
 });

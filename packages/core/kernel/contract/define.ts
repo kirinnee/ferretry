@@ -396,6 +396,21 @@ export function judgeLoosening<Shape>(
 /** A sentence a def says about a file: a plain string (its fix is the default of its kind) or one that brings its own fix. */
 export type ConfigNote = string | { readonly message: string; readonly fix: string };
 
+/**
+ * The ONE warning a file gets for settings it may name but nothing acts on yet ("These settings are not in effect yet: a, b."):
+ * one per file, however many keys, and nothing at all when `keys` is empty (a key that stands at its default is not named).
+ * `instead` says what does hold, when something does. A def's `notes` returns this after it has PROVED that nobody reads the keys.
+ */
+export function notInEffectYet(keys: readonly string[], instead?: string): readonly ConfigNote[] {
+  if (keys.length === 0) return [];
+  return [
+    {
+      message: `These settings are not in effect yet: ${keys.join(', ')}.${instead === undefined ? '' : ` ${instead}`}`,
+      fix: 'They change nothing today, so do not rely on them. Nothing else needs doing; take them out if you do not want this reminder.',
+    },
+  ];
+}
+
 interface ConfigBase<Shape> {
   readonly kind: 'config';
   readonly schema: z.ZodType<Shape>;

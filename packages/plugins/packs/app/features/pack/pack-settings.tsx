@@ -288,7 +288,8 @@ function PackPanel({
             options={DECISIONS.map(option => ({ id: option.id, title: option.label, line: option.hint }))}
           />
           <span className="text-meta leading-base text-warn" data-pack-jev-cap="">
-            Daily cap: ${config.jev.usdPerDay.toFixed(2)} (default ${DEFAULT_PACK_CONFIG.jev.usdPerDay.toFixed(2)})
+            Daily cap: ${config.jev.usdPerDay.toFixed(2)} (default ${DEFAULT_PACK_CONFIG.jev.usdPerDay.toFixed(2)}). Not
+            in effect yet.
           </span>
           {pick === null ? null : (
             <div className="flex flex-wrap gap-2">
@@ -308,7 +309,13 @@ function PackPanel({
         </li>
       </SettingGroup>
       {config.decision === 'jev' ? (
-        <NumbersForm config={config} settings={[JEV_CAP]} title="Jev cap" busy={busy} onSave={commit} />
+        <NumbersForm
+          config={config}
+          settings={[JEV_CAP]}
+          title="Jev cap (not in effect yet)"
+          busy={busy}
+          onSave={commit}
+        />
       ) : null}
 
       <NumbersForm config={config} settings={LIMITS} title="Limits" busy={busy} onSave={commit} />

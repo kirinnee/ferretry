@@ -1,7 +1,7 @@
-import { defineConfig, defineState } from '@ferretry/kernel/contract';
+import { defineConfig, defineState, notInEffectYet } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { PackCleanUpJobResultSchema } from './cleanup.ts';
-import { type PacksFile, PacksFileSchema, packConfigFromFile, RoutingUndoSchema } from './wire.ts';
+import { DEFAULT_PACK_CONFIG, type PacksFile, PacksFileSchema, packConfigFromFile, RoutingUndoSchema } from './wire.ts';
 
 /**
  * Which edits of `packs.yaml` LOOSEN what Pack mode may do or spend (§7.2): a loosening edit is held for the owner. Each
@@ -26,6 +26,19 @@ export const PACKS_CONFIG = defineConfig({
   schema: PacksFileSchema,
   axis: 'configure',
   loosens: packsLoosens,
+  // Nothing reads `decision` or `jev` yet: the recommendation is always the agent's own, with the routing prompt, and Jev spends nothing.
+  notes: written => {
+    const file = (written ?? {}) as { decision?: unknown; jev?: { usdPerDay?: unknown } };
+    return notInEffectYet(
+      [
+        ...(file.decision === undefined || file.decision === DEFAULT_PACK_CONFIG.decision ? [] : ['decision']),
+        ...(file.jev?.usdPerDay === undefined || file.jev.usdPerDay === DEFAULT_PACK_CONFIG.jev.usdPerDay
+          ? []
+          : ['jev.usdPerDay']),
+      ],
+      "The helper's agent still chooses the model, with the routing prompt.",
+    );
+  },
 });
 
 /** `run.json` in a Clean up run's folder: the job and, once read, its checked suggestion. */
