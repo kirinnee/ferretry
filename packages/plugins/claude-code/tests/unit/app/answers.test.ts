@@ -12,6 +12,7 @@ import {
   PERMISSION_PROMPT_GONE,
   PermissionPromptGone,
   answerPermissionRequest,
+  hasNoAllowRow,
   offeredOptions,
   permissionOptionWords,
   permissionPhrase,
@@ -219,6 +220,20 @@ describe('the plain words for a permission prompt', () => {
     expect(offeredOptions(unread).map(option => option.kind)).toEqual(['deny']);
     expect(offeredOptions(request()).map(option => option.kind)).toEqual(['allow', 'allow-always', 'deny']);
     expect(offeredOptions(request({ action: 'run', what: 'ls' })).length).toBe(3);
+  });
+
+  test('a request the runner made deny-only (no allow row) offers one Deny, the two refusals on the wire being one answer', () => {
+    const held = request({
+      action: 'other',
+      what: 'echo a…',
+      options: [
+        { number: 1, label: 'Reject once', kind: 'deny' },
+        { number: 2, label: 'Cancel', kind: 'deny' },
+      ],
+    });
+    expect(hasNoAllowRow(held)).toBe(true);
+    expect(offeredOptions(held).map(option => option.number)).toEqual([1]);
+    expect(hasNoAllowRow(request())).toBe(false);
   });
 
   test('what the agent wrote and what the harness says stand apart from the command, never as it', () => {

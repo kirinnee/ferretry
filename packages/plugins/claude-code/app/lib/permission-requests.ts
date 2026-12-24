@@ -216,5 +216,9 @@ export const permissionOptionWords = (option: PermissionOption): PermissionOptio
  * The rows a card offers. A command not known WHOLE can only be denied: no Allow once, no Always, no switch to auto mode (the
  * daemon refuses every one of them too, see the pane reader).
  */
-export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] =>
-  commandUnreadable(request) ? request.options.filter(option => option.kind === 'deny') : request.options;
+export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] => {
+  if (!commandUnreadable(request) && !hasNoAllowRow(request)) return request.options;
+  const refusals = request.options.filter(option => option.kind === 'deny');
+  // A request the runner made deny-only carries two refusals (the wire wants two rows: the agent's own reject and a cancel): one button says it.
+  return hasNoAllowRow(request) ? refusals.slice(0, 1) : refusals;
+};

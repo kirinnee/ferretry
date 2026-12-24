@@ -367,10 +367,7 @@ describe('Claude Code: the permission card says only what was read', () => {
     expect(view.container.querySelector('[data-permission-deny-only]')?.textContent).toBe(sentence);
     expect(view.container.querySelector('[data-permission-open-terminal]')).toBeNull();
     expect(view.container.textContent).not.toMatch(/terminal/iu);
-    expect([...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'))).toEqual([
-      'deny',
-      'deny',
-    ]);
+    expect([...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'))).toEqual(['deny']);
   });
 
   it('a path request shows what it carries besides the path, apart, and still offers Allow', async () => {
