@@ -337,14 +337,16 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     }
     if (!sawOpen.current || shown.closeReason !== 'approved' || deck !== undefined || !here.current) return;
     sawOpen.current = false;
-    const unsent = wordsNow.current() !== '' || composer()?.holdsMore?.() === true || giving.current;
+    // The page cannot know the draft when the message box belongs on it but is not mounted, or has not said yet whether it is usable.
+    const cannotKnow = drawsComposer && usable !== false && (composer() === null || usable === undefined);
+    const unsent = cannotKnow || wordsNow.current() !== '' || composer()?.holdsMore?.() === true || giving.current;
     if (unsent) {
       setApprovedStays(shown.title);
       return;
     }
     noteApproved(shown.title);
     onBack();
-  }, [shown, deck, onBack, composer]);
+  }, [shown, deck, onBack, composer, drawsComposer, usable]);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', sent?: Sent): Promise<void> => {
     if (subject === undefined || giving.current) return;
     if (deck?.onSending(id) === false) return;

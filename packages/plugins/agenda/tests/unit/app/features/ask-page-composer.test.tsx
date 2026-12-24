@@ -657,6 +657,13 @@ describe('an ask approved from outside while its page is open', () => {
     expect(box.closed).toBe(0);
   });
 
+  it('stays when the page cannot know the draft: the message box belongs on it but has not said it is usable', async () => {
+    const { root, box, world } = await open({ title: 'Allow the invented commands' }, undefined, { usable: null });
+    await approve(world);
+    expect(box.closed).toBe(0);
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved: Allow the invented commands');
+  });
+
   it('stays when a file stands unsent in the composer', async () => {
     const { box, world } = await open({ title: 'Allow the invented commands' });
     box.more = true;
