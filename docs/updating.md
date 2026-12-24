@@ -91,7 +91,7 @@ as a switch, not as an update.
   state), with one sentence as its reason ("No 5.x release found yet. This looks like a test build."; the number is the running
   major, "found" because only the 20 newest are read), so the check time and the last good answer stay on screen. Settings › Updates
   and `fy` read it as "no release yet", not as a failure. Garbage, an empty list, drafts only, a refused answer and no network keep
-  their old sentences ("GitHub did not name a published release", "GitHub answered 403", "could not reach GitHub") ("GitHub did not name a published release"). The changelog link is the release page.
+  their old sentences ("GitHub did not name a published release", "GitHub answered 403", "could not reach GitHub"). The changelog link is the release page.
 - **When**: once at boot, then at most every six hours — at the daemon's first look after that, which is
   never more than fifteen minutes late. A version compare only — nothing is
   downloaded until somebody asks for the update.
