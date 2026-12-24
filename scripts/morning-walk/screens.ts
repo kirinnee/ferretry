@@ -9981,7 +9981,7 @@ async function s96(rig: Rig, w: World): Promise<void> {
         `the same command again: dialog shown ${String(count('SHOWN', Q1))}x in all; ran ${String(count('RUN', Q1))}x; card up: ${String(await cardUp())}`,
       );
       api.picture(await rig.shot(ph, 'S95-chat-card-asks-again-w390'));
-      const always = card(/^always allow$/i);
+      const always = card(/^always allow/i);
       if ((await always.count()) > 0) {
         await always.click({ timeout: 5000 }).catch(() => undefined);
         await waitFor('Q1 to run the second time', () => count('RUN', Q1) >= 2);
@@ -10027,7 +10027,7 @@ async function s96(rig: Rig, w: World): Promise<void> {
       row('C1', `before: ${bAt >= 0 ? before.slice(bAt, bAt + 120) : '(no section)'}`);
       await p.page
         .getByPlaceholder('its name')
-        .fill('Screen Sam')
+        .fill(sid)
         .catch(() => undefined);
       await p.page
         .getByRole('button', { name: /look at its screen/i })
