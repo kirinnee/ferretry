@@ -13,8 +13,8 @@ afterEach(async () => {
 const drawn = (): (string | null)[] =>
   [...document.querySelectorAll('[data-page-line-words]')].map(words => words.textContent);
 
-test('the frame says what came of an act on every page, and stops when its machine is unpaired', async () => {
-  const app = await bootApp({ surfaces: [], machines: ['d1', 'd2'], path: '/d/d1' });
+test('the frame says what came of an act on every page, and stops when its machine is unpaired or refuses this device', async () => {
+  const app = await bootApp({ surfaces: [], machines: ['d1', 'd2', 'd3'], path: '/d/d1' });
   view = app.view;
   await interact(() => {
     for (const daemon of ['d1', 'd2'])
@@ -24,6 +24,11 @@ test('the frame says what came of an act on every page, and stops when its machi
       );
   });
   expect(drawn()).toEqual(['On d2-host: zoe was not stopped: no.', 'zoe was not stopped: no.']);
+  app.runtime.isRefused = id => id === 'd3';
+  await interact(() => {
+    pageLines.say({ daemon: 'd3', ferret: 'a1', act: 'stop' }, { kind: 'refused', name: 'zoe', says: ' was not stopped.' });
+  });
+  expect(drawn()).toHaveLength(2);
   await interact(() => void app.runtime.daemons.remove('d2'));
   await settle();
   expect(drawn()).toEqual(['zoe was not stopped: no.']);

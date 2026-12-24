@@ -177,6 +177,7 @@ export function useFerretActions(
         gone={reason => refused(FERRET_ACTION_IDS.rename, reason)}
         host={host}
         rename={async patch => {
+          pageLines.drop(about(FERRET_ACTION_IDS.rename));
           const renamed = await renameFerret(client, ferret.id, patch);
           await reload();
           return renamed;
