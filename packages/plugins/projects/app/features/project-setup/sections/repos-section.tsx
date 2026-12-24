@@ -7,6 +7,7 @@ import { TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectRef, ProjectRepo, ProjectReposAnswer } from '../../../../contract/index.ts';
 import { reasonOf } from '../../../lib/client.ts';
+import { refusedForGood } from '../outside-home.ts';
 import { containedNote, repoRows, reposSummary, type ScanProgress, scanLine, truncationNote } from '../repos-model.ts';
 import type { OutsideAsk } from '../outside-home.ts';
 import { StepWait, type StepWaitProps } from '../step-wait.tsx';
@@ -28,7 +29,8 @@ export interface ReposSectionProps {
 type Read =
   | { readonly phase: 'scanning'; readonly progress: ScanProgress }
   | { readonly phase: 'ready'; readonly answer: ProjectReposAnswer }
-  | { readonly phase: 'failed'; readonly message: string };
+  /** `retry` is false for a refusal of a grant: asking again cannot change it. */
+  | { readonly phase: 'failed'; readonly message: string; readonly retry: boolean };
 
 const START: Read = { phase: 'scanning', progress: { foldersChecked: 0, reposFound: 0 } };
 
@@ -51,7 +53,8 @@ export function ReposSection({ read, contains = [], onState, wait, outside }: Re
         if (answer.truncatedBy !== 'refused') pressed.current = false;
         setState({ phase: 'ready', answer });
       },
-      (cause: unknown) => live() && setState({ phase: 'failed', message: reasonOf(cause) }),
+      (cause: unknown) =>
+        live() && setState({ phase: 'failed', message: reasonOf(cause), retry: !refusedForGood(cause) }),
     );
   }, [read]);
   useEffect(() => {
@@ -77,9 +80,11 @@ export function ReposSection({ read, contains = [], onState, wait, outside }: Re
           <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
           Could not look for repos: {state.message}
         </p>
-        <button type="button" className="kt-btn min-h-control justify-self-start" onClick={run}>
-          Try again
-        </button>
+        {state.retry ? (
+          <button type="button" className="kt-btn min-h-control justify-self-start" onClick={run}>
+            Try again
+          </button>
+        ) : null}
       </div>
     );
   const { truncatedBy } = state.answer;

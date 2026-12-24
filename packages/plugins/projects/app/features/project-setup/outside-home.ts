@@ -52,7 +52,7 @@ const is403 = (cause: unknown): boolean =>
   typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 403;
 
 /** A refusal that is not for want of the step-up: a GRANT is off (a `--limited` device, say; Gate's codes all start `grant_`). */
-const refusedForGood = (cause: unknown): boolean =>
+export const refusedForGood = (cause: unknown): boolean =>
   is403(cause) &&
   !isStepUpRefusal(cause) &&
   typeof cause === 'object' &&
