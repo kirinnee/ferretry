@@ -14,6 +14,9 @@ export interface MoneyMember extends Omit<MoneySession, 'usdMicros' | 'unknown'>
   readonly unlaunched?: boolean;
 }
 
+/** A running ferret's figure not read for this long is OLD: it still counts as a floor, but what it spends now is not known. */
+const MONEY_STALE_MS = 75_000;
+
 export interface MoneySource {
   read(members: readonly MoneyMember[]): Promise<readonly MoneySession[]>;
   /** The last Usage snapshot, for immediate owner detach; not a second running total. */
@@ -33,6 +36,8 @@ const figures = (spend: SessionSpend | undefined): Pick<MoneySession, 'usdMicros
 };
 
 export function moneySource(input: {
+  /** The clock that judges a running ferret's figure old (see `MONEY_STALE_MS`). Left out, nothing is judged old: the bare arithmetic of a read. */
+  readonly nowMs?: () => number;
   readonly usage: () => Pick<UsageApi, 'sessionSpend'> | undefined;
   readonly rememberFinal: (member: MoneyMember, usdMicros: number) => Promise<void>;
 }): MoneySource {
@@ -59,7 +64,8 @@ export function moneySource(input: {
         wanted.map(async member => {
           try {
             if (usage === undefined) throw new Error('Usage is not running');
-            const read = (await usage.sessionSpend([member.id])).get(member.id);
+            // The money look is read BEFORE every page and list that asks for the same ferrets: a loop's figure must not age behind them.
+            const read = (await usage.sessionSpend([member.id], { first: true })).get(member.id);
             if (read !== undefined) reads.set(member.id, read);
           } catch {
             unreached.add(member.id);
@@ -80,9 +86,21 @@ export function moneySource(input: {
                 : {}),
             };
           const read = reads.get(member.id);
-          const reported: Pick<MoneySession, 'usdMicros' | 'unknown'> = unreached.has(member.id)
+          // A RUNNING ferret's figure that is old (no time, or not read for 75 s: the price list could not be read, the reader is behind or
+          // hangs) keeps counting as a floor, but it is no longer known what it spends now. It was a current figure for ever before.
+          const old =
+            member.live &&
+            read !== undefined &&
+            'cost' in read &&
+            input.nowMs !== undefined &&
+            (read.readAtMs === undefined || input.nowMs() - read.readAtMs > MONEY_STALE_MS);
+          const figured: Pick<MoneySession, 'usdMicros' | 'unknown'> = unreached.has(member.id)
             ? { unknown: 'Usage could not be reached.' }
             : figures(read);
+          const reported =
+            old && figured.unknown === undefined
+              ? { ...figured, unknown: 'Its spend was last read too long ago to be current.' }
+              : figured;
           // A floor never falls: only a WHOLE read may lower a figure. A partial read (a fresh conversation after a move, a first
           // bite after a restart) keeps the highest of what it reads, what was last known and what is stored.
           const whole = read?.status === 'read' && reported.unknown === undefined;
@@ -115,6 +133,11 @@ export function moneySource(input: {
             cost.unknown === undefined &&
             (read.readAtMs === undefined || read.readAtMs < member.endedAt)
               ? { finalPending: true, unknown: undefined }
+              : {}),
+            ...(old ? { stale: true as const } : {}),
+            // Usage's NAMED reason travels as it is: a word this build does not know is simply another unknown, never a guess.
+            ...(read !== undefined && 'cost' in read && read.incompleteBecause !== undefined
+              ? { incompleteBecause: read.incompleteBecause }
               : {}),
             ...(member.readProblem === undefined ? {} : { unknown: member.readProblem }),
             ...(raw !== undefined && raw < baseline

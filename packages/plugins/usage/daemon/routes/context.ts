@@ -11,7 +11,13 @@ import {
 } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
+import {
+  type AnalyticsPricingRate,
+  type SessionSpend,
+  type SessionSpendOptions,
+  ContextScopeSchema,
+  ferretReach,
+} from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
 import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
@@ -92,7 +98,10 @@ export function buildContext(deps: {
    * sessions that must not push what somebody is looking at out of the shared cache.
    */
   readonly readsOver: (store: FoldStore) => FoldReads;
-  readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
+  readonly sessionSpend: (
+    sessions: readonly string[],
+    options?: SessionSpendOptions,
+  ) => Promise<ReadonlyMap<string, SessionSpend>>;
   /** What the background reader holds for each of these ferrets, for the budget meter (memory only; it queues what is missing). */
   readonly spendCells: (sessions: readonly string[]) => Promise<ReadonlyMap<string, MeterRead>>;
   /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
@@ -214,7 +223,8 @@ export function buildContext(deps: {
     cost: costHandler(ferrets, spend, nowMs, generationOf),
     reads,
     readsOver: readerOver,
-    sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
+    sessionSpend: async (sessions, options) =>
+      spend.spend(sessions, await generationsOf(sessions, generationOf), options),
     spendCells: async sessions => {
       const read = spend.spend(sessions, await generationsOf(sessions, generationOf));
       return new Map(
