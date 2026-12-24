@@ -1,10 +1,12 @@
 # Unit tests that live in one package but read EVERY file of the repository, in the test itself or through a helper it imports
 # (scripts/ci/repo-wide-unit.ts says how one is found). The preflight runs all of them on every diff.
 # scripts/ci/repo-wide-unit.test.ts keeps this list true both ways.
+packages/app/tests/unit/layout/required-parts.test.ts
 packages/app/tests/unit/theme-axes.test.ts
 packages/cli/tests/unit/update/composition.test.ts
 packages/core/asks/tests/unit/ask-reference-sigil.test.ts
 packages/core/asks/tests/unit/contract-text.test.ts
+packages/core/asks/tests/unit/instructions.test.ts
 packages/core/asks/tests/unit/notice-raisers.test.ts
 packages/core/ferrets/tests/unit/daemon/ferrets/deliver-turns.test.ts
 packages/core/ferrets/tests/unit/daemon/moves/harness-shell-classifier.test.ts

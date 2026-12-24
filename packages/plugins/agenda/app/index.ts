@@ -143,7 +143,12 @@ export default provideToShell(half, {
   // closed session, which a relay can forge). The roll-up this device holds of that machine is the shell's to wipe (the
   // device's sealed held store goes on an unpair and on a `4403`), so nothing of it is dropped here; the answer outbox
   // NEVER goes on a refusal (an answer the person gave is not lost to one, which a relay can forge).
-  forget: daemon => import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).answers.outbox.wipe(daemon)),
+  // His half-filled forms for that machine go too (hooks/use-kept.ts), as the message box's drafts do.
+  forget: daemon =>
+    Promise.all([
+      import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).answers.outbox.wipe(daemon)),
+      import('./hooks/use-kept.ts').then(({ forgetKeptFor }) => forgetKeptFor(daemon)),
+    ]).then(([wiped]) => wiped),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     // Over the device's one ask store (the nav panel and the badge read the same list), so the list is read once.
