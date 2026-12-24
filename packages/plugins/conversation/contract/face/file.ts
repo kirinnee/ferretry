@@ -51,6 +51,9 @@ const TITLE_OPEN = /^<title\s*>/iu;
 const STYLE_OPEN = /^<style\s*>/iu;
 const VERSION_LINE = /^<!--\s*fy face\s+(\d+)\s*-->\s*$/iu;
 
+/** More blocks and comments than any face needs: each one is searched for from its own start. */
+const BLOCKS = 200;
+
 const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
 /**
@@ -80,6 +83,7 @@ export function readFaceFile(text: string): FaceFileResult {
   let codeLine = 0;
   let at = firstEnd === -1 ? source.length : firstEnd + 1;
 
+  let blocks = 0;
   while (at < source.length) {
     const rest = source.slice(at);
     const skipped = rest.length - rest.trimStart().length;
@@ -88,6 +92,9 @@ export function readFaceFile(text: string): FaceFileResult {
       continue;
     }
     const here = lineAt(source, at);
+    blocks += 1;
+    if (blocks > BLOCKS)
+      return refuse(here, `line ${here}: more than ${BLOCKS} blocks and comments. Put the CSS in one <style>.`);
     if (rest.startsWith('<!--')) {
       const end = rest.indexOf('-->');
       if (end === -1) return refuse(here, `line ${here}: this comment never ends. Close it with -->`);
