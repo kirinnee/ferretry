@@ -1,0 +1,429 @@
+/**
+ * THE FACE IN THE APP (piece 7, 1b): a face a person chose fills the window over the app, on this device.
+ *
+ *  - the app's own page below stays mounted (one line in `shell/frame.tsx`); only the Normal look, a way back, or something real
+ *    asking takes the face off the screen;
+ *  - the CORNER BUTTON is ours, 44 px, the first stop for Tab, and never under the face;
+ *  - OUR REAL CHAT is laid over the face's hole by Conversation's `face.chat` panel; only left, top, width and height of its
+ *    box change, it is never moved in the page, and it does not move while a person types;
+ *  - SOMETHING REAL ASKS: the face is hidden (not dimmed) until it is answered;
+ *  - the FEED (`face.feed`: Ferrets and Asks) is turned into a level-1 world, at most four a second;
+ *  - the way back after a freeze: the mark is set before the frame is mounted and taken away 10 s after its first drawing.
+ *
+ * The frame (`frame-link.ts`) is the only thing that runs a face's code; this file never sees what it says, only the few
+ * calls it makes: open a ferret, close, go to one of our places, a hole's place, an end.
+ */
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from '../../router/router.tsx';
+import { routeDaemon, useNavTargets } from '../../shell/nav-targets.ts';
+import { useShell } from '../../shell/context.tsx';
+import { PanelSlot, useSlotHasUsablePanels } from '../../shell/views.tsx';
+import { useAskBeforeLeaving } from '../../compose/unsaved-guard.tsx';
+import { daemonHomeHref, HOME_HREF } from '../../router/routes.ts';
+import {
+  type FaceEnd,
+  type FaceFile,
+  type FacePart,
+  type FacePlace,
+  type FaceWorld,
+  readFaceFile,
+} from '../../fy-render/bounds.ts';
+import { CornerMenu } from './corner-menu.tsx';
+import { FaceFeedHub } from './feed.ts';
+import { FaceFrame, type FacePaint, type FaceProblem, facePaint } from './frame-link.tsx';
+import { ARM_MS, type ChatShown, chooseChat, movesChat, settle } from './hole.ts';
+import { LIFE_MS } from './look-store.ts';
+import { lookStore, setNotice, startOfPage, useActiveFace, useLookNotice } from './look.ts';
+import { LookNoticeBar } from './look-notice.tsx';
+import { watchRealAsk } from './real-ask.ts';
+import { isTyping } from './typing.ts';
+import { type FaceView, WorldMaker } from './world.ts';
+import './face-layer.css';
+
+/** The most worlds a second the app hands the frame (the frame caps again). */
+const WORLD_GAP_MS = 250;
+/** Under this width the face is told it is on a phone. */
+const PHONE_WIDTH = 640;
+
+const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
+
+function useWindowView(layer: RefObject<HTMLElement | null>): FaceView {
+  const [view, setView] = useState<FaceView>(() => viewOf(undefined));
+  useEffect(() => {
+    const read = (): void => {
+      const next = viewOf(layer.current);
+      setView(current => (same(current, next) ? current : next));
+    };
+    read();
+    const observer =
+      typeof ResizeObserver === 'function' && layer.current !== null ? new ResizeObserver(read) : undefined;
+    if (layer.current !== null) observer?.observe(layer.current);
+    const motion =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined;
+    motion?.addEventListener?.('change', read);
+    window.addEventListener('resize', read);
+    return () => {
+      observer?.disconnect();
+      motion?.removeEventListener?.('change', read);
+      window.removeEventListener('resize', read);
+    };
+  }, [layer]);
+  return view;
+}
+
+function viewOf(layer: HTMLElement | null | undefined): FaceView {
+  const width = Math.max(1, Math.round(layer?.clientWidth || window.innerWidth));
+  const height = Math.max(1, Math.round(layer?.clientHeight || window.innerHeight));
+  const still =
+    typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return { width, height, phone: width < PHONE_WIDTH, dark: facePaint(layer ?? null).scheme === 'dark', still };
+}
+
+/** The colours of the app as the frame wants them, read again when the document's theme attributes change. */
+function usePaint(layer: RefObject<HTMLElement | null>): FacePaint {
+  const [paint, setPaint] = useState<FacePaint>(() => facePaint(null));
+  useEffect(() => {
+    const read = (): void => {
+      const next = facePaint(layer.current);
+      setPaint(current => (same(current, next) ? current : next));
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-theme', 'data-mode'],
+    });
+    return () => observer.disconnect();
+  }, [layer]);
+  return paint;
+}
+
+/** `value`, at most once every `gap` ms, the last one always arriving. */
+function useCoalesced<T>(value: T, gap: number): T {
+  const [out, setOut] = useState(value);
+  const lastAt = useRef(0);
+  useEffect(() => {
+    if (same(out, value)) return;
+    const wait = Math.max(0, lastAt.current + gap - Date.now());
+    const timer = setTimeout(() => {
+      lastAt.current = Date.now();
+      setOut(value);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [value, gap, out]);
+  return out;
+}
+
+export function FaceLayer({ onFind }: { readonly onFind?: () => void }) {
+  const active = useActiveFace();
+  const notice = useLookNotice();
+  const { navigate } = useRouter();
+  const leave = useAskBeforeLeaving();
+  // Decided once per page, BEFORE anything reads the look: a freeze, three quick opens or `/look` open the Normal look.
+  const start = useMemo(() => startOfPage(window.location.pathname), []);
+  useEffect(() => {
+    if (start.mode === 'normal' && start.note === 'address') leave(() => navigate(HOME_HREF));
+  }, [start, leave, navigate]);
+  const parsed = useMemo(() => (active === undefined ? undefined : readFaceFile(active)), [active]);
+  if (parsed?.ok === true) return <FaceStage key={active} file={parsed} onFind={onFind} />;
+  return notice === undefined ? null : <LookNoticeBar />;
+}
+
+function FaceStage({
+  file,
+  onFind,
+}: {
+  readonly file: FaceFile & { readonly ok: true };
+  readonly onFind: (() => void) | undefined;
+}) {
+  const { runtime } = useShell();
+  const router = useRouter();
+  const leave = useAskBeforeLeaving();
+  const daemon = routeDaemon(router.route) ?? runtime.daemons.snapshot().selected ?? undefined;
+  const targets = useNavTargets(daemon);
+  const layer = useRef<HTMLDivElement | null>(null);
+  const chat = useRef<HTMLDivElement | null>(null);
+  const view = useWindowView(layer);
+  const paint = usePaint(layer);
+
+  // The mark "this face is starting", set before the frame mounts (a child mounts after this render), taken away 10 s after the
+  // first drawing stood and at once for a deliberate end.
+  useState(() => lookStore.markStarting());
+  const life = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (life.current !== undefined) clearTimeout(life.current);
+      lookStore.markEnded();
+    },
+    [],
+  );
+  const onReady = useCallback(() => {
+    if (life.current !== undefined) return;
+    life.current = setTimeout(() => lookStore.markEnded(), LIFE_MS);
+  }, []);
+
+  // The feed, and the world made from it.
+  const hub = useMemo(() => new FaceFeedHub(), []);
+  const maker = useMemo(() => new WorldMaker(() => false), []);
+  const [, tick] = useState(0);
+  useEffect(() => hub.subscribe(() => tick(count => count + 1)), [hub]);
+  const snapshot = hub.snapshot();
+  const [openKey, setOpenKey] = useState<string | undefined>(undefined);
+  const [away, setAway] = useState(false);
+  const [modal, setModal] = useState(false);
+  const asking = modal || snapshot.realAsk;
+  // Settings are always in the Normal look; and a step the person took in the app below (a link, a notification, Find) is a step away from the face.
+  const onSettings = router.route.kind === 'device-settings' || router.route.kind === 'daemon-settings';
+  const firstEntry = useRef(router.entryKey);
+  useEffect(() => {
+    if (router.entryKey !== firstEntry.current) setAway(true);
+  }, [router.entryKey]);
+  const visible = !asking && !away && !onSettings;
+
+  // "Minutes in this state" moves once a minute even when nothing else does.
+  const [minute, setMinute] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setMinute(count => count + 1), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `minute` re-reads the clock.
+  const wanted = useMemo(
+    () => maker.make(snapshot, view, openKey, Date.now()),
+    [maker, snapshot, view, openKey, minute],
+  );
+  // A world the seam refuses is not sent and the last good one stays: the face never goes blank for a moment of bad data.
+  const good = useRef<FaceWorld | undefined>(undefined);
+  if (wanted !== undefined) good.current = wanted;
+  const world = useCoalesced<FaceWorld | undefined>(good.current, WORLD_GAP_MS);
+
+  // What is in the hole, and what the box does while a person types.
+  const [parts, setParts] = useState<readonly FacePart[]>([]);
+  const typing = useRef(false);
+  const [shown, setShown] = useState<ChatShown>(undefined);
+  const wantedChat = useMemo(() => chooseChat(parts, openKey, id => maker.keyOf(id)), [parts, openKey, maker]);
+  const settleNow = useCallback(() => {
+    typing.current = isTyping(chat.current);
+    setShown(current => {
+      const next = settle(current, wantedChat, typing.current);
+      return same(current, next) ? current : next;
+    });
+  }, [wantedChat]);
+  useLayoutEffect(settleNow, [settleNow]);
+  useEffect(() => {
+    const box = chat.current;
+    if (box === null) return;
+    box.addEventListener('focusin', settleNow);
+    box.addEventListener('focusout', settleNow);
+    box.addEventListener('input', settleNow);
+    return () => {
+      box.removeEventListener('focusin', settleNow);
+      box.removeEventListener('focusout', settleNow);
+      box.removeEventListener('input', settleNow);
+    };
+  }, [settleNow]);
+
+  // 750 ms: a chat that appeared, moved or changed ferret takes no press until the time is up.
+  const [armed, setArmed] = useState(false);
+  const before = useRef<ChatShown>(undefined);
+  useLayoutEffect(() => {
+    if (!movesChat(before.current, shown)) {
+      before.current = shown;
+      return;
+    }
+    before.current = shown;
+    setArmed(false);
+    const timer = setTimeout(() => setArmed(true), ARM_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
+
+  // Something real asks.
+  useEffect(() => watchRealAsk(document.body, layer.current, setModal), []);
+
+  // The face's own calls. While a person types in the chat, a face cannot move it, open another or close it.
+  const onOpen = useCallback(
+    (id: number) => {
+      if (typing.current) return;
+      const key = maker.keyOf(id);
+      if (key !== undefined) setOpenKey(key);
+    },
+    [maker],
+  );
+  const onClose = useCallback(() => {
+    if (typing.current) return;
+    setOpenKey(undefined);
+  }, []);
+  const goTo = useCallback(
+    (place: FacePlace) => {
+      if (daemon === undefined) return;
+      const to =
+        place === 'home' ? daemonHomeHref(daemon) : targets.find(target => target.key.startsWith(`${place}.`))?.to;
+      if (to === undefined) return;
+      setAway(true);
+      leave(() => router.navigate(to));
+    },
+    [daemon, targets, leave, router],
+  );
+  const onGo = useCallback(
+    (place: FacePlace) => {
+      if (typing.current) return;
+      goTo(place);
+    },
+    [goTo],
+  );
+  const onParts = useCallback(
+    (next: readonly FacePart[]) => setParts(current => (same(current, next) ? current : next)),
+    [],
+  );
+  const onEscape = useCallback(() => {
+    if (!typing.current) setOpenKey(undefined);
+  }, []);
+  const onEnded = useCallback((why: FaceEnd, problem?: FaceProblem) => {
+    lookStore.markEnded();
+    lookStore.turnOff();
+    setNotice({ kind: 'ended', why, ...(problem === undefined ? {} : { words: problem.words }) });
+  }, []);
+
+  const settings = targets.find(target => target.key === 'settings');
+  const normal = useCallback(() => {
+    lookStore.markEnded();
+    lookStore.turnOff();
+    setNotice(undefined);
+  }, []);
+  const needsYou = snapshot.needsYou;
+
+  return (
+    <div
+      className="fy-face"
+      ref={layer}
+      data-away={away ? '' : undefined}
+      data-asking={asking ? '' : undefined}
+      data-visible={visible ? '' : undefined}
+    >
+      <FaceInert layer={layer} on={visible} />
+      <CornerMenu
+        title={file.title}
+        away={away}
+        needsYou={needsYou}
+        onBack={() => setAway(false)}
+        onNormal={normal}
+        onSettings={
+          settings?.to === undefined
+            ? undefined
+            : () => {
+                setAway(true);
+                leave(() => router.navigate(settings.to as string));
+              }
+        }
+        onFind={
+          onFind === undefined
+            ? undefined
+            : () => {
+                onFind();
+              }
+        }
+        onNeeds={daemon === undefined ? undefined : () => goTo('home')}
+      />
+      {/* The feed's panels draw nothing: they only tell the hub what the ferrets and the asks are. */}
+      {daemon === undefined ? null : (
+        <div hidden aria-hidden="true" data-face-feed="">
+          <PanelSlot key={daemon} daemon={daemon} slot="face.feed" props={{ feed: hub }} />
+        </div>
+      )}
+      <div className="fy-face__stage" data-shown={visible ? '' : undefined}>
+        {world === undefined ? null : (
+          <FaceFrame
+            file={file}
+            world={world}
+            paint={paint}
+            title={file.title}
+            shown={visible}
+            onReady={onReady}
+            onParts={onParts}
+            onOpen={onOpen}
+            onClose={onClose}
+            onGo={onGo}
+            onEscape={onEscape}
+            onEnded={onEnded}
+          />
+        )}
+        <ChatHole
+          boxRef={chat}
+          place={shown}
+          daemon={daemon}
+          armed={armed}
+          visible={visible}
+          onBack={() => setOpenKey(undefined)}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Keeps the app below out of reach (no Tab, no screen reader) while the face is the screen. */
+function FaceInert({ layer, on }: { readonly layer: RefObject<HTMLElement | null>; readonly on: boolean }) {
+  useEffect(() => {
+    const root = layer.current?.parentElement;
+    if (root === undefined || root === null || !on) return;
+    const held: HTMLElement[] = [];
+    for (const child of Array.from(root.children)) {
+      if (!(child instanceof HTMLElement) || child === layer.current || child.inert) continue;
+      child.inert = true;
+      held.push(child);
+    }
+    return () => {
+      for (const child of held) child.inert = false;
+    };
+  }, [layer, on]);
+  return null;
+}
+
+function ChatHole({
+  boxRef,
+  place,
+  daemon,
+  armed,
+  visible,
+  onBack,
+}: {
+  readonly boxRef: RefObject<HTMLDivElement | null>;
+  readonly place: ChatShown;
+  readonly daemon: string | undefined;
+  readonly armed: boolean;
+  readonly visible: boolean;
+  readonly onBack: () => void;
+}) {
+  const usable = useSlotHasUsablePanels(daemon ?? '', 'face.chat');
+  const present = daemon !== undefined && usable;
+  const style =
+    place === undefined || place.kind === 'whole'
+      ? undefined
+      : { left: place.rect.x, top: place.rect.y, width: place.rect.w, height: place.rect.h };
+  return (
+    <div
+      ref={boxRef}
+      className="fy-face__chat"
+      data-place={place === undefined ? 'none' : place.kind}
+      data-armed={armed ? '' : undefined}
+      // Hidden or not yet armed: dead to every press and every key, not only to the pointer.
+      inert={!visible || !armed || place === undefined}
+      style={style}
+    >
+      {place === undefined ? null : (
+        <>
+          {place.kind === 'whole' ? (
+            <button type="button" className="fy-face__back" onClick={onBack}>
+              Back
+            </button>
+          ) : null}
+          {daemon === undefined ? (
+            <p className="fy-face__line">Choose a computer first.</p>
+          ) : !present ? (
+            <p className="fy-face__line">Conversation is off on this computer.</p>
+          ) : (
+            <PanelSlot daemon={daemon} slot="face.chat" subject={place.key} props={{ ferret: place.key }} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}

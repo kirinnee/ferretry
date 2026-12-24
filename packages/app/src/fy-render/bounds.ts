@@ -53,6 +53,7 @@ export {
   type FaceProblem,
   type FaceState,
   type FaceWorld,
+  type FaceFile,
   faceWorldProblem,
   FY_RENDER_LIMITS,
   publicName,

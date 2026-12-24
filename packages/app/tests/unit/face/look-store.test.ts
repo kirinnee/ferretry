@@ -1,0 +1,223 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  LIFE_MS,
+  LOOK_KEY,
+  LookStore,
+  OPENS_KEY,
+  OPENS_WINDOW_MS,
+  parseLook,
+  STARTING_KEY,
+} from '../../../src/face/app/look-store.ts';
+
+/** The look of a device: which face, the one before it, and the ways back. Fake storage and a clock the test turns by hand. */
+
+const FACE = (title: string): string =>
+  `<!-- fy face 1 -->\n<title>${title}</title>\n<script type="fy/face">\nface(() => '<main></main>')\n</script>\n`;
+const GARDEN = FACE('Garden');
+const SINGLE = FACE('Single');
+
+class FakeStorage {
+  readonly data = new Map<string, string>();
+  getItem = (key: string): string | null => this.data.get(key) ?? null;
+  setItem = (key: string, value: string): void => void this.data.set(key, value);
+  removeItem = (key: string): void => void this.data.delete(key);
+}
+
+const storeAt = (storage: FakeStorage | undefined, clock: { now: number }): LookStore =>
+  new LookStore(storage, () => clock.now);
+
+describe('a face becomes the look only by choose()', () => {
+  test('a file the app cannot read changes nothing', () => {
+    const store = storeAt(new FakeStorage(), { now: 1 });
+    expect(store.choose('not a face')).toBe(false);
+    expect(store.choose(`${GARDEN}<script>alert(1)</script>`)).toBe(false);
+    expect(store.look()).toBeUndefined();
+    expect(store.active()).toBeUndefined();
+  });
+
+  test('a reload, a start and a second page never choose one', () => {
+    const storage = new FakeStorage();
+    const first = storeAt(storage, { now: 1 });
+    expect(first.decideStart('/app/')).toEqual({ mode: 'normal' });
+    expect(storeAt(storage, { now: 2 }).look()).toBeUndefined();
+  });
+
+  test('it is kept on this device with the whole text, and a second page reads it back', () => {
+    const storage = new FakeStorage();
+    expect(storeAt(storage, { now: 1 }).choose(GARDEN)).toBe(true);
+    expect(storeAt(storage, { now: 2 }).active()).toBe(GARDEN);
+  });
+
+  test('undo goes back to the face before, and to the Normal look when there was none', () => {
+    const store = storeAt(new FakeStorage(), { now: 1 });
+    store.choose(GARDEN);
+    store.choose(SINGLE);
+    expect(store.active()).toBe(SINGLE);
+    store.undo();
+    expect(store.active()).toBe(GARDEN);
+    store.undo();
+    expect(store.active()).toBeUndefined();
+    expect(store.look()?.file).toBe(GARDEN);
+  });
+
+  test('choosing from the Normal look has no look before', () => {
+    const store = storeAt(new FakeStorage(), { now: 1 });
+    store.choose(GARDEN);
+    store.turnOff();
+    store.choose(SINGLE);
+    store.undo();
+    expect(store.active()).toBeUndefined();
+  });
+
+  test('Normal look keeps the face so Try again has something to try', () => {
+    const store = storeAt(new FakeStorage(), { now: 1 });
+    store.choose(GARDEN);
+    store.turnOff();
+    expect(store.active()).toBeUndefined();
+    store.turnOn();
+    expect(store.active()).toBe(GARDEN);
+  });
+});
+
+describe('damaged or foreign values are no look', () => {
+  test.each([
+    ['not json', 'nope'],
+    ['an array', '[]'],
+    ['no file', JSON.stringify({ off: false })],
+    ['a file that is not a face', JSON.stringify({ file: 'x', off: false })],
+    ['no off', JSON.stringify({ file: GARDEN })],
+    ['a previous that is not a face', JSON.stringify({ file: GARDEN, previous: 'x', off: false })],
+  ])('%s', (_name, raw) => {
+    expect(parseLook(raw)).toBeUndefined();
+  });
+
+  test('a stored look the app cannot read starts in the Normal look', () => {
+    const storage = new FakeStorage();
+    storage.setItem(LOOK_KEY, '{"file":"x","off":false}');
+    expect(storeAt(storage, { now: 1 }).decideStart('/app/')).toEqual({ mode: 'normal' });
+  });
+});
+
+describe('the way back after a freeze: the mark at the start', () => {
+  test('a mark that was never taken away: the next start is NORMAL and says why', () => {
+    const storage = new FakeStorage();
+    const clock = { now: 1_000 };
+    const first = storeAt(storage, clock);
+    first.choose(GARDEN);
+    expect(first.decideStart('/app/')).toEqual({ mode: 'face', file: GARDEN });
+    first.markStarting();
+    // The app is killed here: nothing takes the mark away.
+    clock.now = 2_000;
+    const second = storeAt(storage, clock);
+    expect(second.decideStart('/app/')).toEqual({ mode: 'normal', note: 'did-not-end-well' });
+    expect(second.active()).toBeUndefined();
+    expect(storage.getItem(STARTING_KEY)).toBeNull();
+    // And the start after THAT is normal too, until a person presses Try again.
+    expect(storeAt(storage, clock).decideStart('/app/')).toEqual({ mode: 'normal' });
+  });
+
+  test('a mark taken away after 10 s of life leaves the next start in the face', () => {
+    const storage = new FakeStorage();
+    const first = storeAt(storage, { now: 1 });
+    first.choose(GARDEN);
+    first.markStarting();
+    expect(storage.getItem(STARTING_KEY)).not.toBeNull();
+    first.markEnded();
+    expect(LIFE_MS).toBe(10_000);
+    expect(storeAt(storage, { now: 20_000 }).decideStart('/app/')).toEqual({ mode: 'face', file: GARDEN });
+  });
+
+  test('Try again after a bad start sets the face on again', () => {
+    const storage = new FakeStorage();
+    const store = storeAt(storage, { now: 1 });
+    store.choose(GARDEN);
+    store.markStarting();
+    const next = storeAt(storage, { now: 50_000 });
+    next.decideStart('/app/');
+    next.turnOn();
+    expect(next.active()).toBe(GARDEN);
+  });
+});
+
+describe('three opens within a minute', () => {
+  const opened = (storage: FakeStorage, at: number) => storeAt(storage, { now: at }).decideStart('/app/');
+
+  test('the third open inside 60 s is the Normal look, with its sentence', () => {
+    const storage = new FakeStorage();
+    storeAt(storage, { now: 0 }).choose(GARDEN);
+    expect(opened(storage, 1_000)).toEqual({ mode: 'face', file: GARDEN });
+    expect(opened(storage, 20_000)).toEqual({ mode: 'face', file: GARDEN });
+    expect(opened(storage, 40_000)).toEqual({ mode: 'normal', note: 'opened-three-times' });
+    expect(storeAt(storage, { now: 41_000 }).active()).toBeUndefined();
+  });
+
+  test('three opens spread over more than a minute are fine', () => {
+    const storage = new FakeStorage();
+    storeAt(storage, { now: 0 }).choose(GARDEN);
+    expect(opened(storage, 1_000)).toEqual({ mode: 'face', file: GARDEN });
+    expect(opened(storage, 1_000 + OPENS_WINDOW_MS - 1)).toEqual({ mode: 'face', file: GARDEN });
+    expect(opened(storage, 1_000 + OPENS_WINDOW_MS + 5_000)).toEqual({ mode: 'face', file: GARDEN });
+  });
+
+  test('the opens are only counted while a face is on', () => {
+    const storage = new FakeStorage();
+    for (let at = 0; at < 5; at += 1) expect(opened(storage, at)).toEqual({ mode: 'normal' });
+    expect(storage.getItem(OPENS_KEY)).toBeNull();
+  });
+});
+
+describe('/look', () => {
+  test('opens the Normal look and keeps the face', () => {
+    const storage = new FakeStorage();
+    const store = storeAt(storage, { now: 1 });
+    store.choose(GARDEN);
+    expect(store.decideStart('/look')).toEqual({ mode: 'normal', note: 'address' });
+    expect(store.active()).toBeUndefined();
+    expect(store.look()?.file).toBe(GARDEN);
+  });
+});
+
+describe('a browser that refuses storage', () => {
+  test('the look holds for this page and nothing throws', () => {
+    const broken = {
+      getItem: () => {
+        throw new Error('no');
+      },
+      setItem: () => {
+        throw new Error('no');
+      },
+      removeItem: () => {
+        throw new Error('no');
+      },
+    };
+    const store = new LookStore(broken, () => 1);
+    expect(store.choose(GARDEN)).toBe(true);
+    expect(store.active()).toBe(GARDEN);
+    store.markStarting();
+    store.markEnded();
+    expect(store.decideStart('/app/').mode).toBe('face');
+    store.turnOff();
+    expect(store.active()).toBeUndefined();
+  });
+
+  test('no storage at all is the Normal look', () => {
+    const store = new LookStore(undefined, () => 1);
+    expect(store.decideStart('/app/')).toEqual({ mode: 'normal' });
+  });
+});
+
+describe('listeners', () => {
+  test('are told of every change', () => {
+    const store = storeAt(new FakeStorage(), { now: 1 });
+    let told = 0;
+    const stop = store.subscribe(() => {
+      told += 1;
+    });
+    store.choose(GARDEN);
+    store.turnOff();
+    store.turnOn();
+    stop();
+    store.undo();
+    expect(told).toBe(3);
+  });
+});
