@@ -26,7 +26,8 @@ export function startBeating(clock: Clock, beat: KindHeartbeat, send: (n: number
 /**
  * THE BEAT, host side. Every `heartbeatMs` it asks "did a NEW beat arrive since the last look?"; `missedBeats` looks
  * in a row without one and the process is dead (`onMissed`, the host ends it and counts a crash). A beat counts only
- * when its number rises, so a replayed or stuck number cannot keep a hung process alive.
+ * when its number rises, so a replayed or stuck number cannot keep a hung process alive. Any OTHER frame counts as one
+ * (`heard`): a beat is dropped while other frames wait to go out, so a process with much to say sends none for seconds.
  */
 export class BeatWatch {
   private last = 0;
@@ -52,6 +53,11 @@ export class BeatWatch {
   beat(n: number): void {
     if (n <= this.last) return;
     this.last = n;
+    this.seen = true;
+  }
+
+  /** A frame that is not a beat arrived: the process is running and its pipe moves. */
+  heard(): void {
     this.seen = true;
   }
 

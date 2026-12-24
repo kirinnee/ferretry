@@ -278,8 +278,9 @@ The engine is library code. Nothing boots it yet. It implements the frames above
   A `stop` still queues in order behind frames already held for the one transport.
 - **Credit.** A stream holds no buffer. The source is read by version, and an item the transport could not take is read again.
   A follower that grants no credit stalls its own stream only.
-- **Beats and crashes.** The host counts a beat only when its number rises; `missedBeats` looks in a row without one
-  closes the bus `missed-beats`. `CrashBudget` is the 3-in-10-minutes rule; `parkedPeer` answers `parked`.
+- **Beats and crashes.** The host counts a beat only when its number rises, and any other frame of the process as a sign of
+  life too: beats are never held, so a process with much to send drops them for seconds while its other frames arrive.
+  `missedBeats` looks in a row without either closes the bus `missed-beats`. `CrashBudget` is the 3-in-10-minutes rule; `parkedPeer` answers `parked`.
 - **Nothing blocks.** A transport that is `full` gets an outbox of 256 frames **or 8 MiB** (eight maximum frames),
   whichever comes first, then the bus is closed with the `overflow` code. That is a local close, not the other side
   ending it. **The host's supervisor counts it as a crash anyway** (FT-3, decided on purpose): on the host's side it means the
