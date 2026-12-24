@@ -1,0 +1,5 @@
+[
+  ["terminal_open", { "name": "dev", "command": "GHSHIM/gh GHSHIM/gh.js" }],
+  ["terminal_read", { "name": "dev", "lines": 10 }],
+  ["sign_in", { "tool": "gh", "terminal": "dev" }]
+]
