@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { type FormField, keptQuestions, readKept, unchangedFieldIds } from '../../lib/form-values.ts';
-import { CHANGE_LABEL, changeWordsKey } from '../../lib/change-words.ts';
+import { CHANGE_LABEL, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import { currentRound, itemPageOf } from '../../lib/item-page.ts';
 import { itemDraftKey, wordsOf } from './item/item-sections.tsx';
 
@@ -234,7 +234,8 @@ export function UnsentWords({
         <Button
           data-ask-unsent-remove=""
           onClick={() => {
-            for (const key of [keys.form, keys.long, keys.change]) if (key !== undefined) forgetKept(owner, key);
+            for (const key of [keys.form, keys.long, keys.change, keys.change === undefined ? undefined : changeOpenKey(daemon, id)])
+              if (key !== undefined) forgetKept(owner, key);
             setRemoved(count => count + 1);
           }}
           size="sm"
