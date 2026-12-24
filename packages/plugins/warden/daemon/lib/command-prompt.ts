@@ -495,6 +495,12 @@ export class WardenCommandPrompts {
    * however its drawing flickers). Forgotten after two looks in a row with no prompt, as the failed-key counts are.
    */
   private readonly said = new Map<string, { readonly episode: string; absent: number }>();
+  /**
+   * The question each ferret was unreadable for on its LAST look only. The pane and the record are read a moment apart, so one look
+   * that disagrees may be a race (the next question drawn before the record has it, or the other way round): the row is written on
+   * the SECOND look in a row for the same question, never on the first.
+   */
+  private readonly firstUnread = new Map<string, string>();
 
   constructor(private readonly ports: CommandPromptPorts) {}
 
@@ -530,6 +536,8 @@ export class WardenCommandPrompts {
       // A ferret that showed no prompt this look keeps its saved key attempts: a prompt list that could not be read is not "no prompt",
       // and even a readable "none" is believed only on the second look in a row (a failed stored-state read reads as none too).
       const seen = new Set(dialogs.map(watched => watched.sessionId));
+      for (const sessionId of [...this.firstUnread.keys()])
+        if (!seen.has(sessionId)) this.firstUnread.delete(sessionId);
       for (const [sessionId, said] of [...this.said]) {
         if (seen.has(sessionId)) said.absent = 0;
         else if (said.absent + 1 >= ABSENT_LOOKS_TO_FORGET) this.said.delete(sessionId);
@@ -601,12 +609,23 @@ export class WardenCommandPrompts {
       // pressed, ONE row says so per question, and the notice path shows the ferret as waiting (as for any prompt Warden leaves alone).
       if (cannotRead(frame, read)) {
         const told = (kept?.[0] === episode && kept[1] === UNREAD) || this.said.get(sessionId)?.episode === episode;
+        if (!told && this.firstUnread.get(sessionId) !== episode) {
+          // The first look that cannot read it: maybe a race. Nothing is written yet.
+          this.firstUnread.set(sessionId, episode);
+          keepAttempts();
+          return { ...mine, tell: true };
+        }
+        this.firstUnread.delete(sessionId);
         if (!told) this.ports.acted(sessionId, 'refuse_command', 'held', UNREAD_QUESTION_NOTE);
         this.said.set(sessionId, { episode, absent: 0 });
         next[sessionId] = [episode, UNREAD];
-      } else keepAttempts();
+      } else {
+        this.firstUnread.delete(sessionId);
+        keepAttempts();
+      }
       return { ...mine, tell: true };
     }
+    this.firstUnread.delete(sessionId);
     const owner =
       read.launch !== undefined && read.provenance === 'transcript' && read.command !== undefined
         ? await this.ports.overrule?.matching(sessionId, read).catch(() => undefined)
