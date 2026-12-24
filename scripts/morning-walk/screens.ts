@@ -10967,6 +10967,10 @@ async function s101(rig: Rig, w: World): Promise<void> {
             ? `x${String(Math.round(b.x))} y${String(Math.round(b.y))} ${String(Math.round(b.width))}x${String(Math.round(b.height))}`
             : 'none';
         };
+        // the browser's own file cache would answer the held file at once: switch it off for this page
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Network.enable').catch(() => undefined);
+        await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }).catch(() => undefined);
         const arrival: number[] = [];
         let t0 = 0;
         page.on('response', r => {
