@@ -342,6 +342,8 @@ export const PackModelOptionSchema = z.strictObject({
   quota: PackQuotaSchema,
   /** Where the routing prompt first names it: 1 for the first model it names. Absent: not named. */
   named: PositiveIntegerSchema.optional(),
+  /** The routing prompt says not to use it ("never …"): `--auto` never starts it. Then `named` is absent. */
+  forbidden: z.literal(true).optional(),
   /** The effort the routing prompt names right after it ("claude-opus-5-5 at max"), when one of its own. */
   effort: NonEmpty.optional(),
   /** The command that starts it, when it is ready. */
@@ -384,8 +386,8 @@ export const PackRecommendationSchema = z.strictObject({
   routing: RoutingPromptViewSchema,
   available: z.array(PackModelOptionSchema).readonly(),
   /**
-   * The command `fy new --auto` would try first: the first ready model the routing prompt names, else the
-   * ready one with the most headroom.
+   * The command `fy new --auto` starts: the first ready model the routing prompt names and does not forbid. Absent when
+   * there is none (it never falls back to a model the prompt does not name).
    */
   next: NonEmpty.optional(),
 });

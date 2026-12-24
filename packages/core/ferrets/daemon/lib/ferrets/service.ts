@@ -1,3 +1,4 @@
+import { AUTO_NAMES_NOTHING, AUTO_NO_CHOOSER } from './auto-words.ts';
 import { reserveForLogin } from './login-owned-env.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
 import {
@@ -119,6 +120,8 @@ import type {
   SitrepLine,
   TurnUsage,
   SitrepLineSource,
+  StartChoice,
+  StartChooseInput,
   StartDecideInput,
   StartFailure,
   LaunchRecord,
@@ -266,6 +269,12 @@ export interface FerretsPorts {
    * that names no runtime, login or harness starts on it. Unbound in a unit fixture: such a start is then as it was.
    */
   defaultRuntime?(): Promise<string | undefined>;
+  /**
+   * Which runtime, model and effort a start that asked Ferretry to choose (`auto: true`, no runtime) runs on (Packs'
+   * `start.choose`). Unbound only in a unit fixture; the daemon always binds it, and with no provider it answers a refusal,
+   * so an `auto` start is never put on the machine's default runtime.
+   */
+  chooseStart?(input: StartChooseInput): Promise<StartChoice>;
   /**
    * Whether a login named WITHOUT a runtime (`--login`, or the one a stored record holds) may be spent now (Runtimes'
    * `runtime.start`, `login`): switched off or over its budget is refused. Unbound only in a unit fixture.
@@ -1298,6 +1307,10 @@ export class FerretsService
     // A start naming a runtime launches with THAT runtime's harness and login (Runtimes answers), resolved before any write:
     // a runtime that cannot serve refuses here, never launched signed out. A start naming no runtime, login or harness is on
     // the machine's DEFAULT runtime (v4 parity) and its login gate; with none, `defaultHarnessKey` picks the harness.
+    const chosen = await this.chooseFor(request);
+    if (!chosen.ok) return chosen;
+    request = chosen.value.request;
+    const chosenWhy = chosen.value.why;
     const fallback = await this.defaultRuntimeFor(request);
     if (!fallback.ok) return fallback;
     const asked = request.runtime ?? fallback.value;
@@ -1366,7 +1379,10 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
-        const notice = decided.notice ?? admission.released?.notice;
+        const notice =
+          [chosenWhy, decided.notice ?? admission.released?.notice]
+            .filter((line): line is string => line !== undefined)
+            .join('\n') || undefined;
         request = decided.request;
         // A start that names a past conversation REQUIRES its transcript: staged before the first write, or refused here.
         const named = admission.conversationInPool === true ? undefined : request.harnessConversation;
@@ -3356,6 +3372,49 @@ export class FerretsService
     } finally {
       cancel();
     }
+  }
+
+  /**
+   * A start that asked Ferretry to choose (`options.auto`, no runtime) takes the runtime, model and effort the chooser
+   * names, BY NAME and before anything else is read: from here on it is exactly the start the caller would have typed, so
+   * admission, limits, budgets, the model check and the queue all judge the chosen values like named ones, and a start that
+   * waits in the line keeps the choice. The caller's own model and effort are never overridden. Nothing chosen (no
+   * provider, Packs off, late, throwing, or an empty answer) refuses in one sentence and NEVER falls back to the default.
+   */
+  private async chooseFor(
+    request: StartRequest,
+  ): Promise<Result<{ request: StartRequest; why?: string }, StartFailure>> {
+    if (request.options?.auto !== true) return ok({ request });
+    if (request.runtime !== undefined || request.login !== undefined) return failed('refused', AUTO_NAMES_NOTHING);
+    const ask = this.ports.chooseStart;
+    if (ask === undefined) return failed('refused', AUTO_NO_CHOOSER);
+    const options = request.options;
+    const answer = await this.withinDeadline(
+      ask({
+        by: request.by,
+        ...(request.parent === undefined ? {} : { parent: request.parent }),
+        ...(options.model === undefined ? {} : { model: options.model }),
+        ...(request.harness === undefined ? {} : { harness: request.harness }),
+        ...(options.effort === undefined ? {} : { effort: options.effort }),
+      }).catch((): StartChoice => ({ ok: false, sentence: AUTO_NO_CHOOSER })),
+      { ok: false, sentence: AUTO_NO_CHOOSER } as StartChoice,
+    );
+    if (!answer.ok) return failed('refused', answer.sentence);
+    const { auto: _auto, ...rest } = options;
+    return ok({
+      request: {
+        ...request,
+        runtime: answer.runtime,
+        options: {
+          ...rest,
+          model: options.model ?? answer.model,
+          ...(options.effort === undefined && answer.effort === undefined
+            ? {}
+            : { effort: options.effort ?? answer.effort }),
+        },
+      },
+      why: answer.why,
+    });
   }
 
   /** The default runtime when this start chose nothing (no runtime, login or harness), else none; a failed lookup refuses. */

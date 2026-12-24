@@ -5,6 +5,7 @@
  * ONE routing prompt drives every decision: the ferret reads it in its system prompt and in `recommend`.
  * Starting a helper is Ferrets' (`fy new`); Packs shapes a start only through its `start.decide` taker.
  */
+import type { StartChoice, StartChooseInput } from '@ferretry/core-ferrets/contract';
 import type {
   PackConfig,
   PackFleetModel,
@@ -17,6 +18,7 @@ import type {
 } from '../../contract/index.ts';
 import type { ModelCatalogView } from './catalog.ts';
 import { buildInventory } from './cleanup/inventory.ts';
+import { chooseModel } from './choose.ts';
 import { automaticOrder, availableModels, type PackFleetFacts } from './recommend.ts';
 import { defaultPrompt, effectiveRouting, fleetModels, routingLine } from './routing.ts';
 
@@ -112,5 +114,26 @@ export class PackService {
       available,
       ...(first?.command === undefined ? {} : { next: first.command }),
     };
+  }
+
+  /**
+   * `start.choose`: the runtime, model and effort a `--auto` start runs on. Pack mode off is a refusal (Pack mode is the
+   * owner's switch for helpers choosing models), as is a catalog that cannot be read: the start never falls back to the
+   * machine's default.
+   */
+  async choose(input: StartChooseInput): Promise<StartChoice> {
+    const { settings, facts, available } = await this.snapshot();
+    const bin = this.ports.bin;
+    if (!settings.config.enabled)
+      return {
+        ok: false,
+        sentence: `${bin} new --auto could not choose a model, so nothing was started: Pack mode is off. Run \`${bin} recommend\` to see every model, then start with --runtime <name>.`,
+      };
+    return chooseModel(
+      available,
+      input,
+      runtime => facts.runtimes.find(candidate => candidate.name === runtime)?.credential.id,
+      bin,
+    );
   }
 }

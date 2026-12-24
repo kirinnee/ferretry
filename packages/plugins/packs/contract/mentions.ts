@@ -234,6 +234,63 @@ export function modelNamed(vocabulary: ModelVocabulary, name: string): PackFleet
   return vocabulary.terms.find(entry => entry.text === term)?.model;
 }
 
+// ── What the prompt forbids ─────────────────────────────────────────────────────────────────────
+
+const NEGATION = /\b(?:never|not|no|don't|do not|avoid|without|except|instead of)\b/giu;
+/** Where a sentence part ends: a comma, `;`, `:`, a line end, or a full stop that is followed by a space (not the dot in `gpt-6.2-sol`). */
+const PART_END = /[,;:\n]|\.(?=\s|$)/u;
+/** What may stand between two names of one ban: `never X, Y or Z`. */
+const LIST_GAP = /^\s*(?:,\s*)?(?:(?:or|and)\s+)?$/iu;
+/** "any Astra model" after a negation: a FAMILY word, which forbids every model whose id or label holds it. */
+const FAMILY_BAN = /^\s*(?:any|all)\s+(?:of\s+the\s+)?([\p{L}\p{N}.-]+)\s+models?\b/iu;
+/** A name's own ban right after it: `X is not allowed`, `X: never`. */
+const OWN_BAN = /^\s*(?::\s*)?(?:(?:is|are)\s+)?(?:never|not|no)\b/iu;
+
+/**
+ * The names the prompt tells a ferret NOT to use. A negation (never, not, no, don't, do not, avoid, without, except,
+ * instead of) forbids the names that FOLLOW it, up to the next comma, `;`, `:`, full stop or line end; it goes on over a
+ * comma or "or"/"and" only when it has already met a name and the next thing is again a name ("never X, Y or Z"). It
+ * meets no name, it forbids nothing ("never at max", "if no quota there, X"). A name followed by its own ban ("X: never",
+ * "X is not allowed") and a FAMILY word after a negation ("never any Astra model") forbid too. In doubt a name is
+ * forbidden — that only makes the automatic choice smaller, and a model the owner ruled out for its cost must never be
+ * started because it was "named".
+ */
+function forbiddenKeys(text: string, segments: readonly MentionSegment[]): ReadonlySet<string> {
+  const mentions = segments.filter(segment => segment.kind !== 'text' && segment.model !== undefined);
+  const forbidden = new Set<string>();
+  const forbid = (segment: MentionSegment): void => {
+    if (segment.model !== undefined) forbidden.add(modelKey(segment.model));
+  };
+  for (const negation of text.matchAll(NEGATION)) {
+    const end = (negation.index ?? 0) + negation[0].length;
+    const family = FAMILY_BAN.exec(text.slice(end))?.[1]?.toLocaleLowerCase();
+    if (family !== undefined)
+      for (const mention of mentions)
+        if (
+          mention.model !== undefined &&
+          `${mention.model.id} ${mention.model.label}`.toLocaleLowerCase().includes(family)
+        )
+          forbid(mention);
+    let from = end;
+    let met = false;
+    for (const mention of mentions.filter(segment => segment.start >= end)) {
+      const gap = text.slice(from, mention.start);
+      if (met ? !LIST_GAP.test(gap) : PART_END.test(gap)) break;
+      forbid(mention);
+      met = true;
+      from = mention.end;
+    }
+  }
+  for (const mention of mentions) {
+    const after = text.slice(mention.end);
+    const part = after.search(PART_END);
+    if (OWN_BAN.test(part === -1 ? after : after.slice(0, part))) forbid(mention);
+    // `X: never` — the colon ends the part, so the ban after it is read as its own.
+    else if (after.startsWith(':') && OWN_BAN.test(after.slice(1, 40))) forbid(mention);
+  }
+  return forbidden;
+}
+
 // ── The models a routing prompt names, in order ─────────────────────────────────────────────────
 
 /** One model a routing prompt names: where it first does, and the effort it names right after it. */
@@ -243,6 +300,8 @@ export interface NamedModel {
   readonly position: number;
   /** One of the model's own efforts, written right after its name: `opus at max`, `opus @high`, `opus (low)`. */
   readonly effort?: string;
+  /** The prompt tells a ferret NOT to use it: never started automatically, never "named" for ordering. */
+  readonly forbidden?: true;
 }
 
 const EFFORT_AFTER = /^\s*(?:@\s*|\(\s*|at\s+|on\s+|,\s*)?([\p{L}]+)/iu;
@@ -260,6 +319,7 @@ function effortAfter(text: string, end: number, model: PackFleetModel): string |
  */
 export function namedModels(text: string, vocabulary: ModelVocabulary): readonly NamedModel[] {
   const segments = modelMentions(text, vocabulary);
+  const forbidden = forbiddenKeys(text, segments);
   return mentionedModels(segments)
     .flatMap(segment => {
       const model = segment.model;
@@ -267,5 +327,10 @@ export function namedModels(text: string, vocabulary: ModelVocabulary): readonly
       const effort = effortAfter(text, segment.end, model);
       return [{ model, effort }];
     })
-    .map(({ model, effort }, index) => ({ model, position: index + 1, ...(effort === undefined ? {} : { effort }) }));
+    .map(({ model, effort }, index) => ({
+      model,
+      position: index + 1,
+      ...(effort === undefined ? {} : { effort }),
+      ...(forbidden.has(modelKey(model)) ? { forbidden: true as const } : {}),
+    }));
 }

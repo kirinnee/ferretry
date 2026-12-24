@@ -1,0 +1,56 @@
+import { defineHook } from '@ferretry/kernel/contract';
+import { z } from 'zod';
+
+/**
+ * What a start that asked Ferretry to choose (`fy new --auto`, or a POST with `auto: true` and no runtime) tells the one
+ * plugin that chooses: ONLY what the caller named, so the choice can never override it. A named login never gets here
+ * (the start refuses `--login` with `--auto` before it asks).
+ */
+export interface StartChooseInput {
+  /** Who asked for the start (the start's own `by`). */
+  readonly by: string;
+  /** The lead the helper is for, when it is a helper. */
+  readonly parent?: string;
+  /** The model the caller named (`--model`): only offers of this model are chosen from. */
+  readonly model?: string;
+  /** The harness the caller named (`--harness`): only offers on it are chosen from. */
+  readonly harness?: string;
+  /** The effort the caller named (`--effort`): it stays the caller's. */
+  readonly effort?: string;
+}
+
+/**
+ * The answer: the runtime, model and effort to start on, said by NAME (the start then runs exactly as if the caller had
+ * named them, so every later check judges them as a named start), and why in plain words; or a plain sentence saying why
+ * nothing could be chosen.
+ */
+export type StartChoice =
+  | {
+      readonly ok: true;
+      readonly runtime: string;
+      readonly model: string;
+      readonly effort?: string;
+      /** One line for the person who started it: what was chosen, on which runtime, and why. */
+      readonly why: string;
+    }
+  | { readonly ok: false; readonly sentence: string };
+
+/** The plugin's side of `start.choose`. */
+export interface StartChooser {
+  choose(input: StartChooseInput): Promise<StartChoice>;
+}
+
+/** The one key `start.choose` is provided under: the choice has exactly one owner. */
+export const START_CHOOSE_KEY = 'packs';
+
+/**
+ * Which runtime, model and effort a `--auto` start runs on. Packs alone answers (the routing prompt's order is its
+ * `automaticOrder`: one owner, never written twice). With no provider the start is REFUSED, never put on the machine's
+ * default runtime. Bounded by `RUNTIME_START_DEADLINE_MS` like the other start-time answers.
+ */
+export const StartChoose = defineHook('start.choose', {
+  mode: 'provide',
+  key: z.literal(START_CHOOSE_KEY),
+  value: z.custom<StartChooser>(),
+  takers: ['packs'],
+});

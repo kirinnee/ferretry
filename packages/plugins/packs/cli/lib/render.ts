@@ -30,7 +30,12 @@ const ordinal = (n: number): string => {
 
 const optionLines = (option: PackModelOption): readonly string[] => {
   const effort = option.effort === undefined ? '' : ` at ${option.effort}`;
-  const named = option.named === undefined ? '' : ` · named ${ordinal(option.named)} in the prompt`;
+  const named =
+    option.forbidden === true
+      ? ' · the prompt says not to use it'
+      : option.named === undefined
+        ? ''
+        : ` · named ${ordinal(option.named)} in the prompt`;
   const quota = option.quota.state === 'unknown' ? '' : ` · quota ${option.quota.summary}`;
   return [
     `${option.ready ? 'ready ' : 'cannot'} ${option.modelLabel} (${option.model})${effort} · ${option.runtimeLabel === undefined ? option.runtime : `${option.runtimeLabel} (${option.runtime})`}${quota}${named}`,

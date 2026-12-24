@@ -437,6 +437,9 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
+        // `fy new --auto`: which runtime, model and effort to start on. Packs is the one owner of the order
+        // (`automaticOrder`); Ferrets starts exactly what this names and refuses when it names nothing.
+        'start.choose:packs': { choose: async input => await service.choose(input) },
         // Admission (RULING #43): Packs' OWN yes here is the only thing that admits a helper; Ferrets refuses a child
         // Packs did not answer for. A started child's depth and how many its parent may have, whichever command started
         // it; a resume is answered yes without the limits, as today.
