@@ -5,6 +5,7 @@ import manifest from '../manifest.ts';
 import { MAX_OBJECT_FILE_BYTES } from '../contract/v2/index.ts';
 import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
+import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
 import { readVerb } from './lib/verb-flags.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
@@ -68,6 +69,10 @@ export default implementCli(manifest, {
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
       const read = readVerb('put', invocation);
       return refused(!read.ok && read.message.includes('unknown option') ? read.message : sentence);
+    };
+    const failed = (message: string): number => {
+      io.err(`${message}\n`);
+      return 1;
     };
     const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
     const addWithFlags = item('add', async (c, args, f) => void (await c.add(args, f)));
@@ -193,6 +198,47 @@ export default implementCli(manifest, {
               ),
             )(invocation);
           return await putOld(invocation);
+        },
+        'agenda all': async () => {
+          const own = text(ctx.env?.FY_SESSION_ID);
+          if (own === undefined)
+            return failed('`fy agenda all` prints the topics and items of the ferret it runs inside: run it there');
+          if (ctx.clock === undefined) return failed('this fy has no clock to read a time against');
+          // ONE deadline for the whole page. At ALL_BUDGET_MS the reads are aborted and the page prints what it has and names what
+          // it has not (only when not even the topic list was read does it fail, and the hook prints today's sentence). The page
+          // never waits on a read that ignores the signal (the plugin list of a daemon that is down is waited out for a minute),
+          // but a second, short grace stops the verb waiting on the page itself. The shell then ends the process (bin/fy.ts).
+          const reads = new AbortController();
+          const done = new AbortController();
+          const grace = new Promise<never>((_resolve, reject) => {
+            void ctx.sleep?.(milliseconds(ALL_BUDGET_MS), done.signal).then(
+              () => {
+                reads.abort();
+                return ctx.sleep?.(milliseconds(ALL_GRACE_MS), done.signal).then(
+                  () => reject(new Error('the daemon did not answer in time')),
+                  () => undefined,
+                );
+              },
+              () => undefined,
+            );
+          });
+          const page = agendaAll(client, {
+            ferret: own,
+            helper: text(ctx.env?.FY_SUB_FERRET) === '1',
+            nowMs: ctx.clock.nowMs(),
+            signal: reads.signal,
+          });
+          // Whoever loses the race must not leave an unhandled rejection behind.
+          page.catch(() => undefined);
+          grace.catch(() => undefined);
+          try {
+            io.out(`${await Promise.race([page, grace])}\n`);
+            return 0;
+          } catch (error) {
+            return failed(error instanceof Error ? error.message : String(error));
+          } finally {
+            done.abort();
+          }
         },
         'agenda ls': item('ls', async (c, _args, f) => void (await c.list(f))),
         'agenda history': item('history', async (c, _args, f) => void (await c.history(f))),
