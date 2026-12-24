@@ -7108,6 +7108,21 @@ async function s64(rig: Rig, w: World): Promise<void> {
         const right = flat(await bodyText(p)).slice(0, 600);
         api.seen(`[${p.tag}] right after ${action} (2.5 s): ${right}`);
         await shotAs(p, `after-${action.toLowerCase()}-2s`);
+        const follow = p.page.getByRole('button', {
+          name: action === 'Allow' ? /^(Confirm|Yes|Allow)/u : /^(Discard it|Yes)/u,
+        });
+        if ((await follow.count().catch(() => 0)) > 0 && /Discard puts back|Discard it/u.test(await bodyText(p))) {
+          api.seen(
+            `[${p.tag}] a question opened after ${action}: ${flat(await bodyText(p)).slice(flat(await bodyText(p)).indexOf('Discard puts back'), flat(await bodyText(p)).indexOf('Discard puts back') + 330)}`,
+          );
+          await follow
+            .first()
+            .click({ timeout: 4000 })
+            .catch(() => undefined);
+          await sleep(3500);
+          api.seen(`[${p.tag}] after answering that question: pending ${await status()}`);
+          await shotAs(p, `after-${action.toLowerCase()}-question-answered`);
+        }
         const pk = p.page.getByRole('button', { name: /Use passkey/u }).first();
         if (await pk.isVisible().catch(() => false)) {
           api.seen(`[${p.tag}] ${action} opened a passkey window: ${flat(await bodyText(p)).slice(0, 300)}`);
@@ -7227,6 +7242,36 @@ async function s65(rig: Rig, w: World): Promise<void> {
         await p.page.keyboard.press('Escape').catch(() => undefined);
         await sleep(700);
       }
+      // a NOTICE with a 120-character line (its one line is its title)
+      const LONGNOTE =
+        'Nothing to do: the walk team finished moving the weekly planning meeting to Thursday afternoon and everyone has been told';
+      await add('Walk long notice', 'info', LONGNOTE);
+      await sleep(5000);
+      await go(p, m, 'agenda', 4500);
+      await dismissNotNow(p);
+      await p.page
+        .getByText(/^Updates/u)
+        .first()
+        .click({ timeout: 3000 })
+        .catch(() => undefined);
+      await sleep(1200);
+      const nrow = p.page.getByText(/Nothing to do: the walk team finished/u).first();
+      api.seen(
+        `[390] the long notice's row: ${flat(await nrow.innerText().catch(() => '(no row)')).slice(0, 220)} (${String(LONGNOTE.length)} characters raised)`,
+      );
+      await shotAs('long-notice-list');
+      await nrow.click({ timeout: 4000 }).catch(() => undefined);
+      await sleep(3000);
+      api.seen(
+        `[390] the long notice's item page: h1 "${flat(
+          await p.page
+            .locator('h1')
+            .first()
+            .innerText()
+            .catch(() => '(no h1)'),
+        )}"; text: ${flat(await bodyText(p)).slice(0, 420)}`,
+      );
+      await shotAs('long-notice-item-page');
       // the notice AFTER two questions
       await add('Walk first question', 'choice', 'What colour should the first walk badge be?', [
         '-o',
