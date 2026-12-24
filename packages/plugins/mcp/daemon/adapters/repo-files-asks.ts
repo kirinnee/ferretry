@@ -35,7 +35,21 @@ export const MCP_ASK_SOURCE: AskSourceV2 = {
 
 export class AsksRepoFiles implements RepoFilesAsks {
   /** `asks()` is the agenda's port (Asks is a required need of this plugin; `undefined` stays a safe no-op). */
-  constructor(private readonly asks: () => Pick<AsksApiV2, 'raise' | 'close' | 'find'> | undefined) {}
+  constructor(private readonly asks: () => Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'> | undefined) {}
+
+  /** Whether the person still has to decide: `open`; `later` when put off (it comes back); skipped, dismissed, answered, archived or gone is `closed`; a read that fails is `undefined`. */
+  async open(id: string): Promise<'open' | 'later' | 'closed' | undefined> {
+    const parsed = AskIdSchema.safeParse(id);
+    const asks = this.asks();
+    if (!parsed.success || asks === undefined) return undefined;
+    const ask = await asks.show(parsed.data).then(
+      found => ({ found }),
+      () => undefined,
+    );
+    if (ask === undefined) return undefined;
+    if (ask.found === undefined || ask.found.state !== 'open') return 'closed';
+    return ask.found.waiting === 'snoozed' ? 'later' : 'open';
+  }
 
   async raise(request: Parameters<RepoFilesAsks['raise']>[0]): Promise<string | undefined> {
     // The key a raise is filed under: a short hash, so no path or repository name rides in it.

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import type { LoginEnvironment } from '../../../contract/index.ts';
+import { type LoginEnvironment, QUOTA_KEY_REFUSED_NOTE } from '../../../contract/index.ts';
 import { SignInsTab } from '../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { localModelsFixture as n } from './support/local-models.ts';
+import { typeInto } from './support/typing.ts';
 
 // The read-only cases of the Sign-ins tab: what the list and a login's page SHOW.
 
@@ -77,6 +78,184 @@ const codex = login({
   email: 'c@example.com',
   sharedWithTerminal: true,
   usage: { fiveHour: {}, weekly: {} },
+});
+
+describe('what is left on a login', () => {
+  const read = (at: string | undefined, store = 'ferretry') =>
+    login({ store, usage: { fiveHour: { usedPercent: 12 }, weekly: {}, ...(at === undefined ? {} : { at }) } });
+  const age = (container: HTMLElement) => text(container, '[data-login-usage-age]');
+
+  it('says how old a number is once it is an hour old, because nobody reads an idle login', async () => {
+    expect(age((await open([read('2026-10-10T07:00:00.000Z')])).container)).toBe('Read 3 days ago');
+    expect(age((await open([read('2026-10-13T06:30:00.000Z')])).container)).toBe('Read 1 hour ago');
+    expect(age((await open([read('2026-10-13T07:30:00.000Z')])).container)).toBeUndefined();
+    expect(age((await open([read(undefined)])).container)).toBeUndefined();
+  });
+
+  /** The page over a list whose every read is answered by hand, in any order, and the way to say `logins.changed`. */
+  const byHand = async () => {
+    const answers: ((list: unknown) => void)[] = [];
+    const listeners: (() => void)[] = [];
+    // Only the reads of the list are answered by hand; what a card asks for itself once it is drawn fails.
+    const list = scripted({ [LIST]: () => new Promise(resolve => answers.push(resolve)) });
+    const client = {
+      ...list,
+      subscribe: ((_event: unknown, listener: () => void) => {
+        listeners.push(listener);
+        return () => undefined;
+      }) as never,
+    };
+    const view = await mount(<SignInsTab client={client} now={() => NOW} />);
+    const changed = () =>
+      interact(() => {
+        for (const listener of listeners) listener();
+      });
+    const answer = (read: number, ...rows: Parameters<typeof loginList>) =>
+      interact(() => must(answers[read], `read ${read}`)(loginList(...rows)));
+    return { view, answers, changed, answer, shows: () => view.container.textContent ?? '' };
+  };
+  const used = (percent: number, more: Parameters<typeof login>[0] = {}) =>
+    login({ usage: { fiveHour: { usedPercent: percent }, weekly: {} }, ...more });
+
+  it('never lets an older answer that arrives late replace a newer one', async () => {
+    const page = await byHand();
+    await page.answer(0, used(10));
+    await until(() => page.shows().includes('10% used'), 'the first numbers');
+    await page.changed();
+    await page.changed();
+    await page.answer(2, used(30));
+    await until(() => page.shows().includes('30% used'), 'the newer numbers');
+    await page.answer(1, used(20));
+    expect(page.shows()).toContain('30% used');
+    expect(page.shows()).not.toContain('20% used');
+  });
+
+  it('keeps newer numbers that came while the whole list was being read, without a third read', async () => {
+    const page = await byHand();
+    await page.changed();
+    await page.answer(1, used(30));
+    await page.answer(0, used(10));
+    await until(() => page.shows().includes('30% used'), 'the newer numbers');
+    expect(page.answers).toHaveLength(2);
+  });
+
+  const asked = (note: string) => ({
+    fiveHour: {},
+    weekly: {},
+    provider: {
+      source: 'zai-coding-plan' as const,
+      via: 'unknown' as const,
+      windows: [],
+      exhausted: false,
+      unverified: false,
+      note,
+      at: '2026-10-13T07:59:00.000Z' as never,
+    },
+  });
+  const refusedNow = asked(QUOTA_KEY_REFUSED_NOTE);
+  const goodNow = asked('A local model has no quota and no bill.');
+  const key = (id: string, usage: ReturnType<typeof asked>) =>
+    login({
+      id,
+      store: 'environment',
+      email: undefined,
+      usage,
+      environment: {
+        variables: [{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['ZAI_API_KEY'], set: true }],
+        quotaSource: 'zai-coding-plan',
+        missingSecrets: [],
+        test: { available: true, spends: 'nothing', note: 'Reads your quota. Spends nothing.' },
+      },
+    });
+  const groupOf = (container: HTMLElement, id: string) =>
+    container
+      .querySelector(`[data-login-row="${id}"]`)
+      ?.closest('[data-logins-group]')
+      ?.getAttribute('data-logins-group');
+
+  it('holds back a key that turns out refused, or good again, until the person moves on', async () => {
+    const page = await byHand();
+    const c = page.view.container;
+    await page.answer(0, key('one', goodNow), key('two', refusedNow));
+    await until(() => groupOf(c, 'two') === 'needs-key', 'the two cards');
+    expect(groupOf(c, 'one')).toBe('claude-code');
+    await page.changed();
+    await page.answer(1, key('one', refusedNow), key('two', goodNow));
+    expect([groupOf(c, 'one'), groupOf(c, 'two')]).toEqual(['claude-code', 'needs-key']);
+
+    // Opening a page is the person's own act: now it says what is true.
+    await click(c.querySelector('[data-login-row="one"]'), 'the row');
+    await until(() => c.querySelector('[data-login-missing-key="ZAI_API_KEY"]') !== null, 'the box for a new key');
+  });
+
+  it('never closes the box for a new key while somebody types in it', async () => {
+    const page = await byHand();
+    const c = page.view.container;
+    await page.answer(0, key('two', refusedNow));
+    await until(() => c.querySelector('[data-login-row="two"]') !== null, 'the card');
+    await click(c.querySelector('[data-login-row="two"]'), 'the row');
+    const box = must(c.querySelector<HTMLInputElement>('[data-login-missing-key-input]'), 'the box');
+    await typeInto(box, 'made-up-words');
+    await page.changed();
+    await page.answer(1, key('two', goodNow));
+    expect(c.querySelector('[data-login-missing-key-input]')).toBe(box);
+    expect(box.value).toBe('made-up-words');
+    await click(c.querySelector('[data-page-back]'), 'Logins');
+    await until(() => groupOf(c, 'two') === 'claude-code', 'the card among the good ones');
+  });
+
+  it('takes only the numbers in the background: no card moves, appears or goes under a person', async () => {
+    const page = await byHand();
+    await page.answer(0, used(10));
+    await until(() => page.shows().includes('10% used'), 'the card');
+    const cards = () =>
+      Array.from(page.view.container.querySelectorAll('[data-logins-group]')).map(
+        group => `${group.getAttribute('data-logins-group')}:${group.querySelectorAll('[data-login-row]').length}`,
+      );
+    const before = cards();
+    const card = page.view.container.querySelector('[data-login-row]');
+    await page.changed();
+    await page.answer(
+      1,
+      used(44, { status: status('needs_sign_in', 'Needs sign-in', 'Sign in.') }),
+      used(1, { id: 'another', harness: 'codex', harnesses: ['codex'] }),
+    );
+    await until(() => page.shows().includes('44% used'), 'the numbers');
+    expect(cards()).toEqual(before);
+    expect(page.view.container.querySelector('[data-login-row]')).toBe(card);
+    expect(page.shows()).not.toContain('Needs sign-in');
+  });
+
+  it('shows the numbers of a new sign-in when they arrive, without another visit', async () => {
+    const listeners: (() => void)[] = [];
+    let used: number | undefined;
+    const client = {
+      ...scripted({
+        [LIST]: () =>
+          loginList(login({ usage: { fiveHour: used === undefined ? {} : { usedPercent: used }, weekly: {} } })),
+      }),
+      subscribe: ((_event: unknown, listener: () => void) => {
+        listeners.push(listener);
+        return () => undefined;
+      }) as never,
+    };
+    const view = await mount(<SignInsTab client={client} now={() => NOW} />);
+    await until(() => view.container.querySelector('[data-login-usage="unknown"]') !== null, 'no numbers yet');
+
+    used = 42;
+    await interact(() => {
+      for (const listener of listeners) listener();
+    });
+
+    await until(() => (view.container.textContent ?? '').includes('42% used'), 'the numbers');
+  });
+
+  it('says that a sign-in shared with the terminal is not read, instead of "not measured yet"', async () => {
+    const view = await open([login({ store: 'host', usage: { fiveHour: {}, weekly: {} } })]);
+    expect(text(view.container, '[data-login-usage="unknown"]')).toBe(
+      'This sign-in is shared with your terminal, so what is left on it is not read here. To see it, add a login and sign in here.',
+    );
+  });
 });
 
 describe('the Sign-ins list', () => {

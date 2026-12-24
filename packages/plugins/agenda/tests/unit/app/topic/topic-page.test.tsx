@@ -95,6 +95,8 @@ describe('reading the topic', () => {
 describe('the tabs', () => {
   it('shows the five tabs, opens on Now, and a pick tells the address', async () => {
     const world = topicWorld();
+    // a topic with no pages of its own: the five tabs and nothing else (the pages are tested in topic-pages-tabs.test.tsx)
+    world.topic = topicRead({ topic: { ...topicRead().topic, tabs: [] } });
     const picked: string[] = [];
     const root = await draw(world, { onTab: next => void picked.push(next) });
     expect([...root.querySelectorAll('[role="tab"]')].map(each => each.getAttribute('data-tab'))).toEqual([
@@ -124,11 +126,12 @@ describe('the tabs', () => {
 });
 
 describe('Now', () => {
-  it('draws what is wanted, the context and each tab of the topic', async () => {
+  it("draws what is wanted and the context; the topic's own tabs are pages beside it, never stacked under it (changes the E16 rule that Now stacked every tab)", async () => {
     const root = await draw(topicWorld());
     expect(root.textContent).toContain('The owner reads one topic on one page.');
     expect(root.textContent).toContain('Work wiring E16.');
-    expect(root.querySelector('[data-topic-tab="status"]')?.textContent).toContain('Building.');
+    expect(root.querySelector('[data-topic-tab]')).toBeNull();
+    expect(root.textContent).not.toContain('Building.');
   });
 
   it('leaves out an empty context and says when the topic is archived', async () => {

@@ -107,6 +107,22 @@ describe('the card of one held change', () => {
     await view.unmount();
   });
 
+  it('once decided it says what happened and offers neither Allow nor Refuse again', async () => {
+    for (const [button, reply, said] of [
+      ['allow', { path: 'voice.yaml', confirmed: true }, 'The change to voice.yaml is in effect now.'],
+      ['refuse', { path: 'voice.yaml', discarded: true }, 'Refused. The earlier version stays in effect.'],
+    ] as const) {
+      const w = card(() => reply);
+      const view = await mount(w.element);
+      await press(view.container, `[data-held-change-${button}]`);
+      expect(view.container.querySelector('[role="status"]')?.textContent).toBe(said);
+      expect(view.container.querySelectorAll('button')).toHaveLength(0);
+      expect(view.container.textContent).not.toContain('until you decide');
+      await view.unmount();
+    }
+    expect(heldChangeCard(recordingClient(() => ({})).client, pending).leaveAfterMs).toBeGreaterThan(0);
+  });
+
   it('Allow asks for the passkey of this file first, and only then confirms', async () => {
     const order: string[] = [];
     const w = card(

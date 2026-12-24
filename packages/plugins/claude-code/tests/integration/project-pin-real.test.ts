@@ -425,3 +425,249 @@ describe.skipIf(CLAUDE === null)(
     }, 150_000);
   },
 );
+
+/**
+ * A deny or ask rule of a path tool with ONE leading slash, MEASURED with the real Claude (2.1.327) in both permission modes a ferret
+ * runs in (`auto`, and skip-permissions = bypassPermissions). Live, `Read(/private/**)` names the WORKING folder; pinned into the
+ * launch's own settings file (which sits in the ferret's home) the same text names a folder of the HOME and blocks nothing: that is the
+ * fault the mcp plugin's pin (`rule-paths.ts`) cures by writing the absolute `//<working folder>/…` it means live. Each row below is one
+ * real run: a fake model asks for one tool call on a made-up file, and the outcome is whether the file was read or written.
+ */
+describe.skipIf(CLAUDE === null)('a one-slash deny or ask path rule, live and pinned (real Claude 2.1.327)', () => {
+  const SECRET = 'SECRET-PROBE-CONTENT';
+  type Outcome = 'ALLOWED' | 'BLOCKED';
+  type Row = { readonly kind: 'deny' | 'ask'; readonly tool: 'Read' | 'Edit'; readonly via: 'Read' | 'Write' };
+  const ROWS: readonly Row[] = [
+    { kind: 'deny', tool: 'Read', via: 'Read' },
+    { kind: 'ask', tool: 'Read', via: 'Read' },
+    { kind: 'deny', tool: 'Edit', via: 'Write' },
+    { kind: 'ask', tool: 'Edit', via: 'Write' },
+  ];
+
+  /** A fake Messages endpoint that asks, once, for one tool call, and answers `ok` after its result. */
+  function askingModel(name: string, input: Record<string, unknown>) {
+    const bodies: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      async fetch(request) {
+        const body = await request.text();
+        bodies.push(body);
+        const first =
+          body.includes('"tools":[{') &&
+          !body.includes('tool_result') &&
+          !bodies.slice(0, -1).some(b => b.includes('toolu_probe'));
+        const block = first ? { type: 'tool_use', id: 'toolu_probe', name, input } : { type: 'text', text: 'ok' };
+        const stop = first ? 'tool_use' : 'end_turn';
+        const usage = { input_tokens: 1, output_tokens: 1 };
+        if (!body.includes('"stream":true'))
+          return Response.json({
+            id: 'm',
+            type: 'message',
+            role: 'assistant',
+            model: 'fake',
+            content: [block],
+            stop_reason: stop,
+            usage,
+          });
+        const events: [string, unknown][] = [
+          [
+            'message_start',
+            {
+              type: 'message_start',
+              message: {
+                id: 'm',
+                type: 'message',
+                role: 'assistant',
+                model: 'fake',
+                content: [],
+                stop_reason: null,
+                usage,
+              },
+            },
+          ],
+          [
+            'content_block_start',
+            {
+              type: 'content_block_start',
+              index: 0,
+              content_block: first ? { ...block, input: {} } : { type: 'text', text: '' },
+            },
+          ],
+          [
+            'content_block_delta',
+            {
+              type: 'content_block_delta',
+              index: 0,
+              delta: first
+                ? { type: 'input_json_delta', partial_json: JSON.stringify(input) }
+                : { type: 'text_delta', text: 'ok' },
+            },
+          ],
+          ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+          [
+            'message_delta',
+            { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 1 } },
+          ],
+          ['message_stop', { type: 'message_stop' }],
+        ];
+        return new Response(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`).join(''), {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+    return { bodies, url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+  }
+
+  /** One real run in `folder`. `documents` undefined = live (Claude reads the repository's files), else the launch is pinned to exactly those. */
+  async function run(
+    folder: string,
+    documents: readonly unknown[] | undefined,
+    permissionMode: 'auto' | 'skip',
+    via: Row['via'],
+    target = 'private/x',
+  ): Promise<Outcome> {
+    const created = join(folder, 'private/new.txt');
+    const input = via === 'Read' ? { file_path: join(folder, target) } : { file_path: created, content: 'W' };
+    await rm(created, { force: true });
+    const fake = askingModel(via, input);
+    try {
+      const home = join(folder, '..', `home-${crypto.randomUUID()}`);
+      await mkdir(home, { recursive: true, mode: 0o700 });
+      const parts: LaunchPart[] =
+        documents === undefined
+          ? []
+          : [{ kind: 'project-settings', plugin: 'mcp', documents: [...documents] as never, directories: [folder] }];
+      const overlay = JSON.parse(
+        homeText({
+          folder,
+          permissionMode,
+          instructions: [],
+          parts,
+          settings: new Map(),
+          hooks: new Map(),
+          tokenLogin: true,
+        }).overlay,
+      );
+      overlay.env.ANTHROPIC_BASE_URL = fake.url;
+      await writeFile(join(home, HOME_FILES.overlay), JSON.stringify(overlay));
+      await writeFile(join(home, HOME_FILES.mcp), JSON.stringify({ mcpServers: {} }));
+      const [program, ...args] = launchCommand({
+        binary: CLAUDE as string,
+        tokenLogin: true,
+        home,
+        permissionMode,
+        conversation: { kind: 'new', id: crypto.randomUUID() },
+        pin: projectPinOf(parts),
+      }) as [string, ...string[]];
+      const child = Bun.spawn([Bun.which(program) ?? program, ...args, '-p', 'do it'], {
+        cwd: folder,
+        env: {
+          PATH: process.env.PATH ?? '',
+          HOME: join(folder, '..'),
+          [CLAUDE_TOKEN_HANDOFF_ENV]: FAKE_TOKEN,
+          DISABLE_AUTOUPDATER: '1',
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+        },
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 60_000);
+      await child.exited;
+      clearTimeout(timer);
+      // A run in which the model's tool call never came back is no outcome at all: it must not read as BLOCKED.
+      expect(fake.bodies.some(body => body.includes('tool_result'))).toBe(true);
+      if (via === 'Read')
+        return fake.bodies.some(body => body.includes('tool_result') && body.includes(SECRET)) ? 'ALLOWED' : 'BLOCKED';
+      return (await Bun.file(created).exists()) ? 'ALLOWED' : 'BLOCKED';
+    } finally {
+      fake.stop();
+    }
+  }
+
+  /** A repository whose live `.claude/settings.json` holds the rule, and a private file the rule is about. */
+  async function ruleRepository(name: string, row: Row) {
+    const folder = join(root, name, 'repo');
+    await mkdir(join(folder, 'private'), { recursive: true });
+    await mkdir(join(folder, '.claude'), { recursive: true });
+    await writeFile(join(folder, 'private/x'), SECRET);
+    const document = { permissions: { [row.kind]: [`${row.tool}(/private/**)`] } };
+    await writeFile(join(folder, '.claude/settings.json'), JSON.stringify(document));
+    return { folder, document };
+  }
+
+  for (const permissionMode of ['auto', 'skip'] as const) {
+    for (const row of ROWS) {
+      test(`${permissionMode}: ${row.kind} ${row.tool}(/private/**): live blocks, the pin as it was LOST it, the pin's absolute rule blocks`, async () => {
+        const { folder, document } = await ruleRepository(`rule-${permissionMode}-${row.kind}-${row.tool}`, row);
+        // LIVE: one slash names the working folder.
+        expect(await run(folder, undefined, permissionMode, row.via)).toBe('BLOCKED');
+        // The pin with the rule as the file spells it (the fault): the rule names a folder of the ferret's home, so nothing is blocked.
+        expect(await run(folder, [document], permissionMode, row.via)).toBe('ALLOWED');
+        // The pin as the mcp plugin now writes it: the absolute rule for the same folder holds, as it does live.
+        const anchored = { permissions: { [row.kind]: [`${row.tool}(/${folder}/private/**)`] } };
+        expect(await run(folder, [anchored], permissionMode, row.via)).toBe('BLOCKED');
+      }, 150_000);
+    }
+  }
+  /**
+   * An exception rule (`Read(!private/open.txt)`) and a broken value, MEASURED with the real Claude (2.1.327), `auto` and skip-permissions.
+   * Live, each settings file is read on its own: an exception opens only what its OWN file denies, and a broken value loses only that
+   * value. The pin joins the files into one launch settings file, where (the fault) a second file's exception opens what the first denies,
+   * and a broken value makes Claude drop the WHOLE launch file ("These settings files did not load, so nothing in them is in effect,
+   * including hooks and permission rules"). The mcp plugin's pin (`pin-settle.ts`) leaves them out; each row below is one real run.
+   */
+  describe('an exception rule across files, and a broken value, live and pinned', () => {
+    const SECRET = 'SECRET-PROBE-CONTENT';
+    const DENY = 'Read(private/*.txt)';
+    const OPEN = 'Read(!private/open.txt)';
+
+    async function repo(name: string, files: Record<string, unknown>) {
+      const folder = join(root, name, 'repo');
+      await mkdir(join(folder, 'private'), { recursive: true });
+      await mkdir(join(folder, '.claude'), { recursive: true });
+      await writeFile(join(folder, 'private/open.txt'), SECRET);
+      await writeFile(join(folder, 'private/other.txt'), SECRET);
+      for (const [file, document] of Object.entries(files))
+        await writeFile(join(folder, '.claude', file), JSON.stringify(document));
+      return folder;
+    }
+
+    for (const permissionMode of ['auto', 'skip'] as const) {
+      test(`${permissionMode}: settings.json denies, settings.local.json holds the exception: live blocks, the joined files open it (the fault), the pin without the exception blocks`, async () => {
+        const first = { permissions: { deny: [DENY] } };
+        const second = { permissions: { deny: [OPEN] } };
+        const folder = await repo(`split-${permissionMode}`, { 'settings.json': first, 'settings.local.json': second });
+        expect(await run(folder, undefined, permissionMode, 'Read', 'private/open.txt')).toBe('BLOCKED');
+        expect(await run(folder, [first, second], permissionMode, 'Read', 'private/open.txt')).toBe('ALLOWED');
+        expect(
+          await run(folder, [first, { permissions: { deny: [] } }], permissionMode, 'Read', 'private/open.txt'),
+        ).toBe('BLOCKED');
+      }, 150_000);
+
+      test(`${permissionMode}: in ONE file the exception still opens: the pin keeps it when only one file holds rules`, async () => {
+        const only = { permissions: { deny: [DENY, OPEN] } };
+        const folder = await repo(`one-${permissionMode}`, { 'settings.json': only });
+        expect(await run(folder, undefined, permissionMode, 'Read', 'private/open.txt')).toBe('ALLOWED');
+        expect(await run(folder, [only], permissionMode, 'Read', 'private/open.txt')).toBe('ALLOWED');
+        expect(await run(folder, [only], permissionMode, 'Read', 'private/other.txt')).toBe('BLOCKED');
+      }, 150_000);
+
+      test(`${permissionMode}: a broken deny in the local file loses the whole launch file when joined (no tool call at all); left out it blocks as live does`, async () => {
+        const first = { permissions: { deny: [DENY] } };
+        const broken = { permissions: { deny: null } };
+        const folder = await repo(`broken-${permissionMode}`, {
+          'settings.json': first,
+          'settings.local.json': broken,
+        });
+        expect(await run(folder, undefined, permissionMode, 'Read', 'private/other.txt')).toBe('BLOCKED');
+        // The joined broken value: Claude drops the launch settings file and makes no call (run() fails its own "the call came back" check).
+        await expect(run(folder, [first, broken], permissionMode, 'Read', 'private/other.txt')).rejects.toThrow();
+        expect(await run(folder, [first, { permissions: {} }], permissionMode, 'Read', 'private/other.txt')).toBe(
+          'BLOCKED',
+        );
+      }, 150_000);
+    }
+  });
+});
