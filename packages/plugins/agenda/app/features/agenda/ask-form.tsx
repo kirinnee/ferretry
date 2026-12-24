@@ -28,6 +28,7 @@ import {
   YES_NO,
 } from '../../lib/form-values.ts';
 import { useKept } from '../../hooks/use-kept.ts';
+import { LeftBlock } from './left-words.tsx';
 import './ask-form.css';
 
 export interface AskFormProps {
@@ -205,23 +206,35 @@ export function AskForm({
     if (taken) write(() => '');
   }, [taken, write]);
   const restored = restoreDraft(fields, readKept(raw));
-  const { draft } = restored;
+  const { draft, left } = restored;
+  /** Words left by a reworded question go beside the draft; Remove takes one of them away for good. */
+  const removeLeft = (gone: (typeof left)[number]): void =>
+    write(() =>
+      keepForm(
+        fields,
+        draft,
+        left.filter(each => each !== gone),
+      ),
+    );
   /** The words said once: the round was rewritten while answers were kept. */
   const [told, setTold] = useState(restored.changed);
   useEffect(() => {
     if (!restored.changed) return;
     setTold(true);
     // Kept as the new form, so another visit does not say it again.
-    write(() => keepForm(fields, draft));
-  }, [restored.changed, fields, draft, write]);
+    write(() => keepForm(fields, draft, left));
+  }, [restored.changed, fields, draft, left, write]);
   const base = useId();
-  const change = (next: FormDraft): void => write(() => keepForm(fields, next));
+  const change = (next: FormDraft): void => write(() => keepForm(fields, next, left));
+  const ids = new Set(fields.map(field => field.id));
+  const orphans = left.filter(each => !ids.has(each.id));
   const count = answeredCount(fields, draft);
   return (
     <div className="fy-ask-form" data-agenda-form="">
       {told ? (
         <p className="fy-ask-form__line" data-form-changed="" role="status">
-          The form changed. Answers to fields that stayed the same are kept.
+          The form changed. Answers to questions that stayed the same are kept.
+          {left.length > 0 ? ' What you had typed for the others is shown below.' : ''}
         </p>
       ) : null}
       <p className="fy-ask-form__line" data-form-hint="">
@@ -255,9 +268,25 @@ export function AskForm({
               ) : null}
             </div>
             <Options change={change} disabled={disabled} draft={draft} field={field} label={label} />
+            {left
+              .filter(each => each.id === field.id)
+              .map(each => (
+                <LeftBlock
+                  key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+                  onRemove={() => removeLeft(each)}
+                  words={each}
+                />
+              ))}
           </div>
         );
       })}
+      {orphans.map(each => (
+        <LeftBlock
+          key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+          onRemove={() => removeLeft(each)}
+          words={each}
+        />
+      ))}
       <div className="fy-ask-form__foot">
         <p className="fy-ask-form__count" data-form-count="" role="status">
           {count.answered} of {count.total} answered
