@@ -402,34 +402,48 @@ describe('the actions panel while the ferret cannot be read again', () => {
       },
     } as unknown as typeof h.client;
     const Panel = createActionsPanel(client) as ComponentType<PanelProps>;
-    mounted = await mount(
-      <RouterProvider>
-        <Panel subject="a1" />
-      </RouterProvider>,
-    );
-    await settle();
-    await click(mounted.container, '[data-ferret-action-item="rename"]');
+    const open = async () => {
+      mounted = await mount(
+        <RouterProvider>
+          <Panel subject="a1" />
+        </RouterProvider>,
+      );
+      await settle();
+      await click(mounted.container, '[data-ferret-action-item="rename"]');
+    };
     const field = (): HTMLInputElement | null => document.querySelector<HTMLInputElement>('input[maxlength="120"]');
-    await interact(() => {
-      const input = must(field(), 'the task field');
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Paint the gate');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    const type = () =>
+      interact(() => {
+        const input = must(field(), 'the task field');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Paint the gate');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    const submit = () =>
+      interact(() =>
+        must(field()?.closest('form') ?? null, 'the form').dispatchEvent(
+          new Event('submit', { bubbles: true, cancelable: true }),
+        ),
+      );
+    await open();
+    await type();
     h.refuse.set(GET, new Refused('no answer', 503, 'unavailable'));
     await interact(() => changed({ ferret: 'a1' }));
     await settle();
     expect(field()?.value).toBe('Paint the gate');
 
-    await interact(() =>
-      must(field()?.closest('form') ?? null, 'the form').dispatchEvent(
-        new Event('submit', { bubbles: true, cancelable: true }),
-      ),
-    );
-    await mounted.unmount();
+    await submit();
+    await mounted?.unmount();
     mounted = undefined;
     refuse(new Error('the daemon said no'));
     await settle();
     expect(pageSays('refused')).toEqual(['Hadi was not renamed: the daemon said no']);
+
+    // Tried again, the old refusal is no longer true.
+    h.refuse.clear();
+    await open();
+    await type();
+    await submit();
+    expect(pageSays('refused')).toEqual([]);
   });
 
   it('names a ferret for the controls that know only its id', async () => {
