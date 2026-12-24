@@ -7403,7 +7403,7 @@ int	6.9	packages/plugins/conversation/tests/integration/app/fy-render-html.secur
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
 int	27.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	3.8	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
-int	1.1	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
+int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts
 int	5.5	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
