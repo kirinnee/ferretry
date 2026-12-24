@@ -25,6 +25,14 @@ const TAKEN = [
   'ImageDecoder',
   'VideoDecoder',
   'VideoEncoder',
+  // Each refused try writes a line for the page's own thread to show, and nobody counts those.
+  'console',
+  'fetch',
+  'importScripts',
+  'EventSource',
+  'WebSocket',
+  'WebTransport',
+  'XMLHttpRequest',
   'webkitRequestFileSystem',
   'webkitRequestFileSystemSync',
   'webkitResolveLocalFileSystemURL',
@@ -39,5 +47,11 @@ const without = (names: readonly string[]): string => `{
 `;
 
 export const TAKE_AWAY = without(TAKEN);
-/** After our helper has it for itself: from here on the face's code speaks only through the helper's narrow way. */
-export const TAKE_POST = without(['postMessage', 'webkitPostMessage']);
+/**
+ * THE HELPER AROUND THE ONLY WAY OUT. `postMessage` is fetched and taken away before one line of the helper runs, because the helper calls
+ * names (`Map`) that a face may have replaced: a function of the face would still find it there. Here is only syntax again.
+ */
+export const aroundPost = (helper: string): string => `(function (FY_POST) {
+${without(['postMessage', 'webkitPostMessage'])}${helper}
+})(this.postMessage);
+`;

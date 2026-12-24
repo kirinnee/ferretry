@@ -54,6 +54,9 @@ const VERSION_LINE = /^<!--\s*fy face\s+(\d+)\s*-->\s*$/iu;
 /** More blocks and comments than any face needs: each one is searched for from its own start. */
 const BLOCKS = 200;
 
+/** Line breaks, control characters, and the signs that turn the direction of writing round. */
+const NOT_WORDS = /[\s\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu;
+
 const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
 /**
@@ -106,7 +109,9 @@ export function readFaceFile(text: string): FaceFileResult {
       const end = rest.toLowerCase().indexOf('</title>', open);
       if (end === -1) return refuse(here, `line ${here}: <title> never ends. Close it with </title>`);
       if (title !== undefined) return refuse(here, `line ${here}: a second <title>. A face has one.`);
-      const words = rest.slice(open, end).trim();
+      const words = rest.slice(open, end).replace(NOT_WORDS, ' ').trim();
+      if (/^normal look$/iu.test(words))
+        return refuse(here, `line ${here}: "Normal look" is the app's own word. Give the face another title.`);
       if (words === '' || /[<>]/u.test(words) || words.length > FACE_LIMITS.titleCharacters) {
         return refuse(
           here,

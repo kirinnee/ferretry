@@ -7,7 +7,7 @@
  */
 import { FACE_CSS_VALUE_CHARACTERS, FACE_LIMITS } from '../../src/fy-render/bounds.ts';
 import { pixelsOf } from './picture.ts';
-import { beforeLayout, weigh } from './weight.ts';
+import { beforeLayout, tooHeavy } from './weight.ts';
 import { cleanDeclarations, cleanSheet, type Names, settle } from './css.ts';
 import { attributeValue, elementAllowed, REFERENCES } from './list.ts';
 
@@ -155,7 +155,7 @@ export const createDrawer = (root: HTMLElement): Drawer => {
     dressed = wear;
     reconcile(root, next);
   };
-  const fits = (): boolean => weigh(root, dressed.sheet) <= FACE_LIMITS.cost.weight;
+  const fits = (): boolean => tooHeavy(root, dressed.sheet) === null;
   return {
     clear: () => {
       root.replaceChildren();
@@ -165,12 +165,11 @@ export const createDrawer = (root: HTMLElement): Drawer => {
     draw: (html, css) => {
       if (html.length + css.length > FACE_LIMITS.drawingBytes) throw new DrawingRefused('the drawing is too large');
       show(html, css);
-      if (!fits()) {
+      const why = tooHeavy(root, dressed.sheet);
+      if (why !== null) {
         // Nothing was painted yet: this runs before the browser's next picture.
         show(last.html, last.css);
-        throw new DrawingRefused(
-          `the drawing is too heavy: more than ${FACE_LIMITS.cost.weight} points. Large areas with gradients, opacity, shadows, filters or masks cost the most`,
-        );
+        throw new DrawingRefused(why);
       }
       last = { css, html };
     },

@@ -27,8 +27,8 @@ export const FACE_LOOK = `@layer fy {
   :focus-visible { outline: 3px solid var(--accent, Highlight); outline-offset: 2px }
   fy-part { display: block; min-height: 120px }
   fy-ferret { display: inline-block }
-  clipPath *, mask * {
-    filter: none !important; opacity: 1 !important; clip-path: none !important; animation: none !important; transition: none !important;
+  clipPath, mask, clipPath *, mask * {
+    filter: none !important; opacity: 1 !important; clip-path: none !important; mask: none !important; animation: none !important; transition: none !important;
   }
 }`;
 

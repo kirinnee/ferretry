@@ -41,7 +41,7 @@ const wait = async (milliseconds: number): Promise<void> =>
   });
 
 /** Mounts the part around a pretended frame, and plays the shell in it. */
-const start = async (given: Partial<FaceFrameProps> = {}) => {
+const start = async (given: Partial<FaceFrameProps> = {}, before?: () => Promise<void>) => {
   const log: unknown[][] = [];
   const note =
     (what: string) =>
@@ -84,6 +84,7 @@ const start = async (given: Partial<FaceFrameProps> = {}) => {
     run(() => {
       window.dispatchEvent(Object.assign(new MessageEvent('message', { data }), { source }));
     });
+  await before?.();
   announce({ kind: 'shell-ready' }, { postMessage: () => undefined });
   announce({ kind: 'hello' }, window_);
   should(ports).have.length(0);
@@ -230,6 +231,22 @@ describe('a face in the app', () => {
       const face = await start();
       await stand(face, 2, 2_000, 2_000);
       should(face.log).eql([['ended', 'slow']]);
+    });
+
+    test('should not blame the face for what the app lost before it began', async () => {
+      const real = Date.now;
+      Date.now = () => real() + gone;
+      const lose = async (): Promise<void> => {
+        gone += 2_000;
+        await wait(600);
+      };
+      try {
+        const face = await start({}, lose);
+        await lose();
+        should(face.log).eql([]);
+      } finally {
+        Date.now = real;
+      }
     });
 
     test('should look while the face is hidden too', async () => {

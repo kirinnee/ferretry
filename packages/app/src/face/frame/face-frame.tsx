@@ -165,6 +165,8 @@ export function FaceFrame(props: FaceFrameProps) {
       port.onmessage = hear;
       portRef.current = port;
       beat = Date.now();
+      // What the app lost while it started itself is not the face's.
+      late = [];
       worldAt.current = Date.now();
       frame.contentWindow?.postMessage({ kind: 'init' }, '*', [channel.port2]);
       const { current } = latest;

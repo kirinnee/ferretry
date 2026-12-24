@@ -38,6 +38,8 @@ describe('the fence around every rule', () => {
       'body.x + *',
       ':root:hover ~ *',
       'html ~ .a',
+      'body:not(:is(:not(.a))) + *',
+      'body[a="] x"] ~ *',
       '.a\\(, *',
       '.a\\", *',
       '~ p',
@@ -147,7 +149,8 @@ describe('a declaration', () => {
 
   test('should move only what is on the short list', () => {
     should(admitted('transition-property', 'width, opacity', 'steady')).equal('fy-none, opacity');
-    should(admitted('transition-property', 'all', 'steady')).startWith('transform, ');
+    // Every word of it must be a name a browser knows, or it keeps `all` and says nothing.
+    should(admitted('transition-property', 'all', 'steady')).match(/^transform(?:, [a-z-]+)+$/u);
     should(admitted('transition-property', 'none', 'steady')).equal('none');
   });
 });

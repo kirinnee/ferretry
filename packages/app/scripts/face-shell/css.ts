@@ -170,7 +170,11 @@ export const cleanDeclarations = (style: CSSStyleDeclaration, stand: Stand, name
     const value = style.getPropertyValue(name);
     const may = admitted(name, value, stand);
     if (may === null) style.removeProperty(name);
-    else if (may !== value) style.setProperty(name, may);
+    else if (may !== value) {
+      style.setProperty(name, may);
+      // What a browser cannot read it does not take, and says nothing: then the old value would stay.
+      if (style.getPropertyValue(name) === value) style.removeProperty(name);
+    }
   }
   // What a browser keeps out of the list of long names is seen in the text.
   const left = unquoted(style.cssText);
@@ -183,8 +187,15 @@ const KNOWN: ReadonlySet<string> = new Set([
   ...FACE_CSS_PARTS.flatMap(name => [`:${name}`, `::${name}`]),
 ]);
 const PAGE = /^(?:(?:html|:root)\s*>?\s*body|html|:root|body)(?![\w-])/iu;
-/** What still hangs on the first word: `.a`, `:hover`, `[lang]`, `:not(.a + .b)`. */
-const REST_OF_WORD = /^(?:[^\s>+~[(]|\[[^\]]*\]|\((?:[^()]|\([^()]*\))*\))*/u;
+/** A selector without what stands in quotes and brackets. */
+export const bare = (selector: string): string => {
+  let text = selector.replace(/"[^"]*"|'[^']*'/gu, '');
+  for (let before = ''; before !== text; ) {
+    before = text;
+    text = text.replace(/\([^()]*\)|\[[^[\]]*\]/gu, '');
+  }
+  return text;
+};
 /** What the browser must have read: our root, and after it only what is in it. */
 const HELD = /^#face(?![\w-])/u;
 
@@ -205,7 +216,7 @@ export const fence = (selector: string): string | null => {
     if (!PAGE.test(part)) return /^[>+~]/u.test(part) ? null : `${ROOT} ${part}`;
     const after = part.replace(PAGE, '');
     // `body + div` and `:root:hover ~ div` would stand beside the root.
-    return /^\s*[+~]/u.test(after.replace(REST_OF_WORD, '')) ? null : `${ROOT}${after}`;
+    return /^[^\s>+~]*\s*[+~]/u.test(bare(after)) ? null : `${ROOT}${after}`;
   });
   return held.includes(null) ? null : held.join(', ');
 };

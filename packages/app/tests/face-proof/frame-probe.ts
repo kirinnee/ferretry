@@ -197,6 +197,7 @@ window.addEventListener('message', async event => {
                 .filter(Boolean)
                 .join(' '),
           ),
+          text: document.getElementById('face')?.textContent?.slice(0, 400) ?? '',
           wrong: audit(),
         };
   window.parent.postMessage({ id, kind: 'probed', value }, '*');
