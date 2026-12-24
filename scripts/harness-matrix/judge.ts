@@ -19,6 +19,8 @@ export interface Verdict {
   readonly probe?: boolean;
   /** The program declared this row "n/a, because …" in its own file (fixed before the run): printed beside the green count, never green. */
   readonly na?: string;
+  /** Expected, not a fault: the ferret was started before the update and keeps its old pane until its CLI is restarted. Printed as "OLD PANE, expected", never green, never RIG, never red. */
+  readonly oldPane?: string;
 }
 
 const rec = (value: unknown): Record<string, unknown> =>
@@ -454,6 +456,8 @@ export const rowsOfStep = (id: string): string[] => (id === '11' ? ['11', '11d']
 export const judge = (id: string, facts: Facts): Verdict => {
   // a step that names a rig failure is never judged: it could not have caught the product either way
   if (typeof facts.rig === 'string' && facts.rig !== '') return { pass: false, problems: [], seen: '', rig: facts.rig };
+  if (typeof facts.oldPane === 'string' && facts.oldPane !== '')
+    return { pass: false, problems: [], seen: '', oldPane: facts.oldPane };
   const one = judges[id];
   if (one === undefined) return { pass: false, problems: [`no judge for step ${id}`], seen: '' };
   return one(facts);
@@ -471,7 +475,12 @@ export const exitCodeOf = (verdicts: readonly Verdict[], expected: number): numb
   const real = verdicts.filter(v => v.probe !== true);
   if (real.length === 0) return 3;
   if (real.length + verdicts.filter(v => v.probe === true).length < expected) return 1;
-  if (real.some(v => v.na === undefined && v.rig === undefined && v.notRun === undefined && !v.pass)) return 1;
+  if (
+    real.some(
+      v => v.na === undefined && v.rig === undefined && v.notRun === undefined && v.oldPane === undefined && !v.pass,
+    )
+  )
+    return 1;
   if (real.some(v => v.rig !== undefined)) return 4;
   if (real.some(v => v.notRun !== undefined)) return 3;
   if (real.every(v => v.na !== undefined)) return 3;

@@ -50,7 +50,7 @@ export interface Record1 {
   readonly step: string;
   readonly name: string;
   /** `rig` = the test rig failed (not the product): it is counted apart from red so a red always means the product answered wrongly. */
-  readonly status: 'green' | 'red' | 'not run' | 'rig' | 'n/a';
+  readonly status: 'green' | 'red' | 'not run' | 'rig' | 'n/a' | 'old pane';
   /** A diagnostic probe: never a test. */
   readonly probe?: boolean;
   readonly because: string;
@@ -184,6 +184,7 @@ const runStep = async (def: StepDef): Promise<Record1[]> => {
       const verdict: Verdict = judgeRow(id, facts, program.notApplicable);
       if (verdict.na !== undefined) return row(id, 'n/a', verdict.na, '', facts);
       if (verdict.rig !== undefined) return row(id, 'rig', verdict.rig, verdict.seen, facts);
+      if (verdict.oldPane !== undefined) return row(id, 'old pane', verdict.oldPane, verdict.seen, facts);
       if (verdict.notRun !== undefined) return row(id, 'not run', verdict.notRun, verdict.seen, facts);
       return row(id, verdict.pass ? 'green' : 'red', verdict.problems.join('; '), verdict.seen, facts);
     });
@@ -222,8 +223,9 @@ for (const def of requested) {
 const tests = records.filter(r => r.probe !== true);
 const greens = tests.filter(r => r.status === 'green').length;
 const nas = tests.filter(r => r.status === 'n/a');
+const oldPanes = tests.filter(r => r.status === 'old pane');
 const counted = tests.length - nas.length;
-const summary = `${String(greens)} of ${String(counted)} rows green${nas.length > 0 ? `, ${String(nas.length)} n/a: ${nas.map(r => `${program.id === 'codex' ? 'Codex' : 'Claude Code'} ${r.step} (${r.because})`).join('; ')}` : ''}`;
+const summary = `${String(greens)} of ${String(counted)} rows green${oldPanes.length > 0 ? `, ${String(oldPanes.length)} OLD PANE (expected: ${oldPanes.map(r => r.step).join(', ')})` : ''}${nas.length > 0 ? `, ${String(nas.length)} n/a: ${nas.map(r => `${program.id === 'codex' ? 'Codex' : 'Claude Code'} ${r.step} (${r.because})`).join('; ')}` : ''}`;
 const table = [
   `Build under test: ${checked.build.sha} (fy sha256 ${checked.build.fy.slice(0, 16)}, fyd sha256 ${checked.build.fyd.slice(0, 16)})${checked.before === undefined ? '' : `; update from ${checked.before.sha}`}. ${program.id} ${program.expectedVersion}.`,
   '',
@@ -233,7 +235,7 @@ const table = [
   '|---|---|---|---|---|---|',
   ...records.map(
     r =>
-      `| ${r.step}. ${r.name} | ${r.status === 'rig' ? 'RIG' : r.status} | ${r.seen} | ${r.because} | ${String(r.seconds)} | ${String(r.load.start)} / ${String(r.load.end)} |`,
+      `| ${r.step}. ${r.name} | ${r.status === 'rig' ? 'RIG' : r.status === 'old pane' ? 'OLD PANE, expected' : r.status} | ${r.seen} | ${r.because} | ${String(r.seconds)} | ${String(r.load.start)} / ${String(r.load.end)} |`,
   ),
 ].join('\n');
 writeFileSync(join(outProgram, 'table.md'), `${table}\n`);
@@ -245,6 +247,7 @@ const verdicts: Verdict[] = records.map(r => ({
   ...(r.status === 'rig' ? { rig: r.because } : {}),
   ...(r.status === 'not run' ? { notRun: r.because } : {}),
   ...(r.status === 'n/a' ? { na: r.because } : {}),
+  ...(r.status === 'old pane' ? { oldPane: r.because } : {}),
   ...(r.probe === true ? { probe: true } : {}),
 }));
 const expectedRows = requested.flatMap(s => rowsOfStep(s.id)).length;

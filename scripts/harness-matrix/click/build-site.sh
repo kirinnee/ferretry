@@ -53,6 +53,8 @@ TS
 HM_SITE_OUT="$out.part" bun ./hm-build-site.ts
 rm -f ./hm-build-site.ts
 printf '%s\n' "$sha" >"$out.part/BUILT-FROM-SHA"
+# the origin this checkout serves its hosted app from (the default of the build): the click answers for THAT name
+grep -oE "DEFAULT_HOSTED_APP_ORIGIN = '[^']+'" packages/core/kernel/contract/hosted-app.ts | grep -oE "https://[a-z0-9.-]+" | head -1 >"$out.part/HOSTED-ORIGIN" || true
 rm -rf "$out"
 mv "$out.part" "$out"
 echo "built site $kind of $sha in $(($(date +%s) - started)) s into $out"

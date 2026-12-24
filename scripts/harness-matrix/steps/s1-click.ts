@@ -255,10 +255,17 @@ export const s1c: StepDef = {
       const press2At = Date.now();
       // from the second press on, the page is read every 250 ms for up to 90 s: when does the task first stand on it (the page asks again by itself)
       let shownAfterMs = -1;
+      // the chat's own sentence "no replies can be read for this ferret right now": when it first and last stood on the page (ms from the press)
+      let alertFirstMs = -1;
+      let alertLastMs = -1;
       let readingOn = !firstLeft;
       const reader = (async (): Promise<void> => {
         while (readingOn && Date.now() - press2At < 90_000) {
           const body = await bodyText().catch(() => '');
+          if (body.includes('no replies can be read for this ferret')) {
+            if (alertFirstMs < 0) alertFirstMs = Date.now() - press2At;
+            alertLastMs = Date.now() - press2At;
+          }
           if (body.includes('CLICK-FIRST-TASK-7731')) {
             shownAfterMs = Date.now() - press2At;
             return;
@@ -295,6 +302,8 @@ export const s1c: StepDef = {
         readingOn = false;
         facts.chatShowsTask = shownAfterMs >= 0;
         facts.chatShowedAfterMs = shownAfterMs;
+        facts.chatAlertFirstMs = alertFirstMs;
+        facts.chatAlertLastMs = alertLastMs;
       }
       facts.problemsAtEnd = opened.problems().slice(0, 8);
     } catch (error) {

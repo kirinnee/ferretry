@@ -5,7 +5,7 @@
  * Nothing here reads the owner's home; every name is made up. Servers only (it starts Chrome).
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { World } from '../world.ts';
 import { serveSiteFolder } from './site-serve.ts';
@@ -37,7 +37,15 @@ export interface ClickOptions {
 
 export const openClick = async (o: ClickOptions): Promise<Click> => {
   const { world, log } = o;
-  const app = o.kind === 'preview' ? APP_PREVIEW : APP_NORMAL;
+  // the origin the build under test serves its app from is a fact of that build (it moved once): the site folder says it, else the old default
+  const named = (() => {
+    try {
+      return readFileSync(join(o.siteFolder, 'HOSTED-ORIGIN'), 'utf8').trim();
+    } catch {
+      return '';
+    }
+  })();
+  const app = o.kind === 'preview' ? APP_PREVIEW : /^https:\/\/[a-z0-9.-]+$/u.test(named) ? named : APP_NORMAL;
   const pictures = join(o.out, 'pictures');
   mkdirSync(pictures, { recursive: true });
   const { chromium } = (await import(PLAYWRIGHT)) as Pw;
@@ -260,7 +268,21 @@ export const openClick = async (o: ClickOptions): Promise<Click> => {
       });
     await page.locator('[data-first-passkey-add]').click();
     const unlock = page.locator('[data-passkey-unlock]');
-    await unlock.waitFor({ timeout: 60_000 });
+    await unlock.waitFor({ timeout: 60_000 }).catch(async (error: unknown) => {
+      // what the page said after the first passkey was added: the reader needs the words, not only "timeout"
+      await shot('unlock-missing');
+      const said = String(
+        await page
+          .locator('body')
+          .innerText()
+          .catch(() => ''),
+      )
+        .replace(/\s+/gu, ' ')
+        .slice(0, 500);
+      throw new Error(
+        `pairing stuck (no unlock button after the passkey was added): page says "${said}"; problems: ${problems.slice(0, 5).join(' // ')}; ${String(error).slice(0, 60)}`,
+      );
+    });
     await unlock.click();
     await sleep(3000);
     const next = page.locator('[data-step-next]');

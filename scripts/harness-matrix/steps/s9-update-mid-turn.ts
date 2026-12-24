@@ -77,6 +77,8 @@ const paneEnvNames = (project: string, program: string): string => {
       if (readlinkSync(`/proc/${pid}/cwd`) !== project) continue;
       const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/gu, ' ');
       if (!cmd.includes(program) || cmd.includes('fyd')) continue;
+      // the program's own process is the one the daemon launched with the ferret's variables (FY_SESSION_MODE); a wrapper before it has none
+      if (!readFileSync(`/proc/${pid}/environ`, 'utf8').includes('FY_SESSION_MODE=')) continue;
       const names = readFileSync(`/proc/${pid}/environ`, 'utf8')
         .split('\0')
         .map(l => l.split('=')[0] ?? '')
@@ -116,6 +118,29 @@ const paneText = (home: string): string[] => {
         .filter(l => l !== '')
         .slice(-22);
       out.push(`--- pane ${pane}`, ...shown.map(l => l.slice(0, 160)));
+    }
+  }
+  return out;
+};
+
+/** Every pane process of the program in this world: which ferret it belongs to (its id, not a secret) and the NAMES of its FY_ variables. */
+const allPanes = (project: string, program: string): string[] => {
+  const out: string[] = [];
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/u.test(n))) {
+    try {
+      if (readlinkSync(`/proc/${pid}/cwd`) !== project) continue;
+      const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/gu, ' ');
+      if (!cmd.includes(program) || cmd.includes('fyd')) continue;
+      const vars = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+      if (!vars.some(l => l.startsWith('FY_SESSION_MODE='))) continue;
+      const session = vars.find(l => l.startsWith('FY_SESSION_ID='))?.slice('FY_SESSION_ID='.length) ?? '?';
+      const names = vars
+        .map(l => l.split('=')[0] ?? '')
+        .filter(n => n.startsWith('FY_'))
+        .sort();
+      out.push(`pid ${pid}, ferret ${session}: ${names.join(' ')}`);
+    } catch {
+      // a process that ended while it was read
     }
   }
   return out;
@@ -204,7 +229,7 @@ const makeStep9 = (v: Variant): StepDef => ({
       id !== '' &&
       (await waitFor('sleep running', () => ctx.model.of(id).some(s => s.asked.includes('sleep 40')), 90_000, 200));
     await sleep(4000);
-    const door = watchDoor(ctx.world.url, join(ctx.world.userHome, '.ferretry'));
+    const door = watchDoor(ctx.world.url, ctx.world.fyHome);
     const queuedSendAt = Date.now();
     let queued = v.afterServe ? { code: -1, out: 'not sent yet' } : send(ctx, id, `${queuedNonce} words\n${CALLS}`);
     await sleep(1500);
@@ -224,7 +249,7 @@ const makeStep9 = (v: Variant): StepDef => ({
       queued = send(ctx, id, `${queuedNonce} words\n${CALLS}`);
     }
     await sleep(8000);
-    const paneAfterUpdate = paneText(join(ctx.world.userHome, '.ferretry'));
+    const paneAfterUpdate = paneText(ctx.world.fyHome);
     const queuedAnswered = await waitFor('queued answered', () => answeredNonce(ctx, id, queuedNonce), 180_000, 400);
     const firstPhaseDone = Date.now();
     // 45 s later: the same tools, and one more message
@@ -232,6 +257,16 @@ const makeStep9 = (v: Variant): StepDef => ({
     const late = send(ctx, id, `${lateNonce} words\n${CALLS}`);
     const lateAnswered = await waitFor('late answered', () => answeredNonce(ctx, id, lateNonce), 120_000, 400);
     const said = await waitSaid(ctx, [first, queuedNonce, lateNonce]);
+    // for the reader: the panes after the update. The ferret of this step was started by the OLD daemon (it keeps its old pane); a ferret
+    // started now is started by the new daemon; and a Restart CLI of the old one relaunches its pane with the new daemon's variables.
+    const program = ctx.program.harness === 'claude-code' ? 'claude' : 'codex';
+    const panesOldFerret = allPanes(ctx.world.project, program);
+    const fresh = await startFerret(ctx, { name: 'FreshAfterUpdate', prompt: `${newNonce()}\nRUN: true` });
+    await sleep(8000);
+    const panesWithFresh = allPanes(ctx.world.project, program);
+    const restarted = await ctx.world.api('POST', `/v1/ferrets/${id}/restart`, {});
+    await sleep(12_000);
+    const panesAfterRestart = allPanes(ctx.world.project, program);
     const after = ctx.model.of(id).filter(s => s.at > swapDone);
     const samples = door.stop();
     // who answered 'unauthorized', and when (seconds from the swap start): the request that carries the refused result says when the answer came back
@@ -259,7 +294,8 @@ const makeStep9 = (v: Variant): StepDef => ({
     return {
       ...(wordSaid && foreignOn7457 && paneKnown && !paneHasHome
         ? {
-            rig: 'a foreign daemon listens on 127.0.0.1:7457 on this server and the ferret asked it while the daemon was away (its pane has no FY_HOME, so it dials the well-known port): "unauthorized" is that daemon, not the build under test',
+            oldPane:
+              'this ferret was started BEFORE the update, so its pane has no FY_HOME (the old daemon started it) and, while the daemon is away, its client asks the well-known port 7457, where another daemon on this server says "unauthorized": expected until its CLI is restarted (Restart CLI)',
           }
         : {}),
       started: lead.status < 300 && id !== '',
@@ -291,10 +327,19 @@ const makeStep9 = (v: Variant): StepDef => ({
         door: transitions(samples, swapStart),
         refusedAnswers: refused,
         paneEnvNames: paneEnv,
+        panes: {
+          startedBy: 'the old daemon (before the update)',
+          freshFerret: fresh.id,
+          restartStatus: restarted.status,
+          restartSaid: restarted.text.slice(0, 160),
+          before: panesOldFerret,
+          withFresh: panesWithFresh,
+          afterRestart: panesAfterRestart,
+        },
         foreignDaemonOn7457: foreignOn7457,
         paneHasFyHome: paneHasHome,
         paneAfterUpdate,
-        paneAtEnd: paneText(join(ctx.world.userHome, '.ferretry')),
+        paneAtEnd: paneText(ctx.world.fyHome),
       },
     };
   },

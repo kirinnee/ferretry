@@ -130,7 +130,9 @@ const freePort = (): number => {
 export const makeWorld = (options: WorldOptions): World => {
   const { root } = options;
   const userHome = join(root, 'user');
-  const fyHome = join(userHome, '.ferretry');
+  // HM_NAMED_HOME=1: the daemon's state home is NAMED (FY_HOME, a folder that is not <HOME>/.ferretry), as a machine with a second daemon has it
+  const named = process.env.HM_NAMED_HOME === '1';
+  const fyHome = named ? join(root, 'named-home') : join(userHome, '.ferretry');
   const project = join(root, 'project');
   const bin = join(root, 'bin');
   const install = join(root, 'install');
@@ -198,7 +200,7 @@ export const makeWorld = (options: WorldOptions): World => {
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
     FY_UPDATE_CHECK: 'off',
     // a diagnostic switch (HM_FY_HOME=1): name the state home in the daemon's environment, so a ferret's pane carries it too
-    ...(process.env.HM_FY_HOME === '1' ? { FY_HOME: fyHome } : {}),
+    ...(process.env.HM_FY_HOME === '1' || named ? { FY_HOME: fyHome } : {}),
   };
 
   let child: ReturnType<typeof Bun.spawn> | undefined;

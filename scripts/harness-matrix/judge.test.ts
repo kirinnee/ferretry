@@ -214,6 +214,15 @@ describe('B: step 9', () => {
     expect(judge('9', nine({ rig: reason })).rig).toBe(reason);
     expect(judge('9', nine({ rig: reason })).pass).toBe(false);
   });
+  it('an old pane (the ferret was started before the update) is expected: not green, not red, not RIG, and it does not fail the exit code', () => {
+    const v = judge('9', nine({ oldPane: 'started before the update' }));
+    expect(v.oldPane).toBe('started before the update');
+    expect(v.pass).toBe(false);
+    expect(v.rig).toBeUndefined();
+    expect(exitCodeOf([{ pass: true, problems: [], seen: '' }, v], 2)).toBe(0);
+    // a real problem beside it still fails
+    expect(exitCodeOf([{ pass: false, problems: ['x'], seen: '' }, v], 2)).toBe(1);
+  });
 });
 describe('B: step 10', () => {
   const run = {
