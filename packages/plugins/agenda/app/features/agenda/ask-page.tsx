@@ -33,7 +33,7 @@ import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../.
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
-import { forgetKept, useKept } from '../../hooks/use-kept.ts';
+import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import {
   type AgendaRound,
@@ -253,7 +253,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   useEffect(() => runtime.onBack?.(() => setRoundTurn(turn => turn + 1)), [runtime]);
   // The question after Approve / Not now stands next to the pressed button: it is brought into view (the box below was just scrolled to the edge).
   useEffect(() => {
-    if (changeHeld !== null) heldLine.current?.scrollIntoView?.({ block: 'nearest' });
+    if (changeHeld === null) return;
+    heldLine.current?.scrollIntoView?.({ block: 'nearest' });
+    // The harmless button takes the focus (a quick Enter must not approve): Back to the words.
+    heldLine.current?.querySelector<HTMLElement>('[data-ask-change-back]')?.focus({ preventScroll: true });
   }, [changeHeld]);
   /** "Try again": the ask AND its round are read once more. */
   const readAgain = (): void => {
@@ -377,6 +380,16 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const sawOpen = useRef(false);
   const wordsNow = useRef(words);
   wordsNow.current = words;
+  // Words kept on this device for this item (under Change, or a half-filled form) are unsent too; read when the ask closes, so a late render never misses them.
+  const keptNow = useRef((): boolean => false);
+  keptNow.current = (): boolean =>
+    changeWords.trim() !== '' ||
+    (readyRound === undefined
+      ? false
+      : [
+          `${daemon}/${readyRound.id}/form/${readyRound.agenda.rounds.length}`,
+          itemDraftKey(daemon, id, currentRound(readyRound)),
+        ].some(key => peekKept(runtime.store, key).trim() !== ''));
   const [approvedStays, setApprovedStays] = useState<string | null>(null);
   useEffect(() => {
     if (shown === undefined) return;
@@ -388,7 +401,12 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     sawOpen.current = false;
     // The page cannot know the draft when the message box belongs on it but is not mounted, or has not said yet whether it is usable.
     const cannotKnow = drawsComposer && usable !== false && (composer() === null || usable === undefined);
-    const unsent = cannotKnow || wordsNow.current() !== '' || composer()?.holdsMore?.() === true || giving.current;
+    const unsent =
+      cannotKnow ||
+      wordsNow.current() !== '' ||
+      keptNow.current() ||
+      composer()?.holdsMore?.() === true ||
+      giving.current;
     if (unsent) {
       setApprovedStays(shown.title);
       return;
@@ -790,7 +808,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           >
             Send anyway
           </Button>{' '}
-          <Button onClick={() => setChangeHeld(null)} size="sm" type="button" variant="quiet">
+          <Button data-ask-change-back="" onClick={() => setChangeHeld(null)} size="sm" type="button" variant="quiet">
             Back to the words
           </Button>
         </p>
