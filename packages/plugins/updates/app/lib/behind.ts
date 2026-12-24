@@ -8,7 +8,9 @@ import {
   type DaemonUpdateView,
   DAEMON_UPDATE_CODES,
   compareVersions,
+  isNoReleaseYet,
   knownLatestRelease,
+  noReleaseYetSentence,
 } from '../../contract/index.ts';
 
 /** The one line the notice shows, or `undefined` when there is nothing to say. */
@@ -70,6 +72,7 @@ export function headlineSentence(view: DaemonUpdateView): string {
   if (behind !== undefined) return behind;
   const { check } = view;
   if (check.state === 'never') return 'This daemon has not checked for a newer release yet.';
+  if (isNoReleaseYet(view)) return noReleaseYetSentence(view.current);
   if (check.state === 'failed') {
     return check.lastKnown === undefined
       ? `The last check for a newer release failed (${check.reason}), so this daemon may not be up to date.`

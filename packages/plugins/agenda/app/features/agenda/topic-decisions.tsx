@@ -23,6 +23,7 @@ import { askAge } from '../../lib/ask-time.ts';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
+import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
 import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
@@ -117,11 +118,17 @@ function Decision({
   // A held configuration change is opened, never answered here: who raised it is read from the ask itself, and nothing is offered until that is known.
   const [held, setHeld] = useState<boolean | 'unread' | undefined>(undefined);
   const [heldTurn, setHeldTurn] = useState(0);
+  /** Who raised the ask, read with it: the Board's plan question needs the owner's words under Change, which a row never takes. */
+  const [raiser, setRaiser] = useState<string | undefined>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `heldTurn` is the owner's Try again
   useEffect(() => {
     let live = true;
     readAsk(runtime.client, summary.id).then(
-      found => live && setHeld(isHeldChange({ raiser: found.raiser, raiseKey: found.raiseKey })),
+      found => {
+        if (!live) return;
+        setRaiser(found.raiser);
+        setHeld(isHeldChange({ raiser: found.raiser, raiseKey: found.raiseKey }));
+      },
       // Not known is never "ordinary": no answer is offered until the read works.
       () => live && setHeld('unread'),
     );
@@ -153,7 +160,9 @@ function Decision({
       : answerChoices(read.action).filter(choice => !claimed.includes(choice.key));
   /** A risky yes needs a word typed first: it is given on the item's page, never here. */
   const guarded = offered.find(choice => choice.key === read?.request?.match?.yes);
-  const choices = offered.filter(choice => choice !== guarded);
+  /** Change on the Board's plan question needs the owner's words: a row never sends it, it opens the item (where the box is). */
+  const wordy = offered.find(choice => asksForWords({ raiser }, choice.key));
+  const choices = offered.filter(choice => choice !== guarded && choice !== wordy);
   const press = async (key: string): Promise<void> => {
     const choice = choices.find(each => each.key === key);
     if (read === null || choice === undefined || pressing.current) return;
@@ -281,6 +290,14 @@ function Decision({
       {guarded === undefined ? null : (
         <p className="fy-topic__muted" data-needs-word="">
           “{guarded.label}” needs a word typed first.{' '}
+          <RouteLink data-open-page="" onNavigate={itemTo.go} to={itemTo.to}>
+            Open it
+          </RouteLink>
+        </p>
+      )}
+      {wordy === undefined ? null : (
+        <p className="fy-topic__muted" data-needs-words="">
+          “{wordy.label}” needs your words.{' '}
           <RouteLink data-open-page="" onNavigate={itemTo.go} to={itemTo.to}>
             Open it
           </RouteLink>

@@ -320,6 +320,10 @@ Said plainly, because "zero trust" sounds like more than it is:
   A save can also edit `.gitignore` and then read what its line hid (the deny list and the masking of private values still hold).
   A ferret writing in the roughly one millisecond between the last look and the rename is not prevented and not detected
   ([details](grants.md#save-file)).
+- **Ferretry approves four Codex hooks for you: its own.** Codex asks before it runs a new hook. For Ferretry's four, which only tell the
+  machine's own daemon that a turn ended, a permission is awaited or a compaction ran, the launch answers yes, by their exact text and
+  place, in that one ferret's command. Every other hook, yours or a repository's, is still asked about. The approval covers the text,
+  not the `curl` program it runs, which is only ever the system's own, never one a ferret could put in its way ([details](harness-dialogs.md#why-codex-asked-hooks-need-review)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped

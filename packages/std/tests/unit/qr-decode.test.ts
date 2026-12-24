@@ -210,7 +210,7 @@ function decode(matrix: ReturnType<typeof localQr>): string | undefined {
   return mask === undefined ? undefined : decodeWith(matrix, mask);
 }
 
-const PAIRING_URL = `https://ferretry.pages.dev/pair#v1;url=http%3A%2F%2F127.0.0.1%3A48291;code=7F3K-Q2ND;fp=fy_daemon_${'a'.repeat(43)}`;
+const PAIRING_URL = `https://ferretry-v5.pages.dev/pair#v1;url=http%3A%2F%2F127.0.0.1%3A48291;code=7F3K-Q2ND;fp=fy_daemon_${'a'.repeat(43)}`;
 
 describe('the shared QR encoder, read back by a decoder written from the standard', () => {
   it('should encode a pairing URL a scanner reads back exactly', () => {

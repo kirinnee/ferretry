@@ -110,7 +110,7 @@ type Words = LoginWords;
  * under the `logins.` namespace. Nothing here holds a credential, a token or a code: it reads names, counters and dates.
  */
 export class LoginNotices {
-  /** The last `waiting` count seen per ended entry, so the closing line can say "N ferrets resumed". In memory only: a restart loses a count, never an item. */
+  /** The last `waiting` count seen per ended entry, so the closing line can say "N ferrets waited for it". In memory only: a restart loses a count, never an item. */
   readonly #lastWaiting = new Map<string, number>();
   /** Keys a failure was already warned about: one line per key, not one per pass. Cleared for a key when it works. */
   readonly #warned = new Set<string>();
@@ -337,8 +337,8 @@ export class LoginNotices {
     if (latest === undefined || latest.state !== 'open') return false;
     let id: AskId = latest.id;
     if (key.startsWith(ENDED_PREFIX)) {
-      const resumed = this.#lastWaiting.get(key);
-      id = await this.#standing(asks, key, latest, restoredWords(row, resumed), 1, null);
+      const waited = this.#lastWaiting.get(key);
+      id = await this.#standing(asks, key, latest, restoredWords(row, waited), 1, null);
     }
     await asks.close(id, { reason: 'withdrawn' }, { requestId: `logins.close:${id}` });
     this.#lastWaiting.delete(key);

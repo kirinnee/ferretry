@@ -623,7 +623,7 @@ describe('commands parity', () => {
       expect(refused.calls).toEqual([]);
     });
 
-    test('V-0334 fy new starts a helper on a named --runtime or --auto (never both), with --model, --effort, --name, --task, --json', async () => {
+    test('V-0334 fy new starts a helper on a named --runtime (--auto refuses), with --model, --effort, --name, --task, --json', async () => {
       const named = run({ answers: startAnswers });
       expect(
         await named.verb('new [words...]', ['look', 'around'], {
@@ -647,14 +647,18 @@ describe('commands parity', () => {
           task: 'F3',
         },
       });
+      // `--auto` cannot choose a model yet: it refuses (exit 1) before anything is sent, whatever else is typed.
       const auto = run({ answers: startAnswers });
-      expect(await auto.verb('new [words...]', ['look'], { auto: true, cwd: '/abs' })).toBe(0);
-      expect(auto.calls[0]?.init).toMatchObject({ body: { auto: true } });
+      const sentence =
+        'fy new --auto cannot choose a model yet, so nothing was started. Run `fy recommend`: it lists the ready models, each with its start command.';
+      expect(await auto.verb('new [words...]', ['look'], { auto: true, cwd: '/abs' })).toBe(1);
+      expect(auto.err.join('\n')).toContain(sentence);
+      expect(await auto.verb('new [words...]', ['look'], { auto: true, runtime: 'codex-beta' })).toBe(1);
+      expect(auto.calls).toEqual([]);
       const both = run({ answers: startAnswers });
-      expect(await both.verb('new [words...]', ['look'], { auto: true, runtime: 'codex-beta' })).toBe(2);
-      expect(both.err.join('\n')).toContain('--auto picks the runtime');
       expect(await both.verb('new [words...]', ['look'], { cwd: '/abs' })).toBe(2);
-      expect(both.err.join('\n')).toContain('name a --runtime, or pass --auto');
+      expect(both.err.join('\n')).toContain('name a --runtime');
+      expect(both.err.join('\n')).not.toContain('--auto');
       for (const flag of ['compact-at', 'request-id']) {
         expect(await both.verb('new [words...]', ['look'], { runtime: 'codex-beta', [flag]: 'x' })).toBe(2);
         expect(both.err.at(-1)).toContain(`--${flag}`);

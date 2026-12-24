@@ -55,6 +55,7 @@ import { loginsLaunchStores, loginsModelCatalogs } from './adapters/model-source
 import { fileFleetSetupDeps } from './adapters/setup-files.ts';
 import { unavailableSharedHistory } from './adapters/shared-history-unavailable.ts';
 import { hostFolderOf, supportedKinds } from './lib/harness-kind.ts';
+import { hostCodexHome } from './lib/account/credentials.ts';
 import type { AccountModel } from './lib/account/schema.ts';
 import { type FleetManifest, type HarnessKind, harnessKindOfKey } from './lib/manifest.ts';
 import { claudeStatuslineFor } from './lib/account/statusline.ts';
@@ -130,6 +131,12 @@ export const FIRST_MOMENT_JOB = 'runtimes.first-moment';
  */
 export class RepairOwner {
   #held = false;
+  #released = Promise.withResolvers<void>();
+
+  /** Ends when the manifest reads again after a repair: the next {@link release}. */
+  get released(): Promise<void> {
+    return this.#released.promise;
+  }
 
   /** An attempt starts (the job's first act): the repair is now owned until {@link release}. */
   begin(): void {
@@ -139,6 +146,8 @@ export class RepairOwner {
   /** The manifest reads again: the repair is done, and the next damage is a new request. */
   release(): void {
     this.#held = false;
+    this.#released.resolve();
+    this.#released = Promise.withResolvers<void>();
   }
 
   get held(): boolean {
@@ -441,25 +450,35 @@ export function fileAssembly(
   readonly profileEtag: (profile: string) => Promise<string>;
   /** The harnesses installed here, as of the last lookup (`CommandCache`); the lookups are made ahead of every read. */
   readonly installed: () => readonly HarnessKind[];
+  /** The tool each login's runtime has while nothing can be said of that tool, as of the same lookup. */
+  readonly standing: () => ReadonlyMap<string, HarnessKind>;
   /** Looks the harness commands up ahead of a read of `installed`: the ONE lookup every read of it begins with. */
   readonly primeInstalled: () => Promise<void>;
 } {
   const platform = new HostPlatform(() => ctx.kernel.spawn);
+  const kits = () => harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY));
   const commands = new CommandCache(
     {
+      settled: name => !(supportedKinds() as readonly string[]).includes(name) || kits().has(name as HarnessKind),
       which: harnessAwareWhich({
         which: async (name, options) => await ctx.kernel.paths.which(name, options),
         home: () => ctx.kernel.paths.home(),
         platform,
         // Ferretry's own pinned copy of a harness, when its plugin has one: found before PATH, read live from the kit.
         pinned: name =>
-          harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY))
+          kits()
             .get(name as HarnessKind)
             ?.installer?.installed(),
       }),
     },
     () => ctx.kernel.clock.nowMs(),
   );
+  // Only a harness's plugin knows Ferretry's own copy of it, so without its answer "not found" is not "not there": a login's
+  // runtime stays on the tool it has. It is made from the files as always, so a login that has moved since is the one in the row.
+  /** The tool of each login's published runtime, where nothing could be said of that tool at the last look. */
+  let standing: ReadonlyMap<string, HarnessKind> = new Map();
+  /** The harnesses of which nothing could be said at the last look. While the plugins start, none is. */
+  let off: readonly HarnessKind[] = [];
   const installed = (): readonly HarnessKind[] => INSTALLABLE.filter(harness => commands.which(harness) !== undefined);
   const { host, directory } = fleetHost(ctx.kernel, commands, sentence => ctx.kernel.log.warn(sentence));
   const home = directory.slice(0, directory.lastIndexOf('/'));
@@ -469,6 +488,19 @@ export function fileAssembly(
     for (const component of Object.values(model?.components.mcp ?? {}))
       if (component.command !== undefined) wanted.add(component.command);
     await Promise.all([commands.prime(wanted), platform.prime()]);
+    const present = kits();
+    const silent = INSTALLABLE.filter(harness => !present.has(harness) || commands.silent(harness) !== undefined);
+    const back = off.some(harness => !silent.includes(harness));
+    off = publication.everyPluginStarted ? silent : [];
+    // Read outside a publication read: this runs inside the reads and the applies themselves (NEVER NEST, `publication.ts`).
+    const manifest =
+      silent.length === 0
+        ? undefined
+        : await readFleetManifest(host.files, `${directory}/${MANIFEST_FILE}`).catch(() => undefined);
+    standing = new Map(
+      manifest?.runtimes.filter(row => silent.includes(row.harness)).map(row => [row.credential, row.harness]),
+    );
+    if (back) publication.pluginBack();
   };
   const config = runtimesConfigFiles({
     config: ctx.kernel.config,
@@ -480,12 +512,16 @@ export function fileAssembly(
     components: hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY),
     within: withinMs((delay, fn) => ctx.kernel.clock.after(milliseconds(delay), fn), PROVIDER_ANSWER_MS),
     installed,
+    standing: () => standing,
     prime: primeCommands,
   });
   const unguarded = fileFleetCatalogDeps({
     host,
     paths: { home, fleet: directory, fleetManifest: `${directory}/${MANIFEST_FILE}` },
     userHome: ctx.kernel.paths.home(),
+    // The one Codex home Runtimes can name: `~/.codex`, the same its first-run scan reads. GAP(kernel): a `CODEX_HOME` of the daemon's
+    // own is the kernel's to read and no port hands it on, so on such a machine a wrapper run by hand is signed in from `~/.codex`.
+    hostCodexHome: hostCodexHome(undefined, ctx.kernel.paths.home()),
     sessionStatuses: async () => (await ctx.needs.ferrets.list()).map(ferret => SESSION_STATUS_OF[ferret.state]),
     // The session records a runtime removal reads and a rename re-points: Ferrets owns them, so both go through its port.
     // A Ferrets that does not offer them leaves the confirm card saying only what it knows.
@@ -500,6 +536,11 @@ export function fileAssembly(
     loginStores: loginsLaunchStores(ctx.needs.logins),
     configWriter: writeAllConfigWriter(ctx.kernel.config, configDirectory),
     locate: harness => commands.which(harness),
+    toolSilent: harness => {
+      // Every plugin has started, and the last answer is still one from before: no answer, never "not there".
+      const silent = commands.silent(harness);
+      return silent === 'unasked' && publication.everyPluginStarted ? 'failed' : silent;
+    },
     // The daemon's own display name (the host name, normalised by the kernel): what `fy machine` and a copy's source say.
     machineName: () => ctx.kernel.identity.daemonName,
     clientName: CLIENT_NAME,
@@ -602,6 +643,7 @@ export function fileAssembly(
     // not Runtimes' to read: `config/` is no folder `host.files` mounts.)
     profileEtag: async profile => await ctx.kernel.config.etag(PROFILE_ITEMS as never, profile),
     installed,
+    standing: () => standing,
     primeInstalled: async () => {
       await primeCommands(undefined);
     },
