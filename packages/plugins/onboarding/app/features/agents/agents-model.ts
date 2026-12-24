@@ -329,18 +329,23 @@ export function installTargets(
   });
 }
 
-/** "2 selected · Codex signs in next": the page's own summary, said once. */
+/** "2 selected · Codex signs in next": the page's own summary, said once. `signsIn`: whether the next page has a row for the tool. */
 export function statusLine(
   pick: Pick,
   providers: readonly Provider[],
   installed: readonly Harness[],
   hosts: Readonly<Record<string, HostTool>>,
+  signsIn: (harness: Harness) => boolean,
 ): string {
   const { on } = segmentsOf(pick, providers, installed);
   if (on.length === 0) return 'Nothing selected';
   const signIn = listedHarnesses(installed)
     .filter(
-      harness => on.includes(harness.key) && hosts[harness.key] !== undefined && hosts[harness.key]?.stage !== 'ready',
+      harness =>
+        on.includes(harness.key) &&
+        signsIn(harness) &&
+        hosts[harness.key] !== undefined &&
+        hosts[harness.key]?.stage !== 'ready',
     )
     .map(harness => harness.label);
   const head = `${new Set(on.map(key => (BUILTIN_KEYS.includes(key) ? BUILTIN_ROW : key))).size} selected`;

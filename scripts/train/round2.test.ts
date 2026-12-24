@@ -125,15 +125,10 @@ test('R2.2: a shard timeout and dependent judges rerun once; an independent judg
                       name: 'Judge every group (ledger, guarantees, parity ticks)',
                       conclusion: 'failure',
                     },
+                    // The strict count is the judge's last step (it was the job `Strict Guarantees`): it reads the same missing coverage.
+                    { name: 'Count the kept rows without a passing id-named test', conclusion: 'failure' },
                     { name: 'Fail when a part failed', conclusion: mode === 'green' ? 'success' : 'failure' },
                   ],
-                },
-                {
-                  id: 4,
-                  name: 'Strict Guarantees',
-                  conclusion: 'failure',
-                  labels: [],
-                  steps: [{ name: 'Count the strict guarantees', conclusion: 'failure' }],
                 },
                 { id: 3, name: 'Full CI', conclusion: 'failure', labels: [], steps: [{ conclusion: 'failure' }] },
               ],

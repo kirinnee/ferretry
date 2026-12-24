@@ -73,8 +73,23 @@ test('the define itself is no more allowed than the environment name', () => {
   expect(result.code).toBe(1);
 });
 
-test('the nix preview block may set the switch; a release derivation or anything else in nix/ferretry.nix may not', () => {
-  const block = `  definesStep = lib.optionalString preview ''\n    export ${name}=1\n      '';\n`;
+test('the nix test block may set the switch; the shared definesStep (the real -v5 build runs it), a release derivation or anything else in nix/ferretry.nix may not', () => {
+  const block = `  tryInstanceStep = lib.optionalString testInstance ''\n    export ${name}=1\n      '';\n`;
+  const shared = run(
+    tree({
+      'nix/ferretry.nix': `${block}  definesStep = lib.optionalString named ''\n    export ${name}=1\n      '';\n`,
+    }),
+  );
+  expect(shared.code).toBe(1);
+  expect(shared.err).toContain('nix/ferretry.nix');
+  // a block that is never closed would swallow the rest of the file; a second block is another place to hide the switch
+  const open = `  tryInstanceStep = lib.optionalString testInstance ''\n    export ${name}=1\n`;
+  expect(run(tree({ 'nix/ferretry.nix': `${open}  other = x ${name};\n` })).code).toBe(1);
+  expect(run(tree({ 'nix/ferretry.nix': `${open}      '';\n${open}      '';\n` })).code).toBe(1);
+  // the block names the switch on exactly one line: a second mention inside it is refused
+  expect(run(tree({ 'nix/ferretry.nix': `${open}    # ${name} again\n      '';\n` })).code).toBe(1);
+  // the closing line may be indented any way
+  expect(run(tree({ 'nix/ferretry.nix': `${open}  '';\n` })).code).toBe(0);
   expect(run(tree({ 'nix/ferretry.nix': block })).code).toBe(0);
   const outside = run(tree({ 'nix/ferretry.nix': `${block}  release = ''\n    export ${name}=1\n  '';\n` }));
   expect(outside.code).toBe(1);

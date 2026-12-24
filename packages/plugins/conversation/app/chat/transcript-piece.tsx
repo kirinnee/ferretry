@@ -57,6 +57,7 @@ export const TranscriptPiece = memo(
     a.item.answered === b.item.answered &&
     a.run?.role === b.run?.role &&
     a.run?.end === b.run?.end &&
+    a.run?.open === b.run?.open &&
     a.isLast === b.isLast &&
     a.lastAssistant === b.lastAssistant &&
     a.live === b.live &&

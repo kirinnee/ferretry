@@ -6,10 +6,18 @@
  * ONLY THE LATEST BATCH COUNTS: starting a batch aborts the one before it, and an aborted batch is never heard again, so
  * an older answer (a locked read) can never overwrite a newer one (the same read after the unlock).
  *
+ * WHEN IT READS NOTHING: a stepper that can never draw is not asked for. (1) SKIPPED on this device: it can never be visible
+ * again, so nothing is read, not on opening, not on return, not when a step changes. (2) Every step is already DONE in the
+ * facts this device holds and the machine is not locked: nothing is read on opening or on return to the tab, because nothing
+ * is left to find out; `OnboardingChanged` still starts a batch, so a machine set up again shows it. A fact that is only
+ * `'locked'` or unknown never counts as done, so a machine that locks reads (its `locked` flag is part of the rule) and one
+ * that is not known to be finished reads as it always did. A passkey removed later is not noticed here: the computer's first
+ * page has its own line, "Add a passkey", for that. A step still open is read as before.
+ *
  * WHEN IT SHOWS: only while a step is open. A machine that is already set up shows nothing at all, whatever this device
  * remembers; "This machine is set up" is said only to a device that saw the stepper open and then saw the last step done.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { OnboardingChanged } from '../../../contract/index.ts';
 import { readStepperFacts } from './stepper-facts.ts';
@@ -51,7 +59,14 @@ export function useStepper(
   const [seenOpen, setSeenOpen] = useState(remembered?.seenOpen ?? false);
   const [skipped, setSkipped] = useState(remembered?.skipped ?? false);
 
+  // Nothing is left to find out: every step is known done and the machine is not waiting for an unlock. Held in a ref so the
+  // reads that come later (the tab coming back) see the facts as they are THEN, without the effect starting over on each fact.
+  const finished = useRef(false);
+  finished.current = !locked && facts !== undefined && allDone(deriveSteps(facts, skipsPasskey));
+
   useEffect(() => {
+    // Put away on this device: it can never be visible again, so it asks for nothing at all.
+    if (skipped) return undefined;
     let batch: AbortController | undefined;
     const read = (): void => {
       batch?.abort();
@@ -61,10 +76,11 @@ export function useStepper(
         if (!mine.signal.aborted) setFacts(known => withFact(known ?? UNKNOWN_FACTS, key, fact));
       });
     };
-    read();
+    if (!finished.current) read();
+    // A step that changed on the machine always starts a batch: a machine set up again shows its rail.
     const stopSteps = (client as PluginClient).subscribe(OnboardingChanged, read);
     const onVisible = (): void => {
-      if (document.visibilityState === 'visible') read();
+      if (document.visibilityState === 'visible' && !finished.current) read();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -72,7 +88,7 @@ export function useStepper(
       stopSteps();
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [client, locked]); // an unlock changes the passkey fact with no step changing on the machine
+  }, [client, locked, skipped]); // an unlock changes the passkey fact with no step changing on the machine
 
   const steps = useMemo(
     () => (facts === undefined ? undefined : deriveSteps(facts, skipsPasskey)),

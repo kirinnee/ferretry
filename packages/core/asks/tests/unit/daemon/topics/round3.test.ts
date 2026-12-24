@@ -27,7 +27,7 @@ const wire = (): void => {
     publish: { changed: () => undefined },
     activity: ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 };
 beforeAll(async () => {
   rig = await asksRig({ now: NOW, applyDeadlineMs: 60, warn: message => void warnings.push(message) });
@@ -64,7 +64,10 @@ const body = (topic: string, rounds: unknown[]) => ({
   links: { tasks: [], artifacts: [] },
 });
 const makeTopic = async () =>
-  jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as { id: string; etag: string };
+  jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC, newItem: { reason: 'fixture' } })) as {
+    id: string;
+    etag: string;
+  };
 const makeAgenda = async (topic: string, rounds: unknown[] = [{ action: CHOICE, after: 'It goes out.' }]) =>
   jsonBody(await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: body(topic, rounds) })) as {
     id: string;

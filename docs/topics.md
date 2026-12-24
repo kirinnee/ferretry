@@ -184,6 +184,7 @@ Every producer of a one-off request, its key and how it ends:
 | ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Vault input request             | `vault.input:<request>:<n>`            | every way the request ends (the journal's final write reconciles it, a dismissal included) | the inputs restore, after its replay, makes the pieces match the request records: it closes every one no pending request waits on and re-creates a missing ask or agenda of one that is |
 | Accounts phone approval         | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)                            | `accounts.phone-approvals-restore` closes every one no approval holds (none outlives a restart)                                                                                         |
+| Accounts device code            | `accounts.device-code:<id>`            | `DeviceCodeAsksAdapter.close` (used, expired, refused, its ferret ended)                   | `accounts.device-codes-restore` closes every one still open (none outlives a restart)                                                                                                   |
 | Accounts sign-in plan           | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended)                    | `accounts.task-plans-restore` closes every one no plan holds (plans live in memory)                                                                                                     |
 | Logins "needs signing in again" | `logins.login-ended:<login>:<sign-in>` | the notice pass, when that sign-in is no longer the login's ended one                      | every pass sweeps the open requests by `logins.login-ended:`; a login not read keeps its request                                                                                        |
 
@@ -232,10 +233,17 @@ state a device keeps.
   (`fy topic show <id> --changes`, `fy topic agenda show <id> --changes`); the app draws the same parts as rendered prose, old beside new.
 - Bounded by what is already bounded: a version row is the object's own body (at most 768 KiB once stored) and the store keeps the last 20.
 
+## The item page
+
+An agenda may be written as an **item** (`POST|PUT /v1/agendas {item}`, `PUT /v1/agendas/:id/ticks`): the daemon projects it to the plain agenda
+and stores a `page` key beside it. The shape, the ticks rules and the going-back proof are in [agenda.md](agenda.md#the-item-page-one-door).
+
 ## Routes and verbs
 
-`POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `GET /v1/topics/:id/previous`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `GET /v1/agendas/:id/previous`, `POST /v1/agendas/:id/answer`; Requests: `GET /v1/requests`, `POST /v1/agendas/:id/promote`, `POST /v1/requests/:id/end`.
+`POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `GET /v1/topics/:id/previous`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `PUT /v1/agendas/:id/ticks`, `GET /v1/agendas/:id/previous`, `POST /v1/agendas/:id/answer`; Requests: `GET /v1/requests`, `POST /v1/agendas/:id/promote`, `POST /v1/requests/:id/end`.
 `fy topic new|show|put|ls` and `fy topic agenda new|show|put|ls|answer` (a file, YAML or JSON; `show --yaml` prints the file `put` takes back).
+Inside a ferret (`FY_SESSION_ID` set) `fy topic ls` prints `Yours:` — each of its own open topics with the items open on it, `id  [action]  title` — then the newest 20 topics that are not its own as `id  title` and `N more that are not yours`; with none of its own it says so and how to make one (a lead makes it; a helper tells its lead). At the owner's terminal it prints every open topic, one `id  title` a line. The CLI reads every page of the list and the open items with the routes above; no route, schema or stored shape changed.
+A ferret is told how to make and rewrite a topic by the Asks instruction (`instructions/asks.md`, "Make and rewrite a topic") and, after a compaction, to read its topics again (`compaction-text.ts`).
 `fy request ls` lists the open Requests, soonest expiry first; `fy request end <id> --reason reset|signed-in-elsewhere|resolved|cleared` ends one whose cause ended (the route's rules decide who may).
 
 ## Declared gaps

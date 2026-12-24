@@ -126,7 +126,7 @@ it('G7 a proposal closes its own ask on Approve and on Decline, and no other', a
 it('G7 the ask carries a fixed sentence, never the recipe lines or the ferret’s reason (a ferret can read other asks)', async () => {
   const { h, item } = await proposedWorld();
   try {
-    expect(item.context).toBe('A ferret proposed a sign-in recipe change — review it here');
+    expect(item.context).toContain('The recipe and the reason are in Settings › Accounts.');
     const everything = JSON.stringify(item);
     expect(everything).not.toContain('Choose the passkey');
     expect(everything).not.toContain(PROPOSAL_WHY);

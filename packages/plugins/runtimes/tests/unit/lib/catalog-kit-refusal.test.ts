@@ -108,7 +108,7 @@ describe('the catalogue launch state with a missing or partial kit', () => {
     expect(launchOf('claude-env', facts(withCodex(undefined)))).toEqual({ available: true });
   });
 
-  it('should leave a whole kit unchanged: installed, Auto supported is available; not installed and needing sign-in keep their words', () => {
+  it('should leave a whole kit unchanged: installed, Auto supported is available; not installed and needing its key keep their words', () => {
     expect(launchOf('claude-env', facts(REAL_KITS))).toEqual({ available: true });
     expect(launchOf('claude-env', facts(REAL_KITS, { tools: { claude: undefined, codex: undefined } }))).toEqual({
       available: false,
@@ -116,7 +116,7 @@ describe('the catalogue launch state with a missing or partial kit', () => {
     });
     expect(launchOf('claude-env', facts(REAL_KITS, { credentialStatus: { 'claude-env': 'needs_sign_in' } }))).toEqual({
       available: false,
-      reason: 'Sign in to launch',
+      reason: 'Add its key to launch',
     });
     expect(launchOf('claude-env', facts(REAL_KITS, { acceptsAutoPermissionMode: false }))?.available).toBe(false);
   });

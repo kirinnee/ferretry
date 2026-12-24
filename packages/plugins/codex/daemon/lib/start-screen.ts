@@ -15,7 +15,7 @@ const SCREENS: readonly { readonly row: RegExp; readonly sentence: string }[] = 
   {
     row: /^welcome to codex\b/iu,
     sentence:
-      'Codex did not take the task: it is not signed in on this login. Sign in under Settings › Logins, or run codex login on this machine, then start again.',
+      'Codex did not take the task: it asked to sign in. ChatGPT login: sign in under Settings › Logins or run codex login, then start again. Login with its own key: the provider did not accept or get the key; check the key and address in Settings › Logins.',
   },
   {
     row: /^folder access$/iu,

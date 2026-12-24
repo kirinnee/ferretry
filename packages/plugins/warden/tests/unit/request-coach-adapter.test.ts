@@ -114,6 +114,34 @@ describe('sayNowOrTakeBack', () => {
   });
 });
 
+describe('ferretRequestCoachPorts and an item on a topic', () => {
+  const ports = (find: (query: { type?: readonly string[] }) => unknown) =>
+    ferretRequestCoachPorts(
+      {
+        asks: { find: async (query: { type?: readonly string[] }) => find(query) } as unknown as AsksApiV2,
+        conversation: conversationOf([]) as never,
+        fleet: async () => [],
+        allowed: async () => true,
+        ownerHold: async () => 'held',
+        nudge: async () => 'sent',
+      },
+      { memory: { read: async () => ({}), write: async () => undefined }, record: () => undefined, nowMs: () => 1 },
+    );
+
+  it('counts a ferret’s open item of type agenda as its ask, so it is not told to raise a second one', async () => {
+    // The row is only returned to a query that asks for the type `agenda`.
+    const asked = ports(query => ({
+      rows:
+        query.type?.includes('agenda') === true
+          ? [{ type: 'agenda', raisedBy: 'agent', from: 'ryu', at: '2026-12-19T20:00:00.000Z' }]
+          : [],
+      next: null,
+    }));
+    should(await asked.hasOpenRequest('ryu')).be.true();
+    should(await asked.hasOpenRequest('other')).be.false();
+  });
+});
+
 describe('ferretRequestCoachPorts', () => {
   it('should read a ferret’s open Requests from Asks, and pass the rest through', async () => {
     const asks = {

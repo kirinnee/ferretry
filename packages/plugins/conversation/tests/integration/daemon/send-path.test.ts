@@ -137,7 +137,7 @@ class SendFerrets extends FakeFerrets {
     return ok(ferret);
   }
 
-  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+  override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
     return {
       deliver: async (delivery: RunnerDelivery) => {

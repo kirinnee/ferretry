@@ -15,6 +15,7 @@ const record =
 const subsystem: WorkSubsystem = {
   triage: record('triage'),
   move: record('move'),
+  hold: record('hold'),
   writeSpec: record('writeSpec'),
   approve: record('approve'),
   supersede: record('supersede'),
@@ -43,6 +44,7 @@ describe('the Work routes', () => {
     const table = [
       ['POST /v1/board/tasks/:taskId/triage', 'triage', { triage: triage() }],
       ['POST /v1/board/tasks/:taskId/stage', 'move', { stage: 'spec' }],
+      ['POST /v1/board/tasks/:taskId/hold', 'hold', { ask: 'loops.trip:F1:g1:2', choice: 'more-rounds' }],
       ['PUT /v1/board/tasks/:taskId/spec', 'writeSpec', { markdown: '# spec' }],
       ['POST /v1/board/tasks/:taskId/spec/approve', 'approve', { version: 2 }],
       ['POST /v1/board/tasks/:taskId/supersede', 'supersede', { words: 'use sqlite' }],
@@ -101,7 +103,7 @@ describe('workSubsystem', () => {
         return answer as never;
       };
     const wired = workSubsystem(
-      { triage: to('work.triage'), move: to('work.move') },
+      { triage: to('work.triage'), move: to('work.move'), hold: to('work.hold') },
       {
         write: to('spec.write'),
         approve: to('spec.approve'),
@@ -113,6 +115,7 @@ describe('workSubsystem', () => {
 
     await wired.triage('F1' as never, {} as never, caller, 'r1');
     await wired.move('F1' as never, {} as never, caller, 'r2');
+    await wired.hold('F1' as never, {} as never, caller, 'r2b');
     await wired.writeSpec('F1' as never, {} as never, caller, 'r3');
     await wired.approve('F1' as never, {} as never, caller, 'r4');
     await wired.supersede('F1' as never, {} as never, caller, 'r5');
@@ -121,11 +124,12 @@ describe('workSubsystem', () => {
     should(made.map(line => line.split(':')[0])).deepEqual([
       'work.triage',
       'work.move',
+      'work.hold',
       'spec.write',
       'spec.approve',
       'spec.supersede',
       'spec.state',
     ]);
-    should(made[4]).endWith(',r5');
+    should(made[5]).endWith(',r5');
   });
 });

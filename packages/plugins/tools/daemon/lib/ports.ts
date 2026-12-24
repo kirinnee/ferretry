@@ -157,6 +157,8 @@ export interface NeedRequest {
   readonly project: KnownProject;
   readonly tool: string;
   readonly ferret: string;
+  /** The ferret's name as the roster has it: the words say it, never the id. */
+  readonly ferretName?: string | undefined;
   readonly why: string;
   /** What the owner is shown about the tool: its title, what it is for and the flake it would run. One line each. */
   readonly about: readonly string[];

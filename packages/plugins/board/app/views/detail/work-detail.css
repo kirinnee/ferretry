@@ -58,6 +58,11 @@
   align-items: flex-start;
   gap: var(--gap-xs);
 }
+.fy-work-approve__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
 .fy-work-approve__refusal {
   scroll-margin-block: var(--gap-md);
   margin: 0;

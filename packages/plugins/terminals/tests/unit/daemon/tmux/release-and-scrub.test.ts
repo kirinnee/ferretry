@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { SpawnPort } from '@ferretry/kernel/contract';
+import { FERRET_MARKS, type SpawnPort } from '@ferretry/kernel/contract';
 import { forgetFerretIdentity } from '../../../../daemon/adapters/tmux/forget-ferret-identity.ts';
 import {
   releaseReader,
@@ -60,8 +60,10 @@ describe('terminals #23 forget-ferret-identity (U1)', () => {
 
     const cleared = await forgetFerretIdentity(tmux);
 
-    expect(cleared).toEqual(['FY_SESSION_TOKEN', 'FY_SESSION_BOARD_CAPABILITY', 'FY_SESSION_MODE']);
-    expect(asked.map(command => command.slice(0, 3))).toEqual(Array(4).fill(['set-environment', '-g', '-u']));
+    expect(cleared).toEqual(FERRET_MARKS.filter(name => name !== 'FY_SESSION_ID'));
+    expect(asked.map(command => command.slice(0, 3))).toEqual(
+      Array(FERRET_MARKS.length).fill(['set-environment', '-g', '-u']),
+    );
   });
 
   test('#23 forget-ferret-identity with no server running clears nothing and asks only to unset names', async () => {
@@ -123,8 +125,8 @@ describe('terminals #23 forget-ferret-identity (U1)', () => {
       stalled: () => (stalled += 1),
     });
 
-    expect(cleared).toEqual(['FY_SESSION_TOKEN', 'FY_SESSION_BOARD_CAPABILITY', 'FY_SESSION_ID', 'FY_SESSION_MODE']);
-    expect([armed, disarmed, stalled]).toEqual([4, 4, 0]);
+    expect(cleared).toEqual([...FERRET_MARKS]);
+    expect([armed, disarmed, stalled]).toEqual([FERRET_MARKS.length, FERRET_MARKS.length, 0]);
   });
 });
 

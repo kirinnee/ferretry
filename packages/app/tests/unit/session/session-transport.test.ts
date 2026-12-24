@@ -28,7 +28,12 @@ type Answer = (record: { method: string; path: string }) => { status: number; bo
 
 async function scriptedDaemon(
   answer: Answer,
-  options: { readonly spoof?: boolean; readonly closes?: readonly number[] } = {},
+  options: {
+    readonly spoof?: boolean;
+    readonly closes?: readonly number[];
+    /** The first session answers nothing, and is cut once it holds this many requests. */
+    readonly cutHolding?: number;
+  } = {},
 ) {
   const identity = await newDaemonIdentity();
   const seen: string[] = [];
@@ -68,6 +73,11 @@ async function scriptedDaemon(
             const request = { method: String(record.method), path: String(record.path) };
             seen.push(`${request.method} ${request.path}`);
             presences.push(record.presence);
+            if (requests < (options.cutHolding ?? 0)) {
+              requests += 1;
+              if (requests === options.cutHolding) events.onClose(1006, 'the link was cut');
+              return;
+            }
             const code = options.closes?.[requests++];
             if (code !== undefined) {
               if (code >= 4000)
@@ -279,6 +289,26 @@ describe('what a device’s sessions to one daemon do', () => {
     transport.close();
   });
 
+  test('reads that waited on a session that was cut share ONE new session, and it is one reconnect', async () => {
+    const paths = Array.from({ length: 13 }, (_, index) => `/v1/read-${index}`);
+    const daemon = await scriptedDaemon(() => ({ status: 200, body: {} }), { cutHolding: paths.length });
+    const transport = new SessionTransport({
+      crypto: relayCrypto,
+      daemonId: daemon.identity.daemonId,
+      device: device.claim,
+      dial: daemon.dial,
+    });
+    let reconnects = 0;
+    transport.onReconnect(() => (reconnects += 1));
+    const answers = await Promise.all(paths.map(path => transport.request({ method: 'GET', path })));
+    expect(answers.map(answer => answer.status)).toEqual(paths.map(() => 200));
+    await settle();
+    // The one that was cut and the one after it: not one for each read.
+    expect(daemon.dials()).toBe(2);
+    expect(reconnects).toBe(1);
+    transport.close();
+  });
+
   test('R568 closing the transport ends every request session it owns, the bulk lane too', async () => {
     const { daemon, transport } = await transportFor([]);
     await transport.request({ method: 'GET', path: '/v1/health' });
@@ -292,6 +322,29 @@ describe('what a device’s sessions to one daemon do', () => {
     await settle();
     // Both lanes opened a session of their own again: neither closed one was reused.
     expect(daemon.dials()).toBe(4);
+    transport.close();
+  });
+
+  test('the carrier is told what a session is opened for: a press, a read or a stream', async () => {
+    const told: { readonly act?: boolean; readonly stream?: boolean }[] = [];
+    const transport = new SessionTransport({
+      crypto: relayCrypto,
+      daemonId: 'fy_daemon_absent',
+      device: device.claim,
+      dial: events => {
+        told.push({
+          ...(events.act === undefined ? {} : { act: events.act }),
+          ...(events.stream === undefined ? {} : { stream: events.stream }),
+        });
+        queueMicrotask(() => events.onClose(4404, 'no daemon holds this rendezvous'));
+        return { send() {}, sendText() {}, close() {} };
+      },
+    });
+    for (const method of ['POST', 'GET', 'DELETE', 'HEAD'])
+      await transport.request({ method, path: '/v1/projects' }).catch(() => undefined);
+    transport.socket('/v1/events', { onFrame: () => undefined, onClose: () => undefined });
+    await settle();
+    expect(told).toEqual([{ act: true }, {}, { act: true }, {}, { stream: true }]);
     transport.close();
   });
 });

@@ -1,7 +1,7 @@
 /**
  * Settings › Voice › Voice mode › Google, small: which Google model the machine's speech engine uses. The same engine either way (one
- * download of its library, the same turns); only the model differs. The larger one is the default and stays chosen until a person picks
- * the other here. The pick is `machineEngine` in voice.yaml; the machine reads it at its next use, so this asks the machine for its
+ * download of its library, the same turns); only the model differs. The machine offers it only where Google's engine is picked, already
+ * installed, or the only fast one it has (a fresh Install takes the native engine). The pick is `machineEngine` in voice.yaml; the machine reads it at its next use, so this asks the machine for its
  * state again after saving, and what is installed (Install, Remove) is the panel's own row, not this one's.
  */
 import { Segmented } from '../../shell-voice.ts';

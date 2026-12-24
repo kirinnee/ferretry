@@ -1,6 +1,7 @@
 import { skeletonSentence } from '@ferretry/kernel/contract';
 import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, useSyncExternalStore } from 'react';
-import type { PanelRef, ScreenRef } from '../layout/engine.ts';
+import { insertInDeclaredOrder, type PanelRef, type ScreenRef } from '../layout/engine.ts';
+import { isRequiredPanel, REQUIRED_WHOLE_SLOTS } from '../layout/required-parts.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
 import { Reported } from '../ui/reported.tsx';
@@ -320,6 +321,7 @@ export function PanelSlot({
   props,
   phone,
   include,
+  onPanelFailed,
 }: {
   readonly daemon: string;
   readonly slot: string;
@@ -327,6 +329,8 @@ export function PanelSlot({
   readonly props?: Readonly<Record<string, unknown>>;
   /** Draws only the panels this accepts: a host that splits one slot across two places (the composer's row and its status line). */
   readonly include?: (panel: PanelRef) => boolean;
+  /** Told `<plugin>.<id>` of a panel that cannot be drawn (it threw, its half did not start, it is blocked). Keep it stable. */
+  readonly onPanelFailed?: (panel: string) => void;
   /**
    * On a phone the slot shows ONE panel at a time, full width (`ferret-workspace.tsx`). `active` is the panel on show
    * (`<plugin>.<id>`), or none while another tab (the chat) is; every panel stays mounted, only the active one is drawn,
@@ -376,6 +380,9 @@ export function PanelSlot({
                 id={panel.id}
                 props={subject === undefined ? { ...props } : { ...props, subject }}
                 shared
+                {...(onPanelFailed === undefined
+                  ? {}
+                  : { onUnavailable: () => onPanelFailed(`${panel.plugin}.${panel.id}`) })}
               />
             )}
           </div>
@@ -436,9 +443,19 @@ export function useSlotPanels(slot: string, daemon?: string): readonly PanelRef[
     const placed = shell.plan.panels(slot);
     if (walled.length === 0) return placed;
     const named = shell.plan.named(slot);
-    return named === undefined
-      ? [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin))
-      : inListOrder(named, placed, walled);
+    if (named === undefined)
+      return [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin));
+    const listed = inListOrder(named, placed, walled);
+    // A part a person is waited on for is never left out (`layout/required-parts.ts`): the plan already put back the compiled
+    // ones; a panel this machine serves joins them in a slot that is required whole, whether or not the layout invites it.
+    const owed = [...placed, ...walled].filter(
+      panel =>
+        !listed.includes(panel) &&
+        (panel.walled === true
+          ? REQUIRED_WHOLE_SLOTS[slot] !== undefined
+          : isRequiredPanel(slot, panel.plugin, panel.id)),
+    );
+    return insertInDeclaredOrder(listed, owed);
   }, [shell, slot, walled]);
 }
 const NO_PANELS: readonly PanelRef[] = [];
@@ -462,9 +479,25 @@ const NO_VERSION = () => 0;
  * plugin). False outside a shell. A screen that WANTS the blocked line uses {@link useSlotHasPanels} and `PanelSlot`.
  */
 export function useSlotHasUsablePanels(daemon: string, slot: string): boolean {
+  return useSlotPanelUsable(daemon, slot);
+}
+
+/**
+ * Whether the layout places a panel in `slot` AND its plugin may run on `daemon`, for ONE plugin's panel (`plugin`, and its `id`
+ * when given): what a line that is drawn elsewhere on the page asks before it leaves its own copy out ("said once", only when the one
+ * that says it can be drawn). Re-reads when the runtime changes. False outside a shell.
+ */
+export function useSlotPanelUsable(daemon: string, slot: string, plugin?: string, id?: string): boolean {
   const shell = useOptionalShell();
   useSyncExternalStore(shell?.runtime.subscribe ?? NEVER_CHANGES, shell?.runtime.version ?? NO_VERSION);
   if (shell === null) return false;
   const { runtime, plan } = shell;
-  return plan.panels(slot).some(panel => runtime.blockedLine(daemon, panel.plugin) === undefined);
+  return plan
+    .panels(slot)
+    .some(
+      panel =>
+        (plugin === undefined || panel.plugin === plugin) &&
+        (id === undefined || panel.id === id) &&
+        runtime.blockedLine(daemon, panel.plugin) === undefined,
+    );
 }

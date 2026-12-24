@@ -18,4 +18,6 @@ export interface ProviderProbePort {
 export interface ProviderProbeClock {
   monotonicMs(): number;
   now(): Instant;
+  /** The wait before a refusal is asked about once more. */
+  pause(ms: number): Promise<void>;
 }

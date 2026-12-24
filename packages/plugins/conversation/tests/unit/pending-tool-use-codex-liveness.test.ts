@@ -62,7 +62,7 @@ async function pendingOf(run: Case): Promise<unknown> {
   const fake = new FakeFerrets();
   fake.add({ id, harness: 'codex', state: run.state });
   const ferrets = Object.assign(fake, {
-    harness: async () =>
+    reading: async () =>
       ({
         transcriptBytes: async () => ({
           format: 'codex',

@@ -184,9 +184,10 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(out).toEqual({ text: 'session e2e-lead has no transcript this daemon can prove is its own', isError: true });
   });
 
-  // In 5.0 an item is listed by its ask (the words of `fy agenda add`); `--title` does not name the list line.
+  // An item is listed by its short `--title` (owner, 2026-12-23); its ask (the words of `fy agenda add`) stands beside it.
   const REGION_ASK = 'Which region should the relay use?';
-  const NOTES_ASK = 'Read the notes';
+  const REGION_TITLE = 'Region choice';
+  const NOTES_TITLE = 'Release notes';
 
   test('the agenda: a seeded ask is read whole, its secrets masked, then snoozed and answered', async () => {
     // A real vault value, and an ask a real ferret raised that carries it, a session token, a device token and a digest.
@@ -198,7 +199,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       'add',
       'Which region should the relay use?',
       '--title',
-      'Region choice',
+      REGION_TITLE,
       '--premise',
       `The relay ships Friday; token ${SESSION_TOKEN} was printed by mistake`,
       '--context',
@@ -217,7 +218,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       'add',
       'Read the notes',
       '--title',
-      'Release notes',
+      NOTES_TITLE,
       '--todo',
       '--premise',
       'Friday release',
@@ -233,8 +234,8 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(list.text).toContain(REGION_ASK);
     const idOf = (title: string) =>
       new RegExp(`\\^(A\\d+) — from E2e-lead — ${title.replaceAll('?', '\\?')}`, 'u').exec(list.text)?.[1] ?? '';
-    const region = idOf(REGION_ASK);
-    const notes = idOf(NOTES_ASK);
+    const region = idOf(REGION_TITLE);
+    const notes = idOf(NOTES_TITLE);
     expect(region).not.toBe('');
     const whole = await call('get_attention', { item: region });
     expect(whole.isError, whole.text).toBe(false);
@@ -250,7 +251,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
 
     const snoozed = await call('snooze_attention', { item: region, duration: '2h' });
     expect(snoozed.isError, snoozed.text).toBe(false);
-    expect((await call('list_attention')).text).not.toContain(REGION_ASK);
+    expect((await call('list_attention')).text).not.toContain(REGION_TITLE);
     const open = await daemon.call('GET', '/v1/agenda/open');
     const parked = JSON.parse(open.text) as { sessions: { items: { id: string; parked?: { reason: string } }[] }[] };
     const item = parked.sessions.flatMap(session => session.items).find(entry => entry.id === region);
@@ -258,7 +259,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
 
     const answered = await call('answer_attention', { item: notes, answer: 'read it' });
     expect(answered.isError, answered.text).toBe(false);
-    expect((await call('list_attention')).text).not.toContain(NOTES_ASK);
+    expect((await call('list_attention')).text).not.toContain(NOTES_TITLE);
   }, 60_000);
 
   test('send_to_ferret, restart_ferret, stop_ferret and spawn_ferret go through the real routes, and the journal names the connector', async () => {

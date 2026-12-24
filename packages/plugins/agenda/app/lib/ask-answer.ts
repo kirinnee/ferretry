@@ -17,8 +17,10 @@
  * Every ask can also be skipped (dismissed) or snoozed, and a typed note travels with whichever answer is given.
  */
 
+import { formWords } from '@ferretry/core-asks/contract';
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import type { AskFull, AskRow } from '../../contract/index.ts';
+import type { FormField, FormReply } from './form-values.ts';
 
 /** The response an answer carries (the daemon's `AgendaResponse` shapes this half uses). */
 type AnswerResponse =
@@ -162,8 +164,39 @@ export const carriesWords = (body: AnswerBody): boolean =>
   (body.action === 'resolve' && (body.note !== undefined || body.response !== undefined)) ||
   (body.action === 'dismiss' && body.note !== undefined);
 
-/** Skip: close it unanswered. */
-export const skipBody = (source: AnswerSource, text = ''): AnswerBody => ({
+/** The longest answer in words the machine takes (`MAX_WHY` of Asks' input contract). */
+export const FORM_ANSWER_LIMIT = 2_048;
+
+/**
+ * An older form answered on its page, as WORDS (older ids like `1` or `Region-a` are legal and the store's answer takes only a small id
+ * alphabet): the numbered lines `formWords` makes, every field in order with `(skipped)` for the rest, then the typed words after an
+ * empty line. Over the machine's cap nothing is sent: it says by how much, and never cuts.
+ */
+export const formAnswer = (
+  source: AnswerSource,
+  fields: readonly FormField[],
+  reply: FormReply,
+  text = '',
+): { readonly body: AnswerBody } | { readonly over: number } => {
+  const answers = Object.entries(reply.values).map(([id, picked]) => ({
+    id,
+    picked: typeof picked === 'string' ? picked : [...picked],
+  }));
+  const typed = text.trim();
+  const words = [formWords(fields as never, answers), typed].filter(part => part !== '').join('\n\n');
+  if (words.length > FORM_ANSWER_LIMIT) return { over: words.length - FORM_ANSWER_LIMIT };
+  return {
+    body: {
+      action: 'resolve',
+      id: source.id,
+      response: { kind: 'open-question', answer: words },
+      ...versioned(source),
+    },
+  };
+};
+
+/** Not needed: close it unanswered. (Skip sends nothing: the item stays open.) */
+export const notNeededBody = (source: AnswerSource, text = ''): AnswerBody => ({
   action: 'dismiss',
   id: source.id,
   ...note(text),

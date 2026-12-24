@@ -8,6 +8,17 @@ import { mount, must } from '../support/dom.ts';
 const ALL: StepperFacts = { passkey: true, name: true, setup: true, project: true };
 
 describe('the stepper view', () => {
+  it('the card keeps the breathing dots the owner asked for and draws no glow (the glow read as a grey smudge behind the title)', async () => {
+    for (const facts of [{ ...ALL, setup: false, project: false }, ALL]) {
+      const view = await mount(<StepperView onDismiss={() => undefined} steps={deriveSteps(facts)} />);
+      const living = view.container.querySelector('[data-living-background]');
+      expect(living, 'the card has the living background').not.toBeNull();
+      expect(living?.querySelector('.fy-lb-grid'), 'with the dots').not.toBeNull();
+      expect(living?.querySelector('.fy-lb-glow'), 'and no glow').toBeNull();
+      await view.unmount();
+    }
+  });
+
   it('draws done / current / next with exactly one highlight and one button', async () => {
     const ran: string[] = [];
     const view = await mount(
@@ -206,9 +217,12 @@ describe('the stepper on a machine', () => {
     expect(again.container.querySelector('[data-first-run-stepper]')).toBeNull();
     await again.unmount();
 
-    // A project is gone: a step is open again, so the stepper has something to say.
-    const reopened = StepperHarness.answering({ project: false }, done.storage);
+    // A project is gone: a step is open again, so the stepper has something to say. A finished machine is not asked on opening
+    // (see stepper-quiet.test.tsx): the machine says so with its own `OnboardingChanged`, which always starts a batch.
+    const reopened = StepperHarness.answering({}, done.storage);
     const last = await mount(<reopened.Component />);
+    await reopened.settle();
+    reopened.change({ project: false });
     await reopened.settle();
     expect(last.container.querySelector('[data-first-run-stepper="open"]')).not.toBeNull();
     await last.unmount();

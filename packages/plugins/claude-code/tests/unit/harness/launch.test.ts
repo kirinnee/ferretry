@@ -683,6 +683,19 @@ describe('Ferretry’s message channel in a launch (the pure parts)', () => {
     ]).eql([true, false, false, false, false, false, true, true]);
   });
 
+  it("keeps the person's profile rules the LAST words of the memory, after the channel instruction", () => {
+    const memory =
+      homeText({
+        ...inputs,
+        channels: true,
+        parts: [{ kind: 'instruction', id: 'profile-rules', text: 'PERSON-RULE END-OF-RULES' }],
+      }).memory ?? '';
+
+    should(memory.indexOf('<channel source="ferretry">')).greaterThan(-1);
+    should(memory.indexOf('<channel source="ferretry">')).lessThan(memory.indexOf('PERSON-RULE'));
+    should(memory.trimEnd().endsWith('END-OF-RULES')).equal(true);
+  });
+
   it('adds the tools server (last, FY_TOKEN emptied, the launch marker set) and the instruction only when on', () => {
     const on = homeText({
       ...inputs,

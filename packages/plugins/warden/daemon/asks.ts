@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import {
   type AskRow,
@@ -9,6 +10,7 @@ import {
   type RaiseInput,
   NOTICE_BUZZ_URGENCY,
   isOwner,
+  clipAtWord,
   type RaiseKey,
   RaiseKeySchema,
 } from '@ferretry/core-asks/contract/v2';
@@ -31,6 +33,7 @@ import type {
 } from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
+import type { OldNotice } from './lib/old-notices.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
 
 /** The reason the Warden closes a notice with: one that closed any other way was the owner's own decision. */
@@ -42,9 +45,17 @@ const DIALOG_NOTICE_KEY = /^f\.([A-Za-z0-9_-]+)\.warden-dialog:(.+)$/u;
 /** The plugin id Asks records as the raiser of Conversation's prompt asks. */
 const CONVERSATION_RAISER = 'conversation';
 
-const ONE_LINE = /[\r\n]+/gu;
+/** One line of at most `max` characters, cut at a word (never within one) and ending in an ellipsis; `-` when nothing is said. */
+const oneLine = (text: string, max: number): string => clipAtWord(text, max) || '-';
 
-const oneLine = (text: string, max: number): string => text.replaceAll(ONE_LINE, ' ').trim().slice(0, max) || '-';
+/**
+ * What a machine notice's details say: the subject first when it says more than the title (a notice that has no title of its own
+ * uses the subject AS its title, and repeating it would only say the same thing twice), then the feature's own details.
+ */
+const detailsOf = (request: { readonly title?: string; readonly subject: string; readonly context?: string }): string =>
+  [request.title === undefined || request.title === request.subject ? undefined : request.subject, request.context]
+    .filter((part): part is string => part !== undefined && part !== '')
+    .join('\n\n');
 
 /**
  * A per-ferret key: `f.<ferret>.<sourceRef>`. A ferret id has no `.`, and a notice's ref starts `warden:` (a flag's)
@@ -96,6 +107,28 @@ export interface OpenMachineNotice {
   readonly needsOwner: boolean;
 }
 
+/** One of the Warden's own open notices about one ferret, as the status says it. */
+export interface OpenFerretNotice {
+  readonly id: string;
+  readonly ferret: FerretId;
+  readonly title: string;
+  readonly why: string;
+  readonly since: Instant;
+}
+
+/**
+ * How the raise key of a notice that sits on a ferret begins: `f.<ferret>.…`, `w-…` when that did not fit a key ({@link NoticeEntries}), or
+ * the escalation about several ferrets, which sits on one of them.
+ */
+const FERRET_KEYS = [
+  RaiseKeySchema.parse('f.'),
+  RaiseKeySchema.parse('w-'),
+  RaiseKeySchema.parse('warden:ask:fleet:'),
+] as const;
+
+/** The most ferret notices the status carries: the newest. As he closes them the older ones come up, so none is lost and the read stays small. */
+export const FERRET_NOTICES_MAX = 20;
+
 /** The urgency of a notice that does not ask for the phone: one below the line Access buzzes from. */
 const QUIET_NOTICE_URGENCY = NOTICE_BUZZ_URGENCY - 1;
 
@@ -127,7 +160,18 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   constructor(
     private readonly asks: AsksApiV2,
     private readonly entries: NoticeEntries,
+    /** Told why a board could not be read: the answer stays 'unreadable', and the reason is no longer lost. */
+    private readonly onUnreadable: (sessionId: string, reason: string) => void = () => {},
   ) {}
+
+  private unreadable(sessionId: string, error: unknown): undefined {
+    try {
+      this.onUnreadable(sessionId, error instanceof Error ? error.message : String(error));
+    } catch {
+      // Saying why must never turn an unreadable board into a thrown sweep.
+    }
+    return undefined;
+  }
 
   private async openOn(sessionId: string): Promise<readonly AskRow[]> {
     return await findAll(this.asks, { in: `ferret:${sessionId}`, state: ['open'] });
@@ -159,7 +203,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     return await this.asks.raise(input, { requestId, raiseKey: key, mode: 'standing' });
   }
 
-  private async close(rows: readonly AskRow[]): Promise<void> {
+  private async close(rows: readonly { readonly id: AskId }[]): Promise<void> {
     for (const ask of rows)
       await this.asks.close(ask.id, { reason: WARDEN_CLOSE_REASON }, { requestId: requestIdOf('close', ask.id) });
   }
@@ -202,8 +246,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           })),
         ),
       };
-    } catch {
-      return undefined;
+    } catch (error) {
+      return this.unreadable(sessionId, error);
     }
   }
 
@@ -230,8 +274,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           }),
         ),
       };
-    } catch {
-      return undefined;
+    } catch (error) {
+      return this.unreadable(sessionId, error);
     }
   }
 
@@ -271,14 +315,19 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         kind: 'permission',
         title: oneLine(words.title, 240),
         why: oneLine(words.why, 2_048),
-        ...(words.because === undefined ? {} : { context: oneLine(words.because, 2_048) }),
+        // The trigger's own sentence is the FIRST line: the answer reads it back (`moveApprovals`), the points after it are for the owner.
+        ...(words.because === undefined
+          ? {}
+          : { context: [oneLine(words.because, 2_048), ...(words.details ?? [])].join('\n') }),
         recommendation: oneLine(words.recommendation, 2_048),
         howToResolve: oneLine(words.howToResolve, 2_048),
         raisedBy: 'daemon',
         urgency: 2,
         about: { kind: 'ferret', ref: proposal.sessionId },
       },
-      { requestId: requestIdOf('raise', key), raiseKey: RaiseKeySchema.parse(key) },
+      // The words are part of the request id: the same approval asked again in new words (after an update) is answered with the ask it
+      // already holds, never refused as a changed replay.
+      { requestId: requestIdOf('raise', key, JSON.stringify(words)), raiseKey: RaiseKeySchema.parse(key) },
     );
   }
 
@@ -350,7 +399,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         approval = {
           askId: full.id,
           raiseKey: full.raiseKey,
-          ...(full.context === undefined ? {} : { because: full.context }),
+          ...(full.context === undefined ? {} : { because: full.context.split('\n', 1)[0] ?? full.context }),
           at: full.at,
           from,
           trigger: proposal.trigger,
@@ -405,8 +454,21 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       raiseOrUpdate: async (ref: string, request: MachineRaise, members: readonly string[] = []) => {
         const key = RaiseKeySchema.parse(ref);
         const before = await listed.read(ref);
-        const announce = members.some(member => !before.has(member));
-        if (!announce && (await this.openByKey(key)).length === 0) return;
+        // NOT migrated, on purpose: the per-ferret dismissals of the old build. The worst case is ONE quiet notice, once, after the update.
+        // A member is news only when its ferret was not listed before in ANY spelling: a bare id (an older build) turning into
+        // `id#episode` is the same matter, and so is the other way round; a NEW episode of the same ferret is news.
+        const ferretOf = (member: string): string => member.split('#')[0] ?? member;
+        const listedBefore = (member: string): boolean =>
+          before.has(member) ||
+          before.has(ferretOf(member)) ||
+          (!member.includes('#') && [...before].some(held => ferretOf(held) === member));
+        const announce = members.some(member => !listedBefore(member));
+        if (!announce && (await this.openByKey(key)).length === 0) {
+          // Nothing to raise (the owner closed it for these members), but the members as they are now are recorded, so the NEXT
+          // real episode of any of them is told.
+          await listed.write(ref, members);
+          return;
+        }
         await this.raiseStanding(key, this.machineInput(request));
         await listed.write(ref, members);
       },
@@ -425,9 +487,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
               subject: request.title ?? request.subject,
               why: request.why,
               howToResolve: request.howToResolve,
-              context: [request.subject, request.context]
-                .filter(part => part !== undefined && part !== '')
-                .join('\n\n'),
+              context: detailsOf(request),
             },
             request.ping === true,
           ),
@@ -519,12 +579,52 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         subject: request.title ?? request.subject,
         why: request.why,
         howToResolve: request.howToResolve,
-        context: [request.subject, request.context].filter(part => part !== undefined && part !== '').join('\n\n'),
+        context: detailsOf(request),
       },
       request.ping === true,
       // Something the owner must DO is an ask waiting on them (the Agenda's "Needs an answer"), not an update.
       request.needsOwner === true ? 'task' : 'notice',
     );
+  }
+
+  /**
+   * Every OPEN notice (type `notice`, never a permission or an ask that needs an answer) the Warden raised, about a ferret or about
+   * the machine, as the clean-up of old notices reads them (`old-notices.ts`). THROWS when Asks cannot be read: nothing is closed then.
+   */
+  async openOldNotices(): Promise<readonly OldNotice[]> {
+    const rows = [
+      ...(await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse('f.'), type: ['notice'], state: ['open'] })),
+      // A long or odd key was hashed (`w-…`, see `NoticeEntries`): it starts with neither `f.` nor `warden`.
+      ...(await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse('w-'), type: ['notice'], state: ['open'] })),
+      ...(await findAll(this.asks, {
+        in: 'machine-own',
+        keyPrefix: RaiseKeySchema.parse('warden'),
+        type: ['notice'],
+        state: ['open'],
+      })),
+    ];
+    const seen = new Set<string>();
+    const found: OldNotice[] = [];
+    for (const row of rows) {
+      if (seen.has(row.id) || row.type !== 'notice' || row.raisedBy !== 'daemon') continue;
+      seen.add(row.id);
+      const full = await this.asks.show(row.id);
+      if (full === undefined) throw new Error('an open notice could not be read back');
+      const at = Date.parse(row.at);
+      found.push({
+        id: row.id,
+        key: full.raiseKey ?? '',
+        title: row.title,
+        ...(row.about.kind === 'ferret' ? { ferret: row.about.ref } : {}),
+        atMs: Number.isFinite(at) ? at : 0,
+      });
+    }
+    return found;
+  }
+
+  /** Closes notices the clean-up found over, with the Warden's own reason: they stay findable. */
+  async closeOldNotices(ids: readonly string[]): Promise<void> {
+    await this.close(ids.map(id => ({ id: id as AskId })));
   }
 
   /**
@@ -553,6 +653,37 @@ export class AsksWardenAgenda implements WardenAgendaPort {
             needsOwner: row.type === 'task',
           };
         }),
+    );
+  }
+
+  /**
+   * The Warden's own open notices that sit on a ferret, read from Asks now, newest first ({@link FERRET_NOTICES_MAX}). EVERY one, an
+   * escalation too: a flag in the status is no proof that a page says it (one that is queued or left alone is not drawn), and a sweep closes
+   * an escalation by itself once its flag is cleared, left alone or looked into, so an open one is the owner's. The page leaves out a notice
+   * about a ferret it already has a line for. THROWS when Asks cannot be read, as {@link openMachineNotices} does.
+   */
+  async openFerretNotices(): Promise<readonly OpenFerretNotice[]> {
+    const rows = (
+      await Promise.all(FERRET_KEYS.map(async keyPrefix => await findAll(this.asks, { keyPrefix, state: ['open'] })))
+    )
+      .flat()
+      // One he snoozed is quiet because he said so, until it comes back; any other open one is said.
+      .filter(row => row.type === 'notice' && row.waiting !== 'snoozed')
+      .flatMap(row => (row.about.kind === 'ferret' ? [{ ...row, ferret: row.about.ref }] : []))
+      .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
+      .slice(0, FERRET_NOTICES_MAX);
+    return await Promise.all(
+      rows.map(async (row): Promise<OpenFerretNotice> => {
+        const full = await this.asks.show(row.id);
+        if (full === undefined) throw new Error('an open notice could not be read back');
+        return {
+          id: row.id,
+          ferret: FerretIdSchema.parse(row.ferret),
+          title: row.title,
+          why: full.why,
+          since: InstantSchema.parse(row.at),
+        };
+      }),
     );
   }
 

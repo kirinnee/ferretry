@@ -7,6 +7,7 @@
  * so BEFORE it is picked, so a broken default is visible at a glance.
  */
 
+import { keyRefused, type LoginView } from '@ferretry/plugin-logins/contract';
 import type { RuntimeWords } from '../../../lib/runtime-words.ts';
 import { type MachineView, type RuntimeView, terminalSignInWords } from '../../../../contract/index.ts';
 import { untilWords } from '../shell/disable-model.ts';
@@ -27,13 +28,15 @@ const LOGIN_WORDS: Readonly<Record<NonNullable<RuntimeView['credential']['status
 };
 
 /** One runtime's state in a few words: "ready", "uses the sign-in on this machine", "disabled until 4 Nov 2026", "Codex not installed". */
-export const runtimeStateWords = (runtime: RuntimeView, machine: MachineView | null): string => {
+export const runtimeStateWords = (runtime: RuntimeView, machine: MachineView | null, login?: LoginView): string => {
   if (runtime.disabled !== undefined)
     return runtime.disabled.until === undefined
       ? 'switched off'
       : `switched off until ${untilWords(runtime.disabled.until)}`;
   if (!harnessInstalled(machine, runtime.harness)) return `${harnessName(runtime.harness)} not installed`;
   const word = runtime.credential.status ?? 'checking';
+  if (word === 'needs_sign_in' && runtime.credential.store === 'environment') return 'needs a key';
+  if (login !== undefined && keyRefused(login)) return 'key refused';
   return terminalSignInWords(runtime.credential.store, word)?.toLowerCase() ?? LOGIN_WORDS[word];
 };
 

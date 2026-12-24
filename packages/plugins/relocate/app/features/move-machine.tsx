@@ -147,11 +147,12 @@ export function MoveMachine({
       <div
         aria-labelledby={titleId}
         aria-modal="true"
-        className="relative flex max-h-full w-full max-w-lg flex-col gap-md overflow-y-auto rounded-panel border border-border bg-surface p-panel"
+        className="relative flex max-h-full w-full max-w-lg flex-col gap-md overflow-y-auto rounded-panel border border-border bg-surface p-panel focus:outline-none"
         data-move-machine=""
         onKeyDown={onKeyDown}
         ref={ref}
         role="dialog"
+        tabIndex={-1}
       >
         <header className="flex items-center justify-between gap-sm">
           <h2 className="m-0 text-cell font-semibold" id={titleId}>

@@ -10,6 +10,7 @@ import { registeredForgets } from '../../../src/connect/provides.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { waitFor } from '../../support/browser/wait-for.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtures.ts';
 
 const withShell = (id: string, shell: object | undefined, skeleton = false): SurfaceEntry =>
@@ -131,6 +132,9 @@ describe('S12 forget', () => {
       });
       runtime.connection('refused');
       runtime.connection('fine');
+      // The refusal comes at the end of a real handshake: waited for by itself, not by a number of turns of the clock.
+      if (refuse === undefined) await waitFor(() => runtime.isRefused('refused'), 'the sealed refusal');
+      await waitFor(() => runtime.connection('fine').kind === 'connected', 'the other machine');
       await settle();
 
       // Nothing the person owns is touched: the pairing, its key and every plugin's state stay.
@@ -200,16 +204,15 @@ describe('S12 forget', () => {
       },
     });
     runtime.connection('refused');
-    await settle();
-    expect(runtime.isRefused('refused')).toBe(true);
+    await waitFor(() => runtime.isRefused('refused'), 'the sealed refusal');
     expect(connects).toBe(1);
     const dialled = dials;
 
     daemons.add(input);
     await settle();
     expect(runtime.isRefused('refused')).toBe(false);
-    runtime.connection('refused');
-    await settle();
+    await waitFor(() => runtime.connection('refused').kind === 'connected', 'the machine that accepts');
+    await waitFor(() => fine.requests.some(request => request.path === '/v1/plugins'), 'its plugin list');
     expect(connects).toBe(2);
     expect(dials).toBe(dialled);
     expect(runtime.connection('refused').kind).toBe('connected');

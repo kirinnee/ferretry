@@ -208,7 +208,7 @@ async function boot() {
   put('helper', 'codex', CODEX, 'lead');
   put('sibling', 'claude', CLAUDE);
   const ferrets = Object.assign(fake, {
-    harness: async (id: FerretId) =>
+    reading: async (id: FerretId) =>
       ({
         transcriptBytes: async (): Promise<HarnessTranscriptBytes | undefined> => {
           const file = files.get(id);

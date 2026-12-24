@@ -160,6 +160,10 @@ interface Recorded {
 
 function subject(
   options: {
+    /** Masks what the owner reads; a throw is text that cannot be masked. Left out: nothing masks. */
+    readonly mask?: (text: string) => Promise<string>;
+    /** Collects the logins each notice says were looked at. */
+    readonly looked?: (string | undefined)[];
     readonly hold?: string;
     /** A hold read afresh each time, for a card that opens while the mover awaits. */
     readonly holdNow?: () => string | undefined;
@@ -223,6 +227,7 @@ function subject(
       recorded.leads.push(request);
       return options.leadOutcome?.(request) ?? 'pending';
     },
+    ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => fleetFacts),
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
@@ -274,6 +279,7 @@ function subject(
     },
     notifyOwner: async notice => {
       await options.notify?.();
+      options.looked?.push(notice.facts.looked);
       // A keyed notice is ONE raise per key, as Asks' keyed raise makes it (even a dismissed one is not raised again).
       if (notice.key !== undefined) {
         if (raisedKeys.has(notice.key)) return;
@@ -321,6 +327,45 @@ function subject(
   const nextTarget = () => asked;
   return { service, recorded, ledger, sweep, sweepAt, approve, nextTarget };
 }
+
+describe('what the one list of waiting ferrets may promise and show', () => {
+  it('should say a ferret is resumed by itself only when it is automatic, resuming is allowed and nothing holds it', async () => {
+    const allowed: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: true } };
+    const refused: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: false } };
+    should(await subject().service.resumesItself('s1', 'auto', allowed)).equal(true);
+    should(await subject().service.resumesItself('s1', 'interactive', allowed)).equal(false);
+    should(await subject().service.resumesItself('s1', 'auto', refused)).equal(false);
+    should(await subject({ hold: 'a question' }).service.resumesItself('s1', 'auto', allowed)).equal(false);
+  });
+
+  it('should mask the logins that were looked at, and leave them out when they cannot be masked', async () => {
+    const none = async () =>
+      facts({
+        runtimes: [runtime('claude-a'), runtime('claude-b', { disabled: { source: 'runtime' } })],
+        credentials: [credential('claude-a-login'), credential('claude-b-login')],
+        tools: [tool('claude', true)],
+      });
+    const shown: (string | undefined)[] = [];
+    await subject({
+      facts: none,
+      looked: shown,
+      mask: async text => text.replaceAll('claude-b', '[masked]'),
+    }).sweep();
+    should(shown).have.length(1);
+    should(shown[0]).containEql('[masked]');
+    should(shown[0]).not.containEql('claude-b');
+
+    // The detail is masked, the list of logins is not maskable: it is dropped, never shown raw.
+    let calls = 0;
+    const dropped: (string | undefined)[] = [];
+    await subject({
+      facts: none,
+      looked: dropped,
+      mask: async text => (calls++ === 0 ? text : Promise.reject(new Error('no mask'))),
+    }).sweep();
+    should(dropped).eql([undefined]);
+  });
+});
 
 describe('WardenAutoMoveService.run', () => {
   it('should do nothing while moving is off', async () => {
@@ -897,6 +942,18 @@ describe('WardenAutoMoveService when a provider is down', () => {
     should(third.actions.map(action => action.outcome)).deepEqual(['held']);
     should(recorded.proposed).have.length(1);
     should(recorded.moves).deepEqual([]);
+  });
+
+  it('should hold the ferret all the same when the list of waiting ferrets cannot take it', async () => {
+    const { sweep } = subject({
+      facts: async () => {
+        throw new FactsUnavailableError('the logins could not be read, so no login can be chosen');
+      },
+      failed: () => {
+        throw new Error('the list could not be written');
+      },
+    });
+    should((await sweep()).actions.map(action => action.outcome)).deepEqual(['held']);
   });
 });
 
@@ -1533,7 +1590,9 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
 
     // Assert
     should(before.actions.map(action => action.action)).deepEqual(['failover']);
-    should(before.actions[0]?.detail).match(/It stays where it is and resumes on its own at Nov 3, 9:00\sAM PST\.$/);
+    should(before.actions[0]?.detail).match(
+      /It stays where it is and resumes on its own at Tue, Nov 3, 9:00\sAM PST\.$/,
+    );
     should(recorded.notices).have.length(1);
     // It is remembered as waiting for this reset, so it is found again when Ferrets stops showing the limit …
     should(remembered).equal('2026-11-03T17:00:00.000Z');
@@ -1630,7 +1689,7 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     should(recorded.notices[0]?.subject).not.containEql('resumes on its own');
     should(recorded.notices[0]?.subject).not.containEql('being resumed now');
     should(recorded.notices[0]?.subject).match(
-      /It stays where it is; you can resume it yourself after Nov 1, 5:00\sAM PST\.$/,
+      /It stays where it is; you can resume it yourself after Sun, Nov 1, 5:00\sAM PST\.$/,
     );
   });
 
@@ -2848,7 +2907,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     await it_.sweep();
     await it_.sweep(NOW + 20 * MINUTE);
     should(it_.recorded.notices).have.length(1);
-    should(it_.listed).have.length(1);
+    should(it_.listed).be.empty(); // a ferret is put on the one list through its notice (notifyOwner), not a second way
 
     for (let hour = 1; hour <= 6; hour++) await it_.sweep(NOW + 20 * MINUTE + hour * 2 * HOUR);
 
@@ -2859,7 +2918,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
       'claude-c-wrapper',
     ]);
     should(it_.recorded.notices).have.length(1);
-    should(it_.listed).have.length(1);
+    should(it_.listed).be.empty();
   });
 
   it('doubles the pause after each failure, up to an hour', async () => {
@@ -3026,7 +3085,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     await it_.sweep(NOW + 3 * HOUR);
 
     should(it_.recorded.notices).have.length(1);
-    should(it_.listed).have.length(1);
+    should(it_.listed).be.empty();
   });
 
   it('tells the owner once across BOTH failure paths: unreadable logins, then no login, then the last login failing', async () => {
@@ -3120,7 +3179,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(new Set(it_.recorded.leads.map(request => request.causeKey)).size).equal(1);
     should(it_.ledger().sessions.s1?.failedMoves).not.have.property('reported');
     should(it_.recorded.notices).have.length(1);
-    should(it_.listed).have.length(1);
+    should(it_.listed).be.empty();
   });
 
   it('compares a failed login with each runtime’s own login, never with a wrapper that happens to be spelled the same', async () => {
@@ -3366,5 +3425,49 @@ describe('the wiring of forced job stopping, until it is built', () => {
       () => should.fail('it must not stop anything', undefined),
       (error: unknown) => should((error as Error).message).containEql('not built'),
     );
+  });
+});
+
+/**
+ * `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` in warden.yaml do nothing today. PROOF (a): rg over packages/ finds `waitMinutes` only in the schema, the default,
+ * the settings form and its tests (no daemon file), and the wiring's `stopsJobs` is false (050-moves.feature.ts:159). PROOF (b), here: the same limited ferret with a blocking background job is refused the
+ * same way, with no move and no stop, at the shortest and the longest wait.
+ */
+describe('autoMove.forceStopBackground changes nothing while the wiring cannot stop jobs', () => {
+  it('should hold for the jobs the same way, stopping nothing, with force-stop on or off', async () => {
+    const run = async (forceStopBackground: boolean) => {
+      const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
+      const settings = config({ forceStopBackground });
+      await sweep(NOW, settings);
+      const outcome = await approve(settings);
+      return { outcome, moves: recorded.moves, stopped: recorded.stoppedFor };
+    };
+    const off = await run(false);
+    should(off.moves).deepEqual([]);
+    should(off.stopped).deepEqual([]);
+    should(await run(true)).deepEqual(off);
+  });
+});
+
+describe('autoMove.waitMinutes changes nothing', () => {
+  it('should refuse, move and stop the same whatever wait the file names', async () => {
+    // WITH a job that blocks the move (the wiring cannot stop jobs): the move is refused whatever the wait says.
+    const run = async (waitMinutes: number) => {
+      const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
+      const settings = config({ waitMinutes });
+      await sweep(NOW, settings);
+      const outcome = await approve(settings);
+      return {
+        outcome,
+        moves: recorded.moves,
+        stopped: recorded.stoppedFor,
+        events: recorded.events.map(event => event.type),
+      };
+    };
+    const shortest = await run(1);
+    should((shortest.outcome as { refused: string }).refused).containEql('its background jobs are still running');
+    should(shortest.moves).deepEqual([]);
+    should(shortest.stopped).deepEqual([]);
+    should(await run(60)).deepEqual(shortest);
   });
 });

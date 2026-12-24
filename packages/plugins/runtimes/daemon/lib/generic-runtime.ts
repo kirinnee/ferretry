@@ -27,6 +27,7 @@ import {
   RuntimesChanged,
   type AccountChange,
   type AccountChangeView,
+  CloneBundleSchema,
   labelTaken,
   labelTakenSentence,
   type RuntimeFile,
@@ -286,6 +287,66 @@ export class GenericRuntimes {
     }
     return model;
   }
+  /** The runtimes of other tools on this machine, by file name: a copy into it neither sees nor writes them. */
+  private nativeFiles(): readonly (readonly [string, RuntimeFile])[] {
+    return [...this.deps.kernel.config.collection(runtimeItems)].filter(([name]) => this.nativeFile(name));
+  }
+  /**
+   * The copied setup as this machine can take it. Another tool's runtime here keeps its file and its shown name: a runtime
+   * of the copy under the same file name stays behind and is named, and one that shows the same name comes without it. The
+   * review and the change both pass here, so a person applies what they were shown.
+   */
+  private forThisMachine<T extends { readonly bundle: unknown }>(request: T): T {
+    const natives = this.nativeFiles();
+    const parsed = CloneBundleSchema.safeParse(request.bundle);
+    if (natives.length === 0 || !parsed.success) return request;
+    const bundle = parsed.data;
+    const held = new Set(natives.map(([name]) => name));
+    const labels = natives.map(([, file]) => file.label);
+    const runtimes = Object.fromEntries(
+      Object.entries(bundle.runtimes).flatMap(([name, value]) => {
+        if (held.has(name)) return [];
+        const { label, ...rest } = value as { readonly label?: unknown };
+        return [[name, typeof label === 'string' && labelTaken(labels, label) ? rest : value] as const];
+      }),
+    );
+    return {
+      ...request,
+      bundle: {
+        ...bundle,
+        runtimes,
+        keys: Object.fromEntries(
+          Object.entries(bundle.keys).filter(([ref]) => !ref.startsWith('runtime/') || !held.has(ref.slice(8))),
+        ),
+        notCopied: [
+          ...bundle.notCopied,
+          ...Object.keys(bundle.runtimes)
+            .filter(name => held.has(name))
+            .map(name => ({
+              path: `the runtime ${name}`,
+              reason: 'this computer has a runtime of another tool stored under that name',
+            })),
+        ],
+      },
+    };
+  }
+  /** A copy never takes away what another tool's runtime here starts with: the copy itself cannot see that it is used. */
+  private assertCopySpares(change: Extract<AccountChange, { kind: 'clone.import' }>): void {
+    const natives = this.nativeFiles();
+    if (natives.length === 0) return;
+    const shown = (file: RuntimeFile, name: string) => file.label ?? name;
+    if (change.mode === 'replace')
+      refused(
+        `Replacing everything would take away what ${natives.map(([name, file]) => shown(file, name)).join(', ')} starts with. Add the copy alongside instead.`,
+      );
+    for (const [name, file] of natives)
+      for (const ref of [
+        `profile/${file.profile}`,
+        ...(this.deps.kernel.config.collection(profileItems).get(file.profile)?.contents ?? []),
+      ])
+        if (change.decisions?.[ref] === 'remove')
+          refused(`${shown(file, name)} still uses ${ref}, so it cannot be removed. Keep it, then copy again.`);
+  }
   /** Whether the harness's own CLI holds its sign-in for the whole machine (`HarnessRuntimeDescriptor.signIn`): no login record. */
   private machineSignIn(key: string | undefined): boolean {
     return key !== undefined && this.registered(key)?.runtime.signIn === 'machine';
@@ -371,7 +432,7 @@ export class GenericRuntimes {
     const reason = activeOff
       ? `${name} is switched off`
       : login?.status.word === 'needs_sign_in'
-        ? `Login ${file.login} needs sign-in`
+        ? `Login ${file.login} needs ${login.store === 'environment' ? 'a key' : 'sign-in'}`
         : models.choices.length === 0
           ? `${registered.label} has no models available`
           : !installed.found
@@ -996,6 +1057,10 @@ export class GenericRuntimes {
             supportedKindOfKey(change.component.harness) === undefined
           )
             return unsupported(this.require(change.component.harness).label);
+          if (change.kind === 'clone.import') {
+            this.assertCopySpares(change);
+            return await base.catalog.propose(this.forThisMachine(change), caller);
+          }
           if (change.kind === 'setup.import' && change.include?.some(key => supportedKindOfKey(key) === undefined))
             return unsupported('This harness');
           return await base.catalog.propose(change, caller);
@@ -1052,15 +1117,26 @@ export class GenericRuntimes {
       }),
       setup: overlay(base.setup, {
         exportBundle: async () => {
-          const native = (await this.views())[0];
-          if (native !== undefined) return unsupported(native.harnessDisplayName ?? native.harness);
-          return await base.setup.exportBundle();
+          const natives = await this.views();
+          const [first] = natives;
+          // Nothing of Claude's or Codex's to copy: say what is here, never that the machine is not set up.
+          if (first !== undefined && (await base.catalog.runtimes()).runtimes.length === 0)
+            return unsupported(first.harnessDisplayName ?? first.harness);
+          const bundle = await base.setup.exportBundle();
+          // A copy carries Claude's and Codex's runtimes only; each other one is named with its reason, so none is lost unsaid.
+          return {
+            ...bundle,
+            notCopied: [
+              ...bundle.notCopied,
+              ...natives.map(row => ({
+                path: `the runtime ${row.label ?? row.name}`,
+                reason: `${row.harnessDisplayName ?? row.harness} runtimes are not copied yet; add it there by hand`,
+              })),
+            ],
+          };
         },
-        reviewClone: async (request, governance) => {
-          const native = (await this.views())[0];
-          if (native !== undefined) return unsupported(native.harnessDisplayName ?? native.harness);
-          return await base.setup.reviewClone(request, governance);
-        },
+        reviewClone: async (request, governance) =>
+          await base.setup.reviewClone(this.forThisMachine(request), governance),
         scan: async options => {
           const old = await base.setup.scan(options);
           const tools = await Promise.all(

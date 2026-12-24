@@ -343,7 +343,7 @@ export interface TestHostOptions {
   /**
    * The state home `kernel.paths.stateHomeHolding` judges against, a folder on the REAL disk: the production fence
    * (name, link hops, real path, identity) runs over it, so a test plants real folders and links. Default: none
-   * (the world has no home, so nothing is held). `stateHomeHolding` below wins when given.
+   * (only the world's own session folders are held, by `fenceHome`). `stateHomeHolding` below wins when given.
    */
   readonly stateHome?: string;
   /** An overriding fake for `kernel.paths.stateHomeHolding`: the home name for a path it holds, `undefined` for one it does not; it may throw. */
@@ -2859,6 +2859,9 @@ async function start(world: World): Promise<TestHost> {
               },
               stateHomeHolding: async (absolutePath: string) => {
                 if (options.stateHomeHolding !== undefined) return await options.stateHomeHolding(absolutePath);
+                // The world's own session folders are in its home, as production's are; no real disk holds them.
+                if (absolutePath.startsWith('/sessions/'))
+                  return options.stateHome ?? options.fenceHome ?? '/test-home';
                 if (options.stateHome === undefined) return undefined;
                 return await stateHomeHolding(
                   nodeFs(() => 'x'),

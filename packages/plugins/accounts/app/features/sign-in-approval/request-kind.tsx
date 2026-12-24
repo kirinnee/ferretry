@@ -8,7 +8,8 @@
  * - EVERY CARD OPENS WITH ONE LINE saying which ferret wants which account, on which site and profile. Its words are facts
  *   the daemon told this app (an approval, an account list), never the ask's text. A fact that cannot be read now (the
  *   machine wants the owner's unlock) leaves its part out: the line still names the ferret, and the card inside says why.
- * - A PHONE APPROVAL is rank 0 (it expires in seconds, like a typed code); a recipe or a key can wait (rank 1).
+ * - WITH AGENDA OFF there is no such list: phone approvals and device codes are read from Accounts' own routes (`without-agenda.tsx`).
+ * - A PHONE APPROVAL and A DEVICE CODE are rank 0 (they run out within minutes, like a typed code); a recipe or a key can wait (rank 1).
  *
  * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself. Task plans and
  * rule suggestions stay on the ask page; so does everything the Agenda answers alone.
@@ -16,6 +17,7 @@
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import {
   type BackgroundViewProps,
+  DaemonCallError,
   type RequestCard,
   type RequestKind,
   usePasskeyAsk,
@@ -23,12 +25,14 @@ import {
 } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useMemo } from 'react';
-import type { AccountList } from '../../../contract/routes/index.ts';
+import type { AccountList, DeviceCode } from '../../../contract/routes/index.ts';
 import { bindPasskeys, type AccountsPasskeys } from '../../passkeys.ts';
 import { accountTitle } from '../../lib/accounts-screen.ts';
 import { recipeCardModel } from '../../lib/recipe-proposal-card.ts';
+import { isStepUpRefusal } from '../../lib/step-up-refusal.ts';
 import {
   accountsRows,
+  deviceCodeTitle,
   FERRETS_ROUTE,
   ferretLabel,
   ferretNames,
@@ -45,15 +49,17 @@ import {
   requestRank,
 } from '../../lib/sign-in-request.ts';
 import type { AccountsClient } from '../../shell.tsx';
-import { listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
+import { listDeviceCodes, listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
 import { TwoFactorSeedHost } from '../two-factor/two-factor-seed-host.tsx';
 import { CopySaveHost } from './copy-save-host.tsx';
+import { DeviceCodeHost } from './device-code-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
 import { signInGrantKind } from './sign-in-grant-kind.tsx';
 import { passwordChangeKind } from './password-change-kind.tsx';
 import { signInStopKind } from './sign-in-stop-kind.tsx';
 import { sshGrantKind } from './ssh-grant-kind.tsx';
+import { cardsWithoutAgenda, pluginIsPaused } from './without-agenda.tsx';
 import { RecipeProposalHost } from './recipe-proposal-host.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -68,6 +74,8 @@ interface Listed {
 interface Found {
   readonly names: ReadonlyMap<string, string>;
   readonly approvals: readonly { readonly id: string; readonly facts: RequestFacts }[];
+  /** The device codes the daemon holds (none for a device that may not read them); absent when the read failed. */
+  readonly codes: readonly DeviceCode[] | undefined;
   readonly accounts: AccountList | undefined;
 }
 
@@ -99,9 +107,12 @@ function draw(
   const ferret = listed.row.from ?? listed.row.about?.ref ?? '';
   return (
     <div className="flex min-w-0 flex-col gap-3" data-request-card={ref.kind}>
-      <RequestHeader facts={facts} />
+      {/* A device code's own card says who asked, for which account and where. */}
+      {ref.kind === 'device-code' ? null : <RequestHeader facts={facts} />}
       {ref.kind === 'phone-approval' ? (
         <PhoneApprovalHost approvalId={ref.id} client={client} ferret={ferret} onDone={hooks.onDone} />
+      ) : ref.kind === 'device-code' ? (
+        <DeviceCodeHost client={client} ferret={ferret} requestId={ref.id} />
       ) : ref.kind === 'recipe-proposal' ? (
         <RecipeProposalHost client={client} onDone={hooks.onDone} proposal={ref.proposal} signIn={ref.signIn} />
       ) : ref.kind === 'copy-save' ? (
@@ -118,6 +129,10 @@ function draw(
   );
 }
 
+/** The machine will not show this to this device at all; a step-up it still waits for is not that. */
+const isDenied = (reason: unknown): boolean =>
+  reason instanceof DaemonCallError && reason.status === 403 && !isStepUpRefusal(reason);
+
 /** The kind over one machine's client. The raise key of an ask never changes, so each is read once per kind. */
 export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys['addKey']): RequestKind {
   const keys = new Map<string, string | undefined>();
@@ -129,7 +144,14 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
   };
   return {
     list: async () => {
-      const page = await client.call(REQUEST_LIST_ROUTE, { query: REQUEST_LIST_QUERY, quiet: true });
+      let page: unknown;
+      try {
+        page = await client.call(REQUEST_LIST_ROUTE, { query: REQUEST_LIST_QUERY, quiet: true });
+      } catch (reason) {
+        // Agenda is off on this machine, so its list is not served: the cards nothing else would say are read from Accounts' own routes.
+        if (pluginIsPaused(reason)) return await cardsWithoutAgenda(client);
+        throw reason;
+      }
       const ours = await Promise.all(
         accountsRows(page).map(async (row): Promise<Listed | undefined> => {
           const ref = requestCardOf(await keyOf(row.ask).catch(() => undefined));
@@ -140,7 +162,7 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
       if (listed.length === 0) return [];
       // Facts are read quietly, each on its own: one the machine refuses (an unlock it waits for) leaves only its parts out.
       const wants = (kind: RequestCardRef['kind']): boolean => listed.some(each => each.ref.kind === kind);
-      const [names, approvals, accounts] = await Promise.all([
+      const [names, approvals, codes, accounts] = await Promise.all([
         client.call(FERRETS_ROUTE, { quiet: true }).then(ferretNames, () => new Map<string, string>()),
         wants('phone-approval')
           ? listPhoneApprovals(client, { quiet: true }).then(
@@ -148,13 +170,26 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
               () => [],
             )
           : [],
+        wants('device-code')
+          ? listDeviceCodes(client, { quiet: true }).then(
+              list => list.requests,
+              // A device without the grant can never see the code: no card, never an empty window.
+              reason => (isDenied(reason) ? [] : undefined),
+            )
+          : [],
         wants('recipe-proposal') || wants('two-factor-seed')
           ? readAccounts(client, { quiet: true }).catch(() => undefined)
           : undefined,
       ]);
-      const found: Found = { names, approvals, accounts };
+      const found: Found = { names, approvals, codes, accounts };
+      const codeOf = (ref: RequestCardRef): DeviceCode | undefined =>
+        ref.kind === 'device-code' ? codes?.find(each => each.id === ref.id) : undefined;
+      // A code the daemon no longer holds has nothing to draw; one that could not be read is still said.
+      const drawn = listed.filter(
+        ({ ref }) => ref.kind !== 'device-code' || codes === undefined || codeOf(ref)?.state === 'waiting',
+      );
       return await Promise.all(
-        listed.map(async (each): Promise<RequestCard> => {
+        drawn.map(async (each): Promise<RequestCard> => {
           const stage =
             each.ref.kind === 'two-factor-seed'
               ? await readSeedStage(client, undefined, each.ref.stage, { quiet: true }).catch(() => undefined)
@@ -164,9 +199,10 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
             key: each.row.ask,
             ask: each.row.ask,
             pending: true,
+            ...(each.row.type === 'notice' ? { raisedAsNotice: true as const } : {}),
             rank: requestRank(each.ref.kind),
             raisedAt: each.row.at,
-            title: REQUEST_TITLE[each.ref.kind],
+            title: each.ref.kind === 'device-code' ? deviceCodeTitle(codeOf(each.ref)) : REQUEST_TITLE[each.ref.kind],
             render: ({ onDone }) => draw(client, each, facts, { onDone }, addKey),
           };
         }),

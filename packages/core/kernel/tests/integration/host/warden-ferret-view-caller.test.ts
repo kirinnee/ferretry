@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { fakeConversation } from '../../../../../plugins/conversation/contract/testing/index.ts';
 import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
-import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
+import { StubAsksV2, StubAsksV2Store } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners, type FerretId } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -32,7 +32,10 @@ const COST = '0.45678';
 const CALLER_HEADER = 'x-test-caller';
 
 const world = async () => {
-  const asks = new StubAsksV2();
+  const told = new StubAsksV2Store();
+  // The words here are what another ferret must never read: no part of Ferretry raises them.
+  told.anyWords = true;
+  const asks = new StubAsksV2(told);
   const host = await testHost({
     everyDirectory: true,
     plugins: [

@@ -184,7 +184,7 @@ export function HandoffBody({
   handoff,
   source,
 }: {
-  readonly handoff: HandoffDocument;
+  readonly handoff: Pick<HandoffDocument, 'message' | 'attachments'>;
   readonly source: HandoffSource;
 }) {
   const stored = useMemo(
@@ -226,6 +226,39 @@ export function HandoffBody({
         </ul>
       )}
     </>
+  );
+}
+
+/**
+ * One message cut out of a turn that went through a file: its own words, and its own files. There is no document of its
+ * own to read; a file is one of this session's when its folder is an id the send names (`…/<id>/<name>`). A list that names
+ * any other file is words the person wrote, and stays words.
+ */
+export function HandoffPart({
+  draft,
+  text,
+  attachmentIds,
+  source,
+}: {
+  readonly draft: HandoffDraft;
+  readonly text: string;
+  readonly attachmentIds: readonly string[];
+  readonly source: HandoffSource;
+}) {
+  const handoff = useMemo(() => {
+    const attachments = draft.files.flatMap(({ path, mime }) => {
+      const [filename = path, folder] = path.split(/[\\/]/u).toReversed();
+      const attachmentId = attachmentIds.find(id => id === folder);
+      return attachmentId === undefined ? [] : [{ filename, mime, attachmentId }];
+    });
+    return attachments.length === draft.files.length
+      ? { message: draft.message, attachments }
+      : { message: text, attachments: [] };
+  }, [draft.message, draft.files, text, attachmentIds]);
+  return (
+    <div className="fy-handoff" data-handoff-state="read">
+      <HandoffBody handoff={handoff} source={source} />
+    </div>
   );
 }
 

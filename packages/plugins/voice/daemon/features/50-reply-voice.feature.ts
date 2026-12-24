@@ -36,7 +36,7 @@ export default {
         warn: (message, fields) => replyLog.warn(message, fields),
       },
     });
-    kernel.lifecycle.onStop(() => void reply.unload());
+    kernel.lifecycle.onStop(() => void reply.unload('stopping'));
 
     // ElevenLabs, the optional reply voice: spent through the same outbound holder as the other keys, counted per character.
     const elevenlabsLog = kernel.log.child('elevenlabs');

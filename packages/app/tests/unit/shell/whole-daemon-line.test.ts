@@ -28,7 +28,13 @@ async function opened(plugins: (request: { path: string }) => ReturnType<typeof 
   const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
   openedLists.push(daemons);
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
-  const runtime = new ShellRuntime({ appVersion: '5.0.0', surfaces: CORE, daemons, connect: async () => transport });
+  const runtime = new ShellRuntime({
+    appVersion: '5.0.0',
+    surfaces: CORE,
+    daemons,
+    connect: async () => transport,
+    openingGraceMs: 0,
+  });
   runtime.connection('d1');
   await settle();
   return runtime;

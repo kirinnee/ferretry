@@ -136,16 +136,32 @@ const world = async () => {
    * An ask the Warden did not raise: the ferret's own, added on its own board. (A daemon item whose shape nobody listed is
    * the Warden's to a ferret reader since fix 8, so a plain daemon note no longer stands for "not the Warden's".)
    */
+  // Two different questions: the daemon refuses one that looks like a question already open.
+  const PLAIN_WORDS: Record<string, readonly [string, string, string, string]> = {
+    'plain-1': [
+      'about the hat colour',
+      'The hats come in red or green',
+      'Red costs less this week',
+      'Green was asked for last year',
+    ],
+    'plain-2': [
+      'about the ladder height',
+      'Two ladders reach the roof',
+      'The tall one needs a second person',
+      'The short one stops below the gutter',
+    ],
+  };
   const plain = async (ferret: string, entry: string) => {
+    const [topic, why, remedy, premise] = PLAIN_WORDS[entry] ?? PLAIN_WORDS['plain-1']!;
     const added = await host.request('POST', `/v1/ferrets/${ferret}/agenda`, {
       headers: { [CALLER_HEADER]: ferret, 'x-fy-request-id': crypto.randomUUID() },
       body: {
         action: 'add',
-        subject: `Plain note ${entry}`,
-        why: 'A plain reason',
-        howToResolve: 'A plain remedy',
-        premise: 'A plain premise',
-        context: 'A plain context',
+        subject: `Plain note ${topic}`,
+        why,
+        howToResolve: remedy,
+        premise,
+        context: `Seen while raising ${topic}`,
         ask: { kind: 'open-question' },
       },
     });

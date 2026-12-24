@@ -37,6 +37,7 @@ import {
   ShellBuilt,
   ShellsChanged,
 } from '../../contract/index.ts';
+import { behindSentence, type LagReason, lockBehind } from './lock-lag.ts';
 import {
   buildKey,
   cacheName,
@@ -64,6 +65,14 @@ const refuse = (status: Refusal['status'], code: string, sentence: string): Outc
   refusal: { status, code, sentence },
 });
 
+/**
+ * What bringing one shell's lock up to its file came to. `changed`: the file or the lock moved while nix ran, so the result was thrown away
+ * and the caller looks anew. `behind`: no new lock, for a reason from a closed list; `heals` says whether trying again can help.
+ */
+export type LockRefresh =
+  | { readonly kind: 'current' | 'made' | 'gone' | 'changed' }
+  | { readonly kind: 'behind'; readonly reason: LagReason; readonly heals: boolean };
+
 export interface ShellsDeps {
   readonly config: ConfigPort;
   readonly state: StatePort;
@@ -71,6 +80,16 @@ export interface ShellsDeps {
   readonly clock: Pick<Clock, 'now'>;
   readonly events: EventsPort;
   readonly log: Log;
+  /** The zone a ferret's start text names a moment in; the machine's own when unbound. */
+  readonly zone?: string;
+  /**
+   * Where a program of the ferret's own client's name is found (`kernel.paths.which`: the folders asked first, then the daemon's PATH).
+   * Unbound: no check is made. A shell that brings a program of that name is SAID, because its tools win on the pane's PATH.
+   */
+  readonly client?: {
+    readonly name: string;
+    find(name: string, directories: readonly string[]): Promise<string | undefined>;
+  };
 }
 
 type Added = { readonly lock: ShellLock; readonly held: readonly string[] | undefined };
@@ -91,6 +110,12 @@ export interface ShellsService {
   relock(name: ShellName, request: ShellRelockRequest): Promise<Outcome<ShellPreview>>;
   build(name: ShellName): Promise<Outcome<ShellBuildResult>>;
   remove(name: ShellName): Promise<Outcome<ShellName>>;
+  /**
+   * Brings the lock up to the file in effect (the lock-maker's one call): a lock that is missing or behind is made, but ONLY when what
+   * nix fetched is what the owner approved (`approvedHash`), and only if the file and the lock are still what they were when the look
+   * began. Never throws for a nix failure: that is a `behind` with a reason.
+   */
+  refreshLock(name: ShellName): Promise<LockRefresh>;
   /** What a launch on this runtime gets: its shell, or why it has none. Never throws. */
   launchParts(runtime: string | undefined): Promise<readonly LaunchPart[]>;
 }
@@ -104,9 +129,31 @@ const shellNamedBy = (runtime: string | undefined, names: ReadonlySet<string>): 
   runtime !== undefined && names.has(runtime) ? runtime : undefined;
 
 export function createShellsService(deps: ShellsDeps): ShellsService {
-  const { config, state, nix, clock, events, log } = deps;
+  const { config, state, nix, clock, events, log, client, zone } = deps;
   const building = new Map<string, Promise<Result<Readonly<Record<string, string>>, string>>>();
-  const failed = new Map<string, string>();
+  /** The build that failed, by the lock's build key: a failure belongs to THAT lock, so it goes when the lock goes or becomes another. */
+  const failed = new Map<string, NarHash>();
+  /** Why the newer lock of a shell is not there yet: told in a start's text while the lock is behind. Memory only. */
+  const lagging = new Map<string, LagReason>();
+
+  /** Whether the shell's PATH holds a program of the client's name that is not the one the daemon finds itself. A doubt (an error) is no. */
+  const bringsOwnClient = async (shellPath: string | undefined): Promise<boolean> => {
+    if (client === undefined || shellPath === undefined) return false;
+    const folders = shellPath.split(':').filter(folder => folder.startsWith('/'));
+    if (folders.length === 0) return false;
+    try {
+      const inShell = await client.find(client.name, folders);
+      // The lookup falls back to the daemon's own PATH, so it answers the daemon's own program for a shell that has none: only an
+      // answer in one of the shell's own folders, and not the file the daemon finds by itself, is the shell's.
+      return (
+        inShell !== undefined &&
+        folders.includes(inShell.slice(0, inShell.lastIndexOf('/'))) &&
+        inShell !== (await client.find(client.name, []))
+      );
+    } catch {
+      return false;
+    }
+  };
 
   const items = (): ReadonlyMap<string, ShellItem> => config.collection(SHELLS_CONFIG);
 
@@ -142,7 +189,7 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
       if (building.has(buildKey(lock))) build = 'building';
       else if (built.has(cacheName(buildKey(lock)))) build = 'built';
     }
-    if (build === 'not-built' && failed.has(name)) build = 'failed';
+    if (build === 'not-built' && lock !== undefined && failed.get(name) === buildKey(lock)) build = 'failed';
     return {
       name,
       kind: item.flake === undefined ? 'packages' : 'flake',
@@ -181,7 +228,7 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
     } else {
       nixpkgs = item.nixpkgs;
       if (nixpkgs === undefined) {
-        const metadata = await nix.flakeMetadata('nixpkgs');
+        const metadata = await nix.defaultNixpkgs();
         if (!metadata.ok) return refuse(422, SHELL_CODES.invalid, `nixpkgs: ${metadata.error}`);
         nixpkgs = { rev: metadata.value.rev, narHash: metadata.value.narHash };
       }
@@ -231,7 +278,7 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
     if (hit !== undefined) return { ok: true, value: { env: Object.fromEntries(hit), outcome: 'cached' } };
     const built = await runBuild(lock);
     if (!built.ok) {
-      failed.set(name, built.error);
+      failed.set(name, key);
       return { ok: false, error: built.error };
     }
     failed.delete(name);
@@ -317,8 +364,10 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
         );
       const before = await lockOfName(name);
       const moved = changedFrom(before, resolved.value.lock);
-      // A pinned source cannot move: a different hash means the address now names other bytes, so nothing is written.
-      if (moved !== undefined && !item.floating)
+      // A pinned source cannot move: another hash under the SAME file means the address now names other bytes, so nothing is written.
+      // A file that names something else than the lock (another revision, another nixpkgs) is an edit: its hash goes to the owner below.
+      const { approvedHash: _approved, ...content } = item;
+      if (moved !== undefined && !item.floating && before !== undefined && !lockBehind(content, before))
         return refuse(
           409,
           SHELL_CODES.hashChanged,
@@ -379,6 +428,52 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
       return done(name);
     },
 
+    async refreshLock(name) {
+      const item = items().get(name);
+      if (item === undefined) {
+        lagging.delete(name);
+        return { kind: 'gone' };
+      }
+      const before = await lockOfName(name);
+      if (before !== undefined && !lockBehind(item, before)) {
+        lagging.delete(name);
+        return { kind: 'current' };
+      }
+      const behind = (reason: LagReason, heals: boolean): LockRefresh => {
+        lagging.set(name, reason);
+        return { kind: 'behind', reason, heals };
+      };
+      if (!(await nix.facts()).present) return behind('no-nix', false);
+      // Only what the owner approved is ever made: with no approval on the file there is nothing to compare, so nothing is fetched.
+      if (item.approvedHash === undefined) return behind('waits-for-you', false);
+      const resolved = await resolve(name, item);
+      if (!resolved.ok)
+        return behind(
+          resolved.refusal.code === SHELL_CODES.unlocked ? 'waits-for-you' : 'failed',
+          resolved.refusal.code !== SHELL_CODES.unlocked,
+        );
+      if (narHashOf(resolved.value.lock) !== item.approvedHash) return behind('waits-for-you', false);
+      // A lock is there already: the new one is BUILT first (outside every start), and only a build that worked replaces it. A typo in a
+      // package name needs no network to lock, so without this the old lock would go and only the next start would fail, without its shell.
+      if (before !== undefined && !(await environment(name, resolved.value.lock)).ok)
+        return behind('cannot-build', true);
+      // Right before the write: the same item still in effect, byte for byte, and the same lock there. Gone or edited meanwhile = this
+      // result is thrown away (a removal wins); a lock somebody made meanwhile (an add or a relock) is theirs, never two fighting.
+      const now = items().get(name);
+      if (now === undefined) return { kind: 'gone' };
+      if (JSON.stringify(now) !== JSON.stringify(item)) return { kind: 'changed' };
+      if (JSON.stringify(await lockOfName(name)) !== JSON.stringify(before)) return { kind: 'changed' };
+      await state.write(SHELLS_LOCKS, resolved.value.lock, name);
+      // A removal that landed between the check and the write must still win: the lock it left behind goes.
+      if (items().get(name) === undefined) {
+        await state.remove(SHELLS_LOCKS, name);
+        lagging.delete(name);
+        return { kind: 'gone' };
+      }
+      lagging.delete(name);
+      events.publish(ShellsChanged, { name });
+      return { kind: 'made' };
+    },
     async launchParts(runtime) {
       const name = shellNamedBy(runtime, new Set(items().keys()));
       if (name === undefined) return [];
@@ -396,7 +491,31 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
         if (lock === undefined) return without('it has not been locked');
         const built = await environment(name, lock);
         if (!built.ok) return without('it could not be built');
-        return [{ kind: 'shell', name, env: built.value.env }];
+        const shell: LaunchPart = { kind: 'shell', name, env: built.value.env };
+        // A lock that is behind its file starts the LAST GOOD version and says so: judged without the network, never waiting for the maker.
+        const item = items().get(name);
+        const behind: readonly LaunchPart[] =
+          item !== undefined && lockBehind(item, lock)
+            ? [
+                {
+                  kind: 'instruction',
+                  id: `shell-${name}-is-behind`,
+                  text: behindSentence(name, lock, lagging.get(name) ?? 'not-made', client?.name ?? 'fy', zone),
+                },
+              ]
+            : [];
+        if (!(await bringsOwnClient(built.value.env['PATH']))) return [shell, ...behind];
+        log.warn('a shell brings its own client', { shell: name });
+        return [
+          shell,
+          ...behind,
+          {
+            kind: 'instruction',
+            // The launch record keeps an entry's NAME and size, never its text: the name is what a person reads there.
+            id: `shell-${name}-has-its-own-${client?.name}`,
+            text: `The shell "${name}" has its own ${client?.name}, so this ferret may not reach this machine.`,
+          },
+        ];
       } catch (error) {
         log.warn('a shell could not be prepared for a launch', {
           shell: name,

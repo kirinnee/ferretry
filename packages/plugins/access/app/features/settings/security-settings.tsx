@@ -24,7 +24,8 @@
 import { Loading } from '@ferretry/app/ui';
 import type { PasskeysView } from '../../../contract/index.ts';
 import { Plus } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 
 import {
   confirmExistingSentence,
@@ -189,28 +190,23 @@ export function SecuritySurface({
   // no daemon at all, because a paired browser is answered only inside its own session.
   const routedClient = useDaemonClient();
   const createClient = injectedClient ?? routedClient;
-  const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
-  useEffect(() => {
-    let current = true;
-    setLoaded({ kind: 'loading' });
-    setFailure(null);
-    void createClient(connection)
-      .then(async client => ({ client, view: await fetchPasskeys(client) }))
-      .then(
-        ({ client, view }) => {
-          if (current) setLoaded({ kind: 'ready', client, view });
-        },
-        () => {
-          if (current) setLoaded({ kind: 'failed' });
-        },
-      );
-    return () => {
-      current = false;
-    };
+  // Read on the triggers it always was, BEHIND what stands: the passkeys already drawn are not emptied while the machine
+  // is asked again, and what it now says replaces them.
+  const read = useCallback(async () => {
+    const client = await createClient(connection);
+    return { client, view: await fetchPasskeys(client) };
   }, [connection, createClient]);
+  const page = useQuietRead(String(connection.daemonId), read);
+  const { begin, commit } = page;
+  const loaded: Loaded =
+    page.state.kind === 'ready'
+      ? { kind: 'ready', client: page.state.value.client, view: page.state.value.view }
+      : page.state.kind === 'failed'
+        ? { kind: 'failed' }
+        : { kind: 'loading' };
 
   const add = useCallback(async () => {
     if (loaded.kind !== 'ready') return;
@@ -226,12 +222,13 @@ export function SecuritySurface({
       return;
     }
     try {
-      setLoaded({ kind: 'ready', client, view: await fetchPasskeys(client) });
+      const ticket = begin();
+      commit(ticket, { client, view: await fetchPasskeys(client) }, false);
     } catch {
       setFailure(REFRESH_FAILURE);
     }
     setBusy(false);
-  }, [connection.daemonId, credentials, loaded, origin, supported]);
+  }, [connection.daemonId, credentials, loaded, origin, begin, commit, supported]);
   return (
     <AccessTab name="security">
       {loaded.kind === 'ready' ? (
@@ -253,7 +250,7 @@ export function SecuritySurface({
           {LOAD_FAILURE}
         </Notice>
       )}
-      <SecuritySettingsBlock connection={connection} createClient={createClient} />
+      <SecuritySettingsBlock key={String(connection.daemonId)} connection={connection} createClient={createClient} />
     </AccessTab>
   );
 }

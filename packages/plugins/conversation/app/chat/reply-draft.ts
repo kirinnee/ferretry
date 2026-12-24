@@ -14,6 +14,7 @@
  * render the real message appears: no duplicate, no flicker, no gap.
  */
 import { applyDraftPiece, type SessionReplyDraft } from '@ferretry/core-ferrets/contract';
+import { normalizeForCover } from '@ferretry/std';
 import type { HeldInTurn } from './held-in-turn.ts';
 import { isSpokenInPlace } from './ledger-placement.ts';
 import { anchorSendRow, isHeldByHarness, type SendAnchors } from './send-anchors.ts';
@@ -30,11 +31,16 @@ export interface HeldDraft {
   readonly text: string;
   /** The daemon said the draft is over (landed, interrupted or gone). */
   readonly ended?: true;
-  /** When the chat heard it end (ms). */
+  /** When the chat heard it end, on the stream's own clock (`heard` in `live-ferret-stream.ts`). */
   readonly endedAt?: number;
+  /**
+   * The stream dropped while it grew, and no newer stream has named it since: the words stay, and can lack the ones written while it
+   * was away. With `ended`, the new stream was silent about it.
+   */
+  readonly dropped?: true;
 }
 
-/** An ended draft the transcript never covered (an interrupted turn) goes this long after it ended. */
+/** An ended draft the transcript never covered (an interrupted turn) goes once the machine was heard for this long after. */
 export const DRAFT_LINGER_MS = 10_000;
 
 /** How many characters of the draft's start the covering message must match (after normalising). */
@@ -77,9 +83,6 @@ export const reduceDraft = (held: HeldDraft | null, frame: SessionReplyDraft, no
   return frame.from === 0 ? { id: frame.id, ...turnOf(frame), ...afterOf(null, frame), text: frame.text } : held;
 };
 
-/** Lowercase letters and digits only: what two renderings of one message have in common (markdown marks, wraps, spacing go). */
-export const normalizeForCover = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/gu, '');
-
 /**
  * The rows that open a turn: the person's message, or a send of theirs still landing (its ledger row) that the chat
  * already held when it first held the draft (`before`). A send made WHILE the reply grows is not the turn's opener: the
@@ -98,7 +101,7 @@ interface DraftNote {
   readonly before: ReadonlySet<string>;
   /** The row that covered this draft. Once set it is never replaced, and no other draft may take that row. */
   readonly covering?: string;
-  /** The row ids the chat held when it first drew the draft ended: a turn-opening row beyond them means the turn moved on. */
+  /** The row ids the chat held when it first drew the draft ended, or dropped: a turn-opening row beyond them means the turn moved on. */
   readonly rowsAtEnd?: ReadonlySet<string>;
   /** The draft proves THIS held send was taken up, even before the independent fate poll arrives. */
   readonly sendId?: string;
@@ -107,7 +110,35 @@ interface DraftNote {
   readonly turn?: string;
   /** Lets a newly arriving covering row retire the preceding draft in the same read as a new draft. Dropped once covered. */
   readonly text?: string;
+  /** When the turn's next block took this uncovered draft's place in the stream (ms): its words stay until their message comes. */
+  readonly leftAt?: number;
+  /** The row ids on screen when the chat first held this draft: a reply already shown then is an earlier block's. */
+  readonly seen?: ReadonlySet<string>;
 }
+
+/**
+ * The turn's earlier blocks whose own message has not come yet: the stream went on to the next block first. They are drawn
+ * as ended drafts, above the one that grows, so words a person has read never leave before their message takes their place.
+ */
+const waitingBlocks = (
+  entries: readonly TranscriptEntry[],
+  memory: DraftMemory,
+  draft: HeldDraft,
+  taken: ReadonlySet<string>,
+  now: number,
+): readonly TranscriptEntry[] =>
+  [...memory].flatMap(([id, note]) =>
+    id !== draft.id &&
+    note.covering === undefined &&
+    note.text !== undefined &&
+    note.leftAt !== undefined &&
+    note.after !== undefined &&
+    note.turn !== undefined &&
+    note.turn === draft.turn &&
+    drawable(entries, { id, text: note.text, ended: true, endedAt: note.leftAt, after: note.after }, note, taken, now)
+      ? [{ id: draftRowId(id), kind: 'assistant' as const, text: note.text, awaitsMessage: true as const }]
+      : [],
+  );
 
 /** What the chat remembers per draft id (oldest first), so a stamp and a snapshot survive every re-read. */
 export type DraftMemory = ReadonlyMap<string, DraftNote>;
@@ -175,8 +206,18 @@ export const draftCovers = (
     );
 };
 
-/** Is the draft still worth drawing at `now` (an ended one lingers {@link DRAFT_LINGER_MS}) and has no newer turn opened since it ended? */
-const drawable = (entries: readonly TranscriptEntry[], draft: HeldDraft, note: DraftNote, now: number): boolean => {
+/**
+ * Is the draft still worth drawing at `now` (an ended one lingers {@link DRAFT_LINGER_MS}) and has no newer turn opened since it
+ * ended? A newer reply that did not match its words is taken for its message, unless it is another draft's (`taken`) or was
+ * on screen before this draft was: that one is an earlier block, and the words here still wait for theirs.
+ */
+const drawable = (
+  entries: readonly TranscriptEntry[],
+  draft: HeldDraft,
+  note: DraftNote,
+  taken: ReadonlySet<string>,
+  now: number,
+): boolean => {
   if (draft.endedAt !== undefined && now - draft.endedAt >= DRAFT_LINGER_MS) return false;
   const after = draft.after;
   if (
@@ -185,6 +226,8 @@ const drawable = (entries: readonly TranscriptEntry[], draft: HeldDraft, note: D
     entries.some(
       entry =>
         entry.kind === 'assistant' &&
+        !taken.has(entry.id) &&
+        note.seen?.has(entry.id) !== true &&
         entry.version !== undefined &&
         (entry.version.epoch > after.epoch || (entry.version.epoch === after.epoch && entry.version.seq > after.seq)),
     )
@@ -195,7 +238,12 @@ const drawable = (entries: readonly TranscriptEntry[], draft: HeldDraft, note: D
   const atEnd = note.rowsAtEnd;
   return (
     atEnd === undefined ||
-    !entries.some(entry => (entry.kind === 'user' || entry.kind === 'ledger') && !atEnd.has(entry.id))
+    !entries.some(
+      entry =>
+        // A message sent while the stream is away opens no turn until the transcript holds it.
+        (entry.kind === 'user' || (entry.kind === 'ledger' && (draft.dropped !== true || draft.ended === true))) &&
+        !atEnd.has(entry.id),
+    )
   );
 };
 
@@ -205,16 +253,20 @@ export interface DrawnRows {
 }
 
 /**
- * The index to put the draft at: after the last row that is not an undelivered send's ledger row — and after the SPOKEN
+ * The index to put the draft at: after the last row that is not an undelivered send's ledger row, after the send this draft
+ * answers (`sendId`) — and after the SPOKEN
  * turns the ferret is taking up (`isSpokenInPlace`) that follow it, which are part of the conversation: the reply to
  * one is always below it, a draft included. A spoken turn the harness HOLDS is a trailing send like a typed one, and the
  * walk stops at the first trailing send, so no turn sent after an earlier typed one is drawn above it.
  */
 const draftSlot = (entries: readonly TranscriptEntry[], sendId?: string): number => {
-  let slot = entries.findLastIndex(entry => entry.kind !== 'ledger') + 1;
+  let slot =
+    entries.findLastIndex(
+      entry => entry.kind !== 'ledger' || (sendId !== undefined && entry.ledger?.sendId === sendId),
+    ) + 1;
   while (slot < entries.length) {
     const { ledger } = entries[slot] ?? {};
-    if (ledger === undefined || (ledger.sendId !== sendId && !isSpokenInPlace(ledger))) break;
+    if (ledger === undefined || !isSpokenInPlace(ledger)) break;
     slot += 1;
   }
   return slot;
@@ -261,6 +313,9 @@ export const withDraft = (
   if (draft !== null) {
     let known = remembered.get(draft.id);
     if (known === undefined) {
+      // The next block took the stream over: the one before it now waits for its message.
+      for (const [id, old] of remembered)
+        if (old.text !== undefined && old.leftAt === undefined) remembered.set(id, { ...old, leftAt: now });
       // Only a SENDING or QUEUED send can be taken up: a settled note (cancelled, timed out) is never what a draft proves.
       const travelling = (entry: TranscriptEntry): boolean =>
         entry.ledger !== undefined &&
@@ -275,18 +330,21 @@ export const withDraft = (
           draft.turn === undefined || (heldInTurn !== undefined && heldInTurn !== null && heldInTurn !== draft.turn)
         );
       };
-      const lastTurn = [...remembered.values()].at(-1)?.turn;
-      const sameTurn = draft.turn !== undefined && lastTurn === draft.turn;
+      const previous = [...remembered.values()].at(-1);
+      const sameTurn = draft.turn !== undefined && previous?.turn === draft.turn;
       const earlierOpen = [...remembered.values()].some(
         old => old.covering === undefined && old.rowsAtEnd === undefined,
       );
       const takenSends = new Set(
         [...remembered.values()].flatMap(old => (old.sendId === undefined ? [] : [old.sendId])),
       );
+      // A message proved in the transcript that no reply was seen for yet is what this reply answers, spoken or typed: the
+      // proof can reach this device before the transcript row does.
       const active = entries.findLast(
         (entry, index) =>
           entry.ledger !== undefined &&
-          isSpokenInPlace(entry.ledger) &&
+          entry.settled === undefined &&
+          (isSpokenInPlace(entry.ledger) || entry.ledger.fate === 'delivered') &&
           !takenSends.has(entry.ledger.sendId) &&
           !entries
             .slice(0, index)
@@ -306,18 +364,21 @@ export const withDraft = (
             ));
       known = {
         before: beforeDraft(entries, draft),
+        // One first heard as ended may already have its message on screen.
+        ...(draft.ended === true ? {} : { seen: idsOf(entries) }),
         ...(draft.after === undefined ? {} : { after: draft.after }),
         ...(held?.ledger === undefined
-          ? {}
+          ? // The next block of a turn answers the same message as the block before it.
+            sameTurn && previous?.sendId !== undefined && previous.takenAfter !== undefined
+            ? { sendId: previous.sendId, takenAfter: previous.takenAfter }
+            : {}
           : {
               sendId: held.ledger.sendId,
               takenAfter:
                 anchors.get(held.ledger.sendId) ??
-                new Set(
-                  (held === active ? entries.slice(0, entries.indexOf(held)) : entries)
-                    .filter(entry => entry.kind !== 'ledger')
-                    .map(entry => entry.id),
-                ),
+                (held === active
+                  ? idsOf(entries.slice(0, entries.indexOf(held)))
+                  : idsOf(entries.filter(entry => entry.kind !== 'ledger'))),
             }),
       };
     }
@@ -334,13 +395,15 @@ export const withDraft = (
     const coveringId = covering?.id ?? known.covering;
     note = {
       before: known.before,
+      ...(known.seen === undefined || coveringId !== undefined ? {} : { seen: known.seen }),
       ...(known.after === undefined ? {} : { after: known.after }),
       ...(draft.turn === undefined ? {} : { turn: draft.turn }),
       ...(coveringId === undefined ? { text: draft.text } : {}),
       ...(known.sendId === undefined ? {} : { sendId: known.sendId }),
       ...(known.takenAfter === undefined ? {} : { takenAfter: known.takenAfter }),
       ...(coveringId === undefined ? {} : { covering: coveringId }),
-      ...(draft.ended === true ? { rowsAtEnd: known.rowsAtEnd ?? idsOf(entries) } : {}),
+      ...(draft.ended === true || draft.dropped === true ? { rowsAtEnd: known.rowsAtEnd ?? idsOf(entries) } : {}),
+      ...(draft.endedAt === undefined ? {} : { leftAt: draft.endedAt }),
     };
     remembered.delete(draft.id);
     remembered.set(draft.id, note);
@@ -360,9 +423,17 @@ export const withDraft = (
           const speechId = speech.get(entry.id);
           return speechId === undefined ? entry : { ...entry, speechId };
         });
-  if (draft === null || note === undefined || covering !== undefined || !drawable(entries, draft, note, now))
-    return { entries: stamped, memory: remembered };
-  const row: TranscriptEntry = { id: draftRowId(draft.id), kind: 'assistant', text: draft.text };
+  if (draft === null || note === undefined) return { entries: stamped, memory: remembered };
+  const taken = new Set(speech.keys());
+  const rows: TranscriptEntry[] = [...waitingBlocks(entries, remembered, draft, taken, now)];
+  if (covering === undefined && drawable(entries, draft, note, taken, now))
+    rows.push({
+      id: draftRowId(draft.id),
+      kind: 'assistant',
+      text: draft.text,
+      ...(draft.dropped === true ? { awaitsMessage: true as const } : {}),
+    });
+  if (rows.length === 0) return { entries: stamped, memory: remembered };
   const slot = draftSlot(stamped, note.sendId);
-  return { entries: [...stamped.slice(0, slot), row, ...stamped.slice(slot)], memory: remembered };
+  return { entries: [...stamped.slice(0, slot), ...rows, ...stamped.slice(slot)], memory: remembered };
 };

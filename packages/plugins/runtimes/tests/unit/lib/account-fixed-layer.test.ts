@@ -712,14 +712,12 @@ describe('hypermedia teaching', () => {
       '```tierlist',
       '```alignment',
       '```mermaid',
-      '```animation',
-      '`3d`',
       '@step',
-      ':::tabs',
-      ':::accordion',
       ':::human',
     ])
       should(teaching).containEql(part);
+    // The app still shows an animation, tabs and an accordion as code (held-fence-parse.ts), so none is taught.
+    for (const held of ['animation', ':::tabs', ':::accordion']) should(teaching).not.containEql(held);
     // Durian's `chart` fence and the `codewalk` are held as code, so neither is taught as a part (the chart that draws is the
     // fy-render one, which the prompt says in so many words).
     should(teaching).not.containEql('```chart');
@@ -750,7 +748,7 @@ describe('hypermedia teaching', () => {
     // agenda, tasks, the Board, PR text and the standalone All-queues page show the block as code, so the teaching
     // names the Queue panel and must not promise any of the others.
     should(teaching).containEql(
-      "Draws in chat and the ferret's Queue panel; agenda, tasks, Board, PRs, All queues show code; never in files, docs, commits.",
+      "fy-render draws in chat and the ferret's Queue panel only; agenda and tasks draw the other parts and show fy-render as code; never in files, docs, commits.",
     );
     should(teaching).containEql('Queue panel');
     should(teaching).not.containEql('Chat only');
@@ -788,7 +786,7 @@ describe('Pack mode teaching', () => {
     for (const step of [
       '`zz recommend`',
       '`zz new --runtime',
-      '`zz new --auto',
+      'lists usable models, most quota first, with start commands.',
       '--name "<short task title>"',
       '`zz wait <id>`',
       'Done ends a helper; to go on: `zz resume <id> "<message>"`.',
@@ -798,6 +796,9 @@ describe('Pack mode teaching', () => {
       '`zz stop children',
     ])
       should(teaching).containEql(step);
+    // `fy new --auto` cannot choose yet: the prompt must not promise that Ferretry chooses.
+    should(teaching).not.containEql('--auto');
+    should(teaching).not.containEql('Ferretry chooses');
     for (const code of [
       'out_of_quota',
       'not_logged_in',
@@ -1002,15 +1003,28 @@ describe('AGENT_TOOLS_INSTRUCTION — phone prompts', () => {
   });
 });
 
-describe('AGENT_TOOLS_INSTRUCTION — rebase before push', () => {
-  it('should tell every agent to rebase its own branch before a push, and merge on a shared one', () => {
+describe('HYPERMEDIA_INSTRUCTION — only parts the app draws', () => {
+  it('should not teach a part the app still shows as code (animation, tabs, accordion)', () => {
+    // Act
+    const text = HYPERMEDIA_INSTRUCTION('fy');
+
+    // Assert: the app holds these three as code (conversation/app/hypermedia/held-fence-parse.ts)
+    should(text).not.containEql('animation');
+    should(text).not.containEql(':::tabs');
+    should(text).not.containEql(':::accordion');
+  });
+});
+
+describe('AGENT_TOOLS_INSTRUCTION — bring a branch up to the base before a push', () => {
+  it('should say rebase a never-pushed branch, merge the base into a pushed one, and never force-push a branch somebody has read', () => {
     // Act
     const text = AGENT_TOOLS_INSTRUCTION;
 
     // Assert
     should(text).containEql(
-      'Before every push, rebase your own branch onto the latest base (`git fetch && git rebase origin/<base>`) and push with `--force-with-lease`; never rewrite main, a release or integration branch, or a branch another PR stacks on: merge the base into those.',
+      'Before every push, bring your branch up to the latest base: rebase if it was never pushed, otherwise merge the base in. Never force-push a branch somebody has read.',
     );
+    should(text).not.containEql('--force-with-lease');
   });
 });
 

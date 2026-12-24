@@ -8,7 +8,7 @@ import { hostnameOfSshConfig, onceEach, sshHostOf } from '../../../daemon/featur
 
 const AT = '2026-12-12T00:00:00.000Z' as Instant;
 const HOME = '/home/me';
-const P = `${HOME}/nitroso`;
+const P = `${HOME}/lantern`;
 
 /** What a checkout holds: its `origin` URL, or the `gitdir:` line a linked work tree keeps in its `.git` file. */
 type Checkout = { readonly origin?: string; readonly gitFile?: string };
@@ -65,17 +65,17 @@ const flat = (names: readonly string[], origin: (name: string) => string | undef
   return { tree, checkouts };
 };
 
-const NICKNAMES: Record<string, string> = { 'github-atomi': 'github.com', 'github-durian': 'github.com' };
+const NICKNAMES: Record<string, string> = { 'github-acorn': 'github.com', 'github-durian': 'github.com' };
 const hostOf = async (alias: string) => NICKNAMES[alias] ?? null;
 
 describe('a nickname host reads as GitHub', () => {
   test('every SSH spelling carries its nickname; a plain https remote does not', () => {
-    expect(parseGitRemote('github-atomi:AtomiCloud/nitroso.zinc.git')).toEqual({
-      host: 'github-atomi',
-      repo: 'AtomiCloud/nitroso.zinc',
+    expect(parseGitRemote('github-acorn:AcmeHarbor/lantern.zinc.git')).toEqual({
+      host: 'github-acorn',
+      repo: 'AcmeHarbor/lantern.zinc',
       ssh: true,
     });
-    expect(parseGitRemote('git@github-atomi:AtomiCloud/nitroso.zinc.git')?.host).toBe('github-atomi');
+    expect(parseGitRemote('git@github-acorn:AcmeHarbor/lantern.zinc.git')?.host).toBe('github-acorn');
     expect(parseGitRemote('ssh://git@github-durian/ProtoDurian/app')).toEqual({
       host: 'github-durian',
       repo: 'ProtoDurian/app',
@@ -105,10 +105,10 @@ describe('a nickname host reads as GitHub', () => {
     });
   });
   test('a nickname that ssh resolves to github.com is GitHub; one it cannot resolve, or that is elsewhere, is left as written', async () => {
-    expect(await describeRemoteVia('git@github-atomi:AtomiCloud/nitroso.git', hostOf)).toEqual({
-      remote: 'https://github.com/AtomiCloud/nitroso',
+    expect(await describeRemoteVia('git@github-acorn:AcmeHarbor/lantern.git', hostOf)).toEqual({
+      remote: 'https://github.com/AcmeHarbor/lantern',
       provider: 'github',
-      via: 'github-atomi',
+      via: 'github-acorn',
     });
     expect(await describeRemoteVia('ssh://git@github-durian/ProtoDurian/app', hostOf)).toEqual({
       remote: 'https://github.com/ProtoDurian/app',
@@ -149,7 +149,7 @@ describe('a nickname host reads as GitHub', () => {
       },
     } as unknown as Parameters<typeof sshHostOf>[0];
     const once = onceEach(sshHostOf(spawn));
-    expect(await Promise.all([once('github-atomi'), once('github-atomi'), once('github-atomi')])).toEqual([
+    expect(await Promise.all([once('github-acorn'), once('github-acorn'), once('github-acorn')])).toEqual([
       'github.com',
       'github.com',
       'github.com',
@@ -157,7 +157,7 @@ describe('a nickname host reads as GitHub', () => {
     expect(await once('failing')).toBeNull();
     expect(await once('broken')).toBeNull();
     expect(calls).toEqual([
-      ['ssh', '-G', 'github-atomi'],
+      ['ssh', '-G', 'github-acorn'],
       ['ssh', '-G', 'failing'],
       ['ssh', '-G', 'broken'],
     ]);
@@ -165,16 +165,16 @@ describe('a nickname host reads as GitHub', () => {
 });
 
 describe('checkouts of one repository are one repository', () => {
-  test('a fixture shaped like nitroso: 4 repos in 9 checkouts, nicknames read as GitHub', async () => {
+  test('a fixture shaped like lantern: 4 repos in 9 checkouts, nicknames read as GitHub', async () => {
     const origins: Record<string, string> = {
-      zinc: 'git@github-atomi:AtomiCloud/nitroso.zinc.git',
-      'zinc-2': 'git@github-atomi:AtomiCloud/nitroso.zinc.git',
-      'zinc-3': 'https://github.com/atomicloud/NITROSO.zinc',
-      helium: 'git@github-atomi:AtomiCloud/nitroso.helium.git',
-      'helium-2': 'git@github-atomi:AtomiCloud/nitroso.helium.git',
-      tin: 'git@github-atomi:AtomiCloud/nitroso.tin.git',
-      'tin-2': 'git@github-atomi:AtomiCloud/nitroso.tin.git',
-      'tin-3': 'git@github-atomi:AtomiCloud/nitroso.tin.git',
+      zinc: 'git@github-acorn:AcmeHarbor/lantern.zinc.git',
+      'zinc-2': 'git@github-acorn:AcmeHarbor/lantern.zinc.git',
+      'zinc-3': 'https://github.com/acmeharbor/LANTERN.zinc',
+      helium: 'git@github-acorn:AcmeHarbor/lantern.helium.git',
+      'helium-2': 'git@github-acorn:AcmeHarbor/lantern.helium.git',
+      tin: 'git@github-acorn:AcmeHarbor/lantern.tin.git',
+      'tin-2': 'git@github-acorn:AcmeHarbor/lantern.tin.git',
+      'tin-3': 'git@github-acorn:AcmeHarbor/lantern.tin.git',
       durian: 'ssh://git@github-durian/ProtoDurian/app',
     };
     const { tree, checkouts } = flat(Object.keys(origins), name => origins[name]);
@@ -185,25 +185,25 @@ describe('checkouts of one repository are one repository', () => {
       { path: 'durian', remote: 'https://github.com/ProtoDurian/app', provider: 'github', via: 'github-durian' },
       {
         path: 'helium',
-        remote: 'https://github.com/AtomiCloud/nitroso.helium',
+        remote: 'https://github.com/AcmeHarbor/lantern.helium',
         provider: 'github',
-        via: 'github-atomi',
+        via: 'github-acorn',
         checkouts: 2,
         checkoutPaths: ['helium', 'helium-2'],
       },
       {
         path: 'tin',
-        remote: 'https://github.com/AtomiCloud/nitroso.tin',
+        remote: 'https://github.com/AcmeHarbor/lantern.tin',
         provider: 'github',
-        via: 'github-atomi',
+        via: 'github-acorn',
         checkouts: 3,
         checkoutPaths: ['tin', 'tin-2', 'tin-3'],
       },
       {
         path: 'zinc',
-        remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+        remote: 'https://github.com/AcmeHarbor/lantern.zinc',
         provider: 'github',
-        via: 'github-atomi',
+        via: 'github-acorn',
         checkouts: 3,
         checkoutPaths: ['zinc', 'zinc-2', 'zinc-3'],
       },
@@ -211,18 +211,18 @@ describe('checkouts of one repository are one repository', () => {
     expect(found.checkoutPaths).toHaveLength(9);
   });
   test('without a nickname lookup a nickname stays a host of its own: nothing is guessed', async () => {
-    const { tree, checkouts } = flat(['a', 'b'], () => 'git@github-atomi:AtomiCloud/x.git');
+    const { tree, checkouts } = flat(['a', 'b'], () => 'git@github-acorn:AcmeHarbor/x.git');
     const found = await scanRepos(P, { browser: world(tree, checkouts) });
     expect(found.repos).toEqual([
-      { path: 'a', remote: 'https://github-atomi/AtomiCloud/x', checkouts: 2, checkoutPaths: ['a', 'b'] },
+      { path: 'a', remote: 'https://github-acorn/AcmeHarbor/x', checkouts: 2, checkoutPaths: ['a', 'b'] },
     ]);
   });
   test('a group shows the remote of its first checkout by path, even when the disk lists a later one first', async () => {
     // The disk lists `zinc-2` (plain https) before `zinc` (a nickname), so zinc-2 is taken in first. The listed spelling is still zinc's.
     const origins: Record<string, string> = {
-      zinc: 'git@github-atomi:AtomiCloud/nitroso.zinc.git',
-      'zinc-2': 'https://github.com/atomicloud/nitroso.zinc',
-      'zinc-3': 'git@github-atomi:AtomiCloud/nitroso.zinc.git',
+      zinc: 'git@github-acorn:AcmeHarbor/lantern.zinc.git',
+      'zinc-2': 'https://github.com/acmeharbor/lantern.zinc',
+      'zinc-3': 'git@github-acorn:AcmeHarbor/lantern.zinc.git',
     };
     const { tree, checkouts } = flat(['zinc-2', 'zinc', 'zinc-3'], name => origins[name]);
     const found = await scanRepos(P, {
@@ -232,9 +232,9 @@ describe('checkouts of one repository are one repository', () => {
     expect(found.repos).toEqual([
       {
         path: 'zinc',
-        remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+        remote: 'https://github.com/AcmeHarbor/lantern.zinc',
         provider: 'github',
-        via: 'github-atomi',
+        via: 'github-acorn',
         checkouts: 3,
         checkoutPaths: ['zinc', 'zinc-2', 'zinc-3'],
       },
@@ -242,7 +242,7 @@ describe('checkouts of one repository are one repository', () => {
   });
   test('each nickname is asked about once for the whole scan, however many checkouts use it', async () => {
     const asked: string[] = [];
-    const { tree, checkouts } = flat(['a', 'b', 'c', 'd'], name => `git@github-atomi:AtomiCloud/${name}.git`);
+    const { tree, checkouts } = flat(['a', 'b', 'c', 'd'], name => `git@github-acorn:AcmeHarbor/${name}.git`);
     await scanRepos(P, {
       browser: world(tree, checkouts),
       hostOf: async alias => {
@@ -250,7 +250,7 @@ describe('checkouts of one repository are one repository', () => {
         return 'github.com';
       },
     });
-    expect(asked).toEqual(['github-atomi']);
+    expect(asked).toEqual(['github-acorn']);
   });
   test('95 checkouts of 16 repositories are not cut at 50: the cap counts repositories', async () => {
     const names = Array.from({ length: 95 }, (_, n) => `c${String(n).padStart(2, '0')}`);

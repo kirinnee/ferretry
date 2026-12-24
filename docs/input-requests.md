@@ -838,8 +838,8 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
   accepted by the same one schema and resolved to that account's **only** sign-in before any check runs; an account
   that signs in at several places is refused ("That account signs in at 2 places; name one as signIn (si*…, si*…)."),
   and one that signs in nowhere too. The audit names the sign-in it resolved to. The proposal waits on that sign-in (three at most;
-  a fourth pushes out the oldest and closes its input) and on an agenda item, "Recipe change on github.com" (the place only: agenda text is every ferret's to
-  read, so no daemon input names an account's label or username) whose context is ONE FIXED sentence ("A ferret proposed a sign-in recipe change — review it here"): the changed lines and the ferret's reason are never in the ask, because non-Warden asks pass through ferret reads, and are shown only from the owner-only accounts read below. **The input's generic answer approves nothing.** The item names the proposal (`recipe-proposal`: a sign-in id and a proposal id, kept
+  a fourth pushes out the oldest and closes its input) and on an agenda item, "Willow proposes a recipe change" with the sentence "Review the sign-in recipe change on github.com. Nothing changes until you approve it." (the place only: agenda text is every ferret's to
+  read, so no daemon input names an account's label or username) whose details are FIXED sentences (the place, and where to read the recipe): the changed lines and the ferret's reason are never in the ask, because non-Warden asks pass through ferret reads, and are shown only from the owner-only accounts read below. **The input's generic answer approves nothing.** The item names the proposal (`recipe-proposal`: a sign-in id and a proposal id, kept
   on the item as `askRef` by the daemon's Asks port when it raises the ask; a ferret's own raise cannot carry one), so the Accounts app draws the proposal's own form on it, in the chat's
   agenda and the Inbox: the account and the place, "The ferret says: …" and the WHOLE diff, all read from the owner-only
   `GET /v1/accounts` (masked there, never from the item's text), with **Approve** and **Decline**. The form's Approve sends the
@@ -1396,8 +1396,8 @@ the agenda subject and the push from the approval's own fields, and from nothing
   for every Request. No ferret, account, site or number is on the lock screen, and there are no action buttons: a push
   reaches every subscribed device, one without `secrets.use` included (secrev-1329a L7), and the owner can only tap it.
   The number, the place and the account are on the page the tap opens ([notifications](notifications.md#what-a-push-says)).
-- **Agenda subject and why:** never the number, and never the account's label, its provider or the username: the
-  place alone ("Approve on your phone: your account on company.okta.com"), because agenda text is every ferret's to
+- **Agenda title and why:** never the number, and never the account's label, its provider or the username: the
+  ferret and the place alone ("Willow needs a phone approval", "Approve only if you expected a sign-in on company.okta.com.", the whole place in the first detail), because agenda text is every ferret's to
   read. The input names the account from the approval, read on a person's route. It is a plain `info` item with a
   `phoneApproval` ref, so an older app shows it as an info input.
 - **Asked:** "Asked 14:02 by lizzette", from the approval's own `raisedAt` and `agentName`.
@@ -2078,7 +2078,7 @@ Design: [Signing in, "In a terminal"](https://ferretry-secrets.pages.dev/sign-in
 2. **Then the daemon reads the terminal** (the Vault's `terminalLook`, handed to Accounts alone: the screen and the program the KERNEL
    proved in front of it, never argv text) for up to 15 seconds until the program prints a code and an address. None: `stopped` at `run`.
 3. **One request per code, each time.** The ask on the agenda names who (the ferret, its terminal, the proved program) and for what (the
-   service). The owner opens the request and sees the **code in large type**, the service, the account and the **address as plain text** to
+   service). It is a one-off request like a phone approval, so it stands under **Needs an answer** until it ends, not only under Updates. The owner opens the request and sees the **code in large type**, the service, the account and the **address as plain text** to
    compare and open themselves: **there is no one-tap Open button**. The owner approves on their phone, at the service; **no route
    approves**, and "Not me — stop" only ends the request.
 4. **The ferret is told a request id and nothing else.** `{ status: "waiting", request }`; the code, the address and the account never

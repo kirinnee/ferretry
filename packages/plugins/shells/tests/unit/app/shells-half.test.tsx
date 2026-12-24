@@ -18,18 +18,30 @@ const SUMMARY = {
 
 interface Fake extends PluginClient {
   readonly calls: { route: string; init: unknown }[];
+  /** Says a `kernel.config-changed` frame to every page that subscribed. */
+  emit(frame: { plugin: string; path: string; state: string; etag: string }): void;
+  /** How many subscriptions are open now. */
+  listening(): number;
 }
 
 const fakeClient = (answers: Readonly<Record<string, unknown>>): Fake => {
   const calls: { route: string; init: unknown }[] = [];
+  const listeners = new Set<(frame: never) => void>();
   return {
     calls,
+    emit: (frame: unknown) => {
+      for (const listener of [...listeners]) (listener as (frame: unknown) => void)(frame);
+    },
+    listening: () => listeners.size,
     call: async (route: string, init?: unknown) => {
       calls.push({ route, init });
       if (!(route in answers)) throw new Error(`no answer for ${route}`);
       return answers[route];
     },
-    subscribe: () => () => {},
+    subscribe: (_event: unknown, listener: (frame: never) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   } as unknown as Fake;
 };
 
@@ -208,6 +220,323 @@ describe('adding a shell is two separate presses', () => {
     expect(posts().slice(1), 'Add sends what was looked at, once').toEqual([
       { route: 'POST /v1/shells', init: { body: request } },
     ]);
+    await view.unmount();
+  });
+});
+
+describe('a HELD save is not said to be done', () => {
+  const LOCK = {
+    format: 1,
+    name: 'web',
+    source: { kind: 'flake', ref: 'github:me/shells/abc#web', rev: 'b'.repeat(40), narHash: HASH },
+    resolvedAt: '2026-11-20T12:00:00Z',
+    floating: false,
+  };
+  const NIX = { present: true, version: '2.24.0', path: '/nix/bin/nix' };
+  // The daemon's own sentence (shellLoosens): small letter, no full stop.
+  const WAITS = 'a new shell will build packages git, jq';
+
+  const press = async (view: Awaited<ReturnType<typeof open>>, words: string) => {
+    const button = [...view.container.querySelectorAll('button')].find(each => each.textContent?.trim() === words);
+    await interact(() => must(button, words).click());
+    await settle();
+  };
+  const note = (view: Awaited<ReturnType<typeof open>>) =>
+    view.container.querySelector('[data-testid="shells-note"]')?.textContent ?? '';
+
+  it('a held relock says it is waiting for the owner, not "Re-locked", and what to do next', async () => {
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [SUMMARY] },
+      'GET /v1/shells/nix': NIX,
+      'GET /v1/shells/:name': { name: 'web', item: { packages: ['git'], floating: false }, summary: SUMMARY },
+      'POST /v1/shells/preview': { name: 'web', lock: LOCK },
+      'POST /v1/shells/:name/relock': { name: 'web', lock: LOCK, held: [WAITS] },
+    });
+    const view = await open(client);
+    await press(view, 'Resolve again');
+    await press(view, 'Re-lock it');
+    expect(note(view)).toContain('web is not pinned yet.');
+    expect(note(view)).toContain(`“${WAITS}”`);
+    expect(note(view)).toContain('Settings › Files');
+    expect(note(view)).toContain('press Resolve again on web, then Re-lock it.');
+    expect(note(view)).not.toContain('Re-locked web');
+    await view.unmount();
+  });
+
+  it('a relock that is in effect still says "Re-locked <name>."', async () => {
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [SUMMARY] },
+      'GET /v1/shells/nix': NIX,
+      'GET /v1/shells/:name': { name: 'web', item: { packages: ['git'], floating: false }, summary: SUMMARY },
+      'POST /v1/shells/preview': { name: 'web', lock: LOCK },
+      'POST /v1/shells/:name/relock': { name: 'web', lock: LOCK },
+    });
+    const view = await open(client);
+    await press(view, 'Resolve again');
+    await press(view, 'Re-lock it');
+    expect(note(view)).toBe('Re-locked web.');
+    await view.unmount();
+  });
+
+  const openWith = open;
+  const addNamed = async (view: Awaited<ReturnType<typeof open>>, name: string) => {
+    const [first, second] = view.container.querySelectorAll<HTMLInputElement>(
+      '[data-testid="shells-add"] input.kt-input',
+    );
+    for (const [input, value] of [
+      [must(first, 'the name field'), name],
+      [must(second, 'the packages field'), 'git jq'],
+    ] as const)
+      await interact(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await press(view, 'Resolve and look');
+    await press(view, 'Add it');
+  };
+
+  const addFlow = async (added: Record<string, unknown>) => {
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [] },
+      'GET /v1/shells/nix': NIX,
+      'POST /v1/shells/preview': { name: 'tools', lock: LOCK },
+      'POST /v1/shells': added,
+    });
+    const view = await open(client);
+    const field = must(
+      view.container.querySelectorAll<HTMLInputElement>('[data-testid="shells-add"] input.kt-input')[0],
+      'the name field',
+    );
+    const second = must(
+      view.container.querySelectorAll<HTMLInputElement>('[data-testid="shells-add"] input.kt-input')[1],
+      'the packages field',
+    );
+    for (const [input, value] of [
+      [field, 'tools'],
+      [second, 'git jq'],
+    ] as const)
+      await interact(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await press(view, 'Resolve and look');
+    await press(view, 'Add it');
+    return view;
+  };
+
+  it('a held add says it is waiting and NOT pinned yet, and how it gets pinned', async () => {
+    const view = await addFlow({ name: 'tools', lock: LOCK, held: [WAITS] });
+    expect(note(view)).toContain('tools is not pinned yet.');
+    expect(note(view)).toContain(`“${WAITS}”`);
+    expect(note(view)).toContain('Settings › Files');
+    expect(note(view)).toContain('press Resolve again on tools, then Re-lock it.');
+    expect(note(view)).not.toContain('Added tools');
+    await view.unmount();
+  });
+
+  const frame = (path: string, state: string, plugin = 'shells') => ({ plugin, path, state, etag: 'e1' });
+  const TOOLS_ROW = { ...SUMMARY, name: 'tools', locked: false, narHash: undefined };
+  const rows = (view: Awaited<ReturnType<typeof open>>) =>
+    [...view.container.querySelectorAll('[data-shell]')].map(row => row.getAttribute('data-shell'));
+
+  it('a held add, then the owner allows it in the card over this page: the list is read again, the row and Resolve again are there, the note no longer says waiting', async () => {
+    const answers: Record<string, unknown> = {
+      'GET /v1/shells': { shells: [] },
+      'GET /v1/shells/nix': NIX,
+      'POST /v1/shells/preview': { name: 'tools', lock: LOCK },
+      'POST /v1/shells': { name: 'tools', lock: LOCK, held: [WAITS] },
+    };
+    const client = fakeClient(answers);
+    const view = await openWith(client);
+    await addNamed(view, 'tools');
+    expect(note(view)).toContain('is not pinned yet.');
+    expect(rows(view)).toEqual([]);
+    expect(note(view)).toContain('A change is waiting');
+    // The owner presses Allow: the shell is in the file now, and the kernel says so.
+    answers['GET /v1/shells'] = { shells: [TOOLS_ROW] };
+    await interact(() => client.emit(frame('shells/tools.yaml', 'valid')));
+    await settle();
+    expect(rows(view)).toEqual(['tools']);
+    expect(
+      [...must(view.container.querySelector('[data-shell="tools"]'), 'the row').querySelectorAll('button')].map(
+        b => b.textContent,
+      ),
+    ).toContain('Resolve again');
+    expect(note(view)).toBe('tools is not pinned yet. Press Resolve again on tools, then Re-lock it.');
+    expect(note(view)).not.toContain('waiting');
+    await view.unmount();
+  });
+
+  it('a held add the owner REFUSES (frame absent): the note goes away and there is no row', async () => {
+    const answers: Record<string, unknown> = {
+      'GET /v1/shells': { shells: [] },
+      'GET /v1/shells/nix': NIX,
+      'POST /v1/shells/preview': { name: 'tools', lock: LOCK },
+      'POST /v1/shells': { name: 'tools', lock: LOCK, held: [WAITS] },
+    };
+    const client = fakeClient(answers);
+    const view = await openWith(client);
+    await addNamed(view, 'tools');
+    await interact(() => client.emit(frame('shells/tools.yaml', 'absent')));
+    await settle();
+    expect(view.container.querySelector('[data-testid="shells-note"]')).toBeNull();
+    expect(rows(view)).toEqual([]);
+    await view.unmount();
+  });
+
+  it('a held relock of a shell with NO lock yet, decided elsewhere (frame valid), says "not pinned yet", never "confirmed"', async () => {
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [SUMMARY] },
+      'GET /v1/shells/nix': NIX,
+      'GET /v1/shells/:name': { name: 'web', item: { packages: ['git'], floating: false }, summary: SUMMARY },
+      'POST /v1/shells/preview': { name: 'web', lock: LOCK },
+      'POST /v1/shells/:name/relock': { name: 'web', lock: LOCK, held: [WAITS] },
+    });
+    const view = await openWith(client);
+    await press(view, 'Resolve again');
+    await press(view, 'Re-lock it');
+    await interact(() => client.emit(frame('shells/web.yaml', 'valid')));
+    await settle();
+    expect(note(view)).toBe('web is not pinned yet. Press Resolve again on web, then Re-lock it.');
+    expect(note(view)).not.toMatch(/confirmed/u);
+    await view.unmount();
+  });
+
+  const movedFlow = async (client: Fake) => {
+    const view = await openWith(client);
+    await press(view, 'Resolve again');
+    await press(view, 'Re-lock it');
+    return view;
+  };
+  const MOVED = {
+    'GET /v1/shells': { shells: [SUMMARY] },
+    'GET /v1/shells/nix': NIX,
+    'GET /v1/shells/:name': { name: 'web', item: { packages: ['git'], floating: false }, summary: SUMMARY },
+    'POST /v1/shells/preview': { name: 'web', lock: LOCK },
+    'POST /v1/shells/:name/relock': { name: 'web', lock: LOCK, changedFrom: HASH, held: [WAITS] },
+  };
+
+  it('a held relock of a shell that HAS a lock: the old lock is named, after Allow (valid) and after Refuse (valid) alike', async () => {
+    const client = fakeClient(MOVED);
+    const view = await movedFlow(client);
+    expect(note(view)).toContain('web still uses its old lock.');
+    await interact(() => client.emit(frame('shells/web.yaml', 'valid')));
+    await settle();
+    expect(note(view)).toBe('web still uses its old lock. To use a new one, press Resolve again, then Re-lock it.');
+    await view.unmount();
+  });
+
+  it('a held frame, before or after the answer, never touches the note; absent ends it for its own shell only', async () => {
+    const client = fakeClient(MOVED);
+    const view = await movedFlow(client);
+    const held = note(view);
+    await interact(() => client.emit(frame('shells/web.yaml', 'held')));
+    await settle();
+    expect(note(view), 'a held frame of its own file leaves the note').toBe(held);
+    await interact(() => client.emit(frame('shells/other.yaml', 'absent')));
+    await settle();
+    expect(note(view), "another shell's absent frame leaves the note").toBe(held);
+    await interact(() => client.emit(frame('shells/other.yaml', 'valid')));
+    await settle();
+    expect(note(view), "another shell's valid frame leaves the note").toBe(held);
+    await interact(() => client.emit(frame('shells/web.yaml', 'absent')));
+    await settle();
+    expect(view.container.querySelector('[data-testid="shells-note"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('a held frame that comes BEFORE the add answer does not leave a wrong note behind', async () => {
+    const answers: Record<string, unknown> = {
+      'GET /v1/shells': { shells: [] },
+      'GET /v1/shells/nix': NIX,
+      'POST /v1/shells/preview': { name: 'tools', lock: LOCK },
+      'POST /v1/shells': { name: 'tools', lock: LOCK, held: [WAITS] },
+    };
+    const client = fakeClient(answers);
+    const send = client.call.bind(client) as (route: string, init?: unknown) => Promise<unknown>;
+    // The kernel says "held" while the add's own answer is still on its way.
+    client.call = (async (route: string, init?: unknown) => {
+      if (route === 'POST /v1/shells') client.emit(frame('shells/tools.yaml', 'held'));
+      return send(route, init);
+    }) as Fake['call'];
+    const view = await openWith(client);
+    await addNamed(view, 'tools');
+    expect(note(view)).toContain('tools is not pinned yet.');
+    expect(note(view)).toContain('A change is waiting');
+    await view.unmount();
+  });
+
+  it('a frame of another plugin reads nothing; a frame of another shell leaves the note; "Added" and "Re-locked" are never touched', async () => {
+    const answers: Record<string, unknown> = {
+      'GET /v1/shells': { shells: [] },
+      'GET /v1/shells/nix': NIX,
+      'POST /v1/shells/preview': { name: 'tools', lock: LOCK },
+      'POST /v1/shells': { name: 'tools', lock: LOCK, held: [WAITS] },
+    };
+    const client = fakeClient(answers);
+    const view = await openWith(client);
+    await addNamed(view, 'tools');
+    const reads = () => client.calls.filter(call => call.route === 'GET /v1/shells').length;
+    const before = reads();
+    await interact(() => client.emit(frame('usage.yaml', 'valid', 'usage')));
+    await settle();
+    expect(reads(), 'a frame of another plugin reads nothing').toBe(before);
+    const held = note(view);
+    await interact(() => client.emit(frame('shells/other.yaml', 'valid')));
+    await settle();
+    expect(reads(), 'a frame of Shells reads the list').toBe(before + 1);
+    expect(note(view), "another shell's frame leaves this note").toBe(held);
+    await view.unmount();
+
+    const added = fakeClient({ ...answers, 'POST /v1/shells': { name: 'tools', lock: LOCK } });
+    const second = await openWith(added);
+    await addNamed(second, 'tools');
+    await interact(() => added.emit(frame('shells/tools.yaml', 'valid')));
+    await settle();
+    expect(note(second)).toBe('Added tools.');
+    await second.unmount();
+  });
+
+  it('a read from a frame leaves a half-filled add form and an error on screen alone', async () => {
+    const answers: Record<string, unknown> = {
+      'GET /v1/shells': { shells: [] },
+      'GET /v1/shells/nix': NIX,
+      'POST /v1/shells/preview': { name: 'tools', lock: LOCK },
+    };
+    const client = fakeClient(answers);
+    const view = await openWith(client);
+    const field = must(
+      view.container.querySelectorAll<HTMLInputElement>('[data-testid="shells-add"] input.kt-input')[0],
+      'name',
+    );
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, 'half-typed');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // A press with nothing else filled in fails with a sentence: an error is on screen.
+    await press(view, 'Resolve and look');
+    expect(view.container.querySelector('[data-testid="shells-error"]')).not.toBeNull();
+    await interact(() => client.emit(frame('shells/x.yaml', 'valid')));
+    await settle();
+    expect(view.container.querySelector('[data-testid="shells-error"]'), 'the error stays').not.toBeNull();
+    expect(
+      view.container.querySelectorAll<HTMLInputElement>('[data-testid="shells-add"] input.kt-input')[0]?.value,
+      'the form stays',
+    ).toBe('half-typed');
+    await view.unmount();
+  });
+
+  it('closing the page ends the subscription', async () => {
+    const client = fakeClient({ 'GET /v1/shells': { shells: [] }, 'GET /v1/shells/nix': NIX });
+    const view = await openWith(client);
+    expect(client.listening()).toBe(1);
+    await view.unmount();
+    expect(client.listening()).toBe(0);
+  });
+
+  it('an add that is in effect still says "Added <name>."', async () => {
+    const view = await addFlow({ name: 'tools', lock: LOCK });
+    expect(note(view)).toBe('Added tools.');
     await view.unmount();
   });
 });

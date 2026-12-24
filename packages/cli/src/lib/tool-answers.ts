@@ -12,10 +12,11 @@ export const TOOL_UNKNOWN =
 
 /**
  * This process had already seen the daemon match, and the machine was updated since: these tools belong to the build
- * before. Nothing was sent. Asking again changes nothing, because `fy mcp serve` lives as long as its ferret.
+ * before. Nothing was sent. `fy mcp serve` lives as long as its ferret, so asking again helps only where a fresh `fy` can be
+ * started (it hands the line over, `docs/agent-tools.md`) and otherwise the ferret has to be restarted.
  */
-const TOOL_MACHINE_UPDATED =
-  'These Ferretry tools are from before the machine was updated, so this call was NOT sent, and trying again will not help. The Ferretry commands in the shell still work. The tools come back when this ferret is restarted.';
+export const TOOL_MACHINE_UPDATED =
+  'These Ferretry tools are from before the machine was updated, so this call was NOT sent. The Ferretry commands in the shell still work. Trying again right away will not help; it may work in a minute, once the new fy is installed here, and otherwise the tools come back when this ferret is restarted.';
 
 /** A refusal or answer the daemon itself gave carries an HTTP `status`: it is the daemon's own words and is left as it is. */
 const answeredByDaemon = (error: unknown): boolean =>

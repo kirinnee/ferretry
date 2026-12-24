@@ -294,9 +294,11 @@ export function AddRuntimeForm({
               showLabel
               {...(credential.machine !== undefined
                 ? { label: credential.machine.signedIn }
-                : statusWords === undefined
-                  ? {}
-                  : { label: statusWords })}
+                : statusWords !== undefined
+                  ? { label: statusWords }
+                  : credential.store === 'environment' && credential.status.word === 'needs_sign_in'
+                    ? { label: 'Needs a key' }
+                    : {})}
             />
           </span>
         )}

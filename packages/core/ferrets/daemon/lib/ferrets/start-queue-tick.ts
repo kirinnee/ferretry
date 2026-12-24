@@ -29,7 +29,7 @@ export const LEAD_DOWN_GRACE_MS = 10 * 60_000;
  * When ONLY the machine's CPU holds starts (`MachineHold.cpuOnly`: load average or CPU stall, with memory, disk, the daemon's own
  * memory and loop, the memory stall and the IO stall all open), a start that has waited this long goes anyway: the other
  * projects on the machine may keep it busy for hours, and a helper that never starts is worse than one that starts late.
- * Counted from the queue file's `since`, so a restart does not reset it.
+ * Counted from the queue file's wall-clock `since`, so a restart does not reset the waiting age (clock steps still affect it).
  */
 export const CPU_ONLY_AFTER_MS = 5 * 60_000;
 /** After such a start the next one waits this long, so a busy machine gets one helper at a time (and a restart is no burst). */
@@ -84,8 +84,12 @@ export function cancelledNotice(name: string, left: LeftLine, nowMs: number): st
  */
 export class StartQueueTick {
   private rebuilt = false;
-  /** When the last start through a CPU-only hold went (this daemon process; a restart forgets it and the first look rebuilds, so there is no burst). */
+  /** Spacing starts at rebuild and again at dispatch AND completion, including failures; a restart waits the full interval. */
   private lastCpuOnlyAt: number | undefined;
+  /** Latest wall sample, including completion, so a rollback above the spacing anchor is still seen. */
+  private lastObservedAt: number | undefined;
+  /** The clock port is wall time: require twelve five-second looks too, so a forward step cannot release on the next look. */
+  private cpuOnlyLooks = 0;
   /** When each lead was first seen not up (a lead that is up again is forgotten). */
   private readonly notUpSince = new Map<FerretId, number>();
 
@@ -97,10 +101,16 @@ export class StartQueueTick {
       this.rebuilt = true;
       for (const id of unreadable)
         await this.ports.stop(id, 'its waiting request could not be read').catch(() => undefined);
+      this.spaceCpuOnly();
       return;
     }
     await this.stopOrphans(signal);
     if (signal.aborted) return;
+    // A backward wall-clock step starts a fresh spacing window, rather than waiting for the old clock to catch up.
+    const now = this.ports.nowMs();
+    if (this.lastObservedAt !== undefined && now < this.lastObservedAt) this.spaceCpuOnly();
+    this.lastObservedAt = now;
+    this.cpuOnlyLooks = Math.min(12, this.cpuOnlyLooks + 1);
     const hold = this.ports.hold();
     if (hold === undefined) return;
     const next = this.ports.line
@@ -109,12 +119,13 @@ export class StartQueueTick {
     if (next === undefined) return;
     if (hold.holdStarts) {
       if (!this.cpuOnlyMayStart(hold, next.since)) return;
-      this.lastCpuOnlyAt = this.ports.nowMs();
+      this.spaceCpuOnly();
     }
     const done = await this.ports.release(next.id).catch((): undefined => {
       this.ports.log.warn('a waiting start could not be released', { ferret: next.id });
       return undefined;
     });
+    if (hold.holdStarts) this.spaceCpuOnly();
     const lead = done?.left.parent;
     if (done === undefined || lead === undefined || this.ports.leadState(lead) !== 'alive') return;
     const name = this.ports.nameOf(next.id) ?? next.id;
@@ -124,13 +135,19 @@ export class StartQueueTick {
     await this.ports.tell(lead, next.id, text).catch(() => undefined);
   }
 
+  private spaceCpuOnly(): void {
+    this.lastCpuOnlyAt = this.ports.nowMs();
+    this.lastObservedAt = this.lastCpuOnlyAt;
+    this.cpuOnlyLooks = 0;
+  }
+
   /** Whether a start held ONLY by the CPU has waited long enough, and the last one through that hold went long enough ago. */
   private cpuOnlyMayStart(hold: MachineHold, since: string): boolean {
     if (hold.cpuOnly !== true) return false;
     const now = this.ports.nowMs();
     const waitedSince = Date.parse(since);
     if (!Number.isFinite(waitedSince) || now - waitedSince < CPU_ONLY_AFTER_MS) return false;
-    return this.lastCpuOnlyAt === undefined || now - this.lastCpuOnlyAt >= CPU_ONLY_EVERY_MS;
+    return this.cpuOnlyLooks >= 12 && this.lastCpuOnlyAt !== undefined && now - this.lastCpuOnlyAt >= CPU_ONLY_EVERY_MS;
   }
 
   /** The waiting helpers of a lead that is not up are cancelled once its end has stood long enough for what it was. */

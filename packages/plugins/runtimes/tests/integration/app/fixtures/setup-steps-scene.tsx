@@ -33,7 +33,7 @@ const client = scripted({
   'GET /v1/config/status': {
     files: [
       { path: 'warden.yaml', state: 'ok' },
-      { path: 'learning.yaml', state: 'ok' },
+      { path: 'lessons.yaml', state: 'ok' },
       { path: 'voice.yaml', state: 'ok' },
       { path: 'runtimes/claude-default.yaml', state: 'ok' },
       { path: 'logins/work.yaml', state: 'invalid' },

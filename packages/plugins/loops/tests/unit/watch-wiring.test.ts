@@ -68,6 +68,7 @@ async function wired(
     conversation: () => api as never,
     placement: () => undefined,
     started: task => void started.push(task),
+    changed: () => undefined,
     decisions: () => options.decisions,
     board: () => options.board as never,
   });

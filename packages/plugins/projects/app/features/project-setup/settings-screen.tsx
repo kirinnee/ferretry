@@ -51,6 +51,7 @@ import {
   readRunning,
   unarchiveProject,
 } from '../archive/archive-api.ts';
+import { outsideAskFor } from './outside-home.ts';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
 import { defaultsSummary, githubSummary, nameVerdict, reposLine, SECTION_TITLES } from './settings-model.ts';
 import { readRepos } from './read-repos.ts';
@@ -154,6 +155,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const [waitingRuntime, setWaitingRuntime] = useState<string | null>(null);
   const [adopting, setAdopting] = useState(false);
   const defaultsSave = useSave();
+  const outsideAsk = useMemo(() => outsideAskFor(client, project.path), [client, project.path]);
   const whose = useMemo(
     () => ({ id: project.id, name: project.name, path: project.path, repos: project.repos, git: project.git }),
     [project.id, project.name, project.path, project.repos, project.git],
@@ -311,6 +313,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 key={scans}
                 read={scans === 0 && !scanOnOpen ? readSaved : readScan}
                 onState={onReposState}
+                outside={outsideAsk}
               />
               <Button
                 variant="outline"

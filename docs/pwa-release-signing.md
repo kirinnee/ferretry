@@ -125,7 +125,7 @@ No second key exists for it.
 | `scripts/ci/check-pwa-release.sh`                 | proves the list says only what the run decided, before signing/deploy |
 | `scripts/ci/verify-pwa-release.sh`                | proves the signature before a deploy                                  |
 | `packages/pwa/release-signing-key.pub`            | the public key, compiled into every worker                            |
-| `.github/workflows/pwa-pages.yaml`                | four jobs — build, sign, verify, deploy — key never meets the build   |
+| `.github/workflows/pwa-pages-v5.yaml`             | four jobs — build, sign, verify, deploy — key never meets the build   |
 
 ### Wire formats
 
@@ -163,9 +163,9 @@ outranks.
 
 Two consequences to know:
 
-- **Re-running an old workflow run republishes an old release** (a re-run keeps its run number), and
-  installed copies refuse it. Deploy a fix by pushing to `main` or starting a new `workflow_dispatch`.
-- **Renaming `pwa-pages.yaml` restarts the counter at 1**, and every installed copy would refuse every
+- **Re-running an old run of the 5.0 workflow is refused**: its deploy job sees that the release is older than the live one and
+  publishes nothing. Deploy a fix by pushing a new commit to `rebuild/preview` (the workflow has no manual trigger).
+- **Renaming `pwa-pages-v5.yaml` restarts the counter at 1**, and every installed copy would refuse every
   later release as `older`. Do not rename it. If it must be renamed, add the old workflow's last run
   number to `PWA_RELEASE_SEQUENCE` in the build job.
 
@@ -211,12 +211,12 @@ decision the build made out loud, never a missing upload.
 ### Where it lives
 
 - **Private key:** the GitHub Actions secret `PWA_RELEASE_SIGNING_KEY` (PKCS#8 PEM), defined on the
-  `pwa-release` **environment**, not as a repository secret. Protect that environment **before the
-  workflow first runs**: **Settings → Environments → pwa-release → Deployment branches and tags →
-  Selected branches → `main`**. Add required reviewers if you want a human to approve each deploy.
+  `pwa-release-v5` **environment**, not as a repository secret. Protect that environment **before the
+  workflow first runs**: **Settings → Environments → pwa-release-v5 → Deployment branches and tags →
+  Selected branches and tags → branch `rebuild/preview`, tag `v*.*.*`**. Add required reviewers if you want a human to approve each deploy.
   GitHub creates a referenced environment that does not exist yet with **no** branch policy, so
   until this is set, a workflow on any branch could name the environment and read the secret.
-- **Only the `sign` job holds it.** `pwa-pages.yaml` runs four jobs:
+- **Only the `sign` job holds it.** `pwa-pages-v5.yaml` runs the jobs below (the version 4 workflow is gone: its Pages project keeps its last deployment, and a push to `main` deploys nothing):
   - **`build`** installs dependencies and builds the release, and holds no secret. Any dependency's
     install script or build plugin runs here, so nothing it produces is trusted downstream.
   - **`sign`** holds the key. It installs nothing and runs no build: it checks out the repository for
@@ -265,7 +265,7 @@ chmod 600 pwa-release-signing-key.pem
 ```
 
 Paste the whole `.pem` (including the `BEGIN`/`END` lines) into the `PWA_RELEASE_SIGNING_KEY`
-secret of the `pwa-release` environment, commit the `.pub`, then delete the local `.pem` or move it to
+secret of the `pwa-release-v5` environment, commit the `.pub`, then delete the local `.pem` or move it to
 offline storage you trust.
 
 ### Rotating a key (planned)
@@ -296,8 +296,8 @@ trusts the new key. Clearing the site's data (below) gets there at once.
 Someone holding the private key can sign a release every installed copy will accept, if they can
 also get it served from the Pages address. Act in this order:
 
-1. **Remove the secret** from the `pwa-release` environment and revoke the Cloudflare token used by
-   `pwa-pages.yaml` if the same machine or account was involved.
+1. **Remove the secret** from the `pwa-release-v5` environment and revoke the Cloudflare token used by
+   `pwa-pages-v5.yaml` if the same machine or account was involved.
 2. **Generate a new key pair** and commit the new public key as `release-signing-key.pub` (do not
    announce it through `nextKey` — that would be signed by the compromised key).
 3. **Deploy** a release signed with the new key. Installed copies refuse it ("a key this app does not
@@ -409,18 +409,27 @@ The contract is [plugin-loading.md](plugin-loading.md); the summary for a reader
 ## The 5.0 preview app
 
 `rebuild/preview` (that one branch and no other) deploys its own app to its own Pages project,
-`ferretry-v5` (https://ferretry-v5.pages.dev), from `.github/workflows/pwa-pages-v5.yaml`, beside production and
-touching none of it:
+`ferretry-v5` (https://ferretry-v5.pages.dev), from `.github/workflows/pwa-pages-v5.yaml`. **This is Ferretry 5's one
+hosted app** (a passkey and each browser's device key belong to the address, so it stays); version 4 keeps
+`ferretry.pages.dev` for itself and no 5.x build names it. It touches none of version 4's project:
 
 - **The preview app follows the owner's slot, not every merge.** The app refuses a daemon whose plugin contracts differ
   ("Reload to get the new app"), so deploying on every merge to `rebuild/5.0` / `rebuild/5.0-after` broke the slot-8
   daemon after any contract-changing merge, until the next slot upgrade. A merge now deploys nothing. The workflow
-  triggers only on a push to `refs/heads/rebuild/preview`, a ref nobody pushes by hand: the sweep kit's `upgrade-v5` and
+  triggers only on a push to `refs/heads/rebuild/preview`, a ref nobody pushes by hand (and on a stable release tag, see "The app follows releases"): the sweep kit's `upgrade-v5` and
   `reset-v5` (`migration/v4-to-v5/fixtures/sweep`), given a build stamped with commit X, fast-forward it to X, wait for
   this workflow's `Deploy PWA` job to succeed for X, and only then stop and swap the daemon. Every deploy goes to the
   project's production alias (`wrangler pages deploy --branch=rebuild/5.0`, the Pages project's production branch, a
   project setting and not a git ref this workflow reads); the signed list names the real built commit and this run's
   number.
+- **The public test build follows the app.** Before the deploy, `public-build` finds the finished `v5-preview` files of the same code (none:
+  no deploy); after `Deploy PWA` succeeded, `publish-build` replaces the release ([CI/CD](standards/ci-cd/index.md#rolling-preview)). If only
+  that last job fails the RUN is red and the app IS live, so a consumer reads the `Deploy PWA` job, never the run.
+  `served-app` and `outcome` can also make the run red after a green `Deploy PWA`. A green `Deploy PWA` says "uploaded, or already live": a re-run
+  of the live commit and a release that a newer one overtook upload nothing. `served-app` says "and the right one is served"; it checks the commit
+  `verify` handed on (this run's own, or the newer release's). Red `Deploy PWA`: do not assume that nothing arrived, look at which commit is live,
+  then re-run all jobs. Red `served-app`: look in the run whether it uploaded anything and which commit `verify` named, wait a minute and re-run that
+  job. Roll back only a bad upload of this very run, never a newer release that overtook it.
 - **Never backwards, in two layers.** An installed copy refuses a release whose sequence is lower than the one it holds,
   so an older commit behind a newer run number would strand the preview. (1) The `gate` job is a **fast pre-filter**:
   it downloads the live site's `release-manifest.json` and `.sig`, proves the signature with
@@ -470,19 +479,34 @@ touching none of it:
 - **Its own counter, key and environments.** A workflow file of its own has its own run number. It signs with a key of
   its own, kept in the `pwa-release-v5` environment (signing) while the Cloudflare credentials live in `pwa-deploy-v5`
   (deploying), so the job that signs never holds the token and the job that deploys never holds the key. Both
-  environments allow `rebuild/preview` and nothing else. `scripts/local/setup-pwa-release-v5.sh` creates them and the
+  environments allow `rebuild/preview` and the tags `v*.*.*` and nothing else. `scripts/local/setup-pwa-release-v5.sh` creates them and the
   key; the owner runs it once, before the first run, and commits the printed public key as
-  `packages/app/release-signing-key.preview.pub` on the preview branches. An environment made for the old triggers
+  `packages/app/release-signing-key.pub`. An environment made for the old triggers
   (`rebuild/5.0`, `rebuild/5.0-after`) gains `rebuild/preview` (and drops the others) with
   `scripts/local/setup-pwa-release-v5.sh --rules-only`, which touches no secret. Until it does, a `rebuild/preview` run
   passes `gate` and `build`, and `sign` is rejected at the environment gate ("Branch `rebuild/preview` is not allowed to
   deploy to pwa-release-v5 due to environment protection rules"): nothing is signed or deployed and the run is red.
 - **One switch decides which app a build belongs to.** `FY_HOSTED_APP_ORIGIN` is read by `scripts/ci/hosted-app-origin.sh`
-  and nothing else. Unset, every build is production's, with `packages/app/release-signing-key.pub`. Set (the preview
-  workflow sets it), the script names the origin, the key file and the daemon's build defines, so the app's links, the
-  release key and a daemon compiled for the preview (`scripts/release/compile.sh`) agree. The origin itself is spelled in
+  and nothing else. Unset, every build is the default app's (the origin in `hosted-app.ts`), with
+  `packages/app/release-signing-key.pub`, and `--defines` ALWAYS prints the origin and the key, so no build depends on a define
+  being absent. Only a try app names another origin. The script names the origin, the key file and the daemon's build
+  defines, so the app's links, the release key and a daemon compiled for it (`scripts/release/compile.sh`, the Nix build) agree.
+  A test build is known by its switch (`FY_TRY_INSTANCE=1`), not by the address: the same address without it is a real build. The origin itself is spelled in
   one module, `packages/core/kernel/contract/hosted-app.ts`, and `scripts/validate/hosted-app-origin.sh` refuses a second
   literal.
+- **One main address, and a list of others a build also accepts.** `hosted-app.ts` holds ONE main address (links, notices and the catalog
+  name only that one) and `ALSO_ACCEPTED_HOSTED_APP_ORIGINS`, a list that is part of the build (never a setting, the environment of a
+  running daemon or the network) and EMPTY today. Everything that ACCEPTS an address asks `ACCEPTED_HOSTED_APP_ORIGINS` (the main one
+  plus the list): passkeys and step-up, the direct and tunnel connection, registry member passkeys, the browsers' pairing-screen guard. A
+  daemon knows only the addresses it was built with, so a new name must be in the list of the first release that should accept it. The
+  same bytes and key are right at every address; a device key and a passkey belong to ONE address, so the same phone at the second one pairs
+  once more. The test build is stricter: exactly the preview's own address, never "any accepted one".
+- **The served bytes are checked at every accepted address.** `scripts/ci/check-served-app.sh <origin>` reads the signed list from that
+  address, proves its signature with the committed key, fetches EVERY listed file as a browser gets it and compares its SHA-256. A wrong
+  byte names the file and says a Cloudflare helper may have changed it: a name behind a Cloudflare zone can have Email Address
+  Obfuscation (on by default), analytics or script helpers rewrite the HTML, and the app refuses a file that is not the signed one.
+  `pwa-pages-v5.yaml` runs it after each deploy (job `served-app`, no secret) and `int-after.yaml` once a night (a helper can be switched
+  on later; that schedule fires only from the default branch).
 - **What keeps it from releasing, and where that stops.** `scripts/validate/release-guards.sh` holds the workflow files
   to `main`: Release is triggered only by CI on `main` (and a `workflow_run` workflow runs the DEFAULT branch's file, so
   main's copy governs and this branch's copy decides nothing), CD's `main-only` job proves a tag is on `main` before it
@@ -495,6 +519,81 @@ touching none of it:
   `CLOUDFLARE_PAGES_V5_ACCOUNT_ID` from `pwa-deploy-v5`, names no repository-level secret has, so it never falls back to
   production's token; the setup script requires a Pages-only token for `ferretry-v5`. The signing key is still only as
   safe as push access to `rebuild/preview`: anyone who can push that branch can edit the workflow.
+
+### The app follows releases
+
+Once 5.0.0 is out, the app at this address must follow the release, not the preview slot: a newer preview app would tell
+every real user "Update <machine> to keep using it". So the workflow has **two ways in**, and only two. The rule for both:
+on the day of a release the app goes live by itself, or the run is **red** and says what to do. Never a green run without the
+app, never an older app over a newer one.
+
+1. **The preview** — a push to `rebuild/preview`. It deploys as before **until a stable tag `vX.Y.Z` of major 5 or higher
+   exists** (`git ls-remote --tags`) or a stable release of it is public. The tag ends the preview, not the public release:
+   the release run needs 30 to 50 minutes, and a preview push in that time could put an older app over the one that run is about to
+   deploy. From then on a preview push deploys nothing; the gate stays green and says why. If the tags or the releases cannot be
+   read, the run is red and nothing deploys.
+2. **A release** — a push of a stable tag `vX.Y.Z` of major 5 (never one with a `-`). The commit must be on `origin/main`
+   (what `cd.yaml` proves for a release). A 4.x repair or a later 6.0.0 skips quietly, with the reason.
+
+What a release run does, in this order:
+
+1. `gate` decides the way in and relates the tag's commit to the live app. Only `ahead` or `identical` goes on. `behind` or
+   `diverged` is **red**, with the way out in the text. One green exception: the live commit itself carries a newer stable tag of
+   major 5, so a newer release is live already (`scripts/ci/pwa-live-is-newer-release.sh`). A preview push keeps its quiet green skip.
+2. `build` and `sign` run, and `wait-release` waits until the GitHub release is public (up to 50 minutes, read-only, no secret). An
+   asset counts when its state is `uploaded` and its size is above 0. `checksums.txt` and `install.sh` must be there; `checksums.txt`
+   must be whole (every line 64 hex digits and a name) and name at least the archive of every platform and a `.deb` and a `.rpm`;
+   every file it names must be an asset. The `.sig` is not waited for: it exists only once a release key is set. An empty or cut-off file
+   is "not yet", and one bad answer from GitHub, a broken answer included, is asked again; only five minutes of wrong answers in a row end the run (red).
+3. **After** the wait, `project` reads the Pages project and `verify` proves the signed release and approves the live deployment's id. (A
+   preview run does not wait: `wait-release` is skipped there.)
+4. `deploy`, the one job in the concurrency group, takes a **last look** right before the upload, with curl, jq and `git ls-remote` only:
+   it reads the project's live deployment id again and compares it with the id `verify` approved (`none` counts as a value). Different or
+   unreadable is red: "the live app changed since this was checked: re-run ALL jobs of this run". A preview run also looks for a stable
+   tag once more; one that exists is red, never a green run that deployed nothing. It also refuses a ref that moved (a branch whose head
+   is not this commit, a tag that no longer names it).
+5. `served-app` compares every served file with the signed list.
+6. `outcome` runs last, whatever happened, with no checkout, no secret and no permission. It is **red** unless the gate said "nothing to
+   deploy", or `deploy` and `served-app` (a preview push also `publish-build`) succeeded; a failed, cancelled or silent gate is red too. So a
+   green run of the tag means the app is live and checked.
+
+Facts that hold in both:
+
+- **Skipped jobs.** GitHub skips a job whose `if` has no status function when _any_ ancestor was skipped, not only a direct need
+  (actions/runner#2205). `wait-release` is skipped on a preview push and `public-build` on a release, so every job below them carries
+  `!failure() && !cancelled()` and names each direct need's result. `release-guards.sh` computes that from the file's own `needs`, and
+  `pwa-pages-needs.test.ts` evaluates `if` and `needs` the way GitHub does for each way in, each failure and "nothing to deploy".
+- The major (`5`) is held in one place: `env.FY_APP_MAJOR` of the workflow.
+- On a release the build gets `FY_RELEASE_TAG=<tag>`, which `packages/app/vite.config.ts` reads for the install lines; on a preview
+  push it gets nothing, so a preview app never offers a release that does not exist yet.
+- `public-build` and `publish-build` (the rolling test build's files) run for the preview only, never for a tag.
+- The concurrency group `pwa-pages-v5` is on the `deploy` job alone. A group around the whole run would hold every preview
+  push behind a release run that waits.
+- The owner runs `scripts/local/setup-pwa-release-v5.sh --rules-only` once so both environments also allow the tags `v*.*.*`.
+  Until then a release run is stopped at the environment gate and nothing is published.
+- **Merge day:** from `merge-check.sh` until the app of 5.0.0 is live, nobody moves `rebuild/preview`. The app is live when the run of the tag
+  is green, and `outcome` makes that true.
+
+#### When the app of a release did not go live
+
+- **(a) Red before the upload** (rules missing, GitHub slow, the live app changed): repair the cause, then **re-run ALL jobs of the same
+  tag**, not `deploy` alone. A deploy-only re-run finds none of the earlier attempt's hand-offs and fails on purpose.
+- **(b) The live commit is not in the tag's history** (gate or `verify` red, "behind" or "diverged"): merge the live commit into `main` by a
+  normal pull request with a `fix:` title; the next 5.0.x release brings the app.
+- **(c) Uploaded, but the served bytes are wrong** (`served-app` red): a re-run of the same commit uploads nothing, because the live commit is
+  then the run's own commit and `verify` skips. Only when this very run uploaded the bad app; an overtaken or repeated run uploaded nothing.
+  Roll back to the deployment before in Cloudflare Pages first, then re-run ALL jobs: the live
+  sequence is then lower than the run's, so the build is uploaded again. (A new patch tag does the same with a new sequence.) An app that
+  received wrong bytes refuses them: every file is checked against the signed list.
+- **(d) More than two uploads waiting:** GitHub keeps one waiting run per group and drops the middle one; it shows as cancelled. Re-run it
+  if it was the newest.
+
+An older release checks a newer live app with its own copy of the check, so a change of the signing key, of the address or of the signed list's
+format makes that one check red although the newer app is healthy.
+
+**Two gaps, said plainly.** After 5.0.0 the preview slot no longer moves this address; it needs an address of its own, and that is a later part, not built here.
+After 5.0.0 a Nix user follows `main`; between a push to `main` and its release (about 30 to 40 minutes) the machine is newer than the app and reads
+"The new app is not here yet" (`packages/app/src/shell/machine-stop.ts`). That is expected and is not built for.
 
 ## Try apps (one per pull request)
 
@@ -536,8 +635,7 @@ gh workflow run pwa-pages-try.yaml --ref rebuild/5.0-after -f pr=<n>
   jobs take them from `resolve`, never from `build`. The release names **this run's number** and the **resolved merge
   commit** (`scripts/ci/check-pwa-release.sh --commit <merge sha>`, not the base's `GITHUB_SHA`), and the try key.
 - **One key per origin shape, and no fallback.** `scripts/ci/hosted-app-origin.sh` maps an origin to its key through an
-  explicit allowlist: production -> `release-signing-key.pub`, `https://ferretry-v5.pages.dev` ->
-  `release-signing-key.preview.pub`, `^https://try-pr-[1-9][0-9]{0,6}\.ferretry-try\.pages\.dev$` ->
+  explicit allowlist: the default origin -> `release-signing-key.pub`, `^https://try-pr-[1-9][0-9]{0,6}\.ferretry-try\.pages\.dev$` ->
   `release-signing-key.try.pub`. **Any other origin fails with a sentence** (it used to fall back to the preview key
   without a word). Building the merge ref means an older PR picks the mapping up once it is on the base.
 - **Never backwards, per branch.** The preview reads the project's _production_ deployment and requires ancestry; both

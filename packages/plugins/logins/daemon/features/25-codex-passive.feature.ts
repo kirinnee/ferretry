@@ -49,7 +49,7 @@ export default {
                           ...(now.login === undefined ? {} : { login: now.login }),
                         };
                   },
-                  open: async () => await (await ferrets.harness?.(ferret.id))?.transcriptBytes?.(),
+                  open: async () => await (await ferrets.reading?.(ferret.id))?.transcriptBytes?.(),
                 },
               ]
             : [],

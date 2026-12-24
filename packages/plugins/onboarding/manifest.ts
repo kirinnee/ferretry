@@ -142,6 +142,21 @@ export default definePlugin({
       appAction('first-run.passkey', { on: 'daemon', label: 'Add a passkey', calls: 'POST /v1/passkeys' }),
       appAction('first-run.ferret', { on: 'daemon', label: 'New ferret', calls: 'POST /v1/ferrets' }),
       appAction('first-run.project', { on: 'daemon', label: 'Create a project', calls: 'POST /v1/projects' }),
+      // Express files the one key it is given, by NAME (no route returns a value), and takes it away again when the person goes back.
+      appAction('express.key-names', { on: 'daemon', label: 'Find a free name for the key', calls: 'GET /v1/secrets' }),
+      appAction('express.save-key', { on: 'daemon', label: 'Save the key', calls: 'POST /v1/secrets' }),
+      appAction('express.remove-key', { on: 'daemon', label: 'Remove the key', calls: 'DELETE /v1/secrets/:name' }),
+      // The test of an Express setup is the first ferret's first real words, or the question it asks before it says any.
+      appAction('express.first-words', {
+        on: 'daemon',
+        label: 'Read the first answer',
+        calls: 'GET /v1/ferrets/:ferretId/conversation-rows',
+      }),
+      appAction('express.first-question', {
+        on: 'daemon',
+        label: 'Read what the first ferret asks',
+        calls: 'GET /v1/ferrets/:ferretId/question',
+      }),
     ],
   },
 

@@ -7,13 +7,15 @@ import { isOpenablePath } from '@ferretry/core-ferrets/contract';
  *
  * It stays inside the project by construction: a link that climbs above the project's top, is absolute, has a scheme, or
  * carries a backslash or control character names nothing. A fragment `#L10` or `#L10-L20` (the form a code host writes)
- * marks lines; any other fragment (a heading) opens the file and is not followed further.
+ * marks lines; any other fragment is a heading, which the file is opened and scrolled to once it is drawn.
  */
 export interface FileLinkTarget {
   /** Project-relative, every segment openable. */
   readonly path: string;
   readonly line?: number;
   readonly endLine?: number;
+  /** Any other fragment (`other.md#heading`): the heading to scroll to, as written (a slug). */
+  readonly heading?: string;
 }
 
 const SCHEME = /^[a-z][a-z\d+.-]*:/iu;
@@ -25,6 +27,18 @@ const FILE_KEY = /^file:(.+?)(?::masked)?$/u;
 export const fileKeyPath = (fileKey: string | undefined): string | null => {
   const named = fileKey === undefined ? null : FILE_KEY.exec(fileKey)?.[1];
   return named !== undefined && named !== null && isOpenablePath(named) ? named : null;
+};
+
+/** The heading a fragment names: percent-decoded, trimmed, bounded; `undefined` for nothing usable. */
+const headingOf = (fragment: string): string | undefined => {
+  let text = fragment;
+  try {
+    text = decodeURIComponent(fragment);
+  } catch {
+    // Written with a stray percent sign: the slug is read as it stands.
+  }
+  text = text.trim();
+  return text === '' || text.length > 200 ? undefined : text;
 };
 
 /** What the link `href`, written in the file `fromFile`, points at; `null` when it is not a link to a file of the project. */
@@ -55,7 +69,11 @@ export const relativeFileLink = (fromFile: string, href: string): FileLinkTarget
   if (!isOpenablePath(path)) return null;
   const lines = LINES.exec(fragment);
   const line = lines?.[1] === undefined ? undefined : Number(lines[1]);
-  if (line === undefined || line < 1) return { path };
+  if (line === undefined || line < 1) {
+    // `#L0` and the like are no heading; any other fragment is one, read as the slug it was written as.
+    const heading = fragment === '' || LINES.test(fragment) ? undefined : headingOf(fragment);
+    return heading === undefined ? { path } : { path, heading };
+  }
   const end = lines?.[2] === undefined ? undefined : Number(lines[2]);
   return { path, line, ...(end === undefined || end < line ? {} : { endLine: end }) };
 };
@@ -71,25 +89,39 @@ const unwritten = (target: string): string =>
     .replace(/\\([!-/:-@[-`{-~])/gu, '$1')
     .replace(/&(amp|lt|gt|quot|#39|#x27);/gu, (_, name: string) => ENTITY[name] ?? '');
 
-/** The targets of `](...)`: `<...>` to its `>`, else up to a space or the `)` that closes it (nested pairs and escapes allowed). One pass, no backtracking. */
+/** A target this short is read again from inside, for a link it may hold; a longer one is passed over, so the scan stays linear. */
+const INSIDE_MAX = 256;
+
+/** The targets of `](...)`: `<...>` to its `>`, else up to a space or the `)` that closes it (nested pairs and escapes allowed). A short target (256 characters or fewer) is read once more from inside, for a link it may hold; every other span is passed once, so the work stays linear. */
 function inlineTargets(text: string): string[] {
   const found: string[] = [];
   let from = 0;
   for (;;) {
     const opener = text.indexOf('](', from);
     if (opener === -1) return found;
+    // An opener written with an odd run of backslashes before it (`\](`) is the words `](`, not a link: what follows it is read afresh.
+    let slashes = 0;
+    while (text[opener - 1 - slashes] === '\\') slashes += 1;
+    if (slashes % 2 === 1) {
+      from = opener + 2;
+      continue;
+    }
     let start = opener + 2;
     from = start;
     while (text[start] === ' ' || text[start] === '\t') start += 1;
     const limit = Math.min(text.length, start + MAX_TARGET + 2);
     if (text[start] === '<') {
-      for (let end = start + 1; end < limit; end += 1) {
-        if (text[end] === '\n') break;
-        if (text[end] === '>') {
-          found.push(text.slice(start + 1, end));
+      let close = start + 1;
+      for (; close < limit; close += 1) {
+        if (text[close] === '\n') break;
+        if (text[close] === '>') {
+          found.push(text.slice(start + 1, close));
           break;
         }
       }
+      // The next opener is looked for AFTER what was just read, so a text of nothing but openers is scanned once, not 2,050 times each;
+      // inside a SHORT target too (`]([a](b.md))`: the first `](` was only words), a bounded rescan of at most INSIDE_MAX characters.
+      from = close - start <= INSIDE_MAX ? start + 1 : close;
       continue;
     }
     let depth = 0;
@@ -102,6 +134,7 @@ function inlineTargets(text: string): string[] {
       else if (char === ')' && depth-- === 0) break;
     }
     if (end > start) found.push(text.slice(start, end));
+    from = end - start <= INSIDE_MAX ? start + 1 : Math.max(from, end);
   }
 }
 

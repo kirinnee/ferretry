@@ -303,8 +303,11 @@
 }
 
 /* THE EDGE, for any box: `class="pp-edge"` (`--pp-fill`, the paper colour, is a token with its own default in base-style.css: set it from any rule of your own). The edge lies INSIDE the box (a transparent
-   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. The paper covers the padding box and lies over the strokes, so of the 3px stroke only the width of the box's own border shows (1px today). The edge sets no box-shadow: a control's focus ring is one. */
-[data-style='paint'] .pp-edge:where(:not([data-swatch]:not([data-style='paint']) *)) {
+   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. The paper covers the padding box and lies over the strokes, so of the 3px stroke only the width of the box's own border shows: the message box sets its border to `--pp-ew` and gives the same width back from its padding; the code box does the same with its code's padding; the dialog panel, which has no ground of its own over its rim, lays the four strips BEFORE the paper instead (below), so the whole brush shows inside today's border. The edge sets no box-shadow: a control's focus ring is one. */
+[data-style='paint']
+:is(.pp-edge, .kt-groupcard, .fy-dialog__panel, .fy-composer-row, .code-block, .kt-bubble):where(
+  :not([data-swatch]:not([data-style='paint']) *)
+) {
   border-color: transparent;
   border-radius: var(--pp-cut-lg);
   background:
@@ -318,6 +321,41 @@
     var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
     var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
     var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box;
+}
+
+/* The dialog's panel (not the full-screen dialog) shows the WHOLE brush (a settings card keeps the thin line: its rows' own ground covers the strips, and a strong ring round every card would be loud; the code box cannot use this way, because the hypermedia theme's code ground covers the inner 2px, so it widens its border above): the four strips lie BEFORE the paper, so the paper covers only what is under the 1px border and the strips show their full 3px inside the box. Today's border and padding stay: no layout, no pseudo-element, nothing moves. Words never reach the first 3px of a panel (the panel's own children keep their padding); a hovered row or a full-bleed body may cover the inner 2px. */
+[data-style='paint']
+:is(.fy-dialog__panel):where(:not(.fy-dialog[data-variant='fullscreen'] *)):where(
+  :not([data-swatch]:not([data-style='paint']) *)
+) {
+  background:
+    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-fill) padding-box,
+    linear-gradient(
+      color-mix(in srgb, var(--pp-ink) 30%, transparent),
+      color-mix(in srgb, var(--pp-ink) 30%, transparent)
+    )
+    border-box;
+}
+
+/* The dialog's two dividing lines (under the head, over the foot) run edge to edge and would cross the brush: their ends are clear for the edge's width. A border-image changes no layout, and it stands inside `@media not (...)` of the three plain settings, so there is nothing to undo there; the full-screen dialog has no brush and keeps its lines whole. */
+@media not ((prefers-reduced-transparency: reduce) or (prefers-contrast: more) or (forced-colors: active)) {
+  [data-style='paint']
+    :is(.fy-dialog__head, .fy-dialog__foot):where(:not(.fy-dialog[data-variant='fullscreen'] *)):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
+    border-image: linear-gradient(
+        90deg,
+        transparent var(--pp-ew),
+        var(--divider-color) var(--pp-ew),
+        var(--divider-color) calc(100% - var(--pp-ew)),
+        transparent calc(100% - var(--pp-ew))
+      )
+      1;
+  }
 }
 
 /* PLAIN WHERE ASKED: less transparency, more contrast, forced colours. No tiles, plain edges. */
@@ -338,9 +376,331 @@
     background: linear-gradient(180deg, var(--hill-far) 18%, var(--hill-mid) 55%, var(--hill-near) 100%);
     background-blend-mode: normal;
   }
-  [data-style='paint'] .pp-edge:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  [data-style='paint']
+    :is(.pp-edge, .kt-groupcard, .fy-dialog__panel, .fy-composer-row, .code-block, .kt-bubble):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
     border: 1px solid var(--border-strong);
     background: var(--pp-fill);
+  }
+}
+
+/* ---- THE PARTS: the message box, cards and dialogs take the edge above; rows, tabs and the two buttons are painted below. ---- */
+[data-style='paint']
+:is(.fy-composer-row, .kt-composer):focus-within:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background:
+    var(--pp-fill) padding-box,
+    linear-gradient(var(--accent), var(--accent)) border-box;
+}
+/* The message box shows the whole brush edge: its border takes the edge's width and gives the same width back from its padding, so the box is as big as before. */
+[data-style='paint'] .fy-composer-row:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-ink: color-mix(in srgb, var(--accent) 42%, var(--surface));
+  border-width: var(--pp-ew);
+  padding: calc(var(--composer-inset-y) - var(--pp-ew) + var(--stroke-control, 1px))
+    calc(var(--composer-inset-x) - var(--pp-ew) + var(--stroke-control, 1px));
+}
+/* Under the soft brush lies today's plain edge as ONE line: a 1px outline in the control border colour on the box's outer edge (an outline follows the rounded corners), only while nothing inside has focus, so the brush's gaps never show less than that line; the focus edge and its ring are as they were. */
+[data-style='paint'] .fy-composer-row:not(:focus-within):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+[data-style='paint'] .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-fill: linear-gradient(var(--code-bg), var(--code-bg));
+}
+/* The code box shows the whole brush edge too: its border takes the edge's width and the code's padding (and the language label's place) gives the same width back, so the box is as big as before and the code does not move. The hypermedia theme sets the box's border width on `.fy-hm .dh-doc .code-block`, hence the longer selector (it also sets the box's own border colour: the theme's would show as a plain line over the brush, so it is the brush's ink at 30%, which closes the ring all round and the corners like the sheet's, without any layer as large as the box). Its background is the four strips over a plain colour: the full-size 30% ink layer and the one-colour gradient of the shared edge cost about 2 ms a frame at 6x slower on 30 big boxes (+2.0 to +2.45 against the 1px box, control -0.10; the light form is 2.3 under the 1px box). */
+[data-style='paint'] .fy-hm .dh-doc .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-width: var(--pp-ew);
+  border-color: color-mix(in srgb, var(--pp-ink) 30%, transparent);
+  background:
+    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--code-bg);
+}
+[data-style='paint'] .fy-hm .dh-doc .code-block .ch-pre:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  padding: calc(14px - (var(--pp-ew) - var(--hm-stroke, 1px))) calc(16px - (var(--pp-ew) - var(--hm-stroke, 1px)));
+}
+[data-style='paint'] .fy-hm .dh-doc .code-block .code-lang:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  right: calc(10px - (var(--pp-ew) - var(--hm-stroke, 1px)));
+  top: calc(6px - (var(--pp-ew) - var(--hm-stroke, 1px)));
+}
+[data-style='paint'] .kt-bubble:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-fill: linear-gradient(var(--user-bg), var(--user-bg));
+  border-radius: var(--pp-cut);
+}
+[data-style='paint']
+  :is(.kt-utabs, .kt-utabs__strip, .kt-tabbar):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-image: linear-gradient(
+    94deg,
+    color-mix(in srgb, var(--accent) 15%, transparent),
+    color-mix(in srgb, var(--warn-bg) 58%, transparent) 62%,
+    transparent 100%
+  );
+}
+
+/* 3. THE COMPOSER'S SEND BUTTON: a flat dab with an uneven rim; empty, the same dab thinned with water. Its colour, its hover and its ring are the app's own (chat.css). */
+[data-style='paint'] .fy-composer-send:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-radius: 53% 47% 56% 44% / 47% 55% 45% 53%;
+  background-image: none;
+}
+[data-style='paint'] .fy-composer-send:disabled:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-color: color-mix(in srgb, var(--accent) 38%, var(--surface));
+  border-color: transparent;
+  opacity: 1;
+}
+
+/* 4. THE ONE FILLED BUTTON: a stroke with pigment in it (dry-brush marks, the tooth laid on the fill, ragged ends); the words stay on it. */
+[data-style='paint']
+.kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
+  :not([data-swatch]:not([data-style='paint']) *)
+) {
+  border-radius: var(--pp-stroke);
+  background-image:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    linear-gradient(
+      172deg,
+      color-mix(in srgb, var(--surface) 9%, transparent),
+      transparent 55%,
+      color-mix(in srgb, var(--fg) 17%, transparent)
+    );
+  background-size:
+    44% 2px,
+    30% 1.5px,
+    52% 2px,
+    20% 1.5px,
+    auto;
+  background-position:
+    9% 13%,
+    40% 87%,
+    3% 91%,
+    62% 9%,
+    0 0;
+  background-repeat: no-repeat;
+}
+/* The inner shade is the button's own shadow; a keyboard focus and a press have theirs (the band inside the ring, the pressed shadow), so it stays out of both. */
+[data-style='paint']
+.kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(
+  :focus-visible
+):not(:active):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  box-shadow: inset 0 0 8px color-mix(in srgb, var(--fg) 24%, transparent);
+}
+[data-style='paint'] .kt-btn:not([data-variant]):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-radius: var(--pp-cut);
+}
+
+/* 5. FERRET ROWS: the chosen one is one brush stroke with an open end (the wash is full to 80%, falls to about half by 14px from the edge and runs out to nothing over the last 14px, so the row does not end in a cut; the pin and the menu end about 16px before the edge, and the palettes whose selection is dark (Neo, Contrast) lose 4.5:1 under a wash that fades earlier or fully; measured on 13 palettes, 390 and 1280: the weakest end is 5.34 in dark Neo; a light wash behind the words, the pigment at the rim, a few
+   short marks above and below the text that fade); hover is a thinner wash; Needs you is a warm stroke; the status dot a flat dab. */
+[data-style='paint'] .fy-sbar__session:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-radius: var(--pp-cut);
+}
+[data-style='paint']
+  .fy-sbar__session:hover:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-image: linear-gradient(94deg, color-mix(in srgb, var(--accent) 14%, transparent), transparent 90%);
+  background-size: 100% 62%;
+  background-position: 0 74%;
+  background-repeat: no-repeat;
+}
+[data-style='paint'] .fy-sbar__session[aria-current]:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-color: transparent;
+  background-color: transparent;
+  background-image:
+    linear-gradient(90deg, color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 59%, transparent), transparent),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 55%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 55%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 55%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 55%, transparent), transparent 72%),
+    linear-gradient(
+      94deg,
+      color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 66%, transparent),
+      color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 36%, transparent) 55%,
+      transparent 90%
+    ),
+    linear-gradient(
+      94deg,
+      color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 59%, transparent),
+      color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 33%, transparent) 55%,
+      transparent 90%
+    ),
+    linear-gradient(
+      94deg,
+      var(--nav-sel-bg, var(--accent-soft)) 0%,
+      var(--nav-sel-bg, var(--accent-soft)) 80%,
+      color-mix(in srgb, var(--nav-sel-bg, var(--accent-soft)) 55%, transparent) calc(100% - 14px),
+      transparent 100%
+    );
+  background-size:
+    5px 100%,
+    44% 2px,
+    30% 1.5px,
+    52% 2px,
+    20% 1.5px,
+    100% 2px,
+    100% 2px,
+    100% 100%;
+  background-position:
+    0 0,
+    9% 13%,
+    40% 87%,
+    3% 91%,
+    62% 9%,
+    0 0,
+    0 100%,
+    0 0;
+  background-repeat: no-repeat;
+  border-radius: 22px 8px 6px 20px / 24px 10px 12px 18px;
+}
+[data-style='paint']
+  .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-image:
+    linear-gradient(90deg, color-mix(in srgb, var(--warn) 85%, transparent), transparent),
+    linear-gradient(
+      94deg,
+      color-mix(in srgb, var(--warn) 25%, var(--warn-bg)) 0%,
+      color-mix(in srgb, var(--warn-bg) 60%, var(--surface)) 30%,
+      transparent 60%
+    );
+  background-size:
+    5px 80%,
+    100% 80%;
+  background-position:
+    0 50%,
+    0 50%;
+  background-repeat: no-repeat;
+  border-radius: 20px 7px 6px 18px / 22px 9px 11px 16px;
+}
+/* THE WARM RUN (as on the chosen sheet): amber is strongest at the left, under the mark and the name, and runs out to today's ground by about the middle, so the grey words of the right half stand on the ground they have today. In dark the amber is mixed into the palette's warm dark (its warn background), not into the blue surface (that turns grey). How warm it may be, measured on 13 palettes, light and dark, 390 and 1280: the left end takes 25% of the warn colour over the warn background; at 40% the status marks fall under 3:1 (2.7 dark Vintage, 2.96 light Geist), at 30% the weakest is 3.12; every word stays at or over 4.5 (weakest 4.76 light, 5.18 dark). The row is two plain layers at most (no small brush marks): ten Needs-you rows in the wide column cost frames with them. */
+[data-style='paint'][data-mode='dark']
+.fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-image:
+    linear-gradient(
+      90deg,
+      var(--warn) 0,
+      var(--warn) 5px,
+      color-mix(in srgb, var(--warn) 30%, transparent) 8px,
+      transparent 12px
+    ),
+    linear-gradient(
+      94deg,
+      color-mix(in srgb, var(--warn) 25%, var(--warn-bg)) 0%,
+      color-mix(in srgb, var(--warn-bg) 60%, var(--bg)) 30%,
+      transparent 60%
+    );
+  background-size:
+    12px 80%,
+    100% 80%;
+}
+/* The WORKING dot only (the circle): a soft, hand-set dab, drawn by real size, not by scale (the wrapper is 12px, so no row moves). The diamond (waiting) and the square (finished) stay exactly as the app
+   draws them: the shape is the signal for a person who cannot tell the colours, and a theme may not change it. */
+[data-style='paint']
+  .fy-sbar__session
+  [role='img']
+  > span.rounded-full:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-radius: 58% 42% 55% 45% / 46% 56% 44% 54%;
+  min-width: 10.4px;
+  min-height: 10.4px;
+}
+[data-style='paint'] .fy-sbar__segment:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-color: transparent;
+  border-radius: var(--pp-cut-lg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pp-ink) 20%, transparent);
+}
+[data-style='paint'] .fy-sbar__seg:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-radius: var(--pp-cut);
+}
+[data-style='paint'] .fy-sbar__seg[aria-pressed='true']:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-image:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
+    linear-gradient(
+      94deg,
+      color-mix(in srgb, var(--accent) 22%, var(--surface)),
+      color-mix(in srgb, var(--accent) 17%, var(--surface))
+    );
+  background-size:
+    44% 2px,
+    30% 1.5px,
+    52% 2px,
+    20% 1.5px,
+    auto;
+  background-position:
+    9% 13%,
+    40% 87%,
+    3% 91%,
+    62% 9%,
+    0 0;
+  background-repeat: no-repeat;
+  border-radius: 16px 11px 18px 9px / 12px 17px 10px 16px;
+}
+
+/* A hovered Needs-you row: the app's hover ground would show under the grey words of the right half now that the wash runs out by the middle (Studio dark: the folder name fell to 4.11 from 4.54), so the hover ground is weaker there (60%); the rest of the row is the warm run. */
+[data-style='paint']
+.fy-sbar__session[data-sbar-needs-you]:hover:not([aria-current]):where(
+  :not([data-swatch]:not([data-style='paint']) *)
+) {
+  background-color: color-mix(in srgb, var(--nav-hover, var(--surface-2)) 60%, transparent);
+}
+
+/* PLAIN WHERE ASKED, for the parts. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  [data-style='paint']
+    :is(.kt-utabs, .kt-utabs__strip, .kt-tabbar):where(:not([data-swatch]:not([data-style='paint']) *)),
+  [data-style='paint']
+    .fy-sbar__session:hover:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)),
+  [data-style='paint']
+    .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)),
+  [data-style='paint'][data-mode='dark']
+    .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background-image: none;
+  }
+  [data-style='paint'] .fy-sbar__session[aria-current]:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background-image: none;
+    background-color: var(--nav-sel-bg, var(--accent-soft));
+  }
+  [data-style='paint']
+    .fy-sbar__session[aria-current]:not(:focus-visible):where(:not([data-swatch]:not([data-style='paint']) *)) {
+    outline: 1px solid var(--border-strong);
+    outline-offset: -1px;
+  }
+  [data-style='paint']
+    .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
+    background-image: none;
+  }
+  [data-style='paint'] .fy-sbar__seg[aria-pressed='true']:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background-image: none;
+    background-color: var(--accent-soft);
+  }
+  /* the message box goes back to its own 1px border and padding (the edge's 3px is for the brush), and its focus colour stands on the border */
+  [data-style='paint'] .fy-composer-row:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    border-width: var(--stroke-control, 1px);
+    padding: var(--composer-inset-y) var(--composer-inset-x);
+  }
+  [data-style='paint'] .fy-composer-row:not(:focus-within):where(:not([data-swatch]:not([data-style='paint']) *)) {
+    outline: none;
+  }
+  [data-style='paint'] .fy-composer-row:focus-within:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    border-color: var(--focus-color, var(--accent, var(--fy-accent)));
+    background: var(--pp-fill);
+  }
+  /* the code box: its own border width and padding back (the longer selector above would win otherwise) */
+  [data-style='paint'] .fy-hm .dh-doc .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background: var(--code-bg);
+    border-width: var(--hm-stroke, 1px);
+    border-color: var(--border-strong);
+  }
+  [data-style='paint'] .fy-hm .dh-doc .code-block .ch-pre:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    padding: 14px 16px;
+  }
+  [data-style='paint'] .fy-hm .dh-doc .code-block .code-lang:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    right: 10px;
+    top: 6px;
   }
 }
 
@@ -387,48 +747,6 @@
   background-blend-mode: normal;
 }
 
-/* THE MAIN BUTTON: abhinav's one filled button (feat/paint-parts, "4. THE ONE FILLED BUTTON"), word for word, scoped to the step pages' foot. One look in
-   the app, not two: when the parts slice lands, this copy goes. No grain under the words; a disabled or busy one is untouched. */
-[data-style='paint']
-  .fy-spf__footer
-  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
-    :not([data-swatch]:not([data-style='paint']) *)
-  ) {
-  border-radius: var(--pp-stroke);
-  background-image:
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
-    linear-gradient(
-      172deg,
-      color-mix(in srgb, var(--surface) 9%, transparent),
-      transparent 55%,
-      color-mix(in srgb, var(--fg) 17%, transparent)
-    );
-  background-size:
-    44% 2px,
-    30% 1.5px,
-    52% 2px,
-    20% 1.5px,
-    auto;
-  background-position:
-    9% 13%,
-    40% 87%,
-    3% 91%,
-    62% 9%,
-    0 0;
-  background-repeat: no-repeat;
-}
-/* The inner shade is the button's own shadow; a keyboard focus and a press have their own (the surface band inside the ring, the pressed shadow), so it stays out of their way. */
-[data-style='paint']
-  .fy-spf__footer
-  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(
-    :focus-visible
-  ):not(:active):where(:not([data-swatch]:not([data-style='paint']) *)) {
-  box-shadow: inset 0 0 8px color-mix(in srgb, var(--fg) 24%, transparent);
-}
-
 /* THE PROGRESS BAR: the filled steps carry the grain (they hold no words); the unfilled ones stay the plain hairline colour. */
 [data-style='paint']
 .fy-sp-progress__segment:is([data-state='done'], [data-state='current']):where(
@@ -461,13 +779,9 @@
     border-color: var(--accent);
   }
   [data-style='paint']
-    .fy-spf__footer
-    .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
+    .fy-sp-progress__segment:is([data-state='done'], [data-state='current']):where(
       :not([data-swatch]:not([data-style='paint']) *)
     ) {
-    background-image: none;
-  }
-  [data-style='paint'] .fy-sp-progress__segment:where(:not([data-swatch]:not([data-style='paint']) *)) {
     background-image: none;
   }
 }

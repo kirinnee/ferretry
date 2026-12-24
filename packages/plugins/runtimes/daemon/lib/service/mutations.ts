@@ -42,6 +42,7 @@ import {
 import { refusedIndexes, type ShownWord, shownWords, shownWordsEtag } from './command-line.ts';
 import { slugName } from '../account/document.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
+import { type ProfileMoveFacts, profileMove } from './profile-move.ts';
 import { modelProfileFor, unknownModelSentence } from './runtime-model.ts';
 import {
   holdsControlCharacter,
@@ -161,6 +162,8 @@ export interface AccountChangeFacts {
   readonly derivedRuntimes?: ReadonlySet<string>;
   /** The profiles that exist only because Ferretry generates them: one can vanish, so nothing new is built on it. */
   readonly derivedProfiles?: ReadonlySet<string>;
+  /** The model a runtime of a login is pinned to: what its copy of a generated profile is saved with. */
+  readonly pinnedModelOf?: ProfileMoveFacts['pinnedModelOf'];
   /** The sessions still running on the runtime a `runtime.remove` or `runtime.rename` names, when known. */
   readonly runningOn?: readonly RunningSession[];
   /** The same, by runtime, for a change that touches several (removing a login that runtimes use). */
@@ -541,7 +544,7 @@ function applyAccountChange(
     case 'profile.put':
       return putProfile(model, draft, change, facts, consequences);
     case 'profile.remove':
-      return removeProfile(model, draft, change, consequences);
+      return removeProfile(model, draft, change, facts, consequences);
     case 'component.put':
       return putComponent(model, draft, change, facts, files, consequences);
     case 'component.remove':
@@ -654,18 +657,13 @@ function removeCredential(
   }
   if (removals.length > 0) {
     consequences.push(
-      `Removes ${counted(removals.length, 'runtime')}: ${listed(removals)}. Their past sessions stay in history.`,
+      `Removes ${counted(removals.length, 'runtime')}: ${listed(removals)}. ${removals.length === 1 ? 'Its' : 'Their'} past sessions stay in history.`,
     );
   }
   if (change.defaultRuntime !== undefined) {
     consequences.push(`${change.defaultRuntime} becomes this machine's default runtime for new agents.`);
   }
-  const running = Object.values(facts.runningByRuntime ?? {}).flat();
-  if (running.length > 0) {
-    consequences.push(
-      `${counted(running.length, 'ferret')} ${running.length === 1 ? 'is' : 'are'} running on ${users.length === 1 ? 'that runtime' : 'those runtimes'}. ${running.length === 1 ? 'It keeps' : 'They keep'} running${removals.length === 0 ? '' : ', but restarting one on a removed runtime later needs another runtime'}.`,
-    );
-  }
+  consequences.push(...runningSentences(facts, switches, removals, credential.store !== 'environment'));
 
   const parts = [
     ...(switches.length === 0
@@ -1003,11 +1001,14 @@ function removeProfile(
   model: AccountModel,
   draft: Draft,
   change: Extract<PlanChange, { kind: 'profile.remove' }>,
+  facts: AccountChangeFacts,
   consequences: string[],
 ): string {
   if (model.profiles[change.name] === undefined) refuse(`no profile ${change.name} exists on this machine`);
   // P6, E21: a base is removed from the profiles built on it first; they would lose what it gave them.
   const usage = profileUsage(model, change.name);
+  const runtimes = runtimesUsingProfile(model, change.name);
+  const behind = usage.runtimes.filter(runtime => !runtimes.includes(runtime));
   if (usage.direct.length > 0) {
     if (change.removeFromProfiles !== true) {
       refuse(
@@ -1024,12 +1025,10 @@ function removeProfile(
       }
       (draft.profiles[profile] as { layers: string[] }).layers = layers;
     }
-    const behind = usage.runtimes.filter(runtime => !runtimesUsingProfile(model, change.name).includes(runtime));
     consequences.push(
       `Removes it from ${listed(usage.direct)}${behind.length === 0 ? '' : `, which changes ${counted(behind.length, 'runtime')}`}. Running sessions keep the old version until restarted.`,
     );
   }
-  const runtimes = runtimesUsingProfile(model, change.name);
   if (runtimes.length > 0) {
     const target = change.switchRuntimesTo;
     if (target === undefined) {
@@ -1040,9 +1039,30 @@ function removeProfile(
     if (target === change.name) refuse(`pick a profile other than ${change.name} to switch to`);
     if (model.profiles[target as string] === undefined) refuse(`no profile ${target} exists on this machine`);
     for (const runtime of runtimes) (draft.runtimes[runtime] as Record<string, unknown>).profile = target;
-    consequences.push(`Switches ${counted(runtimes.length, 'runtime')} to ${target}.`);
   }
   delete draft.profiles[change.name];
+  // Judged on the model as it will be, the one the files are written from: without the profile, its base layers taken out.
+  const moveOf = (runtime: string) => ({
+    runtime,
+    ...profileMove(model, draft as unknown as AccountModel, runtime, facts),
+  });
+  if (runtimes.length > 0) {
+    const target = change.switchRuntimesTo;
+    const moves = runtimes.map(moveOf);
+    // The copy a runtime gets of a generated profile can be the very one being deleted: it would land on nothing.
+    const back = moves.filter(move => move.endsOn === change.name).map(move => move.runtime);
+    if (back.length > 0) {
+      refuse(
+        `${change.name} is the fixed copy of ${target} that ${listed(back)} would get again, so nothing would change. Pick another profile.`,
+      );
+    }
+    consequences.push(
+      `Switches ${counted(runtimes.length, 'runtime')} to ${target}.`,
+      ...moves.flatMap(move => move.sentences),
+    );
+  }
+  // A runtime whose profile only lost a base can start on another model too.
+  consequences.push(...behind.map(moveOf).flatMap(move => (move.changes ? move.sentences : [])));
   consequences.push('Its components stay saved.');
   return runtimes.length > 0
     ? `Switch ${counted(runtimes.length, 'runtime')} and delete profile ${change.name}`
@@ -1142,4 +1162,61 @@ export function browserPortsWords(setting: BrowserPortsSetting): string {
   if (setting === 'random') return 'random';
   if (setting === 'per-user') return 'per-user (derived from the user id)';
   return `cdp ${setting.cdp}, relay ${setting.relay}, vnc ${setting.vnc}`;
+}
+
+/**
+ * What a removal says about the ferrets still running on the runtimes it moves or removes, as measured with the real programs
+ * (Dec 23): a running ferret finishes its turn and answers its next message on the OLD login, whichever way its runtime goes.
+ * A moved runtime's ferret takes the new login when it is restarted; a removed runtime's ferret cannot be restarted or resumed
+ * (the runtime is gone). A ferret on a SIGN-IN may stop answering within some days, when that sign-in needs renewing, so it is told
+ * to restart or move soon. Measured for ONE tool only: it reads its sign-in through a link in the ferret's home that goes with the
+ * login; the other's own renewal was not measured, so the warning says "may". A key's value stays put. The ferrets are named, up
+ * to three, then "and N more".
+ */
+function runningSentences(
+  facts: AccountChangeFacts,
+  switches: readonly (readonly [string, string])[],
+  removals: readonly string[],
+  signIn: boolean,
+): string[] {
+  const sessionsOf = (name: string) => facts.runningByRuntime?.[name] ?? [];
+  const who = (sessions: readonly { readonly id: string; readonly name?: string | undefined }[]): string => {
+    const shown = sessions.slice(0, 3).map(session => session.name ?? session.id);
+    const more = sessions.length - shown.length;
+    if (more > 0) return `${shown.join(', ')} and ${String(more)} more`;
+    return shown.length === 1 ? (shown[0] ?? '') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
+  };
+  const out: string[] = [];
+  // The worst news first: a removed runtime's ferrets cannot be restarted or resumed. Each runtime is named, so two are never confused.
+  const gone = removals.filter(name => sessionsOf(name).length > 0);
+  for (const name of gone) {
+    const running = sessionsOf(name);
+    const one = running.length === 1;
+    out.push(
+      `${counted(running.length, 'ferret')} ${one ? 'is' : 'are'} running on ${name}: ${who(running)}. ${one ? 'It keeps' : 'They keep'} running, but ${one ? 'it cannot' : 'they cannot'} be restarted or resumed: move ${one ? 'it' : 'them'} to another runtime first.`,
+    );
+  }
+  const moved = switches.filter(([name]) => sessionsOf(name).length > 0);
+  for (const [name, to] of moved) {
+    const running = sessionsOf(name);
+    const one = running.length === 1;
+    out.push(
+      `${counted(running.length, 'ferret')} ${one ? 'is' : 'are'} running on ${name}: ${who(running)}. ${one ? 'It keeps' : 'They keep'} running on the old login until you restart ${one ? 'it' : 'them'}; then ${one ? 'it uses' : 'they use'} login ${to}.`,
+    );
+  }
+  if (signIn && (gone.length > 0 || moved.length > 0)) {
+    const total = [...gone, ...moved.map(([name]) => name)].reduce((sum, name) => sum + sessionsOf(name).length, 0);
+    const them = total === 1 ? 'it' : 'them';
+    const namesOf = (list: readonly string[]) => list.filter(name => sessionsOf(name).length > 0).join(', ');
+    const then =
+      gone.length > 0 && moved.length > 0
+        ? `restart the ones on ${namesOf(moved.map(([name]) => name))}, move the ones on ${namesOf(gone)} soon`
+        : gone.length > 0
+          ? `move ${them} to another runtime soon`
+          : `restart ${them} soon`;
+    out.push(
+      `A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: ${then}.`,
+    );
+  }
+  return out;
 }

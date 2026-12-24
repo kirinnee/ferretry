@@ -14,7 +14,14 @@
 
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { harnessCommandWord, harnessName, harnessWords, supportedHarnessKeys } from '../../contract/harness-words.ts';
-import { chipNames, type LoginList, type LoginUsageWindow, type LoginView } from '../../contract/index.ts';
+import {
+  chipNames,
+  keyRefused,
+  type LoginList,
+  type LoginStatusWord,
+  type LoginUsageWindow,
+  type LoginView,
+} from '../../contract/index.ts';
 import { timeUntil } from './harness-login-model.ts';
 
 export type HarnessKind = HarnessKey;
@@ -65,7 +72,10 @@ export const loginName = (login: LoginView): string => {
 
 /** One runtime a login is used by; `note` is " (made automatically)" on a runtime Runtimes made from the login itself. */
 export interface UsedByName {
+  /** Its stored name, which its page is found by. */
   readonly name: string;
+  /** What a person calls it, where that is another word. */
+  readonly shown?: string;
   readonly note?: string;
 }
 
@@ -74,7 +84,11 @@ export interface UsedByName {
  * "Used by 2 runtimes:". `names` is empty when no runtime was made automatically (the line is then only a count, its names
  * one hover away), since a hand-made runtime is the person's own and needs no explaining.
  */
-export const loginUsedBy = (login: LoginView): { readonly lead: string; readonly names: readonly UsedByName[] } => {
+export const loginUsedBy = (
+  login: LoginView,
+  /** What the login's card is called: the runtime made from the login itself has that name everywhere else too. */
+  title?: string,
+): { readonly lead: string; readonly names: readonly UsedByName[] } => {
   const count = plural(login.usedBy.length, 'runtime');
   const auto = new Set(login.usedByDerived ?? []);
   const made = login.usedBy.filter(name => auto.has(name));
@@ -82,27 +96,54 @@ export const loginUsedBy = (login: LoginView): { readonly lead: string; readonly
   const all = made.length === login.usedBy.length;
   return {
     lead: `Used by ${count}${all ? ' (made automatically):' : ':'}`,
-    names: login.usedBy.map(name => ({ name, ...(!all && auto.has(name) ? { note: ' (made automatically)' } : {}) })),
+    names: login.usedBy.map(name => ({
+      name,
+      ...(title !== undefined && name === login.id && auto.has(name) ? { shown: title } : {}),
+      ...(!all && auto.has(name) ? { note: ' (made automatically)' } : {}),
+    })),
   };
 };
 
 /** "Used by 3 runtimes", "Used by 1 runtime (made automatically): ds", or "Not used yet". */
-export const loginUse = (login: LoginView): string => {
+export const loginUse = (login: LoginView, title?: string): string => {
   if (login.usedBy.length === 0) return 'Not used yet';
-  const { lead, names } = loginUsedBy(login);
-  return names.length === 0 ? lead : `${lead} ${names.map(entry => `${entry.name}${entry.note ?? ''}`).join(', ')}`;
+  const { lead, names } = loginUsedBy(login, title);
+  return names.length === 0
+    ? lead
+    : `${lead} ${names.map(entry => `${entry.shown ?? entry.name}${entry.note ?? ''}`).join(', ')}`;
 };
-
-/** "Shared with the claude command" for a login kept in the person's own store. */
-export const terminalBadge = (login: LoginView): string | null =>
-  login.sharedWithTerminal ? `Shared with the ${harnessCommandWord(login.harness)} command` : null;
 
 /** "Copied slot from studio-mac" for an empty slot a clone made. */
 export const slotBadge = (login: LoginView): string | null =>
   login.clonedFrom === undefined ? null : `Copied slot from ${login.clonedFrom}`;
 
+/** The mark and word a login is drawn with: its status, or "Key refused" when its provider said no to the stored key. */
+export const shownStatus = (login: LoginView): { readonly word: LoginStatusWord; readonly label: string } =>
+  keyRefused(login)
+    ? { word: 'needs_sign_in', label: 'Key refused' }
+    : { word: login.status.word, label: login.status.label };
+
+/**
+ * The NAME of the secret the provider refused, when it can only be one: the login names exactly one and holds no other key. A
+ * refusal does not say which key it was about, so with several nothing is offered for replacing: it could be a good one.
+ */
+export const refusedKey = (login: LoginView): string | null => {
+  const { variables = [], missingSecrets = [] } = login.environment ?? {};
+  const names = new Set(variables.flatMap(variable => (variable.kind === 'secret' ? variable.secrets : [])));
+  const [name] = names;
+  const sure = names.size === 1 && missingSecrets.length === 0 && variables.every(({ kind }) => kind !== 'hidden');
+  return keyRefused(login) && sure && name !== undefined ? name : null;
+};
+
 /** The sentence under the status on a login's page. */
 export const loginExplanation = (login: LoginView): string => {
+  if (keyRefused(login))
+    return refusedKey(login) === null
+      ? 'The provider refused a key of this login when asked for its usage. Change the right one in Settings › Secrets.'
+      : 'The provider refused this key when asked for its usage. Paste a new one.';
+  const missing = login.environment?.missingSecrets.length ?? 0;
+  if (missing > 0)
+    return missing === 1 ? 'Its key is not on this machine yet.' : 'Its keys are not on this machine yet.';
   if (login.status.word === 'needs_sign_in' && login.clonedFrom !== undefined)
     return `Empty slot. It was copied from ${login.clonedFrom} without the login itself. Sign in once and every runtime that uses it can launch.`;
   return login.status.explanation;
@@ -146,6 +187,14 @@ export const usageBars = (login: LoginView, nowMs: number): readonly UsageBar[] 
   return bars.every(candidate => candidate.percent === null) ? null : bars;
 };
 
+/** "Read 3 days ago": said once a reading is an hour old, because nobody reads the quota of a login that does no work. */
+export const usageReadAgo = (at: string | undefined, nowMs: number): string | null => {
+  const read = at === undefined ? Number.NaN : Date.parse(at);
+  const hours = Number.isNaN(read) ? 0 : Math.floor((nowMs - read) / 3_600_000);
+  if (hours < 1) return null;
+  return `Read ${hours < 24 ? plural(hours, 'hour') : plural(Math.floor(hours / 24), 'day')} ago`;
+};
+
 /** One bar as a phrase whose direction cannot be misread. */
 export const usageBarText = (usage: UsageBar): string =>
   usage.percent === null
@@ -154,26 +203,38 @@ export const usageBarText = (usage: UsageBar): string =>
 
 /** One group of the Sign-ins tab: the logins of one CLI, or the ones that drive both. */
 export interface LoginGroup {
-  readonly scope: LoginScope | 'needs-sign-in';
+  readonly scope: LoginScope | 'needs-sign-in' | 'needs-key';
   readonly title: string;
   readonly logins: readonly LoginView[];
 }
 
 /** A login waiting for the person: signed out, and not one they switched off themselves. */
-const waitsForSignIn = (login: LoginView): boolean =>
-  login.status.word === 'needs_sign_in' && login.disabled === undefined;
+const waits = (login: LoginView): boolean =>
+  (login.status.word === 'needs_sign_in' || keyRefused(login)) && login.disabled === undefined;
+
+/** A login that is a key: what it waits for is the key, there is nothing to sign in to. */
+const isKey = (login: LoginView): boolean => login.store === 'environment';
 
 /**
- * The Sign-ins tab's groups, each login listed ONCE: first the ones that need a sign-in, then Claude Code, Codex, and
+ * The Sign-ins tab's groups, each login listed ONCE: first the ones that need a sign-in, then those that need a key, then Claude Code, Codex, and
  * "Works with both" for the logins that drive both. An empty group is left out.
  */
 export const loginGroups = (list: LoginList): readonly LoginGroup[] =>
   [
-    { scope: 'needs-sign-in' as const, title: 'Needs sign-in', logins: list.logins.filter(waitsForSignIn) },
+    {
+      scope: 'needs-sign-in' as const,
+      title: 'Needs sign-in',
+      logins: list.logins.filter(login => waits(login) && !isKey(login)),
+    },
+    {
+      scope: 'needs-key' as const,
+      title: 'Needs a key',
+      logins: list.logins.filter(login => waits(login) && isKey(login)),
+    },
     ...([...HARNESSES, 'both'] as readonly LoginScope[]).map(scope => ({
       scope,
       title: scope === 'both' ? 'Works with both' : harnessName(scope),
-      logins: list.logins.filter(login => !waitsForSignIn(login) && scopeOfHarnesses(loginHarnesses(login)) === scope),
+      logins: list.logins.filter(login => !waits(login) && scopeOfHarnesses(loginHarnesses(login)) === scope),
     })),
   ].filter(group => group.logins.length > 0);
 

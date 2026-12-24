@@ -89,9 +89,10 @@ export interface SharedDraftSyncState {
   readonly typed?: true;
   /**
    * Edits of this device's the daemon never answered, dropped by a refusal or a re-read (`sent`: one of them was a send's).
-   * The words in `text` are then newer than the snapshot that ends the re-read, and stay.
+   * The words in `text` are then newer than the snapshot that ends the re-read, and stay. `epoch` is the message the
+   * oldest of them was made in.
    */
-  readonly unanswered?: { readonly sent: boolean };
+  readonly unanswered?: { readonly sent: boolean; readonly epoch?: number };
 }
 
 /** What one step produced. */
@@ -270,7 +271,14 @@ const keepUnanswered = (
 ): Pick<SharedDraftSyncState, 'unanswered'> => {
   const edits = pending.filter((edit): edit is PendingEdit => edit !== undefined);
   if (before === undefined && edits.length === 0) return {};
-  return { unanswered: { sent: before?.sent === true || edits.some(edit => edit.sent) } };
+  const epoch =
+    before?.epoch ?? edits.map(edit => (edit as Partial<InflightEdit>).epoch).find(made => made !== undefined);
+  return {
+    unanswered: {
+      sent: before?.sent === true || edits.some(edit => edit.sent),
+      ...(epoch === undefined ? {} : { epoch }),
+    },
+  };
 };
 
 const isEmpty = (pending: PendingEdit): boolean =>
@@ -372,10 +380,16 @@ const fromSnapshot = (
   // back instead. A snapshot never takes the words out from under a person typing (F8188: a refused edit's re-read, or
   // a reconnect that could not be caught up, used to replace every key typed with the daemon's older words).
   const newer = state.inflight !== undefined || state.buffer !== undefined || state.unanswered !== undefined;
-  if (!firstPush && mine !== snapshot.text && (newer || state.typed === true)) {
-    const sending = state.inflight?.sent === true || state.buffer?.sent === true || state.unanswered?.sent === true;
+  const sending = state.inflight?.sent === true || state.buffer?.sent === true || state.unanswered?.sent === true;
+  // A LATER message than the one these edits were made in: the sent words are gone from it, and what it holds somebody
+  // has typed since. A send's clear has nothing left to take out there, and it never takes out those words; when newer
+  // words here replace them, they are offered back.
+  const madeIn = state.unanswered?.epoch ?? state.inflight?.epoch ?? state.position?.epoch;
+  const over = madeIn !== undefined && state.position?.generation === snapshot.generation && snapshot.epoch > madeIn;
+  if (!firstPush && mine !== snapshot.text && (newer || state.typed === true) && !(over && sending && mine === '')) {
     // Words this device's own SEND took out are never offered back: a second tap would send them twice.
-    const theirs = !sending && snapshot.text.trim() !== '' && !mine.includes(snapshot.text) ? snapshot.text : undefined;
+    const theirs =
+      (!sending || over) && snapshot.text.trim() !== '' && !mine.includes(snapshot.text) ? snapshot.text : undefined;
     const step = launch(fresh, { op: diffToTextOp(snapshot.text, mine), add: readd, remove: [], sent: sending }, ids);
     return {
       state: { ...step.state, text: mine, items: applyItems(snapshot.items, readd, []) },

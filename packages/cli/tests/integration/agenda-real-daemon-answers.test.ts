@@ -25,15 +25,16 @@ afterAll(async () => await daemon?.dispose());
 const { boardOf, openIds } = boardReader(() => daemon);
 
 describe('fy agenda answer: a switch never takes the word after it', () => {
-  it('V-0032: should write the answer "A2" on A1 for `answer A1 --json A2`, and leave A2 untouched', async () => {
+  it('V-0032: should refuse the gone `answer` with the command to run, and leave both items untouched', async () => {
     const first = await daemon.fy('f2', raise('Answer target'));
     expect(first.code, first.err).toBe(0);
     const second = await daemon.fy('f2', raise('Answer bystander'));
     expect(second.code, second.err).toBe(0);
     const [a, b] = (await boardOf('f2')).items.slice(-2) as [Item, Item];
     const answered = await daemon.fy('f2', ['agenda', 'answer', a.id, '--json', 'the-text-word']);
-    expect(answered.code, answered.err).toBe(0);
-    // The answer is a message on the ask's conversation (the snapshot has no `questionAnswer`): it closes nothing, and the bystander is untouched.
+    // `answer` is gone: it says to put the answer in the rewritten item, and writes nothing.
+    should(answered.code).equal(1);
+    should(answered.err).containEql('fy agenda put');
     should(await openIds('f2')).containEql(a.id);
     should(await openIds('f2')).containEql(b.id);
   });

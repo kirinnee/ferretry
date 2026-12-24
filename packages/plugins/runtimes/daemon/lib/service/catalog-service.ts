@@ -31,7 +31,7 @@
  * live passkey step-up. The order is: read the change, consume synchronously, check it is still current,
  * then act — restoring it only while it is certain nothing was attempted.
  */
-import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
+import { keyRefused, type LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import type { AccountModel } from '../account/schema.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
@@ -84,6 +84,8 @@ import {
   assertRequestLive,
   assertRequestLiveBetweenWrites,
   partlyAppliedOf,
+  takesRuntimeOffItsLogin,
+  writesInstructions,
 } from './apply-bracket.ts';
 import {
   type CatalogFacts,
@@ -205,6 +207,8 @@ export interface AccountDocumentReading {
   readonly derivedRuntimes?: ReadonlySet<string>;
   /** The profiles that exist only because Ferretry generates them (no file holds them); absent: none known. */
   readonly derivedProfiles?: ReadonlySet<string>;
+  /** The model a runtime of a login is pinned to; absent: not known. */
+  readonly pinnedModelOf?: AccountChangeFacts['pinnedModelOf'];
   /**
    * The writes that move the configuration files from this model to `next` (docs/config-files.md):
    * each changed file rewritten key by key with its comments kept, each file `next` drops removed —
@@ -269,6 +273,8 @@ export interface FleetCatalogServiceDeps {
   ids(): Promise<RuntimeIds | undefined>;
   /** The harness command this daemon's one rule resolves. Nothing is launched to find it. */
   locate(harness: HarnessKind): string | undefined;
+  /** Why "not found" says nothing about this harness's tool (`harness-facts.ts`). Absent: it always counts. */
+  toolSilent?(harness: HarnessKind): 'failed' | 'unasked' | undefined;
   /** What each harness's own plugin hands Runtimes, read live. Absent: no plugin gives any. */
   kits?(): ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /**
@@ -330,6 +336,8 @@ export interface FleetCatalogServiceDeps {
   loginStores?(): Promise<readonly LoginLaunchStore[]>;
   /** The fleet manifest as it is published now, unparsed; `undefined` when there is none. */
   publishedManifest?(): Promise<unknown>;
+  /** Whether a publish keeps the models of the last rows for now (`models/last-row.ts`). */
+  keepsModels?(): boolean;
   /** The last auto-resume pass after a restart, for the Machine view; `null` when none has run. */
   lastAutoResume?(): Promise<AutoResumeSummary | null>;
   /** What agents may control now: `limits.yaml` is Ferrets' file, and the Machine view shows what it says, never a copy. */
@@ -411,6 +419,8 @@ const assetPath = (layout: FleetLayout, file: string): string =>
 type ChangePayload =
   | {
       readonly kind: 'apply';
+      /** The set takes a runtime off its login or into a shell it was not in (`takesRuntimeOffItsLogin`): a held write, so it asks for the passkey first. */
+      readonly takesRuntimeOffLogin: boolean;
       readonly plan: FleetModelApplyPlan;
       /** What stood in for an unread part in the reading this plan was made from: the plan answers for itself. */
       readonly unreadable: readonly string[];
@@ -629,10 +639,12 @@ export class FleetCatalogService {
       throw new FleetCatalogRefusal('fleet_change_refused', unreadableSentence(reading.unreadable));
     const standingIn = standInsNamedBy(reading.model, reading.stoodInLogins);
     if (standingIn.length > 0) throw new FleetCatalogRefusal('fleet_change_refused', stoodInLoginSentence(standingIn));
+    const published = (await this.deps.publishedManifest?.()) as FleetManifest | undefined;
     let plan: FleetModelApplyPlan;
     try {
       plan = materialiseFleet({
         model: reading.model,
+        ...(this.deps.keepsModels?.() === true && published !== undefined ? { last: published } : {}),
         layout: this.deps.layout,
         ids: (await this.deps.ids()) ?? EMPTY_RUNTIME_IDS,
         mint: () => this.deps.mint(),
@@ -650,11 +662,13 @@ export class FleetCatalogService {
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_refused', errorMessage(error));
     }
-    const published = await this.deps.publishedManifest?.();
     if (onlyMissing) {
-      const rows = missingRows(published as FleetManifest | undefined, plan.manifest);
+      const rows = missingRows(published, plan.manifest);
       if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
     }
+    // While the plugins start a runtime would be written without its models, so the list stays: the publish after the start follows.
+    const rows = (published as FleetManifest | undefined)?.accounts ?? [];
+    if (rows.some(row => this.deps.toolSilent?.(row.kind) === 'unasked')) return 'skipped';
     if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
       return 'unchanged';
     try {
@@ -679,6 +693,9 @@ export class FleetCatalogService {
   async propose(change: AccountChange, caller?: ExecutorCaller): Promise<AccountChangeView> {
     const reading = await this.#read();
     const staged = await this.#stage(reading, change, caller);
+    // The page asks again at every pick: only its newest answer holds one of the few places for changes awaiting review.
+    if (change.kind === 'profile.remove')
+      this.#changes.drop(held => held.kind === 'profile.remove' && held.name === change.name);
     const record = this.#proposals(() =>
       this.#changes.open({
         revision: reading.revision,
@@ -758,8 +775,12 @@ export class FleetCatalogService {
       // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
       // current-model check, so no path runs an import outside it.
       // Logins holds the exact derived edit; checking the submitted credential shape misses preset metadata.
-      const addsSecretReference = record.payload.kind === 'login' && record.payload.addsSecretReferences;
-      act = bracket?.open?.(kind, addsSecretReference);
+      const { payload } = record;
+      const needsOwnConfirmation =
+        payload.kind === 'login'
+          ? payload.addsSecretReferences || payload.before?.takesRuntimeOffLogin === true
+          : payload.kind === 'apply' && (writesInstructions(payload.documents) || payload.takesRuntimeOffLogin);
+      act = bracket?.open?.(kind, needsOwnConfirmation);
       await this.#assertCurrent(record);
       assertRequestLive(bracket);
     } catch (error) {
@@ -994,6 +1015,7 @@ export class FleetCatalogService {
         ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
         ...(reading.derivedRuntimes === undefined ? {} : { derivedRuntimes: reading.derivedRuntimes }),
         ...(reading.derivedProfiles === undefined ? {} : { derivedProfiles: reading.derivedProfiles }),
+        ...(reading.pinnedModelOf === undefined ? {} : { pinnedModelOf: reading.pinnedModelOf }),
         ...(await this.#modelCatalogs()),
         ...runtimeFacts,
       });
@@ -1059,6 +1081,7 @@ export class FleetCatalogService {
       model: edit.model,
       payload: {
         kind: 'apply',
+        takesRuntimeOffLogin: takesRuntimeOffItsLogin(reading.model, edit.model, rename),
         plan,
         unreadable: reading.unreadable,
         holds: holdsKey(held.budgetHolds),
@@ -1191,9 +1214,58 @@ export class FleetCatalogService {
       Object.keys(change.switchRuntimes ?? {}).length > 0 ||
       (change.removeRuntimes?.length ?? 0) > 0 ||
       change.defaultRuntime !== undefined;
-    if (moves) return await this.#stagePlan(reading, change);
+    if (moves) {
+      await this.#refuseUnusableTargets(change);
+      return await this.#stagePlan(reading, change);
+    }
     await this.#derive(reading, change);
     return undefined;
+  }
+
+  /**
+   * A runtime moved to a login that is switched off or needs a sign-in would launch with nothing to run on, so the
+   * move is refused, in a sentence, before anything is written. A login this list cannot show is left to the plan.
+   */
+  async #refuseUnusableTargets(change: LoginRemoval): Promise<void> {
+    const targets = [...new Set(Object.values(change.switchRuntimes ?? {}))];
+    if (targets.length === 0) return;
+    const logins = (await this.deps.credentials.list()).logins;
+    const from = logins.find(candidate => candidate.id === change.id);
+    for (const to of targets) {
+      const login = logins.find(candidate => candidate.id === to);
+      if (login === undefined) continue;
+      // The same kind: both sign-ins, or both keys made from the same preset. Another company's list of models can differ.
+      const keys = [from, login].filter(each => each?.store === 'environment');
+      const presets = keys.map(each => each?.environment?.preset?.id);
+      const sameKind =
+        from === undefined ||
+        keys.length === 0 ||
+        (keys.length === 2 && presets[0] !== undefined && presets[0] === presets[1]);
+      if (!sameKind) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} is from another company, so its models can differ. Pick a login of the same kind, or remove the runtime with this one.`,
+        );
+      }
+      if (login.disabled !== undefined) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} is switched off. Pick a login that is on, or switch it on first.`,
+        );
+      }
+      if (keyRefused(login)) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `the company refused the key of login ${to}. Give it a new key first, or pick another login.`,
+        );
+      }
+      if (login.status.word === 'needs_sign_in') {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} needs a sign-in. Sign it in first, or pick a login that is ready.`,
+        );
+      }
+    }
   }
 
   /** The catalogue rows of the runtimes on the login, read from the model as the change leaves it (a switch-off shows as blocked). */

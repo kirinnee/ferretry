@@ -5,6 +5,7 @@
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { RuntimesHarnessKit } from '../../../contract/index.ts';
+import { leftBehindText } from '../../../contract/left-behind.ts';
 import { harnessNamed, keepScope, ownMcpItem } from './import-scope.ts';
 import { displayNameOf, supportedKinds, UnsupportedHarnessError } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
@@ -230,6 +231,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       harness: entry.harness,
       text: loginNote(entry.harness, scan.login, kits.get(entry.harness)),
     });
+    for (const left of entry.leftBehind) notes.push({ harness: entry.harness, text: leftBehindText(left) });
     if (entry.secretKeys.length > 0) {
       notes.push({
         harness: entry.harness,

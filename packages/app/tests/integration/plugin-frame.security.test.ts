@@ -189,8 +189,11 @@ afterAll(async () => {
   await server?.stop(true);
 });
 
+// Every case opens its OWN page (newPage: its own context) and the server keeps no state a case reads, so the cases run at the same time
+// (`test.concurrent`) and each keeps its every wait, the ones for something NOT to happen included. Two cases stay serial because they read the
+// server's ONE request ledger (they empty it, then count a beacon or a navigation in it): 'is opaque' and 'a half that navigates itself'.
 describe('the sample added plugin (examples/plugins/hello-panel) in its frame', () => {
-  test('describes itself as data, draws the time its OWN daemon answered and asks only for its own route', async () => {
+  test.concurrent('describes itself as data, draws the time its OWN daemon answered and asks only for its own route', async () => {
     const page = await newPage();
     try {
       const source = files.get('hello-panel.js') as string;
@@ -237,7 +240,7 @@ describe('the sample added plugin (examples/plugins/hello-panel) in its frame', 
     }
   });
 
-  test("DAEMON A'S FRAME CANNOT REACH DAEMON B: the same plugin on each draws its own daemon's answer, and B's port hears only B's frame", async () => {
+  test.concurrent("DAEMON A'S FRAME CANNOT REACH DAEMON B: the same plugin on each draws its own daemon's answer, and B's port hears only B's frame", async () => {
     const page = await newPage();
     try {
       await page.evaluate(() => {
@@ -334,7 +337,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a half hears only the events of its own plugin that it asked for', async () => {
+  test.concurrent('a half hears only the events of its own plugin that it asked for', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -368,7 +371,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a panel kept in the back/forward cache retains its calls and event subscription', async () => {
+  test.concurrent('a panel kept in the back/forward cache retains its calls and event subscription', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -437,7 +440,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test("the theme crosses as data and repaints a running half; the half's height is reported", async () => {
+  test.concurrent("the theme crosses as data and repaints a running half; the half's height is reported", async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -468,7 +471,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a half that throws on import or in build is a failure that says so; the page is untouched', async () => {
+  test.concurrent('a half that throws on import or in build is a failure that says so; the page is untouched', async () => {
     const page = await newPage();
     try {
       await mount(page, { id: 'x1', daemon: 'A', pluginId: 'evil', source: 'throw new Error("no good");' });
@@ -495,7 +498,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a half that stops responding is stopped by the watchdog', async () => {
+  test.concurrent('a half that stops responding is stopped by the watchdog', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -515,7 +518,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a describe frame whose half never says what it offers fails at its deadline, and its gate is closed', async () => {
+  test.concurrent('a describe frame whose half never says what it offers fails at its deadline, and its gate is closed', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -534,7 +537,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('AFTER its deadline a describe frame is dead to the app: a late request is carried nowhere, a late event is heard by nobody, a late answer is dropped', async () => {
+  test.concurrent('AFTER its deadline a describe frame is dead to the app: a late request is carried nowhere, a late event is heard by nobody, a late answer is dropped', async () => {
     const page = await newPage();
     try {
       const listening = (): Promise<boolean> =>
@@ -607,7 +610,7 @@ describe('the frame — the boundary', () => {
 });
 
 describe('what the person sees', () => {
-  test('the sample panel at a phone and a laptop width, light and dark, draws inside its region', async () => {
+  test.concurrent('the sample panel at a phone and a laptop width, light and dark, draws inside its region', async () => {
     for (const width of [390, 1280]) {
       const page = await newPage(width);
       try {
@@ -664,7 +667,7 @@ describe('P3 hooks from a walled frame', () => {
     overlays: { cat: () => h('p', { id: 'cat' }, 'meow') },
   }`;
 
-  test('a described frame reports its hooks as data and answers the app, with every wrong answer dropped', async () => {
+  test.concurrent('a described frame reports its hooks as data and answers the app, with every wrong answer dropped', async () => {
     const page = await newPage();
     try {
       await mount(page, { id: 'hooks', daemon: 'A', pluginId: 'evil', mode: 'describe', source: hooksHalf(ui, hooks) });
@@ -708,7 +711,7 @@ describe('P3 hooks from a walled frame', () => {
     }
   });
 
-  test('one bad hook declaration turns the hooks off without failing the plugin', async () => {
+  test.concurrent('one bad hook declaration turns the hooks off without failing the plugin', async () => {
     const page = await newPage();
     try {
       const bad = `{ panels: [], contextMenus: [{ id: 'x', on: 'terminal', label: '<img src=x onerror=alert(1)>' }] }`;
@@ -721,7 +724,7 @@ describe('P3 hooks from a walled frame', () => {
     }
   });
 
-  test('an overlay view is drawn by the half inside its frame', async () => {
+  test.concurrent('an overlay view is drawn by the half inside its frame', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -740,7 +743,7 @@ describe('P3 hooks from a walled frame', () => {
     }
   });
 
-  test('a frame can settle only the requests it was sent: a forged id for another plugin or daemon changes nothing', async () => {
+  test.concurrent('a frame can settle only the requests it was sent: a forged id for another plugin or daemon changes nothing', async () => {
     const page = await newPage();
     try {
       const slowHonest = hooksHalf(
@@ -764,7 +767,7 @@ describe('P3 hooks from a walled frame', () => {
     }
   });
 
-  test('an oversized answer or declaration is bounded inside the frame and never crosses the port', async () => {
+  test.concurrent('an oversized answer or declaration is bounded inside the frame and never crosses the port', async () => {
     const page = await newPage();
     try {
       const big = hooksHalf(

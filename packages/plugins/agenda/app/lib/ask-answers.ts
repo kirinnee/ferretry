@@ -72,6 +72,8 @@ export class AgendaAnswers {
     daemon: DaemonId,
     ask: Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>,
     body: AnswerBody,
+    /** Through the machine's own owner route: the owner's act on an item the ferret's own route may not touch (an agenda object's Undo). */
+    viaMachine = false,
   ): Promise<AnswerOutcome> {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
     if (ask.type === 'input' && carriesWords(body))
@@ -81,7 +83,7 @@ export class AgendaAnswers {
     try {
       const sent = await this.outbox.submit({
         daemonId: daemon,
-        ferretId: boardOf(ask),
+        ferretId: viaMachine ? MACHINE_AGENDA_ID : boardOf(ask),
         itemId: ask.id,
         request: { route: 'act', body },
       });

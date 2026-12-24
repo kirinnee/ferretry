@@ -151,7 +151,7 @@ for HTTP transports, which is OAuth 2.1 with these pieces:
 The PWA sends its callback base, `<PWA origin>/oauth/mcp-callback`, when it starts a sign-in. The
 daemon appends one segment naming the authorization server — the first 16 hex digits of SHA-256 of its
 issuer (`mcpOAuthRedirectPath`) — so the redirect for the hosted PWA looks like
-`https://ferretry.pages.dev/oauth/mcp-callback/3f1a…`. Every path under the base is the same tiny
+`https://ferretry-v5.pages.dev/oauth/mcp-callback/3f1a…`. Every path under the base is the same tiny
 static page (`packages/app/public/oauth/mcp-callback/index.html`, rewritten by `/oauth/mcp-callback/*` in `_redirects`), not
 the app: it does not need the daemon, the pairing store or a service worker to do its job, and it
 holds the code for no longer than it takes to hand it on.
@@ -836,7 +836,7 @@ connection summaries: names, expiry instants and whether renewal is available. A
 metadata so it is included; a sign-in that can renew itself before it is next needed (a carried-over one whose access
 token is absent but whose refresh token is held renews at its next launch) is not listed. Tokens never enter the job, the ledger or the ask.
 
-An empty scan raises nothing. Otherwise one machine agenda ask lists every affected row with a **Sign in** link
+An empty scan raises nothing. Otherwise one machine agenda ask ("Sign in tonight: <name>", or "<n> sign-ins end") lists every affected row, with its end time and day in the owner’s zone, with a **Sign in** link
 to Settings › Sign-ins. The job records its immutable snapshot in `state/mcp/evening.json` before raising the ask;
 a retry reuses the same request and raise key. Answers, snoozes, ignored asks and daemon restarts never make a
 second ask for that date. Calendar arithmetic preserves the 09:00 cutoff through DST. A timezone change moves the

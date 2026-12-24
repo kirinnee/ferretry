@@ -1,5 +1,6 @@
 kind	path	limit	expires	reason
 oversize	contract/wire.ts	833	2027-01-29	the spend-cap PR edits this hot file and declares it at its size now; split by feature when next touched
+oversize	daemon/features/070-sweep.feature.ts	279	2027-01-29	the sweep's port wiring takes two more members (the owner's reported zone, the open notices about ferrets) in this hot file; exact size now, split by feature when next touched
 oversize	daemon/index.ts	176	2027-01-29	MCP behind subscribes to its server event and reads MCP connections in this hot daemon composition root; exact existing ceiling, split by feature when next touched Row raised from 171 to the file's real size at the base (176): the spend-cap PR adds no line to it.
 oversize	daemon/lib/lead-report.ts	761	2027-01-29	the spend-cap PR edits this hot file and declares it at its size now; split by feature when next touched
 oversize	daemon/lib/lead-teller.ts	751	2027-01-29	the spend-cap PR edits this hot file and declares it at its size now; split by feature when next touched

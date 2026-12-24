@@ -1,7 +1,7 @@
 /**
  * Settings, merged key by key on a repeat copy (docs/design/account-model.md §3.8, §5).
  *
- * A copy used to take `warden.yaml`, `learning.yaml` and `voice.yaml` whole and the machine's controls as one
+ * A copy used to take `warden.yaml`, `lessons.yaml` and `voice.yaml` whole and the machine's controls as one
  * change, so a repeat copy overwrote a local edit to any of them. Here each document is a set of KEYS, and the
  * same three-way comparison the items use (design §3) decides each one:
  *
@@ -37,7 +37,7 @@ import { type Machine, RuntimeNameSchema } from './schema.ts';
 // ── Documents ────────────────────────────────────────────────────────────────────────────────────
 
 /** The settings documents that are configuration files, by the singleton each is. */
-const FILE_KINDS = { 'warden.yaml': 'warden', 'learning.yaml': 'learning', 'voice.yaml': 'voice' } as const;
+const FILE_KINDS = { 'warden.yaml': 'warden', 'lessons.yaml': 'learning', 'voice.yaml': 'voice' } as const;
 type FileDoc = keyof typeof FILE_KINDS;
 
 const isFileDoc = (path: CloneSettingsDoc): path is FileDoc => path in FILE_KINDS;

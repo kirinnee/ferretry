@@ -221,7 +221,7 @@ function isCoveredByTerm(word: string, defined: ReadonlySet<string>): boolean {
 
 /**
  * Advice on how an item is written, never a refusal: the item is already on the board and the owner
- * has been told. Each line names what to change, so the ferret can fix it with `agenda show <id> --yaml` then `agenda patch <id> --file`.
+ * has been told. Each line names what to change, so the ferret can fix it with `agenda show <id> --yaml` then `agenda put <id> --file`.
  *
  * The owner reads cold — often on a phone, days later — so THE RULE IS ISOLATION: could the owner answer
  * with nothing else open? Everything needed to decide is on the task. (Premise, the situation, and context,

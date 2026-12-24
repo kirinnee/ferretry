@@ -362,3 +362,70 @@ describe('the watch timer: the decision API and the cheap model (E13)', () => {
     expect((await r.store.get('F1'))?.stats.checks).toBe(0);
   });
 });
+
+describe('the watch timer: a place is taken only by a watch that can run now', () => {
+  const INVALID = (task: string) =>
+    `UPDATE watches SET spec_json = replace(spec_json, 'app.log', 'secrets.txt') WHERE task = '${task}'`;
+
+  test('watches that wait for a yes or whose approval no longer holds never keep a good one from running on time', async () => {
+    const r = await timerRig({ settings: { brokenAfter: 3, maxProbes: 2 } });
+    for (const task of ['F1', 'F2', 'F3']) await r.start(task, spec(), task === 'F3' ? false : true);
+    await r.start('F4', spec(), false);
+    await r.start('F5', spec(), true);
+    // two older approvals no longer hold (their command changed under them); two more simply wait for a yes
+    r.db.exec(INVALID('F1'));
+    r.db.exec(INVALID('F2'));
+    await r.fire();
+    expect(r.ran).toEqual(['F5']);
+  });
+
+  test('records that are not loaded yet stop nothing and run nothing; once loaded the watch runs on its own tick', async () => {
+    const r = await timerRig({ leadExists: 'unknown' });
+    await r.start('F1', spec(), true);
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    const row = await r.store.get('F1');
+    expect(row?.state).toBe('active');
+    expect(row?.approvedDigest).not.toBeNull();
+    const loaded = await timerRig();
+    await loaded.start('F1', spec(), true);
+    await loaded.fire();
+    expect(loaded.ran).toEqual(['F1']);
+  });
+
+  test('a lead that is gone (every record loaded) stops its approved watch before any place is taken', async () => {
+    const r = await timerRig({ leadExists: false, settings: { brokenAfter: 3, maxProbes: 1 } });
+    await r.start('F1', spec(), true);
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+});
+
+describe('the watch timer: one machine through start, loading and loaded', () => {
+  test('an approved watch and its approval survive a restart that is still loading the Ferrets records, then run once they are', async () => {
+    const r = await timerRig({ leadExists: 'unknown' });
+    await r.start('F1', spec(), true);
+    await r.fire();
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    expect((await r.store.get('F1'))?.approvedDigest).not.toBeNull();
+    r.setLead('live');
+    r.time.advance(MIN);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+  });
+
+  test('only a lead that is gone in a COMPLETE roster ends the watch', async () => {
+    const r = await timerRig({ leadExists: 'unknown' });
+    await r.start('F1', spec(), true);
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    r.setLead('gone');
+    r.time.advance(MIN);
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+});

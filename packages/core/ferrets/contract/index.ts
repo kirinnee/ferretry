@@ -14,6 +14,7 @@ export {
   WorkFoldersPort,
 } from '@ferretry/kernel/contract';
 export * from './app-hooks.ts';
+export * from './bash-dialog.ts';
 export * from './callsign.ts';
 export * from './compaction-text.ts';
 export * from './context-window.ts';
@@ -46,7 +47,7 @@ export * from './history-pool-home.ts';
 export * from './slots.ts';
 export * from './start-fingerprint.ts';
 export * from './state.ts';
-export { type CompactAtParse, checkCompactAt, parseCompactAt } from './view/compact-at.ts';
+export { type CompactAtParse, checkCompactAt, compactAtUnused, parseCompactAt } from './view/compact-at.ts';
 export * from './transfer.ts';
 export * from './subtree.ts';
 export * from './result.ts';

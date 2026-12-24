@@ -309,6 +309,14 @@ export interface TmuxRunnerOptions {
   /** Whether a person is typing into a pane; every observation says so. */
   readonly typing?: TypingHold;
   readonly spawn: SpawnPort;
+  /**
+   * Where a bare program name is on the DAEMON's own PATH (`kernel.paths.which`: a lookup, nothing is run). A launch hands the
+   * tmux client the ferret's environment, and a program name is found on THAT environment's PATH: a project shell's PATH holds
+   * its own folders only, so `tmux` was not found and a shell that carries a `tmux` of its own would have been the one that
+   * started the server holding every pane. The launch client is therefore started by the path found here. Absent, or no answer:
+   * the bare name, as before.
+   */
+  readonly locate?: (name: string) => Promise<string | undefined>;
   readonly socketPath: string;
   readonly instantOf: (epochSeconds: number) => Instant;
   readonly now: () => Instant;
@@ -1384,8 +1392,9 @@ export class TmuxRunner implements Runner {
       scriptLine(['set-option', '-g', 'update-environment', kept.join(' ')]),
       scriptLine(['set-option', '-s', 'exit-empty', exitEmpty]),
     ].join('');
+    const tmuxProgram = (await this.options.locate?.(TMUX_PROGRAM).catch(() => undefined)) ?? TMUX_PROGRAM;
     const created = await this.options.spawn.run(
-      TMUX_PROGRAM,
+      tmuxProgram,
       ['-u', '-S', this.options.socketPath, 'source-file', '-'],
       { stdin: script, env: spec.env, cwd: spec.cwd, forFerret: spec.ferret },
     );

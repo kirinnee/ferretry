@@ -159,12 +159,16 @@ export function QuickKeyForm({
   };
 
   /** Files the key (when asked to), empties the field, then adds the login. */
-  const fileAndAdd = async (write: boolean): Promise<void> => {
+  const fileAndAdd = async (write: 'new' | 'replace' | 'keep'): Promise<void> => {
     setAsking(false);
-    if (write) {
+    if (write !== 'keep') {
       changes.clear();
       try {
-        await saveSecret(client, name, field.read());
+        if ((await saveSecret(client, name, field.read(), write === 'replace')) === 'exists') {
+          // Saved from somewhere else since the Vault was asked: the same question as if it had been there all along.
+          setAsking(true);
+          return;
+        }
       } catch (error) {
         changes.refuse(refusalSentence(error));
         return;
@@ -194,7 +198,7 @@ export function QuickKeyForm({
       setAsking(true);
       return;
     }
-    await fileAndAdd(true);
+    await fileAndAdd('new');
   };
 
   return (
@@ -242,11 +246,11 @@ export function QuickKeyForm({
               type="button"
               variant="primary"
               data-quick-key-keep=""
-              onClick={() => void exclusive(() => fileAndAdd(false))}
+              onClick={() => void exclusive(() => fileAndAdd('keep'))}
             >
               Use the one already there
             </Button>
-            <Button type="button" data-quick-key-replace="" onClick={() => void exclusive(() => fileAndAdd(true))}>
+            <Button type="button" data-quick-key-replace="" onClick={() => void exclusive(() => fileAndAdd('replace'))}>
               Replace it with mine
             </Button>
             <Button type="button" data-quick-key-back="" onClick={() => setAsking(false)}>

@@ -58,10 +58,30 @@ const actionOf = (write: ObjectWrite): string | null =>
     ? ((write.document as { rounds: readonly { action: { type: string } }[] }).rounds.at(-1)?.action.type ?? null)
     : null;
 
+/**
+ * The document as the hash sees it: WITHOUT its `page`. The build before the item page hashes its own put (no page) against this hash, so a file
+ * that says what the item says must hash the same in both builds, or it would write a version for nothing and drop the page and his ticks.
+ * The page is compared on its own (`pageChanged`, without ticks) by whoever writes an item.
+ */
+const withoutPage = (document: unknown): unknown => {
+  if (typeof document !== 'object' || document === null || !('page' in document)) return document;
+  const { page: _page, ...rest } = document as { readonly page: unknown };
+  return rest;
+};
+
 /** The hash a whole write is compared by: an identical document is a no-op (no version, whatever its etag). */
 export const wordingOfObject = (write: ObjectWrite): string =>
   createHash('sha256')
-    .update(JSON.stringify([write.kind, write.title, write.premise, write.context, write.document, write.topicId]))
+    .update(
+      JSON.stringify([
+        write.kind,
+        write.title,
+        write.premise,
+        write.context,
+        withoutPage(write.document),
+        write.topicId,
+      ]),
+    )
     .digest('hex');
 
 const asRaise = (
@@ -174,6 +194,24 @@ export function rewriteObject(input: {
     ...versionOf(id, version + 1, at, write),
   ];
 }
+
+/**
+ * His tick on an item: only the page's ticks change. It moves NO version, writes NO version row and leaves `updated_at` alone (a list's "changed"
+ * and the Log say when the FERRET wrote), so it is guarded by what it was made against: the same version, still open, no answer being applied, and
+ * the round the tick was made for. Changes no row when any of that moved, which refuses it.
+ */
+export const tickPage = (input: {
+  readonly id: number;
+  readonly version: number;
+  readonly round: number;
+  readonly ticks: unknown;
+}): Statement => ({
+  sql: `UPDATE ask_objects SET body_json = json_set(body_json, '$.page.ticks', json(?))
+        WHERE ask_id = ? AND answering IS NULL AND json_extract(body_json, '$.page.ticks.round') = ?
+        AND EXISTS (SELECT 1 FROM asks WHERE id = ? AND version = ? AND state = 'open')`,
+  params: [JSON.stringify(input.ticks), input.id, input.round, input.id, input.version],
+  expectChanges: 1,
+});
 
 /**
  * The round's answer is being applied: written under the ask's queue BEFORE the raiser's `apply` starts, only while the agenda is still open

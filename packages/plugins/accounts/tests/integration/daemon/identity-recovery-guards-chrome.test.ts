@@ -227,3 +227,26 @@ describe.if(process.platform === 'linux')('a sign-in recovery stops where it mus
     }
   }, 120_000);
 });
+
+describe.if(process.platform === 'linux')('the world of these tests', () => {
+  it('should start with no link, press or typed value of the world before it, whichever file ran first', async () => {
+    // Arrange
+    await startWorld();
+    state.document = { ...state.document, links: [aliceIn('work')] };
+    presses.push({ step: 'provider-button' });
+    typed.push('synthetic');
+    await stopWorld();
+
+    // Act
+    await startWorld();
+
+    // Assert
+    try {
+      should(state.document.links).eql([]);
+      should(presses).eql([]);
+      should(typed).eql([]);
+    } finally {
+      await stopWorld();
+    }
+  }, 60_000);
+});

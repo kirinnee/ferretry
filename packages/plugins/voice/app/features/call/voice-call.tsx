@@ -8,7 +8,6 @@
  * bar is drawn instead.
  */
 import { useAppHook } from '@ferretry/app';
-import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import {
   CONVERSATION_FOLLOW_FERRET_HOOK,
   CONVERSATION_PROVIDED_APP_HOOKS,
@@ -23,7 +22,7 @@ import { useVoiceMode } from '../../lib/voice-mode/voice-mode-store.ts';
 import { CallBar } from './call-bar.tsx';
 import type { CallBoard, LiveCall } from './call-board.ts';
 import { SESSION_DEFAULTS, type SessionInjections } from './session-defaults.ts';
-import { useCall } from './use-call.ts';
+import { useCall, useCallName } from './use-call.ts';
 import { useVoiceReading } from './voice-reading.tsx';
 
 interface CallReaderProps {
@@ -53,7 +52,10 @@ export function VoiceCall({ board, call, session }: VoiceCallProps) {
   const store = board.voiceMode;
   const state = useVoiceMode(store, ferretId);
   const view = useCall(board, b => b?.view(ferretId));
-  useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
+  const name = useCallName(board, ferretId);
+  useBackgroundVoice(store, ferretId, name);
+  // The name follows a rename for as long as the call is on.
+  useEffect(() => board.followName(ferretId, client), [board, ferretId, client]);
 
   const provided = useAppHook(daemon, CONVERSATION_FOLLOW_FERRET_HOOK, 'conversation');
   const follow = CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_FOLLOW_FERRET_HOOK](provided)

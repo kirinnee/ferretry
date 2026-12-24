@@ -65,7 +65,7 @@ concurrency:
     }}
   cancel-in-progress: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ready') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !startsWith(github.event.pull_request.head.ref, 'train/')) && github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'ready' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) && (github.event.action != 'edited' || github.event.changes.base != null) }}
 
-# THE ONE SWITCH of the strict Appendix D report (the `strict-guarantees` job below). Workflow-level, so the job that
+# THE ONE SWITCH of the strict Appendix D report (the last step of the `int` judge job below). Workflow-level, so the job that
 # counts and the `Full CI` verdict (scripts/ci/full-status.sh) read the same value. See docs/standards/ci-cd.
 env:
   FY_STRICT_GUARANTEES_BLOCKING: 'true'
@@ -199,6 +199,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     env:
       FY_SCOPE_EVENT: ${{ github.event_name }}
       FY_SCOPE_BASE_REF: ${{ github.event.pull_request.base.ref }}
@@ -230,6 +231,13 @@ jobs:
           # The tests ran in the shards; nothing here runs a part.
           FY_CI_STATIC_JOB: '1'
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --judge
+      - name: Predicted against real (quick)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/in-devshell.sh bun scripts/ci/segment-budget.ts report quick
       - name: Upload unit coverage
         if: always()
         continue-on-error: true
@@ -266,27 +274,41 @@ jobs:
   # same events as Quick, the whole tree. On Quick's runner they started only after its ~13 min of tests and added
   # ~105 s; here they finish while the tests run. An 8x16 with the limits they had there (three parts, four gates):
   # on a 4x8 typecheck's tsc (TypeScript 7) was OOM-killed on the 8 GB, with four gates at once AND with two.
+  #
+  # TWO LEGS of one job (`strategy.matrix.part: [a, b]`, as `quick-shards`): the id stays `static`, so `needs.static.result` is ONE answer,
+  # `success` only when both legs are, and `full`, `ready` and `full-status.sh` read it unchanged. Leg a = typecheck, build, then guards (one at a
+  # time, on an 8x16); leg b = format and gates in a pool of two (a 4x8). `quick.sh --static --list` prints which part is in which
+  # leg and scripts/ci/static-split.test.ts holds this matrix, that list and the old one-job list to each other.
   static:
-    name: Static Checks
+    name: Static Checks (${{ matrix.part }})
     needs: [proof, local-proof]
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && contains(fromJSON('["success","skipped"]'), needs.local-proof.result) && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null)))) }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b]
     permissions:
       contents: read
-    runs-on:
-      [
-        nscloud-ubuntu-24.04-amd64-8x16-with-cache,
-        nscloud-cache-tag-ferretry-nix,
-        nscloud-cache-size-10gb,
-        nscloud-cache-allow-commit-from-main,
-      ]
+    # Leg a (tsc, 10-11 GB cold, and the whole-tree guards) is an 8x16; leg b (no tsc: format and the gates) is a 4x8, so the two legs ask for 12 cores, not 16, and
+    # the root's t=0 budget is 62 of 64 (docs/standards/ci-cd, "Where the 64 Namespace cores go"): 66 would make one job wait ~8 minutes for a
+    # Quick shard's cores. The first CI run (dispatch 51320080724) answered it: with guards in leg b the 4x8 took 425 s, the guards' whole-tree test hit its 180 s
+    # timeout and the job had one OOM kill (peak 7382 of 8000 MB), so guards moved to leg a, still not to an 8x16 for b. The step "Print what each
+    # part took" below prints the seconds of every part and the job's peak memory on every run.
+    runs-on: >-
+      ${{
+        fromJSON(matrix.part == 'b'
+          && '["nscloud-ubuntu-24.04-amd64-4x8-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]'
+          || '["nscloud-ubuntu-24.04-amd64-8x16-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]')
+      }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # Only leg a runs tsc, so only leg a mounts the cache (leg b has nothing to read or write there).
       - name: Mount the tsc cache
         id: cache
-        if: runner.environment == 'self-hosted'
+        if: runner.environment == 'self-hosted' && matrix.part == 'a'
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ~/.cache/ferretry-tsc
@@ -300,21 +322,27 @@ jobs:
         run: ./scripts/ci/check-base.sh
       - name: Run the static parts
         env:
-          # One part and one gate at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137) on this
-          # 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12. Static is off the critical path (the
-          # integration shards take ~45 min), so the serial ~8 min costs no wall time.
-          FY_CI_QUICK_PARALLEL: '1'
+          # Leg a (typecheck, build, guards) runs one part at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137)
+          # on this 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12; tsc never runs beside another heavy
+          # part. Leg b has no tsc: its format (light) and gates run as a pool of 2 (the guards moved to leg a). Gates stay one
+          # at a time inside the gates part.
+          FY_CI_QUICK_PARALLEL: ${{ matrix.part == 'b' && '2' || '1' }}
           FY_CI_GATE_PARALLEL: '1'
           # quick.sh derives FY_TSC_CACHE_DIR from $HOME, the directory mounted above, and on main empties it first.
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --static
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --static --job ${{ matrix.part }}
+      - name: Print what each part took and the peak memory
+        if: always()
+        env:
+          FY_STATIC_LEG: ${{ matrix.part }}
+        run: ./scripts/ci/static-report.sh
       - name: Upload static part results
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: static-parts
+          name: static-parts-${{ matrix.part }}
           path: |
             coverage/ci/quick/hooks/
             coverage/ci/quick/static/
@@ -714,14 +742,27 @@ jobs:
 
   # THE JUDGE: the job every other job and the status check call "Integration Tests". It merges the two parts' coverage and
   # runs the 100% ledger, the guarantee proof and the parity ticks over EVERY group (integration.sh ledger), and it is red
-  # when a part was. It also re-uploads the merged `coverage-int` the Strict Guarantees job reads.
+  # when a part was. It also carries THE STRICT APPENDIX D COUNT as its last step (it was a job of its own, "Strict Guarantees", which
+  # paid a runner start, a checkout and a Nix install of ~48 s after this one): a kept row may be proved by a unit, scripts or
+  # integration test, so only the three reports together can say how many rows still have no id-named test that PASSED. The unit and
+  # scripts reports are the two quick PARTS' own uploads (`coverage-quick-a`, `coverage-quick-b`: the same junit files Quick Checks merges), so this job
+  # needs `quick-shards`, not `quick`: Quick Checks is the unit ledger's judge, and since the shards got shorter it ends AFTER the last integration shard,
+  # so waiting for it cost this job 36 s of idle runner (15:25:58 to 15:26:34 on run 51367196416). `full` still needs both.
+  # While FY_STRICT_GUARANTEES_BLOCKING is 'true' (it is) a red count turns THIS judge red, as the old job's red turned its own job red: `gh run
+  # rerun --failed` then runs the judge again (the only way to heal a dropped download), merge-18 and redjobs see the job, and the train report lists
+  # it. (The nightly guard reads int-after.yaml's own "Integration Tests" job, which has no count, so it does not care.) The step's OUTCOME is also the
+  # job output `strict`, and `full-status.sh` reads it as a second lock, accepting only the literal word `success` (empty, skipped, cancelled, a judge
+  # that never reached the step: red, with a sentence of its own).
   int:
     name: Integration Tests
-    needs: [proof, int-shards]
+    needs: [proof, int-shards, quick-shards]
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
+    outputs:
+      strict: ${{ steps.strict.outcome }}
     runs-on: >-
       ${{
         (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
@@ -741,6 +782,13 @@ jobs:
           path: coverage/int
       - name: Judge every group (ledger, guarantees, parity ticks)
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh ledger
+      - name: Predicted against real (int)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/in-devshell.sh bun scripts/ci/segment-budget.ts report int
       - name: Upload the merged integration coverage
         if: always()
         continue-on-error: true
@@ -749,64 +797,28 @@ jobs:
           name: coverage-int
           path: coverage/int/
           if-no-files-found: warn
+      # A report a quick part failed to upload is a missing artifact here, not a reason to stop: the count then says "no JUnit report found"
+      # rather than guessing. The download runs after a red ledger too (`!cancelled()`): GitHub skips a step with no `if:` once an earlier step
+      # failed, and the count would then list every kept row proved by a unit or scripts test as missing, a false second fault. Both parts
+      # upload with `if: always()`, so a RED part still leaves its reports; a part that never uploaded leaves its groups missing, which the count
+      # names (never fewer rows quietly). The layout is Quick Checks' own: `coverage/unit/` and `coverage/scripts/` under `coverage/`.
+      - name: Download both quick parts' unit and scripts reports
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-quick-*
+          merge-multiple: true
+          path: coverage
+      # After a red test job too: the count is the point then. Blocking while the one switch says so (see the comment above `int`).
+      - name: Count the kept rows without a passing id-named test
+        id: strict
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ env.FY_STRICT_GUARANTEES_BLOCKING != 'true' }}
+        run: ./scripts/ci/in-devshell.sh bash -c './scripts/ci/setup.sh && bun scripts/ci/strict-guarantees.ts --results coverage/unit --results coverage/scripts --results coverage/int'
       - name: Fail when a part failed
         if: ${{ always() && needs.int-shards.result != 'success' }}
         run: echo "❌ an integration part ended ${{ needs.int-shards.result }}; its shards say which file" >&2 && exit 1
-
-  # THE STRICT APPENDIX D COUNT (docs/rebuild/merge-bar.md line 1). Quick and Integration each judge their own tier's
-  # JUnit report without `--strict`; a row's test may live in either, so only the reports together can say how many kept
-  # rows (pending packages included) still have no id-named test that PASSED. This job downloads the unit, scripts and
-  # integration reports and prints that count and the ids by owner in the job summary. It runs on the full set's events
-  # only (a pull request without the `full-ci` label has no integration report, so no honest count), and after a red
-  # test job too, since the count is the point then.
-  #
-  # THE ONE SWITCH: `FY_STRICT_GUARANTEES_BLOCKING` in the workflow `env` above. It is 'true' now (the change that took
-  # the count to 0 flipped it): a miss fails the job, and the verdict judges the job like every other one. 'false' would
-  # make the job report and never turn CI red (docs/standards/ci-cd, "Strict guarantee report"). The job is in
-  # `full.needs` and the verdict (scripts/ci/full-status.sh) reads the same switch: at 'false' the verdict accepts this
-  # job whatever its result, so even a failed setup step or the timeout cannot turn Full CI red.
-  strict-guarantees:
-    name: Strict Guarantees
-    needs: [quick, int, proof]
-    if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    runs-on: >-
-      ${{
-        (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
-        && 'ubuntu-latest'
-        || fromJSON('["nscloud-ubuntu-24.04-amd64-4x8-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]')
-      }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/install-nix
-      # A report the earlier jobs failed to upload is a missing artifact here, not a reason to stop: the count then
-      # says "no JUnit report found" rather than guessing.
-      - name: Download the unit report
-        continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: coverage-unit
-          path: coverage/unit
-      - name: Download the scripts report
-        continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: coverage-scripts
-          path: coverage/scripts
-      - name: Download the integration report
-        continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: coverage-int
-          path: coverage/int
-      - name: Count the kept rows without a passing id-named test
-        # Non-blocking unless the workflow-level switch says 'true'; `continue-on-error` also covers a crash of the script itself.
-        continue-on-error: ${{ env.FY_STRICT_GUARANTEES_BLOCKING != 'true' }}
-        run: ./scripts/ci/in-devshell.sh bash -c './scripts/ci/setup.sh && bun scripts/ci/strict-guarantees.ts --results coverage/unit --results coverage/scripts --results coverage/int'
 
   # Knip (twice): the gates that need more than 4GB, so they are not in Quick's
   # per-hook buckets and not in compile, which runs SIT and whose binaries the smokes and darwin wait for. A job of
@@ -833,12 +845,12 @@ jobs:
     needs: proof
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 20
-    name: Compile Binaries + SIT
+    name: Compile Binaries
     permissions:
       contents: read
     # Namespace on a pull request, GitHub otherwise (docs/standards/ci-cd, "Runners").
-    # Measured at under one and a half busy cores, so the smallest shape. SIT runs here, after the upload,
-    # on the same /nix cache and the files compile just wrote, so it is no instance and no queue of its own.
+    # Measured at under one and a half busy cores, so the smallest shape. It ends ~110 s in: the smokes and the two SIT halves
+    # (the job `sit` below) hang on it and run beside each other from there, instead of SIT running here after the upload.
     runs-on: >-
       ${{
         (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
@@ -879,12 +891,46 @@ jobs:
           path: dist/bin/
           overwrite: true
           if-no-files-found: error
-      # SIT stays a black-box test of the SHIPPED bytes: it runs against dist/bin as written above (the very
-      # files uploaded as `cli-binaries`), never a rebuild, and only after the manifest is checked again.
+      # The files on disk are the ones the manifest names, so what was uploaded is what was written (SIT and the smokes each check
+      # their own download against the same manifest, .github/actions/download-binaries).
       - name: Check the binaries against their manifest
         run: ./scripts/ci/binaries-manifest.sh check dist/bin
-      - name: Run SIT
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit
+
+  # SIT IN TWO HALVES (scripts/ci/sit-halves.ts deals the files by GitHub's own seconds, config/sit-seconds.tsv): the black-box tests of the
+  # SHIPPED bytes, one bun process per half and then each isolated file of the half in a process of its own (sit-halves.ts ISOLATED), on the very files `compile` uploaded (downloaded and held to the manifest, never a rebuild).
+  # It used to be the last step of `compile`, ~230 s after the upload on a 2x4, with the smokes waiting behind it. Two 2x4 legs beside each
+  # other: the root's t=0 budget stays 62 of 64 (`compile` holds 2), and from the moment `compile` ends (~110 s) it is 64 of 64
+  # (docs/standards/ci-cd, "Where the 64 Namespace cores go"). `needs.sit.result` is the aggregate of both legs and `full-status.sh` takes
+  # only the literal word `success`.
+  sit:
+    if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
+    timeout-minutes: 15
+    name: SIT (${{ matrix.part }})
+    needs: [compile, proof]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b]
+    runs-on: >-
+      ${{
+        (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
+        && 'ubuntu-latest'
+        || fromJSON('["nscloud-ubuntu-24.04-amd64-2x4-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]')
+      }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      # Where the test homes live: a tmpfs when /tmp is an overlay whose folder inodes are not persistent (scripts/ci/test-tmp-base.sh).
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
+      - name: Download compiled binaries
+        uses: ./.github/actions/download-binaries
+      - name: Run SIT (this half)
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit ${{ matrix.part }}
 
   smoke:
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
@@ -960,9 +1006,9 @@ jobs:
         quick-shards,
         int-shards,
         int,
-        strict-guarantees,
         full-gates,
         compile,
+        sit,
         smoke,
         smoke-darwin,
       ]

@@ -23,7 +23,7 @@
  */
 import { instantFromEpochMs } from '@ferretry/std';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
-import { QUOTA_NO_NUMBERS_NOTES } from '@ferretry/plugin-logins/contract';
+import { QUOTA_KEY_REFUSED_NOTE, QUOTA_NO_NUMBERS_NOTES } from '@ferretry/plugin-logins/contract';
 import type { ProviderQuotaReading, ProviderQuotaSpend, QuotaFile } from '../../../../contract/index.ts';
 import type { ParsedProviderQuota, ProviderQuotaParse } from './parse.ts';
 import { hasQuotaEndpoint, type ProviderQuotaLogin, planProviderQuota } from './plan.ts';
@@ -81,16 +81,37 @@ interface CacheEntry {
   readonly failed: boolean;
   readonly failures: number;
   readonly retryMs: number;
+  /** It failed for want of a good key, and a key may have changed since: due before its wait ends. */
+  readonly keyChanged?: boolean;
 }
+
+/** A changed key is asked about at once, but at most this often for one login, however many secrets change. */
+export const PROVIDER_QUOTA_KEY_CHANGED_MS = 10_000;
 
 /** The fixed sentence for each way an endpoint read can fail to produce a quota. */
 export const PROVIDER_QUOTA_NOTES = {
   ...QUOTA_NO_NUMBERS_NOTES,
-  rejected: 'The provider refused this login’s key, so its quota could not be read.',
+  rejected: QUOTA_KEY_REFUSED_NOTE,
+  forbidden: 'The provider did not let this login read its usage.',
+  changed: 'A key changed since the provider last refused one, so its quota is asked again at the next look.',
   missing: 'A secret this login needs is not in the secret store, so its quota could not be read.',
   unanswered: 'The provider’s quota endpoint did not answer, so its quota could not be read.',
   unreadable: 'The provider answered its quota endpoint with something Ferretry cannot read.',
 } as const;
+
+/** Whether a reading failed for want of a good key, which only a changed secret puts right. */
+const wantsGoodKey = (note: string | undefined): boolean =>
+  note === PROVIDER_QUOTA_NOTES.rejected ||
+  note === PROVIDER_QUOTA_NOTES.forbidden ||
+  note === PROVIDER_QUOTA_NOTES.missing ||
+  note === PROVIDER_QUOTA_NOTES.changed;
+
+/**
+ * A refusal is about the key that was sent. Once a key may have changed it says nothing about the stored one, so it stops being
+ * called a refusal until the provider says so again: a screen offers to replace a key on the strength of that note.
+ */
+const afterKeyChange = (reading: ProviderQuotaReading): ProviderQuotaReading =>
+  reading.note === PROVIDER_QUOTA_NOTES.rejected ? { ...reading, note: PROVIDER_QUOTA_NOTES.changed } : reading;
 
 /** The first instant of this UTC calendar month. */
 export const monthStartMs = (nowMs: number): number => {
@@ -114,9 +135,10 @@ function outcomeOf(
     case 'secret_missing':
       return { note: PROVIDER_QUOTA_NOTES.missing, transient: false };
     case 'status':
-      return outcome.status === 401 || outcome.status === 403
-        ? { note: PROVIDER_QUOTA_NOTES.rejected, transient: false }
-        : { note: PROVIDER_QUOTA_NOTES.unanswered, transient: true };
+      if (outcome.status === 401) return { note: PROVIDER_QUOTA_NOTES.rejected, transient: false };
+      // Says nothing about the key: it may be good but not allowed to read usage, or a wall in front of the provider answered.
+      if (outcome.status === 403) return { note: PROVIDER_QUOTA_NOTES.forbidden, transient: false };
+      return { note: PROVIDER_QUOTA_NOTES.unanswered, transient: true };
     case 'oversized':
     case 'unreadable':
       return { note: PROVIDER_QUOTA_NOTES.unreadable, transient: true };
@@ -129,6 +151,10 @@ export class ProviderQuotaService {
   readonly #cache = new Map<string, CacheEntry>();
   readonly #restoring = new Map<string, Promise<void>>();
   readonly #pending = new Map<string, Promise<void>>();
+  /** Raised by every change that may bring a new key: a read that began before one may have carried the old one. */
+  #keyChanges = 0;
+  /** When each login was last asked early because a key changed. */
+  readonly #askedForKey = new Map<string, number>();
   /** Each login's feed name, as of the last watch. */
   #byAgent: ReadonlyMap<string, string> = new Map();
 
@@ -144,11 +170,13 @@ export class ProviderQuotaService {
           .then(saved => {
             if (saved !== undefined)
               this.#cache.set(id, {
-                reading: saved.reading,
+                // A key may have changed while nothing was watching.
+                reading: afterKeyChange(saved.reading),
                 attemptedAt: Date.parse(saved.readAt),
                 failed: false,
                 failures: 0,
                 retryMs: 0,
+                keyChanged: wantsGoodKey(saved.reading.note),
               });
           })
           .catch(() => undefined),
@@ -175,6 +203,44 @@ export class ProviderQuotaService {
    */
   async watch(): Promise<void> {
     await this.#watch(undefined, PROVIDER_QUOTA_MIN_INTERVAL_MS);
+  }
+
+  /** A secret or a login changed: a reading that failed for want of a good key is due at the next look, not after its wait. */
+  keysChanged(): void {
+    this.#keyChanges += 1;
+    for (const [id, entry] of this.#cache)
+      if (wantsGoodKey(entry.reading.note))
+        this.#cache.set(id, { ...entry, reading: afterKeyChange(entry.reading), keyChanged: true });
+  }
+
+  /** Whether this login may be asked early for a changed key now; a yes is spent. */
+  #mayAskForKey(id: string): boolean {
+    const now = this.deps.clock.nowMs();
+    const last = this.#askedForKey.get(id);
+    if (last !== undefined && now - last < PROVIDER_QUOTA_KEY_CHANGED_MS) return false;
+    this.#askedForKey.set(id, now);
+    return true;
+  }
+
+  /** A login that was just added is read once, with nobody looking. Never rejects. */
+  async readAdded(id: string): Promise<void> {
+    await this.#readUnasked(login => login.id === id);
+  }
+
+  /** A secret changed: the logins whose last reading failed for want of a good key are asked now. Never rejects. */
+  async readNewKeys(): Promise<void> {
+    this.keysChanged();
+    await this.#readUnasked(login => this.#cache.get(login.id)?.keyChanged === true);
+  }
+
+  /** A read nobody asked for: never for a login that is switched off. */
+  async #readUnasked(wanted: (login: ProviderQuotaLogin) => boolean): Promise<void> {
+    const logins = await this.deps.logins().catch(() => []);
+    await Promise.allSettled(
+      logins
+        .filter(login => login.disabled !== true && wanted(login))
+        .map(login => this.#due(login, BUSY_USAGE_READ_MS, true)),
+    );
   }
 
   /** One login due in Usage's steady-read job; the shared cache and in-flight read still apply. */
@@ -213,12 +279,20 @@ export class ProviderQuotaService {
     const last = this.#cache.get(login.id);
     const now = this.deps.clock.nowMs();
     const floor = Math.max(minimumIntervalMs, last?.retryMs ?? 0);
-    if (!usageReadDue(last?.attemptedAt, now, floor, tolerateJitter && !last?.failed)) return;
-    await this.#read(login, last, minimumIntervalMs);
+    if (usageReadDue(last?.attemptedAt, now, floor, tolerateJitter && !last?.failed))
+      return await this.#read(login, last, minimumIntervalMs);
+    if (last?.keyChanged === true && this.#mayAskForKey(login.id))
+      await this.#read(login, { ...last, failures: 0 }, minimumIntervalMs);
   }
 
-  async #read(login: ProviderQuotaLogin, last: CacheEntry | undefined, minimumIntervalMs: number): Promise<void> {
+  async #read(
+    login: ProviderQuotaLogin,
+    last: CacheEntry | undefined,
+    minimumIntervalMs: number,
+    askedAgain = false,
+  ): Promise<void> {
     const attemptedAt = this.deps.clock.nowMs();
+    const keyChanges = this.#keyChanges;
     const source = login.source;
     const unverifiedPreset = login.unverified;
     const stamp = (
@@ -237,12 +311,14 @@ export class ProviderQuotaService {
       ...(fields.note === undefined ? {} : { note: fields.note }),
       at: instantFromEpochMs(this.deps.clock.nowMs()),
     });
-    const settle = async (reading: ProviderQuotaReading, failed = false): Promise<void> => {
+    const settle = async (read: ProviderQuotaReading, failed = false): Promise<void> => {
       const completedAt = this.deps.clock.nowMs();
       const failures = failed ? (last?.failures ?? 0) + 1 : 0;
       const retryMs = failed ? Math.min(IDLE_USAGE_READ_MS, minimumIntervalMs * 2 ** failures) : 0;
       const readAt = failed ? completedAt : attemptedAt;
-      this.#cache.set(login.id, { reading, attemptedAt: readAt, failed, failures, retryMs });
+      const keyChanged = wantsGoodKey(read.note) && keyChanges !== this.#keyChanges;
+      const reading = keyChanged ? afterKeyChange(read) : read;
+      this.#cache.set(login.id, { reading, attemptedAt: readAt, failed, failures, retryMs, keyChanged });
       await this.deps.saved?.write(login.id, { readAt: instantFromEpochMs(readAt), reading }).catch(() => undefined);
     };
 
@@ -269,6 +345,14 @@ export class ProviderQuotaService {
     }
 
     const spend = await this.#spend(login, attemptedAt);
+    // A key changed while this was asked: the refusal may be about the old one, so ask once more, and only once.
+    if (!askedAgain && wantsGoodKey(failure) && keyChanges !== this.#keyChanges && this.#mayAskForKey(login.id))
+      return await this.#read(
+        login,
+        last === undefined ? undefined : { ...last, failures: 0 },
+        minimumIntervalMs,
+        true,
+      );
     if (spend !== undefined) {
       return settle(
         stamp('transcript', { spend, ...(failure === undefined ? {} : { note: failure }) }),

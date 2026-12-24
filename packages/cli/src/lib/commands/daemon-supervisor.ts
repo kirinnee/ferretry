@@ -54,7 +54,7 @@ const livenessRead = (read: SupervisorRead): DaemonLiveness | undefined =>
  * Asks the controller what supervises the daemon. NEVER throws: `status` reports on the daemon and its exit code is the
  * daemon's, so a supervisor that cannot be read is a line, not a failure. Nothing here changes anything.
  */
-export async function readSupervisor(ctx: ShellContext): Promise<SupervisorRead> {
+export async function readSupervisor(ctx: ShellContext, answering: boolean): Promise<SupervisorRead> {
   const { world } = ctx;
   if (world.daemon === undefined) return { kind: 'failed', why: 'this fy has no local daemon-control adapters' };
   try {
@@ -63,9 +63,48 @@ export async function readSupervisor(ctx: ShellContext): Promise<SupervisorRead>
       resetInventory: { count: async () => undefined },
       turns: { midTurn: async () => 0 },
     });
-    return await built.controller.supervision();
+    return await heldByAnotherUnit(ctx, await built.controller.supervision(), answering);
   } catch (error) {
     return { kind: 'failed', why: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * The controller judges only the unit THIS fy installed (`fyd.service`), so a daemon held by a hand-written unit of this
+ * same home reads as an orphan, or, where no `fyd.service` is installed, as "not managed by a service manager". Before
+ * saying either, while a daemon answers, ask the one finder (`runningUnit`, which `plugin on|off` already uses for
+ * its restart advice) which user unit really holds the answering daemon (read-only: its pid, its cgroup, one
+ * `systemctl --user show`, and only a unit that pins no other `FY_HOME`). A named unit is the supervisor: the report,
+ * `liveness` and `reachability` then speak of that unit (running, alive, serving), so no line contradicts another
+ * and the orphan words and restart advice do not apply. A `fyd.service` that really runs the daemon is never
+ * second-guessed: the finder is not asked. Every miss (a unit of another home, no unit, a finder that cannot read,
+ * launchd) leaves the read exactly as the controller made it, so a real orphan is still called one.
+ */
+async function heldByAnotherUnit(
+  ctx: ShellContext,
+  read: DaemonSupervision,
+  answering: boolean,
+): Promise<SupervisorRead> {
+  // `answering` is status's OWN probe (`GET /v1/health`). The controller's pid comes from `GET /healthz`; where the two
+  // disagree (another build's health shape, a slow answer) status says the daemon is down, and a unit named for it
+  // would turn that into a "wedged" verdict nothing said before.
+  if (!answering || read.kind !== 'read' || read.pid === undefined) return read;
+  const { manager } = read.report;
+  // An orphan of systemd, or a host with no systemd unit of ours at all (direct); never launchd, never a healthy
+  // fyd.service.
+  if (!(manager === 'direct' || (manager === 'systemd' && read.orphan))) return read;
+  try {
+    const found = await ctx.world.runningUnit?.();
+    // The finder reads the pid from the run record, status from the answering daemon: name the unit only when both
+    // are one process, so a stale record whose pid now belongs to another unit's main process names nothing.
+    if (found === undefined || found.pid !== read.pid) return read;
+    return {
+      ...read,
+      orphan: false,
+      report: { manager: 'systemd', state: 'running', pid: read.pid, detail: found.unit },
+    };
+  } catch {
+    return read;
   }
 }
 

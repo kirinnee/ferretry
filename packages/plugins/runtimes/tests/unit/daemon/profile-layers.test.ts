@@ -333,12 +333,14 @@ describe('R2 layers and profiles', () => {
     const layers = await runtimes.layers(runtime('work'));
 
     // Assert — oldest first; `mcp/shared` appears once (its newest position, from `mid`). B02: the settings and hooks the
-    // stack names are answered too, so a harness applies only those to this runtime's home.
+    // stack names are answered too, so a harness applies only those to this runtime's home; so are its instructions, which
+    // Runtimes' own launch source hands every launch (profile-instructions.ts).
     should(layers).deepEqual({
       runtime: 'work',
       profile: 'top',
       mcp: ['own', 'base', 'shared'],
       skills: ['base', 'mid', 'last'],
+      instructions: ['ignored'],
       settings: ['strict'],
       hooks: ['audit'],
     });

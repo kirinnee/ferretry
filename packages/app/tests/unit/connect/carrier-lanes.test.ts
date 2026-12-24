@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import {
+  CONTROL_LANE_IDLE_MS,
   CONTROL_UNREACHABLE,
   ControlLaneTransport,
   connector,
@@ -73,6 +74,57 @@ describe('the carrier-control lane', () => {
     const lanes = new ControlLaneTransport(recording('main', carried), new Set(['/v1/tunnel']), () => undefined);
     await expect(lanes.request({ method: 'GET', path: '/v1/tunnel' })).rejects.toThrow(CONTROL_UNREACHABLE);
     expect(carried).toEqual([]);
+  });
+
+  test('a quiet control lane gives its session back; the next request opens a new one, and one still running keeps it', async () => {
+    const carried: string[] = [];
+    const timers: { readonly ms: number; readonly run: () => void }[] = [];
+    const pass = (): void => {
+      for (const timer of timers.splice(0)) timer.run();
+    };
+    let finish: () => void = () => undefined;
+    let slow = false;
+    let opened = 0;
+    const lanes = new ControlLaneTransport(
+      recording('main', carried),
+      new Set(['/v1/tunnel']),
+      () => {
+        opened += 1;
+        const lane = recording('control', carried);
+        const request = lane.request.bind(lane);
+        lane.request = async given => {
+          if (slow)
+            await new Promise<void>(resolve => {
+              finish = resolve;
+            });
+          return await request(given);
+        };
+        return lane;
+      },
+      (ms, run) => void timers.push({ ms, run }),
+    );
+    const ask = () => lanes.request({ method: 'GET', path: '/v1/tunnel' });
+    await ask();
+    expect(timers.map(timer => timer.ms)).toEqual([CONTROL_LANE_IDLE_MS]);
+    const first = timers.splice(0);
+    // Asked again in the meantime: the first quiet spell is over and closes nothing.
+    await ask();
+    for (const timer of first) timer.run();
+    expect(carried).not.toContain('control closed');
+    // A request still on its way holds the lane, however long it takes.
+    slow = true;
+    const running = ask();
+    pass();
+    expect(carried).not.toContain('control closed');
+    finish();
+    await running;
+    slow = false;
+    pass();
+    expect(carried.filter(line => line === 'control closed')).toHaveLength(1);
+    expect(opened).toBe(1);
+    await ask();
+    expect(opened).toBe(2);
+    expect(carried).not.toContain('main closed');
   });
 
   test('a carrier with a control lane gets the lane; one without gets the plain session transport', async () => {

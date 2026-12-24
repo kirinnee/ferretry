@@ -52,7 +52,7 @@ describe('createRunningUnitReader (real run record and proc files)', () => {
       platform: 'linux',
       run: answering(shown(SHOWN('process')), asked),
     })();
-    should(found).deepEqual({ unit: 'fy5.service', killMode: 'process' });
+    should(found).deepEqual({ unit: 'fy5.service', killMode: 'process', pid: PID });
     should(asked).deepEqual([
       ['systemctl', '--user', 'show', '-p', 'MainPID', '-p', 'KillMode', '-p', 'Environment', '--', 'fy5.service'],
     ]);
@@ -68,9 +68,13 @@ describe('createRunningUnitReader (real run record and proc files)', () => {
         platform: 'linux',
         run: answering(shown(stdout)),
       })();
-    should(await read(SHOWN('control-group'))).deepEqual({ unit: 'fy5.service', killMode: 'other' });
-    should(await read(`MainPID=${String(PID)}\nKillMode=\n`)).deepEqual({ unit: 'fy5.service', killMode: 'unknown' });
-    should(await read(`MainPID=${String(PID)}\n`)).deepEqual({ unit: 'fy5.service', killMode: 'unknown' });
+    should(await read(SHOWN('control-group'))).deepEqual({ unit: 'fy5.service', killMode: 'other', pid: PID });
+    should(await read(`MainPID=${String(PID)}\nKillMode=\n`)).deepEqual({
+      unit: 'fy5.service',
+      killMode: 'unknown',
+      pid: PID,
+    });
+    should(await read(`MainPID=${String(PID)}\n`)).deepEqual({ unit: 'fy5.service', killMode: 'unknown', pid: PID });
   });
 
   it('should answer nothing off Linux, without asking systemctl', async () => {
@@ -114,8 +118,12 @@ describe('createRunningUnitReader (real run record and proc files)', () => {
       })();
     should(await read('FY_HOME=/home/x/.ferretry')).equal(undefined);
     should(await read('A=1 "FY_HOME=/home/x/.ferretry"')).equal(undefined);
-    should(await read('A=1 "FY_HOME=/home/x/.ferretry5/"')).deepEqual({ unit: 'fy5.service', killMode: 'process' });
-    should(await read('PATH=/bin')).deepEqual({ unit: 'fy5.service', killMode: 'process' });
+    should(await read('A=1 "FY_HOME=/home/x/.ferretry5/"')).deepEqual({
+      unit: 'fy5.service',
+      killMode: 'process',
+      pid: PID,
+    });
+    should(await read('PATH=/bin')).deepEqual({ unit: 'fy5.service', killMode: 'process', pid: PID });
   });
 
   it('should answer nothing for a missing run record, a missing cgroup file, or an unsafe or foreign unit name', async () => {

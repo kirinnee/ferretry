@@ -194,6 +194,38 @@ describe('banners that ask the queue', () => {
     await view.unmount();
   });
 
+  test('a LINE (wanted: false) claims no turn, yet reads and makes the same dismissals as the banner', async () => {
+    const queue = new BannerQueue(storage);
+    let line: ReturnType<typeof useBanner> | undefined;
+    function Line() {
+      line = useBanner('alpha', 'notifications', false);
+      return <p data-testid="line">{line.dismissed ? 'gone' : 'here'}</p>;
+    }
+    const view = await mount(
+      <BannerQueueProvider value={queue}>
+        <Line />
+        <Banner daemon="alpha" id="update" />
+      </BannerQueueProvider>,
+    );
+    // The line holds nobody back: the update banner has its turn.
+    expect(queue.current('alpha')).toBe('update');
+    expect(view.container.querySelector('[data-testid="line"]')?.textContent).toBe('here');
+    await interact(() => line?.dismiss());
+    expect(view.container.querySelector('[data-testid="line"]')?.textContent).toBe('gone');
+    expect(queue.isDismissed('alpha', 'notifications')).toBe(true);
+    // A dismissal made by a banner counts for the line.
+    const other = new BannerQueue(storage);
+    other.dismiss('alpha', 'notifications');
+    const second = await mount(
+      <BannerQueueProvider value={other}>
+        <Line />
+      </BannerQueueProvider>,
+    );
+    expect(second.container.querySelector('[data-testid="line"]')?.textContent).toBe('gone');
+    await second.unmount();
+    await view.unmount();
+  });
+
   test('a banner with no machine shows nothing', async () => {
     const view = await mount(
       <BannerQueueProvider value={new BannerQueue(storage)}>

@@ -21,12 +21,14 @@ describe('relativeFileLink', () => {
     expect(relativeFileLink('docs/a/b.md', 'with%20space.md')).toEqual({ path: 'docs/a/with space.md' });
   });
 
-  it('reads #L10 and #L10-L20 as lines, and any other fragment as the file alone', () => {
+  it('reads #L10 and #L10-L20 as lines, and any other fragment as a heading of the file', () => {
     expect(relativeFileLink('a.md', 'x.ts#L10')).toEqual({ path: 'x.ts', line: 10 });
     expect(relativeFileLink('a.md', 'x.ts#L10-L20')).toEqual({ path: 'x.ts', line: 10, endLine: 20 });
     expect(relativeFileLink('a.md', 'x.ts#L20-L10')).toEqual({ path: 'x.ts', line: 20 });
     expect(relativeFileLink('a.md', 'x.ts#L0')).toEqual({ path: 'x.ts' });
-    expect(relativeFileLink('a.md', 'other.md#heading')).toEqual({ path: 'other.md' });
+    expect(relativeFileLink('a.md', 'other.md#heading')).toEqual({ path: 'other.md', heading: 'heading' });
+    expect(relativeFileLink('a.md', 'other.md#My%20Heading')).toEqual({ path: 'other.md', heading: 'My Heading' });
+    expect(relativeFileLink('a.md', 'other.md#')).toEqual({ path: 'other.md' });
   });
 
   it('names nothing outside the project, and nothing that is not a path', () => {
@@ -86,6 +88,22 @@ describe('fileLinkCandidates, the forms a link is written in', () => {
     ]);
   });
 
+  it('reads a link that stands right after an escaped, literal opener', () => {
+    expect(fileLinkCandidates('a.md', String.raw`See \]([docs](docs.md))`)).toContain('docs.md');
+    expect(fileLinkCandidates('a.md', String.raw`two \\](x.md)`)).toContain('x.md');
+  });
+
+  it('reads a link inside a short target, and an opener the words left alone, and passes a long target once', () => {
+    expect(fileLinkCandidates('a.md', 'See ]([docs](docs.md))')).toContain('docs.md');
+    expect(fileLinkCandidates('a.md', 'the code `](`[docs](docs.md)')).toContain('docs.md');
+    expect(fileLinkCandidates('a.md', `[a](b](${'c'.repeat(300)}.md)`).length).toBeLessThan(3);
+    expect(fileLinkCandidates('a.md', '[a](one.md) then [b](<two.md>) and [c](three.md)')).toEqual([
+      'one.md',
+      'two.md',
+      'three.md',
+    ]);
+  });
+
   it('asks about at most 100 files, and reads a text of nothing but openers in one pass', () => {
     const many = Array.from({ length: 150 }, (_, i) => `[f](./f${String(i)}.md)`).join(' ');
     expect(fileLinkCandidates('a.md', many)).toHaveLength(100);
@@ -111,7 +129,10 @@ describe('fileUrlPolicy', () => {
   });
 });
 
-const surfaceOf = (present: readonly string[], opened: Array<{ path: string; line?: number; endLine?: number }>) =>
+const surfaceOf = (
+  present: readonly string[],
+  opened: Array<{ path: string; line?: number; endLine?: number; heading?: string }>,
+) =>
   ({
     resolveFilePaths: async candidates =>
       new Map(candidates.filter(path => present.includes(path)).map(path => [path, path])),
@@ -152,6 +173,23 @@ describe('a relative link in a file', () => {
     await interact(() => (view.container.querySelectorAll('a')[1] as HTMLAnchorElement).click());
     await interact(() => (view.container.querySelectorAll('a')[0] as HTMLAnchorElement).click());
     expect(opened).toEqual([{ path: 'src/x.ts', line: 10, endLine: 12 }, { path: 'docs/other.md' }]);
+    await view.unmount();
+  });
+
+  it('opens a link with a heading with that heading, for another file and for the same file', async () => {
+    const opened: Array<{ path: string; line?: number; endLine?: number; heading?: string }> = [];
+    const view = await drawFile(
+      'See [a](./other.md#intro), [b](./index.md#top) and [c](./other.md).',
+      surfaceOf(['docs/other.md', 'docs/index.md'], opened),
+      'file:docs/index.md',
+    );
+    for (const link of [...view.container.querySelectorAll('a')])
+      await interact(() => (link as HTMLAnchorElement).click());
+    expect(opened).toEqual([
+      { path: 'docs/other.md', heading: 'intro' },
+      { path: 'docs/index.md', heading: 'top' },
+      { path: 'docs/other.md' },
+    ]);
     await view.unmount();
   });
 

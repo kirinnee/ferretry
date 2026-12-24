@@ -293,6 +293,9 @@ class FleetApplyClaim implements ApplyLock {
    * this holder published. The lock's name is never moved, so it is never free under somebody else's claim.
    */
   async release(token: string): Promise<string | undefined> {
+    // What this holder recorded for the token is read ONCE, before any await: a second release of the same token ends with
+    // `#published.delete(token)`, and a look at the map after an await could see the entry gone between the two reads.
+    const published = { known: this.#published.has(token), identity: this.#published.get(token) };
     RELEASING.set(this.path, (RELEASING.get(this.path) ?? 0) + 1);
     try {
       const tokenFile = this.#tokenFile(this.path, token);
@@ -307,7 +310,7 @@ class FleetApplyClaim implements ApplyLock {
         if ((await this.#exists(tokenFile)) !== false) return this.path;
         return (await this.#exists(this.path)) === false ? undefined : this.path;
       }
-      return await this.#removeEmptied(token);
+      return await this.#removeEmptied(published);
     } catch {
       // A taker that removed the emptied folder first leaves nothing of ours behind: not a residue.
       return (await this.#exists(this.path)) === false ? undefined : this.path;
@@ -324,11 +327,14 @@ class FleetApplyClaim implements ApplyLock {
    * left in it is somebody else's (a successor's claim, or what no claim reader can trust) and stays; only something
    * unreadable will block the next apply, so only that is named.
    */
-  async #removeEmptied(token: string): Promise<string | undefined> {
+  async #removeEmptied(published: {
+    readonly known: boolean;
+    readonly identity: string | undefined;
+  }): Promise<string | undefined> {
     const names = (await this.disk.entries(this.path)).map(entry => entry.name);
     // A claim published by ANOTHER object (a release from a fresh handle) has no recorded folder to compare with: the
     // token file this holder just removed from it is the proof the folder was this holder's.
-    const mine = !this.#published.has(token) || (await this.disk.identity(this.path)) === this.#published.get(token);
+    const mine = !published.known || (await this.disk.identity(this.path)) === published.identity;
     if (names.length === 0 && mine) {
       try {
         await this.disk.remove(this.path, { onlyIfEmpty: true });

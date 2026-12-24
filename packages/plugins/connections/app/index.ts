@@ -2,20 +2,22 @@ import {
   type BackgroundViewProps,
   type ConnectPorts,
   daemonOfClient,
+  daemonSettingsHref,
   pairAgainHref,
   provideToShell,
   useOptionalRouter,
   usePairedDaemons,
 } from '@ferretry/app';
 import { implementApp, type AppContext } from '@ferretry/kernel/manifest';
-import { createElement, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { memberCarriers } from './carriers/member-carriers.ts';
 import { CarrierRouter } from './carriers/router.ts';
 import { bundledRelayDirectory, documentRelayDiscovery, relayReadFailed } from './discovery/hosted-relay.ts';
 import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
-import { CarrierInUse } from './features/carrier/carrier-in-use.tsx';
+import { ConnectionFootView } from './features/connection/connection-foot-view.tsx';
+import { connectionFootFact } from './features/connection/connection-home.ts';
 import { ConnectionStatsBlock } from './features/carrier/connection-stats-block.tsx';
 import { DeviceConnectionPanel } from './features/carrier/device-connection-panel.tsx';
 import { CarrierDropLog, browserCarrierDropEnvironment } from './lib/carrier-drops.ts';
@@ -25,7 +27,11 @@ import { linkIndicatorView } from './features/link-quality/link-indicator.tsx';
 import { carrierEscapeView } from './features/carrier/carrier-escape.tsx';
 import { pairAgainView, relayOnly } from './features/carrier/pair-again-offer.tsx';
 import { relayFallbackView } from './features/carrier/relay-fallback-notice.tsx';
-import { CarrierPreferenceSelector, tunnelSwitchOffer } from './features/carrier/carrier-preference-selector.tsx';
+import {
+  CarrierPreferenceSelector,
+  tunnelSwitchOffer,
+  walksTunnel,
+} from './features/carrier/carrier-preference-selector.tsx';
 import { CarrierPreferenceStore, settingOf } from './lib/carrier-preference.ts';
 import { watchCarriers } from './lib/carrier-watch.ts';
 import { type CarrierWriteBack, carrierWriteBack } from './lib/carrier-write-back.ts';
@@ -58,6 +64,12 @@ import { pairingWalk } from './pairing/walk.ts';
 /** What the panel reads: the router's measured choice for one daemon, and its changes. */
 export interface ConnectionMeasurements {
   choice(daemonId: string): ConnectionChoice | undefined;
+  /** Nothing has carried yet and a walk is looking for a carrier. */
+  connecting?(daemonId: string): boolean;
+  /** Walks this machine's carriers again from the top, for a page that should take a carrier that has just appeared. */
+  rewalk?(daemonId: string): void;
+  /** A person asked to retry now: what a carrier answered before that is not believed any more. */
+  dialAgain?(daemonId: string): void;
   /** The line to say while the paired direct address stands in for an unreachable relay; `undefined` otherwise. */
   relayFallback?(daemonId: string): string | undefined;
   subscribe(listener: () => void): () => void;
@@ -67,6 +79,11 @@ export interface ConnectionMeasurements {
 const UNMEASURED_HEALTH: ConnectionHealthState = Object.freeze({ kind: 'unknown' });
 
 const unmeasured: ConnectionMeasurements = { choice: () => undefined, subscribe: () => () => undefined };
+
+/** How often a tunnel that is on its way is asked about: quickly while it normally comes up, then slowly. */
+const TUNNEL_ASK_MS = 2_000;
+const TUNNEL_ASK_SLOW_MS = 10_000;
+const TUNNEL_QUICK_ASKS = 15;
 
 /** A snapshot that never changes, for a half built with no tunnel switch (a store snapshot must be one stable value). */
 const NO_TUNNEL_STATES: Readonly<Record<string, TunnelSwitchState>> = Object.freeze({});
@@ -151,6 +168,7 @@ export function buildConnect(
   const stats = new ConnectionStatsLog({ now: ports.now, drops });
   const router = new CarrierRouter({
     health,
+    outages: health,
     drops,
     rtt: linkMode.rtt,
     stats,
@@ -168,6 +186,7 @@ export function buildConnect(
     relayUndetermined: async () => relayReadFailed(await discovery.fallback()),
     ...(webrtc === undefined ? {} : { webrtc }),
     introduce: daemonId => introducers.request(daemonId),
+    stored: daemonId => ports.daemons.get(daemonId),
     // What a "Tunnel only" walk learned by asking the daemon is kept exactly as a refresh's tunnel is.
     learned: (daemonId, tunnel) => void carrierSets.replaceTunnel(daemonId, tunnel),
     tunnelSwitchedOff: daemonId => {
@@ -191,7 +210,10 @@ export function buildConnect(
   // WebRTC path (R685: no ICE restart; the next dial negotiates afresh over the network the device is on now).
   watchConnectionSignals(signals, {
     reconnecting: () => health.reconnecting(),
-    retryNow: daemonId => health.retryNow(daemonId),
+    retryNow: daemonId => {
+      router.dialAgain(daemonId);
+      health.retryNow(daemonId);
+    },
     networkChanged: () => webrtc?.networkChanged(),
     checkLiveness: () => router.checkLiveness(),
   });
@@ -282,6 +304,11 @@ export function buildConnectionsApp(
   function useCarriers(): PublishedCarriers {
     return useSyncExternalStore(published.subscribe, published.snapshot);
   }
+  function useConnecting(): boolean {
+    return useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
+      daemonId === undefined ? false : (measurements.connecting?.(daemonId) ?? false),
+    );
+  }
   const noTunnelStates = {
     subscribe: () => () => undefined,
     snapshot: (): Readonly<Record<string, TunnelSwitchState>> => NO_TUNNEL_STATES,
@@ -298,28 +325,61 @@ export function buildConnectionsApp(
     useEffect(() => {
       if (daemonId !== undefined) void tunnelSwitch?.refresh({ daemonId });
     }, []);
-    // What is carrying the connection now, beside what was asked for: with "Default (tunnel, then relay)" ticked while the direct
-    // address carries (the relay could not be reached), the two differ, and only the measurement is the answer.
     const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
       daemonId === undefined ? undefined : measurements.choice(daemonId),
     );
-    const outage = useSyncExternalStore(
-      listener =>
-        health === undefined || daemonId === undefined ? () => undefined : health.subscribe(daemonId, listener),
-      () => (health === undefined || daemonId === undefined ? UNMEASURED_HEALTH : health.state(daemonId)),
-    );
-    const storedDaemons = usePairedDaemons();
-    // The current stored publication says why the relay is off: the owner's own switch hides the line, another reason names its cause.
-    const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
-    const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
+    const setting = settingOf(daemonId === undefined ? undefined : snapshot[daemonId]);
+    const tunnel = daemonId === undefined ? undefined : switches[daemonId];
+    const coming =
+      tunnel?.kind === 'known' && (tunnel.view.state === 'provisioning' || tunnel.view.state === 'connecting');
+    const up = tunnel?.kind === 'known' && tunnel.view.state === 'up';
+    const onRelay = heard?.ok === true && heard.method.kind === 'relay';
+    const onTunnel = heard?.ok === true && heard.method.kind === 'tunnel';
+    const moves = onRelay && walksTunnel(setting);
+    // On the relay although the tunnel was up at the last answer: it may have been switched off at the machine since.
+    const doubted = up && moves;
+    // The first question got no answer (no free place on the relay, a locked machine): it is asked again, slowly.
+    const unanswered = tunnel?.kind !== 'known';
+    // Nothing tells a page that a tunnel came up, gave up or was switched off, so it is asked for while that is open and on screen.
+    useEffect(() => {
+      if (!(coming || doubted || unanswered) || daemonId === undefined || tunnelSwitch === undefined) return;
+      if (doubted) void tunnelSwitch.refresh({ daemonId });
+      let asked = coming ? 0 : TUNNEL_QUICK_ASKS;
+      let timer: ReturnType<typeof setTimeout>;
+      const askLater = (): void => {
+        asked += 1;
+        timer = setTimeout(
+          () => void tunnelSwitch.refresh({ daemonId }).then(() => (drawn ? askLater() : undefined)),
+          asked <= TUNNEL_QUICK_ASKS ? TUNNEL_ASK_MS : TUNNEL_ASK_SLOW_MS,
+        );
+      };
+      let drawn = true;
+      askLater();
+      return () => {
+        drawn = false;
+        clearTimeout(timer);
+      };
+    }, [coming, doubted, unanswered]);
+    // The page's first winner carries it until it reloads, so a tunnel that comes up later is walked to once, by itself.
+    const seenDown = useRef(false);
+    const [cameUp, setCameUp] = useState(false);
+    useEffect(() => {
+      if (tunnel?.kind !== 'known' || daemonId === undefined) return;
+      if (!up) seenDown.current = true;
+      else if (seenDown.current) {
+        seenDown.current = false;
+        setCameUp(true);
+        if (moves) measurements.rewalk?.(daemonId);
+      }
+    }, [tunnel, up, moves]);
     if (daemonId === undefined) return null;
-    const relayFallback = relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     return createElement(
       'div',
       { className: 'flex min-w-0 flex-col gap-8', 'data-connection-preference': '' },
-      createElement(CarrierInUse, { choice: measured, health: outage, relayFallback }),
-      // The same live figures the machine's Connection card holds, reachable here whatever the machine's page shows
-      // (a machine still in setup draws only its setup rail on its home page, never its Connection card).
+      // What is carrying the connection now, and its Details, outage, "Retry now" and "Pair again": this page is where the first
+      // page's connection fact leads.
+      createElement(ConnectionCard),
+      // The live figures, drawn open here whatever the machine's page shows.
       stats === undefined
         ? null
         : createElement(ConnectionStatsBlock, {
@@ -329,13 +389,17 @@ export function buildConnectionsApp(
           }),
       createElement(CarrierPreferenceSelector, {
         legend: 'Connection preference',
-        value: settingOf(snapshot[daemonId]),
+        value: setting,
         onChange: value => (value === 'default' ? preferences.reset(daemonId) : preferences.set(daemonId, value)),
         availability: {
           // Without an RTCPeerConnection (a browser that switched WebRTC off) the walk passes WebRTC over untried and
           // says so.
           webrtc: webrtc !== undefined,
-          tunnelNote: carriers.some(c => c.kind === 'tunnel') ? undefined : 'This machine has no tunnel yet.',
+          // Before the machine has answered nothing is said: "no tunnel yet" would be a guess.
+          tunnelNote:
+            !published.heard() || carriers.some(c => c.kind === 'tunnel')
+              ? undefined
+              : 'This machine has no tunnel yet.',
           tunnelPublished: published.heard() ? carriers.some(c => c.kind === 'tunnel') : undefined,
           tunnel:
             tunnelSwitch === undefined
@@ -344,12 +408,17 @@ export function buildConnectionsApp(
                   switches[daemonId],
                   () => tunnelSwitch.set({ daemonId }, true),
                   () => tunnelSwitch.refresh({ daemonId }),
+                  {
+                    useNow:
+                      moves && measurements.rewalk !== undefined ? () => measurements.rewalk?.(daemonId) : undefined,
+                    arrived: cameUp ? (onTunnel ? 'in-use' : 'on') : undefined,
+                  },
                 ),
         },
       }),
     );
   }
-  function Panel() {
+  function ConnectionCard() {
     const carriers = useCarriers();
     const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
       daemonId === undefined ? undefined : measurements.choice(daemonId),
@@ -358,6 +427,7 @@ export function buildConnectionsApp(
     // The current stored publication says why the relay is off: the owner's own switch hides the line, another reason names its cause.
     const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
     const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
+    const connecting = useConnecting();
     // The round trip is asked of the peer connection only while a WebRTC choice is on screen (R686).
     const measureRtt = useCallback(
       () => (daemonId === undefined || webrtc === undefined ? Promise.resolve(undefined) : webrtc.rttMs(daemonId)),
@@ -384,25 +454,59 @@ export function buildConnectionsApp(
     }, [down]);
     return createElement(ActiveCarrierCard, {
       choice,
+      connecting,
       health: outage,
       now,
       // Retry THIS machine's loop at once (the same call a back-online signal makes).
-      ...(health === undefined || daemonId === undefined ? {} : { onRetry: () => health.retryNow(daemonId) }),
+      ...(health === undefined || daemonId === undefined
+        ? {}
+        : {
+            onRetry: () => {
+              measurements.dialAgain?.(daemonId);
+              health.retryNow(daemonId);
+            },
+          }),
       // A relay-only pairing cannot tell a replaced machine from an asleep one, so after a long outage the person is
       // offered pairing again and decides: nothing here changes or removes the stored pairing.
       ...(router === null || daemonId === undefined || !relayOnly(stored?.get(daemonId))
         ? {}
         : { onPairAgain: () => router.navigate(pairAgainHref(daemonId, 'unreachable')) }),
       relayAdvertised: carriers.some(c => c.kind === 'relay'),
-      ...(stats === undefined
-        ? {}
-        : { stats: { source: stats, ...(measureLoss === undefined ? {} : { loss: measureLoss }) } }),
       ...(daemonId === undefined ? {} : { daemon: daemonId }),
       ...(relayFallback === undefined ? {} : { relayFallback }),
     });
   }
+  /** `home.foot`: one quiet fact about how this device reaches the machine; it says nothing until a carrier has been measured. */
+  function ConnectionFoot() {
+    const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
+      daemonId === undefined ? undefined : measurements.choice(daemonId),
+    );
+    const storedDaemons = usePairedDaemons();
+    const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
+    const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
+    const outage = useSyncExternalStore(
+      listener =>
+        health === undefined || daemonId === undefined ? () => undefined : health.subscribe(daemonId, listener),
+      () => (health === undefined || daemonId === undefined ? UNMEASURED_HEALTH : health.state(daemonId)),
+    );
+    if (daemonId === undefined) return null;
+    const fact = connectionFootFact({
+      choice: measured,
+      health: outage,
+      relayFallback: relayLineSaid(measurements.relayFallback?.(daemonId), offReason),
+    });
+    return fact === undefined
+      ? null
+      : createElement(ConnectionFootView, {
+          fact,
+          to: daemonSettingsHref(daemonId, manifest.id, 'connection'),
+        });
+  }
   // `connection` is drawn from `shell.deviceSettings` (no machine), never from a machine's half, so this entry draws nothing.
-  return { panels: { carrier: Panel, connection: () => null }, settings: { connection: Preference } };
+  return {
+    panels: { 'connection-foot': ConnectionFoot, connection: () => null },
+    settings: { connection: Preference },
+  };
 }
 
 /**

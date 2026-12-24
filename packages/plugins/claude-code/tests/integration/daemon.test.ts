@@ -68,7 +68,11 @@ describe('claude-code daemon half', () => {
   test('G31 an answer for a ferret this daemon does not know is a 404, and one with no Ferrets seam is a 503', async () => {
     const { spawn, typed } = machine(await read('permission-prompts/claude-2.1.220-bash'));
     const unknown = await testHost({ fakes: { ferrets: ferretsKnowing([]) }, plugins: [daemon], spawn });
-    const seamless = await testHost({ fakes: { ferrets: new FakeFerrets() }, plugins: [daemon], spawn });
+    // An own property shadows the member, so this Ferrets reads as one without the harness seam (the fake now offers one).
+    const none = new FakeFerrets();
+    (none as { harness?: unknown; reading?: unknown }).harness = undefined;
+    (none as { reading?: unknown }).reading = undefined;
+    const seamless = await testHost({ fakes: { ferrets: none }, plugins: [daemon], spawn });
     const body = { kind: 'deny', requestId: '0123456789abcdef' };
 
     const gone = await unknown.request('POST', '/v1/ferrets/f1/permission', { body, as: owner() });

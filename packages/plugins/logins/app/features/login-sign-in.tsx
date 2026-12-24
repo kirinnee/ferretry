@@ -49,6 +49,8 @@ export interface LoginSignInProps {
   readonly login: LoginView;
   readonly machineName: string;
   readonly client: LoginsClient;
+  /** What the login's card is called: the panel is headed by it. Absent, no card is there yet and the tool's name stands. */
+  readonly title?: string;
   /** The harness accepted the sign-in. The caller re-reads what changed. */
   readonly onSignedIn: () => void;
   /** Supplied in tests. */
@@ -59,6 +61,8 @@ export interface LoginSignInProps {
   readonly onAct?: ActSink;
   /** The person cancelled, or chose not to start: a card that opened this folds it away again. Absent, there is nothing to fold. */
   readonly onClose?: () => void;
+  /** The running sign-in in its small form, where the card around it already says whose it is (a chat's). */
+  readonly compact?: boolean;
 }
 
 const WAITING: ReadonlySet<HarnessLoginFlow['state']> = new Set([
@@ -95,6 +99,7 @@ function InstallTool({
 
 export function LoginSignIn({
   login,
+  title,
   machineName,
   client,
   onSignedIn,
@@ -102,6 +107,7 @@ export function LoginSignIn({
   autoStart = false,
   onAct,
   onClose,
+  compact = false,
 }: LoginSignInProps) {
   const [flow, setFlow] = useState<LoginSignInFlow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -263,7 +269,7 @@ export function LoginSignIn({
     return (
       <section className="fy-lg-group" data-login-sign-in="start">
         <div>
-          <p className="m-0 text-row font-semibold text-fg">Sign in to {name}</p>
+          <p className="m-0 text-row font-semibold text-fg">Sign in to {title ?? name}</p>
           <p className="mb-0 mt-1 text-cell leading-base text-muted">{signInCoverage(login, machineName)}</p>
         </div>
         <ChangeApplyPanel
@@ -301,11 +307,12 @@ export function LoginSignIn({
     finishLabel: finishSignInLabel(login),
   };
   const common = {
-    accountLabel: loginName(login),
+    accountLabel: title ?? loginName(login),
     loginId: login.id,
     busy,
     refusal,
     wording,
+    compact,
     onStart: () => again(),
     onCancel: () => void cancel(),
     ...(waiting(flow) ? { onStartOver: () => void start(true, flow.flowId) } : {}),

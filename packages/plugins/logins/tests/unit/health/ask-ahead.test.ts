@@ -6,6 +6,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { fixedClock } from '@ferretry/kernel/testing';
 import {
   AskAhead,
@@ -93,11 +94,13 @@ describe('planAsk (pure)', () => {
   });
 
   it('the words name nobody on the title', () => {
-    should(askWords([agent('a', MIN)]).title).equal('A sign-in needs you soon');
-    should(askWords([agent('a', MIN), tool('aws', MIN)]).title).equal('2 sign-ins need you soon');
-    should(askWords([agent('claude-work', MIN)]).title).not.containEql('claude-work');
-    should(askWords([agent('a', MIN)]).premise).containEql('needs you');
-    should(askWords([agent('a', MIN), agent('b', MIN)]).premise).containEql('a · b');
+    const at = 'Wed, Dec 23, 3:05 PM PST';
+    should(askWords([agent('a', MIN)], at).title).equal('A sign-in needs you soon');
+    should(askWords([agent('a', MIN), tool('aws', MIN)], at).title).equal('2 sign-ins need you soon');
+    should(askWords([agent('claude-work', MIN)], at).title).not.containEql('claude-work');
+    should(askWords([agent('a', MIN)], at).premise).equal(
+      'Sign in again before Wed, Dec 23, 3:05 PM PST so ferrets keep working.',
+    );
   });
 });
 
@@ -313,11 +316,28 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     should(request?.request.default).equal('park');
     should(request?.request.expiresAt).equal(new Date(NOW + 31 * MIN).toISOString());
     should(request?.title).equal('A sign-in needs you soon');
+    should(request?.premise).equal('Sign in again before Mon, Dec 21, 12:31 PM PST so ferrets keep working.');
     should(request?.round.action.type).equal('got-it');
     should(f.pushes).eql([]);
     await f.pass();
     await f.pass();
     should(f.raised).have.length(1);
+  });
+
+  it('words the Request so the owner understands it, even for the longest login names', async () => {
+    const f = fake();
+    f.logins.push(expiring('a-very-long-sign-in-name-that-keeps-going-and-going-for-a-while-and-more', 20 * MIN));
+    f.logins.push(expiring('b', 25 * MIN));
+    await f.pass();
+    const [request] = f.raised;
+    if (request === undefined) throw new Error('no Request was raised');
+    checkNoticeWords({
+      title: request.title,
+      why: request.premise,
+      ...(request.context === undefined ? {} : { context: request.context }),
+    });
+    should(request.context).containEql('Dec 21, 12:');
+    should(request.context).not.containEql('Pacific');
   });
 
   it('buzzes once at 10 minutes left, however many passes follow', async () => {

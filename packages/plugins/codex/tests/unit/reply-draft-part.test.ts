@@ -75,6 +75,22 @@ describe('the Codex pane draft', () => {
     expect(await draft.replyDraft!(FERRET, live)).toBeUndefined();
   });
 
+  test('a screen older than the rollout is never the next message', async () => {
+    let turn: ReplyTurn = { turn: 't0', landed: 0 };
+    let screen = SCREEN;
+    const draft = draftPart({
+      options: { replyPane: async () => pane(screen) },
+      rollouts: { replyTurn: async () => turn },
+    } as unknown as HarnessContext);
+    expect((await draft.replyDraft!(FERRET, live))?.id).toBe('t0:0');
+    // Two messages land before the screen is painted again.
+    const recent = ['Let me look at the files.', 'Two of them.'];
+    turn = { turn: 't0', landed: 2, newest: 'Two of them.', recent };
+    expect(await draft.replyDraft!(FERRET, live)).toBeUndefined();
+    screen = '› go\n\n• Now the third\n\n› Ask Codex to do anything';
+    expect(await draft.replyDraft!(FERRET, live)).toEqual({ id: 't0:2', turn: 't0', text: 'Now the third' });
+  });
+
   test('offers nothing without a pane to read, at a dead pane, for an aborted ask, or when the pane paints no reply', async () => {
     const turn = { turn: 't', landed: 0, newest: undefined };
     expect(await part(undefined, turn).part.replyDraft!(FERRET, live)).toBeUndefined();

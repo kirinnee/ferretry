@@ -101,7 +101,18 @@ export interface TranscriptEntry {
    * covered a draft, so Voice reads the draft and this message as ONE reply and speaks nothing twice.
    */
   readonly speechId?: string;
+  /**
+   * A live-draft row that only waits for its message (`reply-draft.ts`): its reply went on to the next block, or the stream dropped
+   * under it. It is drawn and never offered to a slot: its text can lack its last words, and a reader would take it for finished.
+   */
+  readonly awaitsMessage?: true;
 }
+
+/**
+ * What a row IS on screen across draws: the message that replaced a live draft is the same row as the draft, so it is redrawn in
+ * place. A new row instead would show its raw text until it is read, a blink at the end of every reply.
+ */
+export const screenIdOf = (entry: Pick<TranscriptEntry, 'id' | 'speechId'>): string => entry.speechId ?? entry.id;
 
 /**
  * Is this row left out of the conversation? Every daemon notice except an alert is — "Browser
@@ -155,6 +166,8 @@ export interface AgentRunMark {
   readonly role: 'start' | 'continue';
   /** The last text of its run, which is the one that carries the run's time. */
   readonly end: boolean;
+  /** Nothing closed the run yet: the next text of the ferret would join it, and this one would no longer be its last. */
+  readonly open?: true;
 }
 
 /**
@@ -167,6 +180,8 @@ const START_END: AgentRunMark = Object.freeze({ role: 'start', end: true });
 const START_MORE: AgentRunMark = Object.freeze({ role: 'start', end: false });
 const CONTINUE_END: AgentRunMark = Object.freeze({ role: 'continue', end: true });
 const CONTINUE_MORE: AgentRunMark = Object.freeze({ role: 'continue', end: false });
+const START_OPEN: AgentRunMark = Object.freeze({ role: 'start', end: true, open: true });
+const CONTINUE_OPEN: AgentRunMark = Object.freeze({ role: 'continue', end: true, open: true });
 export const agentRuns = (items: readonly TranscriptItem[]): readonly (AgentRunMark | undefined)[] => {
   const marks: (AgentRunMark | undefined)[] = [];
   let open: number | undefined;
@@ -187,5 +202,6 @@ export const agentRuns = (items: readonly TranscriptItem[]): readonly (AgentRunM
     open = undefined;
     lastAt = undefined;
   }
+  if (open !== undefined) marks[open] = marks[open]?.role === 'start' ? START_OPEN : CONTINUE_OPEN;
   return marks;
 };

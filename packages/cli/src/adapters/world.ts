@@ -3,8 +3,14 @@ import { existsSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
 import { addressOrAbsence, isLocalDaemonUrl } from '../lib/address.ts';
-import { AS_OWNER_NOTE, credentialPlan, type Environment, ownFerretId } from '../lib/credential.ts';
-import { ShellError } from '../lib/errors.ts';
+import {
+  AS_OWNER_NOTE,
+  credentialPlan,
+  type Environment,
+  LOST_CREDENTIAL_REFUSAL,
+  ownFerretId,
+} from '../lib/credential.ts';
+import { EXIT, ShellError } from '../lib/errors.ts';
 import { adminTokenPath, daemonRunPath, resolveHome } from '../lib/home.ts';
 import type { CommandRegistry } from '../lib/registry.ts';
 import type { CliWorld, Connection, Identity, Probe } from '../lib/world.ts';
@@ -68,7 +74,14 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       spawnDetached:
         inputs.process?.spawnDetached ??
         ((command, env) => {
-          Bun.spawn([...command], { env: { ...env }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref();
+          const child = Bun.spawn([...command], {
+            env: { ...env },
+            stdin: 'ignore',
+            stdout: 'ignore',
+            stderr: 'ignore',
+          });
+          child.unref();
+          return child;
         }),
       probe,
       sleep: milliseconds => Bun.sleep(milliseconds),
@@ -92,6 +105,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
     probe,
     launch,
     prompt: terminalPrompt,
+    stderrIsTty: Boolean(process.stderr.isTTY),
     statusline: createStatuslinePorts(home),
     promptHidden: terminalHiddenPrompt,
     runningUnit: createRunningUnitReader({
@@ -151,11 +165,27 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       await new DaemonUpdater(machine.deps).update(options);
       return machine.exitCode();
     },
+    async foreignHome(options) {
+      // FY_URL names ANOTHER computer's daemon: this `fy` then talks to that one and the folder here does not matter (a Ferretry 4
+      // puts its own loopback FY_URL into its ferrets' environment, so only a non-loopback address lets a verb through). The
+      // `daemon` verbs act on this computer and are looked at all the same.
+      const url = environment.FY_URL?.trim() ?? '';
+      if (url !== '' && options?.actsHere !== true && !isLocalDaemonUrl(url)) return undefined;
+      const { foreignHomeAnswerFor } = await import('./daemon/foreign-home.ts');
+      return foreignHomeAnswerFor({
+        home,
+        selfPath: inputs.selfPath,
+        product: inputs.product,
+        userHome: inputs.userHome,
+        binary: identity.binary,
+      });
+    },
     async connect({ asOwner, ferretBearer }): Promise<Connection> {
       // A verb that acts only as its ferret presents that credential and nothing else: no `FY_TOKEN`, no `--as-owner`, no admin token.
       if (ferretBearer !== undefined)
         return await openFerretConnection({ environment, addressing, restart, fetcher, bearer: ferretBearer });
       const plan = credentialPlan(environment, { asOwner });
+      if (plan.kind === 'lost') throw new ShellError(LOST_CREDENTIAL_REFUSAL, EXIT.failure);
       if (plan.kind === 'admin' && plan.why === 'as-owner') io.err(`${identity.binary}: ${AS_OWNER_NOTE}\n`);
       // A ferret never starts a daemon: it exists because one ran. Its connection is the same one the slim `mcp serve` opens.
       if (plan.kind === 'ferret')

@@ -15,7 +15,7 @@ import { useContext } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
-import { GONE_RETRY_MS } from '../../../../app/chat/use-conversation-log.ts';
+import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
@@ -53,7 +53,7 @@ const withEvents = (client: FakeClient) => {
 
 const follows: string[] = [];
 const synced = new WeakMap<FakeClient, { readonly sync: DeviceSync; readonly publish: () => void }>();
-const daemon = (log: () => string, gone = false) => {
+const daemon = (log: () => string, absent: boolean | (() => boolean) = false) => {
   const client = fakeClient(
     {
       [VIEW]: call => ferretSummary(call.params['ferretId'] ?? ''),
@@ -66,6 +66,7 @@ const daemon = (log: () => string, gone = false) => {
   const listeners = new Set<() => void>();
   let value: ObjectView;
   const publish = () => {
+    const gone = typeof absent === 'function' ? absent() : absent;
     const rows = log()
       .split('\n')
       .filter(Boolean)
@@ -196,12 +197,14 @@ describe('the chat screen', () => {
   });
 
   test('a running ferret whose log cannot be read says so instead of an empty conversation, and asks again', async () => {
-    const real = globalThis.setInterval;
+    const real = globalThis.setTimeout;
     const asks: (() => void)[] = [];
-    const spy = spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void, ms?: number) => {
-      if (ms === GONE_RETRY_MS) asks.push(tick);
-      return real(tick, ms);
-    }) as typeof setInterval);
+    const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+      // Held here and run by hand below, never by the clock too.
+      if (ms !== GONE_RETRIES_MS[0]) return real(tick, ms);
+      asks.push(tick);
+      return real(() => undefined, 0);
+    }) as typeof setTimeout);
     try {
       const view = await open(
         daemon(() => '', true),
@@ -214,10 +217,131 @@ describe('the chat screen', () => {
       );
       expect(view.container.textContent).not.toContain('Beginning of the conversation');
       const before = follows.length;
-      asks.at(-1)?.();
-      expect(follows.slice(before)).toEqual(['conversation:shared']);
+      for (const ask of asks.splice(0)) ask();
+      expect(follows.slice(before)).toContain('conversation:shared');
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  test('a chat opened on a stopped ferret shows the answers after a resume, with no reload', async () => {
+    const real = globalThis.setTimeout;
+    const asks: (() => void)[] = [];
+    const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+      if (ms !== GONE_RETRIES_MS[0]) return real(tick, ms);
+      asks.push(tick);
+      return real(() => undefined, 0);
+    }) as typeof setTimeout);
+    try {
+      let resumed = false;
+      const client = daemon(
+        () => '[10:11:12] assistant/message: Before the stop\n[10:20:00] assistant/message: The answer after it',
+        () => !resumed,
+      );
+      const emit = withEvents(client);
+      client.on(VIEW, () =>
+        resumed
+          ? ferretSummary('shared')
+          : { ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' },
+      );
+      client.on('GET /v1/ferrets/:ferretId/conversation-rows', () => ({
+        rows: [{ id: 'invented-0', version: { epoch: 1, seq: 1 }, kind: 'assistant-text', text: 'Before the stop' }],
+        next: null,
+        below: 'start',
+        head: { epoch: 1, seq: 1 },
+      }));
+      const view = await open(client, 'shared');
+      const shown = () => view.container.textContent ?? '';
+      await waitFor(() => shown().includes('Before the stop'), 'the rows read', shown);
+      // Its rows are drawn, and the machine is still asked for its live ones.
+      const asked = () => {
+        const before = follows.length;
+        for (const ask of asks.splice(0)) ask();
+        return follows.slice(before);
+      };
+      expect(asked()).toEqual(['conversation:shared']);
+
+      // The resume starts the short waits again: nobody waits for the longest one.
+      resumed = true;
+      emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+      await waitFor(() => asked().length > 0, 'the short wait after the resume', shown);
+      await runAsync(async () => synced.get(client)!.publish());
+      await waitFor(() => shown().includes('The answer after it'), 'the answer', shown);
+      expect(shown().split('Before the stop')).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a ferret stopped under its open chat keeps its rows drawn, and reads its newest page once', async () => {
+    let stopped = false;
+    const client = daemon(
+      () => '[10:11:12] assistant/message: Before the stop',
+      () => stopped,
+    );
+    const emit = withEvents(client);
+    client.on(VIEW, () =>
+      stopped
+        ? { ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' }
+        : ferretSummary('shared'),
+    );
+    client.on('GET /v1/ferrets/:ferretId/conversation-rows', () => ({
+      rows: [
+        { id: 'invented-0', version: { epoch: 1, seq: 1 }, kind: 'assistant-text', text: 'Before the stop' },
+        { id: 'invented-1', version: { epoch: 1, seq: 2 }, kind: 'assistant-text', text: 'Its last words' },
+      ],
+      next: null,
+      below: 'start',
+      head: { epoch: 1, seq: 2 },
+    }));
+    const view = await open(client, 'shared');
+    const shown = () => view.container.textContent ?? '';
+    await waitFor(() => shown().includes('Before the stop'), 'the live rows', shown);
+    stopped = true;
+    await runAsync(async () => synced.get(client)!.publish());
+    expect(shown()).toContain('Before the stop');
+    emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+    await waitFor(() => shown().includes('Its last words'), 'the newest page', shown);
+    expect(shown().split('Before the stop')).toHaveLength(2);
+    expect(client.callsTo('GET /v1/ferrets/:ferretId/conversation-rows')).toHaveLength(1);
+  });
+
+  test('a log that is gone is asked for soon, then ever later, and no more once the chat has it or leaves', () => {
+    const waits: (number | undefined)[] = [];
+    let due: (() => void) | undefined;
+    let asked = 0;
+    const spies = [
+      spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+        waits.push(ms);
+        due = tick;
+        return 7;
+      }) as unknown as typeof setTimeout),
+      spyOn(globalThis, 'clearTimeout').mockImplementation((() => {
+        due = undefined;
+      }) as typeof clearTimeout),
+    ];
+    try {
+      const stop = askWhileGone(() => {
+        asked += 1;
+      });
+      for (let turn = 0; turn < 6; turn += 1) due?.();
+      expect(asked).toBe(6);
+      expect(waits).toEqual([300, 1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+      stop();
+      expect(due).toBeUndefined();
+
+      // The answer can come while it asks: then that question was the last.
+      const once = askWhileGone(() => {
+        asked += 1;
+        once();
+      });
+      const first = due;
+      first?.();
+      expect(due).toBeUndefined();
+      first?.();
+      expect(asked).toBe(7);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
   });
 
@@ -280,6 +404,32 @@ describe('a ferret the chat cannot read still gets its page (degrade, never blan
     expect(view.container.querySelector('[data-session-opening]')).toBeNull();
     expect(view.container.querySelector('[data-session-error]')?.textContent).toContain('Conversation issue: Session:');
     expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('failed');
+  });
+
+  test('a log that arrives before the first read of the ferret says it is opening, never that it could not be read', async () => {
+    const client = daemon(() => '[10:11:12] assistant/message: Here first.');
+    let answer: (() => void) | undefined;
+    const held = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    client.on(VIEW, async call => {
+      await held;
+      return ferretSummary(call.params['ferretId'] ?? '');
+    });
+    const view = await open(client, 'shared');
+    const box = () => view.container.querySelector('[data-session-input] [data-placeholder]');
+    await waitFor(() => view.container.textContent?.includes('Here first.') === true, 'the transcript');
+
+    expect(view.container.querySelector('[data-composer-unread]')).toBeNull();
+    expect(view.container.textContent).not.toContain('could not be read');
+    // Still shut: nothing may be sent to a ferret nobody has read yet, and the box says why.
+    expect(box()?.getAttribute('aria-disabled')).toBe('true');
+    expect(box()?.getAttribute('data-placeholder')).toBe('Opening this ferret…');
+
+    answer?.();
+    await waitFor(() => box()?.getAttribute('aria-disabled') === null, 'the message box to open');
+    expect(box()?.getAttribute('data-placeholder')).not.toBe('Opening this ferret…');
+    expect(view.container.querySelector('[data-composer-unread]')).toBeNull();
   });
 
   test('a ferret Ferrets reads as stopped (its summary, not a view) opens connected, with no issue', async () => {
@@ -819,28 +969,44 @@ describe('the live event stream, as the screen wires it', () => {
       expect(occurrences(view.container.textContent, 'The build is green today.')).toBe(1);
     });
 
-    test('an ended draft that nothing covers goes ten seconds after it ended', async () => {
+    test('an ended draft that nothing covers goes once the machine was heard for ten seconds more, never while the line is dead', async () => {
       const realSetTimeout = globalThis.setTimeout;
-      const lingers: (() => void)[] = [];
+      const pauses: (() => void)[] = [];
       const realNow = Date.now;
       let skew = 0;
       Date.now = () => realNow() + skew;
-      // The ten-second linger is held, so the suite does not wait it out; every other timer runs as it would.
+      // Only the stream's own five-second pause is held; every other timer runs as it would.
       globalThis.setTimeout = ((callback: () => void, ms?: number, ...rest: unknown[]) =>
-        typeof ms === 'number' && ms > 9_000 && ms <= 10_001
-          ? (lingers.push(callback), 0)
-          : realSetTimeout(callback, ms, ...rest)) as typeof setTimeout;
+        ms === 5_000 ? (pauses.push(callback), 0) : realSetTimeout(callback, ms, ...rest)) as typeof setTimeout;
       try {
-        const client = daemon(() => asked);
+        let text = asked;
+        const client = daemon(() => text);
         const opened = withSocket(client);
         const view = await open(client, 'shared');
+        const frame = async (stream: number, data: string) =>
+          await runAsync(async () => opened[stream]?.listeners.onFrame(data));
+        const idle = JSON.stringify({ kind: 'idle' });
         await waitFor(() => view.container.textContent?.includes('Check the build') === true, 'the first read');
-        await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ from: 0, text: 'Half a thought' })));
-        await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ end: true })));
+        await frame(0, draftFrame({ from: 0, text: 'Half a thought' }));
+        await frame(0, draftFrame({ end: true }));
+
+        // The line is dead for a long time before anybody notices; the page draws again (its transcript is read anew).
+        skew += 60_000;
+        text = asked.replace('Check the build', 'Check the build again');
+        await runAsync(async () => synced.get(client)!.publish());
         expect(view.container.textContent).toContain('Half a thought');
-        expect(lingers).toHaveLength(1);
-        skew = 10_000;
-        await runAsync(async () => lingers.shift()?.());
+        await runAsync(async () => opened[0]?.listeners.onClose('gone', 1006));
+        await runAsync(async () => pauses.shift()?.());
+        await frame(1, idle);
+        // A long silence on a stream that then goes on proves no more than a short one.
+        skew += 60_000;
+        await frame(1, idle);
+        skew += 4_000;
+        await frame(1, idle);
+        expect(view.container.textContent).toContain('Half a thought');
+
+        skew += 1_000;
+        await frame(1, idle);
         expect(view.container.textContent).not.toContain('Half a thought');
       } finally {
         globalThis.setTimeout = realSetTimeout;

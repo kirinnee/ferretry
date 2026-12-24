@@ -94,14 +94,14 @@ describe('what one look at a pane means for the card', () => {
 
 describe('the card’s subject and the entry it is kept under on the Agenda', () => {
   test('the subject is the ferret’s NAME and what it waits on, one short line; the prompt’s own words are the context', () => {
-    expect(promptSubject('Zelda', { kind: 'permission', prompt: 'a' })).toBe('Zelda is waiting on a permission prompt');
-    expect(promptSubject('Zelda', { kind: 'dialog', prompt: 'a' })).toBe('Zelda is waiting on a dialog');
-    expect(promptSubject('Zelda', { kind: 'prompt', prompt: 'a' })).toBe('Zelda is waiting on a prompt');
+    expect(promptSubject('Zelda', { kind: 'permission', prompt: 'a' })).toBe('Zelda is waiting for permission');
+    expect(promptSubject('Zelda', { kind: 'dialog', prompt: 'a' })).toBe('Zelda is waiting for your choice');
+    expect(promptSubject('Zelda', { kind: 'prompt', prompt: 'a' })).toBe('Zelda is waiting for your answer');
   });
 
-  test('a callsign is said in its display form ("Derron", never "derron"), and a hyphenated one per part', () => {
-    expect(promptSubject('derron', { kind: 'dialog', prompt: 'a' })).toBe('Derron is waiting on a dialog');
-    expect(promptSubject('mary-jane', { kind: 'dialog', prompt: 'a' })).toBe('Mary-Jane is waiting on a dialog');
+  test('a callsign is said with a capital ("Derron", never "derron")', () => {
+    expect(promptSubject('derron', { kind: 'dialog', prompt: 'a' })).toBe('Derron is waiting for your choice');
+    expect(promptSubject('mary-jane', { kind: 'dialog', prompt: 'a' })).toBe('Mary-jane is waiting for your choice');
   });
 
   test('a ferret Ferrets says is unnamed (its name is its id) is no name: the roster’s name is dropped, so the card says "A ferret"', () => {
@@ -109,7 +109,7 @@ describe('the card’s subject and the entry it is kept under on the Agenda', ()
     expect(nameOfFerret({ name: 'derron' })).toBe('derron');
     expect(nameOfFerret({})).toBeUndefined();
     const named = nameOfFerret({ name: 'mxkpfrbl-1dcb94eb', unnamed: true });
-    expect(promptSubject(named, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting on a dialog');
+    expect(promptSubject(named, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting for your choice');
   });
 
   test('a long id cut to the 64 characters a name holds is no more a name than a short one', () => {
@@ -117,17 +117,17 @@ describe('the card’s subject and the entry it is kept under on the Agenda', ()
       const id = 'a'.repeat(length);
       const named = nameOfFerret({ name: id.slice(0, 64), unnamed: true });
       expect(named).toBeUndefined();
-      expect(promptSubject(named, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting on a dialog');
+      expect(promptSubject(named, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting for your choice');
     }
   });
 
   test('with no name to read the subject says "A ferret", never an id', () => {
-    expect(promptSubject(undefined, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting on a dialog');
-    expect(promptSubject('  ', { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting on a dialog');
+    expect(promptSubject(undefined, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting for your choice');
+    expect(promptSubject('  ', { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting for your choice');
   });
 
   test('the why is one short sentence of what to do; how to resolve adds, never repeats, it (fy agenda prints both)', () => {
-    expect(PROMPT_WHY).toBe('Answer it in its console window.');
+    expect(PROMPT_WHY).toBe('Answer it in its terminal. Then this closes by itself.');
     expect(PROMPT_WHY).not.toContain('waiting');
     expect(PROMPT_HOW_TO_RESOLVE).not.toContain(PROMPT_WHY.replace('.', ''));
     expect(PROMPT_HOW_TO_RESOLVE).not.toBe(PROMPT_WHY);

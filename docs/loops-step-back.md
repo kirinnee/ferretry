@@ -4,7 +4,7 @@ A make task's rounds (`fy round start`) end in one of three ways each time the j
 
 ## The breaker
 
-The loop stops asking for rounds and asks the **owner** when it is not converging. It trips on the first of: `same-needs-open` (the same open issues through 3 rounds), `repeat-need` (one issue came back twice), `round-cap` (5 rounds by default), `missed-rounds` (2 rounds in which a role never came back), `budget-used` and `deadline-passed`. A trip moves the task to `stalled` (`failed` for the deadline) and raises one Inbox question with four answers: more rounds, split, change the spec, drop. A pass wins over a trip, except for the deadline.
+The loop stops asking for rounds and asks the **owner** when it is not converging. It trips on the first of: `same-needs-open` (the same open issues through 3 rounds), `repeat-need` (one issue came back twice), `round-cap` (5 rounds by default), `missed-rounds` (2 rounds in which a role never came back), `budget-used` and `deadline-passed`. A trip moves the task to `stalled` (`failed` for the deadline) and tells the lead, and (for a stalled task only) the owner-items reconcile raises one agenda item with three choices: More rounds, New spec, Drop it. Split is stored but never offered. A deadline trip, or a stop the Board refused, raises no item: the lead is told and decides. A pass wins over a trip, except for the deadline.
 
 ## Step back after round 3
 

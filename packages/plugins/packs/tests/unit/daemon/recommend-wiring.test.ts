@@ -37,7 +37,32 @@ const gpt = runtime('codex-main', {
   choices: [choice('gpt-6.1-sol', 'GPT 6.1 Sol')],
 });
 
-async function host(options: { readonly fiveHourUsed?: Readonly<Record<string, number>> } = {}) {
+/** A login over its daily trigger, counted in the budget's own zone, until 2026-10-31 07:00 UTC. */
+const overBudget = {
+  timeZone: 'America/Los_Angeles',
+  timeZoneSet: true,
+  daily: {
+    trigger: 40,
+    spentUsd: 41.2,
+    level: 'over_trigger',
+    startsAt: '2026-10-30T07:00:00.000Z',
+    resetsAt: '2026-10-31T07:00:00.000Z',
+  },
+  level: 'over_trigger',
+  unpriced: 0,
+  measured: true,
+} as never;
+
+async function host(
+  options: {
+    readonly fiveHourUsed?: Readonly<Record<string, number>>;
+    /** What the real Usage port answers for `reportedTimeZone()`: the zone a device really reported, or none. */
+    readonly reportedZone?: string;
+    readonly budget?: boolean;
+    /** Config files the host starts with, e.g. `{ 'packs.yaml': { decision: 'jev' } }`. */
+    readonly config?: Record<string, unknown>;
+  } = {},
+) {
   const runtimes = fakeRuntimes();
   runtimes.setCatalog([opus, gpt], [tool('claude-code', true), tool('codex', true)]);
   runtimes.setRuntimes([opus, gpt].map(summaryOf));
@@ -46,17 +71,23 @@ async function host(options: { readonly fiveHourUsed?: Readonly<Record<string, n
     ['claude-main-login', 'codex-main-login'].map(id =>
       sampleLogin(id, {
         usage: { fiveHour: used[id] === undefined ? {} : { usedPercent: used[id] }, weekly: {} },
+        ...(options.budget === true && id === 'claude-main-login' ? { budget: overBudget } : {}),
       }),
     ),
   );
   /** The limits Usage's read answers now: a test moves them, as a ferret's release or a reset would. */
   const panes = { limits: [] as readonly PaneLimitView[] };
-  const usage = { ...fakeUsage(), paneLimits: async () => panes.limits };
+  const usage = {
+    ...fakeUsage(),
+    paneLimits: async () => panes.limits,
+    reportedTimeZone: () => options.reportedZone,
+  };
   const h = await testHost({
     plugins: [daemon],
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { ferrets: new FakeFerrets() },
     uses: { runtimes, logins, usage },
+    ...(options.config === undefined ? {} : { config: options.config }),
   });
   return { h, panes };
 }
@@ -65,6 +96,54 @@ const recommend = async (h: Awaited<ReturnType<typeof host>>['h']) =>
   PackRecommendationSchema.parse((await h.request('POST', '/v1/pack/recommend', { body: {} })).json());
 const inventory = async (h: Awaited<ReturnType<typeof host>>['h']) =>
   PackInventorySchema.parse((await h.request('GET', '/v1/pack/inventory')).json());
+
+describe('the end of a budget is worded in the zone a device reported, through the Packs plugin as wired', () => {
+  const opusRefusal = async (options: Parameters<typeof host>[0]) => {
+    const { h } = await host({ budget: true, ...options });
+    const recommendation = await recommend(h);
+    return recommendation.available.find(option => option.model === 'opus')?.refusal?.message;
+  };
+
+  test('the reported zone first, else the budget’s own, never an error', async () => {
+    expect(await opusRefusal({ reportedZone: 'Asia/Singapore' })).toEndWith('back at Sat 3:00 PM GMT+8');
+    expect(await opusRefusal({})).toEndWith('back at Sat 12:00 AM PDT');
+  });
+});
+
+/**
+ * `decision` and `jev.usdPerDay` in packs.yaml: nothing reads them. PROOF (a): in packages/ they appear only in the schema, the loosens
+ * text, the settings form and `PackView.config` (daemon/lib/service.ts:73, which hands the config to the page); Jev's ranking and spend
+ * ledger are not built (plugins/packs/PENDING.md). PROOF (b), here: the recommendation is the same with the defaults and with Jev named
+ * as the decider with a cap.
+ */
+describe('packs.yaml decision and jev.usdPerDay change no recommendation', () => {
+  test('(b) the same models, order, commands and quota, whatever the two keys say', async () => {
+    const plain = await host();
+    const jev = await host({ config: { 'packs.yaml': { decision: 'jev', jev: { usdPerDay: 100 } } } });
+    const capped = await host({ config: { 'packs.yaml': { decision: 'agent', jev: { usdPerDay: 0 } } } });
+
+    const base = await recommend(plain.h);
+    expect(base.available.length).toBeGreaterThan(0);
+    expect(await recommend(jev.h)).toEqual(base);
+    expect(await recommend(capped.h)).toEqual(base);
+    await Promise.all([plain.h.stop(), jev.h.stop(), capped.h.stop()]);
+  });
+
+  test('the file warns once, naming only the keys that are not at their default', async () => {
+    const { PACKS_CONFIG } = await import('../../../contract/index.ts');
+    const [note] = PACKS_CONFIG.notes?.({ decision: 'jev', jev: { usdPerDay: 3 }, enabled: true }) ?? [];
+    expect(note).toMatchObject({
+      message:
+        "Not in effect yet, so a change does nothing: who picks the model (decision); Jev's daily cap (jev.usdPerDay). The ferret that asks still picks the model; `fy recommend` shows it which ones are ready.",
+    });
+    expect(JSON.stringify(PACKS_CONFIG.notes?.({ decision: 'agent', jev: { usdPerDay: 3 } }))).toContain(
+      "does nothing: Jev's daily cap (jev.usdPerDay).",
+    );
+    expect(PACKS_CONFIG.notes?.({ decision: 'agent', jev: { usdPerDay: 0.25 } })).toEqual([]);
+    expect(PACKS_CONFIG.notes?.({})).toEqual([]);
+    expect(PACKS_CONFIG.notes?.(undefined)).toEqual([]);
+  });
+});
 
 describe('fy recommend and fy guide on the real ports', () => {
   test('POST /v1/pack/recommend lists every usable model with its start command, and what to try first', async () => {

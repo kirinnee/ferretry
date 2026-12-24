@@ -24,7 +24,7 @@ const plural = (n: number, one: string, many = `${one}s`): string =>
 export const scanLine = ({ foldersChecked, reposFound }: ScanProgress): string =>
   `${plural(foldersChecked, 'folder')} checked · ${plural(reposFound, 'repo')} found`;
 
-/** `https://github.com/AtomiCloud/nitroso.zinc` reads `AtomiCloud/nitroso.zinc`. */
+/** `https://github.com/AcmeHarbor/lantern.zinc` reads `AcmeHarbor/lantern.zinc`. */
 const addressOf = (repo: ProjectRepo): string =>
   repo.remote === undefined ? repo.path : repo.remote.replace(/^[a-z]+:\/\/[^/]+\//i, '');
 

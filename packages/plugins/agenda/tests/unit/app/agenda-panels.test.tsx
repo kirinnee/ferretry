@@ -71,7 +71,7 @@ describe('a ferret’s agenda panel', () => {
     const Panel = createAgendaPanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
     await click(root, '[data-ask="A3"] button');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat`);
   });
 
   it('says “Nothing asked.” of a ferret whose whole list is empty, and “Reading…” until it has read it all', async () => {
@@ -118,7 +118,7 @@ describe('the agenda line above the composer', () => {
     // The ferret's own list, no names read for a line that never says them.
     expect(table.routes).not.toContain('GET /v1/ferrets');
     await click(root, '[data-agenda-line]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A2`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A2?from=chat`);
   });
 
   it('says “1 needs you” for one', async () => {
@@ -136,7 +136,7 @@ describe('the agenda line above the composer', () => {
     const root = await draw(<Panel {...props('ferret-1')} />);
     expect(line(root)?.textContent).toBe('Agenda · 1 open');
     await click(root, '[data-agenda-line]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat`);
   });
 
   // A ferret waiting on a harness dialog has the harness's own card in its chat WHILE that card is shown; only then does the line
@@ -174,7 +174,7 @@ describe('the agenda line above the composer', () => {
       expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
       // A tap opens the oldest ask that is NOT the dialog's.
       await click(root, '[data-agenda-line]');
-      expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1`);
+      expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
     } finally {
       await interact(() => clear());
     }

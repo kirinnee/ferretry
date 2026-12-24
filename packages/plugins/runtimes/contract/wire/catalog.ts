@@ -938,7 +938,7 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
     /** `update` only: the review's fingerprint. The apply re-plans and is refused when it no longer matches. */
     reviewed: NonEmptyStringSchema.optional(),
     /**
-     * `update` only: the settings documents the source carried (`warden.yaml`, `learning.yaml`, `voice.yaml`
+     * `update` only: the settings documents the source carried (`warden.yaml`, `lessons.yaml`, `voice.yaml`
      * as text, and `controls` as JSON), merged key by key against this machine's own.
      */
     settings: z.array(CloneSettingsTextSchema).max(CLONE_SETTINGS_DOCS.length).optional(),

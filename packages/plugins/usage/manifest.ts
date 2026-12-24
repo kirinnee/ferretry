@@ -6,6 +6,7 @@ import {
   FerretsPort,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
+import { SecretsChanged } from '@ferretry/core-vault/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
@@ -321,7 +322,7 @@ export default definePlugin({
       // The account's quota on a ferret's row in the list (v4 shows no quota in a top bar), and a ferret's own insights.
       panel('ferrets.list-row-mark', { id: 'quota', order: 70 }),
       panel('ferret.side', { id: 'insights', order: 70 }),
-      // Info › Usage (context, turns, tokens, cost and the login's quota), and the machine home's "Spend today" tile.
+      // Info › Usage (context, turns, tokens, cost and the login's quota), and, on a computer's first page, its Usage places.
       panel('ferret.side', { id: 'usage', order: 65 }),
       // Context: where a ferret's, or its pack's, tokens went, turn by turn; an instance tab from "+" and the ferret menu's "Open Context".
       panel('ferret.side', { id: 'context', order: 66 }),
@@ -329,7 +330,11 @@ export default definePlugin({
       // Time: where one ferret's time and token cost went, as a timeline; opened like Context (from "+" and the ferret menu's "Open Time").
       panel('ferret.side', { id: 'time', order: 67 }),
       panel(ACTIONS_ROW_SLOT, { id: 'time-row', order: 67 }),
-      panel('daemon.status', { id: 'spend-today', order: 70 }),
+      // A computer's first page (HOME_SLOTS): what was spent and how the computer is. (The logins held by their budget are Logins’ line.)
+      panel('home.today', { id: 'spent', order: 10 }),
+      panel('home.today', { id: 'computer', order: 20 }),
+      // Why a ferret a budget stopped is stopped (login, limit, spent, when it ends), right after the Warden's "who stopped it" (21).
+      panel('ferret.toolbar', { id: 'budget-stop', order: 22 }),
       // Under a login's quota bars in Logins' Sign-ins tab: where it stands against its spend budget (`logins.login-meter`).
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),
       // The account's quota on the composer's context row.
@@ -357,7 +362,8 @@ export default definePlugin({
     publishes: [LoginPaused, LoginResumed, InsightsChanged, BudgetReached],
     // A login added, removed, signed in or out, or switched: the feed's next read probes again rather than serving the old accounts (J-0028).
     // `ferrets.changed`: a ferret that stopped is owed an index pass within the settle time, whatever it was doing when it stopped.
-    subscribes: [LoginChanged, FerretsChanged],
+    // `vault.secrets-changed`: a login's key may be a new one, so a refusal of the old one is asked again at once.
+    subscribes: [LoginChanged, FerretsChanged, SecretsChanged],
   },
 
   // `ferrets.compaction-history` is the one taker: Usage keeps how long compactions take (F-0130) and fills the hook.

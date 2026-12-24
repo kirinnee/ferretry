@@ -27,7 +27,7 @@ when nothing else measured them, and lays itself over the usage feed's row for e
 
 ## When it is read
 
-Only when somebody is watching, and never inference:
+When somebody is watching, when a login is new, and on one steady round. Never inference:
 
 - **Watchers**: `GET /v1/fleet/credentials` (the logins list on screen), `GET /v1/usage` (the PWA polls it
   while a quota chip or Info › Usage is showing), the Warden's sweep and auto-migrate. Each asks the
@@ -36,7 +36,13 @@ Only when somebody is watching, and never inference:
 - **Not watchers**: the daemon's unattended usage refresh timer, `GET /usage` and `GET /metrics` (both opt-in, `publicUsageFeed`;
   scraped on someone else's timer). They read the cached readings and ask no provider anything
   (`WatchedUsageFeed.unattended`).
-- There is **no idle timer**. A daemon nobody looks at reads no quota.
+- **A login that was just added or signed in** (`logins.changed` with `added`, and the end of a sign-in): that one login is
+  read once, at once, so what is left is known before anybody looks or works. A Claude or Codex sign-in gets its one free
+  usage read then. A secret that changes asks the logins whose last reading failed for want of a good key. A login that is
+  switched off is not asked, and an edit asks nobody. A sign-in shared with the person's terminal (`store: host`) is never used for one, and its row says so.
+- **The steady round** (`usage-steady-reads`): with the Warden running, every login with a key is read every 15 s while a
+  ferret works on it and hourly while none does. It asks nothing for a Claude or Codex sign-in, whose numbers come from the
+  work of its ferrets: on an idle one they grow old, and a number an hour old says its age (`Read 3 days ago`).
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
 ## In which order
@@ -46,11 +52,20 @@ Only when somebody is watching, and never inference:
 2. **Transcript × pricing** — the analytics index's equivalent cost of the sessions on the login's runtimes
    since the start of this UTC month. A session with no price is counted as unpriced, so the amount is a
    floor when any were.
-3. **Usage unknown**, with the reason: no endpoint and nothing priced, the key refused, the key not in the
-   store, or the endpoint not answering.
+3. **Usage unknown**, with the reason: no endpoint and nothing priced, the key refused, the login not allowed
+   to read its usage, the key not in the store, a key changed since the last refusal, or the endpoint not answering.
 
 A blip (a timeout, a 5xx, an unreadable reply) keeps the last endpoint reading, with its own `at`; a
-refused key replaces it.
+refused key, a 403 or a missing key replaces it.
+
+**Refused** is a 401, or the provider's own code for a bad key. The app then says "Key refused" and offers to change
+the key. A 403 is not a refusal: the key may be good but not allowed to read usage, or a wall in front of the
+provider answered, so it only gets its own quiet reason.
+
+**After a key changes.** When a secret or a login changes, a login that failed for want of a good key is asked again
+at the next look, before its 60 seconds or its longer wait after failures are over: at most once in ten seconds for one
+login, however many secrets change. Until the provider answers, an older refusal no longer counts as one. A refusal
+saved before a restart is treated the same.
 
 **Declared gap — passive headers.** Rate-limit headers on the requests a ferret makes would sit between 1
 and 2, but the CLI talks to its provider directly, so the daemon never sees them. There is no proxy.

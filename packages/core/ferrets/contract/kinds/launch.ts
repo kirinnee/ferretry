@@ -142,7 +142,8 @@ export type LaunchPart =
     }
   /**
    * Where the harness squeezes its own conversation, in tokens (a login's `compactAt`, once it is a number: `auto` adds
-   * nothing). The Claude harness writes it into its private settings file as `autoCompactWindow`.
+   * nothing). The Claude harness writes it into its private settings file as `autoCompactWindow`, the Codex harness gives it
+   * on the command line. A ferret's own size with no such part beside it was not used, and the launch says so.
    */
   | { readonly kind: 'compact'; readonly at: number }
   /**
@@ -172,6 +173,15 @@ export interface LaunchPartSource {
    */
   readonly required?: boolean;
   parts(spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>): Promise<readonly LaunchPart[]>;
+  /**
+   * OPTIONAL, for a rule whose words depend on a switch ANOTHER source set (an `env` part such as `FY_PACK`): called once
+   * every source has answered, with all of what they said (this source's own first answer included). Its parts stand in
+   * this source's place, after its own. It is judged like `parts`: when it throws, an optional source is skipped and a `required` one refuses the launch.
+   */
+  after?(
+    spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>,
+    answered: readonly LaunchPart[],
+  ): Promise<readonly LaunchPart[]>;
 }
 
 /**

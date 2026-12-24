@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
-import { type Log } from '@ferretry/kernel/contract';
+import type { Log } from '@ferretry/kernel/contract';
 import { HookEngine } from '@ferretry/kernel/host';
 import { definePlugin } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';

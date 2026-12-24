@@ -16,7 +16,7 @@
  */
 
 import { CircleAlert, FileCode2, TriangleAlert } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Loading, PanelPath } from '@ferretry/app/ui';
 import { useConfigFileChanges } from '../../../hooks/use-config-file-changes.ts';
 import { useMachineChanges } from '../../../hooks/use-machine-changes.ts';
@@ -29,6 +29,7 @@ import {
   configErrorCode,
   configInvalidBody,
   confirmHeld,
+  nothingThere,
   readConfigFile,
   reasonOf,
   writeConfigFile,
@@ -134,6 +135,8 @@ export function ConfigFileEditor({
   path,
   onClose,
   onChanged,
+  title = 'Edit as YAML',
+  starter,
 }: FileEditorProps & { readonly client: LiveRuntimesClient }) {
   const headingId = useId();
   const editorId = useId();
@@ -144,6 +147,7 @@ export function ConfigFileEditor({
   const [save, setSave] = useState<SaveState>({ status: 'idle' });
   const [confirm, setConfirm] = useState<ConfirmState>(IDLE);
   const [reads, setReads] = useState(0);
+  const written = useRef(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` is the Reload trigger
   useEffect(() => {
@@ -152,13 +156,18 @@ export function ConfigFileEditor({
     readConfigFile(client, path).then(
       file => {
         if (!current) return;
+        // A new file (`starter`) never opens one that somebody else made meanwhile: its text would be edited as if it were new.
+        if (starter !== undefined && !nothingThere(file) && !written.current) {
+          setLoad({ status: 'failed', sentence: `${path} is taken already. Close this and choose another name.` });
+          return;
+        }
         setLoad({ status: 'ready', file });
-        setDraft(file.text);
+        setDraft(file.exists ? file.text : (starter ?? file.text));
         setEtag(file.etag);
         setSave({ status: 'idle' });
       },
       (cause: unknown) => {
-        if (current) setLoad({ status: 'failed', sentence: reasonOf(cause) });
+        if (current) setLoad({ status: 'failed', sentence: `${path} could not be read. ${reasonOf(cause)}` });
       },
     );
     return () => {
@@ -189,9 +198,10 @@ export function ConfigFileEditor({
     setConfirm(IDLE);
     writeConfigFile(client, path, draft, etag).then(
       result => {
+        written.current = true;
         setEtag(result.etag);
         setSave(savedState(result));
-        onChanged();
+        onChanged(result.outcome === 'pending' ? 'held' : 'applied');
       },
       (cause: unknown) => setSave(refusedState(cause)),
     );
@@ -206,7 +216,7 @@ export function ConfigFileEditor({
       }
       setConfirm(IDLE);
       setSave({ status: 'applied' });
-      onChanged();
+      onChanged('applied');
     });
   };
 
@@ -229,7 +239,7 @@ export function ConfigFileEditor({
         <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-1">
           <h2 id={headingId} className="m-0 flex items-center gap-2 font-display text-title font-semibold text-fg">
             <FileCode2 size={16} aria-hidden="true" className="shrink-0 text-accent" />
-            Edit as YAML
+            {title}
           </h2>
           <PanelPath
             value={load.status === 'ready' ? (load.file.absolutePath ?? path) : path}
@@ -243,7 +253,7 @@ export function ConfigFileEditor({
           {load.status === 'loading' ? <Loading kind="page" label={`Reading ${path}…`} /> : null}
           {load.status === 'failed' ? (
             <p role="alert" className="m-0 text-cell leading-base text-err" data-config-editor-failed="">
-              {path} could not be read. {load.sentence}
+              {load.sentence}
             </p>
           ) : null}
           {load.status === 'ready' ? (

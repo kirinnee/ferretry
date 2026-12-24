@@ -39,6 +39,12 @@ const LINE_QUEUE_FULL = 'queue_full';
 const LINE_SLOW = 'reply_voice_slow';
 /** How long a stream waits for the reply voice to load before it gives up on it. Cold loads measure 1.7 to 3 s; this is about 7 times that. */
 const WARM_DEADLINE_MS = 20_000;
+/**
+ * How long a voice that is still ending is waited for before that load begins: up to 8 s to free its model and 15 s for its host to close.
+ * A limit of its own, so a slow end never eats the seconds of a healthy load and leaves the whole call to the device's voice. A line that
+ * waits meanwhile has its own clock: whatever the voice does, it goes to the device {@link WARM_DEADLINE_MS} after it came.
+ */
+const FREE_DEADLINE_MS = 25_000;
 /** The lines whose first sound went down that the voice still remembers as heard; the machine holds fewer than this waiting. */
 const BEGAN_MAX = 64;
 
@@ -164,6 +170,10 @@ export class ReplyOut {
   private readonly cutListeners = new Set<() => void>();
   /** Lets the voice go when the stream ends. */
   private releaseHold: (() => void) | undefined;
+  /** Stops the clock of the step the loading voice is in (an old one freeing its model, or the load itself). */
+  private stopStep: (() => void) | undefined;
+  /** Stops the clock of each line that came while the voice was loading. */
+  private readonly stopLines: (() => void)[] = [];
   /**
    * The id of the next line the MACHINE chose to say (from the ferret's tail), and the lines whose first sound already went down.
    * A line stays here after its last sound too, until a hush or a drop: it was heard, and the machine must never take it back
@@ -341,7 +351,7 @@ export class ReplyOut {
     const settle = (outcome: 'ready' | 'absent' | 'timeout', code?: string): boolean => {
       if (settled) return false;
       settled = true;
-      cancel();
+      this.stopClocks();
       this.host.log.info('voice.reply.warm', {
         stream: this.host.streamId,
         ms: Math.round(this.host.clock.nowMs() - began),
@@ -351,14 +361,19 @@ export class ReplyOut {
       return !this.host.ended();
     };
     // A load that never answers must not leave the stream on "loading" for ever: the lines waiting go to the device.
-    const cancel = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), () => {
+    const giveUp = (): void => {
       if (!settle('timeout', LINE_SLOW)) return;
       this.replyState = 'absent';
       this.failQueued(LINE_SLOW);
-    });
+    };
+    this.stopStep = this.host.clock.after(milliseconds(FREE_DEADLINE_MS), giveUp);
     void (async () => {
       try {
         if ((await reply.view()).state !== 'ready') throw new Error('not installed');
+        await reply.freed?.();
+        if (settled || this.host.ended()) return; // the call is over: no voice is loaded for nobody
+        this.stopStep?.();
+        this.stopStep = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), giveUp);
         await reply.warm();
         if (!settle('ready')) return;
         this.replyState = 'ready';
@@ -373,8 +388,15 @@ export class ReplyOut {
 
   /** The stream ended: the voice may be unloaded again after its idle minutes. */
   end(): void {
+    this.stopClocks();
     this.releaseHold?.();
     this.releaseHold = undefined;
+  }
+
+  private stopClocks(): void {
+    this.stopStep?.();
+    this.stopStep = undefined;
+    for (const stop of this.stopLines.splice(0)) stop();
   }
 
   /** One text frame after the start record: a line to speak, "stop speaking", or "do not speak that line". */
@@ -390,8 +412,7 @@ export class ReplyOut {
     }
     const refusal = this.refusalFor();
     if (refusal !== undefined) {
-      this.logRefused(frame.id, refusal);
-      this.queueSound(none(frame.id, refusal));
+      this.failLine(frame.id, refusal);
       return;
     }
     this.enqueue(frame.id, frame.text, true);
@@ -407,7 +428,17 @@ export class ReplyOut {
 
   private enqueue(id: number, text: string, counted: boolean): void {
     if (counted) this.said.line(id, text);
-    this.spokenQueue.push({ id, text });
+    const line = { id, text };
+    this.spokenQueue.push(line);
+    if (this.replyState === 'loading')
+      this.stopLines.push(
+        this.host.clock.after(milliseconds(WARM_DEADLINE_MS), () => {
+          const at = this.spokenQueue.indexOf(line);
+          if (at === -1) return; // hushed or taken back meanwhile
+          this.spokenQueue.splice(at, 1);
+          this.failLine(id, LINE_SLOW);
+        }),
+      );
     void this.drain();
   }
 
@@ -501,10 +532,13 @@ export class ReplyOut {
   }
 
   private failQueued(code: string): void {
-    for (const line of this.spokenQueue.splice(0)) {
-      this.logRefused(line.id, code);
-      this.queueSound(none(line.id, code));
-    }
+    for (const line of this.spokenQueue.splice(0)) this.failLine(line.id, code);
+  }
+
+  /** The device reads this line instead, and the log says why. */
+  private failLine(id: number, code: string): void {
+    this.logRefused(id, code);
+    this.queueSound(none(id, code));
   }
 
   /** A line the machine would not say, told by its code: which refusal reached the phone is what tells a switch's causes apart. Never its words. */

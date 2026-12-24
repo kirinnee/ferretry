@@ -2,6 +2,8 @@ import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
+import { NO_LEAD_TAIL } from '../../daemon/lib/index.ts';
 import {
   LEAD_TOLD_RETENTION_MS,
   parseLeadToldMemory,
@@ -14,6 +16,8 @@ import {
   WardenLeadTeller,
   type WardenSessionView,
 } from '../../daemon/lib/index.ts';
+import type { FerretSummary } from '@ferretry/core-ferrets/contract';
+import { statusOf } from '../../daemon/fleet.ts';
 import { session } from './sweep-harness.ts';
 
 const NOW = Date.parse('2026-12-18T18:00:00.000Z');
@@ -21,7 +25,7 @@ const NOW = Date.parse('2026-12-18T18:00:00.000Z');
 type Spec = {
   readonly id: string;
   readonly parent?: string;
-  readonly status?: 'running' | 'stopped' | 'completed' | 'failed';
+  readonly status?: WardenSessionView['state']['status'];
   readonly mode?: 'auto' | 'interactive';
   readonly teammate?: string;
 };
@@ -662,7 +666,7 @@ describe('who is told', () => {
     should(h.nudges.map(sent => sent.lead)).eql(['top']);
   });
 
-  it('should say the id when the fleet does not know the ferret', async () => {
+  it('should not say the id when the fleet does not know the ferret', async () => {
     // Arrange
     const h = harness([]);
 
@@ -670,7 +674,8 @@ describe('who is told', () => {
     await h.tell(request({ sessionId: 'ghost', causeKey: 'ghost@1' }));
 
     // Assert
-    should(h.notes[0]?.subject).containEql('ghost');
+    should(h.notes[0]?.subject).startWith('A ferret');
+    should(h.notes[0]?.subject).not.containEql('ghost');
   });
 });
 
@@ -1513,7 +1518,7 @@ describe('N: transcript-loop words through the durable outbox', () => {
       const sentence =
         'child seems to repeat the same failing step: Bash [MASKED], 5 times since 10:00; Warden did nothing.';
       if (destination === 'lead') should(h.nudges[0]?.message).equal(sentence);
-      else should(h.notes[0]?.why).containEql(sentence);
+      else should(h.notes[0]?.why).containEql(sentence.replace('child', 'A ferret'));
       const replacement = new WardenLeadTeller(h.ports);
       should(await replacement.tell(loop)).equal('already');
       await replacement.reconcile();
@@ -1744,5 +1749,194 @@ describe('a "login ended" notice once the login is signed in again', () => {
     h.advance(31 * MIN);
     await h.teller.reconcile();
     should(h.notes).have.length(1);
+  });
+});
+
+describe('a report that falls back to the owner keeps the reason and the way out', () => {
+  const REFUSED: LeadCause = {
+    kind: 'cannot_move',
+    from: 'a',
+    because: 'its login hit its usage limit',
+    why: { code: 'resume_refused', reason: 'it has an open question' },
+  };
+  const wordsOf = (note: { subject: string; why: string }) => {
+    const [first = '', ...rest] = note.why.split('\n');
+    checkNoticeWords({ title: note.subject, why: first, context: rest.join('\n') });
+  };
+
+  it('should put a move report on the one list with the real cause and the options with their commands', async () => {
+    const h = harness([view({ id: 'child', status: 'stopped' })]);
+    const sentences: string[] = [];
+    h.ports.noteMove = async (_id, sentence) => {
+      sentences.push(sentence);
+      return true;
+    };
+    should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('owner');
+    should(sentences).have.length(1);
+    should(sentences[0]).containEql('it has an open question');
+    should(sentences[0]).containEql('fy resume child');
+    should(sentences[0]).not.equal('You can:');
+    should(sentences[0]?.length).be.belowOrEqual(240);
+    should(h.notes).have.length(0);
+  });
+
+  it('should keep an owner’s No as a No, and still say what can be done', async () => {
+    const h = harness([view({ id: 'child' })]);
+    const sentences: string[] = [];
+    h.ports.noteMove = async (_id, sentence) => {
+      sentences.push(sentence);
+      return true;
+    };
+    const cause: LeadCause = {
+      kind: 'move_rejected',
+      from: 'a',
+      to: 'b',
+      because: 'x',
+      why: { code: 'owner_declined' },
+    };
+    should(await h.tell(request({ cause, causeKey: 'no' }))).equal('owner');
+    should(sentences[0]).startWith('You said No to moving it.');
+    should(sentences[0]).containEql('You can:');
+  });
+
+  it('should give a stopped ferret that is not on the list its own notice, and count the report delivered only then', async () => {
+    const h = harness([view({ id: 'child', status: 'stopped' })]);
+    h.ports.noteMove = async () => false;
+    should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('owner');
+    should(h.notes).have.length(1);
+    const [note] = h.notes;
+    should(note?.subject).equal('A ferret is stopped and needs you');
+    should(note?.why.split('\n')[0]).match(/^Start it yourself/u);
+    should(note?.why).containEql('Why: ');
+    should(note?.why).containEql('`fy resume child`');
+    if (note !== undefined) wordsOf(note);
+    // Its own notice refused: not delivered, so it is tried again.
+    const refused = harness([view({ id: 'child', status: 'stopped' })], { ownerWrite: 'rejected' });
+    refused.ports.noteMove = async () => false;
+    should(await refused.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+  });
+
+  it('should give every ferret that does not run and did not finish its own notice, whatever Ferrets says ended it', async () => {
+    const ended = (kind: string): FerretSummary => ({ state: 'stopped', cause: { kind } }) as unknown as FerretSummary;
+    for (const kind of ['start_failed', 'agent_crashed', 'login_ended']) {
+      const h = harness([view({ id: 'child', status: statusOf(ended(kind)) })]);
+      h.ports.noteMove = async () => false;
+      should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('owner');
+      should(h.notes.map(note => note.subject)).eql(['A ferret is stopped and needs you']);
+    }
+    const finished = harness([view({ id: 'child', status: statusOf(ended('completed')) })]);
+    finished.ports.noteMove = async () => false;
+    await finished.tell(request({ cause: REFUSED, causeKey: 'refused' }));
+    should(finished.notes).have.length(0);
+  });
+
+  it('should keep a refused move report pending and deliver it at the next sweep, under its own key', async () => {
+    const h = harness([view({ id: 'child', status: 'stopped' })]);
+    h.ports.noteMove = async () => false;
+    let write: 'rejected' | 'created' = 'rejected';
+    h.ports.noteOwner = async notice => {
+      h.notes.push(notice);
+      return write;
+    };
+    should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+    // Not given up: the record written before the attempt is still pending.
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+    write = 'created';
+    await h.teller.reconcile();
+    const [record] = Object.values(h.stored());
+    should(record?.to).equal('owner');
+    should(record?.pending).not.equal(true);
+    should(h.notes.at(-1)?.sourceRef).startWith('warden-stopped.cannot_move.');
+  });
+
+  it('should keep a move report pending when the list fails or cannot tell', async () => {
+    for (const answer of [
+      async (): Promise<boolean> => Promise.reject(new Error('the list could not be written')),
+      async (): Promise<boolean | undefined> => undefined,
+    ]) {
+      const h = harness([view({ id: 'child', status: 'stopped' })]);
+      h.ports.noteMove = answer;
+      should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+      should(Object.values(h.stored())[0]?.pending).equal(true);
+      should(h.notes).have.length(0);
+    }
+  });
+
+  it('should keep a move report pending while the roster is not complete, and call the ferret gone only when it is', async () => {
+    const unsure = harness([]);
+    unsure.ports.noteMove = async () => false;
+    unsure.ports.rosterComplete = async () => false;
+    should(await unsure.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+    should(Object.values(unsure.stored())[0]?.pending).equal(true);
+    unsure.ports.rosterComplete = async () => true;
+    await unsure.teller.reconcile();
+    should(Object.values(unsure.stored())[0]?.to).equal('owner');
+    should(unsure.notes).have.length(0);
+  });
+
+  it('should read a ferret that is gone, or running again, as over or not yet told', async () => {
+    const gone = harness([]);
+    gone.ports.noteMove = async () => false;
+    gone.ports.rosterComplete = async () => true;
+    should(await gone.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('owner');
+    should(gone.notes).have.length(0);
+    const running = harness([view({ id: 'child', status: 'running' })]);
+    running.ports.noteMove = async () => false;
+    should(await running.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+    should(running.notes).have.length(0);
+  });
+
+  it('should tell the owner to open the ferret when a stored report names nothing they can do', async () => {
+    const stored = {
+      sessionId: 'child',
+      message: 'Warden notice',
+      subject: 'A ferret could not switch logins',
+      why: 'It could not be started again.',
+      sourceRef: 'warden-lead-report.cannot_move.abc',
+      anomalyKind: 'lead_cannot_move',
+      unresolved: true,
+    };
+    const h = harness([view({ id: 'child', status: 'failed' })], {
+      memory: {
+        'child:cannot_move:abc': { at: '2026-12-18T17:00:00.000Z', to: 'owner', pending: true, payload: stored },
+      },
+    });
+    h.ports.noteMove = async () => false;
+    await h.teller.reconcile();
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.why).equal('Open it and decide what to do.\nWhy: It could not be started again.');
+  });
+
+  it('should put a report saved before the update into the new words when it is delivered, and change nothing stored', async () => {
+    const old = {
+      sessionId: 'child',
+      message: 'Warden notice',
+      subject:
+        'mxko2u9z-c3d4b16d could not be moved: Not moved although claude-default hit its usage limit: no login could take it. No other login of the same harness is set up on this machine.',
+      why:
+        'Not moved although claude-default hit its usage limit: no login could take it. No other login of the same harness is set up on this machine, so it stays and resumes on its own.\nYou can:\n1. Stop it: `fy stop child`\n' +
+        NO_LEAD_TAIL,
+      sourceRef: 'warden-lead-report.died.abc',
+      anomalyKind: 'lead_died',
+      unresolved: true,
+    };
+    const h = harness([view({ id: 'child', status: 'failed' })], {
+      memory: { 'child:died:abc': { at: '2026-12-18T17:00:00.000Z', to: 'owner', pending: true, payload: old } },
+    });
+    await h.teller.reconcile();
+    should(h.notes).have.length(1);
+    const [note] = h.notes;
+    should(note?.subject.length).be.belowOrEqual(50);
+    should(note?.subject).equal('A ferret died');
+    should(note?.subject).not.match(/[a-z0-9]{8}-[0-9a-f]{8}/u);
+    should(note?.why.split('\n')[0]?.length).be.belowOrEqual(160);
+    should(note?.why.split('\n')[0]).equal('This is an older notice. All it said is below.');
+    should(note?.why).containEql(
+      'No other login of the same harness is set up on this machine, so it stays and resumes on its own.',
+    );
+    should(note?.why).containEql('mxko2u9z-c3d4b16d could not be moved');
+    // The old text is a record and stays whole in the details (it says "harness"); the title and the first line are held to the words.
+    if (note !== undefined) checkNoticeWords({ title: note.subject, why: note.why.split('\n')[0] ?? '', context: '' });
+    should(Object.values(h.stored())[0]?.payload?.subject).equal(old.subject);
   });
 });

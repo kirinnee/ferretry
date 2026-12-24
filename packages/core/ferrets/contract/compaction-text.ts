@@ -3,7 +3,7 @@
  * agenda, tasks features so that they KNOW to re-absorb all the current task and agenda").
  *
  * A compaction keeps a summary and drops the rest, so a ferret can lose its assigned task, its board task, its open
- * agenda items and the messages it still owes a reply to. These are the two texts every harness hands its ferret, written
+ * agenda items, its topics and the messages it still owes a reply to. These are the two texts every harness hands its ferret, written
  * once: Claude prints them from hooks (`plugin-claude-code`), Codex carries them in its compact prompt (`plugin-codex`).
  *
  * Core's own words name only core verbs. A ferret's board task is Board's: while Board is on (the `work` switch) it hands
@@ -46,15 +46,43 @@ export const compactionReabsorbTemplate = (extras?: CompactionExtras): readonly 
   ...[
     'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
     ...(extras === undefined ? [] : [extras.reabsorb]),
-    'Your open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
+    'Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+    'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
     'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.',
   ].map((item, at) => `${at + 1}. ${item}`),
   'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
 ];
 
+/**
+ * The re-read lines when Ferretry prints the ferret's topics and items itself (`fy agenda all`): the same text, cut in two
+ * where the page goes, with the two items the page replaces (topics, other items) said in one. The harness prints
+ * `before`, then the page, then `after`; when the page cannot be had it prints {@link compactionReabsorbTemplate} instead.
+ */
+export const compactionPageTemplate = (
+  extras?: CompactionExtras,
+): { readonly before: readonly string[]; readonly after: readonly string[] } => {
+  const items = [
+    'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
+    ...(extras === undefined ? [] : [extras.reabsorb]),
+    'Your topics and your open agenda items are printed below, as of now; `fy agenda all` prints them again.',
+    'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.',
+  ].map((item, at) => `${at + 1}. ${item}`);
+  return {
+    before: [
+      'You were just compacted, so part of your earlier context is gone. This is session %s.',
+      'Before you continue, take back in everything you still owe:',
+      ...items.slice(0, -1),
+    ],
+    after: [
+      items.at(-1) as string,
+      'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
+    ],
+  };
+};
+
 /** What the summary of a compaction must keep, for one launch. */
 export const compactionKeepLines = (extras?: CompactionExtras): readonly string[] => [
-  `When you summarise this conversation, keep: your assignment and how far you are;${extras === undefined ? '' : ` ${extras.keep};`} your open agenda item ids;`,
+  `When you summarise this conversation, keep: your assignment and how far you are;${extras === undefined ? '' : ` ${extras.keep};`} your topic ids and open agenda item ids;`,
   'every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction',
   `you will be told to read ${['the assignment', ...(extras === undefined ? [] : [extras.reread]), 'the agenda'].join(', ')} and the owed messages again, so the summary must name where each one is.`,
 ];

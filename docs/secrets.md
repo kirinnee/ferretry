@@ -69,6 +69,8 @@ fy secret rm STRIPE_KEY --project <project-id>
 - **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
   `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
   (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
+  A save that carries `onlyNew: true` never replaces: the store looks and writes in one turn, and a name it holds is left as it
+  is and answered `409 secret_exists`. The app's key forms in Logins save that way unless the person chose to replace.
 - **A ferret secret ends with the ferret** — when it ENDS FOR GOOD (the change that says it is `gone`: archived or purged,
   once), not when it stops: a stopped ferret can resume, and a daemon restart stops every ferret before it revives, so a
   stop or a restart keeps its secrets. The owner can tap **Keep** to survive even that end (`kept: true` on the entry
@@ -686,7 +688,11 @@ admin token. In order:
    the daemon's public `GET /v1/health` once per daemon per process. If it lists `session.credential.1`,
    every request carries `Authorization: Bearer fys_…` and `~/.ferretry/api-token` is **never opened**. This
    holds with or without `FY_SESSION_ID`: a ferret that drops its session id is still itself.
-3. **Otherwise** → the admin token from `api-token`, plus `x-ferretry-session-id` inside a pane, as before.
+3. **Inside a ferret with neither** → `fy` presents nothing: a command that needs a credential refuses in one sentence, before it sends anything. Any one variable a launch leaves is enough to
+   know (`FY_SESSION_ID`, `FY_SESSION_MODE`, `FY_SUB_FERRET`, `FY_QUESTION_FILE`, `FY_MEDIA_DIR`, or a credential variable with something
+   else in it), because a harness may drop some of them from its agent's shell. It stops an accident, not intent: a command
+   that clears them all is a person's shell again.
+4. **Otherwise**, a person's own shell → the admin token.
 
 - **A refusal is the answer.** Against a daemon that offers the credential, `403 owner_only`, `404` and `5xx`
   are reported as they are; `fy` never tries again with the admin token. A `401` earns one fresh health
@@ -698,7 +704,7 @@ admin token. In order:
   token this way (`fy mcp serve`) reads the daemon's health again at most every 30 s, and moves to its own
   credential as soon as the daemon offers it or another daemon instance (a new pid) answers at that address.
 - **A pane from before the `fys_` prefix** holds an unprefixed value. It is never sent as a bearer — only on
-  the agent tools' own `x-fy-session-capability` header, as before — and that pane's `fy` uses the admin token
+  the agent tools' own `x-fy-session-capability` header, as before — and that pane's `fy` refuses (step 3)
   until the pane restarts.
 - **Never off this machine.** Neither credential goes to a non-loopback `FY_URL` (that needs `FY_TOKEN`), and
   each goes only to a listener this user owns.
@@ -724,8 +730,8 @@ admin token. In order:
 - **Codex shells.** Codex's `shell_environment_policy` default excludes, when a config turns them on
   (`ignore_default_excludes = false`), strip every variable whose name contains `TOKEN`, `KEY` or `SECRET`
   from the shell its commands run in — `FY_SESSION_TOKEN` included. Ferretry does not override that choice.
-  `FY_SESSION_BOARD_CAPABILITY`, which `fy` reads too, survives it, so a Codex ferret's `fy` still finds its
-  credential (measured on Codex 0.156.1, whose default strips neither); that name stays while Codex runs ferrets.
+  A launch hands a ferret only that name, so with those excludes on a Codex ferret's `fy` refuses (step 3): leave them
+  off (measured on Codex 0.156.1, whose default strips nothing).
 - **The yaml log switches are cleared, and the daemon's workers are told so.** The `yaml` library prints every token it
   parses when `LOG_TOKENS` or `LOG_STREAM` is set, and a config text can hold a credential, so `fy`, `fyd` and the
   converter delete both first. That deletion does not reach a `new Worker(url)` given no options object or a
@@ -3928,6 +3934,19 @@ refuses any `pane-env` part that names one (or `PATH`, `HOME`, a harness home, a
 only way a part changes `PATH` is `pathPrepend`: absolute folders put first, then the `PATH` the pane already has (its
 login's or a shell part's, so a devshell's tools stay), else the daemon's own `PATH` (the system folders when it has none). A relative folder, a `:`, a control character or a `..` step refuses the launch naming the
 plugin.
+
+**A project shell goes in front of the pane's `PATH`, never in its place.** A launch that enters a built shell (Shells' `shell`
+part) has the shell's folders first, then the `PATH` the pane would have had without it (its login's, else the daemon's, else the
+system folders), each folder once, an empty entry dropped. A nix shell's `PATH` holds `/nix/store/…` folders only, so replacing
+the pane's with it left the ferret with no `fy` (no tool server, no `fy signal done`) and the launch with no `tmux`. `tmux`, which
+the launch hands the ferret's whole environment to, is started by the absolute path the daemon's own `PATH` gives
+(`kernel.paths.which`), never found on the shell's: a shell that carries a `tmux` of its own can not become the server that holds every
+pane. A launch that fails on a thrown error logs one line: the step it was in and the error's class, never its text.
+**GAP — a shell with its own `fy`:** the shell's tools win, so a program named `fy` in the shell is found before the ferret's own
+client and `fy signal done` reaches that program. The cure (a folder in front of the shell holding only the ferret's own client) needs
+a file the `sessions` root can not make executable (it keeps `0600`) without `permissions.setMode` for Ferrets: a contract change,
+tracked as its own branch. **GAP — the limits wrapper:** the ferret's `env` and `systemd-run` (the limits wrapper) are found by the
+pane's `PATH`, shell first, so a shell that brings its own runs that one in its pane.
 
 `fy gh` also names the ferret's branch for `gh pr create`: it reads `.git/HEAD` as _text_ from the ferret's own folder
 (it runs as the ferret) and adds `--head <branch>`. In a linked **worktree** `.git` is a file; its `gitdir:` line is read

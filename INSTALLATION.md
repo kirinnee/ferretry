@@ -22,7 +22,7 @@ Homebrew (macOS):
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-brew install --cask ferretry
+brew install --cask ferretry@5
 fy setup
 ```
 
@@ -55,11 +55,13 @@ darwin-rebuild switch --flake .
 The one-line installer (any Mac or Linux) puts both programs in `~/.local/bin`:
 
 ```bash
-curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5.0.0/install.sh | VERSION=v5.0.0 bash
 PATH="$HOME/.local/bin:$PATH" fy setup
 ```
 
-If `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
+An Ubuntu desktop has no `curl`: run `sudo apt install curl` first.
+
+If `curl`, `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
 package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). If
 `~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. Details under
 [GitHub release](#github-release-one-line-installer).
@@ -90,30 +92,11 @@ fy setup --yes
 PATH="$HOME/.local/bin:$PATH" fy setup --yes
 ```
 
-## Debian / Ubuntu (apt)
+## Debian, Ubuntu, Fedora and RHEL (apt, dnf): later
 
-Releases push `.deb` packages to the `kirinnee97` Gemfury repository:
-
-```bash
-echo "deb [trusted=yes] https://apt.fury.io/kirinnee97/ /" | sudo tee /etc/apt/sources.list.d/fury.list
-sudo apt update
-sudo apt install fy
-```
-
-## Fedora / RHEL / CentOS (yum)
-
-The same releases push `.rpm` packages to the matching Yum repository:
-
-```bash
-sudo tee /etc/yum.repos.d/fury.repo <<'EOF'
-[fury]
-name=Gemfury kirinnee97
-baseurl=https://yum.fury.io/kirinnee97/
-enabled=1
-gpgcheck=0
-EOF
-sudo dnf install fy
-```
+Not offered yet. The apt and dnf packages give **version 4** while 5.x is held, so no 5.x install line points at them. They come later,
+from the same Gemfury repositories: `deb [trusted=yes] https://apt.fury.io/kirinnee97/ /` with `sudo apt install fy`, and
+`https://yum.fury.io/kirinnee97/` with `sudo dnf install fy`. Until then use the installer script above.
 
 ## Homebrew (macOS)
 
@@ -121,8 +104,10 @@ The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-brew install --cask ferretry
+brew install --cask ferretry@5
 ```
+
+`ferretry@5` is the 5.x cask. The plain `ferretry` and `ferretry@4` casks give version 4 while 5.x is held.
 
 ## Nix
 
@@ -189,7 +174,7 @@ fetches a binary itself.
 
 | Install route      | How `cloudflared` arrives                                                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask ferretry` installs it.                                                                      |
+| Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask ferretry@5` installs it.                                                                    |
 | Nix                | The `fyd` package names the store's own `cloudflared` through `FY_CLOUDFLARED`; nothing to install.                                                                |
 | deb / rpm          | Recommended, not required: neither distribution ships it by default. Add [Cloudflare's package repository](https://pkg.cloudflare.com/) and install `cloudflared`. |
 | One-line installer | Install `cloudflared` yourself (your package manager, or Cloudflare's releases) so it is on the daemon's `PATH`, or point `FY_CLOUDFLARED` at it.                  |
@@ -213,27 +198,30 @@ names no tunnel, releases the tunnel it held on its first boot and says how to t
 
 ```bash
 fy daemon update --check   # how this host installed Ferretry, the latest release, what updating takes
-fy daemon update           # update the way it was installed, restart, and roll back if it does not come up
+fy daemon update           # update the way it was installed, restart, and roll the programs back if it does not come up
 ```
 
 Homebrew and nix profile installs, and standalone binaries, update themselves: `fy daemon update`
-runs `brew update` then `brew upgrade --cask ferretry`, or `nix profile upgrade`, restarts the daemon, and checks that the
+runs `brew update` then `brew upgrade --cask kirinnee/ferretry/ferretry@5` (the cask it was installed from), or `nix profile upgrade`, restarts the daemon, and checks that the
 new version serves within 30 seconds — rolling back the nix profile or the previous binary when it does
 not. A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
 fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon install` offers the same).
 home-manager, nix-darwin, NixOS and apt/dnf installs are shown the exact steps instead: their version
 is pinned by your own configuration, or needs `sudo`.
 
+A rollback puts back the programs only. Homebrew keeps no previous version, so nothing is put back there.
+**Before an update, keep a copy:** stop the daemon (`fy daemon stop`), copy your Ferretry folder (run no other `fy` command while you copy: it starts the daemon again), then update. With the daemon stopped the update does not try the new version on your folder, so start it yourself afterwards with `fy daemon restart`: it starts a stopped daemon too, under its service. Why a copy: an older build can refuse a database that a newer one has changed, see [Going back to an older build](docs/updating.md#going-back-to-an-older-build).
+
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
 
 ```bash
-brew update && brew upgrade --cask ferretry && fy daemon restart
+brew update && brew upgrade --cask ferretry@5 && fy daemon restart
 ```
 
 If the tap is wedged, remove it and install again:
 
 ```bash
-brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry
+brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry@5
 ```
 
 `fy daemon status` says how the daemon was installed and when an update is available, and the app
@@ -244,9 +232,9 @@ the standalone signing setup, is [docs/updating.md](docs/updating.md).
 
 Ferretry runs the `fyd` this host has installed. `fy daemon install`, `start` and `restart` resolve it
 — `FY_DAEMON_BIN` first, then `PATH` — and record that absolute path in the systemd unit or launchd
-agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Rolling back
-is the same operation in reverse: install the version you want and restart. `fy daemon update` does
-both for you where the install method allows it (see [Updating](#updating)).
+agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Going back
+needs more than the older programs: see [Going back to an older build](docs/updating.md#going-back-to-an-older-build). `fy daemon update` upgrades
+and restarts for you where the install method allows it (see [Updating](#updating)).
 
 ```bash
 fy daemon which           # installed and running identities, and whether they agree
@@ -268,7 +256,9 @@ answering for the state home that the service manager did not start — typicall
 spawned before the first `fy daemon install` — holds the state home's lock, so the manager's own
 daemon exits at once (systemd marks the unit `failed`, status 78) while the stray serves unsupervised.
 
-`fy daemon status` reports that as serving **outside** systemd or launchd and names the remedy.
+`fy daemon status` reports that as serving **outside** systemd or launchd and names the remedy. A daemon that
+another systemd user unit of this same home holds (one you wrote yourself) is named with that unit and is not
+reported as outside.
 `install`, `start`, `restart` and `stop` hand it over: they stop the stray the way a direct child is
 stopped (only once it is proved to hold this state home's lock) and then let the manager own the
 daemon. On systemd, `fy daemon restart` is one `systemctl --user restart` after rewriting the unit.
@@ -309,12 +299,17 @@ Downloads the right archive for your OS/arch, verifies the checksum, and install
 `fyd` to `~/.local/bin` (override with `BIN_DIR`):
 
 ```bash
-curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5.0.0/install.sh | VERSION=v5.0.0 bash
 ```
+
+The address and `VERSION=` name the release to install; change `5.0.0` for another 5.x. Do not use `releases/latest`: while 5.x is held it is still version 4, and the installer's own default (`latest`) installs version 4 too.
+
+Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the line says `curl: command not found`): run
+`sudo apt install curl` first.
 
 What it may change on your machine, and only after a yes:
 
-- **tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
+- **curl, tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
   answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
   installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
   (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
@@ -334,16 +329,43 @@ verify it against `checksums.txt`, and extract both binaries onto your `PATH`.
 
 ### Test builds (the rolling 5.0 preview)
 
-Every green build of the 5.0 branch is published as one pre-release, `v5-preview`, that is replaced each time. Install it, or update to the
+The current 5.0 test build is one pre-release, `v5-preview`, replaced each time the app of a newer build goes live. Install it, or update to the
 newest, with the same command:
 
 ```bash
-curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash
+```
+
+On an Ubuntu desktop, which has `wget` and no `curl`, use this line; the installer then offers to install `curl` with the rest:
+
+```bash
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
 It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
 It is never GitHub's "latest", so no Ferretry 4 machine, package manager or updater is offered it, and it touches no Homebrew cask, apt or yum
 package. Use a fresh machine: nothing carries over from 4.x. The design is [docs/updating.md](docs/updating.md#the-rolling-preview-build).
+
+### The real 5.0 by Nix (Linux and Apple silicon)
+
+For real use of 5.0 today, not for testing: an empty machine, passkey on, `~/.ferretry` as usual.
+The output is defined for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. It has been built and run on Intel Linux only; the other two are
+defined, not tried, until somebody has seen them work.
+
+```bash
+nix profile install github:kirinnee/ferretry/rebuild/preview#v5
+```
+
+- Nix needs its `nix-command` and `flakes` features switched on for this line to work.
+- Use the branch `rebuild/preview`, not `rebuild/5.0-after`: the live app is built from this branch, a few minutes after each move of it, and
+  the app refuses a daemon whose plugin contracts differ, so a daemon built from any other commit may not be able to talk to it.
+
+- `#v5` is the same build as the test build `#preview` (the same hosted app), **without** the test switch.
+  The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
+- Do not use plain `github:kirinnee/ferretry` yet: it still links to the version 4 app, which cannot talk to a 5.0 daemon.
+- `#v5` keeps existing: if a tree has no preview app, `#v5` is the production build, so the name `#v5` keeps working.
+- **fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
+- How this machine updates, and how it moves to the main branch later: _the command is not written here yet; it follows from the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
 
 ## Daemon credential
 
@@ -457,7 +479,7 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    terminal. A runtime that is not an agent runtime cannot run sessions; asking for it says so. Make one
    with `fy runtime set <name> --agent`.
 
-The hosted app at `https://ferretry.pages.dev` is the only browser origin a daemon accepts by default.
+The hosted app at `https://ferretry-v5.pages.dev` is the only browser origin a daemon accepts by default.
 If you serve the PWA yourself, add that page's origin to `corsOrigins` in
 `${FY_HOME:-~/.ferretry}/config/daemon.json` and restart the daemon, or the browser's requests are
 refused.

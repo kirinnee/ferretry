@@ -58,7 +58,7 @@ const quickRecord = (kind: WorkBlock['kind']): TriageRecord => ({
 export const isQuick = (task: Pick<Task, 'work'>): boolean => task.work.triage?.quick === true;
 
 /** The task nobody has triaged: at `triage` with no record, and still open. */
-const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
+export const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
   task.work.stage === 'triage' && task.work.triage === undefined && task.dropped === null;
 
 const changed = (task: Task, change: StageChange): QuickChange => ({
@@ -153,7 +153,8 @@ export const quickFinish = (
   const steps: QuickChange[] = [];
   let current = task;
   while (current.work.stage === 'work' || current.work.stage === 'built') {
-    const to = current.work.stage === 'work' ? 'built' : 'done';
+    // Built is a milestone of a `make` task alone: a quick task of another kind (his tiny find-out, act or watch) goes to done.
+    const to = current.work.stage === 'work' && current.work.kind === 'make' ? 'built' : 'done';
     const moved = stagedWork(current, { stage: to, reason: QUICK_FINISH_REASON }, now, waiting);
     if (!moved.ok) return steps.length === 0 ? null : steps;
     const step = changed(current, moved.value);

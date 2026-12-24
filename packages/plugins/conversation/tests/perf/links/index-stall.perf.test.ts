@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import {
-  type FerretHarness,
   type FerretId,
+  type FerretReading,
   type FerretSummary,
   type HarnessHistoryFiles,
   type HarnessHistorySource,
@@ -170,7 +170,8 @@ class BenchFerrets extends FakeFerrets {
   serve(ferret: FerretId, files: HarnessHistoryFiles, path: string): void {
     this.#own.set(ferret, { files, path });
   }
-  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+  /** The door the title sweep reads through (Conversation reads a transcript through `reading`, never `harness`). */
+  override async reading(ferret: FerretId): Promise<FerretReading | undefined> {
     const own = this.#own.get(ferret);
     if (own === undefined) return undefined;
     const transcriptBytes = async (): Promise<HarnessTranscriptBytes | undefined> => {
@@ -189,7 +190,7 @@ class BenchFerrets extends FakeFerrets {
         close: async () => undefined,
       };
     };
-    return { transcriptBytes } as unknown as FerretHarness;
+    return { transcriptBytes } as unknown as FerretReading;
   }
   async rosterComplete(): Promise<boolean> {
     return true;
@@ -223,6 +224,8 @@ interface World {
   readonly ferretsProbe: Probe;
   readonly list: (limit?: number) => Promise<Listing>;
   readonly ferretIds: readonly string[];
+  /** The ferrets the title sweep adopts titles on: a sweep that read nothing leaves them untitled. */
+  readonly ferrets: FakeFerrets;
   readonly bigPaths: readonly string[];
   readonly writeBytes: number;
   readonly diskKiB: number;
@@ -310,6 +313,7 @@ async function bootIn(parent: string, options: BootOptions): Promise<World> {
     adapterCalls,
     kernelCalls,
     ferretIds,
+    ferrets,
     bigPaths,
     writeBytes,
     diskKiB: diskKiB(parent),
@@ -444,6 +448,9 @@ describe(`the conversation index on a ${String(FILES)}-file synthetic store`, ()
       measured,
     );
     expectGates({ idle: measured });
+    // the sweep must have READ: a title adopted on the running ferrets proves the gates above measured a working sweep
+    const titled = await Promise.all(w.ferretIds.map(async id => (await w.ferrets.get(id as FerretId))?.title));
+    expect(titled.filter(title => title !== undefined && title !== '').length).toBeGreaterThan(0);
   });
 
   test('3. a listing every 5 s', async () => {

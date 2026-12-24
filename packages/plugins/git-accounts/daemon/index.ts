@@ -359,7 +359,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                   );
                   return linked !== undefined;
                 },
-                () => closeGhConfig(shimFolder),
+                () => closeGhConfig(shimFolder, kernel.log),
               ),
             },
           ],

@@ -29,6 +29,8 @@ import {
   removeReplyVoice,
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
+import { replyMemory } from './memory-line.ts';
+import { switchLabel } from './switch-label.ts';
 import { TechnicalDetail } from './small-print.tsx';
 import { useInstallPoll } from './use-install-poll.ts';
 
@@ -319,7 +321,7 @@ export function HearIt({
         onEnded: ended => {
           if (!current()) return;
           handle.current = null;
-          fail(ended.sentence ?? closedBeforeSpeaking(ended.code, machine));
+          fail(ended.sentence ?? closedBeforeSpeaking(ended, machine));
         },
       },
       { player: player.current },
@@ -411,7 +413,12 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
           </span>
         ) : (
           <span
-            className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint"
+            // The same amber as the speech row's "Needs attention": a voice that stopped is not a quiet grey "not installed".
+            className={
+              view.state === 'failed' && view.failure?.code !== 'cancelled'
+                ? 'rounded-control bg-warn-bg px-2 py-0.5 text-meta font-medium text-warn'
+                : 'rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint'
+            }
             data-voice-reply-state={view.state}
           >
             {view.state === 'installing'
@@ -434,7 +441,7 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
           </p>
           <p className="m-0">
             Without it, this device&apos;s own voice reads the replies. Installing downloads {megabytes(view.sizeBytes)}{' '}
-            once; it uses up to about 0.8 GB of memory only while it is speaking.
+            once; it {replyMemory(view)} only while it is speaking.
           </p>
           {view.selfTest === undefined ? null : (
             <p className="m-0" data-voice-reply-selftest="">
@@ -514,7 +521,8 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
               disabled={busy}
               onClick={state.install}
             >
-              <Zap size={14} aria-hidden="true" /> Switch to the fast engine ({megabytes(view.runtime.upgradeBytes)})
+              <Zap size={14} aria-hidden="true" />{' '}
+              {switchLabel(view.runtime.kind, megabytes(view.runtime.upgradeBytes))}
             </button>
           )}
           {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, AskIdSchema, clipLines } from '@ferretry/core-asks/contract/v2';
 import type { PromptAskRef, PromptWaitRecord } from '../../../contract/wire-prompt.ts';
 import {
   nameOfFerret,
@@ -181,7 +181,7 @@ export class PromptAsks {
       title: promptSubject(name, ref),
       why: PROMPT_WHY,
       howToResolve: PROMPT_HOW_TO_RESOLVE,
-      ...(words.trim() === '' ? {} : { context: words.slice(0, MAX_CONTEXT) }),
+      ...(words.trim() === '' ? {} : { context: clipLines(words, MAX_CONTEXT) }),
       urgency: 2,
       about: { kind: 'ferret' as const, ref: id },
       from: id,

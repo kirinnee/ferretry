@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { device, ferret, testHost } from '@ferretry/kernel/testing';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
-import { NixFactsSchema, SHELL_CODES, ShellsPort, ShellListSchema } from '../../contract/index.ts';
+import { NixFactsSchema, SHELL_CODES, SHELLS_LOCKS, ShellsPort, ShellListSchema } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { shellsRoutes } from '../../daemon/lib/routes.ts';
 import manifest from '../../manifest.ts';
@@ -80,15 +80,34 @@ describe('shells on the test host', () => {
     h.nix.metadata.set(flakeFacts().url, flakeFacts());
     await h.service.add({ name: 'claude-default', item: { flake: `github:me/shells/${REV_A}#web`, floating: false } });
     // The same half, built over the fakes' ports.
+    const stops: (() => void | Promise<void>)[] = [];
+    const watching: string[] = [];
+    const timers: { ms: number; cancelled: boolean }[] = [];
     const half = daemon.build?.({
       manifest,
       needs: {},
       uses: {},
       hooks: {} as never,
       kernel: {
-        config: h.tree.port,
+        config: {
+          ...h.tree.port,
+          // the keeper and the maker each listen to the shells' files and each hands back the way to stop
+          watchState: (def: { collection?: string }) => {
+            watching.push(def.collection ?? 'file');
+            return () => void watching.splice(watching.indexOf(def.collection ?? 'file'), 1);
+          },
+        },
         state: h.state.port,
-        clock: { now: () => '2026-11-07T10:00:00.000Z' },
+        clock: {
+          now: () => '2026-11-07T10:00:00.000Z',
+          after: (ms: number) => {
+            const timer = { ms, cancelled: false };
+            timers.push(timer);
+            return () => {
+              timer.cancelled = true;
+            };
+          },
+        },
         events: { publish() {} },
         log: {
           debug() {},
@@ -99,6 +118,10 @@ describe('shells on the test host', () => {
             return this;
           },
         },
+        lifecycle: { onStop: (fn: () => void | Promise<void>) => void stops.push(fn) },
+        // The client's name and the lookup of a program in the shell's folders: this shell holds none of that name.
+        identity: { binaries: { client: 'fy' } },
+        paths: { which: async () => '/daemon/bin/fy' },
         spawn: {
           run: async (_p: string, args: readonly string[]) => ({
             exitCode: 0,
@@ -118,6 +141,27 @@ describe('shells on the test host', () => {
     expect(parts).toEqual([{ kind: 'shell', name: 'claude-default', env: { PATH: '/nix/store/s/bin' } }]);
     expect(await source.parts({ runtime: 'other' } as never)).toEqual([]);
     expect(manifest.hooks?.takes?.map(take => take.hook.name)).toEqual(['launch.parts']);
+
+    // The keeper and the maker both listen, and both end with the daemon: nothing is left listening or waiting after a stop.
+    expect(watching).toEqual(['shells', 'shells']);
+    expect(timers.filter(timer => !timer.cancelled)).toHaveLength(1); // the maker's boot look
+    expect(stops).toHaveLength(2);
+    for (const stop of stops) await stop();
+    expect(watching).toEqual([]);
+    expect(timers.every(timer => timer.cancelled)).toBe(true);
+
+    // What others read through the port: the item and its lock, or nothing for a name that is no shell.
+    if (half === undefined) throw new Error('the daemon half was not built');
+    const shells = (
+      half.provides as { shells: { get(name: string): Promise<{ item: unknown; lock: unknown } | undefined> } }
+    ).shells;
+    expect(await shells.get('nothing-here')).toBeUndefined();
+    expect((await shells.get('claude-default'))?.lock).toMatchObject({ name: 'claude-default' });
+
+    // There is NO boot look at the locks: this config knows no such file (it answers "absent"), and the lock that lies there stays,
+    // because a lock goes only when the running daemon SEES its file go.
+    expect(half.beforeListen).toBeUndefined();
+    expect(await h.state.port.list(SHELLS_LOCKS)).toEqual(['claude-default']);
   });
 });
 

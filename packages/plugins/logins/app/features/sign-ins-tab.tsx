@@ -11,8 +11,8 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import { LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
+import { Fragment, useEffect, useState } from 'react';
+import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -27,15 +27,18 @@ import {
   loginTitles,
   loginUse,
   plural,
+  refusedKey,
+  shownStatus,
   signedInSentence,
   slotBadge,
-  terminalBadge,
   type UsageBar,
   usageBars,
   usageBarText,
+  usageReadAgo,
 } from '../lib/logins-view.ts';
 import { Badge, Button, ChangeApplyPanel, cn, InlineCode } from '../ui.ts';
 import { useSignInsLogin } from '../lib/sign-ins-route.ts';
+import { useLoginReads } from '../lib/use-login-reads.ts';
 import { AddLoginPanel } from './add-login-panel.tsx';
 import {
   authorityRefusal,
@@ -49,7 +52,9 @@ import {
 import { type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
 import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
+import { MissingKeyForms } from './missing-key-form.tsx';
 import { LoginSignIn } from './login-sign-in.tsx';
+import { OldKeyFerrets } from './old-key-ferrets.tsx';
 import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
 
@@ -84,10 +89,13 @@ const METER_WORDS = 'fy-lg-meter__words min-w-0 flex-1 basis-0 text-right text-m
 
 function UsageBars({ login, now }: { readonly login: LoginView; readonly now: number }) {
   const bars = usageBars(login, now);
+  const readAgo = usageReadAgo(login.usage.at, now);
   if (bars === null)
     return (
       <p className="m-0 text-meta text-muted" data-login-usage="unknown">
-        Usage not measured yet
+        {login.store === 'host'
+          ? 'This sign-in is shared with your terminal, so what is left on it is not read here. To see it, add a login and sign in here.'
+          : 'Usage not measured yet'}
       </p>
     );
   return (
@@ -111,6 +119,11 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
           </span>
         </div>
       ))}
+      {readAgo === null ? null : (
+        <p className="m-0 text-meta text-muted" data-login-usage-age="">
+          {readAgo}
+        </p>
+      )}
     </div>
   );
 }
@@ -153,12 +166,13 @@ function Quota({
   readonly daemon: string | undefined;
   readonly machineName: string;
 }) {
-  const quota =
-    login.usage.provider !== undefined ? (
-      <ProviderQuota reading={login.usage.provider} now={now} />
-    ) : login.status.word === 'ready' ? (
-      <UsageBars login={login} now={now} />
-    ) : null;
+  // A refused key is what the login's status says already; the same words again would be noise.
+  const said = keyRefused(login) && login.usage.provider?.via === 'unknown';
+  const quota = said ? null : login.usage.provider !== undefined ? (
+    <ProviderQuota reading={login.usage.provider} now={now} />
+  ) : login.status.word === 'ready' ? (
+    <UsageBars login={login} now={now} />
+  ) : null;
   return (
     <div className="flex min-w-0 max-w-xl flex-col gap-2">
       {quota}
@@ -182,13 +196,12 @@ function RenewalLine({ login, now }: { readonly login: LoginView; readonly now: 
   );
 }
 
-/** The badges a login carries: an environment login's preset, its label, a copied slot, the terminal. */
+/** The badges a login carries: an environment login's preset, its label, a copied slot. */
 /** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so that chip is left out. */
 function LoginBadges({ login, card = false }: { readonly login: LoginView; readonly card?: boolean }) {
-  const terminal = terminalBadge(login);
   const slot = slotBadge(login);
   return (
-    <span className="flex min-w-0 flex-wrap gap-1" data-login-badges="">
+    <span className="flex min-w-0 flex-wrap gap-1 empty:hidden" data-login-badges="">
       {login.environment === undefined || card ? null : (
         <Badge tone="accent" className="max-w-full !whitespace-normal" data-login-environment-chip="">
           {environmentChip(login.environment)}
@@ -200,7 +213,6 @@ function LoginBadges({ login, card = false }: { readonly login: LoginView; reado
         </Badge>
       )}
       {slot === null ? null : <Badge className="max-w-full !whitespace-normal">{slot}</Badge>}
-      {terminal === null ? null : <Badge className="max-w-full !whitespace-normal">{terminal}</Badge>}
     </span>
   );
 }
@@ -244,7 +256,8 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
   const [notice, setNotice] = useState<string | null>(null);
   const [signedInFor, setSignedInFor] = useState<readonly string[] | null>(null);
   const [checking, setChecking] = useState(false);
-  const word = checking ? 'checking' : login.status.word;
+  const status = shownStatus(login);
+  const word = checking ? 'checking' : status.word;
   const needsSignIn = login.status.word === 'needs_sign_in';
   // An Ollama login lists what Ollama has installed: read once when its page opens, then on Check again.
   const ollama = login.environment?.preset?.id === OLLAMA_PRESET_ID;
@@ -296,7 +309,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         <AccountStatus
           word={word}
           showLabel
-          {...(checking ? {} : { label: login.status.label })}
+          {...(checking ? {} : { label: status.label })}
           className="text-row font-semibold text-fg"
         />
         <p className="m-0 text-cell leading-base text-muted">
@@ -307,6 +320,21 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
           )}
         </p>
         <RenewalLine login={login} now={now} />
+        {login.environment === undefined ? null : (
+          <MissingKeyForms
+            environment={login.environment}
+            refused={refusedKey(login)}
+            stillRefused={async name => {
+              const now = (await readLogins(client)).logins.find(each => each.id === login.id);
+              return now !== undefined && refusedKey(now) === name;
+            }}
+            client={client}
+            machineName={machineName}
+            authority={changes.authority}
+            reload={reload}
+          />
+        )}
+        {login.environment === undefined ? null : <OldKeyFerrets login={login} client={client} />}
         <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
       </div>
 
@@ -339,6 +367,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
       {needsSignIn ? (
         <LoginSignIn
           login={login}
+          title={name}
           machineName={machineName}
           client={client}
           {...(pollMs === undefined ? {} : { pollMs })}
@@ -380,7 +409,11 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
           data-login-used-by=""
           {...(login.usedBy.length === 0 ? {} : { title: login.usedBy.join(', ') })}
         >
-          {login.usedBy.length === 0 ? 'No runtime uses this login yet.' : <UsedByLine login={login} daemon={daemon} />}
+          {login.usedBy.length === 0 ? (
+            'No runtime uses this login yet.'
+          ) : (
+            <UsedByLine login={login} title={name} daemon={daemon} />
+          )}
         </p>
         {login.usedBy.length === 0 && login.cliMissing === true ? (
           <p className="mb-0 mt-1 text-cell text-muted" data-login-no-cli="">
@@ -457,6 +490,8 @@ function LoginRow({
 }) {
   const [refused, setRefused] = useState<string | null>(null);
   const refusal = authorityRefusal(changes);
+  const status = shownStatus(login);
+  const isRefused = keyRefused(login);
   const signedOut = login.status.word === 'needs_sign_in';
   const canSignIn = signedOut && login.signIn.available;
   return (
@@ -469,7 +504,7 @@ function LoginRow({
           data-login-row={login.id}
           onClick={onOpen}
         >
-          <AccountStatus word={login.status.word} label={login.status.label} className="mt-1" />
+          <AccountStatus {...status} className="mt-1" />
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="block min-h-9 break-words pr-40 text-row font-semibold text-fg" data-login-name="">
               {name}
@@ -477,7 +512,7 @@ function LoginRow({
             <LoginIds login={login} />
             <LoginBadges login={login} card />
             <span className="text-cell text-muted">
-              {login.status.label} · {loginUse(login)}
+              {status.label} · {loginUse(login, name)}
             </span>
             {signedOut && !login.signIn.available ? (
               <span className="text-meta text-warn" data-login-card-why="">
@@ -528,6 +563,7 @@ function LoginRow({
       {open === 'sign-in' ? (
         <LoginSignIn
           login={login}
+          title={name}
           machineName={machineName}
           client={client}
           {...(pollMs === undefined ? {} : { pollMs })}
@@ -591,6 +627,17 @@ function LoginRow({
               Sign in
             </Button>
           ) : null}
+          {isRefused || (login.environment?.missingSecrets.length ?? 0) > 0 ? (
+            <Button
+              type="button"
+              variant="primary"
+              data-login-card-add-key={login.id}
+              aria-label={`${isRefused ? 'Change' : 'Add'} the key of ${name}`}
+              onClick={onOpen}
+            >
+              {isRefused ? 'Change key' : 'Add key'}
+            </Button>
+          ) : null}
         </div>
       )}
     </div>
@@ -606,11 +653,6 @@ export interface SignInsTabProps {
   readonly browser?: Window;
 }
 
-type ReadState =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly sentence: string }
-  | { readonly kind: 'ready'; readonly list: Awaited<ReturnType<typeof readLogins>> };
-
 /** The tab, in the container its columns are measured against (the Settings panel's width, never the window's). */
 export function SignInsTab(props: SignInsTabProps) {
   return (
@@ -621,11 +663,14 @@ export function SignInsTab(props: SignInsTabProps) {
 }
 
 function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browser }: SignInsTabProps) {
-  const [state, setState] = useState<ReadState>({ kind: 'loading' });
+  const [state, reload, settle] = useLoginReads(client);
   const [adding, setAdding] = useState(false);
   // The page the address names, and the way the tab opens one: a link from another tab (Runtimes'
   // "Add a new login in Sign-ins", a runtime's login that needs sign-in) lands on the login's page.
   const [detail, openDetail] = useSignInsLogin(state.kind === 'ready' ? state.list.machine : null, browser);
+  // Opening or leaving a login's page is the moment to show what was held back: nobody has begun anything on it yet.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `detail` is the moment, not a value the effect reads
+  useEffect(() => settle(), [detail, settle]);
   // One change state for every card on the list: only one act is under way at a time.
   const cardChanges = useLoginChanges(client);
   // The ONE card act open on the list, by login: opening another card's act waits for this one to finish or be cancelled.
@@ -633,18 +678,6 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
 
   /** The login last signed in from its card, said above the groups until another card's act starts. */
   const [signedIn, setSignedIn] = useState<string | null>(null);
-
-  const reload = useCallback(async (): Promise<void> => {
-    try {
-      setState({ kind: 'ready', list: await readLogins(client) });
-    } catch (error) {
-      setState({ kind: 'failed', sentence: refusalSentence(error) });
-    }
-  }, [client]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
 
   if (state.kind === 'loading') return <Loading kind="page" label="Reading the logins on this machine…" />;
   if (state.kind === 'failed')

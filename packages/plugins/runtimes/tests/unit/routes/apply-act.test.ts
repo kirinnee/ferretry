@@ -169,6 +169,50 @@ describe('apply-act log lines', () => {
     }
   });
 
+  test('a save that needs its own confirmation asks for a passkey for exactly this change, and nothing is written without it', async () => {
+    const asked: unknown[][] = [];
+    const wrote: string[] = [];
+    const run = async (proofFor: string | undefined) =>
+      await applyAsOneAct({
+        call: {
+          ...callOf(),
+          governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' }) },
+          claimFreshStepUp: (...proof: unknown[]) => {
+            asked.push(proof);
+            return proofFor !== undefined && proof[1] === proofFor;
+          },
+        } as unknown as CallContext,
+        id: MINTED,
+        log: undefined,
+        answered: () => undefined,
+        work: async bracket => {
+          expect(bracket.open?.('component.put', false)).toBeUndefined();
+          expect(bracket.open?.('component.put', true)?.covered).toBe(true);
+          wrote.push('instructions');
+          return jsonResponse({ ok: true });
+        },
+      });
+
+    for (const proofFor of [undefined, 'another staged change']) {
+      const refused = (await run(proofFor)) as { status: number; body: string };
+      expect(refused.status).toBe(403);
+      expect(JSON.parse(refused.body)).toMatchObject({
+        code: 'grant_step_up_required',
+        demand: { capability: 'fleet', axis: 'configure', act: 'loosen-config', subject: MINTED },
+      });
+      expect(refused.body).toContain('save these instructions');
+    }
+    expect(wrote).toEqual([]);
+
+    expect((await run(MINTED)).status).toBe(200);
+    expect(wrote).toEqual(['instructions']);
+    expect(asked).toEqual([
+      ['loosen-config', MINTED],
+      ['loosen-config', MINTED],
+      ['loosen-config', MINTED],
+    ]);
+  });
+
   test("the request's own signal is handed to the service", async () => {
     const { log } = recorder();
     const controller = new AbortController();

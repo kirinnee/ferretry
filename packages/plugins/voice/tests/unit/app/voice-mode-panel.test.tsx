@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import type { StreamSnapshot } from '../../../contract/index.ts';
+import { STREAM_CLOSES, type StreamSnapshot } from '../../../contract/index.ts';
 import type { VoicePluginClient } from '../../../app/shell-voice.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
@@ -327,7 +327,7 @@ describe('voice mode in front of the composer', () => {
       const r = rig();
       mounted = await mount(tree(r));
       await start(r);
-      await interact(() => r.listeners().onClose('closed', code));
+      await interact(() => r.listeners().onClose(code === 4429 ? STREAM_CLOSES.busy.reason : 'closed', code));
       expect(r.store.get('ferret-1')).toMatchObject({ active: true, notice: null });
       expect(r.store.get('ferret-1').status.sentence).toBe('Reconnecting…');
     },
@@ -501,7 +501,8 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     const r = rig();
     mounted = await mount(tree(r));
     await warm(r);
-    expect((session.metadata as { init: { artist: string } }).init.artist).toBe('Ferret-1');
+    // A surface with no call board has no name to give: the id as it is, never a title-cased id.
+    expect((session.metadata as { init: { artist: string } }).init.artist).toBe('ferret-1');
     await interact(() => handlers.get('stop')?.());
     expect(r.store.get('ferret-1').active).toBe(false);
     Reflect.deleteProperty(navigator, 'mediaSession');
@@ -659,7 +660,7 @@ describe('a ferret that is stopped', () => {
     await start(r);
     await interact(() => r.listeners().onFrame(unit({ turn: 1, last: REFUSED })));
     await settle();
-    expect(m.calls).toEqual(['GET /v1/ferrets/:ferretId']);
+    expect(m.calls.filter(call => call !== 'POST /v1/voice/warm')).toEqual(['GET /v1/ferrets/:ferretId']);
     expect(r.store.get('ferret-1')).toMatchObject({ active: true, notice: null });
     expect(q('[data-voice-mode-ferret-resume]')).toBeNull();
   });
@@ -671,7 +672,7 @@ describe('a ferret that is stopped', () => {
     await start(r);
     for (let i = 0; i < 3; i += 1) await interact(() => r.listeners().onFrame(unit({ turn: 1, last: REFUSED })));
     await settle();
-    expect(m.calls).toEqual(['GET /v1/ferrets/:ferretId']);
+    expect(m.calls.filter(call => call !== 'POST /v1/voice/warm')).toEqual(['GET /v1/ferrets/:ferretId']);
   });
 
   test('Resume brings the ferret back and voice mode then starts', async () => {
@@ -690,7 +691,12 @@ describe('a ferret that is stopped', () => {
     expect(text('[data-voice-mode-notice]')).toContain('This ferret is stopped');
     await interact(() => (q('[data-voice-mode-ferret-resume]') as HTMLButtonElement).click());
     await settle();
-    expect(m.calls).toEqual(['POST /v1/ferrets/:ferretId/resume', 'GET /v1/ferrets/:ferretId', 'GET /v1/voice/engine']);
+    expect(m.calls).toEqual([
+      'POST /v1/ferrets/:ferretId/resume',
+      'GET /v1/ferrets/:ferretId',
+      'GET /v1/voice/engine',
+      'POST /v1/voice/warm',
+    ]);
     expect(r.store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
   });
 

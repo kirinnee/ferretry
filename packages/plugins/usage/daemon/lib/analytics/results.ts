@@ -14,6 +14,7 @@ import {
   type ParsedAnalyticsQuery,
 } from '../../../contract/index.ts';
 import { parseAnalyticsQuery } from './query.ts';
+import type { TreeReader } from './tree.ts';
 import { utcDateOf, zonedDay, zonedMidnight, zonedWeek } from './time-zone.ts';
 
 export interface AnalyticsQueryRecordsOptions {
@@ -37,6 +38,29 @@ export interface AnalyticsQueryRecordsOptions {
    * rows it ran over are what `scope.indexed` counts, since the index alone no longer is them.
    */
   readonly running?: AnalyticsRunning;
+  /**
+   * Whose pack each row belongs to (daemon/lib/analytics/tree.ts). Given, every row's `tree` is the ROOT of its pack and a
+   * `{tree=<id>}` matcher keeps <id> and everything below it. Absent, rows keep the `tree` they carry (none are stored).
+   */
+  readonly tree?: TreeReader;
+}
+
+/**
+ * Whether answering this question needs to know the packs: it filters by `tree`, groups by it, or lists rows (each row shows its
+ * `tree`). A sum or a count that does not name `tree` does not, so a caller can skip reading the registry and walking any chain.
+ * A query that does not parse says yes: the answer then reports the error itself.
+ */
+export function analyticsQueryUsesTree(source: string | undefined): boolean {
+  try {
+    const parsed = parseAnalyticsQuery(source);
+    return (
+      parsed.aggregation === undefined ||
+      parsed.groupBy.includes('tree') ||
+      parsed.matchers.some(matcher => matcher.label === 'tree')
+    );
+  } catch {
+    return true;
+  }
 }
 
 const DEFAULT_RAW_LIMIT = 100;
@@ -117,9 +141,16 @@ function inZone(record: AnalyticsRawSession, timeZone: string | undefined): Anal
   return { ...record, day: zonedDay(record.createdAt, timeZone), week: zonedWeek(record.createdAt, timeZone) };
 }
 
-function matches(record: AnalyticsRawSession, parsed: ParsedAnalyticsQuery, timeZone: string | undefined): boolean {
+function matches(
+  record: AnalyticsRawSession,
+  parsed: ParsedAnalyticsQuery,
+  timeZone: string | undefined,
+  tree: TreeReader | undefined,
+): boolean {
   const values = labelValues(record, timeZone);
   return parsed.matchers.every(matcher => {
+    // `{tree=<id>}` is the ferret <id> and everything below it, whoever the pack's root is (the VALUE of `tree` is the root).
+    if (matcher.label === 'tree' && tree !== undefined) return tree.holds(matcher.value, record.id);
     const value = values[matcher.label];
     if (value === null) return false;
     return matcher.wildcard ? glob(value, matcher.value) : value === matcher.value;
@@ -291,12 +322,16 @@ export function queryAnalyticsRecords(
   const window = rangeWindow(parsed, options.now, options.timeZone);
   const stamped =
     options.machine === undefined ? records : records.map(record => ({ ...record, machine: options.machine ?? null }));
-  const matched = stamped.filter(record => {
+  const kept = stamped.filter(record => {
     if (window !== undefined) {
       if (!startedWithin(record, window)) return false;
     }
-    return matches(record, parsed, options.timeZone);
+    return matches(record, parsed, options.timeZone, options.tree);
   });
+  // The root of each ferret's pack is put on the rows the answer shows or groups by, once per ferret, and on no other.
+  const withRoot = (record: AnalyticsRawSession): AnalyticsRawSession =>
+    options.tree === undefined ? record : { ...record, tree: options.tree.rootOf(record.id) };
+  const matched = options.tree !== undefined && parsed.groupBy.includes('tree') ? kept.map(withRoot) : kept;
   const responseBase = {
     query: parsed.canonical,
     parsed: {
@@ -326,7 +361,7 @@ export function queryAnalyticsRecords(
       kind: 'raw',
       limit,
       truncated: ordered.length > limit,
-      results: ordered.slice(0, limit).map(row => inZone(row, options.timeZone)),
+      results: ordered.slice(0, limit).map(row => inZone(withRoot(row), options.timeZone)),
     };
   }
   return {

@@ -44,10 +44,11 @@ export function AddMcpDialog({
       <div
         aria-labelledby={titleId}
         aria-modal="true"
-        className="relative flex max-h-full w-full max-w-md flex-col gap-md overflow-y-auto rounded-panel border border-border bg-surface p-4"
+        className="relative flex max-h-full w-full max-w-md flex-col gap-md overflow-y-auto rounded-panel border border-border bg-surface p-4 focus:outline-none"
         onKeyDown={onKeyDown}
         ref={ref}
         role="dialog"
+        tabIndex={-1}
         data-add-mcp-dialog=""
       >
         <header className="flex items-center justify-between gap-sm">

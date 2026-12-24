@@ -8,7 +8,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { DaemonConnectionHealth } from '../../../app/lib/connection-health.ts';
 import { IntroducerRegistry } from '../../../app/lib/introducers.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
-import { rig } from '../../support/router-rig.ts';
+import { promptRedials, rig } from '../../support/router-rig.ts';
 
 const HOST = 'laptop.example.test';
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 30));
@@ -22,7 +22,17 @@ describe('a reconnect read the machine answered', () => {
       daemonId => introducers.read(daemonId),
     );
     const hosts: Record<string, ScriptedHost> = { [HOST]: { kind: 'carries', carrier: 'direct' } };
-    const r = await rig(hosts, [{ kind: 'direct', url: `https://${HOST}` }], 'auto', null, undefined, { health });
+    const r = await rig(
+      hosts,
+      [{ kind: 'direct', url: `https://${HOST}` }],
+      'auto',
+      null,
+      undefined,
+      (_fx, _network, timers) => ({
+        ...promptRedials(timers),
+        health,
+      }),
+    );
     try {
       const transport = await r.connect();
       if (transport === undefined) throw new Error('the session never opened');

@@ -16,9 +16,15 @@
  *   - the INTEGRATION ledger for each changed `adapters/` file: the int groups that own the integration tests of its package or that
  *     name it run (`scripts/ci/test.sh int <group>`), then `coverage-ledger.sh int` judges THOSE FILES by the real rule (100% in ONE group);
  *   - the UNIT ledger for each changed `lib/` file, the same way (`test.sh unit <group>`, `coverage-ledger.sh unit`);
+ *   - for EVERY changed or deleted file of a package that is not a document or a test (a `lib/` file, a contract, a helper, a fixture, a manifest): ALL the groups, int AND unit, that own a test of that package
+ *     (a package can sit in several groups; one probe path found one, and a `lib/` file ran no int group: train D head 54444fad94 was READY with `ferret-auth.test.ts` red 6 of 6).
+ *     `--plan` prints them as `package groups: ...`.
+ *   - ALWAYS the repository-wide unit tests of `config/repo-wide-unit-tests.txt` (unit tests that read every file of the repository, 26 s together): a change anywhere can turn one red;
+ *     `repo-wide-unit.test.ts` keeps the list true.
  *   - when anything under `packages/app/src/ui/` changed (the kit every scene imports): EVERY `*.visual.test.ts` runs, through the int groups that own them (a lazy
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
+ * The static branch, the int tier and the unit tier run BESIDE one another (FY_PREFLIGHT_SIDE_BY_SIDE=0 runs them one after the other); a red test group is then run once more, alone, after every branch has ended (rerun-alone.ts), and BOTH results are printed; gaps are listed static, int, unit either way.
  * It copies no rule: the gates, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
  * NOT judged here: tsc and both knip runs (the READY job runs them beside this), Static's `build` part, the commit-message and push
  * hooks (each has its own moment; the list with the reasons is LEFT_OUT in `gate-hooks.ts`), the Folder Checks (one-folder, composition
@@ -44,6 +50,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { readHooks, scriptOf } from './gate-hooks.ts';
+import { rerunAlone } from './rerun-alone.ts';
+import { readList as readRepoWide } from './repo-wide-unit.ts';
 import { type TestGroup, type Tier, ownersOf } from './test-group-owners.ts';
 
 export type Kind = 'adapter' | 'lib';
@@ -63,6 +71,13 @@ export interface Plan {
   readonly visualGroups: ReadonlyMap<string, readonly string[]>;
   /** tier -> group -> the changed or deleted tests it owns: that group runs, so a red changed test is a gap. */
   readonly testGroups: ReadonlyMap<Tier, ReadonlyMap<string, readonly string[]>>;
+  /** package root -> the changed or deleted files that put ALL its groups in the plan, and the groups per tier (`--plan` prints them). */
+  readonly packages: ReadonlyMap<
+    string,
+    { readonly files: readonly string[]; readonly int: readonly string[]; readonly unit: readonly string[] }
+  >;
+  /** The unit tests that read EVERY file of the repository (config/repo-wide-unit-tests.txt): they run on every diff. */
+  readonly repoWide: readonly string[];
   /** What this diff touches that the preflight does not judge, said out loud. */
   readonly notes: readonly string[];
   /** Changed repository-tooling tests (and the tests beside a changed script): run directly, a red one is a gap. */
@@ -125,11 +140,26 @@ export const pickGroups = (file: string, tier: Tier, finder: Finder, groups: rea
   return { file, tier, groups: picked };
 };
 
+/**
+ * EVERY group of one tier that owns a test of the package at `root`. A package's tests can sit in several groups (config/test-groups.json splits
+ * `packages/core/ferrets` over four int groups and two unit groups), and the runner gives a test to ONE group, so a probe path
+ * (`<root>/tests/integration/x.test.ts`) finds one of them and misses the rest. The tests themselves are asked, each one's own owner.
+ */
+export const packageGroups = (root: string, tier: Tier, finder: Finder, groups: readonly TestGroup[]): string[] => {
+  const owners = new Set<string>();
+  for (const test of finder.inPackage(root, tier)) {
+    const owner = ownersOf(tier, test, groups)[0];
+    if (owner !== undefined) owners.add(owner);
+  }
+  return [...owners].sort();
+};
+
 export const plan = (
   changed: readonly string[],
   deleted: readonly string[],
   finder: Finder,
   groups: { unit: TestGroup[]; int: TestGroup[] },
+  repoWide: readonly string[] = [],
 ): Plan => {
   const picks: Pick[] = [];
   const gaps: string[] = [];
@@ -162,26 +192,39 @@ export const plan = (
   // Files the test-tiers gate (always run now) judges COMPLETELY (a table or budget it checks end to end): not "not judged". test-groups.json (the
   // ledger's one-group rule) and test-quarantine.json are read by it but judged by other things, so they stay named.
   const tiersRead = (f: string): boolean =>
-    /^config\/(test-seconds\.tsv|ci-budget\.json|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(f);
-  const pickedFiles = new Set(picks.map(pick => pick.file));
+    /^config\/(repo-wide-unit-tests\.txt|test-seconds\.tsv|ci-budget\.json|ci-real-times\.tsv|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(
+      f,
+    );
   const testGroups = new Map<Tier, Map<string, string[]>>();
   const addGroup = (tier: Tier, owner: string, why: string): void => {
     const forTier = testGroups.get(tier) ?? new Map<string, string[]>();
     forTier.set(owner, [...(forTier.get(owner) ?? []), why]);
     testGroups.set(tier, forTier);
   };
-  // PACKAGE FILES the ledger rule does not name (a deleted source, contract/, features/, app pages, test helpers and fixtures): the package's own groups
-  // run, so a test left importing a deleted file, or a helper that broke its tests, is red here; no ledger is judged for them.
+  // EVERY FILE OF A PACKAGE (a source file of any folder, a deleted one, a helper, a fixture, a manifest) runs ALL the groups of that package, in BOTH tiers
+  // (train D head 54444fad94 was READY with `ferret-auth.test.ts` red 6 of 6: its changed `lib/` file ran no int group, and a probe path found one of the
+  // package's four). Each group that owns a test of the package runs, so a change that breaks any of them is red here. Other packages' tests that merely
+  // name a file are the ledgers' (`pickGroups`). No ledger is judged for these files. A document and a test file are not: a test runs its own group, below.
+  // The package's groups are asked once per package (a train changes hundreds of files).
+  const packageOf = new Map<string, { int: string[]; unit: string[] }>();
+  const packages = new Map<string, { files: string[]; int: string[]; unit: string[] }>();
   for (const file of touched) {
-    if (!file.startsWith('packages/') || isDoc(file) || pickedFiles.has(file) || testTier(file) !== undefined) continue;
-    if (!/\.(?:ts|tsx|mts|cts|css|json)$/u.test(file) || /\.test\.tsx?$/u.test(file)) continue;
+    if (!file.startsWith('packages/') || isDoc(file) || testTier(file) !== undefined || /\.test\.tsx?$/u.test(file))
+      continue;
     const root = packageRoot(file);
     if (root === undefined) continue;
-    for (const tier of ['unit', 'int'] as const) {
-      const probe = `${root}/tests/${tier === 'int' ? 'integration' : 'unit'}/x.test.ts`;
-      const owner = ownersOf(tier, probe, tier === 'int' ? groups.int : groups.unit)[0];
-      if (owner !== undefined) addGroup(tier, owner, `${deleted.includes(file) ? 'deleted' : 'changed'} ${file}`);
+    let own = packageOf.get(root);
+    if (own === undefined) {
+      own = {
+        int: packageGroups(root, 'int', finder, groups.int),
+        unit: packageGroups(root, 'unit', finder, groups.unit),
+      };
+      packageOf.set(root, own);
     }
+    const why = `${deleted.includes(file) ? 'deleted' : 'changed'} ${file}`;
+    for (const owner of own.int) addGroup('int', owner, why);
+    for (const owner of own.unit) addGroup('unit', owner, why);
+    packages.set(root, { files: [...(packages.get(root)?.files ?? []), file], ...own });
   }
   // REPOSITORY TOOLING: a changed scripts test runs, and so does the test beside a changed script. Anything else outside packages/ and the docs is named.
   const scriptTests: string[] = [];
@@ -219,8 +262,13 @@ export const plan = (
     extraUnit,
     visualGroups,
     testGroups,
+    packages,
+    repoWide,
     notes,
-    scriptTests: [...new Set(scriptTests)].sort(),
+    // The test that keeps the list true runs with them (0.3 s): a NEW sweep nobody listed is red here, not only in the full check (daven, PR 4678).
+    scriptTests: [
+      ...new Set([...scriptTests, ...(repoWide.length > 0 ? ['scripts/ci/repo-wide-unit.test.ts'] : [])]),
+    ].sort(),
     unjudged: [...new Set(unjudged)].sort(),
     gaps,
   };
@@ -245,6 +293,15 @@ export const render = (p: Plan): string => {
   if (p.visualGroups.size > 0)
     lines.push(
       `app kit changed: every visual test, ${String([...p.visualGroups.values()].flat().length)} file(s), int groups ${[...p.visualGroups.keys()].join(', ')}`,
+    );
+  for (const [root, own] of p.packages)
+    if (own.int.length + own.unit.length > 0)
+      lines.push(
+        `package groups: ${root}: int ${own.int.join(', ') || '(none)'}; unit ${own.unit.join(', ') || '(none)'}, because ${String(own.files.length)} file(s) of it changed or were deleted (${own.files.slice(0, 3).join(', ')}${own.files.length > 3 ? ', ...' : ''})`,
+      );
+  if (p.repoWide.length > 0)
+    lines.push(
+      `repository-wide unit tests (every diff runs them): ${String(p.repoWide.length)} file(s) of config/repo-wide-unit-tests.txt`,
     );
   for (const note of p.notes) lines.push(`note: ${note}`);
   if (p.scriptTests.length > 0) lines.push(`repository tooling tests: ${p.scriptTests.join(', ')}`);
@@ -274,6 +331,19 @@ const sh = (args: readonly string[], env: Record<string, string> = {}, log?: str
   const text = `${out}${err}`;
   if (log !== undefined) writeFileSync(log, text);
   return { ok: run.exitCode === 0, code: run.exitCode ?? 1, out, err, text };
+};
+
+/** `sh` without blocking the event loop: the static branch runs BESIDE the groups, and a blocked loop would stop the group queue. */
+const shA = async (args: readonly string[], env: Record<string, string> = {}, log?: string): Promise<Ran> => {
+  const proc = Bun.spawn([...args], { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  const text = `${out}${err}`;
+  if (log !== undefined) writeFileSync(log, text);
+  return { ok: code === 0, code, out, err, text };
 };
 
 export type Diff =
@@ -402,9 +472,9 @@ export const gateGaps = (
  */
 type Keep = (log: string, as: string) => string | undefined;
 
-const runGates = (keep: Keep): { gaps: string[]; hooks: number; seconds: number } => {
+const runGates = async (keep: Keep): Promise<{ gaps: string[]; hooks: number; seconds: number }> => {
   const started = Date.now();
-  const listed = sh(['bun', 'scripts/ci/gate-hooks.ts', 'quick']);
+  const listed = await shA(['bun', 'scripts/ci/gate-hooks.ts', 'quick']);
   const hooks = listed.out.split('\n').filter(Boolean);
   if (!listed.ok || hooks.length === 0)
     return {
@@ -419,7 +489,7 @@ const runGates = (keep: Keep): { gaps: string[]; hooks: number; seconds: number 
     ? (process.env.FY_CI_GATE_PARALLEL as string)
     : '4';
   // SKIP is cleared so no hook is skipped by the caller's environment; parallel.sh writes <hook>.log and <hook>.tsv for each hook.
-  const ran = sh(
+  const ran = await shA(
     ['./scripts/ci/parallel.sh', dir, width, './scripts/ci/gate-hook.sh', '--', ...hooks],
     { SKIP: '' },
     'coverage/preflight/gates.log',
@@ -456,7 +526,7 @@ const runGates = (keep: Keep): { gaps: string[]; hooks: number; seconds: number 
   // config/static-tests.txt (about 25 s). SKIP is cleared here too: `SKIP=treefmt` would be a green format part that looked at nothing.
   for (const part of ['format', 'guards']) {
     const log = `${dir}/part-${part}.log`;
-    const r = sh(['./scripts/ci/quick-part.sh', part], { SKIP: '' }, log);
+    const r = await shA(['./scripts/ci/quick-part.sh', part], { SKIP: '' }, log);
     if (!r.ok) {
       const to = keep(log, `gate-part-${part}.log`);
       gaps.push(
@@ -498,7 +568,45 @@ const gitFinder = (): Finder => {
 const NOT_JUDGED =
   "Not judged here: tsc and both knip runs (the READY job runs them beside this), Static's build part (scripts/ci/build-checks.sh), the commit-message and push hooks (the list, with a reason each: LEFT_OUT in scripts/ci/gate-hooks.ts), the Folder Checks (one-folder, composition guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
 
+/**
+ * The preflight's static pool, int tier and unit tier run beside one another, except when FY_PREFLIGHT_SIDE_BY_SIDE is exactly `0` (one after the
+ * other). A red group is then run once more alone (scripts/ci/rerun-alone.ts), so a false red under load is judged as the old way would have.
+ */
+export const sideBySide = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  env.FY_PREFLIGHT_SIDE_BY_SIDE !== '0';
+
+/** The two files the preflight and the READY check (ready.ts) use to agree on "alone", in the check's own log folder (FY_READY_QUIET_DIR). */
+export const QUIET_WAITS = 'preflight-waits';
+export const QUIET = 'quiet';
+
+/**
+ * Before a red group is run again ALONE: under the READY check, say so and wait until it has ended every other part (it writes QUIET); with no
+ * check around (no FY_READY_QUIET_DIR) there is nothing to wait for. A check that never wrote QUIET within 30 minutes is said, and the run goes on.
+ */
+export const waitUntilAlone = async (
+  env: Readonly<Record<string, string | undefined>>,
+  pollMs = 500,
+  limitMs = 30 * 60_000,
+): Promise<string | undefined> => {
+  const dir = env.FY_READY_QUIET_DIR;
+  if (dir === undefined || dir === '') return undefined;
+  writeFileSync(join(dir, QUIET_WAITS), '');
+  const until = Date.now() + limitMs;
+  while (!existsSync(join(dir, QUIET))) {
+    if (Date.now() > until) return 'NOT alone: the other parts of the READY check had not ended after the limit';
+    await Bun.sleep(pollMs);
+  }
+  return undefined;
+};
+
+/** The one line that says which, printed at the start of the preflight and again in the READY check's load line. */
+export const groupsWords = (env: Readonly<Record<string, string | undefined>>): string =>
+  sideBySide(env)
+    ? 'groups: side by side (a red group is run once more alone; FY_PREFLIGHT_SIDE_BY_SIDE=0 runs them one after the other)'
+    : 'groups: one after the other (FY_PREFLIGHT_SIDE_BY_SIDE=0)';
+
 const main = async (): Promise<number> => {
+  console.log(groupsWords(process.env));
   // Read ONCE and removed, so no test or child process ever sees it.
   const keepDir = process.env.FY_PREFLIGHT_KEEP?.trim() === '' ? undefined : process.env.FY_PREFLIGHT_KEEP;
   delete process.env.FY_PREFLIGHT_KEEP;
@@ -531,7 +639,8 @@ const main = async (): Promise<number> => {
   }
   const { mergeBase, changed, deleted } = diff;
   const groups = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as { unit: TestGroup[]; int: TestGroup[] };
-  const p = plan(changed, deleted, gitFinder(), groups);
+  const repoWide = readRepoWide();
+  const p = plan(changed, deleted, gitFinder(), groups, repoWide);
   console.log(
     `🛫 preflight: ${String(changed.length)} changed and ${String(deleted.length)} deleted file(s) since ${mergeBase.slice(0, 10)}\n${render(p)}`,
   );
@@ -543,52 +652,93 @@ const main = async (): Promise<number> => {
   const startedAt = Date.now() - 1000;
   const gaps = [...p.gaps];
   // Always, whatever the diff: the gates read the whole tree (docs included), and a hook that needs no change to judge is a second or two.
-  console.log('▶️  static gates (every hook of gate-hooks.ts quick, as CI runs them)');
-  const gates = runGates(keep);
-  gaps.push(...gates.gaps);
-  console.log(
-    `${gates.gaps.length === 0 ? '✅' : '❌'} static gates: ${String(gates.hooks)} hook(s) in ${String(gates.seconds)} s`,
-  );
-  console.log('▶️  counter gates (scripts/ci/counter-gates.sh)');
-  const counterStarted = Date.now();
-  const counters = sh(['./scripts/ci/counter-gates.sh'], {}, 'coverage/preflight/counter-gates.log');
-  if (!counters.ok) {
-    const to = keep('coverage/preflight/counter-gates.log', 'counter-gates.log');
-    gaps.push(
-      `counter gates failed (scripts/ci/counter-gates.sh: the blocking-call ledger and the counter tests)${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(counters.text)}`,
+  // THE STATIC BRANCH and the TWO TIERS are independent: each judges its own files and writes its own logs and coverage folders. They run beside
+  // one another (the READY check's longest part was int, THEN unit, THEN the static pool); FY_PREFLIGHT_SIDE_BY_SIDE=0 runs them one after the other, as before.
+  // A test with a 5 s limit turned a green change red once under that load (t23s, 2026-12-23): a red group is therefore run again alone, below.
+  const staticBranch = async (): Promise<{ gaps: string[]; hooks: number }> => {
+    const gaps: string[] = [];
+    console.log('▶️  static gates (every hook of gate-hooks.ts quick, as CI runs them)');
+    const gates = await runGates(keep);
+    gaps.push(...gates.gaps);
+    console.log(
+      `${gates.gaps.length === 0 ? '✅' : '❌'} static gates: ${String(gates.hooks)} hook(s) in ${String(gates.seconds)} s`,
     );
-  }
-  console.log(
-    `${counters.ok ? '✅' : '❌'} counter gates in ${String(Math.round((Date.now() - counterStarted) / 1000))} s`,
-  );
-  if (p.manifests.length > 0) {
-    console.log('▶️  scripts/gen tests (a manifest changed)');
-    const r = sh(
-      ['bun', 'test', 'scripts/gen', '--reporter=junit', '--reporter-outfile=coverage/scripts/preflight-gen/junit.xml'],
-      {},
-      'coverage/preflight/gen-tests.log',
-    );
-    if (!r.ok) {
-      const to = keep('coverage/preflight/gen-tests.log', 'gen-tests.log');
+    console.log('▶️  counter gates (scripts/ci/counter-gates.sh)');
+    const counterStarted = Date.now();
+    const counters = await shA(['./scripts/ci/counter-gates.sh'], {}, 'coverage/preflight/counter-gates.log');
+    if (!counters.ok) {
+      const to = keep('coverage/preflight/counter-gates.log', 'counter-gates.log');
       gaps.push(
-        `scripts/gen tests failed (a manifest changed)${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text)}`,
+        `counter gates failed (scripts/ci/counter-gates.sh: the blocking-call ledger and the counter tests)${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(counters.text)}`,
       );
     }
-  }
-  if (p.scriptTests.length > 0) {
-    console.log(`▶️  repository tooling tests: ${p.scriptTests.join(', ')}`);
-    const r = sh(
-      ['bun', 'test', ...p.scriptTests, '--reporter=junit', '--reporter-outfile=coverage/scripts/preflight/junit.xml'],
-      {},
-      'coverage/preflight/scripts-tests.log',
+    console.log(
+      `${counters.ok ? '✅' : '❌'} counter gates in ${String(Math.round((Date.now() - counterStarted) / 1000))} s`,
     );
-    if (!r.ok) {
-      const to = keep('coverage/preflight/scripts-tests.log', 'scripts-tests.log');
-      if (keepDir !== undefined && existsSync('coverage/scripts/preflight/junit.xml'))
-        keep('coverage/scripts/preflight/junit.xml', 'scripts-tests.junit.xml');
-      gaps.push(`repository tooling tests failed${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(r.text)}`);
+    if (p.manifests.length > 0) {
+      console.log('▶️  scripts/gen tests (a manifest changed)');
+      const r = await shA(
+        [
+          'bun',
+          'test',
+          'scripts/gen',
+          '--reporter=junit',
+          '--reporter-outfile=coverage/scripts/preflight-gen/junit.xml',
+        ],
+        {},
+        'coverage/preflight/gen-tests.log',
+      );
+      if (!r.ok) {
+        const to = keep('coverage/preflight/gen-tests.log', 'gen-tests.log');
+        gaps.push(
+          `scripts/gen tests failed (a manifest changed)${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text)}`,
+        );
+      }
     }
-  }
+    if (p.repoWide.length > 0) {
+      const started = Date.now();
+      console.log(
+        `▶️  repository-wide unit tests: ${String(p.repoWide.length)} file(s) (config/repo-wide-unit-tests.txt)`,
+      );
+      const r = await shA(
+        ['bun', 'test', '--config=bunfig.unit.toml', ...p.repoWide.map(file => `./${file}`)],
+        {},
+        'coverage/preflight/repo-wide-unit.log',
+      );
+      if (!r.ok) {
+        const to = keep('coverage/preflight/repo-wide-unit.log', 'repo-wide-unit.log');
+        gaps.push(
+          `repository-wide unit tests failed (they read every file, so ANY changed file can be the cause)${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(r.text)}`,
+        );
+      }
+      console.log(
+        `${r.ok ? '✅' : '❌'} repository-wide unit tests in ${String(Math.round((Date.now() - started) / 1000))} s`,
+      );
+    }
+    if (p.scriptTests.length > 0) {
+      console.log(`▶️  repository tooling tests: ${p.scriptTests.join(', ')}`);
+      const r = await shA(
+        [
+          'bun',
+          'test',
+          ...p.scriptTests,
+          '--reporter=junit',
+          '--reporter-outfile=coverage/scripts/preflight/junit.xml',
+        ],
+        {},
+        'coverage/preflight/scripts-tests.log',
+      );
+      if (!r.ok) {
+        const to = keep('coverage/preflight/scripts-tests.log', 'scripts-tests.log');
+        if (keepDir !== undefined && existsSync('coverage/scripts/preflight/junit.xml'))
+          keep('coverage/scripts/preflight/junit.xml', 'scripts-tests.junit.xml');
+        gaps.push(
+          `repository tooling tests failed${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(r.text)}`,
+        );
+      }
+    }
+    return { gaps, hooks: gates.hooks };
+  };
   const raw = process.env.FY_PREFLIGHT_PARALLEL ?? '3';
   const asked = /^\d+$/u.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
   const width = Number.isInteger(asked) && asked >= 1 ? asked : 3;
@@ -596,8 +746,22 @@ const main = async (): Promise<number> => {
     console.error(
       `⚠️  FY_PREFLIGHT_PARALLEL=${process.env.FY_PREFLIGHT_PARALLEL ?? ''} is not a count of at least 1; running ${String(width)} groups at once`,
     );
-  const ran = new Map<Tier, string[]>();
-  for (const tier of ['int', 'unit'] as const) {
+  // RED FILES ARE RUN AGAIN ALONE: the three branches count themselves off when their own work has ended, and a red group is run again only
+  // then, so nothing else of this run is on the machine. One after the other, each branch is alone anyway (nothing to wait for).
+  let branchesLeft = 3;
+  let allEnded!: () => void;
+  const quiet = new Promise<void>(resolve => (allEnded = resolve));
+  const ended = (): void => {
+    branchesLeft -= 1;
+    if (branchesLeft === 0) allEnded();
+  };
+  /** Every red group of the run (`<tier>:<group>`), so that a run with more than a few red groups is red at once, not load. */
+  const redGroups: string[] = [];
+  /** What load alone made red: `green alone, red beside others: ...`, printed again at the end of the run. */
+  const greenAlone: string[] = [];
+  const tierBranch = async (tier: Tier): Promise<string[]> => {
+    const gaps: string[] = [];
+    const ran = new Map<Tier, string[]>();
     const names = groupsOf(p, tier);
     const failed: string[] = [];
     const keptGroups = new Map<string, string>();
@@ -620,6 +784,7 @@ const main = async (): Promise<number> => {
           finished.add(g);
           if (code !== 0) {
             failed.push(g);
+            redGroups.push(`${tier}:${g}`);
             // At once: a run that is killed later still keeps what it had.
             const to = keep(log, `${tier}-${g}.log`);
             if (to !== undefined) keptGroups.set(`${tier}:${g}`, to);
@@ -629,32 +794,71 @@ const main = async (): Promise<number> => {
         }
       }),
     );
+    ended();
+    if (failed.length > 0 && !sequential) await quiet;
+    if (failed.length > 0) {
+      const notAlone = await waitUntilAlone(process.env);
+      if (notAlone !== undefined) console.log(`⚠️  ${notAlone}`);
+    }
+    // A red group is run once more, alone, with the same bunfig and flags; BOTH results are printed (rules and refusals: rerun-alone.ts).
+    const again = new Map<string, string>();
+    for (const g of [...failed]) {
+      const out = rerunAlone(
+        { tier, group: g, consoleLog: `coverage/preflight/${tier}-${g}.log`, env: childEnv() },
+        redGroups.length,
+      );
+      console.log(
+        `${out.verdict.kind === 'green-alone' ? '🔁' : '❌'} ${tier} group ${g}, run again alone:\n   ${out.verdict.words}`,
+      );
+      if (out.verdict.kind === 'green-alone') {
+        failed.splice(failed.indexOf(g), 1);
+        greenAlone.push(`${tier} group ${g}: ${out.verdict.words.replace(/\n\s*/gu, ' ')}`);
+      } else again.set(g, out.verdict.words);
+    }
     // A group counts as run only when it ran to its end: none that never started can pass for green.
     for (const g of names.filter(name => !finished.has(name))) gaps.push(`${tier} group ${g} never ran`);
     for (const g of failed)
       gaps.push(
-        `${tier} group ${g} FAILED (${logWords(`coverage/preflight/${tier}-${g}.log`, keptGroups.get(`${tier}:${g}`))}):\n${trouble(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`,
+        `${tier} group ${g} FAILED (${logWords(`coverage/preflight/${tier}-${g}.log`, keptGroups.get(`${tier}:${g}`))}):\n${trouble(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}${again.has(g) ? `\n   run again alone: ${again.get(g) ?? ''}` : ''}`,
       );
     ran.set(
       tier,
       names.filter(g => finished.has(g) && !failed.includes(g)),
     );
     const files = p.picks.filter(pick => pick.tier === tier).map(pick => pick.file);
-    if (files.length === 0) continue;
+    if (files.length === 0) return gaps;
     const lcovs = (ran.get(tier) ?? []).map(g => `coverage/${tier}/groups/${g}/lcov.info`).filter(existsSync);
     if (lcovs.length === 0) {
       gaps.push(`${tier} ledger: no coverage report to judge ${files.join(', ')}`);
-      continue;
+      return gaps;
     }
     const only = `coverage/preflight/${tier}-only.txt`;
     writeFileSync(only, `${files.join('\n')}\n`);
-    const r = sh(['./scripts/ci/coverage-ledger.sh', tier, ...lcovs], { FY_LEDGER_ONLY: only });
+    const r = await shA(['./scripts/ci/coverage-ledger.sh', tier, ...lcovs], { FY_LEDGER_ONLY: only });
     if (!r.ok)
       gaps.push(
         `${tier} ledger (groups run: ${(ran.get(tier) ?? []).join(', ')}):\n${tail(r.text, 20)}\n   fix: test the missed lines in the group that owns the file; if only a test in another package reaches it, the group choice here missed it: add that test to the file's own package, or judge the file with the full check`,
       );
     else console.log(tail(r.text, 1));
-  }
+    return gaps;
+  };
+
+  const sequential = !sideBySide(process.env);
+  let staticOut: { gaps: string[]; hooks: number };
+  let intGaps: string[];
+  let unitGaps: string[];
+  if (sequential) {
+    staticOut = await staticBranch();
+    intGaps = await tierBranch('int');
+    unitGaps = await tierBranch('unit');
+  } else
+    [staticOut, intGaps, unitGaps] = await Promise.all([
+      staticBranch().finally(ended),
+      tierBranch('int'),
+      tierBranch('unit'),
+    ]);
+  gaps.push(...staticOut.gaps, ...intGaps, ...unitGaps);
+  const gates = staticOut;
 
   // THE 30-SECOND FILE GATE on this run's own reports (quick.sh and integration.sh run it the same way): test-tiers.sh only checks the committed table, so
   // a file the table never measured, or a stale row, is caught here on the groups that just ran.
@@ -675,7 +879,7 @@ const main = async (): Promise<number> => {
       gaps.push(
         `slow-files gate (scripts/ci/slow-files.ts junit) failed${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text, 20)}`,
       );
-    }
+    } else if (r.text.trim() !== '') console.log(tail(r.text, 8)); // a green gate still says its warnings (a stale row, a file only its second run alone cleared), as quick.sh does
   }
 
   if (gaps.length === 0) {
@@ -687,6 +891,10 @@ const main = async (): Promise<number> => {
         ? `\n✅ READY: every gate this diff touches passed (${judged}). ${NOT_JUDGED}`
         : `\n✅ READY for what it judges (${judged}). ⚠️  NOT everything in this diff is judged:\n${open.map(line => `   - ${line}`).join('\n')}\n${NOT_JUDGED}`,
     );
+    if (greenAlone.length > 0)
+      console.log(
+        `⚠️  ${String(greenAlone.length)} group(s) were red beside others and GREEN alone (load, not the change):\n${greenAlone.map(line => `   - ${line}`).join('\n')}`,
+      );
     return 0;
   }
   console.log(`\n❌ NOT READY: ${String(gaps.length)} gap(s)`);

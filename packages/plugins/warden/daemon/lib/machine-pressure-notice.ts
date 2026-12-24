@@ -63,10 +63,11 @@ function moved(before: Reading, now: Reading): boolean {
   );
 }
 
-/** One sentence naming exactly the pressures that are set: "The disk is nearly full and Ferretry is using a lot of memory". */
+/** The title: the one pressure that is set, or (several) that the machine is strained: at most 50 characters whatever is set. */
 function titleOf(parts: readonly string[]): string {
-  const joined = parts.length < 3 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
-  return joined.charAt(0).toUpperCase() + joined.slice(1);
+  const only = parts.length === 1 ? parts[0] : undefined;
+  if (only === undefined) return 'The machine is under strain';
+  return only.charAt(0).toUpperCase() + only.slice(1);
 }
 
 /** The owner's words, from what the guard itself holds right now: what is full, what Ferretry did, what a person can do. */
@@ -90,13 +91,18 @@ function wordsOf(now: Reading): MachineRaise {
     remedies.push('Reduce what Ferretry holds: stop ferrets you do not need.');
   }
   const did = now.holdStarts
-    ? 'Ferretry is holding automatic ferret starts (one you ask for yourself still goes through)'
-    : 'Ferretry has not held any automatic ferret starts';
-  const shed = now.shedOptional ? " and has paused Warden's optional investigations" : '';
+    ? 'Ferretry is holding new automatic ferret starts. Free some room to get them going.'
+    : 'New automatic starts are still allowed. Free some room before they stop.';
+  const context = [
+    now.holdStarts ? 'A ferret you start yourself still goes through.' : undefined,
+    now.shedOptional ? 'Warden paused its extra checks.' : undefined,
+    'Ferrets that are already running are left alone.',
+  ].filter((line): line is string => line !== undefined);
   return {
     title: titleOf(titles),
-    subject: lines.join(' '),
-    why: `${did}${shed}. Ferrets that are already running are left alone.`,
+    subject: lines.join('\n'),
+    why: did,
+    context: context.join('\n'),
     howToResolve: `${remedies.join(' ')} This notice closes by itself when the pressure ends.`,
     notice: true,
     needsOwner: true,

@@ -388,6 +388,8 @@ describe('FleetCredentialsService — listing', () => {
     const label = (id: string) => list.logins.find(login => login.id === id)?.status.label;
     should(label('claude-you')).equal('Signed out — sign in again');
     should(label('claude-work')).equal('Needs sign-in');
+    // A login that is a key has nothing to sign in to.
+    should(label('glm')).equal('Needs a key');
     should(label('codex-team')).equal('Ready');
   });
 

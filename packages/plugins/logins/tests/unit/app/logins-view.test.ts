@@ -10,7 +10,6 @@ import {
   signedInSentence,
   signInCoverage,
   slotBadge,
-  terminalBadge,
   usageBars,
   usageBarText,
 } from '../../../app/lib/logins-view.ts';
@@ -56,6 +55,16 @@ describe('how a login is worded', () => {
     ]);
   });
 
+  it('calls the runtime made from a login what its card is called, and still knows its page', () => {
+    const glm = login({ id: 'claude-glm', usedBy: ['hand', 'claude-glm'], usedByDerived: ['claude-glm'] });
+    expect(loginUse(glm, 'GLM / Z.ai')).toBe('Used by 2 runtimes: hand, GLM / Z.ai (made automatically)');
+    expect(loginUsedBy(glm, 'GLM / Z.ai').names[1]).toEqual({
+      name: 'claude-glm',
+      shown: 'GLM / Z.ai',
+      note: ' (made automatically)',
+    });
+  });
+
   it('says who uses a login and what one sign-in covers', () => {
     expect(loginUse(login({ usedBy: [] }))).toBe('Not used yet');
     expect(loginUse(login({ usedBy: ['a', 'b'] }))).toBe('Used by 2 runtimes');
@@ -67,9 +76,7 @@ describe('how a login is worded', () => {
     expect(signedInSentence(3)).toBe('Signed in. 3 runtimes can launch now.');
   });
 
-  it('badges a login shared with the terminal or copied as an empty slot, and explains a copied slot', () => {
-    expect(terminalBadge(login({ sharedWithTerminal: true }))).toBe('Shared with the claude command');
-    expect(terminalBadge(login())).toBeNull();
+  it('badges a login copied as an empty slot, and explains it', () => {
     expect(slotBadge(login({ clonedFrom: 'mac' }))).toBe('Copied slot from mac');
     expect(
       loginExplanation(
@@ -107,6 +114,18 @@ describe('how a login is worded', () => {
     expect(loginGroups(list).map(group => [group.title, group.logins.map(entry => String(entry.id))])).toEqual([
       ['Needs sign-in', ['b']],
       ['Claude Code', ['a', 'off']],
+    ]);
+  });
+
+  it('keeps a login that is a key apart: it needs a key, there is nothing to sign in to', () => {
+    const waiting = { ...login().status, word: 'needs_sign_in' as const };
+    const list = loginList(
+      login({ id: 'glm', store: 'environment', status: waiting }),
+      login({ id: 'mine', status: waiting }),
+    );
+    expect(loginGroups(list).map(group => [group.title, group.logins.map(entry => String(entry.id))])).toEqual([
+      ['Needs sign-in', ['mine']],
+      ['Needs a key', ['glm']],
     ]);
   });
 

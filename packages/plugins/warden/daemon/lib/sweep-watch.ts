@@ -13,8 +13,8 @@
  * nothing is open), so a raise that landed late, in whatever order it and a resolve committed, is closed at the next healthy look.
  * A daemon starts with no completed sweep resolved, so the first sweep that completes also closes a notice the last run left.
  */
+import { zonedWords } from '@ferretry/std';
 import type { MachineEpisodeCloser, MachineEpisodePort } from './machine-notices.ts';
-import { pacificClockOf } from './time.ts';
 
 /** No completed step for this long, in a sweep that is running, is "no progress". */
 export const SWEEP_QUIET_MS = 5 * 60_000;
@@ -187,7 +187,7 @@ export class SweepWatch {
     if (finished > this.resolvedAt) {
       // Unconditional: whether anything is open is Asks' to say, and a raise that landed late is closed here at the next sweep.
       const closed = await this.write(async () => {
-        await this.ports.notices.resolveEpisodes(SWEEP_STUCK_REF, 'A sweep completed.');
+        await this.ports.notices.resolveEpisodes(SWEEP_STUCK_REF, 'A check completed.');
       });
       if (!closed) {
         this.ports.journal('warden.sweep_stuck_close_failed', {});
@@ -200,17 +200,18 @@ export class SweepWatch {
     if (this.standing) return;
     const quietMs = this.ports.pulse.quietMs();
     if (quietMs === undefined || quietMs < SWEEP_QUIET_MS) return;
-    const since = pacificClockOf(this.ports.nowMs() - quietMs);
+    const since = zonedWords(this.ports.nowMs() - quietMs, 'America/Los_Angeles', true);
     const minutes = SWEEP_QUIET_MS / 60_000;
     const raised = await this.write(async () => {
       await this.ports.notices.raiseOnce(
         SWEEP_STUCK_REF,
         {
-          title: 'Warden has made no progress',
-          subject: `Warden has made no progress for ${minutes} min since ${since}; restart the daemon if it stays.`,
-          why: `A Warden sweep has not finished a single step for ${minutes} minutes. A hung Warden is reported, not restarted: nothing was cancelled or replaced.`,
-          howToResolve:
-            'Restart the daemon if it stays stuck. This closes by itself once a later sweep completes successfully.',
+          title: 'Warden is stuck',
+          subject: `Warden has made no progress for ${minutes} min, since ${since}.`,
+          why: `Warden's check has made no progress for ${minutes} min. Restart Ferretry if it stays stuck.`,
+          context:
+            'A check has not finished a single step.\nA stuck Warden is reported, not restarted: nothing was cancelled or replaced.',
+          howToResolve: 'Restart Ferretry if it stays stuck. This closes by itself once a later check completes.',
           notice: true,
         },
         // The hang: the sweeps completed before it began name it, and this run's start keeps it apart from an earlier run's.

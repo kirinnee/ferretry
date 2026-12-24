@@ -38,7 +38,7 @@ export type StopKind =
   | 'not-paired';
 
 /** What the page's one main button does. */
-type StopAction = 'pair-again' | 'reload' | 'pair-new';
+type StopAction = 'pair-again' | 'reload' | 'look' | 'pair-new';
 
 export interface StopFacts {
   readonly kind: StopKind;
@@ -58,6 +58,8 @@ export interface StopFacts {
   readonly sameVersion?: string;
   /** For `needs-reload`: both sides are ONE build (equal stamps) yet disagree on a contract: a bug, not fixed by reload or update. */
   readonly sameBuild?: true;
+  /** For `needs-reload`: a reload was seen to bring the app this page runs again (`newer-app.ts`). */
+  readonly newerApp?: 'not-yet' | 'still-not-yet';
 }
 
 export interface MachineStop {
@@ -77,10 +79,24 @@ export interface MachineStop {
 
 /**
  * The repair for a machine on the same version number but an older build. `fy update` cannot do it: with equal versions
- * it answers "already up to date" (`updater.ts` `#refreshDefinition`). The preview installs as the nix profile entry
- * `preview` (`nix profile install …#preview`), which a refreshed upgrade moves to the newest build; then the daemon restarts.
+ * it answers "already up to date" (`updater.ts` `#refreshDefinition`). A real machine installs as the nix profile entry `v5`
+ * (`nix profile install …#v5`), which a refreshed upgrade moves to the newest build; then the daemon restarts. The name is `v5`,
+ * not `preview`: `#preview` is only the TEST build, and `upgrade preview` on a machine with no such entry finds nothing, restarts the
+ * old daemon and brings this page back (a dead end). A test machine uses `preview`: the hint below says so.
  */
-const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh preview && fy daemon restart';
+const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh v5 && fy daemon restart';
+
+/** Small, in front of the reference line, and only beside the nix command: the entry's name can differ, and a test build's is preview. */
+const ENTRY_NAME_HINT =
+  'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again.';
+
+/**
+ * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The words make
+ * no promise that the page opens by itself afterwards: by reading, a new connection reads the machine's version again
+ * (`daemon-client.ts` `onReconnect` → `#reread`) and `stopOf` finds no stop, but a reader showed that an idle page may stay, and how
+ * long it takes is not measured. So the page says: press Reload if it is still here.
+ */
+const runOn = (name: string): string => `Run this in a terminal on ${name}:`;
 
 const the = (machine: string | undefined): string => machine ?? 'that machine';
 
@@ -163,11 +179,15 @@ export function describeStop(facts: StopFacts): MachineStop {
       return {
         kind: 'needs-update',
         headline: `Update ${name} to keep using it`,
-        why: `This app is newer than ${name}. Run the command below on that machine, then reload here.`,
+        why: `This app is newer than ${name}. Update it, then press Reload if this page is still here.`,
+        next: runOn(name),
         // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
         command: facts.sameVersion === undefined ? UPDATE_DAEMON_COMMAND : UPDATE_SAME_VERSION_COMMAND,
         primary: { action: 'reload', label: 'Reload' },
-        reference: buildReference(facts.detail),
+        reference:
+          facts.sameVersion === undefined
+            ? buildReference(facts.detail)
+            : `${ENTRY_NAME_HINT} ${buildReference(facts.detail)}`,
       };
     case 'needs-reload':
       if (facts.sameBuild === true)
@@ -182,15 +202,25 @@ export function describeStop(facts: StopFacts): MachineStop {
         return {
           kind: 'needs-reload',
           headline: `This app and ${name} are different builds`,
-          why: `Both say version ${facts.sameVersion}, so the app cannot tell which one is older. Reload once to get the newest app. If this page comes back, ${name} is the older one: run the command below on it, then reload here. (\`fy update\` would say it is already up to date, because the version number is the same. If \`nix profile list\` shows the Ferretry entry under another name than "preview", use that name.)`,
+          why: `Both say version ${facts.sameVersion}, so the app cannot tell which is older. Reload once. If this page comes back, update ${name}.`,
+          next: runOn(name),
           command: UPDATE_SAME_VERSION_COMMAND,
           primary: { action: 'reload', label: 'Reload' },
+          reference: `${ENTRY_NAME_HINT} ${buildReference(facts.detail)}`,
+        };
+      if (facts.newerApp !== undefined)
+        return {
+          kind: 'needs-reload',
+          headline: 'The new app is not here yet',
+          why: `${name} is newer than this app, and a reload would bring this same app again for now.`,
+          next: `${facts.newerApp === 'still-not-yet' ? 'Looked just now: still not here. ' : ''}This page keeps looking and opens the new app when it is there. If that takes longer than half an hour, ${name} may run a build that has no app on this site.`,
+          primary: { action: 'look', label: 'Look now' },
           reference: buildReference(facts.detail),
         };
       return {
         kind: 'needs-reload',
         headline: `This app needs a reload to use ${name}`,
-        why: 'That machine is newer than this app. Reloading gets the new one.',
+        why: 'That machine is newer than this app. A reload gets the new app as soon as this site has it.',
         primary: { action: 'reload', label: 'Reload' },
         reference: buildReference(facts.detail),
       };
@@ -259,6 +289,13 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
  * link named (the stop belongs to a machine other than the selected one).
  */
 export const STOP_SETTINGS_HREF = '/settings?from=stop';
+
+/**
+ * Whether these facts are the machine being newer than this app, which a newer app from this site repairs. Not when both
+ * are one build, and not when nothing says which side is older: no newer app need ever come then.
+ */
+export const waitsForNewerApp = (facts: StopFacts): boolean =>
+  facts.kind === 'needs-reload' && facts.sameBuild === undefined && facts.sameVersion === undefined;
 
 /** Whether this address is the stop page's own link, which the recovery page must not redirect away from. */
 export const cameFromStop = (search: string): boolean => new URLSearchParams(search).get('from') === 'stop';

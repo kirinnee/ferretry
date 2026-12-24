@@ -271,6 +271,8 @@ export function harness(
     /** The machine's default runtime; `claude-default`, which is installed, unless a test says otherwise. */
     readonly defaultRuntime?: () => Promise<string | undefined>;
     readonly usage?: () => Promise<readonly { readonly agent: string; readonly atLimit?: boolean }[]>;
+    /** The zone the owner's device reported (Usage's `reportedTimeZone`); absent: none, so a time is said in UTC. */
+    readonly reportedZone?: () => string | undefined;
     readonly spawn?: (request: WardenSpawnRequest, call: number) => Promise<WardenSpawnFacts>;
     readonly reports?: Readonly<Record<string, string | undefined>>;
     readonly latest?: () => Promise<{ readonly reportId: string; readonly head: string } | undefined>;
@@ -278,6 +280,8 @@ export function harness(
     readonly verdicts?: () => Promise<readonly WardenEscalationVerdict[] | undefined>;
     /** Nodes whose agenda board cannot be read this sweep. */
     readonly unreadableBoards?: readonly string[];
+    /** Awaited by every board read, so a test can hold reads open and count how many are in flight. */
+    readonly boardRead?: (sessionId: string) => Promise<void>;
     /** Where a ferret's notification sits (its agenda home); absent, the port has no `homeOf`. */
     readonly homeOf?: (sessionId: string) => Promise<string>;
     /**
@@ -523,6 +527,7 @@ export function harness(
       defaultRuntime: async () => await (options.defaultRuntime ?? (async () => 'claude-default'))(),
     },
     usage: { accounts: async () => await (options.usage?.() ?? Promise.resolve([])) },
+    reportedZone: options.reportedZone ?? (() => undefined),
     verdicts: { recent: async () => await (options.verdicts?.() ?? Promise.resolve([])) },
     orphans: {
       sync: async (item, announce) => {
@@ -545,6 +550,7 @@ export function harness(
     attention: {
       ...(options.homeOf === undefined ? {} : { homeOf: options.homeOf }),
       board: async sessionId => {
+        await options.boardRead?.(sessionId);
         if (options.unreadableBoards?.includes(sessionId) === true) return undefined;
         return { sessionId, items: boards.get(sessionId) ?? [] };
       },

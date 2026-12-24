@@ -1,13 +1,14 @@
 import { describe, it } from 'bun:test';
 import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
 import should from 'should';
+import { DOCUMENT_REPLACED_REFUSAL } from '../../../daemon/pages/pairing-screen-guard.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import { type FerretBrowserGuard, pageRoutes, streamSocket } from '../../../daemon/pages/routes.ts';
 import { LiveWindowLedger } from '@ferretry/std/live-window';
 import { protectionWindows } from '../../../daemon/protection/windows.ts';
 import { callOf } from '../../support/call.ts';
 import { browserKernel } from '../../support/kernel.ts';
-import { Tabs } from '../../support/tabs.ts';
+import { cleanNavigation, Tabs } from '../../support/tabs.ts';
 
 /**
  * The ferret-keyed browser routes and the viewer stream, for a FERRET and for a person, over a page that shows a
@@ -90,6 +91,29 @@ describe('the ferret browser route, for a page showing a live pairing code', () 
       should(refused.message).not.containEql(FAKE_CODE);
     }
     should(tabs.calls.filter(call => /^(read|screenshot|pointer-highlight)/u.test(call))).eql([]);
+  });
+
+  it('should refuse a ferret’s read and screenshot over a document replaced during the call with its OWN sentence, and answer the next one', async () => {
+    for (const action of [{ action: 'read' }, { action: 'screenshot' }]) {
+      // Arrange — an ordinary redirect of the app's page: a new document, no code anywhere
+      const { tabs, app, routes } = await world();
+      let moved = false;
+      tabs.whileActing = acted => {
+        if (moved || !/^(read|screenshot)/u.test(acted)) return;
+        moved = true;
+        tabs.navigation.set(app.id, { ...cleanNavigation('https://app.example.test/', 0), seq: 3, documents: 2 });
+      };
+
+      // Act
+      const refused = await failure(routes['POST /v1/ferrets/:ferretId/browser'](request('agent', action)));
+      const next = await failure(routes['POST /v1/ferrets/:ferretId/browser'](request('agent', action)));
+
+      // Assert
+      should(refused.status).equal(409);
+      should(refused.message).equal(DOCUMENT_REPLACED_REFUSAL);
+      should(refused.message).not.equal(PAIRING_SCREEN_REFUSAL);
+      should(next.message).be.undefined();
+    }
   });
 
   it('should refuse a ferret’s read that was in flight while the page came to show a code', async () => {

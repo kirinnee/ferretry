@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { SshGrantAsksAdapter } from '../../../daemon/lib/ssh-keys/asks.ts';
 
 const ASK = 'A42';
-const card = { key: 'accounts.ssh-grant:F1:ss_00000001:0', subject: 's', context: 'c', howToResolve: 'h' };
+const card = {
+  key: 'accounts.ssh-grant:F1:ss_00000001:0',
+  ferretDoes: 'wants a key',
+  why: 'w',
+  context: 'c',
+  howToResolve: 'h',
+};
 
 function adapter(over: { raised?: unknown; show?: unknown; consumed?: boolean | Error } = {}) {
   const raises: unknown[] = [];
@@ -28,7 +34,10 @@ describe('the SSH key request’s ask', () => {
   test('raises a standing task under its own key and answers the ask’s id, or the refusal in words', async () => {
     const t = adapter();
     expect(await t.port.raise('F1', card)).toEqual({ ok: true, id: ASK });
-    expect(t.raises[0]).toMatchObject(['F1', { key: card.key, kind: 'task', standing: true, subject: 's' }]);
+    expect(t.raises[0]).toMatchObject([
+      'F1',
+      { key: card.key, kind: 'task', standing: true, ferretDoes: 'wants a key', why: 'w' },
+    ]);
     expect(await adapter({ raised: { ok: false, message: 'asks is off' } }).port.raise('F1', card)).toEqual({
       ok: false,
       message: 'asks is off',

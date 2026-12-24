@@ -197,7 +197,7 @@ describe('a ferret that died, and its lead', () => {
     // Assert
     const notices = await w.notices();
     should(notices).have.length(1);
-    should(notices[0]?.title).containEql('dead');
+    should(notices[0]?.title).containEql('Dead');
     should(await w.typedTo('dead')).eql([]);
   });
 

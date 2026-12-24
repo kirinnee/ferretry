@@ -89,10 +89,60 @@ test('a damaged reminder-zone.json reads as no zone, never the host zone; a repo
     fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), logins: fakeLogins() },
     config: { 'usage.yaml': BUDGETS },
   });
+  let again: Awaited<ReturnType<typeof h.restart>> | undefined;
   try {
+    // The zone is read as Usage starts, so the file is damaged BEFORE a start.
     h.state('usage').plant(REMINDER_ZONE_STATE, '{ garbage');
-    expect(await h.provided(UsagePort).reminderTimeZone()).toBeUndefined();
+    again = await h.restart();
+    expect(await again.provided(UsagePort).reminderTimeZone()).toBeUndefined();
+    expect(again.provided(UsagePort).reportedTimeZone()).toBeUndefined();
+  } finally {
+    await (again ?? h).stop();
+  }
+});
+
+test('reportedTimeZone answers only a zone a device really reported: never the computer’s own, never a read, and synchronously', async () => {
+  const h = await testHost({
+    plugins: [usage],
+    clock: fixedClock('2026-12-18T05:15:00Z'),
+    fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), logins: fakeLogins() },
+    config: { 'usage.yaml': BUDGETS },
+  });
+  try {
+    await h.runJob('usage-budget');
+    const port = h.provided(UsagePort);
+    // No device has reported: reminderTimeZone falls back to the computer's zone, reportedTimeZone says nothing.
+    expect(await port.reminderTimeZone()).toBeDefined();
+    expect(port.reportedTimeZone()).toBeUndefined();
+    const device = { kind: 'device', holder: 'dev_owner', capabilities: ['fleet.use'] } as const;
+    const body = { timeZone: 'America/Los_Angeles' };
+    expect((await h.request('POST', '/v1/usage/time-zone', { body, as: device })).status).toBe(200);
+    expect(port.reportedTimeZone()).toBe('America/Los_Angeles');
   } finally {
     await h.stop();
+  }
+});
+
+test('a stored zone is in reportedTimeZone soon after a fresh start, with no budget tick and no notice', async () => {
+  const h = await testHost({
+    plugins: [usage],
+    clock: fixedClock('2026-12-18T05:15:00Z'),
+    fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), logins: fakeLogins() },
+    config: { 'usage.yaml': BUDGETS },
+  });
+  let again: Awaited<ReturnType<typeof h.restart>> | undefined;
+  try {
+    const device = { kind: 'device', holder: 'dev_owner', capabilities: ['fleet.use'] } as const;
+    expect(
+      (await h.request('POST', '/v1/usage/time-zone', { body: { timeZone: 'Asia/Singapore' }, as: device })).status,
+    ).toBe(200);
+    again = await h.restart();
+    const port = again.provided(UsagePort);
+    // No job was run on the new host: only the start itself can have read the file.
+    for (let turn = 0; turn < 200 && port.reportedTimeZone() === undefined; turn += 1)
+      await new Promise(resolve => setTimeout(resolve, 5));
+    expect(port.reportedTimeZone()).toBe('Asia/Singapore');
+  } finally {
+    await (again ?? h).stop();
   }
 });

@@ -46,6 +46,8 @@ export interface PackCredentialFacts {
   readonly budget?:
     | {
         readonly level: 'ok' | 'over_trigger' | 'over_hard';
+        /** The zone its periods are counted in: a refusal words the end in it. */
+        readonly timeZone?: string | undefined;
         readonly daily?: BudgetPeriodFacts | undefined;
         readonly weekly?: BudgetPeriodFacts | undefined;
         /** Some use is not counted: what the budget shows is a floor. */

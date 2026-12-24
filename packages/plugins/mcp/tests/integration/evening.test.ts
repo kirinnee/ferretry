@@ -36,7 +36,8 @@ test('the daemon job reads OAuth expiry metadata, raises the machine ask, and ke
     const rows = (await asks.find({ in: 'machine' })).rows;
     expect(rows).toHaveLength(1);
     const ask = await asks.show(rows[0]!.id);
-    expect(ask?.title).toBe('Sign in before bed: linear ends 1:59 AM');
+    expect(ask?.title).toBe('Sign in tonight: linear');
+    expect(ask?.why).toContain('linear ends Fri, Dec 18, 1:59 AM PST');
     const ledger = JSON.parse(h.state('mcp').raw(MCP_EVENING_STATE)!);
     expect(ledger.nights[0]?.sent).toBe(true);
     expect(JSON.stringify(ask)).not.toContain([...w.secrets.entries.values()][0]!);

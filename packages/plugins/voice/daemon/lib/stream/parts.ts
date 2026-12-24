@@ -7,6 +7,7 @@ import type { ContextPart } from './correct.ts';
 import type { SendMessage } from './send-now.ts';
 import type { KeptEntry } from './kept.ts';
 import type { KeywordPort } from './keyword-spotter.ts';
+import type { ShortWordsPart } from './lone-turns.ts';
 import type { CodecPort } from './opus.ts';
 
 /** What the stream needs from the rest of the daemon. Everything outside the audio is a port, so each is faked in tests. */
@@ -48,6 +49,8 @@ export interface StreamParts extends ContextPart {
   readonly prints?: PrintKeep;
   /** Opens this stream's keyword spotter (`undefined`: off, or this machine has none). Absent in a suite. */
   readonly spotter?: () => Promise<KeywordPort | undefined>;
+  /** What a turn that is only a noise is judged by; absent in a suite, where every turn is sent. */
+  readonly shortWords?: ShortWordsPart | undefined;
   /** Called once when the stream is over, whatever ended it. */
   readonly onEnd: () => void;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };

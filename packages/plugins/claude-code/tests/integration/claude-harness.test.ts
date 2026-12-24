@@ -2874,6 +2874,30 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     });
   });
 
+  test('a screen older than the transcript is never the next block: replies that landed since are not drafted again', async () => {
+    let shown = pane(screen('● Let me look around first.'));
+    const { harness, writeHome } = build({ replyPane: async () => shown });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    const at = (second: number) => `2026-12-17T10:00:0${second}.000Z`;
+    await writeHome(TRANSCRIPT, `${user(at(0))}\n`);
+    expect((await harness.replyDraft(FERRET, live))?.id).toBe(`${at(0)}:0`);
+    // Two replies land before the pane is painted again: the first still stands on it.
+    const landed = [user(at(0)), assistant(at(3), 'Let me look around first.'), assistant(at(4), 'Two files here.')];
+    await writeHome(TRANSCRIPT, `${landed.join('\n')}\n`);
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane(screen('● Two files here.'));
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane(screen('● Now the tests'));
+    expect(await harness.replyDraft(FERRET, live)).toEqual({ id: `${at(0)}:2`, turn: at(0), text: 'Now the tests' });
+    // The person's next message is in the transcript, and the last answer is still on the screen.
+    shown = pane(screen('● Now the tests are green.'));
+    await writeHome(
+      TRANSCRIPT,
+      `${[...landed, assistant(at(6), 'Now the tests are green.'), user(at(7))].join('\n')}\n`,
+    );
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+  });
+
   test('a block the transcript already opens has landed, even through the mask, and is not drafted again', async () => {
     const { harness, writeHome } = build({
       replyPane: async () => pane(screen('● the key is ******, noted', '', '  and more words')),

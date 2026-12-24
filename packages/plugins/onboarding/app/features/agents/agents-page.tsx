@@ -38,6 +38,7 @@ import {
   withProvider,
   withTickedRows,
 } from './agents-model.ts';
+import { signsInHere } from '../sign-in/sign-in-model.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
 import { InstallFailure } from './install-failure.ts';
 import { InstallProgressList } from './install-progress.tsx';
@@ -579,7 +580,7 @@ export function AgentsPage({
       />
       {/* The summary sits in the page, just above the footer: the shell has no slot beside the action row for it. */}
       <p className="m-0 mt-3 text-cell text-muted" role="status" data-agent-status="">
-        {statusLine(pick, providers, installed, hosts)}
+        {statusLine(pick, providers, installed, hosts, signsInHere)}
       </p>
       {empty ? (
         <p className="m-0 mt-1 text-cell text-muted" role="status" data-agent-none="">

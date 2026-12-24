@@ -1,3 +1,4 @@
+import { compactAtUnused } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
@@ -50,11 +51,14 @@ export default {
         const id = tryParseSessionId(ferret);
         const summary = id === undefined ? undefined : await ferrets.get(id);
         if (summary === undefined) return undefined;
+        const own = await ferrets.compactAt?.(summary.id, caller === undefined ? undefined : parseSessionId(caller));
+        const unused = typeof own === 'number' ? compactAtUnused(own) : undefined;
         return {
-          own: await ferrets.compactAt?.(summary.id, caller === undefined ? undefined : parseSessionId(caller)),
+          own,
           accountDefault: undefined,
           window: undefined,
           running: summary.state !== 'stopped',
+          ...(unused !== undefined && summary.notice?.includes(unused) === true ? { unused } : {}),
         };
       },
       write: async (ferret, value, _at, caller) => {

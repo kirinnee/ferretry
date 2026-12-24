@@ -11,6 +11,7 @@
 import { QUOTA_NO_NUMBERS_NOTES } from '../../contract/index.ts';
 import type { LoginStatusWord, ProviderQuotaReading, ProviderQuotaWindow } from '../../contract/index.ts';
 import { cn } from '../ui.ts';
+import { usageReadAgo } from '../lib/logins-view.ts';
 import { formatQuotaMoney, quotaResetsIn } from '../lib/quota-text.ts';
 
 interface AccountStatusDefinition {
@@ -101,6 +102,7 @@ function unknownReason(reading: ProviderQuotaReading): string {
  * measured: a window with no share used has no bar.
  */
 export function ProviderQuota({ reading, now }: ProviderQuotaProps) {
+  const readAgo = usageReadAgo(reading.at, now);
   return (
     <div className="flex flex-col gap-1 text-meta" data-provider-quota={reading.via}>
       {reading.windows.map(window => (
@@ -148,6 +150,11 @@ export function ProviderQuota({ reading, now }: ProviderQuotaProps) {
         </p>
       ) : reading.note === undefined ? null : (
         <p className="m-0 text-faint">{reading.note}</p>
+      )}
+      {readAgo === null || reading.via === 'unknown' ? null : (
+        <p className="m-0 text-muted" data-provider-quota-age="">
+          {readAgo}
+        </p>
       )}
       {reading.exhausted && reading.via === 'endpoint' ? (
         <p className="m-0 font-semibold text-err">At its limit — the provider says this login can do no more now.</p>

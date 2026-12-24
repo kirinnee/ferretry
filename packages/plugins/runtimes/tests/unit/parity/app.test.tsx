@@ -743,19 +743,17 @@ describe('the machine-setup views the half builds (the first run’s steps and E
     }
   });
 
-  it('Copy settings from another machine says it comes later, and offers nothing to press', async () => {
+  it('Copy settings from another machine asks to pair one first when this browser has no other machine', async () => {
     await at('/d/d1/settings/runtimes/transfer');
     const half = app.build?.({ manifest, client: daemon(LISTED) });
     const root = await draw<SettingsProps>(
       half?.settings.transfer,
       {},
-      r => r.querySelector('[data-copy-settings]') !== null,
-      'the Export & copy tab drew its Copy part',
+      r => r.querySelector('[data-copy-source]') !== null,
+      'the Export & copy tab drew the Copy source step',
     );
-    expect(text(root, '[data-copy-later]')).toBe(
-      'Copying a setup from another computer comes later. Sign in on this computer instead.',
-    );
-    expect(root.querySelector('[data-copy-source]')).toBeNull();
-    expect(root.querySelector('[data-copy-settings] button')).toBeNull();
+    expect(text(root, '[data-copy-no-sources]')).toContain('Pair another machine first');
+    // With nothing to copy from there is nothing to press: no Review button is drawn.
+    expect(root.querySelector('[data-copy-read]')).toBeNull();
   });
 });

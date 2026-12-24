@@ -31,7 +31,7 @@ export default {
         warn: (message, fields) => log.warn(message, fields),
       },
     });
-    kernel.lifecycle.onStop(() => void speaker.unload());
+    kernel.lifecycle.onStop(() => void speaker.unload('stopping'));
     f.late.speaker = speaker satisfies SpeakerEmbedder;
     return undefined;
   },

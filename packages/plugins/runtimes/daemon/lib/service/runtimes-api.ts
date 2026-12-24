@@ -56,6 +56,8 @@ export interface RuntimesApiDeps {
   currentName?(former: string): Promise<string | undefined>;
   /** The harnesses installed here (`derived-runtimes.ts`): a login that drives both CLIs runs the first installed. Absent: not known. */
   installed?(): readonly HarnessKind[] | undefined;
+  /** The tool each login's runtime has while nothing can be said of that tool (`derived-runtimes.ts`), as of the same lookup. */
+  standing?(): ReadonlyMap<string, HarnessKind> | undefined;
   /** Looks the harness commands up ahead of reading `installed`, the way the catalogue's read does, so both see the same CLIs. Absent: nothing to look up. */
   primeInstalled?(): Promise<void>;
   /**
@@ -125,7 +127,8 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
   const isInstalled = (harness: string): boolean => {
     const kind = kindOrUndefined(harness);
     const installed = deps.installed?.();
-    return kind === undefined || installed === undefined || installed.includes(kind);
+    if (kind === undefined || installed === undefined || installed.includes(kind)) return true;
+    return [...(deps.standing?.()?.values() ?? [])].includes(kind);
   };
 
   type Read = { readonly summary: RuntimeSummary } | { readonly refusal: Extract<ResolveResult, { ok: false }> };
@@ -146,6 +149,7 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
       modelSets: new Map(),
       logins: [...logins.values()],
       installed: deps.installed?.(),
+      standing: deps.standing?.(),
       withoutRuntime: deps.withoutRuntime?.(),
       ...from,
       ...(launch === undefined ? {} : { launch }),
@@ -193,7 +197,10 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
     } else if (login === undefined) {
       launch = { available: false, reason: `Login ${file.login} does not exist` };
     } else if (login.status.word === 'needs_sign_in') {
-      launch = { available: false, reason: `Login ${file.login} needs sign-in` };
+      launch = {
+        available: false,
+        reason: `Login ${file.login} needs ${login.store === 'environment' ? 'a key' : 'sign-in'}`,
+      };
     } else if (supportedKindOfKey(harness) === undefined) {
       // Installed or not, a harness Runtimes has no behaviour for is refused by name and never started as Claude.
       launch = { available: false, reason: unsupportedHarnessSentence(harness) };
@@ -280,8 +287,13 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
         const renamed = current === undefined ? undefined : runtimes.get(current);
         if (current === undefined || renamed === undefined) {
           // A runtime a login derives is there only while that login is signed in: say so, not "does not exist".
-          if (logins.get(named)?.status.word === 'needs_sign_in')
-            return { ok: false, refusal: 'not_signed_in', sentence: `Login ${named} needs sign-in` };
+          const login = logins.get(named);
+          if (login?.status.word === 'needs_sign_in')
+            return {
+              ok: false,
+              refusal: 'not_signed_in',
+              sentence: `Login ${named} needs ${login.store === 'environment' ? 'a key' : 'sign-in'}`,
+            };
           return { ok: false, refusal: 'unknown', sentence: `no runtime ${named} exists on this machine` };
         }
         wanted = RuntimeIdSchema.parse(current);

@@ -129,6 +129,13 @@ export interface DaemonClientOptions {
    */
   readonly rereadAfterMs?: readonly number[];
   /**
+   * How long (ms) from the first ask a plugin list that fails ON THE WAY (a session closed, a carrier that dropped, no
+   * answer) is told as nothing yet: the app stays "loading" and asks again at once. Only then is it unreadable. What the
+   * daemon ANSWERED is told at once: a refusal, another protocol, any status, a damaged list. Default: 10 s; 0 tells the
+   * first failure.
+   */
+  readonly openingGraceMs?: number;
+  /**
    * The waits (ms) before the live event feed is dialled again after it closed or did not open in time, one per failed
    * dial in a row (the last repeats), each a jittered part of its step. The feed is the machine's "Online": it must come
    * back by itself, not wait for a request that happens to open a new session. Default: 1 s doubling to 15 s. An empty
@@ -256,6 +263,12 @@ function refusal(answer: TransportAnswer): DaemonCallError {
 /** 1 s doubling to 30 s: a read that failed is asked again until it answers. */
 const DEFAULT_REREAD_AFTER_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 
+/** How long a list that fails on the way stays "loading" (`openingGraceMs`). */
+const OPENING_GRACE_MS = 10_000;
+
+/** The waits between those quick asks: at once, then up to one in 2 s, so a daemon that is off is not hammered. */
+const OPENING_ASK_MS: readonly number[] = [0, 250, 500, 1_000, 2_000];
+
 /**
  * 1 s doubling to 15 s: a feed that closed or never opened is dialled again until it opens. The cap is what a machine
  * that is truly down costs (one dial per ~8 s on average, full jitter); a link that came back is not waited for, because
@@ -350,6 +363,9 @@ export class DaemonClient {
   /** Failed reads in a row, and the pending re-read's timer; both reset by an answered read. */
   #failedReads = 0;
   #rereadTimer: ReturnType<typeof setTimeout> | undefined;
+  readonly #openingGraceMs: number;
+  /** The asks since the first one with no answer yet: how many failed on the way, what the last one failed with, and the end of the grace. */
+  #opening: { readonly timer: ReturnType<typeof setTimeout>; failures: number; failed?: Inventory } | undefined;
   /** The read in flight was started by a recovery signal (`retryNow`): a further signal is the same news. */
   #recovering = false;
   /** A recovery signal that arrived while another read was in flight: asked once when that read settles. */
@@ -379,6 +395,7 @@ export class DaemonClient {
     this.#transport = options.transport;
     this.#surfaces = options.surfaces;
     this.#rereadAfterMs = options.rereadAfterMs ?? DEFAULT_REREAD_AFTER_MS;
+    this.#openingGraceMs = options.openingGraceMs ?? OPENING_GRACE_MS;
     this.#bootstrapDeadlineMs = options.bootstrapDeadlineMs;
     this.#feedRedialMs = options.feedRedialMs ?? DEFAULT_FEED_REDIAL_MS;
     this.#feedOpenDeadlineMs = options.feedOpenDeadlineMs;
@@ -433,6 +450,7 @@ export class DaemonClient {
     this.#stopReconnect?.();
     if (this.#rereadTimer !== undefined) clearTimeout(this.#rereadTimer);
     this.#rereadTimer = undefined;
+    this.#endOpening();
     for (const open of this.#sockets) open.socket.close();
     this.#sockets.clear();
   }
@@ -867,6 +885,7 @@ export class DaemonClient {
 
   async #read(): Promise<void> {
     const read = ++this.#readCount;
+    this.#beginOpening();
     const listing = within(
       signal => this.#transport.request({ method: 'GET', path: parseRouteKey(INVENTORY_ROUTE).path, signal }),
       this.#bootstrapDeadline(),
@@ -880,7 +899,49 @@ export class DaemonClient {
       if (isDeviceRefusal(error)) this.#refuse();
       else if (isDaemonReplaced(error)) this.#refuse(REPLACED);
       inventory = unreadableBecause(error);
+      if (this.#stillOpening(inventory)) return;
     }
+    this.#told(inventory, read);
+  }
+
+  /**
+   * The grace of an ask nothing worse than "loading" is on the screen for. At its end the last failure is told, even while
+   * an ask still waits for its answer (one that comes later replaces it like any re-read); with none yet, that ask tells its own.
+   */
+  #beginOpening(): void {
+    if (this.#opening !== undefined || this.#inventory?.kind === 'unreadable') return;
+    if (this.#stopped || this.#openingGraceMs <= 0 || this.#rereadAfterMs.length === 0) return;
+    const timer = setTimeout(() => {
+      const failed = this.#opening?.failed;
+      this.#endOpening();
+      if (failed !== undefined) this.#told(failed, this.#readCount);
+    }, this.#openingGraceMs);
+    this.#opening = { timer, failures: 0 };
+  }
+
+  /**
+   * Whether a read that failed on the way is no verdict yet: then nothing is told, and the list is asked again at once.
+   * The session closing as the page opens (a reload, a tab opened again) is the ordinary case; the next ask gets a
+   * session of its own.
+   */
+  #stillOpening(failed: Inventory): boolean {
+    const opening = this.#opening;
+    if (opening === undefined || this.#stopped || this.#refused) return false;
+    if (failed.kind === 'unreadable' && failed.versionUnsupported === true) return false;
+    this.#rereadIn(OPENING_ASK_MS[Math.min(opening.failures, OPENING_ASK_MS.length - 1)] as number);
+    opening.failures += 1;
+    opening.failed = failed;
+    return true;
+  }
+
+  #endOpening(): void {
+    if (this.#opening !== undefined) clearTimeout(this.#opening.timer);
+    this.#opening = undefined;
+  }
+
+  /** What the client knows of the daemon's plugins from now on, and everyone who waits for it hears it. */
+  #told(inventory: Inventory, read: number): void {
+    this.#endOpening();
     if (this.#stopped) return;
     this.#provisional = false;
     this.#inventory = inventory;
@@ -925,6 +986,11 @@ export class DaemonClient {
       this.#failedReads += 1;
       this.#earlyUsed = false;
     }
+    this.#rereadIn(wait);
+  }
+
+  #rereadIn(wait: number): void {
+    if (this.#rereadTimer !== undefined) clearTimeout(this.#rereadTimer);
     this.#rereadTimer = setTimeout(() => {
       this.#rereadTimer = undefined;
       if (this.#reading !== undefined || this.#stopped) return;

@@ -27,7 +27,9 @@ export function ConfigIssueList({ issues }: { readonly issues: readonly ConfigIs
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="sr-only">{issue.severity === 'error' ? 'Error' : 'Warning'}: </span>
             <PanelPath value={issueLocation(issue)} className="text-meta text-fg" />
-            <span className="min-w-0 break-words text-ui leading-base text-fg">{issue.message}</span>
+            <span className="min-w-0 whitespace-pre-wrap break-words text-ui leading-base text-fg">
+              {issue.message}
+            </span>
             {issue.fix === undefined ? null : (
               <span className="min-w-0 break-words text-meta leading-base text-muted">{issue.fix}</span>
             )}

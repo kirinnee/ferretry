@@ -132,6 +132,8 @@ for (const [key, path, ferrets] of [
 ] as const) {
   test(`${key} answers 8 KiB or more as gzip of the plain answer, with no word of an input card's target`, async () => {
     const store = new StubAsksV2Store();
+    // The input card's words are what an answer must never hold: no part of Ferretry raises them.
+    store.anyWords = true;
     // A paste card on every board among many asks: 19 a ferret (the roll-up carries 20 a ferret), 8 long ones on the machine's.
     for (const ferret of ferrets) await fill(store, ferret, ferret === undefined ? 8 : 19);
     const read = world(store);
@@ -150,6 +152,8 @@ for (const [key, path, ferrets] of [
 
   test(`${key} leaves a small answer plain`, async () => {
     const store = new StubAsksV2Store();
+    // The input card's words are what an answer must never hold: no part of Ferretry raises them.
+    store.anyWords = true;
     await ordinary(store, ferrets[0], 1);
     const read = world(store);
     const small = await read(path);

@@ -19,16 +19,16 @@ export class MachineReadingNotice {
       await this.notices.raiseOrUpdate(
         MACHINE_READING_REF,
         {
-          title: 'The machine pressure reading is missing',
-          subject: 'Warden paused its optional investigations',
-          why: 'The machine pressure sampler did not return a usable reading.',
-          howToResolve: 'This notice clears automatically when a usable pressure reading returns.',
+          title: 'Warden cannot read the machine’s load',
+          subject: 'The check of how busy the machine is gave no usable reading.',
+          why: 'Warden paused its extra checks until the reading is back. Nothing to do.',
+          howToResolve: 'Nothing to answer. This clears by itself when a usable reading returns.',
           notice: true,
         },
         [MACHINE_READING_REF],
       );
     } else {
-      await this.notices.resolve(MACHINE_READING_REF, 'The machine pressure reading is available again.');
+      await this.notices.resolve(MACHINE_READING_REF, 'The machine’s load can be read again.');
     }
     this.raised = missing;
   }

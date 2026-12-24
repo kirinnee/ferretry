@@ -6,7 +6,8 @@ import {
   type AskState,
   RaiseKeySchema,
   RequestLine,
-  clipText,
+  clipAtWord,
+  clipLines,
   closeRequest,
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
@@ -14,9 +15,11 @@ import type { NoticesState } from '../../../contract/index.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 import {
   ENDED_HOW_TO_RESOLVE,
+  endedContext,
   endedSubject,
   endedWhy,
-  restoredSubject,
+  type LoginWords,
+  restoredWords,
   subscriptionReminder,
   tokenReminder,
 } from './wording.ts';
@@ -55,7 +58,7 @@ const EVERY_STATE: readonly AskState[] = ['open', 'answered', 'dismissed', 'arch
 /** The most a title and a reason may say (the contract's own limits), so a long login name never fails a raise. */
 const MAX_TITLE = 240;
 const MAX_WHY = 2_048;
-const oneLine = (text: string): string => clipText(text.replaceAll(/\s+/gu, ' ').trim(), MAX_TITLE);
+const oneLine = (text: string): string => clipAtWord(text, MAX_TITLE);
 
 /** The id of a raise: the key, the words and the key's latest ask (id and state), so a re-word or a raise after a close is new. */
 const raiseRequestId = (key: string, words: string, latest: Pick<AskRow, 'id' | 'state'> | undefined): string =>
@@ -95,11 +98,8 @@ interface MutableMemory {
   subscriptionReminded: Record<string, number>;
 }
 
-/** The words of one item: its title (one line) and its reason. */
-interface Words {
-  readonly subject: string;
-  readonly why: string;
-}
+/** The words of one item: its title (one line), the first line of its reason and its details. */
+type Words = LoginWords;
 
 /**
  * The "a login ended" notice and its reminders. A pass is a LEVEL read: it states what should be on the machine agenda and
@@ -110,7 +110,7 @@ interface Words {
  * under the `logins.` namespace. Nothing here holds a credential, a token or a code: it reads names, counters and dates.
  */
 export class LoginNotices {
-  /** The last `waiting` count seen per ended entry, so the closing line can say "N ferrets resumed". In memory only: a restart loses a count, never an item. */
+  /** The last `waiting` count seen per ended entry, so the closing line can say "N ferrets waited for it". In memory only: a restart loses a count, never an item. */
   readonly #lastWaiting = new Map<string, number>();
   /** Keys a failure was already warned about: one line per key, not one per pass. Cleared for a key when it works. */
   readonly #warned = new Set<string>();
@@ -276,7 +276,7 @@ export class LoginNotices {
         asks,
         key,
         latest,
-        { subject: endedSubject(row), why: endedWhy(reason) },
+        { subject: endedSubject(row), why: endedWhy(row), context: endedContext(row, reason) },
         BLOCKING_URGENCY,
         ENDED_HOW_TO_RESOLVE,
       );
@@ -285,7 +285,8 @@ export class LoginNotices {
         .oneOff?.({
           key,
           title: oneLine(endedSubject(row)) || 'Login',
-          premise: clipText(endedWhy(reason).trim(), MAX_WHY) || 'Login',
+          premise: clipLines(endedWhy(row), MAX_WHY) || 'Login',
+          context: endedContext(row, reason),
           after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
           urgency: BLOCKING_URGENCY,
         })
@@ -306,19 +307,24 @@ export class LoginNotices {
     howToResolve: string | null,
   ): Promise<AskId> {
     const title = oneLine(words.subject);
-    const why = clipText(words.why.trim(), MAX_WHY);
+    const why = clipLines(words.why, MAX_WHY);
     return await asks.raise(
       {
         kind: 'notice',
         title: title === '' ? 'Login' : title,
         why: why === '' ? title || 'Login' : why,
+        ...(words.context === undefined ? {} : { context: words.context }),
         ...(howToResolve === null ? {} : { howToResolve }),
         urgency,
         about: ABOUT,
         raisedBy: 'daemon',
       },
       {
-        requestId: raiseRequestId(key, `${title}\u0000${why}\u0000${String(urgency)}`, latest),
+        requestId: raiseRequestId(
+          key,
+          `${title}\u0000${why}\u0000${words.context ?? ''}\u0000${String(urgency)}`,
+          latest,
+        ),
         raiseKey: RaiseKeySchema.parse(key),
         mode: 'standing',
       },
@@ -331,15 +337,8 @@ export class LoginNotices {
     if (latest === undefined || latest.state !== 'open') return false;
     let id: AskId = latest.id;
     if (key.startsWith(ENDED_PREFIX)) {
-      const resumed = this.#lastWaiting.get(key);
-      id = await this.#standing(
-        asks,
-        key,
-        latest,
-        { subject: restoredSubject(row, resumed), why: 'This login works again.' },
-        1,
-        null,
-      );
+      const waited = this.#lastWaiting.get(key);
+      id = await this.#standing(asks, key, latest, restoredWords(row, waited), 1, null);
     }
     await asks.close(id, { reason: 'withdrawn' }, { requestId: `logins.close:${id}` });
     this.#lastWaiting.delete(key);
@@ -398,16 +397,20 @@ export class LoginNotices {
       return 0;
     }
     const title = oneLine(words.subject);
-    const why = clipText(words.why.trim(), MAX_WHY);
+    const why = clipLines(words.why, MAX_WHY);
     await asks.notify(
       {
         title: title === '' ? 'Login' : title,
         why: why === '' ? title || 'Login' : why,
+        ...(words.context === undefined ? {} : { context: words.context }),
         howToResolve: ENDED_HOW_TO_RESOLVE,
         about: ABOUT,
         raisedBy: 'daemon',
       },
-      { requestId: raiseRequestId(key, `${title}\u0000${why}`, undefined), raiseKey: RaiseKeySchema.parse(key) },
+      {
+        requestId: raiseRequestId(key, `${title}\u0000${why}\u0000${words.context ?? ''}`, undefined),
+        raiseKey: RaiseKeySchema.parse(key),
+      },
     );
     said[row.id] = anchor;
     return 1;

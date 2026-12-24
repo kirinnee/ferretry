@@ -121,6 +121,8 @@ function register({
     // An investigation is priced from its OWN analytics row — one keyed read per investigation, never a read of the
     // whole history per item. Unpriced (or Usage off) is `undefined`, and the sweep asks again for a day.
     costs: { costUsd: async investigator => await host.usage()?.sessionCostUsd?.(investigator) },
+    // The zone a device really reported (memory only): a message that names a time says it there. None: UTC, named.
+    reportedZone: () => host.usage()?.reportedTimeZone?.(),
     feed: { board: async ferret => await agenda.feed(ferret) },
     fleet: {
       fleet: async () => {
@@ -206,7 +208,12 @@ function register({
       const { armed, state, since, sentence } = await late.selfWatch.read();
       // The Warden's own open notices, read from Asks now; a read that fails says nothing (unknown), never "none".
       const notices = scope === undefined ? await agenda.openMachineNotices().catch(() => undefined) : undefined;
-      const seen = notices === undefined ? view : { ...view, notices: [...notices] };
+      const ferretNotices = scope === undefined ? await agenda.openFerretNotices().catch(() => undefined) : undefined;
+      const seen = {
+        ...view,
+        ...(notices === undefined ? {} : { notices: [...notices] }),
+        ...(ferretNotices === undefined ? {} : { ferretNotices: [...ferretNotices] }),
+      };
       return armed
         ? {
             ...seen,

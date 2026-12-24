@@ -18,9 +18,10 @@ case "${1:-}" in
   ;;
 esac
 
-# `claude auth login --claudeai`, as claude-code 2.1.281 prints it on Linux: the link wrapped in an
+# `claude auth login --claudeai`, as claude-code prints it on Linux (2.1.281; the refusal is 2.1.353's): the link wrapped in an
 # OSC 8 hyperlink, then a prompt with no newline. A code shaped `<code>#<state>` writes a fake login
-# where the real CLI writes it — `.credentials.json` in the config directory — and anything else gets
+# where the real CLI writes it — `.credentials.json` in the secure storage directory when one is named, else in the
+# config directory — and anything else gets
 # the real CLI's refusal and keeps waiting.
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
   [ -n "${FY_E2E_FAKE_CLAUDE_LOG:-}" ] && printf '%s\t-\t%s\n' "$(pwd)" "$*" >>"${FY_E2E_FAKE_CLAUDE_LOG}"
@@ -31,7 +32,7 @@ if [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
   while IFS= read -r pasted; do
     case "${pasted}" in
     ?*'#'?*)
-      config="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
+      config="${CLAUDE_SECURESTORAGE_CONFIG_DIR:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
       mkdir -p "${config}"
       expires=$((($(date +%s) + 3600) * 1000))
       printf '{"claudeAiOauth":{"accessToken":"fake-e2e-access","refreshToken":"fake-e2e-refresh","expiresAt":%s,"scopes":["user:inference"]}}' \
@@ -39,7 +40,7 @@ if [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
       printf 'Login successful.\n'
       exit 0
       ;;
-    *) printf 'Invalid code. Please make sure the full code was copied.\n' >&2 ;;
+    *) printf "That doesn't look like the full code. Copy all of it, including the # in the middle.\n" >&2 ;;
     esac
   done
   exit 1
@@ -48,7 +49,8 @@ fi
 sid=""
 prev=""
 for arg in "$@"; do
-  [ "${prev}" = "--session-id" ] && sid="${arg}"
+  # A resumed conversation goes on in its own file, as the real CLI does.
+  { [ "${prev}" = "--session-id" ] || [ "${prev}" = "--resume" ]; } && sid="${arg}"
   prev="${arg}"
 done
 [ -n "${sid}" ] || sid="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || date +%s)"

@@ -27,6 +27,7 @@ import {
 } from '../../../contract/index.ts';
 import { CodexRollouts } from '../../adapters/rollouts.ts';
 import type { HarnessLocation, HarnessProbe, HarnessUpdateSubsystem } from '../../lib/update/index.ts';
+import type { CodexLoginProvider } from '@ferretry/plugin-logins/contract';
 import type { CodexProtocolThreads } from '../../../contract/protocol-route.ts';
 import type { CodexEvent } from '../../lib/app-server/events.ts';
 import type { CodexView } from '../../lib/app-server/view.ts';
@@ -77,6 +78,10 @@ export interface CodexHarnessOptions {
   readonly fastVerified?: (model: string | undefined) => Promise<boolean>;
   /** The `fy` Ferretry's tools server runs as in every launch (default `fy`, found on the ferret's PATH). */
   readonly fyCommand?: string;
+  /** Whether ANOTHER `fy` lies in a usual place besides the pane's own: only then a launch pins the pane's PATH over Codex's shell snapshot (`lib/pane-path.ts`). Absent or unsure: no. */
+  readonly anotherFy?: { where(): Promise<string | undefined> };
+  /** Whether the Codex program has its own bubblewrap beside it (`codex-resources/bwrap`): proved by a file look. Absent: no. */
+  readonly bwrapBeside?: (executable: string) => Promise<boolean>;
   /**
    * The channel a launch on this runtime runs on, read FRESH at every start, resume and revive (`resolveChannel`, decision D1):
    * `protocol` runs an app-server in the pane with the TUI joined to it. Absent, or an answer that fails or is not one of the
@@ -84,9 +89,19 @@ export interface CodexHarnessOptions {
    */
   readonly channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>;
   /**
+   * The model provider and key a launch's LOGIN has of its own, read FRESH at every start, resume and revive from the template Logins
+   * publishes (`LoginsApi.environmentTemplates`; `login` names it, else the runtime's own). `undefined`: none, a `withheld` template, or a
+   * login that is not an environment login. A read that fails is the same as none and is said in the log, never refused. Absent: none.
+   */
+  readonly loginProvider?: (
+    login: string | undefined,
+    runtime: string | undefined,
+  ) => Promise<CodexLoginProvider | undefined>;
+  /**
    * Whether the owner said yes to Ferretry's own report hooks (`lib/signal-hook.ts`), asked at every launch. Only a yes adds
-   * them: Codex stops at "Hooks need review" on a hook nobody trusted, before it takes the ferret's task, and hook trust is
-   * the owner's to give (docs/harness-dialogs.md). Absent: no yes is held, and a launch carries none of them.
+   * them, together with the trust entry of exactly those four: Codex stops at "Hooks need review" on a hook nobody trusted,
+   * before it takes the ferret's task, and hook trust is the owner's to give (docs/harness-dialogs.md). Absent: no yes is
+   * held, and a launch carries none of them.
    */
   readonly signalHooksTrusted?: () => boolean;
 }

@@ -15,6 +15,12 @@
  * Pure: strings in, strings out.
  */
 import { isLoopbackHost } from './address.ts';
+import {
+  codexProviderArgs,
+  codexProviderModelArgs,
+  PROVIDER_URL_PLACEHOLDER,
+  templatePlaceholders,
+} from '../../../contract/codex-provider.ts';
 import { z } from 'zod';
 import { EnvNameSchema } from './config.ts';
 
@@ -104,18 +110,11 @@ export function cloudCredentialSentence(reference: CloudCredentialReference): st
  */
 const CODEX_BUILT_IN_PROVIDERS = ['openai', 'ollama', 'lmstudio', 'amazon-bedrock'] as const;
 
-/** The one `wire_api` Codex accepts: `chat` was removed in 2026 (docs/provider-presets.md). */
-const CODEX_WIRE_API = 'responses' as const;
-
 const PROVIDER_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 
-/** A `{VARIABLE}` placeholder in a base URL, filled from the login's own plain variables at launch. */
-const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/gu;
-
-/** The placeholders a template names, in order of first appearance. */
-export function templatePlaceholders(template: string): readonly string[] {
-  return [...new Set([...template.matchAll(PLACEHOLDER)].map(match => match[1] as string))];
-}
+// The launch flags of a provider (and the placeholder rule they share with this schema) live in ONE pure file of the Logins
+// contract: the wrapper and a ferret's start build them from it. Re-exported here so every importer keeps its path.
+export { codexProviderArgs, codexProviderModelArgs, templatePlaceholders };
 
 /** Whether `url` may carry a bearer token: HTTPS, or plain HTTP to this machine. */
 export function isCredentialSafeUrl(url: string): boolean {
@@ -128,7 +127,7 @@ export function isCredentialSafeUrl(url: string): boolean {
 }
 
 /** A base URL with every placeholder replaced by a DNS-label-shaped sample, to check its shape. */
-const sampleUrl = (template: string): string => template.replace(PLACEHOLDER, 'sample');
+const sampleUrl = (template: string): string => template.replace(PROVIDER_URL_PLACEHOLDER, 'sample');
 
 export const CodexProviderSchema = z
   .strictObject({
@@ -178,50 +177,3 @@ export const CodexProviderSchema = z
     }
   });
 export type CodexProvider = z.infer<typeof CodexProviderSchema>;
-
-/** A TOML basic string. JSON's escapes are a subset TOML reads the same way. */
-const tomlString = (value: string): string => JSON.stringify(value);
-
-/** A dotted-key segment Codex splits on `.`: a bare key when it can be one, quoted otherwise. */
-const tomlKey = (key: string): string => (/^[A-Za-z0-9_-]+$/u.test(key) ? key : tomlString(key));
-
-/** The launch flags for a provider, or why there are none: a `{VARIABLE}` the login does not set plainly. */
-export function codexProviderArgs(
-  provider: CodexProvider,
-  env: Readonly<Record<string, string>>,
-): { readonly args: readonly string[] } | { readonly problem: string } {
-  const select = ['-c', `model_provider=${tomlString(provider.id)}`];
-  if (provider.baseUrl === undefined) return { args: select };
-  const missing = templatePlaceholders(provider.baseUrl).filter(name => {
-    const value = env[name];
-    return value === undefined || !/^[A-Za-z0-9.-]+$/u.test(value);
-  });
-  if (missing.length > 0) {
-    return {
-      problem: `its Codex provider's base URL needs ${missing.join(', ')} set to a plain host name in the login's variables`,
-    };
-  }
-  const baseUrl = provider.baseUrl.replace(PLACEHOLDER, (_, name: string) => env[name] as string);
-  const table = `model_providers.${tomlKey(provider.id)}`;
-  const set = (key: string, value: string): readonly string[] => ['-c', `${table}.${key}=${tomlString(value)}`];
-  return {
-    args: [
-      ...set('name', provider.name ?? provider.id),
-      ...set('base_url', baseUrl),
-      ...(provider.keyVariable === undefined ? [] : set('env_key', provider.keyVariable)),
-      ...set('wire_api', CODEX_WIRE_API),
-      ...Object.entries(provider.queryParams ?? {})
-        .toSorted(([left], [right]) => (left < right ? -1 : 1))
-        .flatMap(([key, value]) => ['-c', `${table}.query_params.${tomlKey(key)}=${tomlString(value)}`]),
-      ...select,
-    ],
-  };
-}
-
-/**
- * The flags that start a runtime on its provider's own model. Used only when the runtime's profile names
- * no model: a model set's default is passed by the launch already, and it must win.
- */
-export function codexProviderModelArgs(model: string): readonly string[] {
-  return ['-c', `model=${tomlString(model)}`];
-}

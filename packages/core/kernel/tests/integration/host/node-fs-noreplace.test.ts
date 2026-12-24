@@ -1,10 +1,10 @@
 /**
  * `OpenedDirectory.renameNoReplace`: `renameat2(RENAME_NOREPLACE)` between two held folders, on a real disk. Loaded and
- * self-tested once on Linux; absent where it did not load or failed its self-test, and never bound on another platform.
+ * self-tested once on Linux and macOS; absent where it did not load or failed its self-test, never bound elsewhere.
  * The history-pool move (`RootHandle.moveToHistoryPool`) depends on exactly these answers.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { copyFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, fstatSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { nodeFs, type OpenedDirectory } from '../../../host/adapters/node-fs.ts';
@@ -28,7 +28,7 @@ async function folders(): Promise<{ readonly a: string; readonly b: string; read
   return { a: `${parent}/a`, b: `${parent}/b`, parent };
 }
 
-/** The folder's no-replace move, which this Linux host must have. */
+/** The folder's no-replace move, which a Linux or macOS host must have. */
 const moveOf = (folder: OpenedDirectory): NonNullable<OpenedDirectory['renameNoReplace']> => {
   const move = folder.renameNoReplace;
   if (move === undefined) throw new Error('this host has no no-replace move');
@@ -110,7 +110,14 @@ describe.skipIf(!nativeHost)('renameNoReplace on the native host', () => {
   test('a call that changes a file while refusing, or does not move onto a free name, fails its self-test', async () => {
     const real = loadNoReplaceRename();
     const { parent } = await folders();
-    const through = (fd: number, name: string): string => `/proc/self/fd/${String(fd)}/${name}`;
+    // The self-test's own scratch folder below `parent`, found by the held descriptor's inode: a Mac has no
+    // `/proc/self/fd`, and a stand-in that fails on its own path never reaches the check it is here for.
+    const through = (fd: number, name: string): string => {
+      const { ino } = fstatSync(fd);
+      const leaf = readdirSync(parent).find(entry => statSync(`${parent}/${entry}`).ino === ino);
+      if (leaf === undefined) throw new Error('the self-test holds a folder outside its scratch');
+      return `${parent}/${leaf}/${name}`;
+    };
     const taken = (): never => {
       throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
     };

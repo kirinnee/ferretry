@@ -205,7 +205,7 @@ async function measure(mib: number): Promise<unknown> {
     };
   };
   const ferrets = Object.assign(fake, {
-    harness: async (ferret: string) => ({ transcriptBytes: async () => await handleOf(ferret) }) as never,
+    reading: async (ferret: string) => ({ transcriptBytes: async () => await handleOf(ferret) }) as never,
   });
   const h = await testHost({
     plugins: [conversation, usage],

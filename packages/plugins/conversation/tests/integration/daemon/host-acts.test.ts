@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
-import type { FerretId, FerretTurns } from '@ferretry/core-ferrets/contract';
+import { compactAtUnused, type FerretId, type FerretTurns } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { ferretStanding } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding, RouteHandler, StatePort } from '@ferretry/kernel/contract';
@@ -32,6 +32,13 @@ const fixture = await fixtureTexts(join(import.meta.dir, '../../fixtures/questio
 /** A Ferrets whose turn documents can be made unreadable: the read a strict owner's-words question rejects on. */
 class TurnsFerrets extends FakeFerrets {
   unreadableTurns = false;
+
+  constructor() {
+    super();
+    // An own property shadows the member, so this Ferrets reads as one without the harness seam (the fake now offers one).
+    (this as { harness?: unknown; reading?: unknown }).harness = undefined;
+    (this as { reading?: unknown }).reading = undefined;
+  }
 
   async turns(ferret: FerretId): Promise<FerretTurns | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
@@ -214,7 +221,7 @@ describe('c58-16 the compact-at setting is read and written through Ferrets', ()
     expect(await api().compactAt(F1)).toEqual({
       effective: 'auto',
       restartRequired: false,
-      note: 'Memory is compacted at the harness’s own trigger (Auto).',
+      note: 'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none or its model cannot take it.',
     });
     const set = await api().setCompactAt(F1, { compactAt: 250_000 });
 
@@ -225,6 +232,23 @@ describe('c58-16 the compact-at setting is read and written through Ferrets', ()
     const inherited = await api().setCompactAt(F1, { compactAt: 'inherit' });
     expect(inherited).toMatchObject({ ok: true, value: { effective: 'auto' } });
     expect(await ferrets.compactAt(F1)).toBeUndefined();
+    await host.stop();
+  });
+
+  test('a size the last launch left out reads as Auto with that launch’s own sentence, until the ferret has another size', async () => {
+    const { host, ferrets, api } = await world(fake =>
+      fake.add({ id: F1, state: 'idle', notice: `Started without Fast. ${compactAtUnused(250_000)}` }),
+    );
+    await ferrets.setCompactAt(F1, 250_000);
+
+    expect(await api().compactAt(F1)).toEqual({
+      own: 250_000,
+      effective: 'auto',
+      restartRequired: false,
+      note: compactAtUnused(250_000),
+    });
+    await ferrets.setCompactAt(F1, 300_000);
+    expect(await api().compactAt(F1)).toMatchObject({ own: 300_000, effective: 300_000 });
     await host.stop();
   });
 

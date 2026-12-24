@@ -13,6 +13,8 @@ import { UNSTORABLE_TEXT_MESSAGE, storableText, unstorablePath } from './text.ts
 /** Limits are today's (`contract/index.ts` MAX_ASK_*): v2 changes where asks live, not how long their words may be. */
 export const MAX_TITLE = 240;
 export const MAX_WHY = 2_048;
+/** What an ask says the owner is to do when its raiser named nothing: it tells a reader nothing about THIS ask, so a page may leave it out. */
+export const DEFAULT_HOW_TO_RESOLVE = 'Answer this item on the agenda (it records who answered).';
 export const MAX_CONTEXT = 64_000;
 export const MAX_OPTIONS = 12;
 export const MAX_OPTION = 120;
@@ -42,6 +44,25 @@ export const ASK_KINDS = [
   'topic',
   'agenda',
 ] as const;
+type AskKindName = (typeof ASK_KINDS)[number];
+/** What `agenda:summary` counts the small agenda of a one-off request under (a code to type, an approval on the phone, a login to sign in again): the request has a line of its own. */
+export const ONE_OFF_COUNT = 'oneoff';
+
+/**
+ * The kinds a QUESTION is raised under, for the first page's one line "N questions wait for you" (`agenda:summary` counts open asks
+ * on the owner by kind): a ferret's choice, yes/no, reply, form (the way Conversation raises a question) and review.
+ * NOT here, because other raisers share them and the summary cannot tell them apart: `task` (a harness prompt, a sign-in, an SSH
+ * key), `permission` (Warden's, a sign-in's); `input` (a typed code or password, a request card), `notice` (asks nothing), and the
+ * two objects `topic` and `agenda` (a Request is stored as `agenda`).
+ */
+export const OWNER_QUESTION_KINDS = [
+  'choice',
+  'yesno',
+  'reply',
+  'form',
+  'review',
+] as const satisfies readonly AskKindName[];
+
 /** The kinds a raise may name: every kind but the two objects, which have their own whole-document writes. */
 export const RAISE_KINDS = ASK_KINDS.filter(kind => kind !== 'topic' && kind !== 'agenda');
 export const AskKindSchema = z.enum(ASK_KINDS);

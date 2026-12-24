@@ -1,9 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import type { MachineHold } from '@ferretry/kernel/contract';
-import { AGENT_ORIGIN, type FerretId, PERSON_ORIGIN, type StartRequest } from '../../../../contract/index.ts';
+import {
+  AGENT_ORIGIN,
+  type FerretId,
+  LaunchPartsRefusal,
+  PERSON_ORIGIN,
+  type StartRequest,
+} from '../../../../contract/index.ts';
 import type { QueuedStart } from '../../../../contract/state/start-queue.state.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
+import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import type { StartAdmission } from '../../../../daemon/lib/ferrets/start-admission.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
@@ -132,6 +139,163 @@ describe('a start the machine cannot take yet waits in line', () => {
 });
 
 describe('its turn comes', () => {
+  test('a same-process stop during an early release lookup cannot erase the already admitted decision', async () => {
+    const { f, decides } = lineFixture();
+    const entered = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    let releasing = false;
+    f.ports.runtimeStart = async () => {
+      if (releasing) {
+        entered.resolve();
+        await unblock.promise;
+      }
+      return { ok: true, harness: 'claude-code' };
+    };
+    await f.service.start({ ...ASK, runtime: 'r' }, AGENT_ORIGIN);
+    releasing = true;
+    const pending = f.service.releaseQueued(ferretId('kid1'));
+    await entered.promise;
+    await f.service.stop(ferretId('kid1'), 'now', 'cancel during runtime lookup');
+    unblock.resolve();
+    expect((await pending)?.result.ok).toBe(false);
+    expect(decides()).toBe(1);
+    expect(f.runner.starts).toBe(0);
+    expect(waitingOf(f, 'kid1')).toBeUndefined();
+  });
+
+  for (const moment of ['before release', 'during decision']) {
+    test(`a real runtime repoint ${moment} cannot launch a different identity from the one checked`, async () => {
+      const { f, line } = lineFixture();
+      await f.service.start({ ...ASK, runtime: 'before' }, AGENT_ORIGIN);
+      const rename = { from: 'before', to: 'after', fromWrapper: '/before', toWrapper: '/after' };
+      const service = moment === 'before release' ? f.service : new FerretsService(f.registry, f.tokens, f.ports);
+      service.bindStartLine(line);
+      if (moment === 'before release') await service.repointRuntime(rename);
+      else
+        f.ports.decide = async () => {
+          await service.repointRuntime(rename);
+          return { allow: true };
+        };
+      const released = await service.releaseQueued(ferretId('kid1'));
+      expect(released?.result).toMatchObject({
+        ok: false,
+        error: {
+          code: 'refused',
+          reason: 'its runtime, harness or login changed while it waited to start, so it did not start; ask again',
+        },
+      });
+      expect(f.runner.starts).toBe(0);
+      expect(f.registry.get(ferretId('kid1'))).toMatchObject({ runtime: 'after', state: 'stopped' });
+      expect(line.has(ferretId('kid1'))).toBe(false);
+    });
+  }
+
+  test('a decision is remembered before a visible queue entry can be released while its journal write is pending', async () => {
+    const { f, decides } = lineFixture();
+    const journal = Promise.withResolvers<void>();
+    const unblocked = Promise.withResolvers<void>();
+    const releasing = Promise.withResolvers<void>();
+    let writing = false;
+    f.ports.history = async (_id, kind) => {
+      if (kind !== 'start.queued') return;
+      writing = true;
+      journal.resolve();
+      await unblocked.promise;
+    };
+    const harness = Object.assign(f.harness, {
+      runnerFor: async () => {
+        if (writing) releasing.resolve();
+        return 'tmux' as const;
+      },
+    });
+    f.ports.harness = () => harness;
+    const started = f.service.start(ASK, AGENT_ORIGIN);
+    await journal.promise;
+    const released = f.service.releaseQueued(ferretId('kid1'));
+    await releasing.promise; // runner selection follows the decision, before its serial launch waits for the journal
+    const decisionsBeforeJournal = decides();
+    unblocked.resolve();
+    expect((await started).ok).toBe(true);
+    expect((await released)?.result.ok).toBe(true);
+    expect(decisionsBeforeJournal).toBe(1);
+    expect(f.runner.starts).toBe(1);
+  });
+
+  test('a stop clears decision words immediately and a fast-mode retry cannot restore them after cancellation', async () => {
+    const { f, line } = lineFixture();
+    await f.service.start({ ...ASK, options: { fast: true } }, AGENT_ORIGIN);
+    const restored = new FerretsService(f.registry, f.tokens, f.ports);
+    restored.bindStartLine(line);
+    const entered = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    let calls = 0;
+    let retryWait: unknown = 'not retried';
+    f.ports.decide = async () => {
+      if (++calls === 1) {
+        entered.resolve();
+        await unblock.promise;
+        return { allow: false, code: 'fast_unverified', reason: 'fast cannot be verified' };
+      }
+      retryWait = waitingOf(f, 'kid1');
+      return { allow: true };
+    };
+    const released = restored.releaseQueued(ferretId('kid1'));
+    await entered.promise;
+    await restored.stop(ferretId('kid1'), 'now', 'cancel while deciding');
+    const stopped = f.registry.summary(ferretId('kid1'));
+    unblock.resolve();
+    await released;
+    expect(stopped?.state).toBe('stopped');
+    expect(stopped?.waiting).toBeUndefined();
+    expect(retryWait).toBeUndefined();
+    expect(waitingOf(f, 'kid1')).toBeUndefined();
+    expect(f.runner.starts).toBe(0);
+  });
+
+  for (const outcome of ['started', 'refused', 'launch-failed', 'thrown', 'stopped'] as const) {
+    test(`a restored release keeps its queue words during the decision and clears them when ${outcome}`, async () => {
+      const { f, line, files, machine } = lineFixture();
+      await f.service.start(ASK, AGENT_ORIGIN);
+      machine.now = OPEN;
+      const restored = new FerretsService(f.registry, f.tokens, f.ports);
+      restored.bindStartLine(line);
+      let decisionWait: string | undefined;
+      let decisionLineSize: number | undefined;
+      let launchWait: unknown = 'not launched';
+      const start = f.runner.start.bind(f.runner);
+      f.runner.start = async spec => {
+        launchWait = waitingOf(f, 'kid1');
+        return await start(spec);
+      };
+      f.ports.decide = async () => {
+        decisionWait = waitingOf(f, 'kid1')?.condition;
+        decisionLineSize = line.size();
+        if (outcome === 'thrown') throw new Error('the decision source failed');
+        if (outcome === 'refused') return { allow: false, reason: 'no longer admitted' };
+        if (outcome === 'stopped') await restored.stop(ferretId('kid1'), 'now', 'cancelled during release');
+        return { allow: true };
+      };
+      if (outcome === 'launch-failed')
+        f.ports.launchParts = () => [
+          {
+            required: true,
+            parts: async () => {
+              throw new LaunchPartsRefusal('launch refused');
+            },
+          },
+        ];
+      const done = await restored.releaseQueued(ferretId('kid1'));
+      expect(decisionWait).toBe('waiting for memory: you are next');
+      expect(decisionLineSize).toBe(0); // the next tick cannot take it again
+      expect(done?.result.ok).toBe(outcome === 'started');
+      if (outcome === 'started') expect(launchWait).toBeUndefined();
+      expect(waitingOf(f, 'kid1')).toBeUndefined();
+      expect(line.has(ferretId('kid1'))).toBe(false);
+      expect(files.size).toBe(0);
+      expect(f.registry.get(ferretId('kid1'))?.state).toBe(outcome === 'started' ? 'working' : 'stopped');
+    });
+  }
+
   test('released: it is launched, leaves the line and its words, and is not decided twice', async () => {
     const { f, line, files, machine, decides } = lineFixture();
     await f.service.start(ASK, AGENT_ORIGIN);

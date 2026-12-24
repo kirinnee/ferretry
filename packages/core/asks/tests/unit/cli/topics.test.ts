@@ -52,7 +52,7 @@ function run(files: Record<string, string> = {}, answers: Record<string, unknown
     call: async (route, init) => {
       calls.push({ route, ...(init === undefined ? {} : { init: init as never }) });
       const answer = replies[route];
-      return (typeof answer === 'function' ? answer() : answer) as never;
+      return (typeof answer === 'function' ? answer(init) : answer) as never;
     },
     subscribe: () => () => {},
   };
@@ -147,13 +147,141 @@ describe('fy topic', () => {
     expect(quiet.out[0]).toBe('A1: no change');
   });
 
-  test('ls lists the open topics, or says there are none', async () => {
-    const r = run();
+  test('ls at the owner’s terminal lists every open topic as it always did, in one call', async () => {
+    const r = run({}, {}, true);
     await r.verb('topic ls', [], {});
-    expect(r.out[0]).toBe('A1  Release 5');
-    const empty = run({}, { 'GET /v1/topics': { rows: [] } });
+    expect(r.out).toEqual(['A1  Release 5']);
+    expect(r.calls.map(call => call.route)).toEqual(['GET /v1/topics']);
+    const empty = run({}, { 'GET /v1/topics': { rows: [] } }, true);
     await empty.verb('topic ls', [], {});
     expect(empty.out[0]).toBe('no topics');
+  });
+});
+
+/** A topic row as the list route returns it: only `from` / `raiser` say whose it is. */
+const row = (id: string, title: string, owner: { from?: string; raiser?: string } = {}) => ({
+  id,
+  title,
+  state: 'open',
+  type: 'topic',
+  raisedBy: owner.from === undefined ? 'human' : 'agent',
+  ...owner,
+});
+
+describe('fy topic ls inside a ferret', () => {
+  const ITEMS: Record<string, unknown> = {
+    A1: {
+      agendas: [
+        { id: 'A2', title: 'Pick a date', state: 'open', action: 'choice' },
+        { id: 'A3', title: 'FYI: shipped', state: 'open', action: 'got-it' },
+      ],
+    },
+    A5: { agendas: [] },
+  };
+  const itemsOf = (init?: { query?: Record<string, string> }) => ITEMS[init?.query?.topic ?? ''] ?? { agendas: [] };
+
+  test('says what is yours first with its open items under it, then only how many are by others', async () => {
+    const r = run(
+      {},
+      {
+        'GET /v1/topics': {
+          rows: [
+            row('A7', 'Theirs', { from: 'f9' }),
+            row('A1', 'Release 5', { from: 'f1' }),
+            row('A8', 'The owner’s'),
+            row('A5', 'Raised as', { raiser: 'f1' }),
+          ],
+          next: null,
+        },
+        'GET /v1/agendas': itemsOf,
+      },
+    );
+    expect(await r.verb('topic ls', [], {})).toBe(0);
+    expect(r.out).toEqual([
+      [
+        'Yours:',
+        'A1  Release 5',
+        '  A2  [choice]  Pick a date',
+        '  A3  [got-it]  FYI: shipped',
+        'A5  Raised as',
+        '  no open items',
+        'Not yours (newest first):',
+        'A7  Theirs',
+        'A8  The owner’s',
+      ].join('\n'),
+    ]);
+    // The items are read with the route a ferret already has: the open ones of each own topic.
+    const reads = r.calls.filter(call => call.route === 'GET /v1/agendas');
+    expect(reads.map(call => call.init?.query)).toEqual([
+      { topic: 'A1', state: 'open' },
+      { topic: 'A5', state: 'open' },
+    ]);
+  });
+
+  test('follows the list’s cursor, so a topic of its own past the first page is not lost', async () => {
+    const pages = [
+      { rows: [row('A7', 'Theirs', { from: 'f9' })], next: 'c1' },
+      { rows: [row('A1', 'Release 5', { from: 'f1' })], next: null },
+    ];
+    const r = run({}, { 'GET /v1/topics': () => pages.shift(), 'GET /v1/agendas': itemsOf });
+    await r.verb('topic ls', [], {});
+    const lists = r.calls.filter(call => call.route === 'GET /v1/topics');
+    expect(lists).toHaveLength(2);
+    expect(lists[0]?.init?.query?.cursor).toBeUndefined();
+    expect(lists[1]?.init?.query?.cursor).toBe('c1');
+    expect(r.out[0]).toContain('Yours:\nA1  Release 5');
+    expect(r.out[0]).toEndWith('Not yours (newest first):\nA7  Theirs');
+  });
+
+  test('with none of its own it says so and how to make one; with no topic at all, only that', async () => {
+    const some = run({}, { 'GET /v1/topics': { rows: [row('A7', 'Theirs', { from: 'f9' })], next: null } });
+    await some.verb('topic ls', [], {});
+    expect(some.out[0]).toBe(
+      [
+        'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
+        'Not yours (newest first):',
+        'A7  Theirs',
+      ].join('\n'),
+    );
+    expect(some.calls.some(call => call.route === 'GET /v1/agendas')).toBe(false);
+    const none = run({}, { 'GET /v1/topics': { rows: [], next: null } });
+    await none.verb('topic ls', [], {});
+    expect(none.out[0]).toBe(
+      'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
+    );
+  });
+
+  test('names the newest 20 that are not yours and only counts the rest', async () => {
+    const rows = Array.from({ length: 23 }, (_, at) => row(`A${at + 100}`, `Theirs ${at + 100}`, { from: 'f9' }));
+    const r = run({}, { 'GET /v1/topics': { rows, next: null } });
+    await r.verb('topic ls', [], {});
+    const lines = (r.out[0] ?? '').split('\n');
+    expect(lines.filter(line => /^A1[0-9]{2} {2}Theirs/u.test(line))).toHaveLength(20);
+    expect(lines).toContain('A100  Theirs 100');
+    expect(lines).not.toContain('A120  Theirs 120');
+    expect(lines.at(-1)).toBe('3 more that are not yours');
+  });
+
+  test('says where the items of a topic go on when more than a page are open', async () => {
+    const r = run(
+      {},
+      {
+        'GET /v1/topics': { rows: [row('A1', 'Release 5', { from: 'f1' })], next: null },
+        'GET /v1/agendas': {
+          agendas: [{ id: 'A2', title: 'Pick a date', state: 'open', action: 'choice' }],
+          next: 'A2',
+        },
+      },
+    );
+    await r.verb('topic ls', [], {});
+    expect(r.out[0]).toContain('  more: fy topic agenda ls --topic A1 --state open --before A2');
+  });
+
+  test('stops at a page limit instead of walking a list that never ends, and says it did', async () => {
+    const r = run({}, { 'GET /v1/topics': () => ({ rows: [row('A7', 'Theirs', { from: 'f9' })], next: 'again' }) });
+    expect(await r.verb('topic ls', [], {})).toBe(0);
+    expect(r.calls.filter(call => call.route === 'GET /v1/topics').length).toBeLessThanOrEqual(50);
+    expect(r.out[0]).toContain('the list goes on');
   });
 });
 

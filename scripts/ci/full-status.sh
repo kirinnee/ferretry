@@ -144,12 +144,11 @@ verdict | judge)
     else
       description="perf did not pass on main (a reused proof never covers perf), or another job failed"
     fi
-  elif jq -e --arg macos "${MACOS_SMOKE:-}" --arg event "${EVENT_NAME:-}" --arg strict "${FY_STRICT_GUARANTEES_BLOCKING:-}" --arg perfblock "${PERF_BLOCKING:-}" '
+  elif jq -e --arg macos "${MACOS_SMOKE:-}" --arg event "${EVENT_NAME:-}" --arg perfblock "${PERF_BLOCKING:-}" '
     . as $needs |
-    ["quick", "quick-shards", "static", "counters", "int-shards", "int", "full-gates", "compile", "smoke"]
+    ["quick", "quick-shards", "static", "counters", "int-shards", "int", "full-gates", "compile", "sit", "smoke"]
       + (if $event == "pull_request" and $perfblock != "true" then [] else ["perf"] end)
       | all(.[]; $needs[.].result == "success")
-    and ($strict == "false" or $needs["strict-guarantees"].result == "success")
     and ($needs["full-pending"].result == "success" or
       ($event != "pull_request" and $needs["full-pending"].result == "skipped"))
     and ($needs["smoke-darwin"].result == "success" or
@@ -157,6 +156,17 @@ verdict | judge)
   ' <<<"${NEEDS:?job results required}" >/dev/null; then
     state=success
     description='quick checks and the full set passed on this commit'
+  fi
+  # The strict count is a STEP of the Integration Tests judge (its outcome is the job output `strict`): only the literal word
+  # `success` passes. Empty (the judge never reached the step), skipped, cancelled or failure is red, and when it is the only red
+  # thing it says so in its own sentence (short: a status description holds 140 characters, the tested tree included). A count that FAILED says
+  # so whatever else is red: it turns the judge red too, so the general sentence would otherwise always win and hide it.
+  if [[ ${proof_reused} != true && ${FY_STRICT_GUARANTEES_BLOCKING:-} != false ]]; then
+    strict_outcome="$(jq -r '.int.outputs.strict // ""' <<<"${NEEDS:?job results required}")"
+    if [[ ${strict_outcome} != success ]]; then
+      [[ ${state} != success && ${strict_outcome} != failure ]] || description="the strict count did not pass (outcome: ${strict_outcome:-missing}); it is a step of Integration Tests"
+      state=failure
+    fi
   fi
   # Both terminal verdicts record the tested tree: late train-label recovery must
   # bind a red verdict to the train merge just as strictly as a green verdict.

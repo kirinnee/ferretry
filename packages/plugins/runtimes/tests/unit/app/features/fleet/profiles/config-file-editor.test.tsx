@@ -194,6 +194,38 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
     expect(root.querySelector('[data-config-save="applied"]')).toBeNull();
   });
 
+  it.each([
+    ['somebody else made meanwhile', { exists: true, text: TEXT, etag: 'e1', state: 'ok' }],
+    ['whose removal waits', { exists: false, text: '', etag: 'absent', state: 'pending' }],
+    ['that cannot be read', { exists: false, text: '', etag: 'absent', state: 'invalid' }],
+    ['of a state nobody named', { exists: false, text: '', etag: 'absent' }],
+  ])('never opens a file %s as a new one', async (_what, read) => {
+    const calls: Call[] = [];
+    mounted = await mountSettled(
+      <ConfigFileEditor
+        client={configClient({ read: { path: PATH, ...read } }, calls)}
+        path={PATH}
+        starter="hooks: {}"
+        onChanged={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(document.body.textContent).toContain(`${PATH} is taken already. Close this and choose another name.`);
+    expect(document.querySelector('[data-config-editor-text]')).toBeNull();
+  });
+
+  it('a file that is not there yet, opened without a starter, begins with what the machine gives', async () => {
+    mounted = await mountSettled(
+      <ConfigFileEditor
+        client={configClient({ read: { path: PATH, exists: false, text: '# schema\n', etag: 'absent' } }, [])}
+        path={PATH}
+        onChanged={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect((document.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe('# schema\n');
+  });
+
   it('says the file could not be read, in the machine’s words', async () => {
     const { root } = await editor({
       read: refusal(403, 'forbidden', 'this device may not read profiles/Default.yaml'),

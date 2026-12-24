@@ -1344,7 +1344,9 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
               : facts.tools[harness] === undefined
                 ? `Install ${displayNameOf(harness)} to launch`
                 : status === 'needs_sign_in'
-                  ? 'Sign in to launch'
+                  ? credential.store === 'environment'
+                    ? 'Add its key to launch'
+                    : 'Sign in to launch'
                   : stack.available.available
                     ? (fixed.refusal ?? noModelReason(resolved?.modelSet, harness, credential, facts.modelCatalogs))
                     : stack.available.reason;

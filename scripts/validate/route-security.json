@@ -6974,6 +6974,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/board/tasks/:taskId/hold",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/board/tasks/:taskId/spec/approve",
       "minimum": "operator",
       "caller": "any",
@@ -11537,6 +11553,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/voice/warm",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "voice",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "voice",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/warden/command-overrule",
       "minimum": "operator",
       "caller": "person",
@@ -11947,6 +11979,14 @@
     {
       "table": "route",
       "key": "PUT /v1/agendas/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/agendas/:id/ticks",
       "minimum": "operator",
       "caller": "any",
       "noStore": true,

@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { McpSignInAsksFile } from '../../../contract/index.ts';
 
 export const SIGN_IN_ASK_PREFIX = 'mcp.sign-in:';
+
+/** The most of a server's name the title takes ("Sign in again: " is 15 of the 50). */
+const NAME_IN_TITLE = 30;
 
 /** Derived from current configuration and sign-in storage on every pass; never carried by a launch or callback. */
 export interface SignInNeed {
@@ -111,15 +115,17 @@ export class SignInAsks {
         open[key] = known.id;
         continue;
       }
-      const name = this.ports.nameOf(need.server).replace(/\s+/gu, ' ').slice(0, 120);
+      const name = clipAtWord(this.ports.nameOf(need.server), 120);
+      // A title and a first line take a name cut at a word; the details say it whole.
+      const short = clipAtWord(name, NAME_IN_TITLE);
       const id = await this.ports.raise({
         key,
         server: need.server,
-        title: `Sign in again: ${name}`,
+        title: `Sign in again: ${short}`,
         why:
           need.reason === 'refused'
-            ? `${name} refused to renew its sign-in, so your ferrets cannot use it until you sign in again. Other tools keep working.`
-            : `A ferret needs ${name}, but no sign-in is held for it. Other tools work; this one waits for you.`,
+            ? `${short} refused to renew its sign-in. Sign in again; your other tools keep working.`
+            : `${short} has no sign-in held, so your ferrets cannot use it. Your other tools keep working.`,
         howToResolve: `Open Settings › Sign-ins and use Sign in beside ${name}. This request closes by itself when the sign-in finishes. Not now is fine: it will not be raised again for this sign-in.`,
       });
       if (id !== undefined) open[key] = id;

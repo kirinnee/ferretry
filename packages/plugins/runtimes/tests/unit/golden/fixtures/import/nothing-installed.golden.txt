@@ -64,6 +64,7 @@
       "instructions":
         "kind": "absent"
         "source": "/host/home/.claude/CLAUDE.md"
+      "leftBehind": []
       "login":
         "reason": "Logins has no unambiguous host sign-in fact for this harness"
         "state": "unknown"
@@ -86,6 +87,7 @@
       "instructions":
         "kind": "absent"
         "source": "/host/home/.codex/AGENTS.md"
+      "leftBehind": []
       "login":
         "reason": "Logins has no unambiguous host sign-in fact for this harness"
         "state": "unknown"

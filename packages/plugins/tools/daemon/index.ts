@@ -173,6 +173,7 @@ export default implementDaemon(manifest, {
       packages,
       installs,
       workFolder,
+      nameOf: async ferret => (await needs.ferrets.get(ferret as FerretId))?.name,
       asks: new AsksNeeds(needs.asks, approvals),
       offer: async (project, tool) => await updates.offer(project, tool),
     });

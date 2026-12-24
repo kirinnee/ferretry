@@ -92,7 +92,7 @@ const systemPickedPort = (): number => {
 };
 
 /** What a test changes while the world runs: the owner's rules, the graph, and what happens in the middle of a step. */
-export const state: {
+interface WorldState {
   document: IdentityLinksDocument;
   ruleRecords: SignInRuleRecord[];
   claimsHttps: boolean;
@@ -100,7 +100,9 @@ export const state: {
   duringDecision: (() => Promise<void>) | undefined;
   duringGuard: (() => Promise<void>) | undefined;
   duringFill: ((page: string) => Promise<void>) | undefined;
-} = {
+}
+
+const cleanState = (): WorldState => ({
   document: { format: 1, links: [], proposals: [] },
   ruleRecords: [],
   claimsHttps: false,
@@ -108,7 +110,9 @@ export const state: {
   duringDecision: undefined,
   duringGuard: undefined,
   duringFill: undefined,
-};
+});
+
+export const state: WorldState = cleanState();
 /** The profile turns a recovery holds now: it lets go only when it is over, the owner's part included. */
 const turns = new Set<object>();
 export const recoveriesRunning = (): number => turns.size;
@@ -300,9 +304,14 @@ export function aliceRule(
   } as SignInRuleRecord;
 }
 
-/** Starts the world: the synthetic provider and site, Accounts, the Vault's inputs, and the real browser stack. */
+/**
+ * Starts the world: the synthetic provider and site, Accounts, the Vault's inputs, and the real browser stack. It starts CLEAN: this
+ * module is shared by every test file of one Bun process, and a link left by the file before names an alice who is gone.
+ */
 export async function startWorld(): Promise<void> {
   if (chrome === null) throw new Error('this test needs a real Chrome on PATH (the dev shell has it)');
+  Object.assign(state, cleanState());
+  for (const kept of [transcript, typed, presses, surfaceEvents, pending]) kept.length = 0;
   root = await mkdtemp(join(tmpdir(), 'ferretry-identity-recovery-'));
   await mkdir(join(root, 'work', '.fy'), { recursive: true });
   fixture = await startSyntheticIdp(onSystemPort);

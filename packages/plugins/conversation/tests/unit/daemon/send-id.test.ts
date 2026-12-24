@@ -22,7 +22,7 @@ const clock = { now: () => AT };
 class RecordingFerrets extends FakeFerrets {
   readonly delivered: RunnerDelivery[] = [];
 
-  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+  override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
     return {
       deliver: async delivery => {

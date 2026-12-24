@@ -277,7 +277,16 @@ describe('splits and top sessions', () => {
     ).topSessions;
     const root = trees.find(session => session.id === 'root')!;
     expect(root.children).toBe(1);
-    expect(trees.find(session => session.id === 'gone')!.label).toBe('Flaky test fix');
+    // The lead "gone" has no row in the answer: nothing is taken from its helper, and the line says so.
+    const gone = trees.find(session => session.id === 'gone')!;
+    expect([gone.label, gone.runtime, gone.project, gone.model, gone.rootCounted]).toEqual([
+      null,
+      null,
+      null,
+      null,
+      false,
+    ]);
+    expect(root.rootCounted).toBe(true);
     expect(rankTopSessions(trees, 'cost').map(session => session.id)).toEqual(['big', 'gone', 'root', 'blank']);
     expect(
       rankTopSessions(trees, 'duration')

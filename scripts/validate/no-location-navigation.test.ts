@@ -42,6 +42,11 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
     reason:
       'the stop page\'s "Reload" asks the network again after a machine stopped answering: a fresh document is the point',
   },
+  'packages/app/src/shell/newer-app.ts': {
+    places: 1,
+    reason:
+      'a machine newer than this app: a new document is the only way to run the new app, made once per app and only when a load is seen to bring it',
+  },
   'packages/plugins/conversation/app/lazy-piece.tsx': {
     places: 1,
     reason:

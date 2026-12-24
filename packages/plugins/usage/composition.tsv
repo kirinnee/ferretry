@@ -1,3 +1,3 @@
 kind	path	limit	expires	reason
-oversize	daemon/index.ts	711	2027-01-29	the spend-cap PR edits this hot file and declares it at its size now; split by feature when next touched
-oversize	manifest.ts	375	2027-01-29	the spend-cap PR edits this hot file and declares it at its size now; split by feature when next touched
+oversize	daemon/index.ts	754	2027-01-29	the base was already over its old row (744 > 711); the spend-limit-words PR adds 10 lines (zone for the sentences built without waiting) and declares it at its size now; split by feature when next touched
+oversize	manifest.ts	401	2027-01-29	the base was already over its old row (399 > 375); the spend-limit-words PR adds 2 lines (the budget-stop panel) and declares it at its size now; split by feature when next touched

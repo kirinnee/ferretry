@@ -26,7 +26,12 @@ const READY = {
 } as unknown as ResolveResult;
 
 /** A login as Logins lists it; `extra` carries its `disabled` block or its `budget`. */
-const login = (id: string, extra: Record<string, unknown> = {}) => ({ id, ...extra }) as unknown as LoginView;
+const login = (id: string, extra: Record<string, unknown> = {}) =>
+  ({
+    id,
+    ...extra,
+    ...(extra.budget === undefined ? {} : { budget: { timeZone: 'America/Los_Angeles', ...(extra.budget as object) } }),
+  }) as unknown as LoginView;
 const listing = (...logins: LoginView[]) => ({ list: async () => ({ logins }) as never });
 const period = (level: 'ok' | 'over_trigger' | 'over_hard') => ({
   trigger: 5,
@@ -191,13 +196,40 @@ describe('runtimeStartAnswer › whether a login may be spent', () => {
 
     expect(first).toEqual({
       ok: false,
-      sentence: 'login oauth is over its daily budget on this machine (its $5.00 trigger) until 2026-11-13T00:00:00Z',
+      sentence: 'login oauth is over its daily budget on this machine (its $5.00 trigger) until Thu 4:00 PM PST',
     });
     expect(second).toEqual({
       ok: false,
       sentence:
-        'login oauth is over its weekly budget on this machine (its $10.00 hard limit) until 2026-11-13T00:00:00Z',
+        'login oauth is over its weekly budget on this machine (its $10.00 hard limit) until Thu, Nov 12, 4:00 PM PST',
     });
+  });
+
+  test("the end is worded in the zone Usage says (the owner's device), never as an ISO time", async () => {
+    const hard = { level: 'over_hard', daily: period('over_hard'), weekly: period('ok') };
+    const zoned = runtimeStartAnswer({
+      ...resolving(READY),
+      logins: listing(login('oauth', { budget: hard })),
+      heldPhrase: name =>
+        name === 'oauth'
+          ? 'over its daily budget on this machine (its $10.00 hard limit) until Fri 9:00 AM GMT+8'
+          : undefined,
+    });
+
+    const refused = await zoned.login('oauth');
+
+    expect(refused).toEqual({
+      ok: false,
+      sentence: 'login oauth is over its daily budget on this machine (its $10.00 hard limit) until Fri 9:00 AM GMT+8',
+    });
+    // Usage off, or no phrase for that login: the budget's own zone, still named, still not an ISO time.
+    const alone = await runtimeStartAnswer({
+      ...resolving(READY),
+      logins: listing(login('oauth', { budget: hard })),
+      heldPhrase: () => undefined,
+    }).login('oauth');
+    expect(alone.ok ? '' : alone.sentence).toMatch(/until Thu 4:00 PM PST$/u);
+    expect(alone.ok ? '' : alone.sentence).not.toMatch(/\d{4}-\d{2}-\d{2}T/u);
   });
 
   test('a login Logins does not know, or cannot list, is refused rather than spent', async () => {

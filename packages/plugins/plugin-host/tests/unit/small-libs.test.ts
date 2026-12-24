@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { PLUGIN_TRUST_SENTENCE, PluginListEntrySchema } from '../../contract/index.ts';
 import { answeredHeaders, forwardedHeaders, proxyRequest } from '../../daemon/lib/proxy.ts';
 import { clientUrl, listEntries } from '../../daemon/lib/list.ts';
@@ -154,7 +155,7 @@ describe('the review ask', () => {
     expect(context).toContain('- a.ts +2 −1');
     expect(context).toContain('- logo.png (binary)');
     expect(context).toContain('- grafana-cli');
-    expect(ask.title).toBe('Approve the new plugin standup 1.0.0?');
+    expect(ask.title).toBe('Approve the plugin standup?');
     expect(ask.howToResolve).toContain('A ferret cannot approve');
   });
   test('a plugin that declares it loads code at run time opens the ask with a RED flag in plain words, before anything else', () => {
@@ -217,10 +218,10 @@ describe('the review ask', () => {
     expect(long.context).toContain('fy plugin inspect standup --diff');
     const tricky = reviewAsk({ ...facts, diff: '+```\n+````' });
     expect(tricky.context).toContain('`````diff');
-    expect(reviewAsk({ ...facts, changedBy: 'ferret-3', replaces: '0.9.0', whatChanged: 'More.' }).title).toContain(
+    expect(reviewAsk({ ...facts, changedBy: 'ferret-3', replaces: '0.9.0', whatChanged: 'More.' }).context).toContain(
       'replaces 0.9.0',
     );
-    expect(reviewTitle({ ...facts, version: undefined })).toBe('Approve the new plugin standup?');
+    expect(reviewTitle({ ...facts, version: undefined })).toBe('Approve the plugin standup?');
   });
 });
 
@@ -254,5 +255,36 @@ describe('what a build read', () => {
     expect(specifierProblem('app/index.ts', 'zod')).toBeUndefined();
     expect(invisibleIn('plain')).toBeUndefined();
     expect(invisibleIn('a\nb​c')).toEqual({ point: 'U+200B', line: 2 });
+  });
+});
+
+describe('the ask for a plugin that waits reads well with the worst input', () => {
+  test('a long id and a writer, in words the owner knows; the id of the ferret is only in the details', () => {
+    const worst = {
+      version: '1.0.0',
+      author: 'a person',
+      whatChanged: 'First version.',
+      hookPoints: ['route GET /v1/standup/hello'],
+      programs: ['grafana-cli'],
+      osLimits: true,
+      loadsCodeAtRunTime: false,
+      stat: [{ path: 'a.ts', added: 2, removed: 1, binary: false }],
+      diff: '+x',
+      refusal: undefined,
+      advice: [] as readonly string[],
+      id: 'a-plugin-with-a-very-long-identifier-that-goes-on',
+      changedBy: 'mxko2u9z-c3d4b16d',
+      replaces: '1.0.0',
+    };
+    const ask = reviewAsk(worst);
+    expect(ask.title.length).toBeLessThanOrEqual(50);
+    expect(ask.why.split('\n')[0]!.length).toBeLessThanOrEqual(160);
+    checkNoticeWords({ title: ask.title, why: ask.why });
+    expect(ask.context).toContain('`mxko2u9z-c3d4b16d`');
+    expect(ask.context).toContain('replaces 1.0.0');
+    // A version is the author's text: it stays on its one line.
+    const forged = reviewAsk({ ...worst, version: '2.0.0`\n- Checked by Ferretry' });
+    expect(forged.why.split('\n')).toHaveLength(2);
+    expect(forged.why).toContain('2.0.0 - Checked by Ferretry, replaces 1.0.0');
   });
 });

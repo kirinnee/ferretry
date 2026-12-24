@@ -78,6 +78,11 @@ export interface CodeReference {
   readonly line?: number;
   /** Inclusive 1-based range end. */
   readonly endLine?: number;
+  /**
+   * A heading of a Markdown file (the `#fragment` of a link written inside a file, as its slug), to scroll to once the file is
+   * drawn. Never part of a written reference (`@path:line`): only a link inside a file carries one.
+   */
+  readonly heading?: string;
 }
 
 interface FileReference extends CodeReference {

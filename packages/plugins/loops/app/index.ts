@@ -1,4 +1,4 @@
-import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import type { AppComponent, PanelProps, PluginClient, RendererProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { lazyComponent } from './lazy.ts';
@@ -25,6 +25,13 @@ export default implementApp(manifest, {
       return surfaces;
     };
     return {
+      // The Agenda's ask page draws a watch waiting for approval and a stopped loop with these cards (raiser `loops`).
+      renderers: {
+        'ask:loops': lazyComponent<RendererProps>(async () => {
+          const view = await import('./features/ask-cards/renderer.tsx');
+          return view.loopsAskRenderer(client);
+        }),
+      },
       panels: {
         'topic-watches': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['topic-watches'] as AppComponent<PanelProps>,

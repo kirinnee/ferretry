@@ -91,7 +91,7 @@ describe('Paint, the paper', () => {
     expect(css).toMatch(/\.kt-btn\[data-variant='primary'\]:not\(:disabled\):not\(\[aria-disabled='true'\]\)/u);
     expect(css).not.toMatch(/fy-cl__pill[^{]*\{[^}]*pp-/u);
     // the button is the parts slice's one filled brush-stroke button: the stroke corners, no tile under the words
-    const button = rules(/fy-spf__footer\s+\.kt-btn\[data-variant='primary'\]/u)[0] ?? '';
+    const button = rules(/\.kt-btn\[data-variant='primary'\]/u).find(body => body.includes('--pp-stroke')) ?? '';
     expect(button).toContain('border-radius: var(--pp-stroke)');
     expect(button).not.toContain('--pp-grain');
     // the keyboard ring's surface band and the pressed shadow are the button's own box-shadow: the brush shade never overrides them

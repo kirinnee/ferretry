@@ -1,5 +1,9 @@
 import { APP_EVAL_REFUSAL, PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
-import { type ProtectionWindows, pairingScreenGuard as guardWith } from '../pages/pairing-screen-guard.ts';
+import {
+  DOCUMENT_REPLACED_REFUSAL,
+  type ProtectionWindows,
+  pairingScreenGuard as guardWith,
+} from '../pages/pairing-screen-guard.ts';
 import type { BrowserActGuard } from '../pages/service.ts';
 import { BrowserToolError } from './service.ts';
 import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
@@ -20,6 +24,23 @@ const PAIRING_SCREEN_GUARDED: ReadonlySet<BrowserToolCall['tool']> = new Set([
   'browser.console',
   'browser.network',
   'browser.fill_form',
+]);
+
+/**
+ * The calls that HAND CONTENT BACK to the agent: a read, a picture, a pdf, a script's result, a log, and the waits and the
+ * scroll that answer about the page's words. A click, a hover, a form fill and the other acts that only find their element
+ * are not: nothing of the page comes back from them, and one that loads a new page would be refused though it happened.
+ */
+const HANDS_BACK: ReadonlySet<BrowserToolCall['tool']> = new Set([
+  'browser.read',
+  'browser.eval',
+  'browser.screenshot',
+  'browser.highlight',
+  'browser.pdf',
+  'browser.console',
+  'browser.network',
+  'browser.wait_for',
+  'browser.scroll',
 ]);
 
 /** The members of a call that name an element of the page by what it IS or SAYS, rather than where it is. */
@@ -58,5 +79,7 @@ export function pairingScreenGuard(
         ? 'history'
         : 'content',
     () => new BrowserToolError('forbidden', APP_EVAL_REFUSAL),
+    HANDS_BACK.has(call.tool),
+    () => new BrowserToolError('conflict', DOCUMENT_REPLACED_REFUSAL),
   );
 }

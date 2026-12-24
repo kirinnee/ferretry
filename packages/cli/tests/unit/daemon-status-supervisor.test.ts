@@ -8,6 +8,7 @@ import { RunRecordDaemonHealth } from '../../src/adapters/daemon/health.ts';
 import { DaemonController, type DaemonControllerDeps } from '../../src/lib/daemon/controller.ts';
 import { resolveDaemonLayout } from '../../src/lib/daemon/layout.ts';
 import type { IDaemonProcessPort, IServiceFilePort, IStateHomeClaimPort } from '../../src/lib/daemon/ports.ts';
+import { findRunningUnit } from '../../src/lib/daemon/running-unit.ts';
 import { DirectSupervisor, LaunchdSupervisor, SystemdSupervisor } from '../../src/lib/daemon/supervisor.ts';
 import { runFy } from '../../src/lib/run.ts';
 import { fakeWorld } from './fakes.ts';
@@ -24,6 +25,16 @@ interface Scene {
   readonly unitPid?: number;
   /** The pid the answering daemon reports for itself; absent = nothing answers. */
   readonly serving?: number;
+  /** `/healthz` answers (the controller's read) while status's own probe (`/v1/health`) says down. */
+  readonly probeDown?: boolean;
+  /**
+   * The user unit the answering daemon really sits in, as the REAL running-unit finder reads it from faked proc and
+   * systemctl output: its name, the `FY_HOME` it pins (none = unpinned) and its MainPID (default: the serving pid).
+   * `throws`: the finder itself fails. Absent: the daemon sits in no unit.
+   */
+  readonly held?:
+    | { readonly unit: string; readonly pinnedHome?: string; readonly mainPid?: number; readonly recordPid?: number }
+    | 'throws';
   /** What the FAKE `launchctl print` answers (macOS scenes). */
   readonly launchctl?: { readonly code: number; readonly stdout?: string; readonly stderr?: string };
 }
@@ -94,11 +105,33 @@ async function status(scene: Scene, ...flags: string[]) {
   } as unknown as DaemonControllerDeps);
   const made = fakeWorld({
     probe:
-      scene.serving === undefined
+      scene.serving === undefined || scene.probeDown === true
         ? { state: 'down', baseUrl: 'http://127.0.0.1:7431', why: 'connection refused' }
         : { state: 'up', baseUrl: 'http://127.0.0.1:7431', health: { protocol: PROTOCOL, version: '5.0.0' } },
   });
-  const world = { ...made.world, daemon: async () => ({ controller, exitCode: () => 0 }) } as typeof made.world;
+  const held = scene.held;
+  let asked = 0;
+  const runningUnit = async () => {
+    asked += 1;
+    if (held === 'throws') throw new Error('systemctl vanished');
+    if (held === undefined) return undefined;
+    const pid = held.recordPid ?? scene.serving ?? 0;
+    const environment = held.pinnedHome === undefined ? 'PATH=/bin' : `PATH=/bin FY_HOME=${held.pinnedHome}`;
+    return await findRunningUnit(
+      {
+        runRecord: async () =>
+          JSON.stringify({ format: 1, socket: '/s', host: '127.0.0.1', port: 7431, pid, version: '5.0.0' }),
+        cgroup: async () => `0::/user.slice/user-1234.slice/user@1234.service/app.slice/${held.unit}\n`,
+        show: async () => `MainPID=${String(held.mainPid ?? pid)}\nKillMode=process\nEnvironment=${environment}\n`,
+      },
+      layout.stateHome,
+    );
+  };
+  const world = {
+    ...made.world,
+    daemon: async () => ({ controller, exitCode: () => 0 }),
+    runningUnit,
+  } as typeof made.world;
   const code = await runFy(['daemon', 'status', ...flags], world);
   const out = made.io.stdout();
   return {
@@ -106,6 +139,8 @@ async function status(scene: Scene, ...flags: string[]) {
     out,
     err: made.io.stderr(),
     ran,
+    /** How many times status asked the running-unit finder. */
+    asked: () => asked,
     json: flags.includes('--json') ? (JSON.parse(out) as Record<string, unknown>) : undefined,
   };
 }
@@ -140,6 +175,149 @@ describe('fy daemon status: what supervises the daemon (Linux, systemd)', () => 
   it('a unit running a different pid than the one that answers is an orphan too', async () => {
     const result = await status({ installed: true, unit: 'active', unitPid: 7777, serving: 4321 });
     expect(result.out).toContain('OUTSIDE systemd');
+  });
+
+  describe('a daemon held by another user unit', () => {
+    const base = { installed: true, unit: 'inactive', serving: 4321 } as const;
+
+    it('of THIS home: that unit is the supervisor, nothing is called an orphan, no restart advice', async () => {
+      const result = await status({ ...base, held: { unit: 'fy5.service', pinnedHome: '/fake/user/fy' } });
+      expect(result.code).toBe(0);
+      expect(result.out).toContain('  systemd: running (fy5.service)');
+      expect(result.out).toContain('pid      4321');
+      expect(result.out).toContain('Liveness: alive');
+      expect(result.out).not.toContain('OUTSIDE');
+      expect(result.out).not.toContain('nothing supervises');
+      expect(result.err).toBe('');
+    });
+
+    it('a unit that pins no home counts as this home’s (the finder’s own rule)', async () => {
+      const result = await status({ ...base, held: { unit: 'fy5.service' } });
+      expect(result.out).toContain('  systemd: running (fy5.service)');
+      expect(result.err).toBe('');
+    });
+
+    it('--json: orphan is false and the supervisor names the unit; every key is still there', async () => {
+      const { json } = await status({ ...base, held: { unit: 'fy5.service' } }, '--json');
+      expect(json).toMatchObject({
+        reachability: 'serving',
+        orphan: false,
+        supervisor: { manager: 'systemd', state: 'running', pid: 4321, detail: 'fy5.service' },
+        liveness: 'alive',
+      });
+    });
+
+    it('of ANOTHER home: today’s words, a real orphan', async () => {
+      const result = await status({ ...base, held: { unit: 'other.service', pinnedHome: '/fake/user/elsewhere' } });
+      expect(result.out).toContain('fyd is serving, but OUTSIDE systemd — nothing supervises it');
+      expect(result.err).toContain('run fy daemon restart to stop it and have systemd own the daemon');
+      const { json } = await status(
+        { ...base, held: { unit: 'other.service', pinnedHome: '/fake/user/elsewhere' } },
+        '--json',
+      );
+      expect(json).toMatchObject({ orphan: true });
+    });
+
+    it('a run record naming another pid than the one that answers: no unit is named (a stale record)', async () => {
+      // The record's pid is now the main process of fy5.service, which pins no home; the daemon that answers is another.
+      const result = await status({ ...base, held: { unit: 'fy5.service', recordPid: 5555 } });
+      expect(result.out).toContain('OUTSIDE systemd');
+      expect(result.err).toContain('run fy daemon restart');
+      const { json } = await status(
+        { installed: false, serving: 4321, held: { unit: 'fy5.service', recordPid: 5555 } },
+        '--json',
+      );
+      expect(json).toMatchObject({ orphan: false, supervisor: { manager: 'direct' } });
+    });
+
+    it('status’s own probe says down while /healthz answers: the finder is not asked, nothing is "wedged"', async () => {
+      const scene = { installed: true, unit: 'inactive', serving: 4321, probeDown: true } as const;
+      const without = await status(scene);
+      const held = await status({ ...scene, held: { unit: 'fy5.service' } });
+      expect(held.asked()).toBe(0);
+      expect(held.out).toBe(without.out);
+      expect(held.err).toBe(without.err);
+      expect(held.err).not.toContain('wedged');
+      const direct = { installed: false, serving: 4321, probeDown: true } as const;
+      expect((await status({ ...direct, held: { unit: 'fy5.service' } }, '--json')).out).toBe(
+        (await status(direct, '--json')).out,
+      );
+      expect((await status({ ...direct, held: { unit: 'fy5.service' } })).asked()).toBe(0);
+    });
+
+    it('a unit whose main process is another pid: today’s words', async () => {
+      const result = await status({ ...base, held: { unit: 'fy5.service', mainPid: 9999 } });
+      expect(result.out).toContain('OUTSIDE systemd');
+    });
+
+    it('no line contradicts another: liveness, reachability and --json all follow the real unit', async () => {
+      const held = { unit: 'fy5.service' };
+      for (const unit of ['inactive', 'failed', 'not-found'] as const) {
+        const result = await status({ installed: true, unit, serving: 4321, held });
+        expect(result.out).toContain('Liveness: alive');
+        expect(result.out).toContain('not reported in 5.0: tunnel, firewall');
+        const { json } = await status({ installed: true, unit, serving: 4321, held }, '--json');
+        expect(json).toMatchObject({ reachability: 'serving', orphan: false, liveness: 'alive' });
+        expect(json).toMatchObject({ supervisor: { state: 'running', detail: 'fy5.service' } });
+      }
+    });
+
+    it('with no fyd.service at all: the unit is named, not "not managed by a service manager"', async () => {
+      const held = { unit: 'fy5.service' };
+      const result = await status({ installed: false, serving: 4321, held });
+      expect(result.out).toContain('  systemd: running (fy5.service)');
+      expect(result.out).not.toContain('not managed by a service manager');
+      expect(result.out).toContain('Liveness: alive');
+      expect(result.err).toBe('');
+      const { json } = await status({ installed: false, serving: 4321, held }, '--json');
+      expect(json).toMatchObject({
+        orphan: false,
+        reachability: 'serving',
+        liveness: 'alive',
+        supervisor: { manager: 'systemd', state: 'running', pid: 4321, detail: 'fy5.service' },
+      });
+    });
+
+    it('with no fyd.service and a unit of another home or none: today’s words', async () => {
+      for (const held of [
+        { unit: 'other.service', pinnedHome: '/fake/user/elsewhere' },
+        'throws',
+        undefined,
+      ] as const) {
+        const result = await status({ installed: false, serving: 4321, held });
+        expect(result.out).toContain('  not managed by a service manager');
+        expect(result.out).not.toContain('OUTSIDE');
+        expect(result.err).toBe('');
+      }
+    });
+
+    it('nothing answering: the finder is not asked and the words are today’s', async () => {
+      const result = await status({ installed: false, held: { unit: 'fy5.service' } });
+      expect(result.asked()).toBe(0);
+      expect(result.code).toBe(1);
+    });
+
+    it('fyd.service of this home running the daemon: today’s output to the byte, the finder never asked', async () => {
+      const plain = await status({ installed: true, unit: 'active', unitPid: 4321, serving: 4321 });
+      const withUnit = await status({
+        installed: true,
+        unit: 'active',
+        unitPid: 4321,
+        serving: 4321,
+        held: { unit: 'fy5.service' },
+      });
+      expect(withUnit.asked()).toBe(0);
+      expect(withUnit.out).toBe(plain.out);
+      expect(withUnit.err).toBe(plain.err);
+      const json = (held?: { unit: string }) =>
+        status({ installed: true, unit: 'active', unitPid: 4321, serving: 4321, held }, '--json').then(r => r.out);
+      expect(await json({ unit: 'fy5.service' })).toBe(await json());
+    });
+
+    it('a finder that cannot read, or no unit at all: today’s words', async () => {
+      expect((await status({ ...base, held: 'throws' })).out).toContain('OUTSIDE systemd');
+      expect((await status(base)).out).toContain('OUTSIDE systemd');
+    });
   });
 
   it('failed and not answering: stopped, exit 1, the unit’s state on the error stream', async () => {

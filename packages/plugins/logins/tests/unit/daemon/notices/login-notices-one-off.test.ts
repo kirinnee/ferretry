@@ -9,6 +9,10 @@ import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/tes
 import type { Instant } from '@ferretry/std';
 import type { NoticesState } from '../../../../contract/index.ts';
 import { type LoginNoticeRow, LoginNotices, endedEntry } from '../../../../daemon/lib/notices/index.ts';
+import type { LoginNotices as NoticesService } from '../../../../daemon/lib/notices/service.ts';
+
+/** The raiser these tests run through the checker (`StubAsksV2` checks every daemon raise). */
+export type Raiser = NoticesService;
 
 const T0 = Date.parse('2026-12-08T17:14:00.000Z');
 const iso = (ms: number): Instant => new Date(ms).toISOString() as Instant;
@@ -210,13 +214,13 @@ describe('the "needs signing in again" request is a one-off request', () => {
   });
 });
 
-describe('a login label cut at the title limit never splits a character', () => {
+describe('a login label cut for the title never splits a character or a word', () => {
   const EMOJI = '😀';
-  // The title is "<label> needs signing in again", so the 240-unit cut lands inside the label.
-  for (const [name, label, title] of [
-    ['the cut falls after the emoji and a space', `${'a'.repeat(237)}${EMOJI}`, `${'a'.repeat(237)}${EMOJI}`],
-    ['the cut falls exactly after the emoji', `${'a'.repeat(238)}${EMOJI}`, `${'a'.repeat(238)}${EMOJI}`],
-    ['the cut falls inside the emoji', `${'a'.repeat(239)}${EMOJI}`, 'a'.repeat(239)],
+  // The title is "<label> needs signing in again": the label takes 27 characters, cut at a word.
+  for (const [name, label] of [
+    ['the cut falls just after the emoji', `${'a'.repeat(26)}${EMOJI}`],
+    ['the cut falls inside the emoji', `${'a'.repeat(27)}${EMOJI}`],
+    ['the label is many words', 'Work Claude on the shared team subscription for the night builds'],
   ] as const) {
     it(`raises the notice and its topic when ${name}`, async () => {
       const w = world();
@@ -227,10 +231,25 @@ describe('a login label cut at the title limit never splits a character', () => 
       expect(open).toBeDefined();
       expect(w.warnings).toEqual([]);
       const shown = await w.asks.show(open?.id as never);
-      expect(shown?.title).toBe(title);
+      expect(shown?.title.endsWith(' needs signing in again')).toBe(true);
+      expect(shown?.title.length).toBeLessThanOrEqual(50);
+      // The whole name is the first line of the details, so two logins that differ only at the end stay apart.
+      expect(shown?.context?.split('\n')[0]).toBe(`Sign-in: ${label}`);
       expect(shown?.title.isWellFormed()).toBe(true);
       expect(w.made[0]?.title.isWellFormed()).toBe(true);
       expect(await w.open(oneOffKey(key))).toBeDefined();
+      // The one-off's own details hold the whole label too (StubAsksV2 has checked every word of the raise by now).
+      expect(w.made[0]?.context).toContain(`Sign-in: ${label}`);
     });
   }
+
+  it('says the notice of a very long label and of a login with no label within the rules (the checker runs on every raise)', async () => {
+    const w = world();
+    const longest = 'Work Claude on the shared team subscription for the night builds '.repeat(8).trim();
+    w.set([{ ...dead(3, 'claude-4'), label: longest }, { ...dead(1, 'x'.repeat(60)) }]);
+    await w.notices.reconcile();
+    expect(w.warnings).toEqual([]);
+    expect(await w.open(endedEntry('claude-4', 3))).toBeDefined();
+    expect(w.made[0]?.context).toContain(longest);
+  });
 });

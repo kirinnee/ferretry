@@ -1,58 +1,93 @@
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { zonedWords } from '@ferretry/std';
 import type { LoginEndedReason } from '../../../contract/index.ts';
 import type { LoginNoticeRow } from './types.ts';
 
-const name = (row: Pick<LoginNoticeRow, 'id' | 'label'>): string => row.label ?? row.id;
+/** The owner's zone for a day and time in these words: what every notice here already used. */
+const ZONE = 'America/Los_Angeles';
 
-const WHY: Readonly<Record<LoginEndedReason, string>> = {
-  time_limit:
-    "The provider's own time limit on this sign-in ran out. It cannot be renewed; it has to be signed in again.",
-  refresh_expired: 'The provider no longer renews this sign-in. It has to be signed in again.',
-  revoked: 'The provider revoked this sign-in. It has to be signed in again.',
-  rejected: 'The provider refused this sign-in. It has to be signed in again.',
+/** The whole name, as the first line of the details: two logins whose names differ only at the end stay apart. */
+const whole = (row: Pick<LoginNoticeRow, 'id' | 'label'>): string => `Sign-in: ${row.label ?? row.id}`;
+
+/** A login's name as a title holds it: cut at a word, so the title itself is never cut. */
+const name = (row: Pick<LoginNoticeRow, 'id' | 'label'>, room: number): string => clipAtWord(row.label ?? row.id, room);
+
+/** What a notice says: its title, the first line of its reason, and one short point per line for the details. */
+export interface LoginWords {
+  readonly subject: string;
+  readonly why: string;
+  readonly context?: string;
+}
+
+/** The reason a sign-in ended, as one short point for the details. */
+const REASON: Readonly<Record<LoginEndedReason, string>> = {
+  time_limit: "The provider's time limit on this sign-in ran out. It cannot be renewed.",
+  refresh_expired: 'The provider no longer renews this sign-in.',
+  revoked: 'The provider revoked this sign-in.',
+  rejected: 'The provider refused this sign-in.',
 };
 
 const ferrets = (count: number): string => `${count} ${count === 1 ? 'ferret' : 'ferrets'}`;
 
-/** "claude-4 needs signing in again · 2 ferrets waiting". */
-export function endedSubject(row: Pick<LoginNoticeRow, 'id' | 'label' | 'waiting'>): string {
-  const head = `${name(row)} needs signing in again`;
-  return row.waiting !== undefined && row.waiting > 0 ? `${head} · ${ferrets(row.waiting)} waiting` : head;
+/** "claude-4 needs signing in again": the name takes at most 27 characters, so the whole title is at most 50. */
+export function endedSubject(row: Pick<LoginNoticeRow, 'id' | 'label'>): string {
+  return `${name(row, 27)} needs signing in again`;
 }
 
-export function endedWhy(reason: LoginEndedReason): string {
-  return WHY[reason];
+/** The first line: what to do, and how many ferrets wait for it. */
+export function endedWhy(row: Pick<LoginNoticeRow, 'waiting'>): string {
+  const head = 'Sign it in again in Settings › Logins.';
+  return row.waiting !== undefined && row.waiting > 0
+    ? `${head} ${ferrets(row.waiting)} ${row.waiting === 1 ? 'is' : 'are'} waiting for it.`
+    : head;
 }
 
-export const ENDED_HOW_TO_RESOLVE =
-  'Sign it in again from Settings › Sign-ins. Ferrets parked on it resume on their own.';
+/**
+ * What the ferrets waiting for a login need after it works again: nothing starts them, the person does, from their chat. A
+ * stopped one goes on with the button only (its message box is shut); a running one with either, and may show no button.
+ */
+const GO_ON = 'Then open the chat of each ferret waiting for it and press Go on, or send it a message.';
 
-/** What the item says as it closes: "claude-4 is signed in again · 2 ferrets resumed". */
-export function restoredSubject(row: Pick<LoginNoticeRow, 'id' | 'label'>, resumed: number | undefined): string {
-  const head = `${name(row)} is signed in again`;
-  return resumed !== undefined && resumed > 0 ? `${head} · ${ferrets(resumed)} resumed` : head;
+/** The details, one point per line: why it ended, and what the ferrets waiting need. */
+export function endedContext(row: Pick<LoginNoticeRow, 'id' | 'label'>, reason: LoginEndedReason): string {
+  return [whole(row), REASON[reason], GO_ON].join('\n');
 }
 
-/** A date for the owner, always Pacific time. */
-function pacificDate(ms: number): string {
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Los_Angeles',
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(new Date(ms));
-}
+export const ENDED_HOW_TO_RESOLVE = `Sign it in again from Settings › Logins, or from a chat that waits for it. ${GO_ON}`;
 
-export function subscriptionReminder(row: Pick<LoginNoticeRow, 'id' | 'label'>, endMs: number) {
+/** What the item says as it closes: "claude-4 is signed in again", with how many ferrets were waiting and wait for a word. */
+export function restoredWords(row: Pick<LoginNoticeRow, 'id' | 'label'>, waited: number | undefined): LoginWords {
   return {
-    subject: `${name(row)}'s sign-in is expected to end around ${pacificDate(endMs)}`,
-    why: 'A Claude subscription sign-in lasts about four weeks and cannot be renewed; signing in again before then keeps ferrets from being interrupted.',
+    subject: `${name(row, 28)} is signed in again`,
+    why:
+      waited !== undefined && waited > 0
+        ? `${ferrets(waited)} waited for it. Open ${waited === 1 ? 'its chat' : 'their chats'} and press Go on, or send a message.`
+        : 'Nothing to do. It works again.',
+    context: whole(row),
   };
 }
 
-export function tokenReminder(row: Pick<LoginNoticeRow, 'id' | 'label'>, endMs: number) {
+/** A sign-in that is expected to end soon, as a notice: name, when, and what keeps ferrets from being interrupted. */
+export function subscriptionReminder(row: Pick<LoginNoticeRow, 'id' | 'label'>, endMs: number): LoginWords {
   return {
-    subject: `${name(row)}'s 1-year token expires around ${pacificDate(endMs)}`,
-    why: 'A 1-year token cannot be renewed; make a new one before it expires so ferrets on this login are not interrupted.',
+    subject: `${name(row, 30)}'s sign-in ends soon`,
+    why: `Sign it in again before ${zonedWords(endMs, ZONE, true)} so ferrets are not interrupted.`,
+    context: [
+      whole(row),
+      'A Claude subscription sign-in lasts about four weeks and cannot be renewed.',
+      'Sign it in again in Settings › Logins.',
+    ].join('\n'),
+  };
+}
+
+export function tokenReminder(row: Pick<LoginNoticeRow, 'id' | 'label'>, endMs: number): LoginWords {
+  return {
+    subject: `${name(row, 30)}'s token ends soon`,
+    why: `Make a new token before ${zonedWords(endMs, ZONE, true)} so ferrets are not interrupted.`,
+    context: [
+      whole(row),
+      'A 1-year token cannot be renewed.',
+      'Sign it in again in Settings › Logins to make a new one.',
+    ].join('\n'),
   };
 }

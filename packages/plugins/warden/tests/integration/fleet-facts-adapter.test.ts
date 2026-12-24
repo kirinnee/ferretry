@@ -50,6 +50,17 @@ describe('the fleet facts the Warden moves a ferret from (the real adapter)', ()
     await expect(facts({ runtimes: undefined })).rejects.toThrow('no login can be chosen');
   });
 
+  test('carries the zone a device really reported, and none from Usage off or a Usage without it', async () => {
+    const withZone = (reportedTimeZone: (() => string | undefined) | undefined): UsageHeadroomApi => ({
+      headroomPercent: async () => undefined,
+      ...(reportedTimeZone === undefined ? {} : { reportedTimeZone }),
+    });
+    expect((await facts({ usage: withZone(() => 'America/Los_Angeles') })).reportedZone).toBe('America/Los_Angeles');
+    expect((await facts({ usage: withZone(() => undefined) })).reportedZone).toBeUndefined();
+    expect((await facts({ usage: withZone(undefined) })).reportedZone).toBeUndefined();
+    expect((await facts({ usage: undefined })).reportedZone).toBeUndefined();
+  });
+
   test('carries the age a usage reading may have, and leaves it to the default when it cannot be read', async () => {
     expect((await facts({ staleAfterMs: async () => 45_000 })).staleAfterMs).toBe(45_000);
     expect('staleAfterMs' in (await facts({ staleAfterMs: async () => undefined }))).toBe(false);

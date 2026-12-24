@@ -112,7 +112,7 @@ export function LoginEnvironmentSection({
       {environment.missingSecrets.length === 0 ? null : (
         <p className="m-0 text-cell font-semibold text-warn" data-login-needs="">
           needs: {environment.missingSecrets.join(', ')} — add {environment.missingSecrets.length === 1 ? 'it' : 'them'}{' '}
-          in Settings › Secrets before a runtime on it launches.
+          above before a runtime on it launches.
         </p>
       )}
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2" data-login-env-actions="">

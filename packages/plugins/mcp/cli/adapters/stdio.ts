@@ -30,6 +30,8 @@ export async function serveMcpOverStdio(
   input: AsyncIterable<Uint8Array>,
   write: (line: string) => void,
   maxLineBytes: number = MCP_MAX_LINE_BYTES,
+  /** Offered every line before it is read: `true` means it went elsewhere (a fresh server took over this line) and is not dispatched. */
+  divert: (line: string) => boolean = () => false,
 ): Promise<void> {
   const decoder = new TextDecoder();
   const pending = new Set<Promise<void>>();
@@ -38,6 +40,7 @@ export async function serveMcpOverStdio(
   };
   const dispatch = (line: string): void => {
     if (line.trim() === '') return;
+    if (divert(line)) return;
     let message: unknown;
     try {
       message = JSON.parse(line);

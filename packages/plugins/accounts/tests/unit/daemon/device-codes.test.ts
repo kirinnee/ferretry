@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import { type AccountList, AccountListSchema, type Place } from '../../../contract/routes/index.ts';
 import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../../../contract/sign-in-tool.ts';
@@ -180,7 +180,8 @@ function world(
         return state.current?.();
       },
     },
-    asks: new DeviceCodeAsksAdapter(view),
+    // As on a real machine: a one-off request also gets its own agenda.
+    asks: new DeviceCodeAsksAdapter(withOneOff(view)),
     now: () => state.now,
     pause: async ms => {
       state.now += ms;
@@ -262,15 +263,18 @@ describe('device codes: sign_in { tool, terminal }', () => {
       state: 'waiting',
     });
     should(request?.amber).equal('program');
-    // The ask is every ferret's to read: it names who and what, and holds neither the code, the address nor the account.
-    const [ask] = open();
-    const words = JSON.stringify(ask?.full);
+    // The notice and its agenda are every ferret's to read: they name who and what, and hold neither the code, the address nor the account.
+    should(open().filter(ask => ask.full.type !== 'notice')).not.be.empty();
+    const words = JSON.stringify(open());
+    // The agenda's own page shows no code, so it says where the code is.
+    should(words).containEql('The code is in the window that opens by itself');
     for (const secret of ['QBTH', 'amazonaws', 'Prod AWS']) should(words).not.containEql(secret);
     should(words).containEql('marlow');
     should(words).containEql('AWS');
     // One request each time a code is printed: the same code again is the same request.
+    const before = open().length;
     should(await tool.run('f1', { tool: 'aws', terminal: 'dev' })).eql(answer);
-    should(open()).have.length(1);
+    should(open()).have.length(before);
   });
 
   it('should mark a code at an address that is not the service’s own AMBER, and still never tell the ferret', async () => {
@@ -310,10 +314,11 @@ describe('device codes: sign_in { tool, terminal }', () => {
   });
 
   it('should end a request at its time and take no more than two waiting at once', async () => {
-    const { tool, codes } = world({ switches: AUTO, looks: () => ({ program: 'aws', screen: AWS }) });
+    const { tool, codes, open } = world({ switches: AUTO, looks: () => ({ program: 'aws', screen: AWS }) });
     await tool.run('f1', { tool: 'aws', terminal: 'dev' });
     await codes.idle();
     should(codes.list()[0]?.state).equal('expired');
+    should(open()).have.length(0);
   });
 
   it('should answer a dismissed request with a stop on the next call, never a second ask for the same code', async () => {

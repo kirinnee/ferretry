@@ -23,7 +23,13 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { StatePort } from '@ferretry/kernel/contract';
-import type { AsksApiV2, AskId, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import {
+  type AsksApiV2,
+  type AskId,
+  clipAtWord,
+  ferretInTitle,
+  type RaiseInput,
+} from '@ferretry/core-asks/contract/v2';
 import type { GrantRequest, ReviewProof } from '../../lib/merge-grant/review-proof.ts';
 import type { TopicGrant } from '../../lib/merge-grant/topic-grant.ts';
 import { mergeIdentity, pushIdentity } from './claims.ts';
@@ -58,6 +64,8 @@ export interface MergeConsentDeps {
   readonly after: (ms: number, fn: () => void) => void;
   /** Who started this ferret: a helper never merges. `unknown` is never read as a lead. */
   readonly lineage: (ferret: string) => Promise<Lineage>;
+  /** The ferret's callsign for the owner's question ("Willow wants to merge …"); none: the question says "A ferret". Never rejects. */
+  readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   /** Whether the judge passed what is being merged on this head (D18). Never rejects. */
   readonly reviewProof: (request: GrantRequest) => Promise<ReviewProof>;
   /** Whether the owner's word on the pull request's topic covers this merge now (D18). Never rejects. */
@@ -195,7 +203,7 @@ export class MergeConsent {
       identity: mergeIdentity(target),
       project: target.project,
       where,
-      raise: askOf(target, where),
+      raise: askOf(target, where, await this.#who(target.ferret)),
       waitMs: this.deps.waitMs,
     });
     if ((await this.deps.setting(target.project)) === 'never')
@@ -221,7 +229,7 @@ export class MergeConsent {
       identity,
       project: push.project,
       where,
-      raise: askOfPush(push, branch),
+      raise: askOfPush(push, branch, await this.#who(push.ferret)),
       waitMs: 0,
     });
     if (!answer.allowed || answer.source.kind !== 'owner-yes') return answer;
@@ -372,6 +380,11 @@ export class MergeConsent {
     return live;
   }
 
+  /** The ferret as the question's title names it. */
+  async #who(ferret: string): Promise<string> {
+    return ferretInTitle(await this.deps.nameOf?.(ferret).catch(() => undefined));
+  }
+
   async #ask(question: Question): Promise<MergeVerdict> {
     await this.attach();
     const asks = this.deps.asks();
@@ -507,14 +520,53 @@ export class MergeConsent {
 const waiting = (where: string, ask: string): string =>
   `Still waiting for the owner to say yes to merging ${where} (^${ask}). Run the same command again once they have answered; they have ${MERGE_ASK_MINUTES} minutes.`;
 
-function askOf(target: MergeTarget, where: string): RaiseInput {
+/** The most a question's title says (the owner's rule for a notice). */
+const TITLE_CHARS = 50;
+
+/** What comes after "wants to merge": cut at a word so the whole title fits; the full words are in the details. */
+const inTitle = (who: string, what: string): string =>
+  `${who} wants to merge ${clipAtWord(what, Math.max(12, TITLE_CHARS - who.length - ' wants to merge '.length))}`;
+
+/** What fits after "<who> wants to merge " in a title. */
+const roomFor = (who: string): number => Math.max(12, TITLE_CHARS - who.length - ' wants to merge '.length);
+
+/**
+ * The pull request as a title holds it: `owner/repo#12` while it fits, then `repo#12`, then the repo's name cut at a word; the
+ * number is never cut. The whole `owner/repo#12` is in the second line and the details.
+ */
+function placeInTitle(repo: string, number: number, room: number): string {
+  const tail = `#${String(number)}`;
+  const whole = `${repo}${tail}`;
+  if (whole.length <= room) return whole;
+  const name = repo.slice(repo.lastIndexOf('/') + 1);
+  if (name.length + tail.length <= room) return `${name}${tail}`;
+  return `${clipAtWord(name, Math.max(1, room - tail.length))}${tail}`;
+}
+
+/** The longest the first line of a question says. */
+const LINE_CHARS = 160;
+
+/** The first line of a merge question: what is approved, in full where it fits; the pull request's title gives way first. */
+function mergeWhy(prTitle: string, where: string): string {
+  const tail = ` in ${where}. Yes lets only this one merge through.`;
+  const room = LINE_CHARS - tail.length - 2;
+  const quoted = room >= 12 ? `“${clipAtWord(oneLine(prTitle, 300), Math.min(70, room))}”` : '';
+  const line = `${quoted}${tail}`.trim();
+  return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
+}
+
+function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
   return {
     kind: 'yesno',
-    title: oneLine(`${target.ferret} wants to merge ${where}`, 200),
-    why: oneLine(
-      `“${target.title}” at commit ${target.headSha}. Yes lets this one merge go through; it covers nothing else.`,
-      600,
-    ),
+    title: `${who} wants to merge ${placeInTitle(target.repo, target.number, roomFor(who))}`,
+    // The ask page draws `why` only: the short first line, then the details as points under it.
+    why: [
+      mergeWhy(target.title, where),
+      `- Pull request: ${where}`,
+      `- Ferret: \`${target.ferret}\``,
+      `- Title: “${oneLine(target.title, 300)}”`,
+      `- Commit: \`${target.headSha}\``,
+    ].join('\n'),
     recommendation: 'Check the pull request first.',
     urgency: 2,
     about: { kind: 'ferret', ref: target.ferret.slice(0, 128) },
@@ -523,18 +575,25 @@ function askOf(target: MergeTarget, where: string): RaiseInput {
 }
 
 /** The words of a direct push's question. They keep "wants to merge", which is how a restart finds the open ones again. */
-function askOfPush(push: PushTarget, branch: string): RaiseInput {
+/** The first line of a direct push's question: the branch and the whole repository. */
+function pushWhy(repo: string, branch: string, gone: boolean): string {
+  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. Yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
+  return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
+}
+
+function askOfPush(push: PushTarget, branch: string, who: string): RaiseInput {
   const gone = /^0+$/u.test(push.newSha);
   return {
     kind: 'yesno',
-    title: oneLine(
-      `${push.ferret} wants to merge by ${gone ? 'deleting' : 'pushing straight to'} ${branch} of ${push.repo}`,
-      200,
-    ),
-    why: oneLine(
-      `A direct push, with no pull request: ${push.ref} from ${push.oldSha} to ${push.newSha}. Yes lets this one push go through; it covers nothing else.`,
-      600,
-    ),
+    title: inTitle(who, `by ${gone ? 'deleting' : 'pushing to'} ${branch}`),
+    // The ask page draws `why` only: the short first line, then the details as points under it.
+    why: [
+      pushWhy(push.repo, branch, gone),
+      `- A direct push, with no pull request, in ${push.repo}`,
+      `- Ferret: \`${push.ferret}\``,
+      `- ${gone ? 'Deletes' : 'Pushes to'} \`${push.ref}\``,
+      `- From \`${push.oldSha}\` to \`${push.newSha}\``,
+    ].join('\n'),
     recommendation: 'Ask for a pull request unless you expected this push.',
     urgency: 2,
     about: { kind: 'ferret', ref: push.ferret.slice(0, 128) },

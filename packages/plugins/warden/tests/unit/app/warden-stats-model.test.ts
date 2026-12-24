@@ -209,12 +209,13 @@ describe('layerLines', () => {
     });
 
     // Act
-    const lines = layerLines(status);
+    const lines = layerLines(status, { timeZone: 'America/Los_Angeles' });
 
     // Assert
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({
-      summary: '0 decisions · $0.50 of $0.50 today · Jev paused until 13:00 UTC: this hour’s share of the cap reached',
+      summary:
+        '0 decisions · $0.50 of $0.50 today · Jev paused until Fri 6:00 AM PDT: this hour’s share of the cap reached',
       ratio: 1,
       warn: true,
     });
@@ -228,12 +229,12 @@ describe('layerLines', () => {
     });
 
     // Act
-    const lines = layerLines(status);
+    const lines = layerLines(status, { timeZone: 'America/Los_Angeles' });
 
     // Assert
     expect(lines.map(line => line.key)).toEqual(['llm']);
     expect(lines[0]).toMatchObject({ warn: true });
-    expect(lines[0]?.summary).toContain('cap hit, back at midnight UTC');
+    expect(lines[0]?.summary).toContain('cap hit, back at Fri, Jul 31, 5:00 PM PDT');
   });
 
   it('should give no ratio when the cap is not a positive number', () => {
@@ -385,12 +386,12 @@ describe('Jev’s checks', () => {
     });
 
     // Act
-    const [jev] = layerLines(status);
+    const [jev] = layerLines(status, { timeZone: 'America/Los_Angeles' });
 
     // Assert
     expect(jev).toMatchObject({
       summary:
-        '6 checks: 1 healthy · 0 acted · 5 handed on · $0.51 of $0.50 today · Jev paused: daily cap reached, back at midnight UTC',
+        '6 checks: 1 healthy · 0 acted · 5 handed on · $0.51 of $0.50 today · Jev paused: daily cap reached, back at Fri, Jul 31, 5:00 PM PDT',
       clause: '~$0.09 per check · 3 flags not checked for the cap',
       warn: true,
     });
@@ -412,10 +413,10 @@ describe('Jev’s checks', () => {
     });
 
     // Act
-    const [jev] = layerLines(status);
+    const [jev] = layerLines(status, { timeZone: 'America/Los_Angeles' });
 
     // Assert
-    expect(jev?.summary).toEndWith(' · Jev paused until 13:00 UTC: this hour’s share of the cap reached');
+    expect(jev?.summary).toEndWith(' · Jev paused until Fri 6:00 AM PDT: this hour’s share of the cap reached');
     expect(jev?.clause).toBe('~$0.02 per check · ~$0.40 saved vs investigating all');
   });
 
@@ -424,7 +425,7 @@ describe('Jev’s checks', () => {
     const status = withHistory([jevDay('2026-07-31')], { config: wardenConfig({ layers: { jev: true, llm: false } }) });
 
     // Act
-    const [jev] = layerLines(status);
+    const [jev] = layerLines(status, { timeZone: 'America/Los_Angeles' });
 
     // Assert
     expect(jev?.summary).toBe('6 checks: 1 healthy · 0 acted · 5 handed on · $0.00 of $0.50 today');
@@ -505,7 +506,7 @@ describe('spend at a glance', () => {
     );
 
     // Act
-    const [jev] = layerLines(status);
+    const [jev] = layerLines(status, { timeZone: 'America/Los_Angeles' });
 
     // Assert
     expect(jev?.summary).toContain('$0.03 of $0.50 today');

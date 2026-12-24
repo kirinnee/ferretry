@@ -1,5 +1,7 @@
 import { ApiError } from '@ferretry/kernel/contract';
+import { type RuntimeFile, runtimeFileLoosens } from '../../../contract/config.ts';
 import type { ComponentWriter } from '../account/owner-components.ts';
+import type { AccountModel } from '../account/schema.ts';
 
 /** The error an apply whose request already ended is answered with (nothing was written, the change stays pending). */
 export function assertRequestLive(bracket: ApplyBracket | undefined): void {
@@ -65,6 +67,41 @@ export interface ApplyAct {
 }
 
 /**
+ * Whether a change writes or removes an instructions file. Those are held for the owner unless the save is confirmed
+ * (`instructionsItemHeld`, owner ruling !A525 item 9: the owner's own save in the app is never held), and a set that is held
+ * is not written at all, so the page has to ask for the passkey before the write, not after it.
+ */
+export const writesInstructions = (documents: readonly { readonly path: string }[]): boolean =>
+  documents.some(({ path }) => /\/instructions\/[^/]+\.yaml$/u.test(path));
+
+/**
+ * Whether a set takes a runtime off its login (moved to another, or removed) or puts one into a shell it was not in: exactly what
+ * `runtimeFileLoosens` (the config layer's own judge) reports for the runtime files the set writes, read from the model before and
+ * after, so there is no second rule beside it. The file cannot see a budget, so it holds EVERY such change for a device that may not
+ * loosen; a held set is written nowhere, so the page has to ask for the passkey before the write (as for instructions).
+ */
+export const takesRuntimeOffItsLogin = (
+  before: AccountModel,
+  after: AccountModel,
+  /** A rename moves a runtime's file to its new name: the same runtime, so it is compared with itself, never as a removal. */
+  rename?: { readonly from: string; readonly to: string },
+): boolean =>
+  Object.keys({ ...before.runtimes, ...after.runtimes }).some(name => {
+    if (rename !== undefined && name === rename.to) return false;
+    const afterOne = after.runtimes[rename !== undefined && name === rename.from ? rename.to : name];
+    return runtimeFileLoosens(runtimeFileOf(before.runtimes[name]), runtimeFileOf(afterOne)).length > 0;
+  });
+
+const runtimeFileOf = (runtime: AccountModel['runtimes'][string] | undefined): RuntimeFile | undefined =>
+  runtime === undefined
+    ? undefined
+    : ({
+        login: runtime.credential,
+        profile: runtime.profile,
+        ...(runtime.shell === undefined ? {} : { shell: runtime.shell }),
+      } as RuntimeFile);
+
+/**
  * What the boundary lends ONE apply, used inside the serialised section: the proposal is resolved there, so the act
  * is decided from the change as it is THEN, never from a read that raced an apply in flight (C59 O5-10b R1).
  */
@@ -75,9 +112,10 @@ export interface ApplyBracket {
   readonly known?: () => void;
   /**
    * Called once the change is resolved (consumed) and before any work, with its kind. Answers the act to run it in, or
-   * `undefined` when the kind is not an act; THROWS to refuse (the change is put back, nothing was written).
+   * `undefined` when the kind is not an act and this one change needs no confirmation of its own (a login edit that adds a
+   * secret reference, or a write of an instructions file: see {@link writesInstructions}); THROWS to refuse (the change is put back, nothing was written).
    */
-  readonly open?: (kind: string, addsSecretReference?: boolean) => ApplyAct | undefined;
+  readonly open?: (kind: string, needsOwnConfirmation?: boolean) => ApplyAct | undefined;
   /** Told what the executor left held, refused or unfinished (see `ExecutorCaller.left`). */
   readonly left?: (state: ApplyLeft, kind: string) => void;
 }

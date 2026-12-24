@@ -241,6 +241,35 @@ describe('runtime link', () => {
     );
   });
 
+  for (const [now, line] of [
+    ['signed-in', undefined],
+    ['unknown', 'Ferretry cannot tell yet whether Codex is signed in: `fz login ls` says it.'],
+    ['no answer', 'Ferretry cannot tell yet whether Codex is signed in: `fz login ls` says it.'],
+  ] as const) {
+    it(`should look again after the link, when the login it did not know is ${now}`, async () => {
+      let looks = 0;
+      const world = fakeWorld({
+        interactive: false,
+        gateway: {
+          scan: () => {
+            looks += 1;
+            if (looks > 1 && now === 'no answer') throw new Error('the daemon is busy');
+            const found = bothInstalled();
+            const state = looks > 1 ? now : 'unknown';
+            return {
+              ...found,
+              harnesses: found.harnesses.map(one => ({ ...one, account: { state } }) as never),
+            };
+          },
+        },
+      });
+      await runVerb(world, 'runtime link', ['codex']);
+
+      should(world.out.text('report')).not.match(/not signed in/u);
+      should(world.out.text('report').includes(line ?? 'cannot tell yet')).equal(line !== undefined);
+    });
+  }
+
   it('should refuse a tool that is not installed, naming how to get it, and stage nothing', async () => {
     const world = fakeWorld({ interactive: false });
     await should(runVerb(world, 'runtime link', ['codex'])).be.rejectedWith(

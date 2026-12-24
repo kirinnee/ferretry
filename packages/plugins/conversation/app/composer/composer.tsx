@@ -25,24 +25,15 @@ import {
   useMdComposePref,
   useReferenceSurface,
 } from '@ferretry/app';
-import {
-  Button,
-  escapeCloses,
-  ImageViewer,
-  readInputModality,
-  Spinner,
-  useInputModality,
-  useKeyboardOpen,
-  type ViewerImage,
-} from '@ferretry/app/ui';
+import { Button, escapeCloses, readInputModality, Spinner, useInputModality, useKeyboardOpen } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
+import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { useAppDraftNote } from './app-draft-note.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
-import { formatAttachmentSize } from './attachments.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
 import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
@@ -82,10 +73,18 @@ import {
   reinsertTranscriptionText,
 } from './seam.ts';
 import type { WorkSearchPort } from '../search/work-search.ts';
-import { giveWordsBack, holdWords, recoverHeldWords, type SendEnd, startSend } from './instant-send.ts';
+import {
+  giveWordsBack,
+  holdWords,
+  recoverHeldWords,
+  type SendEnd,
+  startSend,
+  waitingMessages,
+} from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
+import { useViewerImages } from './use-viewer-images.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
 import { type SharedDraftSendMark, sharedDraftTypingHint, useSharedDraft } from './use-shared-draft.ts';
@@ -717,6 +716,9 @@ export function Composer({
   // re-registering on each character would churn the quote registry for nothing.
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const holdsMore = useRef(false);
+  // Every file the box shows, the ones another of the owner's devices put in it included.
+  holdsMore.current = sharedItems.entries.length > 0 || location !== null;
 
   const appNote = useAppDraftNote(draft, setDraft);
 
@@ -730,6 +732,7 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
+            holdsMore: () => holdsMore.current,
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
@@ -785,9 +788,15 @@ export function Composer({
 
   // Words a closed tab held while their copy on this device was not yet safe come back into the box, once.
   useEffect(() => {
-    const recovered = recoverHeldWords(draftStore, scope);
-    if (recovered !== null) setDraft(recovered);
-  }, [draftStore, scope, setDraft]);
+    let here = true;
+    void waitingMessages(outbox, scope).then(waiting => {
+      const recovered = here ? recoverHeldWords(draftStore, scope, waiting) : null;
+      if (recovered !== null) setDraft(recovered);
+    });
+    return () => {
+      here = false;
+    };
+  }, [draftStore, outbox, scope, setDraft]);
 
   // Turning the preference off must not leave a reader stranded in a mode whose
   // exit key is the one they no longer have.
@@ -1303,20 +1312,7 @@ export function Composer({
     setLocation(null);
   };
 
-  const viewerImages = sharedItems.entries.flatMap((entry): ViewerImage[] =>
-    entry.objectUrl
-      ? [
-          {
-            key: entry.localId,
-            src: entry.objectUrl,
-            failed: false,
-            alt: entry.file.name,
-            filename: entry.file.name,
-            meta: formatAttachmentSize(entry.size ?? entry.file.size),
-          },
-        ]
-      : [],
-  );
+  const viewerImages = useViewerImages(sharedItems.entries);
   const viewerAt = viewing === null ? -1 : viewerImages.findIndex(image => image.key === viewing);
   const modifierLabel = shortcutModifier();
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
@@ -1398,7 +1394,8 @@ export function Composer({
   );
   // ONE SLOT, THREE PLACES: controls at the start of the row, Talk beside Send, readouts on the status line (composer-status-panels.ts).
   const tools = slotted ? placeTools(panel => !isStatusPanel(panel) && !isEndPanel(panel)) : attachButton;
-  const endTools = slotted ? placeTools(isEndPanel) : null;
+  // Talk is the whole conversation's: under an open ask (`draftSlot`) the box answers that ask, so it is not offered there.
+  const endTools = slotted && draftSlot === undefined ? placeTools(isEndPanel) : null;
   const statusTools = slotted ? placeTools(isStatusPanel) : null;
 
   return (
@@ -1476,7 +1473,7 @@ export function Composer({
         />
       )}
       {viewerAt < 0 ? null : (
-        <ImageViewer
+        <LazyImageViewer
           images={viewerImages}
           index={viewerAt}
           onClose={() => setViewing(null)}

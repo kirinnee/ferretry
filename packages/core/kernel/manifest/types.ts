@@ -112,6 +112,11 @@ export type FrameSlot =
   | 'ferret.toolbar'
   | 'card.detail'
   | 'daemon.status'
+  | 'home.needs'
+  | 'home.ferrets'
+  | 'home.left'
+  | 'home.today'
+  | 'home.foot'
   | 'settings'
   | 'device.settings';
 export type SlotName = FrameSlot | `${string}.${string}`;

@@ -4,6 +4,7 @@ import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/tes
 import should from 'should';
 import { signInApprovalKey, signInApprovalRefOfKey } from '../../../../contract/index.ts';
 import {
+  DeviceCodeAsksAdapter,
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
@@ -42,11 +43,12 @@ const card = {
   context: 'The ferret says: deploy',
   howToResolve: 'Open it',
 };
-const recipe = { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, subject: card.ask };
+const recipe = { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, ferretDoes: 'proposes a recipe change', why: card.ask };
 const approvalCard = (approvalId: string) => ({
   approvalId,
   title: 't',
-  subject: 'Approve the sign-in on your phone',
+  ferretDoes: 'needs a phone approval',
+  agentName: 'Willow',
   why: 'a sign-in waits',
   context: 'c',
   howToResolve: 'h',
@@ -91,7 +93,7 @@ describe('the accounts asks', () => {
       from: 's1',
       about: { kind: 'ferret', ref: 's1' },
       type: 'task',
-      title: card.ask,
+      title: 'A ferret proposes a recipe change',
     });
   });
 
@@ -100,7 +102,7 @@ describe('the accounts asks', () => {
     const adapter = new RecipeAsksAdapter(new SignInApprovalAsks(asks));
     const first = await adapter.raise('s1', recipe);
     const again = await adapter.raise('s1', recipe);
-    const reworded = await adapter.raise('s1', { ...recipe, subject: 'A different sentence?' });
+    const reworded = await adapter.raise('s1', { ...recipe, why: 'A different sentence?' });
     if (!first.ok || !again.ok || !reworded.ok) throw new Error('not raised');
     should(again.id).equal(first.id);
     should(reworded.id).equal(first.id);
@@ -110,7 +112,7 @@ describe('the accounts asks', () => {
   it('I140 should raise a recipe proposal naming the sign-in and the proposal only, and close it with its words', async () => {
     const { store, asks, closed } = world();
     const adapter = new RecipeAsksAdapter(new SignInApprovalAsks(asks));
-    const raised = await adapter.raise('s1', { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, subject: card.ask });
+    const raised = await adapter.raise('s1', recipe);
     should(raised).match({ ok: true });
     should([...store.asks.values()][0]?.full.raiseKey).equal(`accounts.recipe-proposal:${SIGN_IN}:${PROPOSAL}`);
     should([...store.asks.values()][0]?.full.type).equal('task');
@@ -130,7 +132,8 @@ describe('the accounts asks', () => {
       sourceRef: 'GITHUB_WORK',
       signIn: SIGN_IN,
       ...card,
-      subject: card.ask,
+      ferretDoes: 'proposes a recipe change',
+      why: card.ask,
     });
     should(raised).match({ ok: false });
     should(store.asks.size).equal(0);
@@ -145,7 +148,7 @@ describe('the accounts asks', () => {
     should([...store.asks.values()][0]?.full).match({
       raiseKey: `accounts.phone-approval:${APPROVAL}`,
       type: 'notice',
-      title: 'Approve the sign-in on your phone',
+      title: 'Willow needs a phone approval',
       why: 'a sign-in waits',
       raisedBy: 'daemon',
       from: 's1',
@@ -196,7 +199,7 @@ describe('the accounts asks', () => {
       should(made).eql([
         {
           key: KEY,
-          title: 'Approve the sign-in on your phone',
+          title: 'Willow needs a phone approval',
           premise: 'a sign-in waits',
           context: 'c',
           after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.',
@@ -290,6 +293,7 @@ describe('the accounts asks', () => {
       key: `accounts.rule-suggestion:${SUGGESTION}`,
       kind: 'notice',
       subject: 'a notice',
+      why: 'w',
       context: 'c',
       howToResolve: 'h',
     });
@@ -368,6 +372,7 @@ describe('the accounts asks', () => {
       key: 'has spaces and !',
       kind: 'permission',
       subject: 's',
+      why: 'w',
       context: 'c',
       howToResolve: 'h',
     });
@@ -406,6 +411,7 @@ describe('the accounts asks', () => {
       key: `accounts.phone-approval:${APPROVAL}`,
       kind: 'permission',
       subject: 's',
+      why: 'w',
       context: 'c',
       howToResolve: 'h',
     });
@@ -422,5 +428,56 @@ describe('the accounts asks', () => {
     };
     const raised = await new RecipeAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', recipe);
     should(raised).eql({ ok: false, message: 'Asks is paused' });
+  });
+});
+
+describe('a device code’s ask', () => {
+  const CODE = (last: string) => `dc_${last.repeat(24)}`;
+  const KEY = (id: string) => `accounts.device-code:${id}`;
+  const codeCard = (id: string) => ({
+    id,
+    ferretDoes: 'needs a device sign-in',
+    why: 'Approve the GitHub sign-in on your phone only if you asked for it.',
+    agentName: 'marlow',
+    context: 'marlow ran gh in terminal dev.',
+    howToResolve: 'Compare the code',
+    agendaContext: 'The code is in the window.',
+  });
+
+  it('should be a notice AND an agenda that needs an answer, and ending it ends both', async () => {
+    const { asks } = world();
+    const adapter = new DeviceCodeAsksAdapter(asks);
+    const open = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0];
+
+    const raised = await adapter.raise('s1', codeCard(CODE('a')));
+    if (!raised.ok) throw new Error('not raised');
+
+    should((await open(KEY(CODE('a'))))?.type).equal('notice');
+    const agenda = await open(oneOffKey(KEY(CODE('a'))));
+    should(agenda).match({ title: 'Marlow needs a device sign-in', state: 'open' });
+    should(agenda?.type).not.equal('notice');
+
+    await adapter.close(raised.id, 'expired', 'The code ran out of time.');
+
+    should(await open(KEY(CODE('a')))).be.undefined();
+    should(await open(oneOffKey(KEY(CODE('a'))))).be.undefined();
+  });
+
+  it('should close after a restart what nothing holds, also when only its agenda is left', async () => {
+    const { asks } = world();
+    const before = new DeviceCodeAsksAdapter(asks);
+    const ids = [CODE('a'), CODE('b'), CODE('c')] as const;
+    for (const id of ids) await before.raise('s1', codeCard(id));
+    const at = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0]?.id as never;
+    await asks.close(await at(KEY(ids[1])), { reason: 'dismissed' }, { requestId: 'd1' });
+
+    await new DeviceCodeAsksAdapter(asks).sweep(id => id === ids[2]);
+
+    for (const id of ids.slice(0, 2)) {
+      should(await at(KEY(id))).be.undefined();
+      should(await at(oneOffKey(KEY(id)))).be.undefined();
+    }
+    should(await at(KEY(ids[2]))).not.be.undefined();
+    should(await at(oneOffKey(KEY(ids[2])))).not.be.undefined();
   });
 });

@@ -84,7 +84,11 @@ export default {
     });
     const providerProbe = new ProviderProbeService({
       probe,
-      clock: { monotonicMs: () => clock.nowMs(), now: () => clock.now() },
+      clock: {
+        monotonicMs: () => clock.nowMs(),
+        now: () => clock.now(),
+        pause: ms => clock.sleep(milliseconds(ms)),
+      },
       modelListRecorder: loginId => modelLists.recorder(loginId),
       // Each keyed list read puts the login's key on a request: the Vault does not write `secrets.used` for that, so the
       // read does (the secret's name, the host and the outcome's kind; docs/audit.md).

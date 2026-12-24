@@ -12,7 +12,7 @@
 import type { DeviceLayout, NavCatalogItem } from '@ferretry/app';
 import { Button, useRead } from '@ferretry/app';
 import { Loading, SelectBox } from '@ferretry/app/ui';
-import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { Apply } from './choice-row.tsx';
 import { LayoutKeys } from './layout-keys.tsx';
 import { LayoutGroup, LayoutRow } from './layout-row.tsx';
@@ -74,9 +74,20 @@ export interface LayoutSettingsProps {
   readonly navCatalog?: readonly NavCatalogItem[];
   /** The ferret side panels no paired machine offers (the shell's `useAbsentPanels`): left out of the controls. */
   readonly absentPanels?: ReadonlySet<string>;
+  /** The machine is away (the page's own line says so): no loader turns while nothing has been read yet. */
+  readonly away?: boolean;
+  /** Goes up on each step from away to back: what was read stays, and is read again behind it. */
+  readonly backSignal?: number;
 }
 
-export function LayoutSettings({ connection, device, navCatalog, absentPanels }: LayoutSettingsProps) {
+export function LayoutSettings({
+  connection,
+  device,
+  navCatalog,
+  absentPanels,
+  away = false,
+  backSignal = 0,
+}: LayoutSettingsProps) {
   const { api, onChanged } = connection;
   // What the daemon holds, read on mount and again after every `layouts.changed` (the CLI, another device, this tab's own save).
   const {
@@ -84,6 +95,12 @@ export function LayoutSettings({ connection, device, navCatalog, absentPanels }:
     error: unread,
     refresh,
   } = useRead(async call => ({ current: await api.current(call), list: await api.list(call) }), [api]);
+  const seenBack = useRef(backSignal);
+  useEffect(() => {
+    if (backSignal === seenBack.current) return;
+    seenBack.current = backSignal;
+    void refresh();
+  }, [backSignal, refresh]);
   useEffect(() => onChanged(() => void refresh()), [onChanged, refresh]);
   // Which write is running (a key), so only the button pressed shows the spinner while every control stays off.
   const [working, setWorking] = useState<string | null>(null);
@@ -117,7 +134,9 @@ export function LayoutSettings({ connection, device, navCatalog, absentPanels }:
   // A read that fails after one that worked keeps what is on screen: the layout did not stop existing.
   if (read === undefined)
     return unread === undefined ? (
-      <Loading kind="page" label="Reading the layout…" />
+      away ? null : (
+        <Loading kind="page" label="Reading the layout…" />
+      )
     ) : (
       <Problem>{unread instanceof Error ? unread.message : 'The layout could not be read.'}</Problem>
     );

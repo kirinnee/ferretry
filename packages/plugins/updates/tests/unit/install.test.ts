@@ -18,6 +18,7 @@ import {
   parseGitHubLatestRelease,
   parseGitHubNewestRelease,
   parseGitHubNewestTag,
+  parseGitHubStableReleases,
   planUpdate,
   releaseDownloadBase,
   RELEASE_OWNER,
@@ -591,7 +592,7 @@ describe('the preview channel (a pre-release build follows pre-releases)', () =>
   });
 
   it('names the release list address and tells a pre-release build from a stable one', () => {
-    should(releasesApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=10');
+    should(releasesApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=20');
     should(isPrereleaseVersion('5.0.0-rc.1')).be.true();
     should(isPrereleaseVersion('4.296.2')).be.false();
     should(isPrereleaseVersion('dev')).be.false();
@@ -665,5 +666,93 @@ describe('a test build is unsigned, so a standalone install is never promised a 
     should(planUpdate({ kind: 'nix-profile', element: 'ferretry' }, { ...context, target: '5.0.0-rc.2' }).kind).equal(
       'self',
     );
+  });
+});
+
+describe('the held 5.x channel', () => {
+  const list = (...items: { tag: string; prerelease?: boolean; draft?: boolean }[]) =>
+    items.map(({ tag, prerelease = false, draft = false }) => ({
+      tag_name: tag,
+      html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+      prerelease,
+      draft,
+    }));
+
+  it('recognises the 5.x Homebrew cask and names it in full', () => {
+    should(classifyInstallMethod(facts({ resolvedPath: '/opt/homebrew/Caskroom/ferretry@5/5.0.0/fyd' }))).deepEqual({
+      kind: 'homebrew',
+      cask: 'kirinnee/ferretry/ferretry@5',
+    });
+    should(classifyInstallMethod(facts({ resolvedPath: '/opt/homebrew/Caskroom/ferretry@50/5.0.0/fyd' })).kind).equal(
+      'standalone',
+    );
+  });
+
+  it('upgrades a ferretry@5 machine with its own cask', () => {
+    const plan = planUpdate(
+      { kind: 'homebrew', cask: 'kirinnee/ferretry/ferretry@5' },
+      { product: 'ferretry', clientName: 'fy' },
+    );
+    should(plan.kind === 'self' && plan.steps[0]?.command).equal('brew upgrade --cask kirinnee/ferretry/ferretry@5');
+  });
+
+  it('offers 5.0.1 to 5.0.0 when GitHub latest is 4.297.4, and never 4.x', () => {
+    const held = list({ tag: 'v5.0.1' }, { tag: 'v5.0.0' }, { tag: 'v4.297.4' });
+    should(parseGitHubStableReleases(held, '5.0.0').own?.version).equal('5.0.1');
+  });
+
+  it('never offers a pre-release or a draft to a stable build', () => {
+    const only = list({ tag: 'v5.1.0-rc.1', prerelease: true }, { tag: 'v5.0.2', draft: true }, { tag: 'v5.0.0' });
+    should(parseGitHubStableReleases(only, '5.0.0').own?.version).equal('5.0.0');
+  });
+
+  it('tells of 6.0.0 without offering it', () => {
+    const six = list({ tag: 'v6.0.0' }, { tag: 'v5.0.0' });
+    const found = parseGitHubStableReleases(six, '5.0.0');
+    should(found.newerMajor?.version).equal('6.0.0');
+    should(found.own?.version).equal('5.0.0');
+    should(isUpdateAvailable('5.0.0', found.newerMajor)).equal(false);
+  });
+
+  it('finds nothing of this major when the list holds only others', () => {
+    const others = list({ tag: 'v4.297.4' }, { tag: 'v4.297.3' });
+    const found = parseGitHubStableReleases(others, '5.0.0');
+    should(found.own).be.undefined();
+    should(found.published).equal(true);
+  });
+
+  it('reads stable from the tag itself: no pre-release part, a v, and a draft or a flagged pre-release never counts', () => {
+    const odd = [
+      { ...list({ tag: 'v5.1.0-rc.1' })[0], prerelease: false },
+      ...list({ tag: '5.9.0' }, { tag: 'v5.0.3', prerelease: true }, { tag: 'v5.0.4', draft: true }),
+      ...list({ tag: 'v5.0.1' }),
+    ];
+    should(parseGitHubStableReleases(odd, '5.0.0').own?.version).equal('5.0.1');
+  });
+
+  it('says whether the list held any published release at all, so garbage and drafts keep the old sentence', () => {
+    should(parseGitHubStableReleases([], '5.0.0').published).equal(false);
+    should(parseGitHubStableReleases(list({ tag: 'v5.0.0', draft: true }), '5.0.0').published).equal(false);
+    should(parseGitHubStableReleases('nope', '5.0.0').published).equal(false);
+  });
+
+  it('gives a package install the package file of exactly that release, before and after the switch', () => {
+    const apt = planUpdate(
+      { kind: 'system-package', manager: 'apt' },
+      { product: 'ferretry', clientName: 'fy', target: '5.0.1' },
+    );
+    const dnf = planUpdate(
+      { kind: 'system-package', manager: 'dnf' },
+      { product: 'ferretry', clientName: 'fy', target: '5.0.1' },
+    );
+    const text = (plan: ReturnType<typeof planUpdate>) => ('steps' in plan ? plan.steps.map(step => step.command) : []);
+    should(text(apt).slice(0, 2)).deepEqual([
+      "curl -fsSLO https://github.com/kirinnee/ferretry/releases/download/v5.0.1/fy_5.0.1_linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').deb",
+      "sudo apt-get install ./fy_5.0.1_linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').deb",
+    ]);
+    should(text(dnf)[1]).match(/^sudo dnf install \.\/fy_5\.0\.1_linux_.*\.rpm$/u);
+    should(
+      text(planUpdate({ kind: 'system-package', manager: 'apt' }, { product: 'ferretry', clientName: 'fy' }))[0],
+    ).match(/--only-upgrade/u);
   });
 });

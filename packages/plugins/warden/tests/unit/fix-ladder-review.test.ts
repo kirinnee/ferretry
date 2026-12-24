@@ -249,7 +249,7 @@ test('lead reports distinguish an unknown restart, stopped without replacement, 
   expect(unknown.happened).toContain('will not repeat');
   expect(stopped.happened).toContain('could not be started again');
   expect(note.happened).toContain('did not interrupt or stop');
-  expect(refused.happened).toContain('left ferret running');
+  expect(refused.happened).toContain('did not restart ferret');
   expect(refused.why).toBe('the work folder is missing');
 });
 

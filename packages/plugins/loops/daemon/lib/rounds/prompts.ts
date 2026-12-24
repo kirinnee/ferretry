@@ -3,6 +3,7 @@
  * reviewer's note or a spec line is quoted as DATA inside the prompt (after a label) and never as an instruction of the runner's.
  * The reviewers' verbs are `fy round finding` and `fy round verdict` (E9); a role never merges, never rules, never moves a task.
  */
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import {
   type Finding,
   type Lens,
@@ -108,7 +109,7 @@ export const needsBlock = (title: string, needs: readonly Finding[]): string => 
     used += bytes(full);
     return used <= NEEDS_BUDGET
       ? full
-      : `- ${need.id} (issue ${need.issue}, ${need.severity}): too long to quote here: read it with \`fy round show\``;
+      : `- ${need.id} (issue ${need.issue}, ${need.severity}): too long to quote here: read it with \`${SHOWN_COMMANDS.roundShow('<task>')}\` (your task's id for <task>)`;
   });
   return `${title}\n${lines.join('\n')}`;
 };

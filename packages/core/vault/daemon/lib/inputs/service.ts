@@ -17,6 +17,7 @@ import {
   type SignInId,
   type TwoFactorId,
 } from './borrowed.ts';
+import { clipAtWord, clipLines } from '@ferretry/core-asks/contract/v2';
 import { type AgendaId, MAX_AGENDA_TITLE_LENGTH } from './wire.ts';
 import {
   codeTargetProblem,
@@ -97,6 +98,7 @@ import type {
   ProfileProgram,
   TypeResult,
 } from './ports.ts';
+import { PASTE_TITLE } from './ports.ts';
 import { actionOriginsOf, bindingOf, mayRebind, replacedAsShown, sameSignIn } from './rebind.ts';
 import {
   codeCardKeys,
@@ -1165,12 +1167,12 @@ export class InputRequestService {
   private async exposed(held: Held): Promise<InputRequest> {
     const { request } = held;
     const facts = request.observed;
-    const prompt = (await this.deps.redact(request.prompt)).slice(0, INPUT_PROMPT_MAX_LENGTH);
+    const prompt = clipLines(await this.deps.redact(request.prompt), INPUT_PROMPT_MAX_LENGTH);
     // A label is the agent's words as much as the prompt is, and could carry a value just the same.
     const fields = await Promise.all(
       request.fields.map(async field => ({
         ...field,
-        label: (await this.deps.redact(field.label)).slice(0, 60).trim() || FIELD_LABELS[field.sensitivity],
+        label: clipAtWord(await this.deps.redact(field.label), 60) || FIELD_LABELS[field.sensitivity],
       })),
     );
     const saved = await this.savedView(held);
@@ -2588,8 +2590,8 @@ export class InputRequestService {
         entry: save.entry,
         ok: false,
         problem: raced
-          ? `The value was typed, but not saved: ${error.message}. Nothing saved was changed; save it from Settings › Accounts.`.slice(
-              0,
+          ? clipAtWord(
+              `The value was typed, but not saved: ${error.message}. Nothing saved was changed; save it from Settings › Accounts.`,
               240,
             )
           : 'The value was typed, but Ferretry could not keep it; save it from Settings › Accounts.',
@@ -3414,7 +3416,7 @@ function codeStopSentence(place: string, forOwner: boolean): string {
 /** A title cut to what an agenda card holds, on a word where it can be. */
 function clipped(title: string): string {
   if (title.length <= MAX_AGENDA_TITLE_LENGTH) return title;
-  return `${title.slice(0, MAX_AGENDA_TITLE_LENGTH - 1).trimEnd()}…`;
+  return clipAtWord(title, MAX_AGENDA_TITLE_LENGTH);
 }
 
 /**
@@ -3474,8 +3476,6 @@ function auditDetail(request: InputRequest): InputAuditDetail {
   };
 }
 
-const PASTE_TITLE = 'Wants to paste a secure copy';
-
 /** Where a secret applies, as the card and the agenda say it: a machine save says so too. */
 function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }>): string {
   return facts.scope === undefined
@@ -3494,7 +3494,7 @@ function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
       : facts.kind === 'secret'
         ? `the secret ${facts.name}${scopeWords(facts)}${facts.exists ? ', replacing its value' : ''}`
         : `a field on ${hostOf(facts.origin)}`;
-  return `Allow pasting ${copy.handle} (${String(copy.length)} characters from ${from}) into ${into}. You type nothing.`;
+  return `Paste the secure copy ${copy.name} into ${into}. It is ${copy.handle}, ${String(copy.length)} characters, from ${from}. You type nothing.`;
 }
 
 /** What the target's own turn answers when the copy ended after it was opened; it never reaches the ferret or the card. */

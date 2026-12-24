@@ -7,7 +7,7 @@ import {
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
-import { harnessProgramOf } from '@ferretry/plugin-logins/contract';
+import { codexLoginProvider, harnessProgramOf } from '@ferretry/plugin-logins/contract';
 import { selectedComponents } from '@ferretry/plugin-runtimes/contract';
 import manifest from '../manifest.ts';
 import {
@@ -33,10 +33,12 @@ import { CodexProtocolConnections } from './adapters/protocol-threads.ts';
 import { appServerSocketPath } from './lib/app-server/launch.ts';
 import { CODEX_DIALOG_RULES } from './dialog-rules.ts';
 import { HostCodexFacts } from './adapters/facts.ts';
+import { AnotherFy } from './adapters/another-fy.ts';
 import { HostPrograms } from './adapters/host-programs.ts';
 import { NpmCodexLatest } from './adapters/npm-latest.ts';
 import { packageRunner } from './adapters/package-run.ts';
 import { HostCodexProbe } from './adapters/probe.ts';
+import { HostReportHooksCheck } from './adapters/report-hooks-check.ts';
 import { CodexAppServerCatalog } from './adapters/app-server-catalog.ts';
 import { HeldFastCatalog } from './adapters/held-catalog.ts';
 import {
@@ -73,6 +75,9 @@ const PIN_REFRESH_DELAY = seconds(30);
  * The read is one short child (about a second; the app-server exchange is capped at 10 s), so it does not need to wait.
  */
 const CATALOG_BOOT_DELAY = seconds(5);
+/** The job that asks the Codex on this host about Ferretry's report hooks, so that already the first ferret carries them. */
+const HOOKS_CHECK_JOB = 'codex-report-hooks-check';
+const HOOKS_CHECK_DELAY = seconds(5);
 
 export default implementDaemon(manifest, {
   build(ctx) {
@@ -124,7 +129,23 @@ export default implementDaemon(manifest, {
 
     const probeHome = kernel.roots.root('agent-homes', { subfolder: 'probe' }).resolve('');
     if (!probeHome.ok) throw new Error(`Codex's probe home could not be placed: ${probeHome.error}`);
-    const probe = new HostCodexProbe(kernel.spawn, host, probeHome.value, undefined, kernel.lifecycle.signal);
+    const probe = new HostCodexProbe(
+      kernel.spawn,
+      host,
+      probeHome.value,
+      undefined,
+      kernel.lifecycle.signal,
+      new HostReportHooksCheck({
+        spawn: kernel.spawn,
+        clock: kernel.clock,
+        workspace: kernel.roots.root('agent-homes', { subfolder: 'hooks-check' }),
+        runnable: path => host.runnable(path),
+        environment: name => host.environment(name),
+        clientVersion: manifest.version,
+        warn: message => kernel.log.warn(message),
+        signal: kernel.lifecycle.signal,
+      }),
+    );
 
     const service = new HarnessUpdateService({
       homeDirectory,
@@ -209,6 +230,16 @@ export default implementDaemon(manifest, {
       schedule: { onceAfterStart: true, delay: CATALOG_BOOT_DELAY },
       run: async signal => await catalog.refresh(signal),
     });
+    // The answer is kept by `probe` per executable, exactly as when a launch asks: this only asks before the first one does.
+    // The child runs on in the background; a check that could not be made is made again by a later launch.
+    kernel.jobs.add({
+      id: HOOKS_CHECK_JOB,
+      schedule: { onceAfterStart: true, delay: HOOKS_CHECK_DELAY },
+      run: async () => {
+        const location = await locate();
+        if (location.outcome === 'located') await probe.launchVersion(location.path, kernel.clock);
+      },
+    });
 
     const start: typeof service.start = async request => {
       const result = await service.start(request);
@@ -274,6 +305,15 @@ export default implementDaemon(manifest, {
     const harness = codexHarness({
       kernel,
       uncommitted,
+      // Where another `fy` lies in a usual place, a launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`).
+      // Built at the look, not at boot: the client's name is read from the identity then.
+      anotherFy: {
+        where: async () => await new AnotherFy(host, kernel.identity.binaries.client, kernel.clock).where(),
+      },
+      bwrapBeside: executable =>
+        executable.endsWith('/bin/codex')
+          ? host.runnable(`${executable.slice(0, -'/bin/codex'.length)}/codex-resources/bwrap`)
+          : Promise.resolve(false),
       protocol: {
         threads: protocolThreads,
         liveReplies: () => liveRepliesOn(kernel),
@@ -314,8 +354,26 @@ export default implementDaemon(manifest, {
         const views = await ctx.uses.runtimes.current()?.catalog();
         return views?.find(view => view.id === runtime || view.name === runtime)?.channel?.resolved ?? 'typed';
       },
+      // A login's own model provider and key (a DeepSeek key made in the app): read from its template at every launch, the same builder
+      // its runtime's wrapper uses (`codexLoginProvider`). The login is the ferret's own, else the one of the runtime it runs on.
+      loginProvider: async (login, runtime) => {
+        const logins = ctx.uses.logins.current();
+        if (logins === undefined) return undefined;
+        const templates = await logins.environmentTemplates();
+        // Templates first: when no login has a Codex provider of its own (most machines), Runtimes is never asked.
+        if (!templates.some(template => codexLoginProvider(template) !== undefined)) return undefined;
+        let id = login;
+        if (id === undefined && runtime !== undefined) {
+          const views = await ctx.uses.runtimes.current()?.catalog();
+          id = views?.find(view => view.id === runtime || view.name === runtime)?.credential.id;
+        }
+        if (id === undefined) return undefined;
+        return codexLoginProvider(templates.find(template => template.id === id));
+      },
       locate,
       probe,
+      // The owner's yes of 2026-12-22 to Ferretry's own four, approved by their exact text and place (docs/harness-dialogs.md).
+      signalHooksTrusted: () => true,
       permissionMode: () => paths().permissionMode,
       historyHome: async () => {
         const home = await homeDirectory();

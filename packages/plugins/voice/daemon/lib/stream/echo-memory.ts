@@ -2,6 +2,7 @@ import {
   ECHO_TAIL_MS,
   ECHO_WORDS_KEPT,
   echoWordsOf,
+  FILLERS,
   isBackchannel,
   isEchoOf,
   isStopWordOnly,
@@ -118,6 +119,16 @@ export function isFragment(text: string): boolean {
 }
 
 /**
+ * True when the WHOLE utterance is "stop it" (hesitations aside: `Stop it.`, `Stop it, er.`). Not part of `isStopWordOnly`, which about
+ * eighteen places read, also in silence, where "Stop it." may be meant for the work: it is the cut only over a playing reply. A longer
+ * one ("stop it from printing", "please stop it") is an instruction and is sent.
+ */
+export function isStopItOnly(text: string): boolean {
+  const words = wordsOf(text).filter(word => !FILLERS.has(word));
+  return words.length === 2 && words[0] === 'stop' && words[1] === 'it';
+}
+
+/**
  * Whether a finished chat turn said over the reply is the listener's noise (`Mm-hm`), the cut itself (a bare "Stop."), a lone
  * non-word letter (`S.`, said while the reply plays, `fragment`), or the reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
  * The exact-word check (`isEchoOf`) decides. The newer matcher (`splitEcho`) only COUNTS, in `voice.stream.echo_checked`: what it
@@ -126,7 +137,7 @@ export function isFragment(text: string): boolean {
 export function overReplyDrop(input: OverReplyInput): OverReplyDrop | undefined {
   if (!input.chat) return undefined;
   if (input.over && isBackchannel(input.text)) return 'backchannel';
-  if (input.over && isStopWordOnly(input.text)) return 'stop_word';
+  if (input.over && (isStopWordOnly(input.text) || isStopItOnly(input.text))) return 'stop_word';
   if (input.over && isFragment(input.text)) {
     input.log.info('voice.stream.fragment_dropped', { stream: input.stream, turn: input.turn });
     return 'fragment';

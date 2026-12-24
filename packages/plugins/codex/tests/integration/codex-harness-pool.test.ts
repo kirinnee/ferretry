@@ -162,6 +162,8 @@ const exists = async (path: string) => (await lstat(path).catch(() => undefined)
 describe('the Codex harness and the shared history pool', () => {
   test('a launch links sessions, archived_sessions and history.jsonl to the pool and runs Codex on the pool’s SQLite folder', async () => {
     const w = await world();
+    await mkdir(w.agent('f1'), { recursive: true, mode: 0o700 });
+    await writeFile(join(w.agent('f1'), 'fy-compact-prompt.md'), 'what prepareHome leaves');
     const started = await w.harness.start(w.specOf('f1'), w.runner, {} as never);
     expect(started.ok).toBe(true);
     for (const { name } of CODEX_HISTORY_ENTRIES)

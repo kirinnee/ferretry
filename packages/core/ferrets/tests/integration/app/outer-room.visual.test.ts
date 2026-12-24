@@ -18,7 +18,7 @@ import { readdirSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { measureOuterRoom, settled, visualScene } from '@ferretry/app/testing/browser';
+import { measureOuterRooms, settled, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(180_000);
 
@@ -33,23 +33,33 @@ const STYLE_IDS = readdirSync(join(import.meta.dir, '../../../../../app/src/them
   .filter(entry => entry.isDirectory())
   .map(entry => entry.name)
   .sort();
-/** Two painted frames and every CSS transition run out (a style switch fades its shadows). */
-const quiet = (page: Parameters<typeof settled>[0]): Promise<unknown> =>
-  page.evaluate(async () => {
-    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter(animation => animation instanceof CSSTransition)
-        .map(animation => animation.finished.catch(() => undefined)),
-    );
-  });
+/**
+ * ONE call into the page per read (`measureOuterRooms`): it lets go of the focus, sets the style and the mode, waits the frames asked for,
+ * and measures. The read is right because it FORCES the style calculation and the layout (`getComputedStyle`, `getBoundingClientRect`), with
+ * the fades off (`transition: none`, below) so there is no fade to wait out: not because a frame passed. The frame waited BEFORE the read
+ * comes before the new style is painted; it is a pause, not the proof. The pointer and the keys stay real: they are the point of the test.
+ */
+const readRooms = async (
+  page: Parameters<typeof settled>[0],
+  input: Parameters<typeof measureOuterRooms>[0],
+): Promise<Awaited<ReturnType<typeof measureOuterRooms>>> => await page.evaluate(measureOuterRooms, input);
+const readOne = async (
+  page: Parameters<typeof settled>[0],
+  input: Omit<Parameters<typeof measureOuterRooms>[0], 'rooms'>,
+  room: Parameters<typeof measureOuterRooms>[0]['rooms'][number],
+): Promise<Awaited<ReturnType<typeof measureOuterRooms>>[number]> => {
+  const [read] = await readRooms(page, { ...input, rooms: [room] });
+  if (read === undefined) throw new Error('the page answered no read');
+  return read;
+};
 /**
  * CUTS WE KEEP, decided by the owner's lead (22 Dec 2026): Neumorphism's button draws its big soft `--shadow-md` under the pointer, a faint edge
  * wider than any room worth giving every list; named in the PR. Each entry is `<style> <mode> <state>`.
  */
 const KNOWN_CUTS: readonly string[] = ['neumorphism light hover', 'neumorphism dark hover'];
 const WIDTHS = [1_280, 390] as const;
+/** The name under which a region's own control is read at rest (its box is where the real pointer goes). */
+const CONTROL = 'control';
 const scenePath = (width: number): string =>
   `/?style=studio&mode=light&rows=40&width=${width === 390 ? '390px' : '280px'}`;
 /** The OPEN side pane of a ferret (the real `PanelSlot` in `fy-ferret-side`): its panel is a box that cuts, with a button and a panel at its edges. */
@@ -100,38 +110,37 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
           expect(STYLE_IDS.length, 'the style folders were read').toBeGreaterThanOrEqual(18);
           for (const mode of ['light', 'dark'] as const)
             for (const style of STYLE_IDS) {
-              await page.evaluate(
-                ([s, m]) => {
-                  const root = document.documentElement.dataset;
-                  root.style = s;
-                  root.mode = m;
-                  root.theme = `${root.palette}-${m}`;
-                },
-                [style, mode] as const,
-              );
-              await quiet(page);
-              for (const region of target.regions) {
+              // The style and the mode are set and EVERY region of the page is read at rest in this one call.
+              const rests = await readRooms(page, {
+                blur: true,
+                set: { style, mode },
+                frames: 1,
+                rooms: target.regions.map(region => ({
+                  root: region.root,
+                  probes: { ...(region.list ? PROBES : {}), [CONTROL]: region.probe },
+                  ...(region.list ? { padding: '.fy-sbar__list' } : {}),
+                })),
+              });
+              for (const [index, region] of target.regions.entries()) {
                 const at = `${region.name}${style} ${mode}`;
-                const read = (state: string) => async (): Promise<void> => {
-                  const got = await page.evaluate(measureOuterRoom, {
-                    root: region.root,
-                    probes: state === 'rest' && region.list ? PROBES : {},
-                  });
-                  if (state === 'rest') judged += got.judged;
+                const rest = rests[index];
+                if (rest === undefined) throw new Error('the page answered no read');
+                const keep = (state: string, got: typeof rest): void => {
                   for (const miss of got.misses)
                     cut(`${at} ${state}`, `${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
                   if (state === 'rest' && got.sidewaysScroll) problems.push(`${at}: the page scrolls sideways`);
                 };
-                await read('rest')();
+                judged += rest.judged;
+                keep('rest', rest);
                 if (region.list) {
-                  const padding = await page.evaluate(() => {
-                    const list = getComputedStyle(document.querySelector('.fy-sbar__list') as Element);
-                    return [list.paddingTop, list.paddingBottom];
-                  });
-                  if (padding[0] !== '0px' || padding[1] !== '0px')
+                  const padding = rest.padding;
+                  if (padding === null) problems.push(`${at}: the list scroller was not found`);
+                  else if (padding[0] !== '0px' || padding[1] !== '0px')
                     problems.push(`${at}: the list scroller has padding ${padding.join(' / ')}`);
                 }
                 if (shotsDir !== '' && PICTURE_STYLES.includes(style)) {
+                  // A picture shows the control at rest: the keyboard ring of the region read before it is let go first.
+                  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
                   await mkdir(shotsDir, { recursive: true });
                   const box = await page.locator(region.probe).boundingBox();
                   if (region.list)
@@ -153,16 +162,36 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
                   }
                 }
                 if (target.restOnly) continue;
-                await page.hover(region.probe);
-                await quiet(page);
-                await read('hover')();
+                const room = { root: region.root, probes: {} };
+                // Under the pointer: the real mouse goes to the middle of the control (where the rest read found it; Playwright's own hover
+                // would wait three frames for the box to hold still), then one frame and the read, which also says whether the pointer IS over the
+                // control (the previous region's ring is let go). A control out of the viewport is hovered by Playwright, which scrolls to it.
+                const control = rest.probes[CONTROL];
+                const view = page.viewportSize();
+                const x = control === null || control === undefined ? -1 : control.x + control.width / 2;
+                const y = control === null || control === undefined ? -1 : control.y + control.height / 2;
+                if (view !== null && x >= 0 && y >= 0 && x <= view.width && y <= view.height)
+                  await page.mouse.move(x, y);
+                else await page.hover(region.probe);
+                const hovered = await readOne(
+                  page,
+                  { blur: true, frames: 1 },
+                  { ...room, holds: { selector: region.probe, pseudo: ':hover' } },
+                );
+                if (hovered.held !== true) problems.push(`${at} hover: the pointer is not over the control`);
+                keep('hover', hovered);
+                // With the keyboard ring: the pointer leaves, and the real keys put the focus on the control the way a person does.
                 await page.mouse.move(0, 0);
-                await quiet(page);
                 await page.focus(region.probe);
                 await page.keyboard.press('Shift+Tab');
                 await page.keyboard.press('Tab');
-                await read('keyboard')();
-                await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+                const ringed = await readOne(
+                  page,
+                  { frames: 1 },
+                  { ...room, holds: { selector: region.probe, pseudo: ':focus-visible' } },
+                );
+                if (ringed.held !== true) problems.push(`${at} keyboard: the ring is not on the control`);
+                keep('keyboard', ringed);
               }
             }
         }
@@ -182,7 +211,7 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
         await run.goto(scenePath(width));
         await page.waitForSelector('[data-ferret-new]');
         await settled(page);
-        const read = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
+        const read = await readOne(page, {}, { root: '[data-drawer-box]', probes: PROBES });
         expect(read.sidewaysScroll).toBe(false);
         const now: Record<string, readonly number[]> = {};
         for (const [name, box] of Object.entries(read.probes))

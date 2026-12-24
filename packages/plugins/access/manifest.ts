@@ -305,9 +305,10 @@ export default definePlugin({
       settingsTab('audit', { icon: 'scroll-text', group: 'devices-access', label: 'Audit log', order: 23 }),
     ],
     panels: [
-      panel('daemon.status', { id: 'new-devices', order: 5 }),
-      panel('daemon.status', { id: 'unlock', order: 10 }),
-      panel('daemon.status', { id: 'notifications-off', order: 20 }),
+      // Three lines in "Needs you" on a computer's first page: a device nobody has seen, no passkey here, no notifications.
+      panel('home.needs', { id: 'new-devices', order: 40 }),
+      panel('home.needs', { id: 'unlock', order: 41 }),
+      panel('home.needs', { id: 'notifications-off', order: 42 }),
       // The same line under the Agenda header (`agenda.banner`, which Agenda offers): the page people open to be told.
       panel('agenda.banner', { id: 'agenda-notifications-off', order: 10 }),
       panel('device.settings', { id: 'notifications', order: 30 }),

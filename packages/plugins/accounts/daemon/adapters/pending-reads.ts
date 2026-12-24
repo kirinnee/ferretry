@@ -87,6 +87,17 @@ export async function ownerFerretOf(ferrets: UsesHandle<FerretsApi>): Promise<st
   return live[0]?.id;
 }
 
+/** A ferret's name for the owner's words ("Willow"), or `undefined` when Ferrets is off or cannot say. Total. */
+export const ferretNameOf =
+  (ferrets: UsesHandle<FerretsApi>) =>
+  async (ferret: string): Promise<string | undefined> => {
+    try {
+      return (await ferrets.current()?.get(ferret as FerretId))?.name;
+    } catch {
+      return undefined;
+    }
+  };
+
 /**
  * The board a ferret works on, from the Board (today's `projectOf(session)`): its project id (`unfiled` only when the
  * Board itself answers it). `undefined` when the Board is off, offers no `projectOf` or the read fails, so the caller

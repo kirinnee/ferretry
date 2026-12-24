@@ -95,10 +95,16 @@ interface Script {
   probeFails?: boolean;
   nativeLoadFails?: boolean;
   nativeSpeakFails?: boolean;
+  /** A native load fails for a reason that is not the library's: the voice host opened no thread, the disk would not read. */
+  nativeLoadBreaks?: boolean;
+  /** What a load of the slower engine is refused with. */
+  wasmLoadError?: string;
   releaseFails?: boolean;
   /** How many probes, and how many native loads, the voice host stops under (ended, crashed, ran out of memory) before one answers. */
   probeStops?: number;
   loadStops?: number;
+  /** What each native load waits for, in turn: one that rejects is that load failing late. */
+  loadGates?: Promise<void>[];
   /** Called at each probe and each native load, before it answers. */
   onNative?: (kind: 'probe' | 'load') => void;
 }
@@ -112,6 +118,14 @@ const stopUnder = (script: Script, kind: 'probe' | 'load'): void => {
   script[key] = left - 1;
   throw new ChildStopped('The voice host stopped.');
 };
+
+/** A clock whose limits run only when the test calls them. */
+const clockOf = (limits: (() => void)[] = []) => ({
+  after: (_wait: unknown, run: () => void) => {
+    limits.push(run);
+    return () => undefined;
+  },
+});
 
 function server(options: { tamper?: string } = {}) {
   const requested: string[] = [];
@@ -149,14 +163,21 @@ class ReplyThreadFake implements ReplyThread {
     switch (request.kind) {
       case 'probe':
         stopUnder(this.script, 'probe');
-        if (this.script.probeFails) throw new Error('libstdc++.so.6: cannot open shared object file');
+        if (this.script.probeFails)
+          throw new Error('The reply voice could not probe: libstdc++.so.6: cannot open shared object file.');
         return { id: 1, ok: true as const, kind: 'probe' as const, version: NATIVE_VERSION };
       case 'release':
         if (this.script.releaseFails) throw new Error('the worker is gone');
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'load':
         if (request.engine === 'native') stopUnder(this.script, 'load');
-        if (request.engine === 'native' && this.script.nativeLoadFails) throw new Error('the graph would not build');
+        if (request.engine === 'native') await this.script.loadGates?.shift();
+        if (request.engine === 'wasm' && this.script.wasmLoadError !== undefined)
+          throw new Error(this.script.wasmLoadError);
+        if (request.engine === 'native' && this.script.nativeLoadBreaks)
+          throw new Error('the voice host opened no thread');
+        if (request.engine === 'native' && this.script.nativeLoadFails)
+          throw new Error('The reply voice could not load: the graph would not build.');
         return {
           id: 1,
           ok: true as const,
@@ -191,6 +212,7 @@ function replyEngine(
     tamper?: string;
     free?: number;
     files?: Files;
+    limits?: (() => void)[];
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -202,7 +224,7 @@ function replyEngine(
     http: net.http,
     files,
     machine: () => 'Studio Mac',
-    clock: { after: () => () => undefined },
+    clock: clockOf(options.limits),
     start: () => new ReplyThreadFake(requests, options.script ?? {}),
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: REPLY_CATALOG,
@@ -260,7 +282,7 @@ describe('the reply voice, native first', () => {
     const view = ReplyVoiceViewSchema.parse(await engine.view());
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'native', threads: 4 });
-    expect(view.runtime?.sentence).toContain('fast engine');
+    expect(view.runtime?.sentence).toBe('Fast voice.');
     // The library comes first and is tried before the 326 MB model is downloaded.
     expect(requested.slice(0, 3)).toEqual(TARGET.files.map(file => file.url));
     // The proof is not a use: the voice is unloaded at once, and a native one is asked to free its models before its thread ends.
@@ -415,7 +437,7 @@ describe('the reply voice, native first', () => {
     expect(before.state).toBe('ready');
     expect(before.runtime?.kind).toBe('wasm');
     expect(before.runtime?.upgradeBytes).toBe(total([REPLY_FP32, ...TARGET.files]));
-    expect(before.runtime?.sentence).toContain('can be installed');
+    expect(before.runtime?.sentence).toContain('the fast voice is not installed yet');
     await engine.install();
     await engine.settled();
     const after = await engine.view();
@@ -489,14 +511,21 @@ class SpeechThreadFake implements SpeechThread {
     switch (request.kind) {
       case 'probe':
         stopUnder(this.script, 'probe');
-        if (this.script.probeFails) throw new Error('libstdc++.so.6: cannot open shared object file');
+        if (this.script.probeFails)
+          throw new Error('The speech engine could not probe: libstdc++.so.6: cannot open shared object file.');
         return { id: 1, ok: true as const, kind: 'probe' as const, version: NATIVE_VERSION };
       case 'release':
         if (this.script.releaseFails) throw new Error('the worker is gone');
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'load':
         if (request.engine === 'native') stopUnder(this.script, 'load');
-        if (request.engine === 'native' && this.script.nativeLoadFails) throw new Error('the graph would not build');
+        if (request.engine === 'native') await this.script.loadGates?.shift();
+        if (request.engine === 'wasm' && this.script.wasmLoadError !== undefined)
+          throw new Error(this.script.wasmLoadError);
+        if (request.engine === 'native' && this.script.nativeLoadBreaks)
+          throw new Error('the voice host opened no thread');
+        if (request.engine === 'native' && this.script.nativeLoadFails)
+          throw new Error('The speech engine could not load: the graph would not build.');
         return {
           id: 1,
           ok: true as const,
@@ -520,7 +549,13 @@ class SpeechThreadFake implements SpeechThread {
 }
 
 function speechEngine(
-  options: { script?: Script; target?: NativeTarget | undefined; tamper?: string; files?: Files } = {},
+  options: {
+    script?: Script;
+    target?: NativeTarget | undefined;
+    tamper?: string;
+    files?: Files;
+    limits?: (() => void)[];
+  } = {},
 ) {
   const files = options.files ?? new Files();
   const net = server(options.tamper === undefined ? {} : { tamper: options.tamper });
@@ -529,7 +564,7 @@ function speechEngine(
     http: net.http,
     files,
     machine: () => 'Studio Mac',
-    clock: { after: () => () => undefined },
+    clock: clockOf(options.limits),
     start: () => new SpeechThreadFake(requests, options.script ?? {}),
     log: { info: () => undefined, warn: () => undefined },
     catalog: SPEECH_CATALOG,
@@ -658,7 +693,7 @@ describe('the speech engine, native first', () => {
     const before = await engine.view();
     expect(before.runtime?.kind).toBe('wasm');
     expect(before.runtime?.upgradeBytes).toBeGreaterThan(0);
-    expect(before.runtime?.sentence).toContain('can be installed');
+    expect(before.runtime?.sentence).toContain('the fast voice is not installed yet');
 
     const failing = speechEngine({ script: { nativeLoadFails: true } });
     for (const file of SPEECH_CATALOG) failing.files.replaceOnDisk(file.role, body(`speech ${file.role}`));
@@ -740,7 +775,7 @@ describe('every native load is hashed, and Switch works on a loaded WebAssembly 
     const view = await engine.view();
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('native');
-    expect(view.runtime?.sentence).toContain('fast engine');
+    expect(view.runtime?.sentence).toBe('Fast voice.');
     expect(loadsOf(requests)).toEqual(['wasm', 'native']);
     for (const file of TARGET.files) expect(files.has(file.role)).toBe(true);
     expect(files.has('model-fp32')).toBe(true);
@@ -814,11 +849,23 @@ describe('the voice host stops while the fast engine is installed', () => {
       .filter(r => r.kind === 'probe' || r.kind === 'load')
       .map(r => (r.kind === 'load' ? `load:${r.engine}` : r.kind));
   const engines = [
-    ['the reply voice', (script: Script) => replyEngine({ script })],
-    ['the speech engine', (script: Script) => speechEngine({ script })],
+    [
+      'the reply voice',
+      (script: Script, files = new Files()) => replyEngine({ script, files }),
+      REPLY_CATALOG.map(file => [file.role, body(`reply ${file.role}`)] as const),
+    ],
+    [
+      'the speech engine',
+      (script: Script, files = new Files()) => speechEngine({ script, files }),
+      [...SPEECH_CATALOG.map(file => file.role), 'sherpa-wasm'].map(role => [role, body(`speech ${role}`)] as const),
+    ],
   ] as const;
+  const use = async (engine: ReplyVoiceEngine | SpeechEngine): Promise<unknown> =>
+    engine instanceof ReplyVoiceEngine
+      ? await engine.speak('hello')
+      : await engine.transcribe(new Float32Array(16_000));
 
-  describe.each(engines)('%s', (_name, make) => {
+  describe.each(engines)('%s', (_name, make, slower) => {
     test.each([
       ['the probe', { probeStops: 1 }, ['probe', 'probe', 'load:native']],
       ['the proof', { loadStops: 1 }, ['probe', 'load:native', 'load:native']],
@@ -829,7 +876,8 @@ describe('the voice host stops while the fast engine is installed', () => {
       const view = await engine.view();
       expect(view.state).toBe('ready');
       expect(view.runtime?.kind).toBe('native');
-      expect(view.runtime?.sentence).not.toContain('could not start');
+      // Nothing is said of the stop: the reasons stand in the detail, never in the sentence.
+      expect(view.runtime?.detail).toBe('The fast native engine runs on up to 4 threads.');
       for (const file of TARGET.files) expect(files.has(file.role)).toBe(true);
       expect(asked(requests)).toEqual([...calls]);
     });
@@ -848,6 +896,182 @@ describe('the voice host stops while the fast engine is installed', () => {
       expect(view.runtime?.detail).toContain('The voice host stopped');
       for (const file of TARGET.files) expect(files.has(file.role)).toBe(false);
       expect(asked(requests)).toEqual([...calls]);
+    });
+
+    describe('Install is pressed again on a fast engine that works', () => {
+      /** That engine, installed and proved, with what it was asked and what was fetched both forgotten. */
+      const working = async (beside: 'alone' | 'with the slower engine beside it' = 'alone') => {
+        const script: Script = {};
+        const made = make(script);
+        await made.engine.install();
+        await made.engine.settled();
+        expect((await made.engine.view()).runtime?.kind).toBe('native');
+        made.requests.length = 0;
+        made.requested.length = 0;
+        if (beside !== 'alone') for (const [role, bytes] of slower) made.files.replaceOnDisk(role, bytes);
+        return { ...made, script, before: [...made.files.held.keys()].sort() };
+      };
+
+      test.each([
+        ['twice under the probe', { probeStops: 2 }],
+        ['twice under the proof', { loadStops: 2 }],
+        ['once under each', { probeStops: 1, loadStops: 1 }],
+      ] as const)(
+        'the voice host stops %s: every file stays, it goes on being the engine, and it works',
+        async (_step, stops) => {
+          const { engine, files, requests, requested, script, before } = await working();
+          Object.assign(script, stops);
+          await engine.install();
+          await engine.settled();
+          expect([...files.held.keys()].sort()).toEqual(before);
+          expect(requested).toEqual([]);
+          const view = await engine.view();
+          expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'native' } });
+          expect(view.runtime?.sentence).toContain('The last Install did not finish');
+          await use(engine);
+          expect(asked(requests)).not.toContain('load:wasm');
+          expect(asked(requests).at(-1)).toBe('load:native');
+          // An Install that goes through takes the line away again.
+          await engine.install();
+          await engine.settled();
+          expect((await engine.view()).runtime?.sentence).not.toContain('did not finish');
+        },
+      );
+
+      test.each([
+        ['open', { probeFails: true }],
+        ['load', { nativeLoadFails: true }],
+      ] as const)(
+        'its own library refuses to %s: the slower engine takes over, no file goes, and the next start tries it again',
+        async (_what, fails) => {
+          const { engine, files, script, before } = await working();
+          Object.assign(script, fails);
+          await engine.install();
+          await engine.settled();
+          const view = await engine.view();
+          expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'wasm' } });
+          expect(view.runtime?.detail).toContain('could not start');
+          for (const role of before) expect(files.has(role)).toBe(true);
+          const later = make({}, files);
+          await use(later.engine);
+          expect(asked(later.requests)).toEqual(['load:native']);
+        },
+      );
+
+      test.each(['alone', 'with the slower engine beside it'] as const)(
+        'its load fails for a reason that is not its own (%s): it goes on being the engine and is tried at the next use',
+        async beside => {
+          const { engine, files, requests, requested, script, before } = await working(beside);
+          script.nativeLoadBreaks = true;
+          await engine.install();
+          await engine.settled();
+          expect([...files.held.keys()].sort()).toEqual(before);
+          expect(requested).toEqual([]);
+          const view = await engine.view();
+          expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'native' } });
+          expect(view.runtime?.sentence).toContain('The last Install did not finish');
+          script.nativeLoadBreaks = false;
+          await use(engine);
+          expect(asked(requests).at(-1)).toBe('load:native');
+        },
+      );
+
+      test('its library refuses to load with the slower engine beside it: that one takes over, and says why', async () => {
+        const { engine, files, script, before } = await working('with the slower engine beside it');
+        script.nativeLoadFails = true;
+        await engine.install();
+        await engine.settled();
+        const view = await engine.view();
+        expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'wasm' } });
+        expect(view.runtime?.detail).toContain('the graph would not build');
+        expect(view.runtime?.sentence).not.toContain('did not finish');
+        expect([...files.held.keys()].sort()).toEqual(before);
+      });
+
+      test.each([
+        ['refuses too', 'The speech engine could not load: the runtime is broken.', 'the runtime is broken'],
+        ['cannot be started', 'no thread for the slower engine', 'no thread for the slower engine'],
+      ])(
+        'its library refuses to load and the slower engine beside it %s: failed with both reasons, no file goes, the next start tries it again',
+        async (_what, wasmLoadError, second) => {
+          const { engine, files, script, before } = await working('with the slower engine beside it');
+          Object.assign(script, { nativeLoadFails: true, wasmLoadError });
+          await engine.install();
+          await engine.settled();
+          const view = await engine.view();
+          expect(view).toMatchObject({ state: 'failed', failure: { code: 'load_failed' } });
+          expect(view.failure?.detail).toContain('the graph would not build');
+          expect(view.failure?.detail).toContain(second);
+          expect([...files.held.keys()].sort()).toEqual(before);
+          const later = make({}, files);
+          await use(later.engine);
+          expect(asked(later.requests)).toEqual(['load:native']);
+        },
+      );
+
+      test('its load fails for a reason that is not its own and the slower engine refuses: that refusal is not blamed on it', async () => {
+        const { engine, files, requests, script, before } = await working('with the slower engine beside it');
+        Object.assign(script, {
+          nativeLoadBreaks: true,
+          wasmLoadError: 'The speech engine could not load: the runtime is broken.',
+        });
+        await engine.install();
+        await engine.settled();
+        expect(await engine.view()).toMatchObject({ state: 'ready', runtime: { kind: 'native' } });
+        expect([...files.held.keys()].sort()).toEqual(before);
+        script.nativeLoadBreaks = false;
+        await use(engine);
+        expect(asked(requests).at(-1)).toBe('load:native');
+      });
+
+      test('Cancel while its library refuses to load: it is as it was, and is tried at the next use', async () => {
+        const { engine, files, requests, script, before } = await working();
+        let cancelled: Promise<unknown> | undefined;
+        script.nativeLoadFails = true;
+        script.onNative = kind => {
+          if (kind === 'load') cancelled ??= engine.cancelInstall();
+        };
+        await engine.install();
+        await engine.settled();
+        await cancelled;
+        expect(cancelled).toBeDefined();
+        expect([...files.held.keys()].sort()).toEqual(before);
+        const view = await engine.view();
+        expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'native' } });
+        expect(view.runtime?.sentence).toContain('You cancelled it');
+        script.nativeLoadFails = false;
+        await use(engine);
+        expect(asked(requests).at(-1)).toBe('load:native');
+      });
+
+      test('its library refuses and the slower engine cannot be saved: failed with both reasons, no file goes', async () => {
+        const { engine, files, script, before } = await working();
+        script.probeFails = true;
+        files.put = async () => {
+          throw new VoiceEngineError('write_failed', 'the disk is full');
+        };
+        await engine.install();
+        await engine.settled();
+        const view = await engine.view();
+        expect(view).toMatchObject({ state: 'failed', failure: { code: 'write_failed' } });
+        expect(view.failure?.detail).toContain('libstdc++.so.6');
+        expect([...files.held.keys()].sort()).toEqual(before);
+      });
+
+      test('one of its files is damaged: only that one is replaced, the library stays', async () => {
+        const { engine, files, requested } = await working();
+        const saved = files.held.get('tokens') as Uint8Array;
+        files.replaceOnDisk(
+          'tokens',
+          Uint8Array.from(saved, (value, at) => (at === 0 ? value ^ 1 : value)),
+        );
+        await engine.install();
+        await engine.settled();
+        expect((await engine.view()).state).toBe('ready');
+        expect(files.held.get('tokens')).toEqual(saved);
+        for (const file of TARGET.files) expect(files.has(file.role)).toBe(true);
+        expect(requested.filter(url => TARGET.files.some(file => file.url === url))).toEqual([]);
+      });
     });
 
     test.each([
@@ -890,14 +1114,14 @@ describe('the voice host stops while the fast engine is installed', () => {
       const before = [...files.held.keys()].sort();
       let probes = 0;
       let cancelled: Promise<unknown> | undefined;
-      script.probeStops = 2;
+      script.probeFails = true;
       script.onNative = () => {
         probes += 1;
       };
       const unload = engine.unload.bind(engine);
       engine.unload = async () => {
         await unload();
-        if (probes === 2) cancelled ??= engine.cancelInstall();
+        if (probes === 1) cancelled ??= engine.cancelInstall();
       };
       await engine.install();
       await engine.settled();
@@ -937,4 +1161,45 @@ describe('the voice host stops while the fast engine is installed', () => {
       expect(asked(requests)).toEqual(Array.from({ length: at }, () => 'probe'));
     });
   });
+});
+
+describe('a native load that was given up and fails late', () => {
+  for (const which of ['reply voice', 'speech engine'] as const)
+    test(`the ${which} that has taken its place is not blamed: it runs on, and is what the next load starts`, async () => {
+      const script: Script = {};
+      const limits: (() => void)[] = [];
+      const late = Promise.withResolvers<void>();
+      const built = which === 'reply voice' ? replyEngine({ script, limits }) : speechEngine({ script, limits });
+      const use = async (): Promise<unknown> =>
+        'speak' in built.engine
+          ? await built.engine.speak('One.')
+          : await built.engine.transcribe(new Float32Array(16_000));
+      const loads = (): string[] =>
+        (built.requests as readonly { kind: string; engine?: string }[]).flatMap(request =>
+          request.kind === 'load' ? [request.engine ?? ''] : [],
+        );
+      await built.engine.install();
+      await built.engine.settled();
+      expect(loads()).toEqual(['native']);
+      const healthy = (await built.engine.view()).runtime?.detail;
+      script.loadGates = [late.promise];
+      const old = use().catch((error: unknown) => error);
+      await Bun.sleep(10);
+      expect(loads()).toHaveLength(2);
+      await built.engine.unload();
+      const limit = limits.at(-1);
+      const next = use();
+      await Bun.sleep(10);
+      expect(loads()).toHaveLength(2); // held back by the one that has not landed
+      limit?.();
+      await next;
+      late.reject(new Error(`The ${which} could not load: the graph would not build.`));
+      expect(await old).toMatchObject({ code: 'not_ready' });
+      const view = await built.engine.view();
+      expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'native' } });
+      expect(view.runtime?.detail).toBe(healthy);
+      await built.engine.unload();
+      await use();
+      expect(loads()).toEqual(['native', 'native', 'native', 'native']);
+    });
 });

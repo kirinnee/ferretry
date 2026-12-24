@@ -83,8 +83,9 @@ export const VoiceConfigSchema = z.strictObject({
    */
   defaultEngine: VoiceEngineSchema.optional(),
   /**
-   * Which Google model the MACHINE's speech engine uses (voice mode on this machine): `google` (the larger Parakeet, also what an
-   * absent key means) or `google-small` (smaller download and memory, less accurate). A person's pick; never a default switch.
+   * Which Google model the MACHINE's speech engine uses (voice mode on this machine): `google` (the larger Parakeet) or
+   * `google-small` (smaller download and memory, less accurate). A person's pick; never a default switch. Absent: nothing was picked, so a
+   * fresh Install takes the native engine where the machine has one; a machine that already has Google's files keeps them (the larger model).
    */
   machineEngine: VoiceGoogleChoiceSchema.optional(),
   /**
@@ -98,6 +99,11 @@ export const VoiceConfigSchema = z.strictObject({
    * is not, and never touches everyday English. Off is the product glossary alone, exactly.
    */
   contextTerms: z.boolean().default(true),
+  /**
+   * "Send short words too" (Settings › Voice › Voice mode). Off, a turn that is only a noise ("um", or "okay" while the ferret works)
+   * waits for the words that follow, and stays unsent when none come. On, every word is sent. The app writes the key only while it is on.
+   */
+  sendShortWords: z.boolean().default(false),
   postProcessing: z
     .strictObject({
       provider: VoicePostProcessorSchema.default('off'),

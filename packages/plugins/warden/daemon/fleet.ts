@@ -230,6 +230,16 @@ export async function hasOpenQuestion(asks: AsksApiV2, ferret: FerretId): Promis
   return open.some(ask => isQuestion(ask) && ask.from === ferret);
 }
 
+/**
+ * Whether one ferret has something open the owner can answer: a question, or an item on a topic it made (type `agenda`). The
+ * coach counts both, so a ferret that raised its ask with `fy topic agenda new` is not told to raise it again. The fleet's
+ * "waiting on a question" reading (`openQuestions`) stays questions only: a ferret with just a got-it item is not waiting.
+ */
+export async function hasOpenAskOrItem(asks: AsksApiV2, ferret: FerretId): Promise<boolean> {
+  const open = await findAll(asks, { in: `ferret:${ferret}`, state: ['open'], type: [...QUESTION_TYPES, 'agenda'] });
+  return open.some(ask => isQuestion(ask) && ask.from === ferret);
+}
+
 /** The oldest open question each ferret has raised itself (a ferret's own ask that wants an answer, not a notice). */
 async function openQuestions(asks: AsksApiV2): Promise<ReadonlyMap<string, string>> {
   const since = new Map<string, string>();

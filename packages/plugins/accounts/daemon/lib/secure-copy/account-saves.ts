@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { AuditDetail } from '@ferretry/core-gate/contract';
 import {
   type AccountId,
@@ -55,7 +56,10 @@ interface CopySaveAsks {
     raise: {
       readonly key: string;
       readonly kind: 'permission';
-      readonly subject: string;
+      /** What the ferret wants, to follow its name in the title. */
+      readonly ferretDoes: string;
+      /** One sentence: what a yes does. */
+      readonly why: string;
       readonly context: string;
       readonly howToResolve: string;
     },
@@ -226,8 +230,15 @@ export class CopyAccountSaves {
     const asked = await this.deps.asks.raise(ferret, {
       key: signInApprovalKey({ kind: 'copy-save', id }),
       kind: 'permission',
-      subject: `Save a copy as ${field} on ${place}`,
-      context: `A ferret asks to keep ${String(copy.length)} characters${host === undefined ? '' : ` copied on ${host}`} as ${field} on ${place}. Nothing is saved until you tap Save.`,
+      ferretDoes: 'asks to save a copy',
+      // The account a copy lands on is the one thing the owner must be sure of: whole in the first detail, cut at a word here.
+      why: `Save the copied text as ${clipAtWord(field, 40)} on ${clipAtWord(place, 70)}? Nothing is saved until you tap Save.`,
+      context: [
+        `Account: ${place}`,
+        `Field: ${field}`,
+        `${String(copy.length)} characters${host === undefined ? '' : `, copied on ${host}`}.`,
+        'Nothing is saved until you tap Save.',
+      ].join('\n'),
       howToResolve: 'Open the request: Save keeps it on the account, Decline saves nothing.',
     });
     if (!asked.ok) {

@@ -147,7 +147,7 @@ describe('a question Jev was not sure of', () => {
       confidence: 0.58,
     });
     const task = subject.raises.at(-1)?.request;
-    should(task?.why).equal(
+    should(task?.context).containEql(
       'Jev could not answer “Is the wait still reasonable?” surely enough (58% sure, below your bar).',
     );
     should(JSON.stringify(task)).containEql(

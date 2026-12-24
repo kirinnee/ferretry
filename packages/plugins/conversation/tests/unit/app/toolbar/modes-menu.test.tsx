@@ -146,11 +146,12 @@ describe('where the modes are contributed', () => {
       'lessons.ferret-lessons',
       'packs.pack-mode',
     ]);
-    // The main line is the name, the status (and why it stopped or its ladder step, shown only then) and whose turn it is: no mode, no Info, no Actions.
+    // The main line is the name, the status (and why it stopped or its ladder step, shown only then; Usage adds the spend limit's own sentence for a ferret a budget stopped) and whose turn it is: no mode, no Info, no Actions.
     expect([...panelsInSlot('ferret.toolbar')].sort()).toEqual([
       'conversation.turn',
       'ferrets.name',
       'ferrets.status',
+      'usage.budget-stop',
       'warden.ferret-why',
     ]);
     // Info and every Action are one click behind the same one menu.
@@ -265,5 +266,59 @@ describe('a row that opens a dialog as it puts the menu away', () => {
     await interact(() => pressKey(must(root.querySelector('[data-modes-body]'), 'the open menu'), 'Escape'));
 
     expect(document.activeElement).toBe(trigger(root));
+  });
+});
+
+/** A row that opens its dialog on the page as it puts the menu away, as Move to another machine does. */
+const receipt = {
+  plugin: 'probe',
+  id: 'move',
+  view: () => {
+    const [open, setOpen] = useState(false);
+    const putAway = useDismissSurface();
+    const run = (): void => {
+      putAway();
+      setOpen(true);
+    };
+    return (
+      <>
+        <button data-move-row="" onClick={run} type="button">
+          Move
+        </button>
+        {open ? (
+          <Floating>
+            <p data-receipt="">Keep this receipt</p>
+          </Floating>
+        ) : null}
+      </>
+    );
+  },
+};
+
+describe('a ferret that moved to another machine', () => {
+  const page = (moved: boolean) => (
+    <WithSlotPanels slots={{ [CONVERSATION_MODES_SLOT]: [], [FERRET_MENU_SLOT]: [receipt] }}>
+      <ModesMenu daemon="d1" ferret="muriel" moved={moved} />
+    </WithSlotPanels>
+  );
+
+  it('keeps the dialog the menu opened, the receipt of that move, and hides the menu itself', async () => {
+    const view = await mount(page(false));
+    mounted = view;
+    await interact(() => must(trigger(view.container), 'the Options button').click());
+    await interact(() => must(document.querySelector<HTMLElement>('[data-move-row]'), 'the row').click());
+    const said = must(document.querySelector('[data-receipt]'), 'the receipt');
+
+    await view.render(page(true));
+
+    expect(document.querySelector('[data-receipt]')).toBe(said);
+    expect(said.closest('[hidden]')).toBeNull();
+    expect(trigger(view.container)?.closest('[hidden]')).not.toBeNull();
+  });
+
+  it('draws nothing where the menu was never opened', async () => {
+    mounted = await mount(page(true));
+
+    expect(mounted.container.querySelector('[data-modes-menu]')).toBeNull();
   });
 });
