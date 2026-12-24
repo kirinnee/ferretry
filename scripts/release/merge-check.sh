@@ -18,6 +18,7 @@ set -uo pipefail
 
 remote="${MERGE_CHECK_REMOTE:-origin}"
 fact_path="scripts/release/everyone-major"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [ "$#" -eq 1 ] || {
   echo "FAIL usage: merge-check.sh <commit>" >&2
@@ -150,6 +151,14 @@ fact="$(git show "${commit}:${fact_path}" 2>/dev/null | tr -d '[:space:]')"
 if [ "${fact}" = "4" ]; then
   report ok "${fact_path} says 4"
 else report fail "${fact_path} is '${fact}', not 4"; fi
+
+# 7. No marker that makes GitHub skip every workflow, in the message of the commit that is checked.
+marker="$(git log -1 --format=%B "${commit}" | "${here}/skip-marker.sh" 2>/dev/null)"
+case "$?" in
+0) report fail "the commit's message has ${marker}: GitHub would start no workflow for it" ;;
+1) report ok "the commit's message has no skip marker (write none into the merge commit either)" ;;
+*) report fail "the commit's message could not be read for skip markers" ;;
+esac
 
 [ "${fails}" -eq 0 ] || {
   echo "NOT READY: ${fails} check(s) failed"
