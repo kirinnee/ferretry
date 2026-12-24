@@ -29,7 +29,16 @@ function Whose({ line }: { readonly line: PageLine }) {
   );
 }
 
-function Line({ line, answerMs }: { readonly line: PageLine; readonly answerMs: number }) {
+function Line({
+  line,
+  machine,
+  answerMs,
+}: {
+  readonly line: PageLine;
+  /** Said first when the line is not about the machine on screen. */
+  readonly machine: string | null;
+  readonly answerMs: number;
+}) {
   const refused = line.kind === 'refused';
   const leaves = !refused && line.stays !== true;
   useEffect(() => {
@@ -49,6 +58,7 @@ function Line({ line, answerMs }: { readonly line: PageLine; readonly answerMs: 
       {refused ? <CircleAlert aria-hidden="true" className="shrink-0 text-err" size={16} /> : null}
       <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <p className="m-0" data-page-line-words="">
+          {machine === null ? null : `On ${machine}: `}
           <Whose line={line} />
           {line.says}
         </p>
@@ -74,18 +84,30 @@ function Line({ line, answerMs }: { readonly line: PageLine; readonly answerMs: 
   );
 }
 
-export function PageLines({ answerMs = PAGE_ANSWER_MS }: { readonly answerMs?: number }) {
-  const lines = useSyncExternalStore(pageLines.subscribe, pageLines.read, pageLines.read);
+export function PageLines({
+  answerMs = PAGE_ANSWER_MS,
+  whereIs = () => null,
+}: {
+  readonly answerMs?: number;
+  /** What to call a line's machine: a name to say with it, `null` for none (the one on screen), `undefined` when it is gone. */
+  readonly whereIs?: (daemon: string) => string | null | undefined;
+}) {
+  const said = useSyncExternalStore(pageLines.subscribe, pageLines.read, pageLines.read);
+  const lines = said.map(line => ({ line, machine: line.daemon === undefined ? null : whereIs(line.daemon) }));
+  // What a machine said that this device may no longer ask is not drawn again, and does not come back with a new pairing.
+  useEffect(() => {
+    for (const { line, machine } of lines) if (machine === undefined) pageLines.leave(line.serial);
+  });
   return createPortal(
     <div
       aria-atomic="false"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-4 top-[calc(var(--app-top,0px)+env(safe-area-inset-top,0px)+3.5rem)] z-[65] mx-auto flex max-h-[calc(var(--app-h,100dvh)*0.4)] max-w-[480px] flex-col gap-2 overflow-y-auto"
+      className="pointer-events-none fixed inset-x-0 top-[calc(var(--app-top,0px)+env(safe-area-inset-top,0px)+3.5rem)] z-[65] mx-auto flex max-h-[calc(var(--app-h,100dvh)*0.4)] max-w-[512px] flex-col gap-2 overflow-y-auto px-4 pb-8"
       data-page-lines=""
     >
-      {lines.map(line => (
-        <Line answerMs={answerMs} key={line.serial} line={line} />
-      ))}
+      {lines.map(({ line, machine }) =>
+        machine === undefined ? null : <Line answerMs={answerMs} key={line.serial} line={line} machine={machine} />,
+      )}
     </div>,
     document.body,
   );

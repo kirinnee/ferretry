@@ -28,7 +28,6 @@ import {
 } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import type { ListedFerret } from '../../../contract/index.ts';
-import { displayCallsign } from '../../lib/callsign.ts';
 import { FERRET_ACTION_IDS } from '../header/core-actions.ts';
 import { setFerretPinned } from '../header/ferret-operations.ts';
 import { failureSentence } from '../header/use-action-menu.ts';
@@ -44,6 +43,7 @@ import { NewFerretButton } from '../new-ferret/new-machine-menu.tsx';
 import { ListOptions } from '../restart-outdated/restart-outdated-menu.tsx';
 import { restartFerrets } from '../restart-outdated/restart-outdated-api.ts';
 import { useRestartOutdated } from '../restart-outdated/restart-outdated.tsx';
+import { displayCallsign } from '../../lib/callsign.ts';
 import { ferretTitles } from '../../lib/ferret-title.ts';
 import { FerretRow } from './ferret-row.tsx';
 import {

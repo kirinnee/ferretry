@@ -15,6 +15,7 @@
 import type { ContextDowngrade, FerretSummary, MoveRefusal } from '../../../contract/index.ts';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { downgradeSentence } from '../../lib/context-downgrade.ts';
+import { useDrawn } from '../../lib/use-drawn.ts';
 import { Button } from '../../ui.ts';
 import {
   type PausedRestart,
@@ -199,25 +200,22 @@ export function useRestartRefusal(
   const [held, setHeld] = useState<PausedRestart | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const drawn = useRef(true);
-  useEffect(() => {
-    drawn.current = true;
-    return () => {
-      drawn.current = false;
-    };
-  }, []);
+  const drawn = useDrawn();
   // biome-ignore lint/correctness/useExhaustiveDependencies: scope is the reset trigger
   useEffect(() => {
     setHeld(null);
     setBusy(false);
     setFailure(null);
   }, [scope]);
-  const capture = useCallback((reason: unknown): boolean => {
-    if (!isPaused(reason) || !drawn.current) return false;
-    setHeld(reason);
-    setFailure(null);
-    return true;
-  }, []);
+  const capture = useCallback(
+    (reason: unknown): boolean => {
+      if (!isPaused(reason) || !drawn.current) return false;
+      setHeld(reason);
+      setFailure(null);
+      return true;
+    },
+    [drawn],
+  );
   const restartAnyway = (): void => {
     if (held === null || busy) return;
     setBusy(true);

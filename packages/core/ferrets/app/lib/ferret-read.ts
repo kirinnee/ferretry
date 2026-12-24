@@ -7,8 +7,8 @@ import { daemonOfClient } from '@ferretry/app';
 import { noteFerretName } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FerretsChanged, type FerretSummary, FerretSummarySchema } from '../../contract/index.ts';
-import { displayCallsign } from './callsign.ts';
 import { callFailure, type LiveFerretsClient } from './client.ts';
+import { displayCallsign } from './callsign.ts';
 
 const FERRET_ROUTE = 'GET /v1/ferrets/:ferretId';
 

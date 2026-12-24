@@ -517,17 +517,6 @@
 .fy-actions-inline {
   min-width: 0;
 }
-/* A failure the person must see after the menu was put away: on the screen, under the header. */
-.fy-action-form__failure--floating {
-  position: fixed;
-  z-index: 55;
-  top: calc(env(safe-area-inset-top, 0px) + 3.5rem);
-  left: 16px;
-  right: 16px;
-  max-width: 480px;
-  margin-inline: auto;
-  box-shadow: var(--shadow-popover);
-}
 .fy-ferret-bar__icon {
   display: inline-grid;
   place-items: center;
@@ -594,11 +583,6 @@
 .fy-ferret-lifecycle__btn--danger {
   border-color: var(--err);
   color: var(--err);
-}
-.fy-ferret-lifecycle__failure {
-  color: var(--err);
-  font-size: var(--text-sm);
-  white-space: normal;
 }
 
 /* "Started by <parent>" beside a helper's title: the words say it (never colour alone), and it is the part that gives way — its link
