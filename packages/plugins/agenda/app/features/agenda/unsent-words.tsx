@@ -106,7 +106,10 @@ const unsentLines = (input: {
       lines.push({ title: sameWords ? title : `Typed for an earlier wording of “${title}”:`, text: each.answer });
     }
   }
-  for (const each of input.wrote) if (!lines.some(line => line.text === each.text)) lines.push(each);
+  // A long text that left its question (the question was reworded or went while his page was open) is by definition words typed for another wording.
+  for (const each of input.wrote)
+    if (!lines.some(line => line.text === each.text))
+      lines.push({ title: `Typed for an earlier wording of “${each.title}”:`, text: each.text });
   return lines;
 };
 
