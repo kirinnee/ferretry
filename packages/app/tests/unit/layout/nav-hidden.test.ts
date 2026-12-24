@@ -50,10 +50,8 @@ describe('a layout that never names hidden', () => {
 
   test('an empty list shows only Settings, and the layout plan says it put it back', () => {
     expect(keys(layoutWith({ items: [] }))).toEqual(['settings']);
-    expect(planFrame(resolveLayout(layoutWith({ items: [] }), 'wide'), views).notes).toEqual([
-      'The layout leaves out Settings; it is shown anyway.',
-    ]);
-    expect(planFrame(resolveLayout(layoutWith({ items: ['settings'] }), 'wide'), views).notes).toEqual([]);
+    expect(planFrame(resolveLayout(layoutWith({ items: [] }), 'wide'), views).leftOut).toEqual(['the way to Settings']);
+    expect(planFrame(resolveLayout(layoutWith({ items: ['settings'] }), 'wide'), views).leftOut).toEqual([]);
   });
 });
 

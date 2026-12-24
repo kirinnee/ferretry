@@ -59,7 +59,9 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 PATH="$HOME/.local/bin:$PATH" fy setup
 ```
 
-If `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
+An Ubuntu desktop has no `curl`: run `sudo apt install curl` first.
+
+If `curl`, `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
 package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). If
 `~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. Details under
 [GitHub release](#github-release-one-line-installer).
@@ -196,7 +198,7 @@ names no tunnel, releases the tunnel it held on its first boot and says how to t
 
 ```bash
 fy daemon update --check   # how this host installed Ferretry, the latest release, what updating takes
-fy daemon update           # update the way it was installed, restart, and roll back if it does not come up
+fy daemon update           # update the way it was installed, restart, and roll the programs back if it does not come up
 ```
 
 Homebrew and nix profile installs, and standalone binaries, update themselves: `fy daemon update`
@@ -206,6 +208,9 @@ not. A daemon running from a temporary `nix shell` is offered a switch to a nix 
 fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon install` offers the same).
 home-manager, nix-darwin, NixOS and apt/dnf installs are shown the exact steps instead: their version
 is pinned by your own configuration, or needs `sudo`.
+
+A rollback puts back the programs only. Homebrew keeps no previous version, so nothing is put back there.
+**Before an update, keep a copy:** stop the daemon (`fy daemon stop`), copy your Ferretry folder (run no other `fy` command while you copy: it starts the daemon again), then update. With the daemon stopped the update does not try the new version on your folder, so start it yourself afterwards with `fy daemon restart`: it starts a stopped daemon too, under its service. Why a copy: an older build can refuse a database that a newer one has changed, see [Going back to an older build](docs/updating.md#going-back-to-an-older-build).
 
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
 
@@ -227,9 +232,9 @@ the standalone signing setup, is [docs/updating.md](docs/updating.md).
 
 Ferretry runs the `fyd` this host has installed. `fy daemon install`, `start` and `restart` resolve it
 — `FY_DAEMON_BIN` first, then `PATH` — and record that absolute path in the systemd unit or launchd
-agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Rolling back
-is the same operation in reverse: install the version you want and restart. `fy daemon update` does
-both for you where the install method allows it (see [Updating](#updating)).
+agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Going back
+needs more than the older programs: see [Going back to an older build](docs/updating.md#going-back-to-an-older-build). `fy daemon update` upgrades
+and restarts for you where the install method allows it (see [Updating](#updating)).
 
 ```bash
 fy daemon which           # installed and running identities, and whether they agree
@@ -299,9 +304,12 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 
 The address and `VERSION=` name the release to install; change `5.0.0` for another 5.x. Do not use `releases/latest`: while 5.x is held it is still version 4, and the installer's own default (`latest`) installs version 4 too.
 
+Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the line says `curl: command not found`): run
+`sudo apt install curl` first.
+
 What it may change on your machine, and only after a yes:
 
-- **tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
+- **curl, tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
   answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
   installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
   (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
@@ -325,7 +333,13 @@ The current 5.0 test build is one pre-release, `v5-preview`, replaced each time 
 newest, with the same command:
 
 ```bash
-curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash
+```
+
+On an Ubuntu desktop, which has `wget` and no `curl`, use this line; the installer then offers to install `curl` with the rest:
+
+```bash
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
 It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
@@ -465,7 +479,7 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    terminal. A runtime that is not an agent runtime cannot run sessions; asking for it says so. Make one
    with `fy runtime set <name> --agent`.
 
-The hosted app at `https://ferretry.pages.dev` is the only browser origin a daemon accepts by default.
+The hosted app at `https://ferretry-v5.pages.dev` is the only browser origin a daemon accepts by default.
 If you serve the PWA yourself, add that page's origin to `corsOrigins` in
 `${FY_HOME:-~/.ferretry}/config/daemon.json` and restart the daemon, or the browser's requests are
 refused.

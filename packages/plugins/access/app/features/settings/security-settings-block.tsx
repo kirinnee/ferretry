@@ -30,11 +30,13 @@ import {
   type SecuritySettingsView,
   type SecuritySwitchField,
   SETTING_MOVED_CODE,
+  SETTING_MOVED_SENTENCE,
   widensSecurity,
   widensWithPasskey,
 } from '@ferretry/core-gate/contract';
 import { SettingGroup, SettingRow, SettingSaveBar, SettingStatus, Segmented } from '@ferretry/app';
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import { type DaemonConnection, FyHttpError } from '../../shell-grants.ts';
 import { AccessTab, LabelledSwitch, Notice, StateBlock } from './access-kit.tsx';
 import {
@@ -260,7 +262,6 @@ export interface SecuritySettingsBlockProps {
 
 /** The live block for one machine. Reads once, never polls, and sends only the field that changed. */
 export function SecuritySettingsBlock({ connection, createClient }: SecuritySettingsBlockProps) {
-  const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
   const [drafts, setDrafts] = useState<Readonly<Partial<Record<NumericSecuritySetting, string>>>>({});
   const [busy, setBusy] = useState(false);
   /** What the last instant switch change came to, kept with the switch it belongs to so its own row can say it. */
@@ -271,28 +272,59 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
   const [formFailure, setFormFailure] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
+  // Read on the triggers it always was, BEHIND what stands: typed numbers, notes and the shown values are kept while the
+  // machine is asked again (another machine gets a fresh block: the caller keys it on its daemon id).
+  const read = useCallback(async () => {
+    const client = await createClient(connection);
+    return { client, view: await fetchSecuritySettings(client) };
+  }, [connection, createClient]);
+  // The page sends only the value a person typed, never the one they saw, so a typed number over a value that moved
+  // elsewhere would be written blindly. A quiet answer that brings another value for a field with a typed number drops
+  // THAT number and says so, as the refusal of a save does; a re-read with the same value changes nothing, and the page's
+  // own save never trips it: EVERY answer that lands (a read, a save's answer, the re-read after a refusal) goes through
+  // this one compare, and a save only exempts the fields it sent, from the moment it starts until its answer or refusal is in.
+  const seen = useRef<SecuritySettingsView | undefined>(undefined);
+  const out = useRef<readonly SecuritySettingField[]>([]);
+  const draftsNow = useRef(drafts);
+  draftsNow.current = drafts;
+  const answered = useCallback((answer: { readonly view: SecuritySettingsView }) => {
+    const before = seen.current;
+    seen.current = answer.view;
+    if (before === undefined) return;
+    const differs = (field: SecuritySettingField): boolean =>
+      !out.current.includes(field) && before.settings[field] !== answer.view.settings[field];
+    const changedElsewhere = (Object.keys(answer.view.settings) as SecuritySettingField[]).some(differs);
+    if (changedElsewhere) {
+      // What the last save said ("now on") is about a value that has since changed.
+      setSwitchStatus(null);
+      setNotice(null);
+      setSaved(false);
+    }
+    const moved = (Object.keys(draftsNow.current) as NumericSecuritySetting[]).filter(
+      field => draftsNow.current[field] !== undefined && differs(field),
+    );
+    if (moved.length === 0) return;
+    setDrafts(current =>
+      Object.fromEntries(Object.entries(current).filter(([key]) => !moved.includes(key as NumericSecuritySetting))),
+    );
+    setFormFailure(SETTING_MOVED_SENTENCE);
+    setSaved(false);
+  }, []);
+  const page = useQuietRead(String(connection.daemonId), read, answered);
+  const { begin, commit } = page;
+  // A machine that locked itself takes what was typed here with it: the page is a loader until it is unlocked and read.
+  const locked = page.locked;
   useEffect(() => {
-    let current = true;
-    setLoaded({ kind: 'loading' });
+    if (!locked) return;
     setDrafts({});
     setFormFailure(null);
-    setSaved(false);
-    setSwitchStatus(null);
-    setNotice(null);
-    void createClient(connection)
-      .then(async client => ({ client, view: await fetchSecuritySettings(client) }))
-      .then(
-        ({ client, view }) => {
-          if (current) setLoaded({ kind: 'ready', client, view });
-        },
-        () => {
-          if (current) setLoaded({ kind: 'failed' });
-        },
-      );
-    return () => {
-      current = false;
-    };
-  }, [connection, createClient]);
+  }, [locked]);
+  const loaded: Loaded =
+    page.state.kind === 'ready'
+      ? { kind: 'ready', client: page.state.value.client, view: page.state.value.view }
+      : page.state.kind === 'failed'
+        ? { kind: 'failed' }
+        : { kind: 'loading' };
 
   if (loaded.kind === 'loading')
     return (
@@ -321,6 +353,15 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     fields: readonly SecuritySettingField[],
     from: 'switch' | 'form',
   ): Promise<void> => {
+    const ticket = begin();
+    // What the machine held when this save started: a refusal compares the fields it sent against it, once.
+    const began = seen.current;
+    out.current = [...out.current, ...fields];
+    const release = (): void => {
+      const rest = [...out.current];
+      for (const field of fields) rest.splice(rest.indexOf(field), 1);
+      out.current = rest;
+    };
     setBusy(true);
     setSwitchStatus(null);
     setFormFailure(null);
@@ -328,7 +369,9 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     setSaved(false);
     try {
       const change = await changeSecuritySettings(client, patch);
-      setLoaded({ kind: 'ready', client, view: change.view });
+      answered({ view: change.view });
+      release();
+      commit(ticket, { client, view: change.view });
       setDrafts(current =>
         Object.fromEntries(Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField))),
       );
@@ -350,16 +393,42 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       else setNotice(sentence);
       if (from === 'form') setSaved(true);
     } catch (reason) {
+      release();
       const field = fields[0] ?? 'unlockOnOpen';
       const asked = (patch as Readonly<Record<string, string | number | boolean>>)[field];
       const sentence = securityFailureSentence(reason, view.widenCommand, { field, value: asked ?? '' });
       if (from === 'form') setFormFailure(sentence);
       else setSwitchStatus({ field: field as SecuritySwitchField, tone: 'err', text: sentence });
+      // The fields this save sent were exempt from the compare while it was out, so a read that brought a value moved
+      // elsewhere meanwhile was taken in silently: whatever the reason it was refused for, compare them once, now.
+      const now = seen.current;
+      const movedUnderneath =
+        began === undefined || now === undefined
+          ? []
+          : fields.filter(
+              sent =>
+                draftsNow.current[sent as NumericSecuritySetting] !== undefined &&
+                began.settings[sent] !== now.settings[sent] &&
+                now.settings[sent] !== (patch as Readonly<Record<string, unknown>>)[sent],
+            );
+      if (movedUnderneath.length > 0) {
+        setDrafts(current =>
+          Object.fromEntries(
+            Object.entries(current).filter(([key]) => !movedUnderneath.includes(key as SecuritySettingField)),
+          ),
+        );
+        setFormFailure(SETTING_MOVED_SENTENCE);
+      }
       // The setting changed: read it again, so the page shows what holds before Save is pressed.
-      if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE)
+      if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE) {
+        const again = begin();
         await fetchSecuritySettings(client).then(
           fresh => {
-            setLoaded({ kind: 'ready', client, view: fresh });
+            answered({ view: fresh });
+            // The compare clears what an earlier answer said about a value; the refusal of THIS switch is still true.
+            if (from === 'switch')
+              setSwitchStatus({ field: field as SecuritySwitchField, tone: 'err', text: sentence });
+            commit(again, { client, view: fresh }, false);
             setDrafts(current =>
               Object.fromEntries(
                 Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField)),
@@ -368,6 +437,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
           },
           () => undefined,
         );
+      }
     }
     setBusy(false);
   };
