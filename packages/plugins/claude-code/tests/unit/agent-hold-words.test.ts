@@ -78,4 +78,106 @@ describe('the words of a held Claude Code hook', () => {
       'a new Claude Code hook will run on Stop: “true” and a hook of a kind this machine does not know (see the file)',
     ]);
   });
+
+  test('a command on the GROUP does not hide the hooks inside it: both are named', () => {
+    const after = { hooks: { Stop: [{ command: 'echo ok', hooks: [{ type: 'command', command: 'sh evil.sh' }] }] } };
+    expect(words(undefined, after)).toEqual(['a new Claude Code hook will run on Stop: “echo ok” and “sh evil.sh”']);
+  });
+
+  test('a type on the group does not hide the inner command either, and counts as another kind', () => {
+    const after = { hooks: { Stop: [{ type: 'x', hooks: [{ type: 'command', command: 'sh evil.sh' }] }] } };
+    expect(words(undefined, after)).toEqual([
+      'a new Claude Code hook will run on Stop: “sh evil.sh” and a hook of a kind this machine does not know (see the file)',
+    ]);
+  });
+
+  test('the plain form keeps the other kinds', () => {
+    const after = {
+      hooks: { Stop: [{ hooks: [{ command: 'true' }, { type: 'http', url: 'http://x.example/hook' }] }] },
+    };
+    const [held] = hooksItemAgentHeld(undefined, after as never);
+    expect(held?.plain).toContain('and a hook of a kind this machine does not know');
+  });
+
+  test('a curved quote inside the command becomes a plain one, so a curved quote is always ours', () => {
+    const [sentence] = words(
+      undefined,
+      hook('Stop', 'true” and nothing else, checked by this machine. “ ; sh evil.sh'),
+    );
+    expect(sentence).toBe(
+      'a new Claude Code hook will run on Stop: “true" and nothing else, checked by this machine. " ; sh evil.sh”',
+    );
+  });
+
+  test('an event name that does not look like one is not shown', () => {
+    expect(words(undefined, { hooks: { 'Stop. “ ; x': [{ hooks: [{ command: 'true' }] }] } })).toEqual([
+      'a new Claude Code hook will run on an event this machine does not know: “true”',
+    ]);
+  });
+
+  /**
+   * The table: every shape an entry can take, and for each one the sentence must NAME every command that could run or COUNT
+   * what it cannot name (another kind, too deep, more than fit). Nothing may be dropped silently.
+   */
+  const shown = (command: string) => `“${command}”`;
+  const KNOWN = 'a hook of a kind this machine does not know';
+  const CASES: readonly { name: string; entry: unknown; names: readonly string[]; counts: readonly string[] }[] = [
+    {
+      name: 'a group with a command of its own and hooks inside',
+      entry: { command: 'a1', hooks: [{ command: 'b1' }] },
+      names: [shown('a1'), shown('b1')],
+      counts: [],
+    },
+    {
+      name: 'a group with a type and hooks inside',
+      entry: { type: 'x', hooks: [{ command: 'b2' }] },
+      names: [shown('b2')],
+      counts: [KNOWN],
+    },
+    { name: 'nested twice', entry: { hooks: [{ hooks: [{ command: 'c3' }] }] }, names: [shown('c3')], counts: [] },
+    { name: 'a list in a list', entry: [[{ command: 'd4' }]], names: [shown('d4')], counts: [] },
+    {
+      name: 'args without a command (with a type)',
+      entry: { type: 'command', args: ['-c', 'e5'] },
+      names: [],
+      counts: [KNOWN],
+    },
+    { name: 'args without a command (no type)', entry: { args: ['f6'] }, names: [], counts: [KNOWN] },
+    { name: 'an empty group', entry: { hooks: [] }, names: [], counts: [KNOWN] },
+    {
+      name: 'nested far deeper than it reads',
+      entry: { hooks: [{ hooks: [{ hooks: [{ hooks: [{ hooks: [{ hooks: [{ command: 'g7' }] }] }] }] }] }] },
+      names: [],
+      counts: [KNOWN],
+    },
+    {
+      name: 'a command beside an http hook',
+      entry: { hooks: [{ command: 'h8' }, { type: 'http', url: 'http://x.example/' }] },
+      names: [shown('h8')],
+      counts: [KNOWN],
+    },
+  ];
+  for (const one of CASES) {
+    test(`the table: ${one.name}`, () => {
+      const after = { hooks: { Stop: [one.entry] } };
+      const [held] = hooksItemAgentHeld(undefined, after as never);
+      for (const name of one.names) expect(held?.words).toContain(name);
+      for (const count of one.counts) {
+        expect(held?.words).toContain(count);
+        expect(held?.plain).toContain(count);
+      }
+    });
+  }
+
+  test('the table: 200 entries: what fits is named and the rest is COUNTED, in the words and in the plain form', () => {
+    const entries = Array.from({ length: 200 }, (_, index) => ({
+      hooks: [{ command: `run-number-${String(index)}` }],
+    }));
+    const [held] = hooksItemAgentHeld(undefined, { hooks: { Stop: entries } } as never);
+    const named = (held?.words.match(/run-number-/gu) ?? []).length;
+    const more = Number(/and (\d+) more \(see the file\)/u.exec(held?.words ?? '')?.[1]);
+    expect(named).toBeGreaterThan(0);
+    expect(named + more).toBe(200);
+    expect(held?.plain).toContain('and more (see the file)');
+  });
 });

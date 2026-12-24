@@ -20,8 +20,11 @@ const LIST_SHOWN = 240;
 const DEPTH = 4;
 
 /** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
-const commandShown = (text: string, limit: number): string =>
-  text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…” (cut, the whole command is in the file)`;
+const commandShown = (raw: string, limit: number): string => {
+  // A curved quote inside the command becomes a plain one, so a curved quote on the card is always ours, never the command's.
+  const text = raw.replace(/[“”]/gu, '"');
+  return text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…” (cut, the whole command is in the file)`;
+};
 
 /** The whole list as a sentence shows it: cut at the limit AND saying so. */
 const listShown = (text: string, limit: number): string =>
@@ -41,17 +44,28 @@ const lineOf = (record: Readonly<Record<string, unknown>>, command: string): str
 
 /** Every command an entry holds, nested groups included, in order; a hook that names a `type` but no command counts as another kind. */
 function runsOf(entry: unknown, depth = 0): Runs {
-  if (depth > DEPTH || typeof entry !== 'object' || entry === null) return { commands: [], others: 0 };
+  if (typeof entry !== 'object' || entry === null) return { commands: [], others: 0 };
+  // Nested deeper than this reads: it is COUNTED as a hook of a kind this machine does not know, never dropped.
+  if (depth > DEPTH) return { commands: [], others: Object.keys(entry).length === 0 ? 0 : 1 };
   if (Array.isArray(entry)) {
     const inner = entry.map(item => runsOf(item, depth + 1));
     return { commands: inner.flatMap(run => run.commands), others: inner.reduce((sum, run) => sum + run.others, 0) };
   }
   const record = entry as Readonly<Record<string, unknown>>;
-  if (typeof record.command === 'string') return { commands: [lineOf(record, record.command)], others: 0 };
-  if (record.type !== undefined) return { commands: [], others: 1 };
-  const inner = Object.values(record).map(value => runsOf(value, depth + 1));
-  return { commands: inner.flatMap(run => run.commands), others: inner.reduce((sum, run) => sum + run.others, 0) };
+  // The entry's own command AND everything inside it (a group may carry a `command` of its own beside the hooks it holds).
+  const own = typeof record.command === 'string' ? [lineOf(record, record.command)] : [];
+  const inner = Object.entries(record)
+    .filter(([key]) => key !== 'command' && key !== 'args')
+    .map(([, value]) => runsOf(value, depth + 1));
+  return {
+    commands: [...own, ...inner.flatMap(run => run.commands)],
+    others: (own.length === 0 && record.type !== undefined ? 1 : 0) + inner.reduce((sum, run) => sum + run.others, 0),
+  };
 }
+
+/** An event name is free text in the file: it is shown only when it looks like one, else the sentence says so. */
+const eventShown = (event: string): string =>
+  /^[A-Za-z]{1,40}$/u.test(event) ? event : 'an event this machine does not know';
 
 /** The program a command line names: its first word when that is a plain program name or path, else "a command". */
 const programWord = (commandLine: string): string => {
@@ -92,7 +106,7 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
       events.every(([event, entries]) => onlyTakenOut(before.hooks[event] ?? [], entries)) &&
       (dropped.length > 0 || events.some(([event, entries]) => entries.length < (before.hooks[event] ?? []).length));
     if (takenOut) {
-      const words = `a changed Claude Code hook list removes hooks (one of them may be a safety check) on ${[...dropped, ...events.filter(([event, entries]) => entries.length < (before.hooks[event] ?? []).length).map(([event]) => event)].join(', ')}`;
+      const words = `a changed Claude Code hook list removes hooks (one of them may be a safety check) on ${[...dropped, ...events.filter(([event, entries]) => entries.length < (before.hooks[event] ?? []).length).map(([event]) => event)].map(eventShown).join(', ')}`;
       return [{ words, plain: 'a changed Claude Code hook list removes hooks' }];
     }
   }
@@ -105,7 +119,7 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
   );
   const words = lines.map(
     ({ event, entry, commands, others }) =>
-      `on ${event}: ${commands.length === 0 ? (isEmptyEntry(entry) ? 'a hook with no command' : 'a hook of a kind this machine does not know') : `${commands.map(command => commandShown(command, COMMAND_SHOWN)).join(' and ')}${others > 0 ? ' and a hook of a kind this machine does not know (see the file)' : ''}`}`,
+      `on ${eventShown(event)}: ${commands.length === 0 ? (isEmptyEntry(entry) ? 'a hook with no command' : 'a hook of a kind this machine does not know') : `${commands.map(command => commandShown(command, COMMAND_SHOWN)).join(' and ')}${others > 0 ? ' and a hook of a kind this machine does not know (see the file)' : ''}`}`,
   );
   let shown = '';
   let count = 0;
@@ -123,14 +137,17 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
     )
     .map(([event]) => event);
   const takes =
-    goneOn.length === 0 ? '' : ` and removes hooks (one of them may be a safety check) on ${goneOn.join(', ')}`;
-  const programs = [
+    goneOn.length === 0
+      ? ''
+      : ` and removes hooks (one of them may be a safety check) on ${goneOn.map(eventShown).join(', ')}`;
+  const allPrograms = [
     ...new Set(lines.flatMap(({ commands }) => (commands.length === 0 ? ['a hook'] : commands.map(programWord)))),
-  ].slice(0, 6);
+  ];
+  const programs = allPrograms.slice(0, 6);
   return [
     {
       words: `${lead} Claude Code hook ${shown === '' ? 'has no command' : `will run ${shown}`}${more > 0 ? ` and ${String(more)} more (see the file)` : ''}${takes}`,
-      plain: `${lead} Claude Code hook that runs ${programs.length === 0 ? 'a command' : programs.join(', ')}${takes}`,
+      plain: `${lead} Claude Code hook that runs ${programs.length === 0 ? 'a command' : programs.join(', ')}${allPrograms.length > programs.length ? ' and more (see the file)' : ''}${lines.some(({ entry, commands, others }) => others > 0 || (commands.length === 0 && !isEmptyEntry(entry))) ? ' and a hook of a kind this machine does not know' : ''}${takes}`,
     },
   ];
 }

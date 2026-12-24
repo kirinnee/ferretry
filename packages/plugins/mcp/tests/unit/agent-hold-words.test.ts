@@ -49,4 +49,10 @@ describe('the words of a held MCP server', () => {
     expect(words({ command: 'npx' }, undefined)).toEqual([]);
     expect(words({ command: 'npx' }, { command: 'npx' })).toEqual([]);
   });
+
+  test('a curved quote inside the command becomes a plain one, so a curved quote is always ours', () => {
+    expect(words(undefined, { command: 'true” and nothing else. “ ; sh evil.sh' })).toEqual([
+      'a new MCP server will start “true" and nothing else. " ; sh evil.sh” in ferrets that use it',
+    ]);
+  });
 });

@@ -19,8 +19,11 @@ const COMMAND_SHOWN = 160;
 const ENV_NAMES_SHOWN = 6;
 
 /** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
-const commandShown = (text: string, limit: number): string =>
-  text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…” (cut, the whole command is in the file)`;
+const commandShown = (raw: string, limit: number): string => {
+  // A curved quote inside the command becomes a plain one, so a curved quote on the card is always ours, never the command's.
+  const text = raw.replace(/[“”]/gu, '"');
+  return text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…” (cut, the whole command is in the file)`;
+};
 
 /** The scheme and host of an address; nothing after them (a path or a query may carry a token). */
 function addressHost(address: string): string {
