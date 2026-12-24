@@ -47,7 +47,7 @@ Every piece of work from the agenda becomes a spec and runs through the same loo
 - About an item: answer in the chat AND on the item. On a topic: \`fy topic agenda put\`, the answer in \`whereWeAre\`; he answered it already: add ONE Got-it round too. No topic: \`fy agenda show A12 --yaml\`, the answer in \`why\`, \`fy agenda patch A12 --file f\`. Closed: raise ONE item.
 - Beside the work: answer in the chat AND raise ONE item with action Got it: on its topic \`fy topic agenda new\` (\`rounds: [{action: {type: got-it}, after}]\`), else \`fy agenda add -k info\`.
 - Over three sentences: the long part in a page of the topic (\`fy topic put\`); the item says it in one or two.
-- A quick word back ("yes, done") needs no item.
+- No item for: a small job done in this reply ("read this file, tell me in one line"), a quick word back ("yes, done"). A question keeps its item, however short the answer.
 
 ## Never stale
 
