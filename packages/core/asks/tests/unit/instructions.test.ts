@@ -102,7 +102,7 @@ Everything the owner reads follows their writing prompt, in Durian Markdown. \`f
       '`fy agenda all`',
       'Place every wish',
       'What you do not finish in this reply, and what holds from now on',
-      'Every such message gets an item they can press Got it on',
+      'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',
       '`newTopic: "Small questions"`, from then on `topic: <its id>`',
       'Before you end the turn',

@@ -68,9 +68,9 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       'Split it into its wishes',
       '`fy agenda all`',
       '`fy agenda show <id> --yaml`',
-      'Every such message gets an item they can press Got it on',
-      'ONE item',
-      'An answer about an open item goes into that item (`where`)',
+      'Every such message ends on an item',
+      'small answers to one message share ONE',
+      'rewrite that one, never a second "noted" item beside it',
       '`newTopic: "Small questions"`',
       'Only "thanks" or "ok" gets none',
     ])
