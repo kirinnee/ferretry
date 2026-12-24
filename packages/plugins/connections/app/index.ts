@@ -338,11 +338,13 @@ export function buildConnectionsApp(
     const moves = onRelay && walksTunnel(setting);
     // On the relay although the tunnel was up at the last answer: it may have been switched off at the machine since.
     const doubted = up && moves;
+    // The first question got no answer (no free place on the relay, a locked machine): it is asked again, slowly.
+    const unanswered = tunnel?.kind !== 'known';
     // Nothing tells a page that a tunnel came up, gave up or was switched off, so it is asked for while that is open and on screen.
     useEffect(() => {
-      if (!(coming || doubted) || daemonId === undefined || tunnelSwitch === undefined) return;
+      if (!(coming || doubted || unanswered) || daemonId === undefined || tunnelSwitch === undefined) return;
       if (doubted) void tunnelSwitch.refresh({ daemonId });
-      let asked = doubted ? TUNNEL_QUICK_ASKS : 0;
+      let asked = coming ? 0 : TUNNEL_QUICK_ASKS;
       let timer: ReturnType<typeof setTimeout>;
       const askLater = (): void => {
         asked += 1;
@@ -357,7 +359,7 @@ export function buildConnectionsApp(
         drawn = false;
         clearTimeout(timer);
       };
-    }, [coming, doubted]);
+    }, [coming, doubted, unanswered]);
     // The page's first winner carries it until it reloads, so a tunnel that comes up later is walked to once, by itself.
     const seenDown = useRef(false);
     const [cameUp, setCameUp] = useState(false);

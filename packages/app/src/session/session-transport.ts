@@ -150,6 +150,12 @@ export interface SessionTransportOptions {
   /** Access's device-key rotation ({@link SessionKeyRotation}); absent, this transport never rotates. */
   readonly rotation?: SessionKeyRotation;
   readonly dial: CarrierDial;
+  /**
+   * An open session of another transport this one's requests may ride, asked before every attempt. While there is one
+   * nothing is dialled; when it ends, the attempt after it opens this transport's own over {@link dial}. It is never
+   * closed here.
+   */
+  readonly borrow?: () => OpenedSession | undefined;
   /** The event stream route (the kernel's); frames are `{ name, payload }` JSON text, one event per frame. */
   readonly eventsPath?: string;
 }
@@ -294,6 +300,8 @@ export class SessionTransport implements DaemonTransport {
   /** One request session per lane (R532): the reads every panel polls, and the bodies that travel in parts. */
   readonly #sessions = new Map<RequestLane, Promise<OpenedSession>>();
   readonly #opened = new Map<RequestLane, number>();
+  /** The ordinary request session once it was accepted, for {@link held}. */
+  #accepted: OpenedSession | undefined;
   /** Every stream this transport opened and has not seen end, each as how to end it (R568). */
   readonly #streams = new Set<(reason: string) => void>();
   /** Request ids whose request may have been executed (an attempt that died after leaving), oldest first. */
@@ -307,6 +315,8 @@ export class SessionTransport implements DaemonTransport {
 
   /** The lane's live request session, or a new one when the last ended (a lease ran out, the carrier dropped). */
   #requestSession(lane: RequestLane, act = false): Promise<OpenedSession> {
+    const borrowed = this.#options.borrow?.();
+    if (borrowed !== undefined) return Promise.resolve(borrowed);
     const current = this.#sessions.get(lane);
     if (current === undefined) return this.#fresh(lane, act);
     return current.then(opened => {
@@ -360,14 +370,24 @@ export class SessionTransport implements DaemonTransport {
   #fresh(lane: RequestLane, act: boolean): Promise<OpenedSession> {
     const ready = this.#openKeyed(act);
     this.#sessions.set(lane, ready);
-    ready.catch(() => {
-      if (this.#sessions.get(lane) === ready) this.#sessions.delete(lane);
-    });
+    ready.then(
+      opened => {
+        if (lane === 'request') this.#accepted = opened;
+      },
+      () => {
+        if (this.#sessions.get(lane) === ready) this.#sessions.delete(lane);
+      },
+    );
     const opened = (this.#opened.get(lane) ?? 0) + 1;
     this.#opened.set(lane, opened);
     // Every session after a lane's first is a reconnect: the client re-reads the inventory before anything resumes.
     if (opened > 1) ready.then(() => this.#announceReconnect()).catch(() => {});
     return ready;
+  }
+
+  /** The session that carries the requests, while it is open. */
+  held(): OpenedSession | undefined {
+    return this.#accepted?.session.live() === true ? this.#accepted : undefined;
   }
 
   #announceReconnect(): void {
