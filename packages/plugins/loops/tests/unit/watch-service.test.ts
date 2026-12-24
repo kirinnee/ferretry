@@ -4,7 +4,6 @@ import { err } from '@ferretry/std';
 import { MAX_WATCHES } from '../../contract/index.ts';
 import { LoopsStoreError } from '../../daemon/lib/store.ts';
 import type { Asker } from '../../daemon/lib/watch/approval.ts';
-import { specDigest } from '../../daemon/lib/watch/approval.ts';
 import { WatchService } from '../../daemon/lib/watch/service.ts';
 import type { WatchStore } from '../../daemon/lib/watch/store.ts';
 import { spec, T0, timerRig } from '../support/watch-rig.ts';
@@ -22,6 +21,7 @@ async function serviceRig(wrap: (store: WatchStore) => WatchStore = store => sto
     clock: r.time.clock,
     github: undefined,
     resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
+    folderOf: r.folderOf,
     abort: () => undefined,
     started: task => void started.push(task),
   });
@@ -56,7 +56,8 @@ describe('the watch service refuses with a sentence', () => {
     const watch = spec();
     const r = await serviceRig(store => overriding(store, { approve: async () => 'stale' }));
     await r.start('F1', watch, false);
-    const refused = await refusal(r.service.approve(OWNER, 'req-2', 'F1', { digest: specDigest(watch) }));
+    const { digest } = await r.service.show('F1');
+    const refused = await refusal(r.service.approve(OWNER, 'req-2', 'F1', { digest }));
     expect(refused.status).toBe(409);
     expect(refused.message).toBe("F1's watch is not running");
     expect((await r.store.get('F1'))?.approvedDigest).toBeNull();

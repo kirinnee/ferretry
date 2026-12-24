@@ -17,23 +17,69 @@ export interface ApprovedWatch {
   readonly task: string;
   readonly spec: WatchSpec;
   readonly lead: FerretId;
+  /** The lead's work folder the approval was bound to, as resolved when it was checked: a launch uses exactly this one, or nothing runs. */
+  readonly folder: string | undefined;
+  /** The start of the watch the approval is for (its stored generation, which no other start of the task ever has). */
+  readonly generation: number;
 }
 
-/** The sha-256 of a spec: what `fy watch show` prints and `fy watch approve` must name. */
+/** The sha-256 of a spec alone: how an approval stored BEFORE the binding digest was written (it stays valid until its watch stops). */
 export const specDigest = (spec: WatchSpec): string => requestDigest(spec);
 
-export interface ApprovalFacts {
-  readonly task: string;
-  readonly state: string;
+/** What an approval is bound to besides the command: who runs it, where, and which start of the watch it was. */
+export interface ApprovalBinding {
   readonly spec: WatchSpec;
   readonly lead: string;
+  /** The lead's work folder as the probe will resolve it; `undefined` when it cannot be read (bound as such: a folder that becomes readable asks again). */
+  readonly folder: string | undefined;
+  readonly startedAt: number;
+  /**
+   * The stored generation of this start of the task: a counter every start raises and no row ever loses, so no two starts of one task
+   * share it whatever the clock says. It is what makes the consent identity unique to the start the owner looked at.
+   */
+  readonly generation: number;
+}
+
+/**
+ * The digest on the wire: what `fy watch show` prints, the owner's card shows and `/approve` must name. It binds the spec, the
+ * lead it runs as, that lead's folder and the start of this watch, so the same command under another lead or folder, or a restart
+ * of the watch, is a different thing to approve.
+ */
+export const bindingDigest = (binding: ApprovalBinding): string =>
+  requestDigest({
+    spec: binding.spec,
+    lead: binding.lead,
+    folder: binding.folder ?? null,
+    startedAt: binding.startedAt,
+    generation: binding.generation,
+  });
+
+export interface ApprovalFacts extends ApprovalBinding {
+  readonly task: string;
+  readonly state: string;
   readonly approvedDigest: string | null;
 }
 
-/** The watch as approved, or `undefined` when it is not active, was never approved, or was approved as another spec. */
+/** Whether a stored approval stands for this watch now: the binding digest, or (stored before it existed) the spec alone. */
+export const approvalHolds = (facts: ApprovalFacts): boolean =>
+  facts.approvedDigest !== null &&
+  // A binding names a folder that can be read: an unreadable one is nothing a person could have approved.
+  ((facts.folder !== undefined && facts.approvedDigest === bindingDigest(facts)) ||
+    facts.approvedDigest === specDigest(facts.spec));
+
+/**
+ * The watch as approved, or `undefined` when it is not active, was never approved, or was approved as something else: another spec,
+ * another lead, another folder (a lead's folder that moved asks again) or another start.
+ */
 export const approvedWatch = (row: ApprovalFacts): ApprovedWatch | undefined =>
-  row.state === 'active' && row.approvedDigest !== null && row.approvedDigest === specDigest(row.spec)
-    ? ({ task: row.task, spec: row.spec, lead: row.lead as FerretId } as ApprovedWatch)
+  row.state === 'active' && approvalHolds(row)
+    ? ({
+        task: row.task,
+        spec: row.spec,
+        lead: row.lead as FerretId,
+        folder: row.folder,
+        generation: row.generation,
+      } as ApprovedWatch)
     : undefined;
 
 /** Who is asking, as the route knows it: the server-derived caller and what the owner's grants say about them. */

@@ -1,0 +1,120 @@
+/* The two owner cards Loops draws on an item of the Agenda (`ask:loops`): the watch waiting for approval and the stopped loop. Tokens only; no shadow, nothing new in colour. */
+.fy-ask-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  padding: var(--gap-md);
+}
+.fy-ask-card__title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+.fy-ask-card__line {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-ask-card__label {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+/* The whole command: wrapped at any point, never cut and never scrolled sideways. */
+.fy-ask-card__command {
+  margin: 0;
+  padding: var(--gap-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+/* A hidden character written out: marked with the warning ink and a border, so it cannot pass for the text around it. */
+.fy-ask-card__escape {
+  padding: 0 2px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--warn);
+  font-family: var(--font-mono);
+}
+.fy-ask-card__facts {
+  display: grid;
+  margin: 0;
+  gap: var(--gap-xs);
+}
+.fy-ask-card__fact {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 12rem minmax(0, 1fr);
+  gap: var(--gap-sm);
+  font-size: var(--text-sm);
+}
+.fy-ask-card__fact dt {
+  color: var(--muted);
+}
+.fy-ask-card__fact dd {
+  margin: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.fy-ask-card__list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.fy-ask-card__meanings {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-ask-card__words {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--gap-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-input);
+  resize: vertical;
+}
+.fy-ask-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-ask-card__button {
+  min-height: var(--control-h);
+}
+.fy-ask-card__refused {
+  margin: 0;
+  color: var(--err);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  /* A phone: the label sits over its value and the buttons share the row, each a finger wide. */
+  .fy-ask-card__fact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .fy-ask-card__button {
+    flex: 1 1 8rem;
+    min-width: var(--control-h);
+  }
+}

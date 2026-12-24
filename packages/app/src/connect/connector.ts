@@ -76,6 +76,9 @@ export const CONTROL_LANE_IDLE_MS = 15_000;
  *
  * It is asked one thing, seldom, so it closes once it has been quiet for {@link CONTROL_LANE_IDLE_MS}: held, it took one
  * of the relay's few places from this machine's other pages for as long as the page lived. The next request opens a new one.
+ * And while the page's own requests already travel an introducing carrier it borrows that very session (`shares`): on a full
+ * relay there is no place for a second one, and the page could not say that its tunnel can be turned on. When the borrowed
+ * session ends under a request, what may be sent again goes over the lane's own dial, never over the page's next carrier.
  */
 export class ControlLaneTransport implements DaemonTransport {
   #control: SessionTransport | undefined;
@@ -154,7 +157,8 @@ export function connector(options: ConnectorOptions): (daemon: PairedDaemon) => 
       } catch {
         dial = undefined;
       }
-      return dial === undefined ? undefined : new SessionTransport({ ...keyed, dial });
+      const borrow = () => (control.shares?.(daemon) === true ? main.held() : undefined);
+      return dial === undefined ? undefined : new SessionTransport({ ...keyed, dial, borrow });
     });
   };
 }
