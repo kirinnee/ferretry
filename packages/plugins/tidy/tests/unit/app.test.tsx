@@ -12,7 +12,9 @@ const plan: readonly ScratchPlanView[] = [
 ];
 
 const html = (props: Partial<Parameters<typeof TidyView>[0]> = {}) =>
-  renderToStaticMarkup(<TidyView plan={plan} sweeping={false} onSweep={() => {}} {...props} />);
+  renderToStaticMarkup(
+    <TidyView plan={plan} sweeping={false} onAsk={() => {}} onKeep={() => {}} onDelete={() => {}} {...props} />,
+  );
 
 describe('Tidy settings tab', () => {
   test('says what can be cleared and why the rest is kept', () => {
@@ -23,11 +25,12 @@ describe('Tidy settings tab', () => {
   });
   test('has nothing to press while there is nothing to clear, and says it is reading before it knows', () => {
     expect(html({ plan: [] })).toContain('Nothing to clear right now.');
+    expect(html({ plan: [] })).toContain('Only folders Ferretry made for ferrets, never your projects.');
     expect(html({ plan: [] })).toContain('disabled');
     expect(html({ plan: undefined })).toContain('Reading what could be cleared…');
   });
   test('says what a sweep cleared, and what it could not', () => {
-    const markup = html({ last: { ferrets: 1, bytes: 1_200_000, failures: 2 } });
+    const markup = html({ last: { sweep: { ferrets: 1, bytes: 1_200_000, failures: 2 }, left: [] } });
     expect(markup).toContain('Cleared 1.2 MB from 1 ferret(s)');
     expect(markup).toContain('2 item(s) could not be removed.');
   });
