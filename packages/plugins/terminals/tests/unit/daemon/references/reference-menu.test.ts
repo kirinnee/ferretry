@@ -7,7 +7,7 @@ import {
   referenceCatalogLimit,
 } from '@ferretry/plugin-conversation/contract';
 import { instantFromEpochMs } from '@ferretry/std';
-import { type TerminalView, type TerminalsApi } from '../../../../contract/index.ts';
+import type { TerminalView, TerminalsApi } from '../../../../contract/index.ts';
 import { TerminalsReferenceMenu } from '../../../../daemon/lib/reference-menu.ts';
 import manifest from '../../../../manifest.ts';
 import { FERRET, terminalsHalf } from '../../../support/daemon/half.ts';

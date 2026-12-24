@@ -287,10 +287,7 @@ describe('fy render check: input bounds', () => {
 
 describe('fy render check: terminal-safe output', () => {
   // Written as escapes in a string so no invisible character sits in this source.
-  const CONTROL = new RegExp(
-    '[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\ufeff]',
-    'u',
-  );
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u;
 
   test('control bytes from the message never reach the terminal: they are shown as escapes', async () => {
     const hostile = `${FENCE}fy-render \u001b]0;pwned\u0007 \u001b[2J\u009b31m ‮\n---\n${FENCE}\n`;

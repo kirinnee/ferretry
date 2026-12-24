@@ -2090,7 +2090,7 @@ describe('owner command permission bound to one live prompt', () => {
       paneOf(command)
         .split('\n')
         .filter(line => !/switch to auto mode/u.test(line))
-        .map(line => line.replace(/^( ❯|  ) 4\. No$/u, '$1 3. No'))
+        .map(line => line.replace(/^( ❯| {2}) 4\. No$/u, '$1 3. No'))
         .map(line =>
           line === ' Esc to cancel · Tab to amend' ? ' Esc to cancel · Tab to amend · ctrl+e to explain' : line,
         )

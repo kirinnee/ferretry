@@ -4,7 +4,7 @@
  * nothing about a task: the BOARD is told the facts and moves the tasks (`BoardApi.work.windowEnded`), so a watch itself never
  * acts beyond a message.
  */
-import { type Instant } from '@ferretry/std';
+import type { Instant } from '@ferretry/std';
 import { expectedChecks, type WatchSpec, type WatchStats, windowState } from '../../../contract/index.ts';
 import { wakeMessage } from './wake.ts';
 

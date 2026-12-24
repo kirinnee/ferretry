@@ -1,4 +1,4 @@
-import { type ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
+import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
 import { statusOf, type SessionView } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { err, milliseconds, ok } from '@ferretry/std';
