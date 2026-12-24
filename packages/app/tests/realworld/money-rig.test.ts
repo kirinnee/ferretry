@@ -112,8 +112,24 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
     viewport: { width, height: width < 800 ? 844 : 900 },
     isMobile: width < 800,
     hasTouch: width < 800,
-    serviceWorkers: 'allow',
-    args: [`--remote-debugging-port=${CDP}`, '--proxy-server=socks5://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1;localhost'],
+    serviceWorkers: 'block',
+    args: [
+      `--remote-debugging-port=${CDP}`,
+      '--proxy-server=socks5://127.0.0.1:9',
+      '--proxy-bypass-list=127.0.0.1;localhost',
+      '--no-sandbox',
+      '--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,BlockInsecurePrivateNetworkRequests,LocalNetworkAccessChecksWebSockets',
+    ],
+  });
+  // A passkey can only be made on the hosted origin: its address is answered with the built app, from this machine only.
+  await context.route('https://ferretry.pages.dev/**', async route => {
+    const u = new URL(route.request().url());
+    const r = await fetch(`${siteOrigin}${u.pathname}${u.search}`, { headers: { 'accept-encoding': 'identity' } });
+    const headers: Record<string, string> = {};
+    r.headers.forEach((v, k) => {
+      if (!['content-encoding', 'content-length'].includes(k)) headers[k] = v;
+    });
+    await route.fulfill({ status: r.status, headers, body: Buffer.from(await r.arrayBuffer()) });
   });
   const page: Page = context.pages()[0] ?? (await context.newPage());
   const cdp = await context.newCDPSession(page);
@@ -128,16 +144,19 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
       automaticPresenceSimulation: true,
     },
   });
-  await page.goto(`${siteOrigin}/pair`);
+  await page.goto('https://ferretry.pages.dev/pair');
   await page.evaluate(f => {
     window.location.hash = f;
   }, fragment);
   await page.getByRole('button', { name: 'Connect' }).click();
   const offer = page.locator('[data-first-passkey-offer]');
   await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
-  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
-  await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
-  log('Chrome paired');
+  if (await offer.isVisible()) {
+      await page.getByRole('button', { name: 'Add a passkey now' }).click({ timeout: 10_000 });
+      await page.locator('[data-paired-toast]').or(page.getByText(/unlock/iu).first()).first().waitFor({ timeout: 60_000 });
+    }
+    log('Chrome paired', page.url());
+    log('page says:', (await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 300));
 
   // The control port: the money side by hand.
   const status = async () => ({
@@ -145,7 +164,7 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
     lead: TALK_FERRET,
     builder,
     daemon: w.daemon.url,
-    app: siteOrigin,
+    app: 'https://ferretry.pages.dev (answered from this machine)',
     cdp: CDP,
     home: w.daemon.home,
     work: w.work(),
