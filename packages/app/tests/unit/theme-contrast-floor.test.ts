@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { ThemeSchema } from '@ferretry/plugin-layouts/contract';
-import { contrastBetween, type Readability, READABLE, unreadableTokens } from '../../src/theme/contrast-floor.ts';
+import {
+  contrastBetween,
+  type Readability,
+  READABLE,
+  tooSmallTokens,
+  unreadableTokens,
+} from '../../src/theme/contrast-floor.ts';
 import { applyThemeItem } from '../../src/theme/tokens.ts';
 
 /** A THEME CAN NOT MAKE TEXT UNREADABLE (`theme/contrast-floor.ts`): a text/ground pair under 4.5:1 takes the palette's own pair. */
@@ -62,6 +68,39 @@ describe('the floor', () => {
   });
 });
 
+describe('sizes that hide text or flatten a button', () => {
+  test('a type size or a control height of 0, 0px, 0rem or far under the stock one is dropped; the stock sizes stay', () => {
+    expect(
+      [
+        ...tooSmallTokens({
+          'text-base': '0',
+          'text-sm': '0px',
+          'text-md': '0rem',
+          'text-lg': '4px',
+          'control-h': '0',
+        }),
+      ].sort(),
+    ).toEqual(['control-h', 'text-base', 'text-lg', 'text-md', 'text-sm']);
+    expect([
+      ...tooSmallTokens({
+        'text-2xs': '10px',
+        'text-display': '1.15rem',
+        'control-h': '32px',
+        'control-h-sm': '2rem',
+        'text-xs': '70%',
+      }),
+    ]).toEqual([]); // 70% of 16px is 11.2px: kept
+  });
+
+  test('a bare non-zero number is ignored by a browser anyway, and a colour or a font is never a size', () => {
+    expect([...tooSmallTokens({ 'text-base': '14', fg: '#000000' })]).toEqual([]);
+  });
+
+  test('currentColor is not a colour to judge', () => {
+    expect([...unreadableTokens({ fg: 'currentColor' }, page)]).toEqual(['fg']);
+  });
+});
+
 describe('applying a theme', () => {
   const root = () => {
     const set = new Map<string, string>();
@@ -79,6 +118,12 @@ describe('applying a theme', () => {
     const target = root();
     applyThemeItem(target, theme({ fg: '#303030', bg: '#303030', accent: '#0b57d0' }), 'dark', page);
     expect(Object.fromEntries(target.set)).toEqual({ '--accent': '#0b57d0' });
+  });
+
+  test('a size of 0 is dropped even where no colour can be read', () => {
+    const target = root();
+    applyThemeItem(target, theme({ 'text-base': '0', 'text-sm': '12px' }), 'dark');
+    expect(Object.fromEntries(target.set)).toEqual({ '--text-sm': '12px' });
   });
 
   test('without a reader (a page that cannot judge) the theme is written as it was', () => {

@@ -1,5 +1,5 @@
 import { ALL_TOKENS, ThemeSchema, type Theme, type ThemeToken } from '@ferretry/plugin-layouts/contract';
-import { type Readability, unreadableTokens } from './contrast-floor.ts';
+import { type Readability, tooSmallTokens, unreadableTokens } from './contrast-floor.ts';
 export { COLOUR_TOKENS, TYPE_TOKENS, SPACING_TOKENS, type ThemeToken } from '@ferretry/plugin-layouts/contract';
 
 /** The app consumes exactly the theme accepted by the Layouts boundary. */
@@ -28,11 +28,12 @@ export function applyThemeItem(
   readability?: Readability,
 ): void {
   const properties = item === undefined ? {} : themeProperties(item, mode);
-  let dropped: ReadonlySet<ThemeToken> = new Set();
+  const own = (item?.[mode] ?? {}) as Partial<Record<ThemeToken, string>>;
+  let dropped: ReadonlySet<ThemeToken> = tooSmallTokens(own);
   if (item !== undefined && readability !== undefined) {
     // The palette's own colours are read with none of the theme's laid over them.
     for (const name of Object.keys(properties)) root.style.removeProperty(name);
-    dropped = unreadableTokens(item[mode] as Partial<Record<ThemeToken, string>>, readability);
+    dropped = new Set([...dropped, ...unreadableTokens(own, readability)]);
   }
   for (const token of ALL_TOKENS) {
     const name = `--${token}`;

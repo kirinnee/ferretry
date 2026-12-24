@@ -4,7 +4,8 @@ import type { ThemeToken } from './tokens.ts';
  * A THEME CAN NOT MAKE TEXT UNREADABLE WHERE SOMEONE IS ASKED SOMETHING. A theme file sets colours, and its schema checks only their
  * FORM (`layouts/contract/wire.ts`), so `fg` and `bg` of the same colour passed and every dialog, code and error went with them.
  * The palettes already promise 4.5:1 for text on its ground (`theme/render-contract.ts`, `TEXT`); this holds a theme to the same
- * number where it is APPLIED: a text/ground pair below it takes the palette's own colours for both.
+ * number where it is APPLIED: a text/ground pair below it takes the palette's own colours for both. Text can also be hidden by SIZE
+ * (`text-base: 0`) and a button by a zero height (`control-h: 0`): a size under its floor is dropped the same way.
  */
 
 /** The floor: the same 4.5:1 `render-contract.ts` promises for body text in every shipped palette and mode. */
@@ -18,6 +19,48 @@ const READABLE_PAIRS: readonly (readonly [ink: ThemeToken, ground: ThemeToken])[
   ['accent-fg', 'accent'],
   ['err', 'err-bg'],
 ];
+
+/** The smallest size (in px) a theme may give a type size or a control's height; the stock values are 10 px and up, 32 px and up. */
+const SIZE_FLOORS_PX: Readonly<Partial<Record<ThemeToken, number>>> = {
+  'text-2xs': 10,
+  'text-xs': 10,
+  'text-sm': 10,
+  'text-base': 10,
+  'text-md': 10,
+  'text-lg': 10,
+  'text-display': 10,
+  'control-h': 24,
+  'control-h-sm': 24,
+};
+
+/** A length in px (rem and em at 16 px, % of 16 px), or `undefined` for what a browser would ignore anyway (a bare non-zero number). */
+const lengthInPx = (value: string): number | undefined => {
+  const parsed = /^(-?\d+(?:\.\d+)?)(px|rem|em|%)?$/u.exec(value.trim());
+  if (parsed === null) return undefined;
+  const amount = Number(parsed[1]);
+  switch (parsed[2]) {
+    case 'px':
+      return amount;
+    case 'rem':
+    case 'em':
+      return amount * 16;
+    case '%':
+      return amount * 0.16;
+    default:
+      return amount === 0 ? 0 : undefined;
+  }
+};
+
+/** The sizes of `set` under their floor: the text they would hide, or the button they would flatten. */
+export function tooSmallTokens(set: Readonly<Partial<Record<ThemeToken, string>>>): ReadonlySet<ThemeToken> {
+  const small = new Set<ThemeToken>();
+  for (const [token, floor] of Object.entries(SIZE_FLOORS_PX) as [ThemeToken, number][]) {
+    const value = set[token];
+    const px = value === undefined ? undefined : lengthInPx(value);
+    if (px !== undefined && px < floor) small.add(token);
+  }
+  return small;
+}
 
 export type Rgb = readonly [number, number, number];
 
@@ -59,7 +102,10 @@ export function unreadableTokens(
       const value = (token: ThemeToken): string | undefined =>
         dropped.has(token) ? normal(token) : (set[token] ?? normal(token));
       const [inkRgb, groundRgb] = [value(ink), value(ground)].map(css => (css === undefined ? undefined : toRgb(css)));
-      const trusted = own.every(token => toRgb(set[token] ?? '') !== undefined);
+      // `currentColor` is the colour it is drawn on: never a value to judge.
+      const trusted = own.every(
+        token => !/^currentcolor$/iu.test(set[token] ?? '') && toRgb(set[token] ?? '') !== undefined,
+      );
       if (trusted && (inkRgb === undefined || groundRgb === undefined)) continue;
       if (trusted && contrastBetween(inkRgb as Rgb, groundRgb as Rgb) >= READABLE) continue;
       for (const token of own) dropped.add(token);
