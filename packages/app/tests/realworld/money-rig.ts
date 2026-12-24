@@ -8,6 +8,7 @@
  * Only invented values; no relay (the app is built with the relay directory OFF and Chrome has no outside network).
  */
 
+import { test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type BrowserContext, chromium, type Page } from 'playwright-core';
