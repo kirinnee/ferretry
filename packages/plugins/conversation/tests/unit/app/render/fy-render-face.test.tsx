@@ -8,7 +8,7 @@ import type { ReactElement } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import should from 'should';
 import { MADE_UP_COUNTS, madeUpWorld } from '@ferretry/app';
-import { ensureDom, render as mountTree, run } from '@ferretry/app/testing';
+import { ensureDom, render as mountTree, run, runAsync } from '@ferretry/app/testing';
 
 ensureDom();
 import { FyRenderFace, type FyRenderFaceActions, previewWorld } from '../../../../app/render/fy-render-face.tsx';
@@ -96,6 +96,16 @@ describe('using a face', () => {
     // The face's own button lives in the frame's page, never in this document: in OUR tree there is exactly one.
     should(named(tree, 'Use this look').length).equal(1);
     should(seen.used).eql([]);
+  });
+
+  test('the button waits 750 ms after the preview first shows, and the words have a place that is always there', async () => {
+    const tree = mount(element(GOOD, actions(calls())));
+    should(only(tree, 'Use this look').props.disabled).equal(true);
+    should(tree.root.findAllByProps({ 'data-fy-face-preview-says': 'true' }).length).equal(1);
+    await runAsync(async () => {
+      await Bun.sleep(900);
+    });
+    should(only(tree, 'Use this look').props.disabled).equal(false);
   });
 
   test('with no use given the button cannot be pressed, so it never claims a look is in use', () => {

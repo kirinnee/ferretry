@@ -42,6 +42,9 @@ interface FyRenderFaceProps {
 type PreviewView = 'phone' | 'laptop';
 
 /** What a window looks like at each size: the face is told this, and the stage is this big before it is scaled to the column. */
+/** After the preview changes its size or its words, "Use this look" waits this long: a finger already on its way must not hit a button that moved. */
+const SETTLE_MS = 750;
+
 const STAGE = {
   phone: { width: 390, height: 640 },
   laptop: { width: 1000, height: 560 },
@@ -114,6 +117,7 @@ export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps)
   const [colours, setColours] = useState<FacePaint | null>(null);
   const still = useMemo(prefersStill, []);
   const stage = useRef<HTMLDivElement | null>(null);
+  const [settling, setSettling] = useState(true);
 
   // The made-up world moves a little each second, unless the person asked for stillness.
   useEffect(() => {
@@ -166,6 +170,13 @@ export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps)
   const problem = !parsed.ok ? parsed.sentence : (stoppedWords ?? softProblem);
   const playing = parsed.ok && stoppedWords === null;
   const size = STAGE[view];
+
+  // A new size, a new view or new words start the wait again; the button is off until the preview has stood still.
+  useEffect(() => {
+    setSettling(true);
+    const timer = window.setTimeout(() => setSettling(false), SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [scale, view, source, problem, note]);
 
   return (
     <div className="fy-face-preview" data-fy-face-preview="true">
@@ -228,8 +239,10 @@ export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps)
             </div>
           </div>
         </>
+      ) : stoppedWords !== null ? (
+        <div className="fy-face-preview__stage" style={{ height: size.height * scale, width: size.width * scale }} />
       ) : null}
-      <div className="fy-face-preview__line" data-fy-face-preview-line="true">
+      <div className="fy-face-preview__says" data-fy-face-preview-says="true">
         {note === null || !playing ? null : (
           <p className="fy-face-preview__note" role="status">
             {note}
@@ -240,6 +253,8 @@ export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps)
             {problem}
           </p>
         )}
+      </div>
+      <div className="fy-face-preview__line" data-fy-face-preview-line="true">
         {used ? (
           <>
             <span className="fy-face-preview__used" role="status">
@@ -259,7 +274,7 @@ export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps)
         ) : (
           <button
             className="fy-face-preview__button fy-face-preview__button--primary"
-            disabled={!parsed.ok || stoppedWords !== null || actions?.use === undefined}
+            disabled={settling || !parsed.ok || stoppedWords !== null || actions?.use === undefined}
             onClick={() => {
               actions?.use?.(source);
               setUsed(true);
