@@ -151,25 +151,50 @@ test('a file that does not parse still says so, gate or no gate', () => {
   expect(readsOf(FILE, broken, true)).toEqual(reasonsOf(broken));
 });
 
-test('on the real workspace the gate never changes an answer (every 8th test and helper file of the plugins)', () => {
-  const root = join(import.meta.dir, '..', '..');
+// THE REAL WORKSPACE, dealt over many cases. All of it was ONE case: 3.5 s on a quiet server, so it timed out at Bun's 5000 ms limit
+// as soon as the box was busy (red on GitHub in round H, and 24 s at 2 cores beside 12 busy loops). Each case now holds the sampled
+// files of ONE plugin (at most SLICE of them), so none gets near the limit and a red names the plugin.
+const REPO_ROOT = join(import.meta.dir, '..', '..');
+const SLICE = 40;
+/** Every 8th test and helper file of the plugins, by plugin folder, in slices of at most SLICE files. */
+const sampled = (): Array<{ readonly name: string; readonly files: readonly string[] }> => {
   const files = execFileSync('git', ['ls-files', 'packages/plugins/**/*.ts', 'packages/plugins/**/*.tsx'], {
-    cwd: root,
+    cwd: REPO_ROOT,
     maxBuffer: 1 << 28,
     encoding: 'utf8',
   })
     .split('\n')
     .filter(file => /\/tests\//.test(file))
     .filter((_file, index) => index % 8 === 0);
-  expect(files.length).toBeGreaterThan(300);
-  let withReason = 0;
-  for (const file of files) {
-    const source = readFileSync(join(root, file), 'utf8');
-    for (const isTest of [true, false]) {
-      const gated = readsOf(join(root, file), source, isTest);
-      expect(gated).toEqual(readsOf(join(root, file), source, isTest, false));
-      if (gated.length > 0) withReason += 1;
+  const byPlugin = new Map<string, string[]>();
+  for (const file of files)
+    byPlugin.set(file.split('/')[2] ?? '', [...(byPlugin.get(file.split('/')[2] ?? '') ?? []), file]);
+  return [...byPlugin].flatMap(([plugin, own]) =>
+    Array.from({ length: Math.ceil(own.length / SLICE) }, (_, part) => ({
+      name: own.length > SLICE ? `${plugin} part ${String(part + 1)}` : plugin,
+      files: own.slice(part * SLICE, (part + 1) * SLICE),
+    })),
+  );
+};
+const SAMPLE = sampled();
+let sampledWithReason = 0;
+
+test('on the real workspace the sample is the size it was (every 8th test and helper file of the plugins)', () => {
+  expect(SAMPLE.reduce((sum, slice) => sum + slice.files.length, 0)).toBeGreaterThan(300);
+});
+
+for (const slice of SAMPLE)
+  test(`on the real workspace the gate never changes an answer (every 8th test and helper file of ${slice.name})`, () => {
+    for (const file of slice.files) {
+      const source = readFileSync(join(REPO_ROOT, file), 'utf8');
+      for (const isTest of [true, false]) {
+        const gated = readsOf(join(REPO_ROOT, file), source, isTest);
+        expect(gated).toEqual(readsOf(join(REPO_ROOT, file), source, isTest, false));
+        if (gated.length > 0) sampledWithReason += 1;
+      }
     }
-  }
-  expect(withReason).toBeGreaterThan(0);
+  });
+
+test('on the real workspace some sampled source had a reason, so the cases above are not vacuous', () => {
+  expect(sampledWithReason).toBeGreaterThan(0);
 });

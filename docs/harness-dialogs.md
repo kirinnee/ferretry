@@ -45,7 +45,8 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
   computed from Ferretry's own text, never copied from what Codex reports. Codex needs both to match, so another hook at that
   place, or our text changed by one character, is asked about as ever. A new Ferretry version that changes the text sends the
   new hash with it; there is no old approval to clean up.
-- **In that one ferret's command only.** Nothing is written to a `config.toml` or a login's folder, so a `codex` the person
+- **In that one ferret's command only.** (On a Live start that command stands in `fy-pane.sh`, in the ferret's own home, written
+  anew for each such start.) Nothing is written to a `config.toml` or a login's folder, so a `codex` the person
   starts never sees it. Codex takes trust entries from the user's own `config.toml` and from launch flags, never from a project.
 - **The person's own answer stays.** Only the hash is sent, never `enabled`, so an "off" of theirs for one of the four holds.
   An "off" set in `/hooks` is written into the ferret's home, which every launch writes anew, so it lasts until the next
@@ -58,7 +59,8 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
   login in it, every proxy pointed at nothing) whether it trusts exactly our four and not a stranger's hook beside them. Until
   the answer is yes a launch carries none of the four; a no is said once in the log and is final for that executable. The
   daemon asks a few seconds after it starts, so that already the first Codex ferret has them. A ferret started in those few
-  seconds, or first after a Codex update, starts without them.
+  seconds, or first after a Codex update, starts without them. Whatever changes the program file's `ctime` (a `chmod`, a new hard
+  link, as Nix's store optimising makes them) counts as an update too: one ferret without them, then it is right again.
 
 The hash covers our text, not the `curl` it runs, so the text takes `curl` only from `/usr/bin`, `/bin` and NixOS's system folder,
 which only an administrator can write, and never from the ferret's `PATH` (a hook runs outside the sandbox of Auto mode). On a
