@@ -213,6 +213,16 @@ let
     else
       throw "${previewWorkflow} must set FY_HOSTED_APP_ORIGIN exactly once, under the workflow-level `env:` block (found ${toString (builtins.length previewScan.inEnv)} there, ${toString previewScan.anywhere} in all)";
 
+  # What a build is called: nothing for production, `-preview` for the test build of an origin, `-v5` for the real build of it.
+  buildSuffix =
+    { hostedAppOrigin, testInstance }:
+    if hostedAppOrigin == null then
+      ""
+    else if testInstance then
+      "-preview"
+    else
+      "-v5";
+
   # One derivation per shipped package, compiling EVERY executable it ships into the same bin/: a helper
   # a package runs from beside its own resolved path would be invisible to it in a different store path. Every executable goes through the release compile script so
   # the flake and the archives apply the same build-time fixes.
@@ -221,24 +231,35 @@ let
   # define, no extra step, the same derivation). A named origin builds a daemon that links to ITS app,
   # the way scripts/release/compile.sh does: it asks scripts/ci/hosted-app-origin.sh --defines (which also
   # carries the app's own release key) and passes each line as a --define.
+  #
+  # `testInstance` is the ONE switch between the two builds of a named origin: true is the `-preview` TEST build
+  # (the test switch: no passkey, two-hour codes), false is the real build for the same app (`-v5`: passkey on, the
+  # ordinary port and home). It means nothing without an origin, and only `tryInstanceStep` below acts on it.
   mkBinary =
     {
       pname,
       executables,
       postInstall ? "",
       hostedAppOrigin ? null,
+      testInstance ? false,
     }:
     let
-      preview = hostedAppOrigin != null;
-      # Captured as an assignment, never through a process substitution: a failure inside `< <(...)` is
-      # ignored even under `set -e`, and the daemon would compile for the production app, silently. Both the
-      # origin and the release key must come out, or the build stops (a missing key file only warns).
-      definesStep = lib.optionalString preview ''
-        export FY_HOSTED_APP_ORIGIN=${lib.escapeShellArg hostedAppOrigin}
+      named = hostedAppOrigin != null;
+      testBuild = named && testInstance;
+      # The test switch is the only part that differs between the `-preview` and `-v5` builds, so it is a block of its own
+      # and nothing else in this file may name it: the block is empty in every derivation but `-preview`.
+      # scripts/validate/try-instance.sh reads from the line that opens it to its closing `'';`.
+      tryInstanceStep = lib.optionalString testBuild ''
         # The preview is a TEST build (no passkey, two-hour codes): the one switch is honoured only for the preview origin,
         # and this block exists only in the `-preview` derivations. scripts/validate/try-instance.sh holds both facts.
         export FY_TRY_INSTANCE=1
-        hosted_app_defines=()
+      '';
+      # Captured as an assignment, never through a process substitution: a failure inside `< <(...)` is
+      # ignored even under `set -e`, and the daemon would compile for the production app, silently. Both the
+      # origin and the release key must come out, or the build stops (a missing key file only warns).
+      definesStep = lib.optionalString named ''
+        export FY_HOSTED_APP_ORIGIN=${lib.escapeShellArg hostedAppOrigin}
+        ${tryInstanceStep}hosted_app_defines=()
         hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"
         while IFS= read -r define; do
           [ -z "$define" ] && continue
@@ -251,11 +272,11 @@ let
           esac
         done
       '';
-      compileFlags = lib.optionalString preview " \"\${hosted_app_defines[@]}\"";
+      compileFlags = lib.optionalString named " \"\${hosted_app_defines[@]}\"";
     in
     pkgs.stdenvNoCC.mkDerivation {
       inherit src postInstall;
-      pname = pname + lib.optionalString preview "-preview";
+      pname = pname + buildSuffix { inherit hostedAppOrigin testInstance; };
       version = releaseVersion;
       nativeBuildInputs = [
         bun
@@ -300,12 +321,13 @@ let
       '';
     };
 
-  # The shipped binaries for one hosted app: null is production, an origin is that app (see mkBinary).
+  # The shipped binaries for one hosted app: null is production, an origin is that app (see mkBinary), as the
+  # test build (`testInstance`) or the real one.
   binariesFor =
-    hostedAppOrigin:
+    hostedAppOrigin: testInstance:
     let
       fy = mkBinary {
-        inherit hostedAppOrigin;
+        inherit hostedAppOrigin testInstance;
         pname = "fy";
         executables = [
           {
@@ -315,7 +337,7 @@ let
         ];
       };
       fyd = mkBinary {
-        inherit hostedAppOrigin;
+        inherit hostedAppOrigin testInstance;
         pname = "fyd";
         # The hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). It is a DEPENDENCY,
         # never a download: this package names the store's own binary through FY_CLOUDFLARED, which the
@@ -347,26 +369,35 @@ let
     {
       inherit fy fyd;
       bundle = pkgs.symlinkJoin {
-        name = "ferretry" + lib.optionalString (hostedAppOrigin != null) "-preview";
+        name = "ferretry" + buildSuffix { inherit hostedAppOrigin testInstance; };
         paths = [
           fy
           fyd
         ];
       };
     };
-  production = binariesFor null;
-  preview = binariesFor previewOrigin;
+  production = binariesFor null false;
+  preview = binariesFor previewOrigin true;
+  # The REAL build for the 5.0 preview's app: the same origin and release key, no test switch (passkey on, the ordinary
+  # port and home). With no preview origin (no preview workflow in this tree) it IS the production build, so a machine
+  # that installed `#v5` always has an output to update to.
+  real = if previewOrigin == null then production else binariesFor previewOrigin false;
 in
 {
   inherit (production) fy fyd;
   # The dependency derivation, exposed so scripts/validate/bun-deps-hash.sh can read its installDigest.
   inherit bunDeps;
   default = production.bundle;
+  # The real 5.0 for use (nix profile install <flake>#v5): the preview's app, with passkeys. See `real` above.
+  fy-v5 = real.fy;
+  fyd-v5 = real.fyd;
+  v5 = real.bundle;
 }
 // lib.optionalAttrs (previewOrigin != null) {
-  # The same build for the 5.0 preview's own hosted app (nix profile install <flake>#preview). A separate
+  # The TEST build for the 5.0 preview's own hosted app (nix profile install <flake>#preview). A separate
   # output, never a switch on `default`: this branch lands on main, and main's default must keep linking
   # to the production app. It is a TEST build (no passkey, two-hour codes): its daemon boots only on port 7457 with FY_PREVIEW_INSTANCE=1.
+  # For real use, install `#v5` (above) instead: the same app, no test switch.
   # The fy5 unit needs a systemd drop-in with Environment=FY_PREVIEW_INSTANCE=1 (and the daemon on port 7457); without it this
   # test build refuses to boot (exit 78) and says why.
   fy-preview = preview.fy;

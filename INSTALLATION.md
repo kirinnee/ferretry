@@ -347,6 +347,21 @@ It prints the commit it installed. It is **unsigned** (checksums only) and does 
 It is never GitHub's "latest", so no Ferretry 4 machine, package manager or updater is offered it, and it touches no Homebrew cask, apt or yum
 package. Use a fresh machine: nothing carries over from 4.x. The design is [docs/updating.md](docs/updating.md#the-rolling-preview-build).
 
+### The real 5.0 by Nix (Linux and Apple silicon)
+
+For real use of 5.0 today, not for testing: an empty machine, passkey on, the ordinary port and `~/.ferretry`.
+It works on `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`.
+
+```bash
+nix profile install github:kirinnee/ferretry/rebuild/5.0-after#v5
+```
+
+- `#v5` is the same build as the test build `#preview` (the same hosted app), **without** the test switch.
+  The test build turns the passkey off and uses port 7457; this one does not.
+- Do not use plain `github:kirinnee/ferretry` yet: it still links to the version 4 app, which cannot talk to a 5.0 daemon.
+- `#v5` keeps existing: if a tree has no preview app, `#v5` is the production build, so a machine on it is never left without an update.
+- How this machine updates, and how it moves to the main branch later: _the command is not written here yet; it is decided by the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
+
 ## Daemon credential
 
 On first boot, `fyd` issues a local API token at `${FY_HOME:-~/.ferretry}/api-token` with

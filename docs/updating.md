@@ -107,6 +107,18 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/ins
   The tag is not `v<semver>`, so the 5.0 readers (`parseGitHubNewestRelease`, `parseGitHubNewestTag`) skip it through `VersionSchema`.
 - **Which build you hold** is the commit the installer printed; `preview.txt` on the release page names the current one.
 
+## The real 5.0 by Nix
+
+`nix profile install github:kirinnee/ferretry/rebuild/5.0-after#v5` is the real 5.0 for use: the preview's hosted app, passkey on, the ordinary
+port and `~/.ferretry` ([INSTALLATION.md](../INSTALLATION.md#the-real-50-by-nix-linux-and-apple-silicon)). It is the `-preview` build
+without the test switch. Plain `github:kirinnee/ferretry` is the production build and still links to the version 4 app.
+
+- **Update to a newer commit of the branch:** _to be decided by the test run; no command is claimed here yet._
+- **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
+- **Go back:** `nix profile rollback`.
+- **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
+- **Both builds say `5.0.0`.** A version compare cannot tell the test build from the real one, or one commit from the next.
+
 ## Major versions
 
 **The updater refuses a jump to a new major version.** From 5.x that means 6.0 and later. This

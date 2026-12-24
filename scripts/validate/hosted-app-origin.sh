@@ -244,7 +244,7 @@ workflow_origin() {
 }
 
 check_nix() {
-  local status=0 system=x86_64-linux workflow=.github/workflows/pwa-pages-v5.yaml origin default_phase preview_phase attr
+  local status=0 system=x86_64-linux workflow=.github/workflows/pwa-pages-v5.yaml origin default_phase preview_phase v5_phase attr
   if rg -q 'pages\.dev' nix/ferretry.nix; then
     fail "nix/ferretry.nix spells a hosted app origin; it must read the preview's from ${workflow}" || status=1
   fi
@@ -262,6 +262,10 @@ check_nix() {
       fail "could not evaluate .#packages.${system}.${attr}-preview.buildPhase" || true
       return 1
     }
+    v5_phase="$(nix eval --raw ".#packages.${system}.${attr}-v5.buildPhase")" || {
+      fail "could not evaluate .#packages.${system}.${attr}-v5.buildPhase" || true
+      return 1
+    }
     if [[ ${default_phase} == *hosted-app-origin* || ${default_phase} == *--define* ]]; then
       fail "the nix ${attr} output must compile with no hosted app define (it is main's default)" || status=1
     fi
@@ -273,6 +277,21 @@ check_nix() {
     # shellcheck disable=SC2016 # the literal text of the derivation's build script
     [[ ${preview_phase} == *'"${hosted_app_defines[@]}"'* ]] ||
       fail "the nix ${attr}-preview output must pass those defines to every compile" || status=1
+    # The preview is the TEST build: it is the one that carries the switch.
+    [[ ${preview_phase} == *"export FY_TRY_INSTANCE=1"* ]] ||
+      fail "the nix ${attr}-preview output must set FY_TRY_INSTANCE=1 (it is the test build)" || status=1
+    # The real build of the same app: the same origin and defines, and NOT the test switch (a passkey stays on).
+    [[ ${v5_phase} == *"export FY_HOSTED_APP_ORIGIN=${origin}"* ]] ||
+      fail "the nix ${attr}-v5 output must set FY_HOSTED_APP_ORIGIN to ${origin} (the preview workflow's)" || status=1
+    # shellcheck disable=SC2016 # the literal text of the derivation's build script
+    [[ ${v5_phase} == *'hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"'* ]] ||
+      fail "the nix ${attr}-v5 output must capture scripts/ci/hosted-app-origin.sh --defines in an assignment" || status=1
+    # shellcheck disable=SC2016 # the literal text of the derivation's build script
+    [[ ${v5_phase} == *'"${hosted_app_defines[@]}"'* ]] ||
+      fail "the nix ${attr}-v5 output must pass those defines to every compile" || status=1
+    if [[ ${v5_phase} == *FY_TRY_INSTANCE* ]]; then
+      fail "the nix ${attr}-v5 output must not carry the test switch FY_TRY_INSTANCE (it is the real build: a passkey stays on)" || status=1
+    fi
   done
   return "${status}"
 }

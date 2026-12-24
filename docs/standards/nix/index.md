@@ -98,6 +98,11 @@ where that workflow does. Its build then asks `scripts/ci/hosted-app-origin.sh -
 build runs none of this and is unchanged. `scripts/validate/hosted-app-origin.sh` evaluates both build scripts
 and fails when `default` gains a define or `preview` loses one.
 
+`v5` (with `fy-v5` and `fyd-v5`) is the **real** build of the same app: the same origin, defines and release key, but without
+the test switch, so the passkey stays on and the daemon boots on the ordinary port. It differs from `preview` by exactly one block,
+`tryInstanceStep` in `nix/ferretry.nix`; `scripts/validate/try-instance.sh` allows the switch nowhere else, and `check_nix` asserts
+that `-v5` has none of it and `-preview` has it. With no preview workflow in the tree `v5` is the production build, so it never goes away.
+
 ### nix/packages.nix — package aggregation
 
 **Purpose**: combine packages from every registry into one flat attribute set that `env.nix`
