@@ -12,9 +12,8 @@ function listen(w: World) {
   (w.deps as unknown as { raise: (item: BlindItem) => Promise<void> }).raise = async item => {
     items.push(item);
   };
-  w.deps.warn = (what: string, detail?: Readonly<Record<string, string>>) => {
+  w.deps.warn = (what: string) => {
     said.push(what);
-    console.log('SAID', what, JSON.stringify(detail ?? {}).slice(0, 200));
   };
   return { items, said };
 }
@@ -158,14 +157,16 @@ test('the help in the item says what the database said', () => {
   expect(blindHelp(new Error('the file is locked'))).not.toContain('Free some space');
 });
 
-function removed() {}
-test.skip('DEBUG what is said', async () => {
+test('A6c: a money-stopped member that lost its run stamp gets it back, and it is said', async () => {
   const w = await moneyWorld();
-  const { items, said } = listen(w);
+  const { said } = listen(w);
   await w.add('builder', 3.1);
-  w.store.rememberRun = async () => {
-    throw new Error('database or disk is full');
-  };
   await w.money.tick();
-  console.log('DEBUG said', JSON.stringify(said), 'stopped', JSON.stringify(w.stopped), 'items', items.length, 'told', w.told.length);
+  expect((await w.store.stops()).length).toBe(1);
+  const record = w.records.get('builder')!;
+  const { loopRun: _gone, ...bare } = record;
+  w.records.set('builder', bare as never);
+  await w.money.tick();
+  expect(w.records.get('builder')?.loopRun).toEqual({ task: w.run.task, generation: w.run.generation });
+  expect(said).toContain('a missing run stamp was restored for a money-stopped member');
 });
