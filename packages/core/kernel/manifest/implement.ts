@@ -421,6 +421,11 @@ export interface PluginClient {
        * UNLOCK (the owner's `unlockOnOpen`) still asks. Only a `GET`/`HEAD` can be quiet; any other call ignores it.
        */
       readonly quiet?: boolean;
+      /**
+       * This call helps OPEN the way to the machine (a WebRTC offer, where the tunnel is): the plugin list may be waiting for that very
+       * way, so the call does not wait for the list. Only for a plugin's own route; the daemon still judges it like any call.
+       */
+      readonly introduces?: true;
     },
   ): Promise<Answer>;
   /**
@@ -709,6 +714,8 @@ export interface CliImplementation<M extends Manifest = Manifest> {
   readonly manifest: M;
   readonly build?: (ctx: CliContext<M>) => CliHalf<M>;
   readonly skeleton?: true;
+  /** What a skeleton half says in place of "… is not built yet": where the thing its commands are for can be done today. */
+  readonly instead?: string;
 }
 
 export function implementCli<const M extends Manifest>(
@@ -732,8 +739,8 @@ export function skeletonDaemon<const M extends Manifest>(manifest: M): DaemonImp
 export function skeletonApp<const M extends Manifest>(manifest: M): AppImplementation<M> {
   return Object.freeze({ half: 'app', manifest, skeleton: true });
 }
-export function skeletonCli<const M extends Manifest>(manifest: M): CliImplementation<M> {
-  return Object.freeze({ half: 'cli', manifest, skeleton: true });
+export function skeletonCli<const M extends Manifest>(manifest: M, instead?: string): CliImplementation<M> {
+  return Object.freeze({ half: 'cli', manifest, skeleton: true, ...(instead === undefined ? {} : { instead }) });
 }
 
 export type { PortToken };

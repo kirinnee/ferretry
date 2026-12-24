@@ -194,9 +194,8 @@ describe('a deadline that passes before any round opens', () => {
     });
     await r.ticks(2);
     expect((await r.run())?.state).toBe('tripped');
-    const asked = [...r.fakes.asked.values()][0];
-    expect(asked?.title).toBe('F12 stopped before its first round');
+    expect(r.fakes.staged[0]).toMatchObject({ task: 'F12', stage: 'failed', ask: 'loops.trip:F12:g1:0' });
     expect(r.fakes.sent.at(-1)?.message).toContain('Rounds stopped before its first round:');
-    expect(JSON.stringify([...r.fakes.asked.values()])).not.toContain('round 0');
+    expect(JSON.stringify(r.fakes.staged)).not.toContain('round 0');
   });
 });

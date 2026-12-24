@@ -213,7 +213,9 @@ for (const mode of [
         expect(runner.starts).toBe(launches);
         expect(JSON.parse(h.state('warden').raw(WARDEN_BOOT_RECOVERY)!).owed).toEqual([]);
         await Bun.sleep(20);
-        const words = JSON.stringify((await asks.find({ state: ['open'] })).rows);
+        const words = JSON.stringify(
+          await Promise.all((await asks.find({ state: ['open'] })).rows.map(row => asks.show(row.id))),
+        );
         expect(words).toContain(retryPhase === 'telling' ? 'fixed terminal word' : 'cannot tell whether it did');
         return;
       }

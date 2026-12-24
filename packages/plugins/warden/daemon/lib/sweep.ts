@@ -1,3 +1,4 @@
+import { mapLimit } from '@ferretry/std';
 import { recordWardenAction, wardenActionKey } from './record-action.ts';
 /**
  * The warden sweep runtime — the thing that actually PRODUCES reports.
@@ -270,6 +271,7 @@ import {
   leftAloneFor,
   leftAloneNote,
   leftAloneSentence,
+  capBackLabel,
   pacedUntilLabel,
 } from './sweep-words.ts';
 import {
@@ -746,6 +748,9 @@ export class BlessingTracker {
   written: string | undefined;
 }
 
+/** How many agenda boards one sweep reads at once. */
+const BOARD_READ_LIMIT = 8;
+
 export class WardenSweepService {
   private readonly ports: WardenSweepPorts;
   /** Why the machine item was last refused, until it lands again: said once, not on every sweep that repeats it. */
@@ -1012,7 +1017,7 @@ export class WardenSweepService {
         'cap',
         capPaced(budget.spend, 'investigation')
           ? `This hour’s share of the investigation cap ($${(stored.config.caps.investigationUsdPerDay * HOURLY_CAP_SHARE).toFixed(2)} of $${stored.config.caps.investigationUsdPerDay.toFixed(2)} a day) is spent. Try again at ${pacedUntilLabel(budget.spend.pacedUntil, this.ports.reportedZone())}.`
-          : `Today’s investigation cap ($${stored.config.caps.investigationUsdPerDay.toFixed(2)}) is reached. Raise it in Settings › Warden, or wait until midnight UTC.`,
+          : `Today’s investigation cap ($${stored.config.caps.investigationUsdPerDay.toFixed(2)}) is reached. Raise it in Settings › Warden, or wait until ${capBackLabel(nowMs, this.ports.reportedZone())}.`,
       );
     const at = new Date(nowMs).toISOString();
     const queue = (state.assignedQueue ?? []).filter(anomaly => anomaly.sessionId !== sessionId);
@@ -3376,7 +3381,13 @@ export class WardenSweepService {
       return {
         state,
         outcome: {
-          message: investigationsOffMessage(budget.layers, anomalies.length, budget.spend, this.ports.reportedZone()),
+          message: investigationsOffMessage(
+            budget.layers,
+            anomalies.length,
+            budget.spend,
+            this.ports.reportedZone(),
+            nowMs,
+          ),
         },
       };
 
@@ -3565,9 +3576,16 @@ export class WardenSweepService {
       return;
     }
 
-    const read = await Promise.all(
-      fleet.map(async session => ({ session, board: await this.ports.attention.board(session.config.id) })),
-    );
+    // A few at a time: the fleet includes every ferret that ever ended, and each read is one query on Asks. The ferrets that
+    // can still be waiting on someone are read FIRST, so however the finished ones fare they are never the ones left over.
+    const liveFirst = [
+      ...fleet.filter(session => !isTerminalStatus(session.state.status)),
+      ...fleet.filter(session => isTerminalStatus(session.state.status)),
+    ];
+    const read = await mapLimit(liveFirst, BOARD_READ_LIMIT, async session => ({
+      session,
+      board: await this.ports.attention.board(session.config.id),
+    }));
     const boards: WardenEscalationBoard[] = [];
     const nodes: WardenFleetSession[] = [];
     for (const { session, board } of read) {
@@ -3578,10 +3596,12 @@ export class WardenSweepService {
         // interruption arriving again. Dropping the node from the plan costs one
         // late escalation; raising without the watermark costs their trust in
         // the board.
-        this.ports.journal.record('fleet.warden_escalation_blind_node', {
-          sessionId: session.config.id,
-          reason: 'this node’s agenda could not be read, so it was neither escalated nor cleared this sweep',
-        });
+        // A finished ferret says nothing: it is left alone either way, and said every sweep it was most of the log.
+        if (!isTerminalStatus(session.state.status))
+          this.ports.journal.record('fleet.warden_escalation_blind_node', {
+            sessionId: session.config.id,
+            reason: 'this node’s agenda could not be read, so it was neither escalated nor cleared this sweep',
+          });
         continue;
       }
       boards.push(board);

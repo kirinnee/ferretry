@@ -57,15 +57,35 @@ const rig = () => {
   const streams: { listeners: PluginSocketListeners; linkClass: 'a' | 'clean'; units: Uint8Array[]; said: string[] }[] =
     [];
   let node: { onaudioprocess: ((event: unknown) => void) | null } | undefined;
+  /** Every capture handed out, oldest first: a browser gives a NEW one each time, and one that was stopped stays dead (it is silence). */
+  const captures: { live: boolean }[] = [];
+  let heard: { live: boolean } | undefined;
   const environment: MicEnvironment = {
     ...quietPage,
-    getUserMedia: async () => ({ getTracks: () => [] }) as unknown as MediaStream,
+    getUserMedia: async () => {
+      const capture = { live: true };
+      captures.push(capture);
+      const track = {
+        get readyState() {
+          return capture.live ? 'live' : 'ended';
+        },
+        stop: () => {
+          capture.live = false;
+        },
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      };
+      return { capture, getTracks: () => [track] } as unknown as MediaStream;
+    },
     createContext: () =>
       ({
         sampleRate: 16_000,
         currentTime: 0,
         destination: {},
-        createMediaStreamSource: () => ({ connect: () => undefined, disconnect: () => undefined }),
+        createMediaStreamSource: (stream: { capture: { live: boolean } }) => {
+          heard = stream.capture;
+          return { connect: () => undefined, disconnect: () => undefined };
+        },
         createScriptProcessor: () => {
           node = { onaudioprocess: null };
           return Object.assign(node, { connect: () => undefined, disconnect: () => undefined });
@@ -104,6 +124,7 @@ const rig = () => {
     client,
     createMic,
     streams,
+    captures,
     open: async () => {
       await interact(flush);
       await interact(() => streams.at(-1)?.listeners.onOpen?.());
@@ -111,7 +132,7 @@ const rig = () => {
     },
     drop: () => interact(() => streams.at(-1)?.listeners.onClose('gone', 1011)),
     speak: async () => {
-      const block = new Float32Array(UNIT_SAMPLES * 2).fill(0.5);
+      const block = new Float32Array(UNIT_SAMPLES * 2).fill(heard?.live === true ? 0.5 : 0);
       await interact(async () => {
         node?.onaudioprocess?.({ inputBuffer: { getChannelData: () => block } });
         await flush();
@@ -154,6 +175,16 @@ const SILENT: Up = [
   { control: 'muted', sound: false },
   { control: 'none', sound: false },
 ];
+/**
+ * Unmute, then two blocks of 80 ms (four units of 40 ms): the first 150 ms may hold sound from before the press, so three units are
+ * silence and the sound begins inside the fourth; the machine is told once.
+ */
+const UNMUTED: Up = [
+  { control: 'unmuted', sound: false },
+  { control: 'none', sound: false },
+  { control: 'none', sound: false },
+  { control: 'none', sound: true },
+];
 const LIVE: Up = [
   { control: 'none', sound: true },
   { control: 'none', sound: true },
@@ -172,11 +203,13 @@ describe('a muted call stays muted on every connection it opens', () => {
     await r.open();
     await r.speak();
     expect(r.up()).toEqual(SILENT);
-    // Unmute brings the sound back on this connection (the first block after it is silence, as after every Unmute).
+    // Unmute brings the sound back on this connection (its first 150 ms are silence, as after every Unmute).
     await interact(() => store.setMuted('f1', false));
     await r.speak();
     await r.speak();
-    expect(r.up().at(-1)).toEqual({ control: 'none', sound: true });
+    expect(r.up().slice(2)).toEqual(UNMUTED);
+    // The first connection let its capture go; the second has one of its own.
+    expect(r.captures).toEqual([{ live: false }, { live: true }]);
   });
 
   test('Mute pressed while the call reconnects', async () => {
@@ -190,6 +223,10 @@ describe('a muted call stays muted on every connection it opens', () => {
     await r.open();
     await r.speak();
     expect(r.up()).toEqual(SILENT);
+    await interact(() => store.setMuted('f1', false));
+    await r.speak();
+    await r.speak();
+    expect(r.up().slice(2)).toEqual(UNMUTED);
   });
 
   test('Unmute pressed while the call reconnects: the new connection is live', async () => {

@@ -19,10 +19,10 @@ import { z } from 'zod';
 import { configDef } from './config-def.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
+import { budgetNote, budgetRefusal } from './budget-place.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
-  BUDGET_PERIODS,
   type EndpointFile,
   EndpointFileSchema,
   type EnvironmentLoginTemplate,
@@ -54,6 +54,7 @@ import {
 } from './wire.ts';
 
 export * from './login-names.ts';
+export * from './login-need.ts';
 export * from './quota-notes.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
@@ -61,9 +62,11 @@ export * from './renewal-wire.ts';
 export * from './renew-now.ts';
 export * from './renewal-words.ts';
 export * from './budget-words.ts';
+export * from './budget-place.ts';
 export * from './wire.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
+export * from './codex-provider.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
@@ -394,12 +397,9 @@ export const LOGINS_HEALTH = defineState({
 
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
 
-const raised = (before: number, after: number, what: string): readonly string[] =>
-  after > before ? [`${what} goes up from ${String(before)} to ${String(after)}`] : [];
-
 /**
- * Today's `loginLoosening`, word for word. A login's budget loosens when a limit goes up or goes away: a period
- * dropped, or the whole `budget`. Adding or lowering a limit tightens, and a new login loosens nothing. The login's id
+ * What a login file loosens: only the mark "allowed for automatic moves". Its `budget` is no part of it: nothing measures a limit
+ * written in a login file (Usage reads config/usage.yaml only), so taking one out or raising it loosens nothing. The login's id
  * is the file name, which the config layer knows; the sentence names it through `id`.
  */
 export function loginLoosening(
@@ -413,18 +413,7 @@ export function loginLoosening(
     after?.allowAutoMove === true && before?.allowAutoMove !== true
       ? [`login "${id}" is allowed for automatic moves (the Warden may move ferrets to and from it by itself)`]
       : [];
-  if (before === undefined) return marked;
-  if (after === undefined) return before.budget === undefined ? [] : loginLoosening(id, before, {});
-  const budget = BUDGET_PERIODS.flatMap(period =>
-    (['trigger', 'hard'] as const).flatMap(level => {
-      const was = before.budget?.[period]?.[level];
-      const now = after.budget?.[period]?.[level];
-      if (was === undefined) return [];
-      const what = `login "${id}"'s ${period} ${level === 'hard' ? 'hard limit' : 'trigger'} in dollars`;
-      return now === undefined ? [`${what} is removed (was ${String(was)})`] : raised(was, now, what);
-    }),
-  );
-  return [...marked, ...budget];
+  return marked;
 }
 
 /** The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". */
@@ -438,6 +427,9 @@ export const LOGINS_CONFIG = configDef(
     schema: LoginFileSchema,
     axis: 'configure',
     loosens: loginFileLoosens,
+    // A limit written in a login file is measured by nobody (Usage reads config/usage.yaml only): a new one is refused, an old one warns.
+    refuses: (before, after, name) => budgetRefusal(before, after, name),
+    notes: (written, name) => budgetNote(written, name),
     // A login record names the secret its key is made from: the one def whose `${secret:NAME}` counts as Logins' own.
     credentialRecords: true,
   }),

@@ -76,6 +76,8 @@ export const PutSecretBodySchema = z
     value: SecretValueSchema,
     /** Which scope the value applies to; absent means the machine. Only the owner writes any of them. */
     target: SecretTargetSchema.optional(),
+    /** File it only when the store holds none of that name: a held one is left as it is and answered 409 `secret_exists`. */
+    onlyNew: z.literal(true).optional(),
   })
   .strict();
 export type PutSecretBody = z.infer<typeof PutSecretBodySchema>;

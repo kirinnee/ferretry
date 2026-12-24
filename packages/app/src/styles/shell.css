@@ -1048,3 +1048,22 @@
   min-height: calc(var(--fy-text-scale, 1) * 22rem);
   min-width: 0;
 }
+
+/* The one line over a settings page while its machine is away: the sentence, then the way out beside it. */
+.fy-settings-offline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  /* The page's own gap below: one rule for every page that draws the line (the shell's and a device page's own). */
+  margin-block-end: 12px;
+}
+.fy-settings-offline .fy-shell-line {
+  margin: 0;
+}
+/* A machine page while its machine is known to be away: the line says so, and no loader turns under it for ever. */
+/* Only the two loaders that stand for a FIRST read (`ui/loading.tsx`: panel and page); the bar, the queued mark and the background mark are others, and nothing else in the app carries the attribute. */
+.fy-settings-page[data-machine-offline] [data-loading='panel'],
+.fy-settings-page[data-machine-offline] [data-loading='page'] {
+  display: none;
+}

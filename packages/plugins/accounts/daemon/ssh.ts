@@ -9,6 +9,7 @@ import { AUDIT } from '../contract/policy.ts';
 import type { AccountsContext } from './accounts.ts';
 import { psAgentProcesses } from './adapters/agent-processes.ts';
 import { rootRunFolder, rootSshShimFolder } from './adapters/run-folder.ts';
+import { ferretNameOf } from './adapters/pending-reads.ts';
 import { sshKeyTools } from './adapters/ssh-tools.ts';
 import type { AccountDefaults } from './lib/account-defaults.ts';
 import type { AccountVault } from './lib/account-vault.ts';
@@ -61,7 +62,7 @@ export function buildSsh(
 
   const tools = sshKeyTools(kernel.spawn, { keygen, keyscan });
 
-  const asks = new SignInApprovalAsks(ctx.needs.asks);
+  const asks = new SignInApprovalAsks(ctx.needs.asks, ferretNameOf(ctx.uses.ferrets));
   let reloading = false;
   let never = new Set<string>();
   const grants = new SshGrants({

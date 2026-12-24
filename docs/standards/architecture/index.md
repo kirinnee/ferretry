@@ -173,9 +173,9 @@ ordinary code, so the easy path was to edit them anywhere.
    the package's `composition.tsv`: the file may not grow past the limit, and once the date passes, any PR touching it
    fails until it is split or renewed. A `registry` file is exempt from churn. `bun scripts/ci/size-churn.ts --all`
    judges the whole tree; `--replay [ref] [count]` shows what the rule would have flagged on past merges.
-5. **Rebase before pushing.** Before every push, rebase your own branch onto the latest base and push it with
-   `--force-with-lease`. Never rewrite a shared branch (`main`, a release or integration branch, or a branch another PR
-   stacks on): bring the base into it with a merge instead. A pre-push hook refuses a branch that does not contain its
+5. **Bring the base in before pushing.** Before every push, bring your branch up to the latest base: rebase if it was never
+   pushed, otherwise merge the base in. Never force-push a branch somebody has read, nor a shared one (`main`, a release or
+   integration branch, or a branch another PR stacks on). A pre-push hook refuses a branch that does not contain its
    base's tip. Conflicts are met by the author, at their desk, not by the reviewer.
 
 **The honest exception.** A real change to a contract (a new port member, a new state file shape) still edits the
@@ -207,7 +207,7 @@ section in the same commit.
 
 ## The app ships before the daemon
 
-The PWA deploys from `main` the moment a change merges (`pwa-pages.yaml`). A machine's daemon changes
+The hosted app deploys from `rebuild/preview` (`pwa-pages-v5.yaml`); a merge into `main` deploys nothing. A machine's daemon changes
 only after the release cut **and** the owner's `fy daemon update`. So the app in front of an owner is
 routinely newer than the daemon behind it — version skew is the normal case, not an edge case. PR #789
 raised the Pack idea limit from 500 to 4,000; the new app sent a 794-character idea to a 4.84.0 daemon

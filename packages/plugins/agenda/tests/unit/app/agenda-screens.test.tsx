@@ -13,6 +13,7 @@ import {
   mount,
   WithAppHooks,
 } from '@ferretry/app/testing';
+import { ScreenHrefProvider } from '@ferretry/app';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { AGENDA_ITEM_OPENED_HOOK } from '../../../contract/app-hooks.ts';
@@ -76,7 +77,7 @@ describe('the Agenda screen', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2`);
   });
 
-  it('draws one ask’s own page for ?ask=, and Back replaces the address with the list', async () => {
+  it('draws one ask’s own page for ?ask=, and its X replaces the address with the list', async () => {
     const w = world();
     w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
     const table = tableOf(w, DAEMON);
@@ -85,7 +86,7 @@ describe('the Agenda screen', () => {
     const root = await draw(<Screen {...screenProps()} />);
     expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A1');
     expect(root.querySelector('[data-asks-page]')).toBeNull();
-    await click(root, { text: 'Back' });
+    await click(root, '[data-ask-close]');
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
     expect(root.querySelector('[data-asks-page]')).not.toBeNull();
   });
@@ -126,14 +127,57 @@ describe('the ask screen', () => {
     expect(told).toEqual(['ferret-1/A1']);
   });
 
-  it('Back goes to the Agenda page', async () => {
+  it('its X goes to the Agenda page', async () => {
     const w = world();
     w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
     const table = tableOf(w, DAEMON);
     const Screen = createAgendaAskScreen(table.runtime);
     const root = await draw(<Screen {...props('ferret-1', 'A1')} />);
-    await click(root, { text: 'Back' });
+    await click(root, '[data-ask-close]');
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('its X goes back to the ferret’s chat when the chat opened it', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
+    const table = tableOf(w, DAEMON);
+    goTo(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
+    const Screen = createAgendaAskScreen(table.runtime);
+    const href = (daemon: string, plugin: string, screen: string, params?: Readonly<Record<string, string>>) =>
+      `/d/${daemon}/${plugin}/${screen}/${params?.ferret ?? ''}`;
+    mounted = await mount(
+      <Shell screens={AGENDA_SCREENS}>
+        <ScreenHrefProvider href={href}>
+          <Screen {...props('ferret-1', 'A1')} />
+        </ScreenHrefProvider>
+      </Shell>,
+    );
+    await spin();
+    const root = mounted.container;
+    expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Back to the chat');
+    await click(root, '[data-ask-close]');
+    expect(here()).toBe(`/d/${DAEMON}/conversation/chat/ferret-1`);
+  });
+
+  it('goes back to the ferret’s chat by itself once an answer is in: no second press', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1', type: 'yesno' });
+    const table = tableOf(w, DAEMON);
+    goTo(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
+    const Screen = createAgendaAskScreen(table.runtime);
+    const href = (daemon: string, plugin: string, screen: string, params?: Readonly<Record<string, string>>) =>
+      `/d/${daemon}/${plugin}/${screen}/${params?.ferret ?? ''}`;
+    mounted = await mount(
+      <Shell screens={AGENDA_SCREENS}>
+        <ScreenHrefProvider href={href}>
+          <Screen {...props('ferret-1', 'A1')} />
+        </ScreenHrefProvider>
+      </Shell>,
+    );
+    await spin();
+    await click(mounted.container, '[data-answer="yes"]');
+    await spin();
+    expect(here()).toBe(`/d/${DAEMON}/conversation/chat/ferret-1`);
   });
 
   it('says nothing is opened, and goes to the Agenda page, for an ask id that is not one', async () => {
@@ -166,7 +210,12 @@ describe('the surfaces', () => {
     const holder = {};
     const surfaces = createSurfaces(table.runtime.client as unknown as PluginClient, holder);
     expect(Object.keys(surfaces.screens)).toEqual(['agenda', 'agenda-ask', 'agenda-topic']);
-    expect(Object.keys(surfaces.panels)).toEqual(['ferret-agenda', 'ferret-agenda-line', 'ferret-agenda-mode']);
+    expect(Object.keys(surfaces.panels)).toEqual([
+      'ferret-agenda',
+      'ferret-agenda-line',
+      'ferret-agenda-mode',
+      'home-needs',
+    ]);
     expect(Object.keys(surfaces.settings)).toEqual(['agenda']);
     // Every machine built with the same holder shares one fleet: its runtime for this client is the one the views read.
     expect(fleetIn(holder).runtimeOf(table.runtime.client).client).toBe(table.runtime.client);

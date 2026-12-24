@@ -12,6 +12,9 @@ import {
   type BudgetSaveAnswer,
   BudgetSaveAnswerSchema,
   type BudgetsView,
+  BudgetsViewSchema,
+  type FerretBudgetsView,
+  FerretBudgetsViewSchema,
   type LiveCost,
   isTimeZone,
   LoginIdSchema,
@@ -27,7 +30,18 @@ import {
   BudgetSchema,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { BudgetEditError, budgetWords, editedBudget, parseLevel, sameBudget } from './lib/budget.ts';
+import {
+  BudgetEditError,
+  budgetWords,
+  editedBudget,
+  ferretLoginFacts,
+  ferretLoginWords,
+  OWNER_ONLY_WORDS,
+  parseLevel,
+  sameBudget,
+  UNREADABLE_FIRST_READ_WORDS,
+  UNREADABLE_WORDS,
+} from './lib/budget.ts';
 import { liveCostSummary, renderLiveCost } from './lib/cost-render.ts';
 import { renderAnalytics } from './lib/render.ts';
 
@@ -87,6 +101,29 @@ export default implementCli(manifest, {
         )
         .then(status => status.pending.find(item => item.path === USAGE_FILE)?.changes ?? [])
         .catch(() => []);
+
+    /**
+     * `GET /v1/usage/budgets`, read through the schemas and never cast: the owner's view (limits, zone, etag), else the ferret's
+     * (`{budgets:[{login, paused}]}`, what a ferret may know), else neither (a daemon of another version).
+     */
+    const readBudgets = async (): Promise<
+      | { readonly kind: 'owner'; readonly view: BudgetsView }
+      | { readonly kind: 'ferret'; readonly view: FerretBudgetsView }
+      | { readonly kind: 'unknown' }
+    > => {
+      const answer: unknown = await client.call('GET /v1/usage/budgets');
+      // The schema CHECKS the answer; what is returned is the answer itself, so the owner's output (the key order of `--json`
+      // included) stays as it was when the answer was cast.
+      if (BudgetsViewSchema.safeParse(answer).success) return { kind: 'owner', view: answer as BudgetsView };
+      const ferret = FerretBudgetsViewSchema.safeParse(answer);
+      return ferret.success ? { kind: 'ferret', view: ferret.data } : { kind: 'unknown' };
+    };
+    /** The owner's view, for the read after a 409: any other answer is said (the caller turns it into a sentence), never read as limits. */
+    const readOwnersView = async (): Promise<BudgetsView> => {
+      const read = await readBudgets();
+      if (read.kind !== 'owner') throw new Error(UNREADABLE_WORDS);
+      return read.view;
+    };
 
     return {
       verbs: {
@@ -159,7 +196,20 @@ export default implementCli(manifest, {
             const loginId = LoginIdSchema.parse(id);
             // IN EFFECT: the kernel's version of usage.yaml (`limits`, `timeZone`) with the etag of the text they were read with.
             // Never the meter's standing (`budgets`): that is the last MEASUREMENT, and a limit just lowered is not in it yet.
-            let view = await client.call<BudgetsView>('GET /v1/usage/budgets');
+            const first = await readBudgets();
+            if (first.kind === 'unknown') throw new BudgetEditError(UNREADABLE_FIRST_READ_WORDS);
+            if (first.kind === 'ferret') {
+              // A ferret holds no limit and no etag, and a budget is the owner's: a change is refused BEFORE anything is sent.
+              if (setsLevel || edit.clear || zone !== undefined) throw new BudgetEditError(OWNER_ONLY_WORDS);
+              io.out(
+                wantsJson(invocation)
+                  ? JSON.stringify(ferretLoginFacts(id, first.view), null, 2)
+                  : ferretLoginWords(id, first.view),
+              );
+              io.out('\n');
+              return OK;
+            }
+            let view = first.view;
             const standing = view.budgets.find(entry => entry.login === id);
             let current: Budget | undefined = loginLimits(view.limits, loginId);
 
@@ -246,7 +296,7 @@ export default implementCli(manifest, {
                   if (isConflict(error) && attempt === 0) {
                     let fresh: BudgetsView | undefined;
                     try {
-                      fresh = await client.call<BudgetsView>('GET /v1/usage/budgets');
+                      fresh = await readOwnersView();
                     } catch (readError) {
                       // The call that moved is said, never thrown over what was already saved.
                       reason = readError;

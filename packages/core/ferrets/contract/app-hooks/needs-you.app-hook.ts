@@ -20,6 +20,11 @@ export interface FerretsNeedsYou {
   readonly watch: () => () => void;
   /** The same map until the answer changes. A ferret with nothing open is absent. */
   readonly needing: () => ReadonlyMap<string, FerretNeedsYou>;
+  /**
+   * Ferrets hands over the names its list shows (ferret id -> the title the list draws) each time its list answers, so the provider
+   * can name a ferret without a read of its own: the list is read once on the page, whoever draws a name.
+   */
+  readonly named?: (titles: ReadonlyMap<string, string>) => void;
 }
 
 /** A provided value is read only when it has the shape: anything else is no provider. */
@@ -27,6 +32,7 @@ export const isFerretsNeedsYou = (value: unknown): value is FerretsNeedsYou =>
   isRecord(value) &&
   typeof value.subscribe === 'function' &&
   typeof value.watch === 'function' &&
-  typeof value.needing === 'function';
+  typeof value.needing === 'function' &&
+  (value.named === undefined || typeof value.named === 'function');
 
 export default { name: FERRETS_NEEDS_YOU_HOOK, narrow: isFerretsNeedsYou } as const;

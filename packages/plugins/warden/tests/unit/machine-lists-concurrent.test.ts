@@ -47,8 +47,8 @@ describe('the auto-move failures through a notice board', () => {
     // Assert
     const items = [...machine.items.values()];
     should(items).have.length(1);
-    should(items[0]?.request.subject).equal('a, b');
-    should(items[0]?.request.context).containEql('ferret-a (a): Cap. Wait for a login to reset.');
-    should(items[0]?.request.context).containEql('ferret-b (b): Busy. Wait for a login to reset.');
+    should(items[0]?.request.title).equal('2 ferrets could not switch logins');
+    should(items[0]?.request.context).containEql('Ferret-a on `claude-1`: Cap.');
+    should(items[0]?.request.context).containEql('Ferret-b on `claude-1`: Busy.');
   });
 });

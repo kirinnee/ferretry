@@ -3,7 +3,9 @@ import {
   type DaemonUpdateView,
   DaemonUpdateViewSchema,
   describeInstallMethod,
+  isNoReleaseYet,
   knownLatestRelease,
+  noReleaseYetSentence,
 } from '../../contract/index.ts';
 
 export function parseView(raw: unknown): DaemonUpdateView {
@@ -15,6 +17,7 @@ export function viewLines(view: DaemonUpdateView): string[] {
   const lines = [`daemon    ${view.current}`, `installed ${describeInstallMethod(view.method)}`];
   const latest = knownLatestRelease(view.check);
   if (view.check.state === 'never') lines.push('latest    not checked yet');
+  else if (isNoReleaseYet(view)) lines.push(`latest    none yet (${noReleaseYetSentence(view.current)})`);
   else if (view.check.state === 'failed')
     lines.push(
       `latest    ${latest === undefined ? 'unknown' : latest.version} (the last check failed: ${view.check.reason})`,

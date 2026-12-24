@@ -7,7 +7,7 @@
 
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
-import type { BoardResult, TaskView, WorkSpecResponse } from '../../../contract/index.ts';
+import { ROUNDS_STOPS, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';
@@ -77,8 +77,11 @@ export function ApproveSpec({
   version,
   onApprove,
   onRefusal,
+  note,
 }: {
   readonly version: number;
+  /** Words beside the button: what the yes starts (the money sentence of a make task). */
+  readonly note?: string;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
   /**
    * Told the refusal's sentence (and `null` when a new press starts) INSTEAD of drawing it here: a host whose button can go away once the
@@ -110,6 +113,7 @@ export function ApproveSpec({
       <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={press} type="button">
         <Check aria-hidden="true" size={12} /> {state.pending ? 'Saving…' : `Approve version ${String(version)}`}
       </button>
+      {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
       {state.refusal === null ? null : (
         <p
           className="fy-work-approve__refusal"
@@ -129,7 +133,7 @@ function SpecSection({
   view,
   onApprove,
 }: {
-  readonly task: Pick<TaskView, 'id' | 'terms'>;
+  readonly task: Pick<TaskView, 'id' | 'terms' | 'work'>;
   readonly view: SpecView;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
 }) {
@@ -160,7 +164,13 @@ function SpecSection({
           ))}
         </ul>
       )}
-      {view.canApprove ? <ApproveSpec onApprove={onApprove} version={view.version} /> : null}
+      {view.canApprove ? (
+        <ApproveSpec
+          note={task.work?.kind === 'make' ? ROUNDS_STOPS : undefined}
+          onApprove={onApprove}
+          version={view.version}
+        />
+      ) : null}
       {view.markdown === null ? (
         <p className="fy-board-detail__quiet">The text of version {view.version} is not on this read.</p>
       ) : (
@@ -185,7 +195,7 @@ function SpecSection({
 }
 
 export interface WorkSectionsProps {
-  readonly task: Pick<TaskView, 'id' | 'terms'>;
+  readonly task: Pick<TaskView, 'id' | 'terms' | 'work'>;
   readonly triage: TriageView | null;
   readonly spec: SpecView | null;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;

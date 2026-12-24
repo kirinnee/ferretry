@@ -191,13 +191,30 @@ fi
 if [[ ${judge_only} != 1 ]]; then
   ./scripts/ci/parallel.sh coverage/ci/quick "${limit}" ./scripts/ci/quick.sh --part -- "${test_parts[@]}" || status=1
 fi
-# A job runs its parts and stops: the judgement needs every part's report, which only the judge has.
-[[ -z ${only_job} ]] || exit "${status}"
+# A job runs its parts and stops: the judgement needs every part's report, which only the judge has. One thing is done HERE first: the second
+# look at a slow file (scripts/ci/slow-files.ts record) happens on the machine and in the setup that ran the file, and rides in the folder this
+# job uploads (coverage/ci/quick/slow-alone-<job>.tsv); the judge only reads it. It exits 0 unless it cannot write.
+if [[ -n ${only_job} ]]; then
+  mkdir -p coverage/ci/quick
+  mapfile -t job_slow_reports < <(find coverage/unit coverage/scripts -name junit.xml 2>/dev/null | sort)
+  if [[ ${#job_slow_reports[@]} -gt 0 ]]; then
+    bun scripts/ci/slow-files.ts record --out="coverage/ci/quick/slow-alone-${only_job}.tsv" "${job_slow_reports[@]}" || status=1
+  fi
+  exit "${status}"
+fi
 mkdir -p coverage/ci/quick
 bun scripts/ci/unit-timings.ts || status=1
 # THE 30-SECOND FILE GATE over this run's own JUnit reports: a new file the committed table has never measured is caught on its first slow run.
+# The judge job runs no test, so it reads the second looks the shards recorded (--recorded: a file over its line with no record is red); a local
+# run ran the tests itself and looks again in the same command.
+slow_args=()
+if [[ ${judge_only} == 1 ]]; then
+  slow_args=(--recorded)
+  mapfile -t slow_looks < <(find coverage/ci/quick -name 'slow-alone-*.tsv' 2>/dev/null | sort)
+  for look in "${slow_looks[@]}"; do slow_args+=("--alone=${look}"); done
+fi
 mapfile -t slow_reports < <(find coverage/unit coverage/scripts -name junit.xml 2>/dev/null | sort)
-if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_reports[@]}" || status=1; fi
+if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_args[@]}" "${slow_reports[@]}" || status=1; fi
 # The list of unit files that still use a real process, server or wait only shrinks (the guard itself is a preload of bunfig.unit.toml).
 bun scripts/ci/unit-real-allow.ts || status=1
 # Judge even a red run: a missing group or uncovered source is reported alongside test failures.

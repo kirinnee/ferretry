@@ -103,9 +103,12 @@ export interface AsksApiV2 {
    * transport (the Agenda plugin) speaks for the owner here; the ask must be one the machine agenda holds. Returns the ask after.
    */
   ownerAction(action: OwnerAction, meta: RequestMeta): Promise<AskFull>;
+  /** Which of these asks are open notices their ferret finished (they wait for the owner's Got it). Tidy's port; no wire shape carries it. */
+  finishedAmong?(refs: readonly AskRef[]): Promise<readonly AskRef[]>;
   /**
    * Tells a ferret something in its own terminal, once per `sendId` (`'known'`: already queued, sent or delivered). ONLY the
-   * Vault's and Accounts' views have this; every other caller's view has no `tell`. The text is the caller's and never a secret.
+   * Vault's, Accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
+   * other caller's view has no `tell`. The text is the caller's and never a secret.
    */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
   /**

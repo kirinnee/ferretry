@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { SurfaceKeySchema } from '@ferretry/core-vault/contract';
 import { DeviceCodeIdSchema } from '../wire.ts';
 import { AccountRefSchema } from './accounts.ts';
@@ -68,11 +69,22 @@ export type DeviceCodeList = z.infer<typeof DeviceCodeListSchema>;
 export function deviceCodeAskWords(
   request: Pick<DeviceCode, 'agentName' | 'terminal' | 'program' | 'service'>,
   serviceLabel: string,
-): { readonly subject: string; readonly context: string; readonly howToResolve: string } {
+): {
+  readonly ferretDoes: string;
+  readonly why: string;
+  readonly context: string;
+  readonly howToResolve: string;
+} {
   const program = request.program === undefined ? 'a program that is not proved' : request.program;
   return {
-    subject: `Approve a ${serviceLabel} sign-in?`.slice(0, 120),
-    context: `${request.agentName} started ${program} in its terminal ${request.terminal}, and it printed a device code. Open this request to see the code and check it before you approve anything on your phone.`,
+    // The title is `<ferret> needs a device sign-in`; the service is in the sentence under it and whole in the details.
+    ferretDoes: 'needs a device sign-in',
+    why: `Approve the sign-in${request.service === 'other' ? '' : ` to ${clipAtWord(serviceLabel, 40)}`} on your phone only if you asked for it.`,
+    context: [
+      `Service: ${serviceLabel}`,
+      `${request.agentName} started ${program} in its terminal ${request.terminal}, and it printed a device code.`,
+      'Open this request to see the code and check it before you approve anything on your phone.',
+    ].join('\n'),
     howToResolve:
       'Check that you asked for this. Approve it on your phone only if you did. Choose Not me to stop it. It closes when the program leaves the terminal.',
   };

@@ -538,14 +538,15 @@ describe('budgetNoticeText', () => {
     should(text.body).match(/raise the limit: `fy login budget liftoff --daily-hard <amount>`/u);
     should(text.summary).match(/\$61\.23 today on Liftoff EC2, past its \$60\.00 hard limit/u);
     should(text.body).match(/Stopped, with their turns saved: :hadi, :marin\./u);
-    should(text.body).match(/such as home\. Ferretry does not move them for you/u);
-    should(text.body).match(/resets Sat 12:00 AM PDT/u);
+    should(text.body).match(/such as home, or raise the limit\. It resets Sat 12:00 AM PDT\./u);
+    should(text.body).match(/Ferretry does not move them for you\./u);
+    should(text.body.match(/Sat 12:00 AM PDT/gu)).have.length(1);
   });
 
   it("should word the reset in the zone the owner's device reported, else the budget's, never as an ISO time", () => {
     const away = budgetNoticeText(notice, 'fy', 'box', 'Asia/Singapore');
     should(away.resets).equal('Sat 3:00 PM GMT+8');
-    should(away.body).match(/The budget resets Sat 3:00 PM GMT\+8\./u);
+    should(away.body).match(/It resets Sat 3:00 PM GMT\+8\./u);
     should(budgetNoticeText(notice, 'fy', 'box', undefined).resets).equal('Sat 12:00 AM PDT');
     should(away.body).not.match(/\d{4}-\d{2}-\d{2}T/u);
   });
@@ -559,8 +560,68 @@ describe('budgetNoticeText', () => {
   it('should say so when nothing ran, and name the ferrets it could not stop', () => {
     const quiet = budgetNoticeText({ ...notice, stopped: [], failed: [] }, 'fy', 'box');
     should(quiet.body).match(/No ferret was running on it\./u);
-    should(quiet.body).match(/Start new work on another login, such as home/u);
+    should(quiet.body).match(/^Start new work on another login, such as home, or raise the limit\. It resets /u);
     const stuck = budgetNoticeText({ ...notice, stopped: [], failed: [notice.anchor] }, 'fy', 'box');
     should(stuck.body).match(/Could not stop yet .*:hadi/u);
+    // Ferrets that could NOT be stopped were running: "No ferret was running" is only for stopped, moved AND failed all empty.
+    should(stuck.body).not.match(/No ferret was running/u);
+    should(stuck.body).not.match(/ {2}|\n\n|^ | $/mu);
+    should(quiet.body).match(/No ferret was running on it\./u);
+    should(quiet.body).not.match(/ {2}|\n\n|^ | $/mu);
+    const moved = budgetNoticeText({ ...notice, stopped: [], failed: [], relocated: [notice.anchor] }, 'fy', 'box');
+    should(moved.body).not.match(/No ferret was running/u);
+    should(moved.body).not.match(/ {2}|\n\n|^ | $/mu);
+  });
+
+  /** What the Updates row shows: the body with line breaks folded, cut at 160 (`summaryOf` in core Asks' rows.ts). */
+  const rowOf = (body: string): string => body.replace(/\s+/gu, ' ').trim().slice(0, 160);
+  const LONG = 'a-login-id-of-32-characters-xxxx';
+
+  it('should put the way on, complete with its end, inside the first 160 characters the Updates row shows', () => {
+    should(LONG).have.length(32);
+    const cases: ReadonlyArray<readonly [string, Partial<BudgetNotice>]> = [
+      ['ferrets stopped, with an alternative', {}],
+      ['ferrets stopped, no alternative', { alternative: undefined }],
+      ['nothing running, with an alternative', { stopped: [], failed: [] }],
+      ['nothing running, no alternative', { stopped: [], failed: [], alternative: undefined }],
+      ['could not stop', { stopped: [], failed: [notice.anchor] }],
+      ['weekly (its end carries a date)', { period: 'weekly', resetsAtMs: Date.parse('2026-11-02T08:00:00Z') }],
+      ['a 32-character login and alternative', { login: LONG, alternative: LONG }],
+      ['weekly, long login and alternative, far zone', { period: 'weekly', login: LONG, alternative: LONG }],
+    ];
+    for (const [label, patch] of cases) {
+      for (const zone of [undefined, 'Asia/Singapore']) {
+        const text = budgetNoticeText({ ...notice, ...patch }, 'fy', 'Liftoff EC2', zone);
+        const row = rowOf(text.body);
+        const alternative = 'alternative' in patch ? patch.alternative : notice.alternative;
+        const way =
+          (patch.stopped?.length ?? 1) + (patch.failed?.length ?? 0) === 0
+            ? 'Start new work on another login'
+            : 'To carry on now, start the same work on another login';
+        const such = alternative === undefined ? '' : `, such as ${alternative}`;
+        const first = `${way}${such}, or raise the limit. It resets ${text.resets}.`;
+        should.ok(row.startsWith(first), `${label}: the row shows "${row}"`);
+        should.ok(text.body.split(text.resets).length === 2, `${label}: the end is said once`);
+      }
+    }
+  });
+
+  it('should keep every fact the body had, after the way on', () => {
+    const text = budgetNoticeText(
+      { ...notice, unpriced: 1, failed: [notice.anchor], relocated: [notice.anchor] },
+      'fy',
+      'box',
+    );
+    for (const fact of [
+      'spent at least $61.23 today on box, past its $60.00 hard limit',
+      'Some use is not counted, so the hard limit may have acted late.',
+      'Stopped, with their turns saved: :hadi, :marin.',
+      'Moved to another login by the Warden: :hadi.',
+      'Could not stop yet (tried again every minute): :hadi.',
+      'Ferretry does not move them for you.',
+      'resume them with `fy resume <id>`',
+      'raise the limit: `fy login budget liftoff --daily-hard <amount>` (a raise waits for your confirmation)',
+    ])
+      should(text.body).containEql(fact);
   });
 });

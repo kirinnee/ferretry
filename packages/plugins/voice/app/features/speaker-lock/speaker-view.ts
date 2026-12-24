@@ -2,8 +2,8 @@
  * SPEAKER LOCK, WHAT THE PAGE SAYS (owner order 2026-12-15). Pure: a snapshot's `speaker` key becomes the words and the one
  * question the page draws, and nothing here touches a stream, a store or a screen.
  *
- * Every sentence is short on purpose (the owner reads with ADHD and dyslexia). A snapshot with NO `speaker` key (a machine that
- * does not know the lock, or a stream that did not ask) draws nothing at all: the page behaves as it did before the lock.
+ * Every sentence is short on purpose. A snapshot with NO `speaker` key (a machine that does not know the lock, or a stream that did
+ * not ask) draws nothing at all: the page behaves as it did before the lock.
  */
 import {
   SPEAKER_ASK_SENTENCE,

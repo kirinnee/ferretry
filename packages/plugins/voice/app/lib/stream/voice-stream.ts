@@ -12,7 +12,6 @@ import {
   type SpeakerAnswer,
   STREAM_CLOSES,
   StreamProtocolError,
-  type StreamControl,
   type StreamSnapshot,
   type StreamStart,
   type StreamState,
@@ -296,9 +295,13 @@ export function openVoiceStream(
   let replyState: ReplyState | undefined;
   const words = new WordsAssembler();
   let echo: string | undefined;
-  let control: StreamControl = 'none';
+  /**
+   * The mute edges the machine has not been told, oldest first: one rides each unit. A Mute and an Unmute with no unit between them (the
+   * encoder or the page was held) are both told, or the machine would go on with the turn the Mute ended.
+   */
+  const edges: ('muted' | 'unmuted')[] = [];
   if (options.muted ?? start.purpose === 'chat') {
-    control = 'muted';
+    edges.push('muted');
     mic.setMuted(true);
   }
   let unitsSent = 0;
@@ -429,7 +432,11 @@ export function openVoiceStream(
             try {
               // The mark the microphone stamped at CAPTURE: the player now may be long past that moment (review 3361 fix2, 2).
               const marks = { heard: unit.heard === true, preRoll: unit.preRoll === true };
-              transmit(encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo, ...marks }));
+              transmit(
+                encodeUplinkUnit(linkClass, { packet: unit.packet, control: edges[0] ?? 'none', echo, ...marks }),
+              );
+              // An edge rides ONE unit; the next is plain audio again. Taken here, before a listener below can add the next edge.
+              edges.shift();
             } catch {
               // A packet that does not fit its unit is never sent bigger: the stream ends, and the machine is told.
               micFailed(new Error('the sound encoder made a packet that does not fit'));
@@ -438,8 +445,6 @@ export function openVoiceStream(
             unitsSent += 1;
             hears(unit.silent === true ? 'muted' : 'open');
             options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw, unit.place);
-            // A control rides ONE unit; the next is plain audio again.
-            if (control === 'unmuted' || control === 'muted') control = 'none';
           },
           linkClass,
           micFailed,
@@ -584,7 +589,10 @@ export function openVoiceStream(
       finish(STREAM_CLOSES.reopening.code, STREAM_CLOSES.reopening.reason);
     },
     setMuted: next => {
-      control = next ? 'muted' : 'unmuted';
+      const edge = next ? 'muted' : 'unmuted';
+      if (edges.at(-1) !== edge) edges.push(edge);
+      // Three in a row end where the first one did: that one is enough.
+      if (edges.length > 2) edges.splice(0, 2);
       mic.setMuted(next);
       // From here nothing real leaves; after Unmute it stays "muted" until real sound does.
       if (next && hearing === 'open') hears('muted');

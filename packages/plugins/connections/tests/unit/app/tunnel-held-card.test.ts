@@ -161,3 +161,28 @@ test('"Check again" shows it is checking, and is free again when the check ends 
   expect(mounted.container.querySelector('[data-tunnel-still-waiting]')).not.toBeNull();
   await mounted.unmount();
 });
+
+test('while it waits for the owner the card asks by itself, one question at a time', async () => {
+  clock = installManualClock();
+  let asked = 0;
+  let answer: () => void = () => undefined;
+  const mounted = await mount(
+    card({
+      turnOn: async () => ({ kind: 'held', view: OFF, sentences: ['x'] }),
+      recheck: () => {
+        asked += 1;
+        return new Promise<TunnelSwitchState>(resolve => {
+          answer = () => resolve(known(OFF));
+        });
+      },
+    }),
+  );
+  await click(button(mounted, 'Turn on'));
+  // A slow link: the first question is still out when the next two are due.
+  for (let turn = 0; turn < 3; turn += 1) await wait(5_000);
+  expect(asked).toBe(1);
+  await interact(() => answer());
+  await wait(5_000);
+  expect(asked).toBe(2);
+  await mounted.unmount();
+});

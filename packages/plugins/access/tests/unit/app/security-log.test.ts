@@ -11,12 +11,11 @@ import {
   auditDetailWords,
   auditEventWords,
   auditOutcomeBadge,
-  deviceLabel,
   devicesNotSeen,
   firstLookSeen,
-  newDeviceNoticeText,
+  newDeviceTitle,
+  newDeviceWhy,
   relativeWords,
-  removedDeviceText,
   securityLogGapWarning,
 } from '../../../app/lib/security-log.ts';
 
@@ -255,17 +254,12 @@ describe('devices this browser has not seen', () => {
 
   it('says what happened, over what, when, and what removing it did', () => {
     const pixel = { ...device('fy_device_id_abcdef123456', ago(5 * MINUTE), 'Pixel 8'), pairedOver: 'relay' as const };
-    expect(deviceLabel(pixel)).toBe('“Pixel 8” (…123456)');
-    expect(newDeviceNoticeText(pixel, 'workstation', NOW)).toBe(
-      `A device calling itself “Pixel 8” (…123456) was paired with workstation over the relay 5 minutes ago (${absoluteWords(pixel.createdAt)}).`,
-    );
+    expect(newDeviceTitle(pixel)).toBe('Pixel 8 was added');
+    expect(newDeviceWhy(pixel, NOW)).toBe('Paired over the relay 5 minutes ago.');
     const { pairedOver: _, ...unknown } = pixel;
-    expect(newDeviceNoticeText(unknown, 'workstation', NOW)).toBe(
-      `A device calling itself “Pixel 8” (…123456) was paired with workstation 5 minutes ago (${absoluteWords(pixel.createdAt)}).`,
-    );
-    expect(newDeviceNoticeText({ ...pixel, pairedOver: 'direct' }, 'w', NOW)).toContain('on the local network');
-    expect(removedDeviceText(pixel, 'workstation')).toBe(
-      '“Pixel 8” (…123456) was removed. It can no longer reach workstation.',
+    expect(newDeviceWhy(unknown, NOW)).toBe('Paired 5 minutes ago.');
+    expect(newDeviceWhy({ ...pixel, pairedOver: 'direct', createdAt: ago(20 * DAY) as never }, NOW)).toBe(
+      'Paired on the local network 20 days ago.',
     );
   });
 });

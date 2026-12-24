@@ -179,13 +179,18 @@ class FakeVoice implements SpeechThread {
     private readonly loadFails?: string,
     private readonly nativeRuns = false,
     private readonly vadFails?: () => string | undefined,
+    private readonly nativeLoadFails?: () => string | undefined,
+    private readonly loadGate?: () => Promise<void> | undefined,
   ) {}
   async call(request: SpeechCall) {
     this.calls.push(request);
     switch (request.kind) {
       case 'load':
         if (this.loadFails !== undefined) throw new Error(this.loadFails);
+        await this.loadGate?.();
         if (request.engine === 'vad' && this.vadFails?.() !== undefined) throw new Error(this.vadFails());
+        if (request.engine === 'native' && this.nativeLoadFails?.() !== undefined)
+          throw new Error(this.nativeLoadFails());
         return { id: 1, ok: true as const, kind: 'load' as const, loadMs: 50, memoryMb: 10 };
       case 'transcribe':
         return { id: 1, ok: true as const, kind: 'transcribe' as const, text: 'built in words', decodeMs: 30 };
@@ -232,6 +237,10 @@ function rig(
     wasmLoadFails?: string;
     /** The voice detection beside Google's engine cannot load: it throws this, read at each load. */
     vadFails?: () => string | undefined;
+    /** The fast engine beside it cannot load: it throws this, read at each load. */
+    nativeLoadFails?: () => string | undefined;
+    /** A load of today's engines waits for this before it answers, read at each load. */
+    voiceGate?: () => Promise<void> | undefined;
     /** A download whose address contains this answers 404. */
     notFound?: string;
     /** This build has the small Google model. */
@@ -278,7 +287,14 @@ function rig(
     clock: { after: options.after ?? (() => () => undefined) },
     machine: () => 'Studio Mac',
     start: () => {
-      const voice = new FakeVoice(speechCalls, options.wasmLoadFails, options.nativeRuns, options.vadFails);
+      const voice = new FakeVoice(
+        speechCalls,
+        options.wasmLoadFails,
+        options.nativeRuns,
+        options.vadFails,
+        options.nativeLoadFails,
+        options.voiceGate,
+      );
       voices.push(voice);
       return voice;
     },
@@ -610,6 +626,37 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
         const later = rig({ native: true, nativeRuns: true, files, pick: { current: 'google' } });
         expect((await later.engine.transcribe(new Float32Array(16_000))).text).toBe('hello there');
         expect(later.requested).toEqual([]);
+      },
+    );
+
+    test.each([
+      ['takes over', undefined, 'native'],
+      ['will not load either', 'The speech engine could not load: the graph would not build.', 'wasm'],
+    ] as const)(
+      'its own library refuses at the load of its test, with the fast engine installed beside it, which %s: Google gives way and says why, and its files stay',
+      async (_words, nativeFails, runs) => {
+        const script: Script = {};
+        const files = new Files();
+        const pick: { current: GoogleChoice | undefined } = { current: undefined };
+        const beside: { broken?: string | undefined } = {};
+        const { engine } = rig({
+          native: true,
+          nativeRuns: true,
+          files,
+          script,
+          pick,
+          nativeLoadFails: () => beside.broken,
+        });
+        expect((await install(engine)).runtime?.kind).toBe('native');
+        pick.current = 'google';
+        expect((await install(engine)).runtime?.kind).toBe('google');
+        const google = [...files.held.keys()];
+        script.loadFails = 'libEGL.so.1: cannot open shared object file';
+        beside.broken = nativeFails;
+        const view = await install(engine);
+        expect(view).toMatchObject({ state: 'ready', runtime: { kind: runs } });
+        expect(JSON.stringify(view.runtime)).toContain('libEGL.so.1');
+        for (const role of google) expect(files.has(role)).toBe(true);
       },
     );
 
@@ -2268,11 +2315,17 @@ describe('two models are never held at once: a new load waits for the one that i
     const files = new Files();
     await install(rig({ files }).engine);
     let land = (): void => undefined;
-    const script: Script = { loadGate: new Promise<void>(resolve => (land = resolve)) };
+    let fail = (_error: Error): void => undefined;
+    const script: Script = {
+      loadGate: new Promise<void>((resolve, reject) => {
+        land = resolve;
+        fail = reject;
+      }),
+    };
     const built = rig({ files, script, ...(after === undefined ? {} : { after }) });
     const use = built.engine.transcribe(new Float32Array(1600)).catch((error: unknown) => error);
     await Bun.sleep(10); // the load is out, waiting on the library
-    return { ...built, use, script, land: () => land() };
+    return { ...built, use, script, land: () => land(), fail: (error: Error) => fail(error) };
   };
 
   test('an engine cut off while it was starting: the next one starts after it has landed, freed its model and ended', async () => {
@@ -2316,6 +2369,27 @@ describe('two models are never held at once: a new load waits for the one that i
     expect(hosts).toHaveLength(2);
   });
 
+  test('a start that was given up and fails late does not cost the engine that has taken its place', async () => {
+    const waits: (() => void)[] = [];
+    const { engine, hosts, script, use, fail } = await cutOff((_wait, run) => {
+      waits.push(run);
+      return () => undefined;
+    });
+    void engine.unload();
+    const limit = waits.at(-1);
+    delete script.loadGate;
+    const next = engine.transcribe(new Float32Array(1600));
+    await Bun.sleep(10);
+    limit?.();
+    await next;
+    fail(new Error('The speech engine could not load: no such symbol'));
+    expect(await use).toMatchObject({ code: 'not_ready' });
+    expect(await engine.view()).toMatchObject({ state: 'ready', runtime: { kind: 'google' } });
+    await engine.unload();
+    expect((await engine.transcribe(new Float32Array(1600))).text).toBe('hello there');
+    expect(hosts).toHaveLength(3);
+  });
+
   test('a child stuck in a call holds nobody: the next use loads at once', async () => {
     const files = new Files();
     await install(rig({ files }).engine);
@@ -2328,5 +2402,127 @@ describe('two models are never held at once: a new load waits for the one that i
     turn.cancel();
     expect((await engine.transcribe(new Float32Array(1600))).text).toBe('hello there');
     expect(hosts).toHaveLength(2);
+  });
+});
+
+describe('a call that opens loads the models early (warm), and never beside an engine that is ending, an Install or a Remove', () => {
+  /** A Google engine whose free answers only when the test says so, being unloaded now; `most` is how many children stood open at a load. */
+  const ending = async () => {
+    const files = new Files();
+    await install(rig({ files }).engine);
+    const script: Script = {};
+    const built = rig({ files, script });
+    const most = { open: 0 };
+    script.onCall = request => {
+      if (request.kind === 'load') most.open = Math.max(most.open, built.hosts.filter(host => !host.terminated).length);
+    };
+    await built.engine.transcribe(new Float32Array(1600));
+    const first = built.hosts[0] as FakeGoogle;
+    const call = first.call.bind(first);
+    let freed = (): void => undefined;
+    const gate = new Promise<void>(resolve => (freed = resolve));
+    first.call = async request => {
+      if (request.kind === 'release') await gate;
+      return await call(request);
+    };
+    const gone = built.engine.unload();
+    const early = built.engine.warm().then(
+      () => 'loaded',
+      (error: VoiceEngineError) => error.code,
+    );
+    await Bun.sleep(10);
+    return { ...built, most, gone, early, freed: () => freed() };
+  };
+
+  test('during a free: it waits for it, then loads once, and the call after it finds the engine loaded', async () => {
+    const { engine, hosts, most, gone, early, freed } = await ending();
+    expect(hosts).toHaveLength(1);
+    freed();
+    await gone;
+    expect(await early).toBe('loaded');
+    expect((await engine.view()).loaded).toBe(true);
+    await engine.transcribe(new Float32Array(1600));
+    expect(hosts).toHaveLength(2);
+    expect(most.open).toBe(1);
+  });
+
+  test('an Install pressed while it waits for that free: it is refused, and only the Install loads', async () => {
+    const { engine, hosts, most, early, freed } = await ending();
+    const pressed = engine.install();
+    freed();
+    expect(await early).toBe('not_ready');
+    await pressed;
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'ready', loaded: false });
+    expect(hosts).toHaveLength(3); // the one that ended, the library test, the last test
+    expect(most.open).toBe(1);
+  });
+
+  test('a Remove pressed while it waits for that free: it is refused, nothing loads, and the files go', async () => {
+    const { engine, files, hosts, early, freed } = await ending();
+    const removing = engine.remove();
+    freed();
+    expect(await early).toBe('not_ready');
+    expect((await removing).state).toBe('not_installed');
+    expect(hosts).toHaveLength(1);
+    expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
+  });
+
+  test('an Install pressed while a Remove runs begins after it: everything is fetched again, and it ends ready', async () => {
+    const files = new Files();
+    await install(rig({ files }).engine);
+    const { engine, requested } = rig({ files });
+    const remove = files.remove.bind(files);
+    let letGo = (): void => undefined;
+    const held = new Promise<void>(resolve => (letGo = resolve));
+    files.remove = async file => {
+      await held;
+      await remove(file);
+    };
+    const removing = engine.remove();
+    const pressed = engine.install();
+    await Bun.sleep(10);
+    expect(requested).toEqual([]);
+    letGo();
+    await removing;
+    await pressed;
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'ready', runtime: { kind: 'google' } });
+    expect(requested).toContain(MODEL.url);
+  });
+
+  test.each([
+    ['google', GOOGLE_MODEL_ROLE],
+    ['google-small', GOOGLE_SMALL_MODEL_ROLE],
+  ] as const)('the engine that is loaded is the one that was picked: %s', async (choice, role) => {
+    const files = new Files();
+    for (const current of ['google', 'google-small'] as const)
+      await install(rig({ files, small: true, pick: { current } }).engine);
+    const pick: { current: GoogleChoice | undefined } = { current: choice === 'google' ? 'google-small' : 'google' };
+    const { engine, googleCalls } = rig({ native: true, nativeRuns: true, small: true, files, pick });
+    await engine.warm();
+    pick.current = choice;
+    googleCalls.length = 0;
+    await engine.warm();
+    expect(googleCalls.filter(call => call.kind === 'load').map(call => call.model)).toEqual([files.pathOf({ role })]);
+  });
+
+  test('the fast engine, cut off while it loads early: it frees its models and ends before the next load begins', async () => {
+    const files = new Files();
+    await install(rig({ files, native: true, nativeRuns: true }).engine);
+    let land = (): void => undefined;
+    const gate = new Promise<void>(resolve => (land = resolve));
+    const { engine, voices, speechCalls } = rig({ files, native: true, nativeRuns: true, voiceGate: () => gate });
+    const early = engine.warm().catch((error: VoiceEngineError) => error.code);
+    await Bun.sleep(10);
+    await engine.unload();
+    const next = engine.transcribe(new Float32Array(1600));
+    await Bun.sleep(10);
+    expect(voices).toHaveLength(1);
+    land();
+    expect(await early).toBe('not_ready');
+    expect((await next).text).toBe('built in words');
+    expect(voices.map(voice => voice.terminated)).toEqual([true, false]);
+    expect(speechCalls.map(call => call.kind)).toEqual(['load', 'release', 'load', 'transcribe']);
   });
 });

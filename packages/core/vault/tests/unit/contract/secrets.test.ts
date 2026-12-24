@@ -57,6 +57,10 @@ describe('secret values', () => {
       value: 'sk-live-abcdef',
     });
     expect(PutSecretRequestSchema.safeParse({ name: 'TOKEN', value: 'sk-live-abcdef', extra: 1 }).success).toBe(false);
+    expect(PutSecretRequestSchema.parse({ name: 'TOKEN', value: 'made-up-words', onlyNew: true }).onlyNew).toBe(true);
+    expect(PutSecretRequestSchema.safeParse({ name: 'TOKEN', value: 'made-up-words', onlyNew: false }).success).toBe(
+      false,
+    );
   });
 });
 

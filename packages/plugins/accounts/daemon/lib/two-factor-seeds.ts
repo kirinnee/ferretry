@@ -18,7 +18,8 @@
  * seed is never written to disk before its commit, and nothing here returns one.
  */
 
-import type { AskId } from '@ferretry/core-asks/contract/v2';
+import { type AskId, clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { zonedWords } from '@ferretry/std';
 import { randomBytes } from 'node:crypto';
 import {
   type AccountId,
@@ -43,6 +44,7 @@ import {
   unpadInputValue,
 } from '../../contract/routes/index.ts';
 import type { AccountDirectory } from './accounts.ts';
+import { OWNER_ZONE } from './owner-zone.ts';
 import type { RedactionValueSource, SecretCipherPort } from './seal.ts';
 
 /** Why a seed was not staged or saved: an HTTP status, the code a client branches on, and the person's next step. */
@@ -439,16 +441,19 @@ export class TwoFactorSeedStages implements RedactionValueSource {
         'no session is running for the confirm item to go under: start one, or name one with --session <id>',
       );
     const target = await this.deps.accounts.seedTarget(accountId);
-    const at = new Date(this.deps.clock.nowMs()).toISOString().slice(11, 16);
+    const places = accountPlaceWords(target.places);
+    const at = zonedWords(this.deps.clock.nowMs(), OWNER_ZONE, true);
     // What the key says it is for (often the username) is not on the card: the app reads it from the stage.
     const context = [
+      `Asked by ${askedBy} on ${this.deps.hostName}, ${at}.`,
+      `Save to: ${places}`,
       ...(held.mismatch ? [TWO_FACTOR_SEED_CARD_MISMATCH_LINE] : []),
       'Password and code both come from this machine then: together they are one factor.',
     ];
     const id = await agenda.raise(sessionId, {
       stage: held.id,
-      subject: `Save automatic codes to ${accountPlaceWords(target.places)}?`,
-      why: `Asked by ${askedBy} on ${this.deps.hostName} at ${at} UTC. If you didn't just ask for this, Deny.`,
+      subject: 'Save automatic codes to an account?',
+      why: `Save automatic codes to ${clipAtWord(places, 70)}? Deny it if you didn't just ask for this.`,
       context: context.map(line => `- ${line}`).join('\n'),
       expiresAt: new Date(held.expiresAtMs).toISOString(),
     });

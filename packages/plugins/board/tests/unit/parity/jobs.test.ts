@@ -7,6 +7,7 @@ import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
 import manifest from '../../../manifest.ts';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { as, boot, makeTask } from '../../integration/daemon/harness.ts';
+import { triage } from '../work/fixtures.ts';
 
 /**
  * A machine with nothing installed, as the kernel's spawn surfaces it: Bun refuses to start a program it cannot find,
@@ -156,6 +157,52 @@ describe('jobs parity', () => {
 
     const read = await host.request('GET', `/v1/board/tasks/${task.id}`, { headers: as('owner') });
     expect(read.json<{ task: { assignee: string | null } }>().task.assignee).toBe(result.ferret);
+  });
+
+  test('his Start on a task a ferret was only assigned (under his triaged ask) starts it: at work, and the first turn says nothing of waiting', async () => {
+    const folder = '/work/badge';
+    const projects = fakeProjects({ folders: [folder] } as never);
+    const { ferrets, host, db } = await boot({ uses: { projects } });
+    const registered = await projects.register({ kind: 'existing-folder', path: folder });
+    if (!registered.ok) throw new Error(registered.error.message);
+    const project = registered.value;
+    await host.request('PUT', `/v1/board/projects/${project.id}/switch`, { body: { on: true }, headers: as('owner') });
+    await host.request('POST', `/v1/board/projects/${project.id}/lanes`, {
+      body: { action: 'propose', template: 'pr', renames: {} },
+      headers: { ...as('owner'), 'x-fy-request-id': crypto.randomUUID() },
+    });
+    ferrets.add({ id: ferretId('g0') });
+    ferrets.setState(ferretId('g0'), 'stopped');
+    const his = await makeTask(host, { projectId: project.id, assignee: 'g0' });
+    const triaged = await host.request('POST', `/v1/board/tasks/${his.id}/triage`, {
+      body: { triage: triage({ size: 'medium' }) },
+      headers: as('owner'),
+    });
+    expect(triaged.status).toBe(200);
+    const child = await makeTask(host, {
+      projectId: project.id,
+      parent: { id: his.id },
+      assignee: 'g0',
+      ask: { text: 'Make the badge green.', source: 'session:lead' },
+    });
+    const before = await host.request('GET', `/v1/board/tasks/${child.id}`, { headers: as('owner') });
+    expect(before.json<{ task: { work: { stage: string } } }>().task.work.stage).toBe('triage');
+
+    const started = await host.request('POST', `/v1/board/tasks/${child.id}/start`, { headers: as('owner') });
+    expect(started.status).toBe(200);
+    const startedFerret = started.json<{ ferret: string }>().ferret;
+
+    const read = await host.request('GET', `/v1/board/tasks/${child.id}`, { headers: as('owner') });
+    const card = read.json<{ task: { work: { stage: string }; assignee: string | null } }>().task;
+    expect(card.work.stage).toBe('work');
+    expect(card.assignee).toBe(startedFerret);
+    // The ferret list reads the ferret's focus: right after the Start it holds this task.
+    const focus = await db.read<{ task: string }>('SELECT task FROM focus_rows WHERE ferret = ?', [startedFerret]);
+    expect(focus.ok ? focus.value.map(row => JSON.parse(row.task)) : focus).toEqual([{ id: child.id }]);
+    const prompt = ferrets.starts.at(-1)?.prompt ?? '';
+    expect(prompt).toContain('moved it into its working lane');
+    expect(prompt).not.toContain('stays in New');
+    expect(prompt).not.toContain('waits');
   });
 
   test('J-0091 the work search no longer watches the board’s directory: Board hands Conversation its cards through search.sources, which re-indexes by identity', async () => {

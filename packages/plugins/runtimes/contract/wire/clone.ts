@@ -97,6 +97,8 @@ export const CloneReviewItemSchema = z.strictObject({
   needs: z.array(z.string()).optional(),
   /** A reason worth saying: a probable match, a duplicated link, a part that could not be compared. */
   note: z.string().optional(),
+  /** A repeat copy cannot write this one, whatever is chosen: it stays as it is here, and `note` says why. */
+  stays: z.literal(true).optional(),
 });
 export type CloneReviewItem = z.infer<typeof CloneReviewItemSchema>;
 
@@ -118,7 +120,7 @@ export type CloneReviewLogin = z.infer<typeof CloneReviewLoginSchema>;
  * The settings documents a copy merges key by key: three configuration files, and the machine's
  * `controls` (`agentControl.*`, `defaultRuntime`) as one keyed document.
  */
-export const CLONE_SETTINGS_DOCS = ['warden.yaml', 'learning.yaml', 'voice.yaml', 'controls'] as const;
+export const CLONE_SETTINGS_DOCS = ['warden.yaml', 'lessons.yaml', 'voice.yaml', 'controls'] as const;
 export const CloneSettingsDocSchema = z.enum(CLONE_SETTINGS_DOCS);
 export type CloneSettingsDoc = z.infer<typeof CloneSettingsDocSchema>;
 

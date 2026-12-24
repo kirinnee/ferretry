@@ -1,5 +1,5 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
-import { MAX_WHY, NOTICE_BUZZ_URGENCY, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
+import { NOTICE_BUZZ_URGENCY, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   type ApiResponse,
@@ -84,6 +84,7 @@ import { insightsLive } from './routes/insights-live.ts';
 import { commandInsightsAnswer } from './routes/command-insights.ts';
 import { CommandCostFiller } from './lib/analytics/command-costs.ts';
 import { COMMAND_COST_RULES_VERSION } from './lib/context/command-cost.ts';
+import { limitTitle, noticeWords } from './lib/notice-words.ts';
 import { commandCostJob, COMMAND_COSTS_JOB } from './jobs/command-costs.ts';
 import { foldCommandSource } from './lib/analytics/command-cost-source.ts';
 import { FillFoldStore } from './lib/analytics/fill-fold-store.ts';
@@ -275,8 +276,8 @@ export default implementDaemon(manifest, {
         await uses.asks.current()?.raise(
           {
             kind: 'notice',
-            title: text.title,
-            why: text.body.slice(0, MAX_WHY),
+            title: limitTitle(text.title, notice.login, notice.period),
+            ...noticeWords(text.body),
             urgency: NOTICE_BUZZ_URGENCY,
             about: { kind: 'machine' },
             raisedBy: 'daemon',
@@ -729,7 +730,13 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
-        'logins.changed': () => inner.invalidate(),
+        'logins.changed': ({ loginId, change }) => {
+          inner.invalidate();
+          quota.keysChanged();
+          // Its quota is known before anybody looks or works on it (docs/provider-quotas.md).
+          if (change === 'added') void quota.readAdded(loginId);
+        },
+        'vault.secrets-changed': () => void quota.readNewKeys(),
         // A ferret stopped while idle starts no `turn.ended`, so the index would wait for the 15 minute backstop to take its row: its
         // end is the signal. A revive (state not stopped, row held) is owed a pass too, to drop the old row.
         'ferrets.changed': change => ingestion.ferretChanged(change.ferret, change.state === 'stopped'),

@@ -26,6 +26,10 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
     flag: '--reason <text>',
     help: 'why you close a question the owner has not answered (the owner sees it as withdrawn)',
   },
+  {
+    flag: '--result <text>',
+    help: 'when the work is done: what came out. The item becomes this result and a Got it; the old words stay in its log',
+  },
   { flag: '--approve | --reject', help: 'answer a permission ask' },
   { flag: '--choice <label>', help: 'answer a multiple-choice ask with one option label' },
   { flag: '--yes | --no', help: 'answer a yes-or-no item' },
@@ -63,8 +67,14 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--by <time>', help: 'when it is needed: ISO, "in 3h" or a clock time like 17:00' },
   { flag: '--task <task>', help: 'the board task this item belongs to (F18 or &F18)' },
   { flag: '--offer-close', help: 'give the owner a "Done · closes <task>" button' },
+  { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
+  { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
   { flag: '--stage <stage>', help: 'what it needs from the owner now: explainer, question, plan, tracker or test' },
   { flag: '--json-file <path>', help: 'read these fields as JSON from a file, or - for stdin' },
+  {
+    flag: '-f, --file <path>',
+    help: 'the whole item as one file (type: todo, choice, form, long-form or got-it; topic: A12 or newTopic: "<title>"), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
+  },
 ];
 
 export default manifestFragment({
@@ -75,7 +85,7 @@ export default manifestFragment({
       options: [...SESSION, ...ADD_OPTIONS],
     }),
     verb('agenda answer <id> <text...>', {
-      summary: 'answer the owner on an item you raised: shown above its ask',
+      summary: 'gone: answer the owner by rewriting the item (answer: in the file, `agenda put`)',
       args: [ITEM_ID, { name: 'text', help: 'your answer to the owner, in words', variadic: true }],
       options: SESSION,
     }),
@@ -87,12 +97,18 @@ export default manifestFragment({
         { flag: '--tab <name>', help: 'print only this tab, exactly as written: main, body, or a tab of your own' },
         {
           flag: '--yaml',
-          help: 'print the whole item as one YAML file to edit, then write it back with `agenda patch`',
+          help: 'print the whole item as one YAML file to edit, then write it back with `agenda put`',
         },
       ],
     }),
     verb('agenda patch <id>', {
-      summary: 'replace an open item with the edited file `agenda show <id> --yaml` printed (words, options, tabs)',
+      summary: 'gone: it is now `agenda put`',
+      args: [ITEM_ID],
+      options: [...SESSION, { flag: '-f, --file <path>', help: 'unused' }],
+    }),
+    verb('agenda put <id>', {
+      summary:
+        'write the whole open item back: the edited file `agenda show <id> --yaml` printed (words, options, tabs)',
       args: [ITEM_ID],
       options: [
         ...SESSION,
@@ -100,9 +116,19 @@ export default manifestFragment({
           flag: '-f, --file <path>',
           help: 'the edited item file, or - for stdin; refused if the item changed since you read it',
         },
+        {
+          flag: '--still-true <fields>',
+          help: 'fields left word for word as they were that still hold, like premise,context (never all)',
+        },
       ],
     }),
     verb('agenda ls', { summary: 'list open items, oldest first', args: [], options: SESSION }),
+    verb('agenda all', {
+      summary:
+        'one page: your own open topics and the items on them (asked, and answered while you were busy), then your old-kind items',
+      args: [],
+      options: [],
+    }),
     verb('agenda history', { summary: 'show the resolution audit, newest first', args: [], options: SESSION }),
     verb('agenda snooze <id>', {
       summary: 'put an item away until later (owner): it leaves the list and comes back as new',

@@ -4,7 +4,7 @@ import type { AnswerInput, RaiseParsed } from '../../../contract/v2/index.ts';
 import { summaryOf } from './rows.ts';
 
 /** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
-const MAX_OPEN_PER_FERRET = 20;
+export const MAX_OPEN_PER_FERRET = 20;
 /** At most this many versions are kept of an open ask (PLAN §2.1). */
 export const MAX_VERSIONS = 20;
 
@@ -116,7 +116,14 @@ export const pruneVersions = (id: number): Statement => ({
 });
 
 /** One version row (the words as they stood) and the prune that keeps the last {@link MAX_VERSIONS}. */
-export const insertVersion = (id: number, version: number, at: string, input: RaiseParsed): Statement[] => [
+export const insertVersion = (
+  id: number,
+  version: number,
+  at: string,
+  input: RaiseParsed,
+  /** More keys of the row's JSON (the fact that an item is finished). A reader that does not know a key ignores it. */
+  extra: Record<string, unknown> = {},
+): Statement[] => [
   {
     sql: 'INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)',
     params: [
@@ -133,6 +140,9 @@ export const insertVersion = (id: number, version: number, at: string, input: Ra
         options: input.options,
         urgency: input.urgency,
         tabs: input.tabs,
+        kind: input.kind,
+        fields: input.fields,
+        ...extra,
       }),
     ],
   },
@@ -140,9 +150,15 @@ export const insertVersion = (id: number, version: number, at: string, input: Ra
 ];
 
 /** The ferret re-worded its standing ask: replace the words in place, one version up, only if nobody moved it first. */
-export const replaceWording = (id: number, version: number, input: RaiseParsed): Statement => ({
+export const replaceWording = (
+  id: number,
+  version: number,
+  input: RaiseParsed,
+  /** The ferret answered the owner in the same write: the turn is the owner's again. */
+  backToOwner = false,
+): Statement => ({
   sql: `UPDATE asks SET title = ?, why = ?, recommendation = ?, how_to_resolve = ?, context = ?, options_json = ?, fields_json = ?,
-        urgency = ?, summary = ?, wording = ?, version = version + 1 WHERE id = ? AND version = ? AND state = 'open'`,
+        urgency = ?, summary = ?, wording = ?${backToOwner ? ", waiting = 'owner'" : ''}, version = version + 1 WHERE id = ? AND version = ? AND state = 'open'`,
   params: [
     input.title,
     input.why,
@@ -157,6 +173,28 @@ export const replaceWording = (id: number, version: number, input: RaiseParsed):
     id,
     version,
   ],
+  expectChanges: 1,
+});
+
+/**
+ * Before an item is finished, every version row that does not say what shape it had (older rows, and rows of the program of today) is told
+ * it: its kind and its form fields. The Log then draws each old version as the question it was, not as the notice the item became.
+ */
+export const backfillVersionShape = (id: number, kind: string, fieldsJson: string | null): Statement => ({
+  sql: "UPDATE ask_versions SET content_json = json_set(content_json, '$.kind', ?, '$.fields', json(?)) WHERE ask_id = ? AND json_extract(content_json, '$.kind') IS NULL",
+  params: [kind, fieldsJson ?? 'null', id],
+});
+
+/**
+ * The ferret finished an item: it becomes a notice (a Got it) carrying the result, open and waiting on the owner, quiet. His answer stays in
+ * the feed (`ask_acts`), the old words in the version row before this one. Only an open or answered row of a kind a ferret raises.
+ */
+export const finishAsk = (id: number, version: number, input: RaiseParsed): Statement => ({
+  sql: `UPDATE asks SET kind = 'notice', why = ?, recommendation = NULL, how_to_resolve = ?, context = NULL, options_json = NULL, fields_json = NULL,
+        state = 'open', waiting = 'owner', snoozed_until = NULL, closed_at = NULL, close_reason = NULL, answer_json = NULL, answered_by = NULL,
+        urgency = ?, summary = ?, wording = ?, version = version + 1
+        WHERE id = ? AND version = ? AND state IN ('open', 'answered') AND kind NOT IN ('topic', 'agenda', 'input', 'permission')`,
+  params: [input.why, input.howToResolve ?? null, input.urgency, summaryOf(input.why), wordingOf(input), id, version],
   expectChanges: 1,
 });
 

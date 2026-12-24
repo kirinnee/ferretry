@@ -1,22 +1,13 @@
 import { THIRD_HARNESS_KEY } from '@ferretry/core-ferrets/contract/testing';
 import { describe, expect, test } from 'bun:test';
 import { harnessOfSubject, keysOfSubject } from '../../../app/features/add-login-panel.tsx';
-import {
-  HARNESSES,
-  loginGroups,
-  scopeOfHarnesses,
-  suggestLoginId,
-  terminalBadge,
-} from '../../../app/lib/logins-view.ts';
+import { HARNESSES, loginGroups, scopeOfHarnesses, suggestLoginId } from '../../../app/lib/logins-view.ts';
 import { lockedSummary } from '../../../app/lib/locked-summary.ts';
 import { login, loginList } from '../cli/fakes.ts';
 
 /** RUNTIMES PLAN U4b (Logins): the app never reads a harness it has no row for as Claude Code. */
 describe('the app with a harness Logins has no behaviour for', () => {
-  test('refuses to name its terminal command or to suggest a login id from it', () => {
-    expect(() => terminalBadge(login({ harness: THIRD_HARNESS_KEY, sharedWithTerminal: true }))).toThrow(
-      `${THIRD_HARNESS_KEY} is not supported here`,
-    );
+  test('refuses to suggest a login id from it', () => {
     expect(() => suggestLoginId(THIRD_HARNESS_KEY, 'work', new Set())).toThrow(
       `${THIRD_HARNESS_KEY} is not supported here`,
     );

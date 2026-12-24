@@ -40,6 +40,8 @@ export interface WindowEndsDeps {
   readonly board: WindowBoard;
   readonly wake: WakeSender;
   readonly clock: Clock;
+  /** How the Board says the task ended (`undefined`: not ended or cannot tell): a dropped or superseded task is told nothing more. */
+  readonly taskEnd?: (task: string) => Promise<'dropped' | 'done' | 'superseded' | 'rests' | undefined>;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
@@ -79,7 +81,9 @@ export class WindowEnds {
       reason = toldWords(told);
       await this.deps.store.told(end.task, end.generation, reason);
     }
-    if (end.notify) {
+    // A task dropped or superseded since the window ended is not worth a message (every message costs the lead a turn); a done one is.
+    const over = end.notify ? await this.deps.taskEnd?.(end.task).catch(() => undefined) : undefined;
+    if (end.notify && over !== 'dropped' && over !== 'superseded') {
       const sent = await this.deps.wake.send(
         end.lead as FerretId,
         endSendId(end.task, end.generation),

@@ -258,6 +258,41 @@ describe('who draws an ask’s own part', () => {
     expect(askFromOf(full(9, { from: 'f2' }), names)).toEqual({ ferret: 'f2', ferretName: 'F2' });
   });
 
+  it('draws MCP’s repository-files approval in the plan slot (replacing Approve/Reject), the evening list as details, and nothing for its other asks', () => {
+    const repo = { ...full(10), raiser: 'mcp', raiseKey: 'mcp.repo-files:' + 'a'.repeat(24) };
+    const drawn = askRendererFor(repo, from);
+    expect(drawn?.key).toBe('ask:overnight-sign-ins');
+    expect(drawn?.slot).toBe('plan');
+    const forms = askFormFor('d1', repo, from);
+    expect(forms.details).toBeUndefined();
+    expect((forms.planForm as ReactElement<{ rendererKey: string }>).props.rendererKey).toBe('ask:overnight-sign-ins');
+    const evening = askFormFor('d1', { ...full(11), raiser: 'mcp', raiseKey: 'mcp.evening:2026-12-23' }, from);
+    expect(evening.planForm).toBeUndefined();
+    expect(evening.details).toBeDefined();
+    // "Sign in again" has no card: its own words (where to sign in) are the page's to draw.
+    expect(askRendererFor({ ...full(12), raiser: 'mcp', raiseKey: 'mcp.sign-in:example:1' }, from)).toBeUndefined();
+    // The raiser still decides: another plugin's ask with that key gets no MCP slot.
+    expect(askRendererFor({ ...repo, raiser: 'vault' }, from)).toBeUndefined();
+    expect(askRendererFor({ ...repo, raiser: undefined }, from)).toBeUndefined();
+  });
+
+  it('draws Loops’ card in the plan slot for its watch and stopped-loop items only; every other Loops key keeps the ordinary buttons', () => {
+    for (const raiseKey of ['loops.watch:F12:' + 'a'.repeat(64), 'loops.held:F12:g1:3']) {
+      const item = { ...full(20), raiser: 'loops', raiseKey };
+      const drawn = askRendererFor(item, from);
+      expect(drawn?.key).toBe('ask:loops');
+      expect(drawn?.slot).toBe('plan');
+      expect((askFormFor('d1', item, from).planForm as ReactElement<{ rendererKey: string }>).props.rendererKey).toBe(
+        'ask:loops',
+      );
+    }
+    // an old trip item, a closed-watch note or any other key of Loops: no card, so the buttons stay
+    for (const raiseKey of ['loops.trip:F12:g1:3', 'loops.watch-closed:F12:x:1', 'loops.other:1'])
+      expect(askRendererFor({ ...full(21), raiser: 'loops', raiseKey }, from)).toBeUndefined();
+    // the raiser still decides
+    expect(askRendererFor({ ...full(22), raiser: 'vault', raiseKey: 'loops.held:F12:g1:3' }, from)).toBeUndefined();
+  });
+
   it('draws nothing for a Vault ask of another kind', () => {
     expect(askRendererFor({ ...full(4), type: 'task' as const, raiser: 'vault' }, from)).toBeUndefined();
   });
@@ -277,5 +312,26 @@ describe('who draws an ask’s own part', () => {
     expect(input.planForm).toBeUndefined();
     expect((input.inputForm as ReactElement<{ rendererKey: string }>).props.rendererKey).toBe('ask:input');
     expect(askFormFor('d1', full(7), from)).toEqual({});
+  });
+});
+
+describe('a row whose summary is its title', () => {
+  it('says the title once (an item that leaves out about and need has the title as its stand-in)', async () => {
+    const root = await draw(
+      <AskRowView
+        from="Ms-1"
+        onOpen={() => {}}
+        row={row(7, { title: 'Water the ferns', summary: 'Water the ferns' })}
+      />,
+    );
+    expect(root.querySelector('.fy-ask-row__title')?.textContent).toBe('Water the ferns');
+    expect(root.querySelector('.fy-ask-row__summary')).toBeNull();
+  });
+
+  it('still shows a summary that says something else', async () => {
+    const root = await draw(
+      <AskRowView from="Ms-1" onOpen={() => {}} row={row(8, { title: 'Water the ferns', summary: 'Two cups each' })} />,
+    );
+    expect(root.querySelector('.fy-ask-row__summary')?.textContent).toBe('Two cups each');
   });
 });

@@ -42,6 +42,8 @@ interface InstructionSection {
   readonly on: boolean;
   /** How the owner turns it on; absent when it already is. */
   readonly turnOn?: string;
+  /** Only Agenda mode: this ferret is a helper, and reports to its lead instead. */
+  readonly forHelper?: true;
 }
 
 export interface InstructionsReport {
@@ -67,6 +69,8 @@ export function instructionsReport(environment: Readonly<Record<string, string |
   const sections = SECTIONS.map(section => {
     // Exactly the wrapper's own test: a section is in the prompt only when its variable is `1`.
     const on = environment[section.env] === '1';
+    if (section.id === 'agenda' && environment[SUB_FERRET_ENV] === '1')
+      return { id: section.id, label: section.label, on, forHelper: true as const };
     return {
       id: section.id,
       label: section.label,
@@ -83,6 +87,14 @@ export function instructionsReport(environment: Readonly<Record<string, string |
   };
 }
 
+/**
+ * Agenda mode has no text of its own at launch (its old words taught verbs 5.0 does not have). What the switch does: the chat draws
+ * the ferret's agenda line, and the reminder at the end of a turn says to raise an item (on) or send a notice (off). It is not a
+ * permission and it withholds no instruction: the Asks instructions (asks.md, notify.md) reach a lead whatever it says.
+ */
+const AGENDA_ON_NOTE =
+  ' (the chat draws its agenda line; the reminder at the end of a turn says to raise an item. Not a text of its own)';
+
 /** The report as a ferret or a person reads it. */
 export function renderInstructionsReport(report: InstructionsReport, binary: string): string {
   if (!report.inFerret)
@@ -91,7 +103,11 @@ export function renderInstructionsReport(report: InstructionsReport, binary: str
     return `This process was not handed ferret ${report.sessionId ?? ''}'s section switches (a Codex tools server is not). Run \`${binary} instructions\` in your own shell instead.`;
   const heading = `Sections ferret ${report.sessionId ?? ''} launched with${report.mode === undefined ? '' : ` (${report.mode})`}:`;
   const lines = report.sections.map(section =>
-    section.on ? `  ✓ ${section.label}: on` : `  ✗ ${section.label}: off. ${section.turnOn ?? ''}`,
+    section.forHelper === true
+      ? `  ✗ ${section.label}: not for a helper; report to your lead`
+      : section.on
+        ? `  ✓ ${section.label}: on${section.id === 'agenda' ? AGENDA_ON_NOTE : ''}`
+        : `  ✗ ${section.label}: off. ${section.turnOn ?? ''}`,
   );
   return [
     heading,

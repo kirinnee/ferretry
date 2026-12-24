@@ -268,7 +268,7 @@ function world(
   };
 }
 
-const TOLD = 'did not answer a nudge or an interrupt';
+const TOLD = /does not answer(, so the Warden stopped it|\. The Warden did not stop it)/u;
 
 describe('a ferret that ignores Escape', () => {
   it('should be nudged, interrupted, then stopped as the Warden, and its lead told once', async () => {
@@ -286,7 +286,7 @@ describe('a ferret that ignores Escape', () => {
     should(w.asked.map(request => (request as { key: string }).key)).eql(['Escape']);
     should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
     should((await w.typedTo('f1')).filter(text => text === INTERRUPT_MESSAGE)).have.length(1);
-    const told = (await w.typedTo('boss')).filter(text => text.includes(TOLD));
+    const told = (await w.typedTo('boss')).filter(text => TOLD.test(text));
     should(told).have.length(1);
     should(told[0]).containEql('the Warden stopped it');
     should(told[0]).containEql('fy resume f1');
@@ -349,7 +349,7 @@ describe('a ferret that ignores Escape', () => {
     // Assert
     should(w.pressed).eql([]);
     should(w.ferrets.stops).eql([]);
-    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).eql([]);
   });
 
   it('should only tell the lead, and never stop it, when mayActAlone.kill is off', async () => {
@@ -363,7 +363,7 @@ describe('a ferret that ignores Escape', () => {
     // Assert
     should(w.pressed).eql(['f1']);
     should(w.ferrets.stops).eql([]);
-    const told = (await w.typedTo('boss')).filter(text => text.includes(TOLD));
+    const told = (await w.typedTo('boss')).filter(text => TOLD.test(text));
     should(told).have.length(1);
     should(told[0]).containEql('The Warden did not stop it');
     should(told[0]).containEql('fy stop f1');
@@ -384,7 +384,7 @@ describe('a ferret that ignores Escape', () => {
     // Assert
     should(w.ferrets.stops).eql([]);
     should(w.pressed).eql(['f1']);
-    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).eql([]);
     should((await w.state()).recoveryEpisodes ?? {}).eql({});
   });
 
@@ -406,7 +406,7 @@ describe('a ferret that ignores Escape', () => {
     should(w.pressed).eql(['f1', 'f1']);
     should((await w.typedTo('f1')).filter(text => text === REFLEX_NUDGE_MESSAGE)).have.length(2);
     should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
-    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).have.length(1);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
   });
 
   it('should tell the owner quietly, not a lead, when it has none', async () => {
@@ -435,7 +435,7 @@ describe('a ferret that ignores Escape', () => {
 
     // Assert
     should(w.ferrets.stops).eql([]);
-    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).eql([]);
     should((await w.state()).recoveryEpisodes ?? {}).eql({});
   });
 
@@ -450,7 +450,7 @@ describe('a ferret that ignores Escape', () => {
     // Assert
     should(w.ferrets.stops).eql([]);
     should((await w.typedTo('f1')).filter(text => text === INTERRUPT_MESSAGE)).eql([]);
-    const told = (await w.typedTo('boss')).filter(text => text.includes('could not interrupt it'));
+    const told = (await w.typedTo('boss')).filter(text => text.includes('could not press Escape for it'));
     should(told).have.length(1);
   });
 
@@ -494,7 +494,7 @@ describe('a ferret that ignores Escape', () => {
     const w = world({ config: { enabled: true, mayActAlone: { kill: false } } });
     await w.pass(40 * 60);
     await w.sweep();
-    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).have.length(1);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
 
     // Act: the daemon restarts, a day and an hour passes
     w.restart();
@@ -504,7 +504,7 @@ describe('a ferret that ignores Escape', () => {
 
     // Assert
     should(w.ferrets.stops).eql([]);
-    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).have.length(1);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
   });
 
   it('should not act on a ferret whose surfaces it cannot prove are not the owner’s', async () => {
@@ -553,7 +553,7 @@ it('conditionally stops and ordinarily resumes once, ending the episode while it
   await w.pass(5 * 60);
   should((await w.state()).recoveryRestarts).eql(before);
   should(w.ferrets.resumes.filter(r => r.ferret === 'f1')).have.length(1);
-  should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
+  should((await w.typedTo('boss')).filter(text => TOLD.test(text))).eql([]);
 });
 
 it.each(['machine', 'login', 'folder', 'unreadable', 'cause', 'owner-stop'] as const)(
@@ -567,9 +567,7 @@ it.each(['machine', 'login', 'folder', 'unreadable', 'cause', 'owner-stop'] as c
     should(w.ferrets.stops).have.length(stopped ? 1 : 0);
     const told = await w.typedTo('boss');
     should(told).have.length(1);
-    should(told[0]).containEql(
-      stopped ? 'guarded restart is unknown' : 'left f1 running because its restart prerequisites were refused',
-    );
+    should(told[0]).containEql(stopped ? 'guarded restart is unknown' : 'did not restart f1: it was not safe to do so');
   },
 );
 

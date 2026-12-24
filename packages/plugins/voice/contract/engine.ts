@@ -203,6 +203,11 @@ export interface VoiceEngineApi {
   transcribe(samples: Float32Array): Promise<VoiceTranscription>;
   /** Begins a turn that is heard as it is spoken. Loads the models first if they are not in memory. */
   openTurn(): Promise<VoiceTurn>;
+  /**
+   * A call is opening: loads the models into memory before its first sound. Refused (`not_ready`) while an Install or a Remove runs:
+   * nobody waits for this load, so it never gets in the way of one.
+   */
+  warm(): Promise<void>;
   /** Where the voice is in 16 kHz mono samples (Silero VAD), for the pause that ends a turn. */
   detectSpeech(samples: Float32Array): Promise<readonly VoiceSpan[]>;
 }

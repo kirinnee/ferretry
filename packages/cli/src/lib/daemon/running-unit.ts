@@ -29,6 +29,8 @@ export interface RunningUnit {
   /** The unit's name: `fy5.service`. */
   readonly unit: string;
   readonly killMode: UnitKillMode;
+  /** The pid the run record names, and the unit's MainPID: the one process this unit holds. */
+  readonly pid: number;
 }
 
 const USER_MANAGER = /\/user@\d+\.service\//u;
@@ -68,5 +70,5 @@ export async function findRunningUnit(reads: RunningUnitReads, home: string): Pr
   if (propertyOf(shown, 'MainPID') !== String(run.pid)) return undefined;
   const pinned = pinnedHome(propertyOf(shown, 'Environment') ?? '');
   if (pinned !== undefined && resolve(pinned) !== resolve(home)) return undefined;
-  return { unit, killMode: killModeOf(propertyOf(shown, 'KillMode')) };
+  return { unit, killMode: killModeOf(propertyOf(shown, 'KillMode')), pid: run.pid };
 }

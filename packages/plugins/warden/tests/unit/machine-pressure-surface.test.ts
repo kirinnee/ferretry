@@ -63,7 +63,7 @@ describe('a disk-pressure notice, read back from Asks', () => {
     const open = await w.agenda.openMachineNotices();
     expect(open).toHaveLength(1);
     expect(open[0]?.title).toContain('disk is nearly full');
-    expect(open[0]?.why).toContain('holding automatic ferret starts');
+    expect(open[0]?.why).toContain('holding new automatic ferret starts');
 
     await w.notice.sync(healthy, {});
     w.advance(MACHINE_PRESSURE_END_AFTER_MS);

@@ -539,7 +539,7 @@ export class RelayPairingRefusedError extends Error {
   readonly reason = PAIRING_REFUSED_REASON;
   constructor() {
     // The remedy is the direct route's own, because the cause is deliberately unknowable here.
-    super('this pairing code is wrong, expired or already spent');
+    super('this pairing code is wrong, expired, already spent or ended by a newer code');
     this.name = 'RelayPairingRefusedError';
   }
 }

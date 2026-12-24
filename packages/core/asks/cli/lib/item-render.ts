@@ -1,3 +1,4 @@
+import { ANSWER_ON_ITEM } from '../../contract/snapshot/agenda-message.ts';
 import { clipText } from '../../contract/v2/text.ts';
 import {
   type AgendaDirection,
@@ -116,7 +117,7 @@ function itemLines(item: AgendaItem, now?: string): string[] {
     lines.push(...restingLines(item, now));
   } else if (agendaInDiscussion(item)) {
     lines.push(
-      `${INDENT}${restedPrefix(item, now)}ferret's turn: the owner wrote about this — \`agenda answer\` it, or \`agenda done\` it ${item.askedAt ?? ''}`.trimEnd(),
+      `${INDENT}${restedPrefix(item, now)}ferret's turn: the owner wrote about this — rewrite it with \`agenda put\`, ${ANSWER_ON_ITEM}, or \`agenda done\` it ${item.askedAt ?? ''}`.trimEnd(),
     );
   } else if (item.waitingOn !== undefined) {
     lines.push(
@@ -157,11 +158,11 @@ function restingLines(item: AgendaItem, now: string | undefined): string[] {
   const rested = `resting${age === '' ? '' : ` ${age}`} (since ${view.since})`;
   if (view.sub === 'working') {
     return [
-      `${INDENT}${rested}, working: ${compact(item.resting?.why ?? '', SHORT_WIDTH)} — \`agenda answer ${item.id} "<text>"\` when you need the owner, \`agenda done ${item.id}\` when nothing more is expected`,
+      `${INDENT}${rested}, working: ${compact(item.resting?.why ?? '', SHORT_WIDTH)} — \`agenda put ${item.id}\` when you need the owner, \`agenda done ${item.id}\` when nothing more is expected`,
     ];
   }
   return [
-    `${INDENT}${rested}, waiting on you: the owner replied — \`agenda answer ${item.id} "<text>"\` brings it back to their list, \`agenda done ${item.id}\` when nothing more is expected`,
+    `${INDENT}${rested}, waiting on you: the owner replied — \`agenda put ${item.id}\` ${ANSWER_ON_ITEM} brings it back to their list, \`agenda done ${item.id}\` when nothing more is expected`,
   ];
 }
 

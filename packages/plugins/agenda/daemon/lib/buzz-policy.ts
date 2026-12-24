@@ -13,7 +13,7 @@ import { agendaStopBuzzTag } from '../../contract/index.ts';
 import { isCardAsk } from './card-ask.ts';
 
 /** The longest ferret name a stop's title carries whole; the count after it must survive a lock screen. */
-const STOPPED_NAME_LENGTH = 24;
+const STOPPED_NAME_LENGTH = 15;
 
 export type { BuzzWords };
 

@@ -26,7 +26,12 @@ import {
   VerdictRequestSchema,
 } from './rounds.ts';
 import { LoopRowSchema } from './wire.ts';
-import { WatchApproveRequestSchema, WatchRowSchema, WatchStartRequestSchema } from './watch-wire.ts';
+import {
+  WatchApproveRequestSchema,
+  WatchRowSchema,
+  WatchStartRequestSchema,
+  WatchStopRequestSchema,
+} from './watch-wire.ts';
 
 /** Words and a few numbers: bounded far below the daemon's own ceiling. */
 const text = <Request extends z.ZodType>(request: Request) => ({ request, maxBytes: MAX_TEXT_BODY_BYTES });
@@ -113,5 +118,9 @@ export const LoopsEndpoints = endpoints({
     response: WatchRowSchema,
     names: task,
   }),
-  stopWatch: endpoint('POST /v1/watches/:task/stop', { response: WatchRowSchema, names: task }),
+  stopWatch: endpoint('POST /v1/watches/:task/stop', {
+    ...text(WatchStopRequestSchema),
+    response: WatchRowSchema,
+    names: task,
+  }),
 });

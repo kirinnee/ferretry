@@ -101,6 +101,11 @@ export default definePlugin({
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
+      // His tick on a step of an item's current round (the owner's only): moves no version and is no answer. Applied once per request id.
+      route('PUT /v1/agendas/:id/ticks', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
       // The owner's (or a lead's) reply to the current round: the asks service's exactly-once answer, after the check that it fits the round.
       route('POST /v1/agendas/:id/answer', {
         ...read,

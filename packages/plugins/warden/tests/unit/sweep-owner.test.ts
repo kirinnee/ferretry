@@ -55,9 +55,12 @@ describe('a sweep raises the owner’s card', () => {
       reason: 'jev',
       notice: true,
       ping: true,
-      title: 's1 can resume now',
-      why: 'Jev could not answer “Did it finish on purpose?” surely enough (42% sure, below your bar).',
+      title: 'A ferret can resume now',
+      why: 'Warden took a first look and could not settle it. Please have a look.',
     });
+    should(JSON.stringify(subject.raises[0]?.request)).containEql(
+      'Jev could not answer “Did it finish on purpose?” surely enough (42% sure, below your bar).',
+    );
     // Self-contained: the facts the daemon saw and Jev's own answers are on the card.
     should(JSON.stringify(subject.raises[0]?.request)).containEql(
       'What the daemon saw: Is the agent program running: no; Is it out of quota, or is its provider down: yes.',
@@ -104,7 +107,8 @@ describe('a sweep raises the owner’s card', () => {
       why: 'not_judgeable',
       confidence: 0,
     });
-    should(subject.raises[0]?.request).match({ reason: 'jev', why: 'Jev does not judge this kind of flag.' });
+    should(subject.raises[0]?.request).match({ reason: 'jev' });
+    should(subject.raises[0]?.request.context).containEql('Jev does not judge this kind of flag.');
   });
 
   it('should raise nothing while investigations can follow', async () => {

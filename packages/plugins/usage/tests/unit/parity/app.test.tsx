@@ -438,7 +438,7 @@ describe('usage parity · Model pricing and the session surface', () => {
     const view = await mount(asElement(half.panels.insights({ subject: 'root' })));
     await settle();
     expect(view.container.textContent).toContain('This session$43.51');
-    expect(view.container.textContent).toContain('With children$48.51');
+    expect(view.container.textContent).toContain('With childrenAt least $48.51');
     expect(client.calls.some(call => call.query?.session === 'root')).toBe(true);
     await view.unmount();
   });

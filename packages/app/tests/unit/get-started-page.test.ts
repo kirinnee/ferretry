@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { stampGetStarted } from '@ferretry/std';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -113,7 +114,7 @@ describe('S14 the get-started page', () => {
     expect(emitted).toHaveLength(1);
     expect(emitted[0]?.fileName).toBe('get-started/index.html');
     expect(emitted[0]?.type).toBe('asset');
-    expect(emitted[0]?.source).toBe(page.replaceAll('%FY_RELEASE_VERSION%', release.version));
+    expect(emitted[0]?.source).toBe(stampGetStarted(page, release.version, undefined));
     expect(emitted[0]?.source).not.toContain('%FY_RELEASE_VERSION%');
   });
 

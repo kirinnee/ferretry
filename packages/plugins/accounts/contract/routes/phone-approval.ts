@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { SignInIdSchema, TwoFactorIdSchema } from './account-ids.ts';
 import { AccountRefSchema, PushAppSchema, TWO_FACTOR_LABEL_MAX_LENGTH } from './accounts.ts';
-import { MAX_TITLE as MAX_AGENDA_SUBJECT_LENGTH } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { PhoneApprovalIdSchema as ContractPhoneApprovalIdSchema } from '../wire.ts';
 import { InstantSchema } from './foreign.ts';
 import { InputFieldElementSchema } from './foreign.ts';
@@ -236,13 +236,17 @@ export interface PhoneApprovalWords {
   /** The line every card ends with. */
   readonly warning: string;
   /**
-   * The agenda item's subject: what an app that does not know these cards shows. Never the number, and never the
-   * account's label or username: agenda text is every ferret's to read, so it names the place ("your account on
-   * company.okta.com"); the card draws the account from the approval, read on a person's route.
+   * What the agenda item says the ferret wants, to follow its name in the title ("Willow needs a phone approval"). Never the
+   * number, and never the account's label or username: agenda text is every ferret's to read, so it names the place only; the
+   * card draws the account from the approval, read on a person's route.
    */
-  readonly subject: string;
-  /** The agenda item's `why`, by place only like {@link subject}: "Your account on company.okta.com." */
+  readonly ferretDoes: string;
+  /** The agenda item's `why`, by place only: "Approve only if you expected a sign-in on company.okta.com." */
   readonly agendaWhy: string;
+  /** The place whole ("on company.okta.com", "in a terminal"): the first detail of the item, where `agendaWhy` may have cut it. */
+  readonly place: string;
+  /** The whole details line about the sign-in: "The sign-in is on okta.com." or, when Ferretry does not know it, "Ferretry does not know this sign-in, on okta.com." Never the account. */
+  readonly placeLine: string;
 }
 
 /** What a card says under a number read from the element the ferret pointed at. */
@@ -253,9 +257,6 @@ export const PHONE_APPROVAL_TITLE = 'Approve on your phone';
 
 /** The line every approve-on-phone card carries. */
 export const PHONE_APPROVAL_WARNING = 'Never use a number a ferret tells you.';
-
-const cut = (text: string, maximum: number): string =>
-  text.length <= maximum ? text : `${text.slice(0, maximum - 1).trimEnd()}…`;
 
 const hostOf = (origin: string | undefined): string | undefined => {
   if (origin === undefined) return undefined;
@@ -315,8 +316,6 @@ export function phoneApprovalWords(
       ? undefined
       : NO_NUMBER_WORDS[terminal ? 'terminal' : (approval.numberMissing ?? 'none-found')];
   const pointed = number?.from === 'pointed';
-  const placed = known === undefined ? who : `your account ${place}`;
-  const subject = cut(`Approve on your phone: ${placed}`, MAX_AGENDA_SUBJECT_LENGTH);
   return {
     title: PHONE_APPROVAL_TITLE,
     who,
@@ -325,7 +324,9 @@ export function phoneApprovalWords(
     ...(pointed ? { numberSource: PHONE_APPROVAL_POINTED_SOURCE } : {}),
     ...(noNumber === undefined ? {} : { noNumber }),
     warning: PHONE_APPROVAL_WARNING,
-    subject,
-    agendaWhy: cut(`${placed.charAt(0).toUpperCase()}${placed.slice(1)}.`, MAX_AGENDA_SUBJECT_LENGTH),
+    ferretDoes: 'needs a phone approval',
+    agendaWhy: `Approve only if you expected a sign-in ${terminal || host === undefined ? place : `on ${clipAtWord(host, 70)}`}.`,
+    place,
+    placeLine: account === undefined ? `Ferretry does not know this sign-in, ${place}.` : `The sign-in is ${place}.`,
   };
 }

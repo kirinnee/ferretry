@@ -9,9 +9,9 @@
  * Pure: strings in, strings out. Which values go in is the caller's decision.
  */
 import { launchFlagsKept } from '../../contract/index.ts';
-import { CODEX_COMPACT_PROMPT_KEY } from './compact-prompt.ts';
+import { compactPromptArguments } from './compact-prompt.ts';
 import { startupModelArguments } from './startup.ts';
-import { tomlInline, tomlString } from './toml.ts';
+import { tomlInline } from './toml.ts';
 
 /** A TOML basic string, for a value a Codex `-c` override carries. */
 const tomlBasicString = (value: string): string => `"${value.replace(/[\\"]/gu, character => `\\${character}`)}"`;
@@ -51,8 +51,14 @@ export interface CodexLaunchParts {
   readonly fast?: boolean;
   /** Where to compact the conversation, in tokens. Absent leaves Codex's own trigger in charge. */
   readonly compactAt?: number;
-  /** The prompt Codex summarises with at a compaction. It REPLACES Codex's own, so it must still ask for the summary. Absent leaves Codex's own in charge. */
-  readonly compactPrompt?: string;
+  /** The file with the prompt Codex summarises with at a compaction; it must be there. Absent leaves Codex's own prompt in charge. */
+  readonly compactPromptFile?: string;
+  /**
+   * The flags of the model provider and key the login has of its own, in front of everything else, as its runtime's wrapper places
+   * them: the profile's settings and every flag the launch sets win over them. Absent adds nothing, so the argv of every other login
+   * is the one it always had, to the byte.
+   */
+  readonly providerFlags?: readonly string[];
   /**
    * The settings items' launch flags (`launchFlagsKept`, the ones the launch decides already dropped by it): placed BEFORE
    * every argument the launch sets, so the model, effort, tier, trigger and fixed layer all win over them.
@@ -94,6 +100,7 @@ export function buildCodexLaunchArgv(parts: CodexLaunchParts): readonly string[]
     parts.executable,
     ...(parts.resume === undefined ? [] : [CODEX_RESUME, parts.resume]),
     ...(parts.remote === undefined ? [] : [CODEX_REMOTE, parts.remote]),
+    ...(parts.providerFlags ?? []),
     ...launchFlagsKept(parts.settingsFlags ?? []),
     ...(parts.model === undefined ? [] : startupModelArguments(parts.model)),
     ...effortLaunchArguments(parts.effort),
@@ -101,9 +108,7 @@ export function buildCodexLaunchArgv(parts: CodexLaunchParts): readonly string[]
       ? []
       : ['-c', `${CODEX_TIER_KEY}=${tomlBasicString(parts.fast ? CODEX_TIER.fast : CODEX_TIER.standard)}`]),
     ...(parts.compactAt === undefined ? [] : ['-c', `${CODEX_COMPACT_KEY}=${parts.compactAt}`]),
-    ...(parts.compactPrompt === undefined
-      ? []
-      : ['-c', `${CODEX_COMPACT_PROMPT_KEY}=${tomlString(parts.compactPrompt)}`]),
+    ...(parts.compactPromptFile === undefined ? [] : compactPromptArguments(parts.compactPromptFile)),
     ...(parts.mcpServers === undefined || Object.keys(parts.mcpServers).length === 0
       ? []
       : ['-c', `mcp_servers=${tomlInline(parts.mcpServers)}`]),

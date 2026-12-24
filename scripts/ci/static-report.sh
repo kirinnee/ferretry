@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # What one Static Checks leg did, for the step summary and the log: the seconds and exit code of each part (the results.tsv files
-# parallel.sh wrote) and the peak memory of the job's cgroup. Leg b runs on a 4x8 (8 GB): its first CI run answers whether that is
-# enough, so this prints the numbers the answer needs. Best effort: a runner without cgroup v2 prints "unknown", never fails.
+# parallel.sh wrote) and the peak memory of the job's cgroup. Leg b (format, gates; the guards are in leg a) runs on a 4x8 (8 GB): its first
+# CI run measured 4.7 GB of anonymous memory (7.3 GB with page cache) and this prints the same numbers on every run. Best effort: a runner without cgroup v2 prints "unknown", never fails.
 # Run from the repository root, after `quick.sh --static --job <leg>`. FY_STATIC_LEG names the leg.
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 {

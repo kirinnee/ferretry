@@ -206,6 +206,42 @@ describe('the secret routes', () => {
     should(changes()).equal(1);
   });
 
+  it('files a value only if there is none yet when asked to, and never replaces one, also with two at once', async () => {
+    // Arrange
+    const { directory, handlers, changes } = subsystem();
+    const file = (value: string) =>
+      handlers['POST /v1/secrets'](call(ownerStanding(), { name: 'TOKEN', value, onlyNew: true }));
+
+    // Act — two devices save the same new name in the same moment
+    const both = await Promise.allSettled([file(TOKEN), file('the-second-made-up-value')]);
+    const late = await refusal(file('a-third-made-up-value'));
+
+    // Assert — the first is stored, the others are told, and nothing of theirs is written or said
+    should(both.map(outcome => outcome.status)).deepEqual(['fulfilled', 'rejected']);
+    should(late).match({ status: 409, code: 'secret_exists' });
+    should(JSON.stringify(late.message)).not.containEql('a-third-made-up-value');
+    should(changes()).equal(1);
+    const used = await handlers['POST /v1/secrets/use'](
+      call(ownerStanding(), { command: ['printenv', 'TOKEN'], cwd: '/srv/app', secrets: ['TOKEN'] }),
+    );
+    should(JSON.parse(used.body).stdout).equal('token=[redacted:TOKEN]');
+    should(await directory.list()).have.length(1);
+
+    // A plain save still replaces, and a project's own name is another secret.
+    should((await handlers['POST /v1/secrets'](call(ownerStanding(), { name: 'TOKEN', value: TOKEN }))).status).equal(
+      200,
+    );
+    const scoped = await handlers['POST /v1/secrets'](
+      call(ownerStanding(), {
+        name: 'TOKEN',
+        value: TOKEN,
+        onlyNew: true,
+        target: { scope: 'project', id: '11111111-1111-4111-8111-111111111111' },
+      }),
+    );
+    should(scoped.status).equal(200);
+  });
+
   it('S31 a ferret can still list names and use a secret by name', async () => {
     // Arrange
     const { directory, handlers } = subsystem();

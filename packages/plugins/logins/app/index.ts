@@ -5,12 +5,16 @@ import { harnessOfSubject, keysOfSubject } from './features/add-login-panel.tsx'
 import { harnessSignIn } from './features/harness-sign-in-embed.tsx';
 import { actSinkOf } from './features/step-act.ts';
 import { addRuntimeLoginPanel, addRuntimeSignInPanel } from './features/add-runtime-slots.tsx';
+import { HomeLeftPanel } from './home/home-left-panel.tsx';
+import { HomePausedPanel } from './home/home-paused-panel.tsx';
+import { HomeSignedOutPanel } from './home/home-signed-out-panel.tsx';
+import { FerretSignInPanel, needsInputOf } from './views/ferret-sign-in-panel.tsx';
 import { tokenLoginPanels } from './views/token-login.tsx';
-import { AddLoginPanel, LocalModelsSurface, LoginSignInPanel, QuotaReadout, SignInsTab } from './views.tsx';
+import { AddLoginPanel, LocalModelsSurface, LoginSignInPanel, SignInsTab } from './views.tsx';
 
 /**
  * Logins' app half: the Sign-ins tab (Settings › Logins) and, mounted on their own, its sign-in, add-login,
- * Claude Code and Codex sign-in and local-models panels, plus the status-area readout. The harness's own sign-in is
+ * Claude Code and Codex sign-in and local-models panels, plus its two places on a computer’s first page. The harness's own sign-in is
  * driven from here and the daemon holds no token while it runs; a code or address a person pastes goes to the daemon
  * and is kept nowhere. Every call goes through the half's own client by route key.
  */
@@ -55,7 +59,17 @@ export default implementApp(manifest, {
       'add-runtime-login': props => addRuntimeLoginPanel(client, { ...props }),
       'add-runtime-sign-in': props => addRuntimeSignInPanel(client, { ...props }),
       'local-models': () => createElement(LocalModelsSurface, { client }),
-      'quota-readout': () => createElement(QuotaReadout, { client }),
+      // A computer's first page (HOME_SLOTS): what is left on every login, and the logins that are signed out.
+      left: () => createElement(HomeLeftPanel, { client }),
+      'signed-out': () => createElement(HomeSignedOutPanel, { client }),
+      paused: () => createElement(HomePausedPanel, { client }),
+      // In a chat, above the message box: the sign-in or key this ferret's login waits for, and nothing otherwise.
+      'ferret-sign-in': props =>
+        createElement(FerretSignInPanel, {
+          client,
+          toolAsks: needsInputOf({ ...props }),
+          ...(props.subject === undefined ? {} : { ferret: props.subject }),
+        }),
       // A harness's first-run "Sign in" page offers a slot each; the sign-in drawn there is this one.
       'claude-code-sign-in': props => harnessSignIn(client, 'claude-code', { ...props }),
       'codex-sign-in': props => harnessSignIn(client, 'codex', { ...props }),

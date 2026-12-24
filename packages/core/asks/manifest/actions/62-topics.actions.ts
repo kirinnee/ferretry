@@ -17,9 +17,13 @@ const AS_FILE: VerbOptionDecl = { flag: '--yaml', help: 'print the whole documen
 export default manifestFragment({
   cli: [
     verb('topic new', {
-      summary: 'create a topic: premise, context and free-form tabs, from a file',
+      summary: 'create a topic: premise, context and free-form tabs, from a file (refused when an open topic is near)',
       args: [],
-      options: [FILE],
+      options: [
+        FILE,
+        { flag: '--new', help: 'it is a different topic from the near open one that refused it (needs --reason)' },
+        { flag: '--reason <why>', help: 'with --new: why it is a different topic' },
+      ],
     }),
     verb('topic show <id>', {
       summary: 'print a topic and the agendas open on it (--changes: what its last rewrite changed)',
@@ -47,11 +51,19 @@ export default manifestFragment({
       args: [ID, { name: 'pin-id', help: 'the pinned suggestion id from topic show' }],
       options: [],
     }),
-    verb('topic ls', { summary: 'list the open topics', args: [], options: [] }),
+    verb('topic ls', {
+      summary: 'list the open topics (inside a ferret: yours first with their open items, then how many are others)',
+      args: [],
+      options: [],
+    }),
     verb('topic agenda new', {
       summary: 'create an agenda on a topic: one ask or update, with its first round and action',
       args: [],
-      options: [FILE],
+      options: [
+        FILE,
+        { flag: '--new', help: 'it is a different agenda from the near open one that refused it (needs --reason)' },
+        { flag: '--reason <why>', help: 'with --new: why it is a different agenda' },
+      ],
     }),
     verb('topic agenda show <id>', {
       summary:
@@ -63,7 +75,10 @@ export default manifestFragment({
       summary:
         'replace the whole agenda (rewrite the last round, or add one after a reply); refused if it changed since',
       args: [ID],
-      options: [FILE],
+      options: [
+        FILE,
+        { flag: '--still-true <fields>', help: 'premise, context or whereWeAre left as they were (comma list)' },
+      ],
     }),
     verb('topic agenda ls', {
       summary: 'list the agendas on a topic, newest first',

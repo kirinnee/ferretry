@@ -16,6 +16,11 @@ export { DaemonClient } from '../client/daemon-client.ts';
 export { ensureDom, interact, type Mounted, mount, must, pressKey, unregisterDom } from './dom.ts';
 export { render, run, runAsync, runUntil } from './react.ts';
 export { settleUntil } from './settle.ts';
+/** The page's own lines (`ui/page-lines.tsx`) as the frame draws them: a plugin suite mounts them beside its menu and reads what a person sees. */
+export { forgetPageLines } from '../ui/page-line-store.ts';
+export { PageLines } from '../ui/page-lines.tsx';
+export { pageSays } from './page-says.ts';
+export { dialogSeen, focusBackOnMenuButton, runMenuRow, ShuttingMenu } from './shutting-menu.tsx';
 export {
   readCssWithImports,
   readPaletteCss,

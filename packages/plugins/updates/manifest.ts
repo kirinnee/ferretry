@@ -85,7 +85,9 @@ export default definePlugin({
   ui: {
     settings: [settingsTab('updates', { icon: 'download', group: 'about', label: 'Updates', order: 60 })],
     panels: [
-      panel('daemon.status', { id: 'behind', order: 30 }),
+      // A computer's first page: the line when it is behind a release (`home.needs`), and its version at the foot.
+      panel('home.needs', { id: 'updates-needs', order: 50 }),
+      panel('home.foot', { id: 'updates-foot', order: 30 }),
       // Settings › This device › Install app (S4): after Connection, so "App" closes the device page.
       panel('device.settings', { id: 'install-app', order: 50 }),
       // Settings › This device: the release notes of the build this browser runs (a device fact, not a machine's).

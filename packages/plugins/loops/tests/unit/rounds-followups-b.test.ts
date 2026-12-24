@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import { RoundDetailService } from '../../daemon/lib/rounds/detail-service.ts';
-import { HEAD_A, facts } from '../support/rounds-facts.ts';
+import { HEAD_A, HEAD_B, HEAD_C, facts } from '../support/rounds-facts.ts';
 import { NEED, type Rig, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 const detailOf = (r: Rig) =>
@@ -19,7 +19,8 @@ const detailOf = (r: Rig) =>
     watch: async () => {
       throw new ApiError(404, 'no watch', 'not-found');
     },
-    ask: async key => (r.fakes.asked.has(key) ? '!17' : null),
+    // answers only for the key really held: the task, the generation and the round of a STALLED trip
+    ask: async key => (key === 'loops.held:F12:g1:3' ? '!17' : null),
   }).show('F12');
 
 test('E17f the judge outcome of a round that sent the task on is recorded and shown while round two waits', async () => {
@@ -41,7 +42,7 @@ test('E17f the judge outcome of a round that sent the task on is recorded and sh
   }
 });
 
-test('E17f the breaker choices and Inbox link are found after 500 older outbox entries', async () => {
+test('E17f the breaker choices and agenda link are found after 500 older outbox entries', async () => {
   const r = await rig();
   try {
     await r.ticks(1);
@@ -60,14 +61,38 @@ test('E17f the breaker choices and Inbox link are found after 500 older outbox e
         },
         r.fakes.now,
       );
+    // three rounds that leave the same need open stall the task (the breaker's own rule)
+    const heads = [HEAD_A, HEAD_B, HEAD_C];
+    for (let n = 1; n <= 3; n += 1) {
+      const head = heads[n - 1] as string;
+      r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: head, status: 'pass' }] };
+      const reviewer = await toReviewing(r, head, n);
+      await review(r, reviewer, n, head, 'blocked', [n === 1 ? NEED : { ...NEED, issue: 'iss-1' }]);
+      await r.ticks(2);
+    }
+    await r.ticks(15);
+    expect((await r.run())?.state).toBe('tripped');
+    const breaker = (await detailOf(r)).breaker;
+    expect(breaker?.askKey).toBe('loops.held:F12:g1:3');
+    expect(breaker).toMatchObject({ askId: '!17' });
+    expect((await r.ledger.decisionOf('F12', run.generation))?.kind).toBe('trip');
+    expect(await r.ledger.decisionOf('F12', run.generation + 1)).toBeUndefined();
+  } finally {
+    await r.w.host.stop();
+  }
+});
+
+test('a deadline trip has no breaker block: its task failed, nothing is held and no item can exist', async () => {
+  const r = await rig();
+  try {
+    await r.ticks(1);
     r.fakes.task = facts({ deadlineMs: r.fakes.now });
     await r.ticks(15);
     expect((await r.run())?.state).toBe('tripped');
-    const actual = [...r.fakes.asked.keys()][0];
-    expect(actual).toBeDefined();
-    expect((await detailOf(r)).breaker).toMatchObject({ askKey: actual, askId: '!17' });
-    expect((await r.ledger.decisionOf('F12', run.generation))?.kind).toBe('trip');
-    expect(await r.ledger.decisionOf('F12', run.generation + 1)).toBeUndefined();
+    const detail = await detailOf(r);
+    expect(detail.breaker).toBeNull();
+    // the judge section still says why it stopped
+    expect(detail.judge).toMatchObject({ outcome: 'stop' });
   } finally {
     await r.w.host.stop();
   }

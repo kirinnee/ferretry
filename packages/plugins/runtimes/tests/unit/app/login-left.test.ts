@@ -74,7 +74,7 @@ describe('loginLeft: what is left on a login', () => {
   });
 
   it('says money where a login counts in money', () => {
-    expect(loginLeft(row({ balance: { amount: 102.82, currency: 'USD' } }), NOW)).toEqual({ money: '$102.82 left' });
+    expect(loginLeft(row({ balance: { amount: 12.4, currency: 'USD' } }), NOW)).toEqual({ money: '$12.40 left' });
   });
 
   it('says when nothing was measured, in words, and what was spent when that is all it knows', () => {

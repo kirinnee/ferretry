@@ -1,7 +1,8 @@
-import { afterAll, beforeAll } from 'bun:test';
+import { afterAll, afterEach, beforeAll } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { LiveWindowLedger } from '@ferretry/std/live-window';
 import { BrowserSessionService } from '../../daemon/pages/service.ts';
 import { protectionWindows } from '../../daemon/protection/windows.ts';
@@ -56,6 +57,21 @@ if (q.get('showAt')) setTimeout(show, Number(q.get('showAt')));
 if (q.get('hideAt')) setTimeout(hide, Number(q.get('hideAt')));
 </script>`;
 
+/**
+ * A frame that changes its document at every `go(url)`: four times in place, and at every fifth change a NEW frame element takes its place.
+ *
+ * WHY THE FIFTH. A snapshot that meets a frame whose document is just loading is retried by Playwright after a FIXED 1, 2, 4, 8 and 8 s
+ * (`ariaSnapshotForFrame`), up to the read's own 30 s. On a frame that only ever changes in place, chance alone made one read last 0.1 s
+ * or 30 s, on an idle machine too. A frame that was taken out ends the retry at its first look, so a read waits 1 s at most. The
+ * documents still change every time, and a frame that goes counts as one too.
+ */
+const CHANGING_FRAME = `let changes = 0;
+          const go = url => {
+            const frame = document.getElementById('f');
+            if (++changes % 5 !== 0) { frame.src = url; return; }
+            const fresh = document.createElement('iframe'); fresh.id = 'f'; fresh.src = url; frame.replaceWith(fresh);
+          };`;
+
 export let root = '';
 export let site: ReturnType<typeof Bun.serve>;
 export let browser: BrowserSessionService;
@@ -64,12 +80,41 @@ export let base = '';
 export let chromeEndpoint = '';
 export const MINUTE = 60_000;
 
+/**
+ * WHAT THIS FILE CAN AND CANNOT SEE IN A PICTURE. A PNG or JPEG is pixels, and Chrome writes a PDF's words as glyph ids
+ * in a subset font, so NO WORDS can be read back out of either. What is checked is what can be: the literal code, in the
+ * bytes as they are, as UTF-16, and inside every Flate stream of a PDF that inflates. A picture that holds the code as
+ * pixels is not found here; the refusal tests (a picture of a marked page is refused, and says so) carry that claim.
+ */
+export function holdsCode(bytes: Uint8Array, code: string): boolean {
+  const buffer = Buffer.from(bytes);
+  const spellings = [Buffer.from(code, 'latin1'), Buffer.from(code, 'utf16le')];
+  const inside = (body: Buffer) => spellings.some(spelling => body.includes(spelling));
+  if (inside(buffer)) return true;
+  const text = buffer.toString('latin1');
+  for (const match of text.matchAll(/stream\r?\n/gu)) {
+    const from = (match.index ?? 0) + match[0].length;
+    const to = text.indexOf('endstream', from);
+    if (to < 0) continue;
+    try {
+      if (inside(inflateSync(buffer.subarray(from, to)))) return true;
+    } catch {
+      // not a Flate stream: nothing to read
+    }
+  }
+  return false;
+}
+
 /** What one file stands on: the ledger and the list of answers are ITS OWN, so a second file in the same process never adds to them. */
 export interface PairingScreenWorld {
   /** The daemon's own record of when a pairing code was live: what a page script cannot write. */
   readonly pairing: LiveWindowLedger;
   /** Everything an agent was handed in this file, answer or refusal. */
   readonly handedOver: string[];
+  /** The bytes of every picture or pdf an agent was handed in this file (see {@link holdsCode} for what a look into them can say). */
+  readonly pictures: Uint8Array[];
+  /** Opens a page and waits for its `load`: under load `open` returns at `domcontentloaded`, before a frame has a document. It is closed after the case, pass or fail. */
+  open(name: string, url: string): Promise<void>;
   /** One tool call as an agent makes it: what it was handed (or refused with) is kept for the final look. */
   call(request: BrowserToolCall): Promise<{ text?: string; picture?: unknown; error?: string }>;
 }
@@ -78,10 +123,18 @@ export interface PairingScreenWorld {
 export function pairingScreenWorld(): PairingScreenWorld {
   const pairing = new LiveWindowLedger(() => Date.now());
   const handedOver: string[] = [];
+  const pictures: Uint8Array[] = [];
+  const opened = new Set<string>();
+  async function open(name: string, url: string): Promise<void> {
+    opened.add(name);
+    await call({ tool: 'browser.open', name, url });
+    await call({ tool: 'browser.wait_for', name, load: 'load' });
+  }
   async function call(request: BrowserToolCall): Promise<{ text?: string; picture?: unknown; error?: string }> {
     try {
       const answer = await tools.call(agent, request);
       handedOver.push(JSON.stringify({ ...answer, picture: answer.picture === undefined ? undefined : 'picture' }));
+      if (answer.picture !== undefined) pictures.push(answer.picture.bytes);
       return { text: `${answer.summary}\n${answer.output ?? ''}`, picture: answer.picture };
     } catch (error) {
       const message = (error as Error).message;
@@ -96,7 +149,7 @@ export function pairingScreenWorld(): PairingScreenWorld {
     site = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
-      fetch: request => {
+      fetch: async request => {
         const url = new URL(request.url);
         const html = (head: string, body: string) =>
           new Response(`<html><head>${head}</head><body>${body}</body></html>`, {
@@ -123,6 +176,36 @@ export function pairingScreenWorld(): PairingScreenWorld {
           }, 200);
         </script>`,
           );
+        // A document that comes AND goes between two looks: its frame swaps between a plain page and the pair screen every 60 ms.
+        if (url.pathname === '/swap')
+          return html(
+            '',
+            `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
+          ${CHANGING_FRAME}
+          let shown = false;
+          setInterval(() => { shown = !shown; go(shown ? '/pair' : '/plain'); }, 60);
+        </script>`,
+          );
+        // The same page on FOREIGN documents only: nothing of the app is ever in it. Opened under `foreign.localhost`: every plain spelling of loopback is the app's origin, this one is not.
+        if (url.pathname === '/foreign-swap')
+          return html(
+            '',
+            `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
+          ${CHANGING_FRAME}
+          let other = false;
+          setInterval(() => { other = !other; go(other ? '/d/m1?x=' + Date.now() : '/plain?x=' + Date.now()); }, Number(new URLSearchParams(location.search).get('every') ?? 60));
+        </script>`,
+          );
+        // An ordinary redirect of the app's own page, with no code anywhere: a new document replaces this one after 800 ms.
+        if (url.pathname === '/redirects')
+          return html('', `<p id="o">first</p><script>setTimeout(() => location.assign('/plain'), 800)</script>`);
+        // A frame that answers 4 s late: the page's own load waits for it; `browser.open` does not (domcontentloaded).
+        if (url.pathname === '/late-frame')
+          return html('', '<p id="o">outer</p><iframe id="f" src="/slow-pair"></iframe>');
+        if (url.pathname === '/slow-pair') {
+          await new Promise(resolve => setTimeout(resolve, 4_000));
+          return html(MARKED_HEAD, CODE_BODY);
+        }
         if (url.pathname === '/dyn') return html('', `<p id="o">idle</p>${SHOW_HIDE}`);
         if (url.pathname === '/framed') return html('', '<p id="o">outer</p><iframe id="f" src="/pair"></iframe>');
         // A page with a button that opens the pair screen as a popup, keeping its handle: a click is the user gesture.
@@ -212,12 +295,18 @@ export function pairingScreenWorld(): PairingScreenWorld {
     });
   }, 60_000);
 
+  // The close that a failed case never reached: a marked page left open refuses its siblings on the same origin.
+  afterEach(async () => {
+    for (const name of opened) await call({ tool: 'browser.close', name }).catch(() => undefined);
+    opened.clear();
+  });
+
   afterAll(async () => {
     await browser?.closeAll();
     site?.stop(true);
     if (root !== '') await rm(root, { recursive: true, force: true });
   });
-  return { pairing, handedOver, call };
+  return { pairing, handedOver, pictures, open, call };
 }
 
 /**

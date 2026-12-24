@@ -11,7 +11,8 @@
  *                  (or FY_READY_SIT=1 asks for it), and the table says which file asked
  *
  * ORDER. P2 (tsc) starts FIRST, at t=0, when the server has room: typecheck.sh counts its slots once, from the load at its start, and
- * with the groups already running that load is our own (one slot, a wait behind any neighbour's typecheck). P1 starts a moment later.
+ * with the groups already running that load is our own (by default one slot, a wait behind any neighbour's typecheck; a server that sets
+ * TYPECHECK_SLOTS=auto leaves the load out and gets up to six). P1 starts a moment later.
  * P3 starts beside P1 only while the 1-minute load average is below the cores, looked at again every 15 s; otherwise it starts when P1
  * ends, in any case (never worse than one after the other). A server with no room at t=0 starts tsc like P3. The table says
  * `waited N s: server full`. The tsc slot (a per-user lock, scripts/local/typecheck-lock.sh) stays with typecheck.sh: this script never
@@ -22,10 +23,12 @@
  * Exit 0 ONLY when every part that must run ran to its end and was green. A part with no result (never started, killed, crashed)
  * is red. A red part does not stop the others. A preflight that exits 0 without printing its READY line is red too.
  */
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { groupsWords, readDiff } from './preflight.ts';
+import { QUIET, QUIET_WAITS, groupsWords, readDiff } from './preflight.ts';
+import { BUN_TEST_FILE, sitFiles } from './sit-halves.ts';
 
 export type State = 'green' | 'red' | 'killed' | 'not-run' | 'skipped';
 
@@ -50,6 +53,8 @@ export interface Part {
   readonly dropEnv?: readonly string[];
   /** Why it runs (SIT: which file asked). */
   readonly note?: string;
+  /** The part is NOT run: the quick gates passed it on this very head a few minutes ago (see `quickGatesReuse`). The table says so. */
+  readonly reused?: true;
 }
 
 export interface Result {
@@ -83,9 +88,33 @@ export const slotWaitOf = (log: string): SlotWait | undefined => {
 
 /** The file that makes the SIT lane run, or undefined: packages/cli, a SIT test, or a compile script. */
 export const COMPILE_SCRIPTS = /^scripts\/release\/compile(\.sh|-executable\.ts)$/u;
-export const sitReason = (changed: readonly string[]): string | undefined =>
+/**
+ * A SIT file is every file under a package's `/tests/sit/` folder that Bun takes as a test file, whatever its name. The rule has ONE owner,
+ * `scripts/ci/sit-halves.ts` (`sitFiles`, `BUN_TEST_FILE`), which CI deals the SIT jobs from: this is the same test for ONE path, not a second rule.
+ */
+export const isSitFile = (file: string): boolean =>
+  file.startsWith('packages/') && file.includes('/tests/sit/') && BUN_TEST_FILE.test(file);
+
+/** A file under a package's `tests/support/`, which the tests of every tier import. */
+const isSupportFile = (file: string): boolean => /^packages\/.*\/tests\/support\//u.test(file);
+
+/**
+ * The file that makes the SIT lane run, or undefined: packages/cli, a SIT test file, a compile script, or a changed support file that one of
+ * the SIT files (`sit`: path -> text) imports (by its path below `tests/support/`, extension left off).
+ */
+export const sitReason = (
+  changed: readonly string[],
+  sit: ReadonlyMap<string, string> = new Map(),
+): string | undefined =>
   changed.find(
-    file => /^packages\/cli\//u.test(file) || /\.sit\.test\.[cm]?[jt]sx?$/u.test(file) || COMPILE_SCRIPTS.test(file),
+    file =>
+      /^packages\/cli\//u.test(file) ||
+      isSitFile(file) ||
+      COMPILE_SCRIPTS.test(file) ||
+      (isSupportFile(file) &&
+        [...sit.values()].some(text =>
+          text.includes(file.replace(/^.*\/tests\//u, '').replace(/\.[cm]?[jt]sx?$/u, '')),
+        )),
   );
 
 /**
@@ -103,15 +132,110 @@ const broken = (id: string, title: string, why: string): Part => ({
   note: why,
 });
 
+/** A part the quick gates already passed on this very head: it runs nothing, says so in its log, and the table names how old the proof is. */
+const reusedPart = (id: string, title: string, minutesAgo: number): Part => {
+  const words = `reused: quick gates, ${String(minutesAgo)} min ago, same head and tree`;
+  return {
+    id,
+    title,
+    // Runs nothing, so it starts at once: it must not wait in the queue that starts one part every look (that would hold SIT back).
+    start: 'now',
+    command: ['bash', '-c', `echo "✅ ${words}"`],
+    mustSay: /✅ reused: quick gates/u,
+    note: words,
+    reused: true,
+  };
+};
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[]): boolean =>
+  a !== undefined && a.length === b.length && a.every((id, i) => id === b[i]);
+
+/** The hooks the quick gates ran for tsc and for knip: reuse is only for exactly these lists; a hook list that changed is run as today. */
+export const QUICK_ALONE: readonly string[] = ['typecheck'];
+export const QUICK_FULL: readonly string[] = ['a-deadcode', 'a-deadcode-production'];
+
+/** How old a quick-gates proof may be. */
+export const QUICK_MAX_AGE_S = 15 * 60;
+
+export type Reuse =
+  | { readonly reuse: true; readonly minutesAgo: number }
+  | { readonly reuse: false; readonly why: string };
+
+/**
+ * Whether tsc and both knips need not run again: rami's `quick_gates` (speed/rounds/quick-gates.sh) writes ONE line into the checkout's own
+ * git dir when typecheck, a-deadcode and a-deadcode-production all passed on a head with nothing changed or untracked:
+ * `<head sha> <tree sha> <epoch s> typecheck,a-deadcode,a-deadcode-production bun.lock=<sha256> hooks=<sha256 of .pre-commit-config.yaml>`.
+ * It is deleted at the start of every quick-gates run, so a red run leaves none. The answer is yes only when EVERY one of these holds (read NOW):
+ * the file has exactly that one line; its head is HEAD and its tree is HEAD's tree; the tree is clean now; it is not older than 15 minutes
+ * and not from the future; bun.lock and the hook config hash the same as then (and exist); the old way (`FY_READY_SERIAL=1`) is not asked
+ * and `FY_READY_REUSE` is not `0`. Any doubt is "no", with the reason: the parts then run as before.
+ */
+export const quickGatesReuse = (input: {
+  readonly file: string | undefined;
+  readonly head: string;
+  readonly tree: string;
+  readonly clean: boolean;
+  readonly lockSum: string | undefined;
+  readonly cfgSum: string | undefined;
+  readonly nowS: number;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): Reuse => {
+  const no = (why: string): Reuse => ({ reuse: false, why });
+  if (input.env.FY_READY_REUSE === '0') return no('FY_READY_REUSE=0');
+  if (input.env.FY_READY_SERIAL === '1') return no('FY_READY_SERIAL=1 is the old way: every part runs');
+  if (input.file === undefined) return no('no quick-gates proof file');
+  const lines = input.file.split('\n').filter(line => line !== '');
+  if (lines.length !== 1) return no('the proof file is not one line');
+  const match =
+    /^([0-9a-f]{40}) ([0-9a-f]{40}) (\d+) typecheck,a-deadcode,a-deadcode-production bun\.lock=([0-9a-f]{64}) hooks=([0-9a-f]{64})$/u.exec(
+      lines[0] ?? '',
+    );
+  if (match === null) return no("the proof line is not the quick gates' own");
+  const [, head, tree, epoch, lock, cfg] = match;
+  if (head !== input.head) return no('the proof is for another head');
+  if (tree !== input.tree) return no('the proof is for another tree');
+  if (!input.clean) return no('the tree has changes or untracked files now');
+  const age = input.nowS - Number(epoch);
+  if (age < 0 || age >= QUICK_MAX_AGE_S)
+    return no(`the proof is ${String(Math.round(age / 60))} min old (or from the future)`);
+  if (input.lockSum === undefined || input.lockSum !== lock) return no('bun.lock changed since');
+  if (input.cfgSum === undefined || input.cfgSum !== cfg) return no('the hook config changed since');
+  return { reuse: true, minutesAgo: Math.floor(age / 60) };
+};
+
+/** The package a file belongs to (`packages/core/<id>`, `packages/plugins/<id>`, or `packages/<name>`), when it is under packages. */
+export const packageOf = (file: string): string | undefined =>
+  /^(packages\/(?:core|plugins)\/[^/]+|packages\/[^/]+)\//u.exec(file)?.[1];
+
+/**
+ * For a "green only alone" line of the preflight: is a test of it in a file this change touches, or in a package it touches? Those are the cases
+ * this mark can SEE where "load, not the change" may be wrong (a race or a tight limit the change brought in shows only under load), so the table
+ * says "in your change, look at it". It does not see a change in a package the test only USES, nor one under scripts/: no mark there is not proof
+ * that it was load. A diff that could not be read says so, so that nobody reads the missing mark as "not yours".
+ */
+export const UNREADABLE_DIFF = 'the diff could not be read: look at it yourself';
+export const lookAtIt = (line: string, changed: readonly string[] | undefined): string | undefined => {
+  if (changed === undefined) return UNREADABLE_DIFF;
+  const files = [...line.matchAll(/(\S+) › /gu)].map(match => match[1] ?? '');
+  const touched = new Set(changed.map(packageOf).filter((p): p is string => p !== undefined));
+  if (files.some(file => changed.includes(file))) return 'in your change (this file changed), look at it';
+  if (files.some(file => touched.has(packageOf(file) ?? '\0'))) return 'in a package your change touches, look at it';
+  return undefined;
+};
+
 /** The parts of one run, from the hooks CI keeps in `gate-hooks.ts` (`alone`, `full`) and the changed files. A list or a diff that could not be read is `undefined`. */
 export const planParts = (input: {
   readonly alone: readonly string[] | undefined;
   readonly full: readonly string[] | undefined;
   readonly changed: readonly string[] | undefined;
   readonly forceSit: boolean;
+  /** The SIT files of the checkout (path -> text): only read to tell whether a changed support file is imported by one of them. */
+  readonly sitSources?: ReadonlyMap<string, string>;
   readonly preflightArgs: readonly string[];
   /** The host's compile target for the SIT binary (`COMPILE_TARGETS`), when a compile script changed. */
   readonly compileTarget?: string;
+  /** The quick gates' proof, when `quickGatesReuse` accepted it: tsc and knip are then not run again (and the table says how old it is). */
+  readonly reuse?: { readonly minutesAgo: number };
 }): readonly Part[] => {
   /** Every hook of a list through CI's own runner; one red hook does not stop the next, and the part is red if any was. */
   const chain = (ids: readonly string[]): readonly string[] => [
@@ -122,24 +246,31 @@ export const planParts = (input: {
     ...ids,
   ];
   const hookPart = (id: string, name: string, list: readonly string[] | undefined, own: Partial<Part> = {}): Part =>
-    list === undefined || list.length === 0
-      ? broken(
-          id,
-          name,
-          `the hook list for ${name} could not be read or is empty (bun scripts/ci/gate-hooks.ts): it cannot be judged`,
-        )
-      : {
-          id,
-          title: `${name} (${list.join(', ')})`,
-          start: 'beside',
-          command: chain(list),
-          mustNotSay: SKIPPED_LINE,
-          env: { SKIP: '', READY_VERBOSE: '1' },
-          dropEnv: ['CI', 'PRE_COMMIT_COLOR'],
-          ...own,
-        };
-  const reason = input.forceSit ? 'FY_READY_SIT=1' : input.changed === undefined ? undefined : sitReason(input.changed);
-  const compile = input.changed?.some(file => COMPILE_SCRIPTS.test(file)) === true;
+    input.reuse !== undefined && sameList(list, id === 'tsc' ? QUICK_ALONE : QUICK_FULL)
+      ? reusedPart(id, `${name} (${(list ?? []).join(', ')})`, input.reuse.minutesAgo)
+      : list === undefined || list.length === 0
+        ? broken(
+            id,
+            name,
+            `the hook list for ${name} could not be read or is empty (bun scripts/ci/gate-hooks.ts): it cannot be judged`,
+          )
+        : {
+            id,
+            title: `${name} (${list.join(', ')})`,
+            start: 'beside',
+            command: chain(list),
+            mustNotSay: SKIPPED_LINE,
+            env: { SKIP: '', READY_VERBOSE: '1' },
+            dropEnv: ['CI', 'PRE_COMMIT_COLOR'],
+            ...own,
+          };
+  const reason = input.forceSit
+    ? 'FY_READY_SIT=1'
+    : input.changed === undefined
+      ? undefined
+      : sitReason(input.changed, input.sitSources);
+  // SIT is compiled first whenever it runs, as CI's SIT leg is (it needs the compile job's binaries): no SIT file is run "softer" for lack of one.
+  const compile = reason !== undefined;
   const sit: Part =
     input.changed === undefined && !input.forceSit
       ? broken('sit', 'SIT', 'the diff could not be read, so it is not known whether SIT is asked')
@@ -148,7 +279,8 @@ export const planParts = (input: {
             id: 'sit',
             title: 'SIT',
             start: 'beside',
-            skipped: 'not asked: no packages/cli, *.sit.test or compile script in the diff',
+            skipped:
+              'not asked: no packages/cli, tests/sit file, support file a SIT file imports, or compile script in the diff',
           }
         : {
             id: 'sit',
@@ -247,6 +379,19 @@ export const judge = (parts: readonly Part[], results: ReadonlyMap<string, Resul
   };
 };
 
+/** The groups the preflight found red beside others and green when run again alone (its `⚠️  N group(s) were red beside others and GREEN alone` block). */
+export const greenAloneOf = (log: string): readonly string[] => {
+  const lines = log.split('\n');
+  const at = lines.findIndex(line => /group\(s\) were red beside others and GREEN alone/u.test(line));
+  if (at < 0) return [];
+  const list: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!line.startsWith('   - ')) break;
+    list.push(line.slice(5));
+  }
+  return list;
+};
+
 /** The lines a green preflight lists after "NOT everything in this diff is judged". */
 export const notJudgedOf = (log: string): readonly string[] => {
   const lines = log.split('\n');
@@ -313,6 +458,19 @@ const changedFiles = (): readonly string[] | undefined => {
   return diff.ok ? [...diff.changed, ...diff.deleted] : undefined;
 };
 
+/** The text of every SIT file of this checkout, read only when a changed file under tests/support might be imported by one. */
+const sitSources = (): ReadonlyMap<string, string> => {
+  const texts = new Map<string, string>();
+  for (const file of sitFiles('.')) {
+    try {
+      texts.set(file, readFileSync(file, 'utf8'));
+    } catch {
+      // a listed file that cannot be read cannot import anything; the SIT lane itself still runs if the file itself changed
+    }
+  }
+  return texts;
+};
+
 /** The hooks of one of `gate-hooks.ts`'s lists; `undefined` when the script failed (never an empty list that reads as "nothing to run"). */
 const listOf = (mode: 'alone' | 'full'): readonly string[] | undefined =>
   sh(['bun', 'scripts/ci/gate-hooks.ts', mode])?.split('\n').filter(Boolean);
@@ -354,6 +512,8 @@ export interface Run {
   readonly seconds: number;
   /** What a green preflight said it did NOT judge (its `   - ` lines): READY says how many. */
   readonly notJudged: readonly string[];
+  /** Groups red beside others and green alone: what load did, said at the end so that nobody reads it as a clean run. */
+  readonly greenAlone: readonly string[];
   /** The tests SIT skipped, by name (`(skip)` lines of its log). */
   readonly sitSkipped: readonly string[];
 }
@@ -373,6 +533,8 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   for (const part of parts) if (part.command === undefined) options.log(`➖ ${part.id}: ${part.skipped ?? ''}`);
 
   const results = new Map<string, Result>();
+  /** Parts that could not even start: they leave no result, and count as ended for the preflight that waits to be alone. */
+  const notStarted = new Set<string>();
   const running = new Map<string, Promise<void>>();
   let loadMax = 0;
   let memMin: number | undefined;
@@ -394,9 +556,14 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
         ...process.env,
         FY_CI_SETUP_DONE: '1',
         CI: 'true',
+        // Where the preflight and this run talk about the one thing they must agree on: when a red group may be run again ALONE (see below).
+        ...(options.serial === true ? {} : { FY_READY_QUIET_DIR: dir }),
         ...part.env,
       };
       for (const name of part.dropEnv ?? []) delete env[name];
+      // The old way has nothing beside the preflight: even a variable this process itself inherited (a check run inside a check, a test of this
+      // file inside the preflight of another) must not tell it to wait for a quiet that no one writes.
+      if (options.serial === true) delete env.FY_READY_QUIET_DIR;
       child = Bun.spawn([...part.command], {
         env,
         stdout: fd,
@@ -406,6 +573,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
       // A part that cannot even start leaves no result: the table says NOT RUN and the run is red.
       closeSync(fd);
       options.log(`❌ ${part.id} could not start: ${error instanceof Error ? error.message : String(error)}`);
+      notStarted.add(part.id);
       return;
     }
     running.set(
@@ -455,6 +623,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
       slowFiles: results.has('preflight') ? slowFilesOf(logOf('preflight')) : [],
       seconds,
       notJudged: results.has('preflight') ? notJudgedOf(logOf('preflight')) : [],
+      greenAlone: results.has('preflight') ? greenAloneOf(logOf('preflight')) : [],
       sitSkipped: results.has('sit')
         ? logOf('sit')
             .split('\n')
@@ -463,7 +632,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
     };
   };
 
-  const first = parts.find(part => part.start === 'now');
+  const first = parts.find(part => part.start === 'now' && part.reused !== true);
   if (options.serial === true) {
     // One after the other, in the order of the table: the way the check was run before this script. The maximum load is read here too.
     const sampler = setInterval(sample, options.lookMs);
@@ -484,42 +653,105 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   sample();
   const early = hasRoom(options.load(), options.cores) ? lead : [];
   for (const part of early) launch(part, undefined);
+  // A reused part runs nothing: it starts at once, whatever the load, and holds nothing back.
+  for (const part of parts) if (part.reused === true && part.command !== undefined) launch(part, undefined);
   if (early.length > 0 && first !== undefined) await Bun.sleep(options.firstGapMs ?? 3000);
   if (first !== undefined) launch(first, undefined);
   let sawFull = false;
+  let lastLook = 0;
   // The others start beside the groups while the server has room (looked at at every look, one start per look, since a start changes
   // the load), and in any case the moment the groups end.
   const waiting = parts.filter(
     part =>
       (part.start === 'beside' || (part.start === 'first' && !early.includes(part))) && part.command !== undefined,
   );
+  // A RED GROUP IS RUN AGAIN ALONE (scripts/ci/rerun-alone.ts), and "alone" means nothing else of this check runs beside it. The preflight writes
+  // QUIET_WAITS when it has such a group; from then on the parts that were waiting for room start at once (the preflight is idle, so the room is
+  // there), and QUIET is written when every other part has ended. A check with no red group never writes either file, so it adds no second.
+  const quietWaits = join(dir, QUIET_WAITS);
+  const quiet = join(dir, QUIET);
+  const watcher = setInterval(() => {
+    if (!existsSync(quietWaits) || existsSync(quiet)) return;
+    const others = parts.filter(part => part.command !== undefined && part.id !== first?.id);
+    // A part that could not even start is as ended as one that ran to its end: waiting for it would hold the preflight for its whole limit.
+    if (waiting.length === 0 && others.every(part => results.has(part.id) || notStarted.has(part.id)))
+      writeFileSync(quiet, '');
+  }, 500);
   while (waiting.length > 0) {
     const load = options.load();
     sample();
     const groups = first === undefined ? undefined : running.get(first.id);
-    const groupsDone = first === undefined || groups === undefined || results.has(first.id);
+    const groupsDone =
+      first === undefined || groups === undefined || results.has(first.id) || existsSync(join(dir, QUIET_WAITS));
     const waited = sawFull ? Math.round((Date.now() - t0) / 1000) : undefined;
+    const lookNow = Date.now() - lastLook >= options.lookMs;
     if (groupsDone) for (const part of waiting.splice(0)) launch(part, waited);
-    else if (hasRoom(load, options.cores)) {
-      const next = waiting.shift();
-      if (next !== undefined) launch(next, waited);
-    } else sawFull = true;
-    if (waiting.length > 0) await Promise.race([Bun.sleep(options.lookMs), groups ?? Bun.sleep(options.lookMs)]);
+    else if (lookNow) {
+      lastLook = Date.now();
+      if (hasRoom(load, options.cores)) {
+        const next = waiting.shift();
+        if (next !== undefined) launch(next, waited);
+      } else sawFull = true;
+    }
+    // A short wait, so that the preflight's "I need to be alone" is answered in a second; the looks themselves stay every `lookMs`.
+    if (waiting.length > 0) await Promise.race([Bun.sleep(Math.min(options.lookMs, 1000)), groups ?? Bun.sleep(1000)]);
   }
   const sampler = setInterval(sample, options.lookMs);
   try {
     await Promise.all(running.values());
   } finally {
     clearInterval(sampler);
+    clearInterval(watcher);
   }
   return finish();
 };
 
+/** The sha-256 of a file's bytes, `undefined` when it cannot be read. */
+const sumOf = (file: string): string | undefined => {
+  try {
+    return createHash('sha256').update(readFileSync(file)).digest('hex');
+  } catch {
+    return undefined;
+  }
+};
+
+/** Reads what `quickGatesReuse` needs from the checkout it runs in (the working directory), NOW; every read that fails is "no". */
+export const reuseNow = (env: Readonly<Record<string, string | undefined>> = process.env): Reuse => {
+  const head = sh(['git', 'rev-parse', 'HEAD'])?.trim();
+  const tree = sh(['git', 'rev-parse', 'HEAD^{tree}'])?.trim();
+  const gitDir = sh(['git', 'rev-parse', '--absolute-git-dir'])?.trim();
+  // --untracked-files=all: a repository whose config says status.showUntrackedFiles=no must not hide a new file.
+  const status = sh(['git', 'status', '--porcelain', '--untracked-files=all']);
+  if (head === undefined || tree === undefined || gitDir === undefined || status === undefined)
+    return { reuse: false, why: 'git could not be read' };
+  let file: string | undefined;
+  try {
+    file = readFileSync(join(gitDir, 'quick-gates-green'), 'utf8');
+  } catch {
+    file = undefined;
+  }
+  return quickGatesReuse({
+    file,
+    head,
+    tree,
+    clean: status.trim() === '',
+    lockSum: sumOf('bun.lock'),
+    cfgSum: sumOf('.pre-commit-config.yaml'),
+    nowS: Math.floor(Date.now() / 1000),
+    env,
+  });
+};
+
 const main = async (): Promise<number> => {
+  const changed = changedFiles();
+  const reuse = reuseNow();
+  if (!reuse.reuse && reuse.why !== 'no quick-gates proof file') console.log(`quick gates not reused: ${reuse.why}`);
   const parts = planParts({
     alone: listOf('alone'),
     full: listOf('full'),
-    changed: changedFiles(),
+    changed,
+    ...(reuse.reuse ? { reuse: { minutesAgo: reuse.minutesAgo } } : {}),
+    sitSources: sitSources(),
     forceSit: process.env.FY_READY_SIT === '1',
     preflightArgs: process.argv.slice(2),
     compileTarget: compileTarget(),
@@ -548,15 +780,33 @@ const main = async (): Promise<number> => {
         .map(line => `   ${line}`)
         .join('\n')}`,
     );
+  if (run.greenAlone.length > 0)
+    console.log(
+      `Red beside others, GREEN when run again alone (load, not the change; both results are in the preflight log):\n${run.greenAlone
+        .map(line => {
+          const look = lookAtIt(line, changed);
+          return `   - ${line}${look === undefined ? '' : `  <-- ${look}`}`;
+        })
+        .join('\n')}`,
+    );
   if (run.notJudged.length > 0)
     console.log(`NOT judged here (the preflight's own list):\n${run.notJudged.map(line => `   - ${line}`).join('\n')}`);
   console.log(
     `load: 1-minute maximum ${run.loadMax.toFixed(1)} on ${String(cores)} cores; least free memory ${run.memMinGb === undefined ? 'unknown' : `${run.memMinGb.toFixed(1)} GB`}; slow-file gate reds ${String(run.slowFiles.length)}; whole run ${String(run.seconds)} s; ${groupsWords(process.env)}; logs ${run.dir}`,
   );
   for (const line of run.slowFiles) console.log(`   slow file: ${line}`);
+  const look = run.greenAlone.filter(line => lookAtIt(line, changed) !== undefined).length;
+  const reused = parts.filter(part => part.reused === true).map(part => part.id);
   console.log(
-    run.verdict.ok && run.notJudged.length > 0
-      ? `${run.verdict.last} (${String(run.notJudged.length)} not judged)`
+    run.verdict.ok && (run.notJudged.length > 0 || run.greenAlone.length > 0 || reused.length > 0)
+      ? `${run.verdict.last} (${[
+          run.notJudged.length > 0 ? `${String(run.notJudged.length)} not judged` : '',
+          run.greenAlone.length > 0 ? `${String(run.greenAlone.length)} group(s) green only alone` : '',
+          look > 0 ? `${String(look)} of them to look at (in your change, or the diff could not be read)` : '',
+          reused.length > 0 ? `${reused.join(' + ')} reused from the quick gates` : '',
+        ]
+          .filter(word => word !== '')
+          .join(', ')})`
       : run.verdict.last,
   );
   return run.verdict.ok ? 0 : 1;

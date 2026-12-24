@@ -11,7 +11,8 @@
  * Pure: the key, its reading back, and the words.
  */
 
-import type { WardenAutoMoveTrigger } from './protocol.ts';
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, type WardenAutoMoveTrigger } from './protocol.ts';
 
 /** Why a move is proposed: one of the Warden's own triggers, or an investigation's verdict that named a login. */
 type ProposalTrigger = WardenAutoMoveTrigger | 'verdict';
@@ -59,16 +60,27 @@ export function proposalOfKey(key: string | undefined): MoveProposal | undefined
 
 /** What the owner is asked, in plain words: one line to decide on, and the facts behind it. */
 export interface MoveProposalWords {
+  /** The trigger's own sentence ("claude-a hit its usage limit"): the FIRST line of the approval's details, read back when it is answered. */
   readonly because?: string;
+  /** The rest of the details, one point per line. */
+  readonly details?: readonly string[];
   readonly title: string;
   readonly why: string;
   readonly recommendation: string;
   readonly howToResolve: string;
 }
 
+/** What a trigger says of the login the ferret is on, as the first words of the line the owner reads. */
+const LEAD: Readonly<Record<ProposalTrigger, string>> = {
+  rate_limited: 'Its login hit its usage limit.',
+  budget_exceeded: 'Its login passed its spend budget.',
+  login_ended: 'Its login ended and needs signing in again.',
+  verdict: 'It looks stuck on its login.',
+};
+
 /**
  * The words of one proposal. `because` is the trigger's own sentence ("claude-a hit its usage limit"); `ferret` is the name
- * the owner knows the ferret by; `reading` is set when the login to go to has no fresh usage reading, and then the
+ * the owner knows the ferret by (an id says nobody: "A ferret"); `reading` is set when the login to go to has no fresh usage reading, and then the
  * approval says so instead of saying the login has room.
  */
 export function proposalWords(
@@ -77,12 +89,23 @@ export function proposalWords(
   because: string,
   reading?: string,
 ): MoveProposalWords {
+  const who = clipAtWord(ferretInTitle(ferret), 22);
+  const to = clipAtWord(proposal.to, 18);
   return {
     because,
-    title: `Move ${ferret} to ${proposal.to}?`,
-    why: `${because}. ${readyWords(proposal.to, reading)} ${proposal.trigger === 'verdict' ? 'This proposed move needs your approval, even between logins marked allowed.' : reading !== undefined ? 'The target has no fresh usage reading, so the Warden needs your approval.' : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.'}`,
-    recommendation: `Approve, so ${ferret} carries on from where it stopped on ${proposal.to}.`,
-    howToResolve: `Approve to move it now. Reject to leave it on ${proposal.from}. You can also move it yourself: fy ferret move ${proposal.sessionId} -a <runtime>.`,
+    title: `Move ${who} to ${to}?`,
+    why: `${LEAD[proposal.trigger]} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`,
+    details: [
+      readyWords(proposal.to, reading),
+      proposal.trigger === 'verdict'
+        ? 'This proposed move needs your approval, even between logins marked allowed.'
+        : reading !== undefined
+          ? 'The new login has no fresh usage reading, so the Warden needs your approval.'
+          : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.',
+      `You can also move it yourself: \`fy ferret move ${proposal.sessionId} -a <runtime>\``,
+    ],
+    recommendation: `Approve, so ${who} carries on from where it stopped on ${clipAtWord(proposal.to, 60)}.`,
+    howToResolve: `Approve to move it now. Reject to leave it on ${clipAtWord(proposal.from, 60)}.`,
   };
 }
 
@@ -96,5 +119,5 @@ export const proposedLine = (proposal: MoveProposal, because: string, reading?: 
 /** What is said of the login to go to: ready and with room, or ready with no fresh number to say how much. */
 const readyWords = (login: string, reading: string | undefined): string =>
   reading === undefined
-    ? `${login} is ready and has room.`
-    : `${login} is ready, but it has ${reading}, so it is not known how much room it has.`;
+    ? `\`${login}\` is ready and has room.`
+    : `\`${login}\` is ready, but it has ${reading}, so it is not known how much room it has.`;

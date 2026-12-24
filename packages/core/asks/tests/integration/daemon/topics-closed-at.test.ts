@@ -48,7 +48,7 @@ beforeAll(async () => {
     publish: { changed: () => undefined },
     activity: () => 'unavailable',
   });
-  handlers = topicRoutes(topics) as unknown as Record<string, RouteHandler>;
+  handlers = topicRoutes(topics, undefined, false) as unknown as Record<string, RouteHandler>;
 });
 afterAll(async () => await rig.dispose());
 

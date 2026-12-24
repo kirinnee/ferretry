@@ -62,7 +62,8 @@ const boot = (state: MemoryState, clock: { ms: number }, listing = WORLD) => {
   const raised: {
     key: string;
     kind: string;
-    subject: string;
+    subject?: string | undefined;
+    why: string;
     context: string;
     howToResolve: string;
   }[] = [];
@@ -136,11 +137,11 @@ describe('a forgotten link stays forgotten', () => {
     };
     const run = boot(state, clock, listing);
     await run.freshFill();
-    should(run.raised[0]?.subject).containEql('plain.test').and.not.containEql('unmatched.test');
+    should(run.raised[0]?.why).containEql('plain.test').and.not.containEql('unmatched.test');
   });
 
-  it('should bound the subject for a long host and never join every configured host into it', async () => {
-    const drafts: { subject: string; context: string }[] = [];
+  it('should bound the sentence for a long host and never join every configured host into it', async () => {
+    const drafts: { why: string; context: string }[] = [];
     const relink = new IdentityRelink({
       asks: {
         raise: async (_ferret, ask) => {
@@ -156,8 +157,8 @@ describe('a forgotten link stays forgotten', () => {
       () => [`${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.test`, 'other.test'],
     );
     should(drafts).have.length(1);
-    should((drafts[0]?.subject.length ?? 0) <= 240).be.true();
-    should(drafts[0]?.subject).not.containEql('other.test');
+    should((drafts[0]?.why.length ?? 0) <= 160).be.true();
+    should(drafts[0]?.why).not.containEql('other.test');
     should(drafts[0]?.context).containEql(`${'c'.repeat(63)}.test`);
   });
 
@@ -166,7 +167,7 @@ describe('a forgotten link stays forgotten', () => {
     const relink = new IdentityRelink({
       asks: {
         raise: async (_ferret, ask) => {
-          raised.push(ask.subject);
+          raised.push(ask.why);
           return { ok: true, id: 'A1', ferret: 'owner-ferret' };
         },
       },
@@ -204,7 +205,7 @@ describe('a forgotten link stays forgotten', () => {
       identity: 'work',
     });
     // The words name the place and the identity, never the account.
-    should(`${run.raised[0]?.subject} ${run.raised[0]?.context}`).containEql('plain.test').and.not.containEql('PLAIN');
+    should(`${run.raised[0]?.why} ${run.raised[0]?.context}`).containEql('plain.test').and.not.containEql('PLAIN');
   });
 
   it('should ask once per forgetting however many fills follow, and keep the account, sign-in and listing', async () => {

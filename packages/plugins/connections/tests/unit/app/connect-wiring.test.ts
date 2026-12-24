@@ -5,8 +5,9 @@
  * while it is drawn (R686), and a new network drops the peer-to-peer paths (R685).
  */
 import { describe, expect, test } from 'bun:test';
-import type { ConnectPorts, PairedDaemon } from '@ferretry/app';
+import { type ConnectPorts, DaemonCallError, type PairedDaemon } from '@ferretry/app';
 import { noteClientDaemon, render, run, runAsync } from '@ferretry/app/testing';
+import { UNLOCK_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import { buildConnect, buildConnectionsApp, carrierWriteBackView } from '../../../app/index.ts';
@@ -79,13 +80,18 @@ function connectWith(
   list: ReturnType<typeof storedList>,
   webrtc?: WebRtcDialer,
   preferences?: Parameters<typeof buildConnect>[1],
+  openSocket: ConnectPorts['openSocket'] = () => {
+    throw new Error('nothing dials here');
+  },
 ) {
   const listeners: Array<(signal: ConnectionSignal) => void> = [];
   const caches: Array<{ clearDaemon(daemonId: string): void }> = [];
   const timers: Array<{ readonly delayMs: number; readonly run: () => void }> = [];
+  const opened: string[] = [];
   const ports = {
-    openSocket: () => {
-      throw new Error('nothing dials here');
+    openSocket: (url: string) => {
+      opened.push(url);
+      return openSocket(url);
     },
     after: (delayMs: number, run: () => void) => void timers.push({ delayMs, run }),
     now: () => 0,
@@ -113,6 +119,8 @@ function connectWith(
     connect,
     timers,
     caches,
+    /** Every address dialled, in order. */
+    opened,
     signal: (signal: ConnectionSignal) => {
       for (const listener of listeners) listener(signal);
     },
@@ -124,10 +132,13 @@ const OUTAGE = { failures: [], daemonAbsent: true, relaysNeverOpened: false } as
 const settle = () => runAsync(async () => void (await new Promise(resolve => setTimeout(resolve, 5))));
 
 describe('the background view and the clients the router asks through', () => {
-  test('R636 the router is handed this machine’s client for as long as the view is mounted', async () => {
+  test('R636 the router keeps this machine’s client while the view is unmounted, until the pairing ends', async () => {
     const list = storedList([DIRECT]);
-    const { connect } = connectWith(list);
-    const fake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] } });
+    const { connect, caches } = connectWith(list);
+    const fake = fakeClient({
+      'GET /v1/carriers': { carriers: [DIRECT] },
+      'GET /v1/tunnel': new DaemonCallError(401, UNLOCK_REQUIRED_CODE, 'confirm it is you'),
+    });
     const View = carrierWriteBackView(
       () => connect.carrierSets,
       () => connect,
@@ -139,7 +150,18 @@ describe('the background view and the clients the router asks through', () => {
     expect(connect.introducers.request(DAEMON)).toBeDefined();
     run(() => mounted.unmount());
 
+    // The shell unmounts it while the plugin list cannot be read: a refusal for the lock must still be heard then.
+    const kept = connect.introducers.request(DAEMON);
+    expect((await kept?.('/v1/tunnel'))?.status).toBe(401);
+    expect(connect.introducers.lock(DAEMON).held()).toBe(true);
+    render(createElement(View, { daemon: DAEMON, client: fake.client }));
+    await settle();
+    expect(connect.introducers.lock(DAEMON).held()).toBe(true);
+
+    for (const cache of caches) cache.clearDaemon(DAEMON);
     expect(connect.introducers.request(DAEMON)).toBeUndefined();
+    expect(connect.introducers.lock(DAEMON).held()).toBe(false);
+    await expect(kept?.('/v1/tunnel')).rejects.toThrow('paired again');
   });
 
   test('R635 a refresh that names no tunnel while one is kept asks the machine, which forgets a tunnel that is off', async () => {
@@ -242,6 +264,31 @@ describe('the background view and the clients the router asks through', () => {
     expect(list.carriers()).toEqual([DIRECT, TUNNEL]);
   });
 
+  test('a tunnel the machine says is up is what an open page dials once it walks again', async () => {
+    const relayOnly = { kind: 'relay', url: 'wss://relay.example' } as const;
+    const list = storedList([relayOnly]);
+    const dialled: string[] = [];
+    const { connect } = connectWith(list, undefined, undefined, url => {
+      dialled.push(new URL(url).host);
+      throw new Error('scripted: nothing opens');
+    });
+    connect.introducers.attach(DAEMON, fakeClient({ 'GET /v1/tunnel': UP }).client);
+    // The transport of a page keeps the dial it was opened with.
+    const dial = connect.router.dial(list.get(DAEMON) as PairedDaemon);
+    const walk = () =>
+      new Promise<void>(resolve => {
+        dial({ onBinary: () => undefined, onText: () => undefined, onClose: () => resolve() });
+      });
+    await walk();
+    expect(dialled).toEqual(['relay.example']);
+
+    await connect.tunnelSwitch.refresh({ daemonId: DAEMON });
+    connect.router.rewalk(DAEMON);
+    dialled.length = 0;
+    await walk();
+    expect(dialled[0]).toBe('k3x9.tunnels.example.com');
+  });
+
   test('R636 a "Tunnel only" walk names a switched-off tunnel when the machine said so, and the service when it said nothing', async () => {
     const tunnelOnly = new CarrierPreferenceStore({
       getItem: () => JSON.stringify({ [DAEMON]: 'tunnel' }),
@@ -325,7 +372,7 @@ describe('the new network and the Connection panel', () => {
     const Panel = buildConnectionsApp({ manifest, client: fake.client }, measuring, undefined, {
       webrtc: stand,
       tunnelSwitch: connectWith(storedList([DIRECT])).connect.tunnelSwitch,
-    }).panels.carrier;
+    }).settings.connection;
 
     const drawn = render(createElement(Panel));
     await settle();
@@ -343,7 +390,7 @@ describe('the new network and the Connection panel', () => {
         webrtc: stand,
         tunnelSwitch: connectWith(storedList([DIRECT])).connect.tunnelSwitch,
       },
-    ).panels.carrier;
+    ).settings.connection;
     const other = render(createElement(Relay));
     await settle();
     run(() => other.unmount());
@@ -506,6 +553,49 @@ describe('a reconnecting machine and its outage sheet', () => {
     expect(wired.connect.health.state(DAEMON).kind).toBe('reconnecting');
   });
 
+  test('while the machine is away a new walk waits for the loop, which “online” sets off', async () => {
+    const preferences = new CarrierPreferenceStore();
+    preferences.set(DAEMON, 'auto');
+    const list = storedList([DIRECT]);
+    const wired = connectWith(list, undefined, preferences);
+    const closed: number[] = [];
+    const dial = (): void =>
+      run(() => {
+        wired.connect.router.dial(list.get(DAEMON) as PairedDaemon)({
+          onBinary: () => undefined,
+          onText: () => undefined,
+          onClose: code => closed.push(code),
+        });
+      });
+    dial();
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([1, 1]);
+
+    dial();
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([1, 1]);
+
+    wired.signal('online');
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([2, 2]);
+  });
+
+  test('a preference changed while the machine is away is tried at once, not at the next retry', async () => {
+    const preferences = new CarrierPreferenceStore();
+    preferences.reset(DAEMON);
+    const wired = connectWith(storedList([DIRECT]), undefined, preferences);
+    const { fake, unmount } = await held(wired, {});
+    wired.connect.health.outage(DAEMON, OUTAGE);
+    const before = carrierReads(fake.calls);
+
+    preferences.set(DAEMON, 'auto');
+    await settle();
+
+    expect(carrierReads(fake.calls)).toBe(before + 1);
+    expect(wired.connect.health.state(DAEMON)).toEqual({ kind: 'connected' });
+    unmount();
+  });
+
   test('an unpaired machine is no longer reconnecting', async () => {
     const wired = connectWith(storedList([DIRECT]));
     wired.connect.health.outage(DAEMON, OUTAGE);
@@ -519,12 +609,18 @@ describe('a reconnecting machine and its outage sheet', () => {
   test('S-0145 the Connection panel shows one machine’s outage while it is reconnecting, and not before', async () => {
     const wired = connectWith(storedList([DIRECT]));
     const fake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] } });
-    const Panel = buildConnectionsApp({ manifest, client: fake.client }, undefined, undefined, {
+    const again: string[] = [];
+    const measured = {
+      choice: () => undefined,
+      subscribe: () => () => undefined,
+      dialAgain: (daemonId: string) => void again.push(daemonId),
+    };
+    const Panel = buildConnectionsApp({ manifest, client: fake.client }, measured, undefined, {
       webrtc: undefined,
       tunnelSwitch: wired.connect.tunnelSwitch,
       health: wired.connect.health,
       now: () => 0,
-    }).panels.carrier;
+    }).settings.connection;
 
     const drawn = render(createElement(Panel));
     await settle();
@@ -539,6 +635,8 @@ describe('a reconnecting machine and its outage sheet', () => {
     const retry = drawn.root.findByProps({ 'data-connection-retry': '' });
     run(() => retry.props.onClick());
     expect(wired.connect.health.state(DAEMON)).toMatchObject({ kind: 'reconnecting', attempt: 1 });
+    // What a carrier answered before the press is not believed after it.
+    expect(again).toEqual([DAEMON]);
     expect(JSON.stringify(drawn.toJSON())).toContain('1 automatic attempt');
 
     run(() => wired.connect.health.answered(DAEMON));

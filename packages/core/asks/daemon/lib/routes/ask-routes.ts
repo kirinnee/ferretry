@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type ApiActor, ferretOf, isHumanAdminActor, parseActor } from '@ferretry/core-gate/contract';
 import { clipText } from '../../../contract/v2/text.ts';
+import { describedOptions } from '../agenda/option-words.ts';
 import {
   answerWhenChanged,
   type ApiResponse,
@@ -25,6 +26,7 @@ import {
   type ResolvedAgendaItem,
 } from '../../../contract/index.ts';
 import { agendaListSnapshot, listedBoard } from '../../../contract/snapshot/agenda-list.ts';
+import { ANSWER_ON_ITEM } from '../../../contract/snapshot/agenda-message.ts';
 import {
   AgendaConversationPageSchema,
   AgendaConversationQuerySchema,
@@ -37,6 +39,8 @@ import {
   AskNotFoundError,
   AskQueryError,
   AskRefusedError,
+  DEFAULT_HOW_TO_RESOLVE,
+  MAX_WHY,
   NOTICE_BUZZ_URGENCY,
   WARDEN_RAISER,
   AskDocumentSchema,
@@ -60,7 +64,16 @@ export interface AskRouteContext {
   readonly subFerrets: SubFerretDirectory;
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   readonly reach: FerretReach;
+  /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
+  readonly near?: boolean;
+  /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
+  readonly finishAgenda?: (ref: never, result: string, meta: { requestId: string; by: string }) => Promise<unknown>;
 }
+
+/** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
+const QUESTION_KINDS: ReadonlySet<string> = new Set(['choice', 'yesno', 'form', 'reply', 'review']);
+/** The kinds of a ferret's own that a near check compares. */
+const NEAR_COMPARED: ReadonlySet<AskKind> = new Set<AskKind>(['choice', 'yesno', 'form', 'reply']);
 
 /** How many closed asks a board read carries (v4's `MAX_AGENDA_RESOLUTIONS`). */
 const CLOSED_LIMIT = 100;
@@ -302,6 +315,26 @@ function contextOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { 
   return parts.length === 0 ? {} : { context: parts.join('\n\n') };
 }
 
+/**
+ * The heading and the ask. A v2 ask has one title, so the item's short `--title` (its topic) is the title and the one-line ask, which
+ * is a sentence, opens what the owner is asked to do. A notice asks nothing, and an item with no title of its own (an older client)
+ * has only the one line: both keep it as the title.
+ */
+function headingOf(
+  kind: AskKind,
+  request: Extract<AgendaActionRequest, { action: 'add' }>,
+): { title: string; howToResolve: string } {
+  const title = request.title?.trim() ?? '';
+  if (kind === 'notice' || title === '' || title === request.subject)
+    return { title: request.subject, howToResolve: request.howToResolve };
+  const how = request.howToResolve === DEFAULT_HOW_TO_RESOLVE ? [] : [request.howToResolve];
+  const howToResolve = [request.subject, ...how].join('\n\n');
+  // No word of either is cut: instructions that leave no room for the ask keep it as the title.
+  return howToResolve.length > MAX_WHY
+    ? { title: request.subject, howToResolve: request.howToResolve }
+    : { title, howToResolve };
+}
+
 /** The ferret's own tabs, with the main tab and the full picture written as the first two. */
 function tabsOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { tabs?: { name: string; body: string }[] } {
   const tabs = [
@@ -464,6 +497,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       howToResolve?: string;
       context?: string;
       options?: unknown;
+      kind?: string;
+      fields?: unknown;
     };
     const row = shown(found);
     const then: AskDb = {
@@ -474,9 +509,24 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       how_to_resolve: c.howToResolve ?? row.how_to_resolve,
       context: c.context ?? row.context,
       options_json: c.options === undefined ? row.options_json : JSON.stringify(c.options),
+      // Each version is drawn as the shape it had: a version that says its kind keeps it after the item was finished into a Got it.
+      kind: (c.kind ?? row.kind) as AskDb['kind'],
+      fields_json: c.fields === undefined ? row.fields_json : c.fields === null ? null : JSON.stringify(c.fields),
     };
-    const latest = (await asks.child(id as never, 'versions', { limit: 200 })).rows.at(-1)?.v ?? number;
-    const closed = found.row.state !== 'open' && number === latest;
+    const all = (await asks.child(id as never, 'versions', { limit: 200 })).rows;
+    const latest = all.at(-1)?.v ?? number;
+    // The answer this version got: the owner's act written while it was the newest version, whatever the item is now. It shows what he
+    // said and the version is closed, never active.
+    const from = kept.at;
+    const until = all.find(each => each.v > number)?.at;
+    const acts = (await service.answerActs(id)).filter(
+      each => each.at >= from && (until === undefined || each.at < until),
+    );
+    // The finishing row names the row it finished and the answer it carried: exact, whatever the clock said.
+    const stamped = await service.stampedAnswer(id, number, all.find(each => each.v > number)?.v);
+    const act = stamped !== undefined ? { at: stamped.at ?? from, json: stamped.json } : acts.at(-1);
+    const answeredHere = act !== undefined;
+    const closed = answeredHere || (found.row.state !== 'open' && number === latest);
     return jsonResponse({
       version: number,
       at: kept.at,
@@ -484,7 +534,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       change: number === 1 ? 'created' : 'edited',
       lifecycle: closed ? 'addressed' : 'active',
       item: closed
-        ? resolvedOf(then, await service.dismissers([found.row.id]))
+        ? resolvedOf(
+            act === undefined ? then : { ...then, state: 'answered', answer_json: act.json, closed_at: act.at },
+            await service.dismissers([found.row.id]),
+          )
         : itemOf({ ...then, state: 'open', closed_at: null }, clock.now()),
     });
   });
@@ -498,18 +551,13 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const by = actorId(call);
     requireOwnBoard(call, ferret);
     const meta = { requestId: requestIdOf(call), by };
-    // The ferret's own words to the owner (`fy agenda answer`): the one thing an `edit` may still carry.
-    if (raw.action === 'edit') {
-      const words = Object.keys(raw).filter(key => key !== 'action' && key !== 'id');
-      const said = raw as { id?: unknown; questionAnswer?: unknown };
-      if (
-        words.length === 1 &&
-        words[0] === 'questionAnswer' &&
-        typeof said.id === 'string' &&
-        typeof said.questionAnswer === 'string'
-      )
-        return await say(call, ferret, said.id, said.questionAnswer, meta);
-    }
+    // `fy agenda answer` is gone: the answer travels with the rewrite (`answer:` in the item file, `fy agenda put`).
+    if (raw.action === 'edit' && typeof (raw as { questionAnswer?: unknown }).questionAnswer === 'string')
+      throw new NoEffectError(
+        410,
+        `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
+        'gone',
+      );
     // A removed verb is 410 whatever its body says: an old client's fields must not turn "gone" into "invalid".
     if (raw.action !== undefined && (GONE_ACTIONS as readonly string[]).includes(raw.action))
       return gone(`"${raw.action}"`);
@@ -537,19 +585,45 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           'an input is answered in its own form: open it and type the value there',
           'use_input_form',
         );
-      if (own)
+      if (request.result !== undefined) {
+        // The ferret that raised it finishes it: the result and a Got it, never a quiet close.
+        if (!own)
+          throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
+        if (target.kind === 'agenda' && ctx.finishAgenda !== undefined)
+          await ctx.finishAgenda(ref, request.result, meta);
+        else await service.finish(ref, request.result, meta);
+      } else if (own) {
+        // A bare done on a question nobody answered is not a finish: it says what came out, or why it is withdrawn. A finished item
+        // waits for the owner's Got it, so a retry of done never removes it.
+        if (QUESTION_KINDS.has(target.kind) && target.state === 'open' && (request.note ?? '').trim() === '')
+          throw new NoEffectError(
+            400,
+            'nobody answered this: say what came out (fy agenda done <id> --result "<what came out>") or why you take it back (--reason "<why>")',
+            'needs_result',
+          );
         await asks.close(
           ref,
           { reason: 'withdrawn', ...(request.note === undefined ? {} : { note: request.note }) },
           meta,
         );
-      else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
+      } else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
     } else if (request.action === 'dismiss') {
-      await asks.close(
-        ref,
-        { reason: own ? 'withdrawn' : 'dismissed', ...(request.note === undefined ? {} : { note: request.note }) },
-        meta,
-      );
+      const closing = {
+        reason: own ? ('withdrawn' as const) : ('dismissed' as const),
+        ...(request.note === undefined ? {} : { note: request.note }),
+      };
+      if (request.askVersion === undefined) await asks.close(ref, closing, meta);
+      else {
+        // The receipt of a request keeps whether it took effect: the same request again answers as it first did, and an old version of an item
+        // that moved or was closed elsewhere is refused every time.
+        const done = await service.closeIfRevisionOutcome('asks', ref, request.askVersion, closing, meta);
+        if (!done.landed && !done.consumed)
+          throw new NoEffectError(
+            409,
+            'the item changed since you read it: read it again, then dismiss',
+            'ask_changed',
+          );
+      }
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
     } else {
@@ -557,22 +631,6 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     }
     return jsonResponse(await snapshotFor(call, ferret));
   });
-
-  /** The ferret's own words on the ask it raised: a message the owner reads above the ask; nothing else changes. */
-  async function say(
-    call: Call,
-    ferret: string,
-    id: string,
-    words: string,
-    meta: { requestId: string; by: string },
-  ): Promise<ApiResponse> {
-    const found = await readable(ctx, call, ferret, await service.row(id));
-    if (found === undefined) return notThere();
-    const text = words.trim();
-    if (text === '') throw new NoEffectError(400, 'say the answer: a few words, not nothing', 'invalid');
-    await service.say(id as never, text, meta);
-    return jsonResponse(await snapshotFor(call, ferret));
-  }
 
   async function add(
     call: Call,
@@ -592,9 +650,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const task = request.task?.id ?? focused?.id;
     const input: RaiseInput = {
       kind,
-      title: request.subject,
+      ...headingOf(kind, request),
       why: request.why,
-      howToResolve: request.howToResolve,
       ...contextOf(request),
       ...(request.recommendation === undefined
         ? {}
@@ -611,7 +668,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       ...(kind === 'notice' && request.ping === true ? { urgency: NOTICE_BUZZ_URGENCY } : {}),
       ...(kind === 'choice' && request.ask?.kind === 'multiple-choice'
         ? {
-            options: request.ask.options.map(option => ({
+            options: describedOptions(request.ask.options, request.optionDetails).map(option => ({
               label: option.label,
               ...(option.description === undefined ? {} : { description: option.description }),
             })),
@@ -622,7 +679,14 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         task === undefined ? { kind: 'ferret', ref: ferret } : ({ kind: 'task', ref: task } as RaiseInput['about']),
       ...(caller === undefined ? { raisedBy: 'human' } : { raisedBy: 'agent', from: caller }),
     } as RaiseInput;
-    const ref = await asks.raise(input, meta);
+    // A ferret's question or update that repeats an open one is refused by the service with the command that rewrites it; `--new --reason`
+    // passes and the reason is stored with the item. Notices, approvals, inputs, tasks and reviews are never compared, and a plugin's raise
+    // (a raise key) never comes through here.
+    const near =
+      ctx.near !== false && caller !== undefined && NEAR_COMPARED.has(kind)
+        ? { card: task, ...(request.newItem === undefined ? {} : { reason: request.newItem.reason }) }
+        : undefined;
+    const ref = await service.raise('asks', input, meta, near);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
     const warnings = created === undefined || caller === undefined ? [] : lintAgendaWriting(created);
@@ -647,7 +711,14 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     requireOwnBoard(call, ferret);
     const id = pathAsk(call);
     if ((await readable(ctx, call, ferret, await service.row(id))) === undefined) return notThere();
-    const { etag, changed } = await service.patch('asks', id as never, document, { requestId: requestIdOf(call), by });
+    const { etag, changed } = await service.patch(
+      'asks',
+      id as never,
+      document,
+      { requestId: requestIdOf(call), by },
+      undefined,
+      { ferret: ferretOf(call) !== undefined },
+    );
     const after = await service.row(id);
     const warnings =
       after === undefined || ferretOf(call) === undefined || after.state !== 'open'

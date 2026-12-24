@@ -5,6 +5,7 @@
  */
 import { type PairedDaemon, usePairedDaemons, useViewPlace } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { useMemo } from 'react';
 import manifest from '../manifest.ts';
 import type { PairingClient } from './features/settings/add-device-api.ts';
 import { routeRequestClient } from './lib/route-request.ts';
@@ -36,5 +37,6 @@ export const connectionRecord = (paired: PairedDaemon): DaemonConnectionRecord =
 export function useMachineOf(): DaemonConnectionRecord | undefined {
   const id = useViewPlace()?.daemon;
   const paired = usePairedDaemons().find(candidate => candidate.daemon === id);
-  return paired === undefined ? undefined : connectionRecord(paired);
+  // ONE record per paired record: a view that reads the machine in an effect keyed by it reads once, not on every render.
+  return useMemo(() => (paired === undefined ? undefined : connectionRecord(paired)), [paired]);
 }

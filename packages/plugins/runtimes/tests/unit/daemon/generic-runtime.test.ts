@@ -23,6 +23,7 @@ import {
   sampleLogin,
 } from '@ferretry/plugin-logins/contract/testing';
 import {
+  CloneBundleSchema,
   RuntimesPort,
   PROFILE_COMPONENTS_KEY,
   ProfileClaudeSettingsSource,
@@ -659,10 +660,90 @@ test('settings, MCP, owned assets, history/clone and fixed-layer paths refuse be
   const imported = await f.proposal({ kind: 'setup.import', include: ['fourth'] });
   expect(imported.status).toBe(409);
   expect((await f.proposal({ kind: 'runtime.rename', name: 'custom', to: 'renamed' })).status).toBe(409);
-  expect((await f.host.request('GET', '/v1/runtimes/export')).status).toBe(409);
-  await expect(f.generic.assembly(f.base).setup.reviewClone({ bundle: {} } as never)).rejects.toMatchObject({
-    status: 409,
+  // Nothing but another tool's runtime: there is nothing a copy could carry, and the refusal names the tool.
+  const alone = await fixture({ keyOfThisToolOnly: true });
+  const nothing = await alone.host.request('GET', '/v1/runtimes/export');
+  expect([nothing.status, JSON.stringify(nothing.body)]).toEqual([
+    409,
+    expect.stringContaining('Fourth: not supported by Ferretry yet'),
+  ]);
+});
+
+test('a copy of a machine with another tool’s runtime carries the rest and names that runtime as not copied', async () => {
+  const f = await fixture({ files: { mine: { harness: 'claude-code', login: 'key', profile: 'plain' } } });
+  const answered = await f.host.request('GET', '/v1/runtimes/export');
+  expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+  const bundle = CloneBundleSchema.parse(answered.json());
+  expect(Object.keys(bundle.runtimes)).toEqual(['mine']);
+  expect(bundle.notCopied).toContainEqual({
+    path: 'the runtime custom',
+    reason: 'Fourth runtimes are not copied yet; add it there by hand',
   });
+  expect(JSON.stringify(bundle.runtimes)).not.toContain('fourth');
+});
+
+/** What another computer hands over: two Claude Code runtimes, one of them under the file name this computer's tool uses. */
+const copied = async (): Promise<Record<string, unknown>> => {
+  const there = await fixture({
+    configured: false,
+    files: {
+      mine: { harness: 'claude-code', login: 'key', profile: 'plain', label: 'Night work' },
+      custom: { harness: 'claude-code', login: 'key', profile: 'plain' },
+    },
+  });
+  const answered = await there.host.request('GET', '/v1/runtimes/export');
+  expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+  return { ...answered.json<Record<string, unknown>>(), daemon: 'studio-daemon', machine: 'studio' };
+};
+
+test('a computer that has another tool’s runtime takes a copy, and that runtime keeps its file', async () => {
+  const bundle = await copied();
+  const here = await fixture();
+  const before = here.kernel.config.collection(RUNTIME_ITEMS as never).get('custom');
+  const review = await here.host.request('POST', '/v1/runtimes/clone/review', { body: { bundle } });
+  expect(review.status, JSON.stringify(review.body)).toBe(200);
+  expect(JSON.stringify(review.body)).toContain('runtime/mine');
+  expect(JSON.stringify(review.body)).not.toContain('runtime/custom');
+  const staged = await here.proposal({ kind: 'clone.import', mode: 'alongside', bundle });
+  expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+  expect(JSON.stringify(staged.body)).toContain(
+    'Not copied: the runtime custom (this computer has a runtime of another tool stored under that name).',
+  );
+  const done = await here.apply(staged.json<{ id: string }>().id);
+  expect(done.status, JSON.stringify(done.body)).toBe(200);
+  const files = here.kernel.config.collection(RUNTIME_ITEMS as never);
+  expect(files.get('custom')).toEqual(before);
+  expect(files.get('mine')).toMatchObject({ label: 'Night work' });
+});
+
+test('a copied runtime comes without its given name where another tool’s runtime shows that name', async () => {
+  const bundle = await copied();
+  const here = await fixture({
+    files: { custom: { harness: 'fourth', login: 'key', profile: 'plain', label: 'night work' } },
+  });
+  const staged = await here.proposal({ kind: 'clone.import', mode: 'alongside', bundle });
+  expect((await here.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+  expect(here.kernel.config.collection(RUNTIME_ITEMS as never).get('mine')).not.toHaveProperty('label');
+});
+
+test('a copy never takes away the profile another tool’s runtime starts with', async () => {
+  const bundle = await copied();
+  const here = await fixture();
+  const replace = await here.proposal({ kind: 'clone.import', mode: 'replace', bundle });
+  expect([replace.status, JSON.stringify(replace.body)]).toEqual([
+    409,
+    expect.stringContaining('Replacing everything would take away what custom starts with. Add the copy alongside'),
+  ]);
+  const remove = await here.proposal({
+    kind: 'clone.import',
+    mode: 'update',
+    bundle,
+    decisions: { 'profile/plain': 'remove' },
+  });
+  expect([remove.status, JSON.stringify(remove.body)]).toEqual([
+    409,
+    expect.stringContaining('custom still uses profile/plain, so it cannot be removed.'),
+  ]);
 });
 
 test('profile model pins are exact, and missing model sets refuse rather than changing the choice', async () => {

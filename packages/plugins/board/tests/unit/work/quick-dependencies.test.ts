@@ -6,7 +6,7 @@ import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import { mayFreeRecordedDone, quickDoneAwaiting } from '../../../daemon/lib/work/recorded-done.ts';
 import { quickFinish, quickRecordDone, quickStart, quickStartRefusal } from '../../../daemon/lib/work/quick-path.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
-import { boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, world } from '../../support/board.ts';
+import { AGENT_ASK, boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, world } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 
 const HEAD = 'a'.repeat(40);
@@ -35,7 +35,7 @@ const pr = (state: PrLink['state']): PrLink =>
 
 /** F2: a quick task at work (a helper started it) that waits on F1. */
 const working = (over: Partial<Task> = {}): Task => {
-  const fresh = boardTask({ id: 'F2', assignee: 'child' });
+  const fresh = boardTask({ ask: AGENT_ASK, id: 'F2', assignee: 'child' });
   return {
     ...fresh,
     laneId: 'doing',
@@ -52,7 +52,7 @@ const daemon = { now: NOW, actor: { kind: 'daemon' as const } };
 
 describe('a quick start keeps the dependency rule of an explicit stage move', () => {
   it('should refuse a claim of an untriaged card with an open build-after dependency, and leave it where it is', async () => {
-    const waiting = boardTask({ id: 'F2', dependsOn: [dependency] });
+    const waiting = boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] });
     const ports = world({ store: new MemoryBoardStore([blocker(), waiting]) });
     const service = new BoardService(ports);
 
@@ -68,7 +68,7 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
   });
 
   it('should refuse a quick start of that card with the stage rules’ own reason, and write nothing', async () => {
-    const { store, work } = workWorld([blocker(), boardTask({ id: 'F2', dependsOn: [dependency] })]);
+    const { store, work } = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] })]);
 
     const refused = await work.quickStart('F2', helper).then(
       () => undefined,
@@ -82,7 +82,7 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
   });
 
   it('should start the card once its dependency is built', async () => {
-    const { store, work } = workWorld([built(), boardTask({ id: 'F2', dependsOn: [dependency] })]);
+    const { store, work } = workWorld([built(), boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] })]);
 
     const started = await work.quickStart('F2', helper);
 
@@ -91,7 +91,7 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
   });
 
   it('should say why in the pure rule, and only for a wait', () => {
-    const fresh = boardTask({ id: 'F2' });
+    const fresh = boardTask({ ask: AGENT_ASK, id: 'F2' });
 
     expect(quickStartRefusal(fresh, NOW, waits)?.code).toBe('blocked-by');
     expect(quickStart(fresh, NOW, waits)).toBeNull();

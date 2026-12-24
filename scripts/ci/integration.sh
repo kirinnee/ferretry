@@ -26,8 +26,16 @@ judge() {
   ./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
   bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int || status=1
   # THE 30-SECOND FILE GATE over this run's own reports: an integration file the committed table never measured is caught on its first slow run.
+  # The ledger job runs no test: it reads the second looks each shard recorded (coverage/int/slow-alone-<job>.tsv, merged with the reports).
+  # A local `all` run ran the tests itself and looks again in the same command.
+  local slow_args=() slow_looks=() look
+  if [[ ${mode} == ledger ]]; then
+    slow_args=(--recorded)
+    mapfile -t slow_looks < <(find coverage/int -name 'slow-alone-*.tsv' 2>/dev/null | sort)
+    for look in "${slow_looks[@]}"; do slow_args+=("--alone=${look}"); done
+  fi
   mapfile -t slow_reports < <(find coverage/int -name junit.xml 2>/dev/null | sort)
-  if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_reports[@]}" || status=1; fi
+  if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_args[@]}" "${slow_reports[@]}" || status=1; fi
 }
 if [[ ${mode} == "ledger" ]]; then
   judge
@@ -128,6 +136,14 @@ done
 kill "${progress}" 2>/dev/null || true
 wait "${progress}" 2>/dev/null || true
 kill "${sampler}" 2>/dev/null || true
-if [[ ${mode} == "shards" ]]; then exit "${status}"; fi
+if [[ ${mode} == "shards" ]]; then
+  # The second look at a slow file happens HERE, on the machine and in the setup (pinned Chrome on PATH, warmed once) that ran it; the
+  # ledger job only reads the record, which rides in coverage/int with the reports. It exits 0 unless it cannot write.
+  mapfile -t slow_reports < <(find coverage/int -name junit.xml 2>/dev/null | sort)
+  if [[ ${#slow_reports[@]} -gt 0 ]]; then
+    bun scripts/ci/slow-files.ts record --out="coverage/int/slow-alone-${job}.tsv" "${slow_reports[@]}" || status=1
+  fi
+  exit "${status}"
+fi
 judge
 exit "${status}"

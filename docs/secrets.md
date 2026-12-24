@@ -69,6 +69,8 @@ fy secret rm STRIPE_KEY --project <project-id>
 - **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
   `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
   (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
+  A save that carries `onlyNew: true` never replaces: the store looks and writes in one turn, and a name it holds is left as it
+  is and answered `409 secret_exists`. The app's key forms in Logins save that way unless the person chose to replace.
 - **A ferret secret ends with the ferret** — when it ENDS FOR GOOD (the change that says it is `gone`: archived or purged,
   once), not when it stops: a stopped ferret can resume, and a daemon restart stops every ferret before it revives, so a
   stop or a restart keeps its secrets. The owner can tap **Keep** to survive even that end (`kept: true` on the entry
@@ -730,6 +732,32 @@ admin token. In order:
   from the shell its commands run in — `FY_SESSION_TOKEN` included. Ferretry does not override that choice.
   A launch hands a ferret only that name, so with those excludes on a Codex ferret's `fy` refuses (step 3): leave them
   off (measured on Codex 0.156.1, whose default strips nothing).
+- **Codex copies its shell environment into a file.** At every start Codex writes `shell_snapshots/<id>.sh` into the ferret's own
+  Codex home (`state/codex/agent-homes/<ferret>/`, mode 664), one `declare -x NAME=…` line per variable. A login's own KEY
+  (the provider's `env_key`, or `OPENAI_API_KEY` / `CODEX_API_KEY` of a plain API-key login, as its template says with a
+  `${secret:NAME}` reference) would sit there as a plain file: a copy, which breaks "a credential is stored once and never copied".
+  So a launch of such a login adds one `-c shell_environment_policy.set.<NAME>=""` per key variable, last in the argv. Measured on
+  Codex 0.170.0 with a made-up key, protocol and typed channel, at start, Restart CLI, compaction and revive: the key is in no file of
+  the machine home, the commands the model runs see an EMPTY variable (a sub-shell too), `FY_SESSION_TOKEN` stays so `fy` works, and
+  the provider still reads its key itself and is authenticated. It is `set`, not `exclude`, on purpose: a `-c` list REPLACES a list
+  we cannot see (a project's own `config.toml`), while a dotted `set` key joins the table and drops nothing of the person's. A login
+  with no key of its own, and every other ferret, launches with the same argv byte for byte. Snapshot files an earlier launch left
+  are removed: the ferret's own folder at EVERY launch (a ferret moved from a key login to a sign-in keeps no old file), and once at the daemon's start those of every STOPPED ferret (never a
+  running one, whose Codex reads them; Codex writes a new one at the next start). Nothing takes the folder along: purge never
+  touches the harness's home (`modules/purge.ts` header), a Codex conversation travels as its rollout file only
+  (`adapters/relocation.ts`, `sessions/…/rollout-*.jsonl`), and the history pool is its own tree outside `agent-homes`
+  (`docs/design/shared-history.md`). **Left:** (1) another secret the login carries ON PURPOSE for the commands a ferret runs (a
+  `GITHUB_TOKEN`) is NOT emptied, because that would break the person's work: Codex writes it into the same snapshot file, as plain
+  Codex does; the clean-up of old files covers those files too, new ones hold it again. (2) What the person's own `.zshrc` or shell
+  files export reaches the snapshot as in plain Codex. (3) A `set` of the same name in a layer Codex applies after our flag (none
+  known; a project's `.codex/config.toml` was not measured) is not ours to undo. (4) The program itself must hold the key to reach its
+  provider, so a ferret on this login can still read it from Codex's own process (`/proc/<pid>/environ`, same user): this stops COPIES IN
+  FILES, not that. (5) A login whose file waits for a yes or is broken is published as a WITHHELD template (no variable names), so no
+  keep-out flag is made for it while its launcher still carries the key; the template's own fix is Logins' (the version in effect decides),
+  and the clean-up of old files covers it meanwhile. (6) The start-up sweep asks "stopped" twice, right before the removal, but a start
+  can still land in the milliseconds between; a ferret whose snapshot is removed under a running Codex goes on without it, its commands
+  still work, and Codex writes a new one only at its next start (measured with Codex 0.170.0). (7) After the update a RUNNING keyed ferret is not restarted by itself: its launch record reads "a restart
+  applies the change" (`launchSettings` drifts on the settings section) until it is restarted.
 - **The yaml log switches are cleared, and the daemon's workers are told so.** The `yaml` library prints every token it
   parses when `LOG_TOKENS` or `LOG_STREAM` is set, and a config text can hold a credential, so `fy`, `fyd` and the
   converter delete both first. That deletion does not reach a `new Worker(url)` given no options object or a
@@ -3179,6 +3207,14 @@ become a seventh holder. `housekeeping.enabled: false` in `daemon.json` runs the
 thread, as before the worker existed. The token reaches its provider or — for the idle bench and the CI budget,
 through `FY_USAGE_PROBE_ORIGIN` — a server on this machine; any other origin is refused.
 
+**The person's own terminal sign-in** (`store: host`) gets the same one read, by the owner's decision of 2026-12-23 ("Yes, only for that"),
+when a person presses Check now or finishes a sign-in, and when a login file appears, that one at most once in 10 minutes for
+each tool, because a ferret can write a file too. Never on a timer, a list read or a start; a ferret's own Check now is refused. The kernel lets
+Logins open exactly two files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and follows no link. The file is read and its
+token used and dropped inside ONE function on the main thread (`host-sign-in-usage.ts`), not on the worker, whose protocol is kept
+without any field a sign-in could travel in; only percentages, reset times and the instant come back, no digest. Nothing is ever renewed or written there, and an
+expired sign-in sends no request. A Mac's keychain is not opened for it.
+
 ## A key an import files, create-only (`VaultApi.putNew`)
 
 The setup's import (Runtimes) finds API keys in a machine's own Claude Code and Codex settings and files them in the Vault
@@ -3932,6 +3968,19 @@ refuses any `pane-env` part that names one (or `PATH`, `HOME`, a harness home, a
 only way a part changes `PATH` is `pathPrepend`: absolute folders put first, then the `PATH` the pane already has (its
 login's or a shell part's, so a devshell's tools stay), else the daemon's own `PATH` (the system folders when it has none). A relative folder, a `:`, a control character or a `..` step refuses the launch naming the
 plugin.
+
+**A project shell goes in front of the pane's `PATH`, never in its place.** A launch that enters a built shell (Shells' `shell`
+part) has the shell's folders first, then the `PATH` the pane would have had without it (its login's, else the daemon's, else the
+system folders), each folder once, an empty entry dropped. A nix shell's `PATH` holds `/nix/store/…` folders only, so replacing
+the pane's with it left the ferret with no `fy` (no tool server, no `fy signal done`) and the launch with no `tmux`. `tmux`, which
+the launch hands the ferret's whole environment to, is started by the absolute path the daemon's own `PATH` gives
+(`kernel.paths.which`), never found on the shell's: a shell that carries a `tmux` of its own can not become the server that holds every
+pane. A launch that fails on a thrown error logs one line: the step it was in and the error's class, never its text.
+**GAP — a shell with its own `fy`:** the shell's tools win, so a program named `fy` in the shell is found before the ferret's own
+client and `fy signal done` reaches that program. The cure (a folder in front of the shell holding only the ferret's own client) needs
+a file the `sessions` root can not make executable (it keeps `0600`) without `permissions.setMode` for Ferrets: a contract change,
+tracked as its own branch. **GAP — the limits wrapper:** the ferret's `env` and `systemd-run` (the limits wrapper) are found by the
+pane's `PATH`, shell first, so a shell that brings its own runs that one in its pane.
 
 `fy gh` also names the ferret's branch for `gh pr create`: it reads `.git/HEAD` as _text_ from the ferret's own folder
 (it runs as the ferret) and adds `--head <branch>`. In a linked **worktree** `.git` is a file; its `gitdir:` line is read

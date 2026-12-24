@@ -57,6 +57,7 @@ import '../../../components/runtime-words.css';
 import { RepliesSection } from './replies-section.tsx';
 import { SkippedLine } from './skipped-line.tsx';
 import { harnessName } from '../../../../contract/harness-words.ts';
+import { keyRefused } from '@ferretry/plugin-logins/contract';
 
 /** The status shape a runtime shows: its login's. */
 const runtimeWord = (runtime: RuntimeView) => runtime.credential.status ?? 'checking';
@@ -158,6 +159,8 @@ function RuntimePage({
   const word = runtimeWord(runtime);
   /** A login that is a key: there is nothing to sign in to. */
   const isKey = runtime.credential.store === 'environment';
+  const login = data.credentials.logins.find(item => item.id === runtime.credential.id);
+  const refused = login !== undefined && keyRefused(login);
   const profile = data.profiles.profiles.find(item => item.name === runtime.profile);
   const layers = profile === undefined ? [] : layerRows(profile, data.components, runtime.harness);
   const models = modelRows(runtime);
@@ -268,10 +271,26 @@ function RuntimePage({
           <a
             href={tabHref(currentDaemon(), machineName, 'sign-ins', runtime.credential.id)}
             onClick={followInApp}
-            className="text-cell font-semibold text-accent underline"
+            className="inline-flex min-h-[var(--target-floor)] w-fit items-center text-cell font-semibold text-accent underline"
             data-runtime-sign-in=""
           >
             {isKey ? 'Add key' : 'Sign in'}
+          </a>
+        </div>
+      ) : null}
+      {refused ? (
+        <div role="status" className="kt-panel flex flex-col gap-1 p-panel" data-runtime-note="key-refused">
+          <p className="m-0 flex items-center gap-2 text-row font-semibold text-fg">
+            <AccountStatus word="needs_sign_in" label="Key refused" /> Key refused
+          </p>
+          <p className="m-0 text-cell text-muted">The provider refused this login’s key.</p>
+          <a
+            href={tabHref(currentDaemon(), machineName, 'sign-ins', runtime.credential.id)}
+            onClick={followInApp}
+            className="inline-flex min-h-[var(--target-floor)] w-fit items-center text-cell font-semibold text-accent underline"
+            data-runtime-change-key=""
+          >
+            Change key
           </a>
         </div>
       ) : null}
@@ -293,7 +312,11 @@ function RuntimePage({
           className="kt-panel flex min-h-control min-w-0 items-center gap-3 p-panel no-underline hover:border-accent hover:no-underline"
           data-runtime-credential={runtime.credential.id}
         >
-          <AccountStatus word={word} {...(signInWords === undefined ? {} : { label: signInWords })} />
+          {refused ? (
+            <AccountStatus word="needs_sign_in" label="Key refused" />
+          ) : (
+            <AccountStatus word={word} {...(signInWords === undefined ? {} : { label: signInWords })} />
+          )}
           <span className="block min-w-0 flex-1">
             <LoginUsage
               name={said?.login ?? runtime.credential.id}
@@ -629,6 +652,7 @@ export function RuntimesTab({
                 machine={machine}
                 machineName={machineName}
                 runtimes={offered}
+                logins={data.credentials.logins}
                 words={words}
                 changes={changes}
                 picked={pickedDefault}

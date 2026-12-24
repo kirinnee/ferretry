@@ -1555,6 +1555,69 @@
   align-items: stretch;
 }
 
+/* The spec and the cards of an item (`agenda.item-work`): one column, the sections of the spec with a tag where they changed. */
+.fy-item-work {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-item-work__note {
+  margin: 0;
+}
+.fy-item-work__changes,
+.fy-item-work__newer {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-item-work__newer {
+  /* At the foot of what scrolls, after the text: the item's own head sticks at the top (z-index 1) and must stay whole. */
+  position: sticky;
+  bottom: 0;
+  z-index: 0;
+  padding: var(--gap-xs) 0;
+  border-top: var(--divider-width, 1px) solid var(--divider-color, currentColor);
+  background: var(--surface, Canvas);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+  color: inherit;
+}
+.fy-item-work__approve-wait {
+  min-height: 44px;
+}
+.fy-item-work__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-item-work__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The tag is as wide as its word, not as the section, and "Read version" is a button a thumb can see. */
+.fy-item-work__section > .kt-badge {
+  align-self: flex-start;
+}
+.fy-item-work__section[data-change='new'],
+.fy-item-work__section[data-change='changed'] {
+  padding: var(--gap-xs) var(--gap-sm);
+  background: var(--accent-soft);
+  border-radius: var(--radius-control);
+}
+@media (max-width: 640px) {
+  .fy-item-work .kt-btn {
+    min-height: 44px;
+  }
+}
+
 /* Phone controls own their full hit area: no overlapping invisible pads between adjacent rows. */
 @media (max-width: 640px) {
   .fy-board .fy-board__view,

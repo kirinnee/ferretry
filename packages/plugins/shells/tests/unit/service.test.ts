@@ -72,6 +72,15 @@ describe('adding a shell', () => {
     });
   });
 
+  test('a package list whose default nixpkgs cannot be pinned is refused and nothing is written', async () => {
+    const h = shellsHarness();
+    // No answer for the default nixpkgs (the fake says nix could not read it): the same plain refusal a failed second ask gives.
+    const result = await h.service.add({ name: 'tools', item: ShellItemSchema.parse({ packages: ['git'] }) });
+    expect(result.ok).toBe(false);
+    expect(h.tree.calls).toEqual([]);
+    expect(h.nix.builds).toBe(0);
+  });
+
   test('a package list that names its nixpkgs does not ask nix which one', async () => {
     const h = shellsHarness();
     await h.service.add({
@@ -240,6 +249,57 @@ describe('launch parts (Q18: a ferret enters a shell only when its runtime names
     expect(parts).toEqual([{ kind: 'shell', name: 'web', env: { PATH: '/nix/store/x/bin:/usr/bin', GIT_SSL: 'x' } }]);
     await h.service.launchParts('web');
     expect(h.nix.builds).toBe(1);
+  });
+
+  describe('a shell that brings a program of the ferret’s own client’s name', () => {
+    // `find` is `kernel.paths.which`: the folders asked first, then the daemon's own PATH.
+    const finder = (shellHas: boolean, theDaemons = '/daemon/bin/fy') => ({
+      name: 'fy',
+      find: async (_name: string, directories: readonly string[]) =>
+        directories.length > 0 && shellHas ? '/nix/store/x/bin/fy' : theDaemons,
+    });
+    const ready = async (client: ReturnType<typeof finder> | undefined) => {
+      const h = withWeb(client === undefined ? {} : { client });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      return h;
+    };
+
+    test('is SAID: one log line and one sentence the ferret reads, and the shell part is still given', async () => {
+      const h = await ready(finder(true));
+      const parts = await h.service.launchParts('web');
+      expect(parts.map(part => part.kind)).toEqual(['shell', 'instruction']);
+      expect(parts[1]).toMatchObject({
+        kind: 'instruction',
+        id: 'shell-web-has-its-own-fy',
+        text: 'The shell "web" has its own fy, so this ferret may not reach this machine.',
+      });
+      expect(h.warned).toEqual([{ message: 'a shell brings its own client', fields: { shell: 'web' } }]);
+    });
+
+    test('a shell with no such program says nothing: not the log, not the ferret, even though the lookup finds the daemon’s own', async () => {
+      // `kernel.paths.which` searches the folders asked, THEN the daemon's PATH; and an answer outside the shell's folders is never its.
+      const elsewhere = {
+        name: 'fy',
+        find: async (_n: string, dirs: readonly string[]) => (dirs.length > 0 ? '/other/bin/fy' : '/daemon/bin/fy'),
+      };
+      for (const client of [finder(false), { name: 'fy', find: async () => '/daemon/bin/fy' }, elsewhere]) {
+        const h = await ready(client);
+        expect((await h.service.launchParts('web')).map(part => part.kind)).toEqual(['shell']);
+        expect(h.warned).toEqual([]);
+      }
+    });
+
+    test('a lookup that fails, or no lookup at all, is a doubt: nothing is said and the shell is still given', async () => {
+      const broken = await ready({
+        name: 'fy',
+        find: async () => {
+          throw new Error('boom');
+        },
+      });
+      expect((await broken.service.launchParts('web')).map(part => part.kind)).toEqual(['shell']);
+      const unbound = await ready(undefined);
+      expect((await unbound.service.launchParts('web')).map(part => part.kind)).toEqual(['shell']);
+    });
   });
 
   test('when the shell cannot be had the ferret is told so in words and still starts', async () => {

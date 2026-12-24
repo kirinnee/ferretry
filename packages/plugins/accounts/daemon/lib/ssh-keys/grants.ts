@@ -7,7 +7,7 @@
  * - THE ASK APPROVES NOTHING: the owner's answer arrives through {@link SshGrants.answer} (an owner route), which closes the card only
  *   if it is still open at the revision the owner saw, and grants only then. A card edited or closed elsewhere grants nothing.
  */
-import type { CloseReason } from '@ferretry/core-asks/contract/v2';
+import { type CloseReason, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { randomUUID } from 'node:crypto';
 
 /** A yes lasts at most this long, whatever the ferret does (the same bound as a sign-in grant). */
@@ -15,7 +15,10 @@ export const SSH_GRANT_CAP_MS = 8 * 3_600_000;
 
 export interface SshGrantCard {
   readonly key: string;
-  readonly subject: string;
+  /** What the ferret wants, to follow its name in the title. */
+  readonly ferretDoes: string;
+  /** One sentence: what a yes does. */
+  readonly why: string;
   readonly context: string;
   readonly howToResolve: string;
 }
@@ -110,8 +113,12 @@ export class SshGrants {
       return { kind: 'asked', ask: known.ask };
     const raised = await this.deps.asks.raise(need.ferret, {
       key: `accounts.ssh-grant:${need.ferret}:${need.server}:${String(generation)}`,
-      subject: 'A ferret needs your OK to use an SSH key',
-      context: `The ferret wants to ssh to ${need.target}. One yes lets it use the key for that server until it stops or 8 hours pass.`,
+      ferretDoes: 'wants to use an SSH key',
+      why: `A yes lets it ssh to ${clipAtWord(need.target, 80)}, for up to 8 hours.`,
+      context: [
+        `Server: ${need.target}`,
+        'The key is used for that server only, until the ferret stops or 8 hours pass.',
+      ].join('\n'),
       howToResolve: 'Open the request and answer yes or no.',
     });
     if (!raised.ok) return { kind: 'unavailable', message: raised.message };

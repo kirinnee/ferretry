@@ -358,7 +358,7 @@ describe('the fleet catalogue mount', () => {
 
   it('E3 carries the landed and not-landed lists of a partly applied change on the answer, beside its sentence', async () => {
     // Arrange
-    const extra = { landed: ['learning.yaml'], notLanded: ['voice.yaml', 'the runtimes and fleet files'] };
+    const extra = { landed: ['lessons.yaml'], notLanded: ['voice.yaml', 'the runtimes and fleet files'] };
     const { assembly } = stub({
       read: async () => {
         throw new FleetCatalogRefusal('fleet_change_consumed', 'was only partly applied', extra);

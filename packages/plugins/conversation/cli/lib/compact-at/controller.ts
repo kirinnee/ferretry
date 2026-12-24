@@ -34,9 +34,8 @@ export class CompactAtController {
       const reading = await this.gateway.read(ferret);
       if (flags.json === true) this.output.out(JSON.stringify(reading, null, 2));
       else {
-        this.output.out(
-          `compact at ${describeCompactAt(reading.effective)}${reading.own === undefined ? ' (default)' : ''}`,
-        );
+        // Without a size of its own the note alone speaks: `effective` does not know what the runtime sets.
+        if (reading.own !== undefined) this.output.out(`compact at ${describeCompactAt(reading.effective)}`);
         this.output.out(reading.note);
       }
       return;

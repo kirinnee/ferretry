@@ -67,10 +67,32 @@ export function registeredHarnessCases(): void {
       expect(box.warnings).toEqual([]);
     });
 
+    for (const channel of ['typed', 'protocol'] as const)
+      test(`a ${channel} start and its resume hand Codex the size of the launch's compact part, and nothing without one`, async () => {
+        const box = fixture();
+        box.channel(channel);
+        const harness = box.build();
+        // The channel is the runtime's: a ferret that names none always runs typed.
+        const plain = { ...box.spec(), runtime: 'runtime' };
+        const sized = { ...plain, parts: [{ kind: 'compact' as const, at: 100_000 }] };
+        expect((await harness.start(sized, box.runner, ENV)).ok).toBe(true);
+        expect((await harness.resume(sized, box.runner, ENV, 'conv-1')).ok).toBe(true);
+        expect((await harness.start(plain, box.runner, ENV)).ok).toBe(true);
+        const words = box.texts;
+        expect(words[2]).toContain(channel === 'protocol' ? 'app-server --listen' : '--ask-for-approval');
+        expect(words.map(line => line.includes('model_auto_compact_token_limit=100000'))).toEqual([true, true, false]);
+        expect(words[2]).not.toContain('model_auto_compact_token_limit');
+      });
+
     test('(no guarantees row) O8-4 the held fast-start catalog is read by ONE job on the MAIN lane, five seconds after start (never the two-minute worker lane); there is no timer', () => {
       const box = fixture();
       box.buildHalf();
-      expect(box.jobs.map(job => job.id).toSorted()).toEqual(['codex-fast-catalog', 'codex-pin-refresh']);
+      expect(box.jobs.map(job => job.id).toSorted()).toEqual([
+        'codex-fast-catalog',
+        'codex-pin-refresh',
+        'codex-report-hooks-check',
+        'codex-snapshot-sweep',
+      ]);
       const catalog = box.jobs.find(job => job.id === 'codex-fast-catalog');
       expect(catalog).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(5) } });
       expect(catalog).not.toHaveProperty('lane');
@@ -78,6 +100,47 @@ export function registeredHarnessCases(): void {
       const refresh = box.jobs.find(job => job.id === 'codex-pin-refresh');
       expect(refresh).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(30) } });
       expect(refresh).not.toHaveProperty('lane');
+      // The old shell snapshots of STOPPED ferrets (they may hold a login's key) go once after boot, also off the worker lane.
+      const sweep = box.jobs.find(job => job.id === 'codex-snapshot-sweep');
+      expect(sweep).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(45) } });
+      expect(sweep).not.toHaveProperty('lane');
+    });
+
+    const hooksCheckOf = (box: ReturnType<typeof fixture>) => {
+      const job = box.jobs.find(candidate => candidate.id === 'codex-report-hooks-check');
+      if (job === undefined) throw new Error('the hooks check is not registered');
+      return job;
+    };
+    const entriesOf = (run: RunSpec | undefined) => (run?.command.join(' ') ?? '').split('trusted_hash').length - 1;
+
+    test('the FIRST Codex ferret after a daemon start carries our four hooks: Codex was asked before any launch', async () => {
+      const box = fixture();
+      box.codexPrints('0.174.0');
+      const harness = box.build();
+      const job = hooksCheckOf(box);
+      expect(job).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(5) } });
+      expect(job).not.toHaveProperty('lane');
+      await job.run(new AbortController().signal);
+      for (let turn = 0; turn < 50; turn++) await new Promise<void>(resolve => setImmediate(resolve));
+      expect(box.catalogChildren).toHaveLength(1);
+      expect(box.catalogChildren[0]?.kills).toBe(1);
+      expect((await harness.start(box.spec(), box.runner, ENV)).ok).toBe(true);
+      expect(entriesOf(box.commands[0])).toBe(4);
+      // One question for both: the launch did not ask again.
+      expect(box.catalogChildren).toHaveLength(1);
+    });
+
+    test('a Codex ferret started before that check has none of them, and a host without Codex starts nothing', async () => {
+      const early = fixture();
+      early.codexPrints('0.174.0');
+      expect((await early.build().start(early.spec(), early.runner, ENV)).ok).toBe(true);
+      expect(entriesOf(early.commands[0])).toBe(0);
+
+      const bare = fixture();
+      bare.missingCodex();
+      bare.build();
+      await hooksCheckOf(bare).run(new AbortController().signal);
+      expect(bare.catalogChildren).toEqual([]);
     });
 
     test('(no guarantees row) #35 with NOTHING persisted and no read landed, a fast Codex start goes on without fast at once (E-266); a start that did not ask for fast is not', async () => {

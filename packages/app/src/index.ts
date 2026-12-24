@@ -179,11 +179,38 @@ export {
   setDeviceOverride,
   type Viewport,
 } from './layout/layout.ts';
+/** @public docs/home-page.md: the parts and the count a plugin draws its place on a computer's first page with (`home/home-page.tsx`). */
+export {
+  FactRow,
+  HomeCard,
+  NeedLine,
+  QuietFact,
+  WeekBars,
+} from './home/home-parts.tsx';
+export {
+  NeedsBoard,
+  type NeedsAnswer,
+  type NeedsSaid,
+  type NeedTone,
+  useNeeds,
+  useNeedsAnswers,
+  useNeedsTotal,
+} from './home/needs-board.tsx';
+/** @public docs/home-page.md: a place on the first page reads again when its computer comes back (`home/computer-back.ts`). */
+export { answeredNow, staleAfterGap, useComputerBack } from './home/computer-back.ts';
+export { isOfNow, useAnswersSince } from './home/returned-at.ts';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';
 /** @public Layouts' Settings tab reads and writes this device's own layout choice (§5.3: the app's saved data, no route). */
 export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/use-device-layout.ts';
 /** @public A plugin screen mounts the panels contributed to a slot it offers (§5.2); `PanelReplace` lets them stand in for a body the screen can draw itself. */
-export { PanelReplace, PanelSlot, useSlotHasPanels, useSlotHasUsablePanels, useSlotPanels } from './shell/views.tsx';
+export {
+  PanelReplace,
+  PanelSlot,
+  useSlotHasPanels,
+  useSlotHasUsablePanels,
+  useSlotPanels,
+  useSlotPanelUsable,
+} from './shell/views.tsx';
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
 export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
@@ -591,5 +618,9 @@ export {
 export { PluginsSettings } from './loading/plugins-settings.tsx';
 
 // ─── plugin hooks (docs/code-plugins): what a half uses to show what a plugin supplied, never what it may do ───────────────
-export { ProcessedText, useHasProcessors, useSeenOnScreen } from './hooks/processed-text.tsx';
+export { useHasProcessors, useSeenOnScreen } from './hooks/processor-gate.tsx';
+export { ProcessedText } from './hooks/processed-text.tsx';
 export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
+
+// ─── the one "this machine is offline" line a settings page shows (the shell draws it over machine pages; a device page draws its own) ───
+export { MachineOfflineLine, useMachineAway, useMachineBack } from './shell/settings-offline-line.tsx';

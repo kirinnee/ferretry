@@ -11,7 +11,7 @@ import {
   versionOf,
 } from '../../../../../app/features/import-kit/model.ts';
 import { toolHeadline } from '../../../../../app/features/import-kit/mapping-words.ts';
-import { ImportItemIdSchema } from '../../../../../contract/index.ts';
+import { ImportItemIdSchema, leftBehindText } from '../../../../../contract/index.ts';
 import { CLAUDE_FULL, CODEX_FULL, scanOf } from './scans.ts';
 
 describe('the wizard model, per scan', () => {
@@ -66,9 +66,28 @@ describe('the wizard model, per scan', () => {
   });
 
   it('hooks and project instructions are counted, never offered', () => {
+    // This scan carries no list, as a machine on an older build does: the hooks it counted are still said.
     const model = toolModel('claude-code', scanOf({ claude: CLAUDE_FULL }), null);
-    expect(model.leftAlone).toEqual({ hooks: 3, projectFolders: 2 });
+    expect(model.leftAlone.projectFolders).toBe(2);
+    expect(model.leftAlone.said.map(({ what }) => what)).toEqual(['Hooks (3)']);
     expect(itemIds(model).some(id => id.includes('hook'))).toBe(false);
+  });
+
+  it('shows what the machine says it leaves, for this tool only, and no other note', () => {
+    const scan = {
+      ...scanOf({ claude: CLAUDE_FULL }),
+      notes: [
+        { harness: 'claude-code', text: 'Login · sam@example.test.' },
+        { harness: 'claude-code', text: leftBehindText({ what: 'Hooks (3)', why: 'They run commands.' }) },
+        { harness: 'claude-code', text: leftBehindText({ what: 'Helper agents (1)', why: 'They stay.' }) },
+        { harness: 'codex', text: leftBehindText({ what: 'Your own prompts (4)', why: 'They stay.' }) },
+      ],
+    } satisfies ReturnType<typeof scanOf>;
+    expect(toolModel('claude-code', scan, null).leftAlone.said).toEqual([
+      { what: 'Hooks (3)', why: 'They run commands.' },
+      { what: 'Helper agents (1)', why: 'They stay.' },
+    ]);
+    expect(toolModel('codex', scan, null).leftAlone.said.map(({ what }) => what)).toEqual(['Your own prompts (4)']);
   });
 
   it('Codex profiles are items; Claude has none', () => {

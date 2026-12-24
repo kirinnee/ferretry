@@ -43,12 +43,18 @@ export interface LivingBackgroundProps {
    * ever sits behind a word.
    */
   readonly grid?: boolean;
+  /**
+   * Draw the soft drifting glow. On by default. A card turns it off and keeps the dots: the glow is what read as a grey smudge behind
+   * the card's title, while the breathing dots are what the owner asked for.
+   */
+  readonly glow?: boolean;
 }
 
 export function LivingBackground({
   fill = 'viewport',
   stars = fill === 'viewport',
   grid = true,
+  glow = true,
 }: LivingBackgroundProps) {
   const visible = useDocumentVisible();
   const moving = useMotionAllowed();
@@ -63,7 +69,7 @@ export function LivingBackground({
       data-paused={visible ? undefined : ''}
       data-stars={stars ? '' : undefined}
     >
-      <div className="fy-lb-glow" />
+      {glow ? <div className="fy-lb-glow" /> : null}
       {stars ? (
         <div className="fy-lb-sky" data-lb-stars="">
           <i className="fy-lb-stars" />

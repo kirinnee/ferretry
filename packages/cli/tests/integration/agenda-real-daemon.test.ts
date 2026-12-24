@@ -50,7 +50,7 @@ describe('fy agenda: an unknown sub-verb after flags is refused, a known one is 
     ]);
     expect(ran.code, ran.err).toBe(0);
     const board = await boardOf('f1');
-    should(board.items.map(item => item.subject ?? '')).containEql('Choose Flags first?');
+    should(board.items.map(item => item.subject ?? '')).containEql('Flags first');
   });
 });
 

@@ -4,27 +4,20 @@ name: Deploy Hosted Relay
 # docs/cloudflare-relay-self-hosting.md. What this deployment can and cannot observe, and the wire
 # contract it serves, are docs/relay-protocol.md §13. None of this is part of ordinary product setup.
 
+# NOTHING STARTS THIS WORKFLOW BUT A PERSON (`workflow_dispatch`, on main). It used to run on every push to main that
+# touched the Worker. Version 4 and 5.0 share this ONE live Worker, and main's present deployment serves both, so a
+# merge into main must deploy nothing: a person deploys by hand, when they mean to. scripts/validate/release-guards.sh
+# holds that no workflow a push to main starts may read a Cloudflare secret, use an environment or run wrangler.
+# One stored name differs between the 4.x and the 5.0 Worker (`tunnel:retired:` became `tunnel:deleting:`). Deploy ONLY a commit
+# whose Worker reads both names (a Worker that reads only the new one forgets the tunnels waiting for deletion under the old one).
+# See docs/relay-protocol.md, "Deploying it".
+#
 # A DEPLOY IS AN OUTAGE FOR EVERY CONNECTED USER. Publishing restarts the Worker and its Durable
 # Objects, which drops every live WebSocket on both ends — every daemon's rendezvous claim and every
-# phone's session. This ran on every push to main, so a day of unrelated merges disconnected everybody
-# dozens of times. Two filters now stand in front of it: `paths` skips pushes that cannot change the
-# Worker, and the deploy job compares the built bundle's fingerprint with the version Cloudflare is
-# serving and publishes only when they differ (a dependency or Wrangler bump inside these paths that
-# leaves the bundle identical is skipped too). A manual `deploy` always publishes: it is how the
+# phone's session. The deploy job compares the built bundle's fingerprint with the version Cloudflare is
+# serving and publishes only when they differ, except a manual `deploy`, which always publishes: it is how the
 # operator bearer is reinstalled after CLOUDFLARE_API_TOKEN rotates.
 on:
-  push:
-    branches: [main]
-    paths:
-      - packages/plugins/connections/**
-      - bun.lock
-      - package.json
-      - flake.nix
-      - flake.lock
-      - nix/**
-      - scripts/ci/relay-bundle-fingerprint.sh
-      - scripts/validate/relay-config.sh
-      - .github/workflows/relay-hosted.yaml
   workflow_dispatch:
     inputs:
       operation:
@@ -86,7 +79,7 @@ env:
     "durable_objects":{"bindings":[{"name":"RENDEZVOUS","class_name":"RendezvousDurableObject"},{"name":"RELAY_CONTROL","class_name":"HostedRelayControlDurableObject"},{"name":"TUNNEL_CONTROL","class_name":"HostedTunnelControlDurableObject"}]},
     "migrations":[{"tag":"v1","new_sqlite_classes":["RendezvousDurableObject","HostedRelayControlDurableObject"]},{"tag":"v2","new_sqlite_classes":["HostedTunnelControlDurableObject"]}]}
 
-# THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE (the same rule as pwa-pages.yaml; scripts/validate/release-guards.sh
+# THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE (the same rule as pwa-pages-v5.yaml; scripts/validate/release-guards.sh
 # holds it for every workflow that reads a CLOUDFLARE secret). A job that holds the token has no `actions/checkout`,
 # no local action, no `nix`, no `bun`, no `bunx`, no `npx`: otherwise the checkout's flake shellHook, bun resolution or
 # a script from the pushed commit would run with the token in its environment.
@@ -123,7 +116,7 @@ jobs:
     # The same condition as `deploy`: a build nobody will publish is not made.
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || inputs.operation == 'deploy')
+      inputs.operation == 'deploy'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -185,11 +178,11 @@ jobs:
     timeout-minutes: 20
     name: Deploy Worker and Durable Objects
     needs: build
-    # Production operations are main-only. `push` is already filtered to main; the guard is what
+    # Production operations are main-only and by hand: no push starts this workflow. The guard is what
     # stops a workflow_dispatch on an arbitrary ref from deploying that ref to production.
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || inputs.operation == 'deploy')
+      inputs.operation == 'deploy'
     concurrency:
       group: hosted-relay-production-deploy
       cancel-in-progress: false
@@ -249,7 +242,7 @@ jobs:
           HOSTED_TUNNEL_ACCOUNTS: ${{ secrets.HOSTED_TUNNEL_ACCOUNTS }}
           HOSTED_RELAY_ORIGIN: ${{ vars.HOSTED_RELAY_ORIGIN }}
           # A manual deploy is an operator decision and always publishes (it reinstalls the operator
-          # bearer after a token rotation); a push publishes only a Worker that changed.
+          # bearer after a token rotation).
           FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           set -euo pipefail
@@ -287,8 +280,9 @@ jobs:
               "every live daemon and browser session"
           elif [[ "$FORCE_DEPLOY" != "true" ]] && ((serving_run > GITHUB_RUN_NUMBER)); then
             # A warning, not a green echo: a skipped publish is a decision an operator may need to see in the summary
-            # (re-running an old run never rolls back, and a reset run number skips every automatic deploy until a manual
-            # `deploy`: packages/plugins/connections/worker/README.md, "Operating the hosted deployment").
+            # (a run number lower than the serving one is skipped; a by-hand run always publishes, a RE-RUN of an old run too, which
+            # would put old code over newer code: never re-run an old run, see packages/plugins/connections/worker/README.md,
+            # "Operating the hosted deployment").
             echo "::warning::run ${serving_run} already published a newer hosted relay than this run (${GITHUB_RUN_NUMBER});" \
               "not publishing an older build over it"
           else

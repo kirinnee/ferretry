@@ -67,6 +67,11 @@ export interface DerivedFrom {
    */
   readonly installed?: readonly HarnessKind[] | undefined;
   /**
+   * The tool each login's own runtime has in the published list, by login id, while nothing can be said of that tool (its plugin
+   * is off, or the search failed). The runtime stays on it. It says nothing about any other login.
+   */
+  readonly standing?: ReadonlyMap<string, HarnessKind> | undefined;
+  /**
    * The environment logins' variable templates by login id; `undefined` when Logins could not give them. An environment
    * login without its templates is NOT derived: the model would hold it as a stand-in, and a runtime on a stand-in is
    * refused (`standInsNamedBy`), so deriving one would block every change to the files while it stood.
@@ -126,18 +131,24 @@ const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_
 /**
  * The CLI a login's derived runtime runs: the first it drives (Claude first) that is installed here. `undefined` when the
  * installed set is KNOWN and none of them is installed: no runtime is derived for it (the login says which CLI it needs), so
- * a ferret is never offered a runtime whose CLI is absent. When the installed set is not known, the first it drives.
+ * a ferret is never offered a runtime whose CLI is absent. When the installed set is not known, the first it drives. `stands` is
+ * the tool its runtime has while nothing can be said of it (`DerivedFrom.standing`): it stays that.
  */
-function harnessToRun(login: LoginView, installed: readonly HarnessKind[] | undefined): HarnessKind | undefined {
+function harnessToRun(
+  login: LoginView,
+  installed: readonly HarnessKind[] | undefined,
+  stands: HarnessKind | undefined,
+): HarnessKind | undefined {
   // A harness Runtimes has no behaviour for is skipped here: a login that drives only that one derives no runtime, and is never
   // handed Claude's.
   const drives = login.harnesses.flatMap(key => supportedKindOfKey(key) ?? []);
+  if (stands !== undefined && drives.includes(stands)) return stands;
   if (installed === undefined) return drives[0] ?? supportedKindOfKey(login.harness);
   return drives.find(harness => installed.includes(harness));
 }
 
 /** The longest a runtime name may be (`RuntimeNameSchema`). */
-const MAX_NAME = 64;
+export const MAX_NAME = 64;
 
 /** Five lowercase base-36 characters from a 32-bit FNV-1a of `text`: short, stable, and the same on every machine. */
 export function stableSuffix(text: string): string {
@@ -198,7 +209,7 @@ export function deriveRuntimes(from: DerivedFrom): Derived {
   );
   for (const login of wanting) {
     const id = login.id as string;
-    const harness = harnessToRun(login, from.installed);
+    const harness = harnessToRun(login, from.installed, from.standing?.get(id));
     if (harness === undefined) continue;
     const name = derivedRuntimeName(
       id,

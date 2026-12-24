@@ -193,6 +193,10 @@ describe('planImport — a machine with both harnesses set up', () => {
     should(codexFile?.kind === 'write' && codexFile.content).match(/inherit = "all"/);
     // Hooks are counted for the screen and never imported: no component, no file.
     should(component(plan, 'hooks', 'claude-hooks')).be.undefined();
+    // Never silent: each tool's hooks are said with their count, before anything is imported.
+    should(
+      plan.notes.filter(note => note.text.startsWith('Not brought over: Hooks (1). ')).map(note => note.harness),
+    ).deepEqual(['claude', 'codex']);
     should(component(plan, 'hooks', 'codex-hooks')).be.undefined();
     should(plan.files.some(file => file.path.startsWith('components/hooks/'))).be.false();
     should(plan.preview.harnesses[0]?.settings).deepEqual({ source: '/h/.claude/settings.json', count: 5, hooks: 1 });

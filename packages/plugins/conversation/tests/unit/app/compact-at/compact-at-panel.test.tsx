@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Authority, ViewPlace } from '@ferretry/app';
-import { interact, type Mounted, mount, must, settleUntil, WithViewPlace } from '@ferretry/app/testing';
+import {
+  forgetPageLines,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  pageSays,
+  settleUntil,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { CompactAtLoader, CompactAtPanel } from '../../../../app/compact-at/compact-at-panel.tsx';
 import type { CompactAtFormHost } from '../../../../app/compact-at/compact-at-form.tsx';
 import { type CallHandler, fakeClient, refusal } from '../../../support/app/fake-client.ts';
@@ -10,6 +19,7 @@ let mounted: Mounted | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
 });
 
 const READ_ROUTE = 'GET /v1/ferrets/:ferretId/compact-at';
@@ -20,6 +30,7 @@ const DEFAULT = { effective: 'auto', restartRequired: false, note: 'Default.' };
 const host = (notes: string[], closes: number[]): CompactAtFormHost => ({
   close: () => closes.push(1),
   notify: note => notes.push(note),
+  refused: () => undefined,
 });
 
 const settle = (ready: () => boolean, what: string) => settleUntil(ready, what, interact);
@@ -125,6 +136,83 @@ describe('Compact memory at in the ferret toolbar', () => {
     await settle(() => toggle(own.root).textContent?.includes('250k') === true, 'the ferret’s own value');
   });
 
+  it('says that a size is not used, and why, until another one is chosen and saved', async () => {
+    const why = 'Compact memory at 250k is not used: the reason.';
+    const { root } = await openPanel({
+      [READ_ROUTE]: () => ({ own: 250_000, effective: 'auto', restartRequired: false, note: why }),
+      [PATCH_ROUTE]: () => ({ effective: 200_000, restartRequired: true, note: 'At next launch.' }),
+    });
+    await settle(() => toggle(root).textContent?.includes('250k (not used)') === true, 'the label');
+    await interact(() => toggle(root).click());
+    await settle(() => radio(root, '250000') !== null, 'the form');
+    const said = () => must(root.querySelector('.fy-action-form__note'), 'the line').textContent;
+    expect(said()).toBe(why);
+    await interact(() => radio(root, '200000')?.click());
+    expect(said()).toBe('Takes effect when the ferret restarts.');
+    await interact(() =>
+      must(root.querySelector('form'), 'the form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      ),
+    );
+    await settle(() => toggle(root).textContent?.includes('200k') === true, 'the saved size');
+    expect(toggle(root).textContent).not.toContain('not used');
+  });
+
+  /** What the daemon answers for a ferret without a size of its own, also when its runtime sets 250k: it does not know that size. */
+  const openWithoutOwnSize = async () => {
+    const opened = await openPanel({
+      [READ_ROUTE]: () => ({ effective: 'auto', restartRequired: false, note: 'Its runtime decides.' }),
+      [PATCH_ROUTE]: () => ({ effective: 'auto', restartRequired: true, note: 'At next launch.' }),
+    });
+    await interact(() => toggle(opened.root).click());
+    await settle(() => radio(opened.root, 'auto') !== null, 'the form');
+    const said = () => must(opened.root.querySelector('.fy-action-form__note'), 'the line').textContent;
+    const save = () => must(opened.root.querySelector<HTMLButtonElement>('[data-action-submit]'), 'Save');
+    return { ...opened, said, save };
+  };
+
+  it('marks no choice for a ferret whose runtime decides, and says so', async () => {
+    const { root, said, save } = await openWithoutOwnSize();
+    expect(root.querySelectorAll('input[type="radio"]')).toHaveLength(5);
+    expect(root.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0);
+    expect(said()).toBe('Its runtime decides.');
+    expect(save().disabled).toBe(true);
+    // A screen reader hears why nothing is marked where the choices are.
+    const group = must(root.querySelector('.fy-action-form__fieldset'), 'the choices');
+    expect(must(root.querySelector('.fy-action-form__note'), 'the line').id).toBe(
+      group.getAttribute('aria-describedby') ?? 'none',
+    );
+  });
+
+  it('marks no choice and says so when the setting cannot be read and the ferret has none that is known', async () => {
+    const client = fakeClient({
+      [READ_ROUTE]: () => {
+        throw refusal(500, 'internal', 'nope');
+      },
+    });
+    mounted = await mount(
+      <CompactAtLoader client={client} ferretId="f1" host={host([], [])} onSaved={() => undefined} own={undefined} />,
+    );
+    const root = mounted.container;
+    await settle(() => radio(root, 'auto') !== null, 'the form');
+    expect(root.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0);
+    expect(root.textContent).toContain('The current setting could not be read. You can still choose one.');
+  });
+
+  it('saves Auto for one ferret whose runtime sets 250k', async () => {
+    const { client, root, said, save } = await openWithoutOwnSize();
+    await interact(() => radio(root, 'auto')?.click());
+    expect(said()).toBe('Takes effect when the ferret restarts.');
+    expect(save().disabled).toBe(false);
+    await interact(() =>
+      must(root.querySelector('form'), 'the form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      ),
+    );
+    await settle(() => toggle(root).textContent?.includes('Auto') === true, 'the saved Auto');
+    expect(client.callsTo(PATCH_ROUTE).map(call => call.body)).toEqual([{ compactAt: 'auto' }]);
+  });
+
   it('shows a note while it reads, then the form on what the daemon answered', async () => {
     let release: (answer: unknown) => void = () => undefined;
     const pending = new Promise(resolve => {
@@ -151,7 +239,7 @@ describe('Compact memory at in the ferret toolbar', () => {
     await settle(() => radio(mounted?.container as HTMLElement, '400000')?.checked === true, 'the 400k choice');
   });
 
-  it('saves through the daemon, says its note in a status line, and shows the saved value on the toggle', async () => {
+  it('saves through the daemon, says its note on the page, and shows the saved value on the toggle', async () => {
     const { client, root } = await openPanel({
       [READ_ROUTE]: () => DEFAULT,
       [PATCH_ROUTE]: () => ({ effective: 200_000, restartRequired: true, note: 'At next launch.' }),
@@ -166,17 +254,32 @@ describe('Compact memory at in the ferret toolbar', () => {
         new Event('submit', { bubbles: true, cancelable: true }),
       ),
     );
-    await settle(() => root.querySelector('[data-compact-at-note]') !== null, 'the note');
+    await settle(() => pageSays().length === 1, 'the note');
     expect(client.calls.map(call => call.route)).toEqual([READ_ROUTE, READ_ROUTE, PATCH_ROUTE]);
     expect(client.callsTo(PATCH_ROUTE)[0]?.body).toEqual({ compactAt: 200_000 });
-    const note = must(root.querySelector('[data-compact-at-note]'), 'the note');
-    expect(note.getAttribute('role')).toBe('status');
-    expect(note.textContent).toContain('At next launch.');
+    expect(pageSays('answer')).toEqual(['A ferret: At next launch.']);
     expect(root.querySelector('form')).toBeNull();
     expect(toggle(root).textContent).toContain('200k');
+  });
+
+  it('says a refusal on the page when the menu is gone before the daemon answers', async () => {
+    let refuse: (reason: Error) => void = () => undefined;
+    const { root } = await openPanel({
+      [READ_ROUTE]: () => DEFAULT,
+      [PATCH_ROUTE]: () => new Promise((_, reject) => (refuse = reject)),
+    });
+    await interact(() => toggle(root).click());
+    await settle(() => radio(root, '200000') !== null, 'the form');
+    await interact(() => radio(root, '200000')?.click());
     await interact(() =>
-      must(note.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'), 'Dismiss').click(),
+      must(root.querySelector('form'), 'the form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      ),
     );
-    expect(root.querySelector('[data-compact-at-note]')).toBeNull();
+    await mounted?.unmount();
+    mounted = undefined;
+    refuse(new Error('larger than this model’s window'));
+    await settle(() => pageSays().length === 1, 'the refusal');
+    expect(pageSays('refused')).toEqual(['A ferret’s memory size was not changed: larger than this model’s window']);
   });
 });

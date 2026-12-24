@@ -37,6 +37,7 @@ export function conversationSync(runtime: ShellRuntime, rows: readonly object[])
           return (id: string) => (id.startsWith('conversation:') ? () => {} : (base?.store.follow(id) ?? (() => {})));
         if (key === 'subscribe' && base === undefined) return () => () => {};
         if (key === 'link' && base === undefined) return () => 'stopped';
+        if (key === 'connection' && base === undefined) return () => 'offline';
         const value = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
       },

@@ -1120,6 +1120,7 @@ a passkey whatever either switch says, so what the unlock no longer guards is st
 terminals, the browser, pairing reads, secrets and sharing with its device key alone — no passkey, ever, for a `use`.
 It is the owner's explicit opt-out of both prompts, so it is not a default (both stay as they were: unlock on, per-act
 off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
+**What "ask again for each act" does not reach yet:** an answer or approval on the agenda (a spec, a plan, a watch, a loop, an input) is gated by who acts and never by a capability, so it asks for no passkey again, whatever `stepUpOnActions` says; a sign-in approval does ask, because it is an act of the `secrets` permission (a grant approval always, a recipe or rule approval whenever the switch is on). The Security row says so in one line.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
 `--limited` device is still refused there and a fully granted one starts a ferret with no prompt when both switches are off. **Narrowing never asks again** (below). **Adding access always asks:** minting a pairing code,
@@ -1328,7 +1329,7 @@ A **test build** is one of exactly two things: a **try instance** (`scripts/loca
 owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install on port 7457; owner order 2026-12-11, because
 the passkey was blocking testing). Both are compiled with a build-time fact,
 `TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
-variable or route. The preview is told apart from a try instance by its origin alone (one check, `testInstanceKind`); it also
+variable or route. The preview is told apart from a try instance by its origin (one check, `testInstanceKind`), and from a real build of the same address by the switch alone; it also
 needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and an app connected to it shows "TEST INSTANCE · PREVIEW · no passkey".
 A **release build can never carry it**: `scripts/validate/try-instance.sh` fails when any release, nix-release, Homebrew,
 deb/rpm or goreleaser route could set it, and the build script refuses it on any origin but the two test ones. In such a build a paired device counts as **unlocked and stepped up for every use and configure

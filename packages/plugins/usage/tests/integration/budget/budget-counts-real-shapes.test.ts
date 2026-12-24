@@ -757,7 +757,7 @@ test('past the HARD limit the owner notice says when the budget resets in the de
 
     // Assert
     expect(w.reached()).toHaveLength(1);
-    expect(w.reached()[0]?.body).toContain('The budget resets Sun 4:00 PM PST.');
+    expect(w.reached()[0]?.body).toContain('It resets Sun 4:00 PM PST.');
     expect(w.reached()[0]?.body).not.toContain('UTC');
   } finally {
     await w.h.stop();

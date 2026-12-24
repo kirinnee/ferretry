@@ -562,7 +562,8 @@ export class RendezvousDurableObject {
       // Before the arrival is judged: a phone must never be told `4404` by a document that forgot a
       // daemon whose socket is right here.
       const state = await this.swept(await this.reconciled(stored));
-      await this.applyStep(reduceRendezvous(state, event));
+      // A dial refused only because the window is full changes nothing, so it writes nothing either.
+      await this.applyStep(reduceRendezvous(state, event), state);
     });
     await this.queue;
     return this.runtime.upgradeResponse(client);
@@ -844,6 +845,7 @@ export class RendezvousDurableObject {
       if (state === null) return;
       await this.applyStep(
         reduceRendezvous(state, { kind: 'socket-closed', socketId: attachment.socketId, at: this.runtime.now() }),
+        state,
       );
     });
     try {

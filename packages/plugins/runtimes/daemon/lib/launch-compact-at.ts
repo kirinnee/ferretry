@@ -7,7 +7,8 @@
  *   to Auto; it never falls through to the login's default.
  * - The window is `windowOf` (contract/context-window.ts), the one function every reader asks: the owner's number, else a
  *   `[1m]` selector's 1M, else the model's declared `context` (usable part). A model that states none has NO window: the
- *   launch carries no compact-at override (Auto), never a guessed 200,000.
+ *   launch carries no compact-at override (Auto), never a guessed 200,000. Codex alone is given the number all the same
+ *   ({@link codexCompactAt}).
  */
 import { type ContextWindow, EXTENDED_CONTEXT_WINDOW, windowOf } from '@ferretry/core-ferrets/contract';
 
@@ -72,6 +73,14 @@ export function resolveLaunchCompactAt(input: {
   const wanted = input.own ?? input.accountDefault ?? 'auto';
   return wanted === 'auto' || input.window === undefined || wanted > input.window ? undefined : wanted;
 }
+
+/**
+ * What a Codex launch passes as `model_auto_compact_token_limit`. A window nobody states does not hold the number back:
+ * Codex keeps compacting near the window it knows itself, whatever larger number it is given (measured on 0.170.0, for a model
+ * it knows and one it does not), so a number that is too large does nothing and one that fits is honoured.
+ */
+export const codexCompactAt = (input: Parameters<typeof resolveLaunchCompactAt>[0]): number | undefined =>
+  resolveLaunchCompactAt({ ...input, window: input.window ?? Number.POSITIVE_INFINITY });
 
 /**
  * What a Claude launch writes as `autoCompactWindow`: the resolved trigger ({@link resolveLaunchCompactAt}), else, on Auto, 1M

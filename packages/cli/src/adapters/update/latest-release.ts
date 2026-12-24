@@ -1,11 +1,16 @@
+import { readCappedText } from '@ferretry/std';
 import {
+  compareVersions,
   isPrereleaseVersion,
   latestReleaseApiUrl,
   parseGitHubLatestRelease,
   parseGitHubNewestRelease,
+  parseGitHubStableReleases,
   parseGitHubNewestTag,
+  noReleaseYetSentence,
   releasesApiUrl,
   releaseTagsApiUrl,
+  type LatestRelease,
 } from '@ferretry/plugin-updates/contract';
 import type { ILatestReleasePort, LatestReleaseAnswer } from '../../lib/update/ports.ts';
 
@@ -18,6 +23,9 @@ export interface GitHubLatestReleaseOptions {
 }
 
 const RELEASE_TIMEOUT_MS = 15_000;
+
+/** The answer cap, the daemon's too: 20 releases with their asset lists are about 420 KB. */
+const MAX_ANSWER_BYTES = 1024 * 1024;
 
 /**
  * The latest published release, asked of the GitHub releases API — the release GoReleaser publishes —
@@ -40,12 +48,23 @@ export class GitHubLatestRelease implements ILatestReleasePort {
   }
 
   async latest(current?: string): Promise<LatestReleaseAnswer> {
-    const preview = current !== undefined && isPrereleaseVersion(current) ? current : undefined;
-    const body = await this.#read(preview === undefined ? latestReleaseApiUrl() : releasesApiUrl());
+    // With no running version there is no major to follow: GitHub's own "latest" answers.
+    const body = await this.#read(current === undefined ? latestReleaseApiUrl() : releasesApiUrl());
     if ('failed' in body) return { kind: 'failed', reason: body.failed };
     const release =
-      preview === undefined ? parseGitHubLatestRelease(body.json) : parseGitHubNewestRelease(body.json, preview);
-    if (release === undefined) return { kind: 'failed', reason: 'GitHub named no published release' };
+      current === undefined
+        ? parseGitHubLatestRelease(body.json)
+        : isPrereleaseVersion(current)
+          ? parseGitHubNewestRelease(body.json, current)
+          : stableTarget(body.json, current);
+    if (release === undefined) {
+      // The list was read and holds releases, none of this major: not "up to date", and not unknown by accident.
+      const published = current !== undefined && parseGitHubStableReleases(body.json, current).published;
+      return {
+        kind: 'failed',
+        reason: published ? noReleaseYetSentence(current) : 'GitHub named no published release',
+      };
+    }
     return { kind: 'found', release };
   }
 
@@ -69,10 +88,34 @@ export class GitHubLatestRelease implements ILatestReleasePort {
       return { failed: 'could not reach GitHub' };
     }
     if (!response.ok) return { failed: `GitHub answered ${String(response.status)}` };
+    // The same size cap as the daemon's read: a list of 20 releases is about 420 KB.
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      return { failed: 'GitHub answer too large' };
+    }
+    let text: string | undefined;
     try {
-      return { json: await response.json() };
+      text = await readCappedText(response, MAX_ANSWER_BYTES);
+    } catch {
+      return { failed: 'could not read the GitHub answer' };
+    }
+    if (text === undefined) return { failed: 'GitHub answer too large' };
+    try {
+      return { json: JSON.parse(text) as unknown };
     } catch {
       return { failed: 'GitHub answered something that is not JSON' };
     }
   }
+}
+
+/**
+ * What a stable build is told: the newest stable release of its own major while that is newer than it, otherwise
+ * the newest stable release of a later major (which the updater tells of and refuses without `--major`).
+ * While a 5.x is held `releases/latest` names 4.x, so the list is read once and gives both.
+ */
+function stableTarget(json: unknown, current: string): LatestRelease | undefined {
+  const { own, newerMajor } = parseGitHubStableReleases(json, current);
+  if (own !== undefined && compareVersions(own.version, current) === 1) return own;
+  return newerMajor ?? own;
 }

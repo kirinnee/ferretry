@@ -1,11 +1,6 @@
-import {
-  AGENDA_PUSH_TITLE_LENGTH,
-  clipAtWord,
-  MAX_AGENDA_DETAIL_LENGTH,
-  MAX_AGENDA_SUBJECT_LENGTH,
-} from './protocol.ts';
 import type { MachineAgendaPort, MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
+import { fitDetail, rowName, unsentRow } from './stuck-rows.ts';
 
 /** The ref of the one machine item every ferret stuck behind its own unsent message is listed on. */
 export const INPUT_STUCK_REF = 'warden:input-stuck';
@@ -59,34 +54,37 @@ export class StuckInputList {
       await this.machine.resolve(INPUT_STUCK_REF, 'Every ferret has taken its message.');
       return;
     }
-    const lines = ids.slice(0, MAX_LISTED).map(id => `- ${held[id]?.[1] ?? id}`);
-    const more = ids.length > MAX_LISTED ? [`…and ${ids.length - MAX_LISTED} more.`] : [];
+    const rows = ids
+      .slice(0, MAX_LISTED)
+      .map(id => `- ${unsentRow(held[id]?.[0] ?? id, held[id]?.[1] ?? id, held[id]?.[2] ?? this.nowIso())}`);
     const since = ids.map(id => held[id]?.[2] ?? '').sort()[0] ?? this.nowIso();
     const only = held[ids[0] ?? ''];
+    const who = rowName(only?.[0] ?? ids[0] ?? '');
     await this.machine.raiseOrUpdate(
       INPUT_STUCK_REF,
       {
-        title: clipAtWord(
+        title:
+          ids.length === 1 ? `${who}’s message was not sent` : `${ids.length} ferrets have messages that were not sent`,
+        subject:
           ids.length === 1
-            ? `${only?.[0] ?? 'A ferret'} is stuck on an unsent message`
-            : `${ids.length} ferrets are stuck on unsent messages`,
-          AGENDA_PUSH_TITLE_LENGTH,
-        ),
-        subject: clipAtWord(
-          ids.length === 1
-            ? (only?.[1] ?? '')
-            : 'Each is idle with a message typed in its box and not sent; messages sent after it wait behind it.',
-          MAX_AGENDA_SUBJECT_LENGTH,
-        ),
+            ? 'It is idle with a message typed in its box and not sent.'
+            : 'Each is idle with a message typed in its box and not sent.',
         why:
-          'Ferretry typed a message into the ferret and its Enter never took, so the ferret is idle at its prompt ' +
-          'with the message unsent, and every later message waits behind it. Ferretry pressed Enter again and it ' +
-          'did not submit.',
-        premise: 'The Warden read it from the ferret’s state and its send ledger.',
-        context: clipAtWord([...lines, ...more].join('\n'), MAX_AGENDA_DETAIL_LENGTH),
+          ids.length === 1
+            ? `${who} is idle with a message typed but not sent. Open it and press Enter.`
+            : `${ids.length} ferrets are idle with a message typed but not sent. Open each and press Enter.`,
+        premise: 'Read from the ferret’s state and its send ledger.',
+        context: fitDetail(
+          [
+            'Ferretry pressed Enter again and it did not send.',
+            'Messages sent after it wait behind it.',
+            'A ferret leaves this list once it takes a turn again.',
+          ],
+          rows,
+          ids.length,
+        ),
         howToResolve:
-          'Open the ferret and press Enter on the message in its box (or the message’s ⋯ → Press Enter), or clear ' +
-          'it and send it again. A ferret leaves this list once it takes a turn again.',
+          'Open the ferret and press Enter on the message in its box (or the message’s ⋯ → Press Enter), or clear it and send it again.',
         waitingSince: since,
         notice: true,
         kind: 'info',

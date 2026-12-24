@@ -51,7 +51,7 @@ env:
     "durable_objects":{"bindings":[{"name":"LINK_BUNDLE","class_name":"LinkBundleDurableObject"},{"name":"LINK_OWNER","class_name":"LinkOwnerDurableObject"},{"name":"LINK_STORE_CONTROL","class_name":"LinkStoreControlDurableObject"}]},
     "migrations":[{"tag":"v1","new_sqlite_classes":["LinkBundleDurableObject","LinkOwnerDurableObject","LinkStoreControlDurableObject"]}]}
 
-# THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE (the same rule as pwa-pages.yaml and relay-hosted.yaml, which holds the
+# THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE (the same rule as pwa-pages-v5.yaml and relay-hosted.yaml, which holds the
 # full reasoning and the declared gap; scripts/validate/release-guards.sh holds it for every workflow that reads a
 # CLOUDFLARE secret). `build` checks out, installs and bundles in a nix shell and holds NO secret; `deploy` holds the token,
 # has no checkout, no nix and no bun, downloads the bundle, verifies it (nothing in it is trusted) and publishes it as it came with an exactly-pinned wrangler.

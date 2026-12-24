@@ -7,7 +7,7 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 
-export type LoginsClient = Pick<PluginClient, 'call'>;
+export type LoginsClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
 
 /** The failure fields a shell client puts on what it throws (`DaemonCallError`): read structurally, never by class. */
 interface CallFailure {
@@ -33,6 +33,8 @@ const SELF_WORDED: ReadonlySet<string> = new Set([
   'DeviceKeyMissingError',
   'DeviceKeyUnreadableError',
   'DeviceKeyUnsupportedError',
+  'SecretStoreUnreadable',
+  'SecretStoreOutdated',
 ]);
 
 const detail = (value: unknown): string => {
@@ -46,6 +48,12 @@ const daemonRefusal = (error: unknown): (CallFailure & { readonly status: number
   return failure !== null && typeof failure.status === 'number' && typeof failure.code === 'string'
     ? (failure as CallFailure & { readonly status: number })
     : null;
+};
+
+/** The code of a refusal the daemon answered, or nothing for any other failure. */
+export const refusalCode = (error: unknown): string | undefined => {
+  const code = daemonRefusal(error)?.code;
+  return typeof code === 'string' ? code : undefined;
 };
 
 /** One readable sentence for whatever went wrong, saying WHAT went wrong. */

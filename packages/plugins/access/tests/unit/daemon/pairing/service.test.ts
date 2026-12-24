@@ -1,6 +1,6 @@
 import type { Enrolled, HostEnroller } from '@ferretry/core-gate/contract';
 import { describe, it } from 'bun:test';
-import type { DeviceForm } from '../../../../contract/index.ts';
+import { HOSTED_APP_ORIGIN, type DeviceForm } from '../../../../contract/index.ts';
 import should from 'should';
 import type { GrantAuditEntry } from '../../../../daemon/lib/grants/types.ts';
 import {
@@ -330,8 +330,7 @@ describe('PairingService minting and status', () => {
       // The ONE fragment form, and it names no rendezvous even though this daemon publishes one. A
       // device that cannot reach the address beside it still has somewhere to dial — the rendezvous
       // its own build discovers from the hosted directory — so the link does not have to carry one.
-      pairUrl:
-        'https://ferretry.pages.dev/pair#v1;url=https%3A%2F%2Fworkstation.example.test%2F;code=7F3K-Q2ND;fp=fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      pairUrl: `${HOSTED_APP_ORIGIN}/pair#v1;url=https%3A%2F%2Fworkstation.example.test%2F;code=7F3K-Q2ND;fp=fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`,
       // Who can redeem it travels WITH it. A link and no audience is the shape that put a QR of a
       // loopback address in front of a phone, and the protocol has no value for it any more.
       reach: 'any-device',
@@ -399,8 +398,7 @@ describe('PairingService minting and status', () => {
   it('should mint the same fragment whether or not a rendezvous is discoverable', async () => {
     // BYTE-IDENTICAL, AND THAT IS THE POINT OF THE NARROWING. The disclosure is host-facing; the link
     // is the one every daemon has ever written, so no reader anywhere is asked to learn a new form.
-    const expected =
-      'https://ferretry.pages.dev/pair#v1;url=https%3A%2F%2Fworkstation.example.test%2F;code=7F3K-Q2ND;fp=fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const expected = `${HOSTED_APP_ORIGIN}/pair#v1;url=https%3A%2F%2Fworkstation.example.test%2F;code=7F3K-Q2ND;fp=fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
     const direct = fixture({ carriers: [{ kind: 'direct', url: 'https://workstation.example.test' }] });
     const relayed = fixture({ discoveredRelayUrl: 'wss://hosted.example.test/fy' });
 
@@ -2300,7 +2298,7 @@ describe('PushNewDeviceAlert (every other enrolled browser hears of a new device
     const [relayed, local] = sent.map(each => each.payload);
     should(relayed).containEql({ kind: 'device-paired', title: 'A new device was paired', url: '/', count: 1 });
     should(String(relayed?.body)).containEql('“Secret Phone”');
-    should(String(relayed?.body)).containEql('with workstation over the relay at 2026-08-03T12:00:00.000Z');
+    should(String(relayed?.body)).containEql('with workstation over the relay at Mon, Aug 3, 5:00 AM PDT');
     should(String(local?.body)).containEql('with workstation on the local network at');
     should(relayed?.eventKey).equal(`device-paired:${FIRST_DEVICE_ID}`);
   });

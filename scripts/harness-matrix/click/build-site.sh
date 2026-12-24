@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build-site.sh [kind] — build the REAL app of THIS checkout (vite build + the real release signer, a throwaway key) and write the
-# signed files under ${HM_SITES:-$HOME/hm/sites}/<HEAD sha>-<kind>/, for `steps/s1-click.ts` to serve. kind: normal (default) | test.
-# Run it in a fresh checkout through remote.sh (it needs node_modules). `test` builds for the preview origin (FY_HOSTED_APP_ORIGIN).
+# signed files under ${HM_SITES:-$HOME/hm/sites}/<HEAD sha>-<kind>/, for `steps/s1-click.ts` to serve. kind: normal.
+# Run it in a fresh checkout through remote.sh (it needs node_modules). The origin the click answers for is the default of the checkout itself (written next to the site).
 set -euo pipefail
 kind=${1:-normal}
 sha=$(git rev-parse HEAD)
@@ -11,7 +11,6 @@ if [ -f "$out/index.html" ] && [ "$(cat "$out/BUILT-FROM-SHA" 2>/dev/null || tru
   exit 0
 fi
 case "$kind" in
-test) export FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev ;;
 normal) ;;
 *)
   echo "unknown kind $kind" >&2

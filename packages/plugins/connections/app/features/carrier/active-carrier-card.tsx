@@ -63,6 +63,8 @@ interface CarrierPreferenceControl {
 export interface ActiveCarrierCardProps {
   /** What the router measured, or `undefined` before anything has been carried. */
   readonly choice: ConnectionChoice | undefined;
+  /** Nothing has carried yet and a walk is looking for a carrier. */
+  readonly connecting?: boolean;
   /** Whether a rendezvous is even available to fall back to, from the live advertisement. */
   readonly relayAdvertised: boolean;
   /** The reconnect loop's state for this daemon; absent reads as nothing measured yet. */
@@ -100,7 +102,7 @@ const SELF_HOSTING_NOTE =
   'whatever the daemon publishes.';
 
 /** The lead word for each status. */
-export const CONNECTION_STATUS_LABEL: Readonly<Record<ConnectionStatusKind, string>> = {
+const CONNECTION_STATUS_LABEL: Readonly<Record<ConnectionStatusKind, string>> = {
   direct: 'Direct',
   webrtc: 'WebRTC',
   tunnel: 'Via Cloudflare tunnel',
@@ -127,14 +129,14 @@ const relayName = (method: Extract<ConnectionMethod, { kind: 'relay' }>): string
  * What follows the status word, naming WHICH carrier of its kind: a relay's operator and host, a
  * tunnel's hostname (one random label, never the fingerprint). Direct and WebRTC need nothing more.
  */
-export const carrierDetail = (method: ConnectionMethod): string | undefined => {
+const carrierDetail = (method: ConnectionMethod): string | undefined => {
   if (method.kind === 'relay') return relayName(method);
   if (method.kind === 'tunnel') return new URL(method.tunnelUrl).host;
   return undefined;
 };
 
 /** Reconnecting outranks any measured carrier: the router's answer is the LAST one that won. */
-export const connectionStatusKind = (
+const connectionStatusKind = (
   method: ConnectionMethod | undefined,
   health: ConnectionHealthState | undefined,
 ): ConnectionStatusKind => (health?.kind === 'reconnecting' ? 'reconnecting' : (method?.kind ?? 'none'));
@@ -146,6 +148,20 @@ export const connectionStatusKind = (
  * status stays `none`, because no carrier is live.
  */
 export const NOT_CONNECTED_LABEL = 'Not connected';
+
+/** The lead word while the first walk is still looking for a carrier: Auto may try several, one after the other. */
+const CONNECTING_LABEL = 'Connecting…';
+
+/** The one lead word of a status. */
+const connectionStatusLabel = (
+  status: ConnectionStatusKind,
+  choice: ConnectionChoice | undefined,
+  connecting: boolean,
+): string => {
+  if (status !== 'none') return CONNECTION_STATUS_LABEL[status];
+  if (choice?.ok === false) return NOT_CONNECTED_LABEL;
+  return connecting ? CONNECTING_LABEL : CONNECTION_STATUS_LABEL.none;
+};
 
 export const CARRIER_UNMEASURED =
   'Nothing has been carried yet, so there is no carrier to name. This will say which one is in use, ' +
@@ -179,6 +195,7 @@ const CARRIER_TUNNEL_STREAM_DISCLOSURE =
 
 export function ActiveCarrierCard({
   choice,
+  connecting = false,
   relayAdvertised,
   health,
   now = Date.now(),
@@ -235,7 +252,7 @@ export function ActiveCarrierCard({
           className="m-0 min-w-0 flex-1 text-row font-semibold text-fg [overflow-wrap:anywhere]"
           data-connection-status={status}
         >
-          {status === 'none' && choice?.ok === false ? NOT_CONNECTED_LABEL : CONNECTION_STATUS_LABEL[status]}
+          {connectionStatusLabel(status, choice, connecting)}
           {detail !== undefined && outage === undefined ? (
             <span className="font-normal text-muted"> — {detail}</span>
           ) : null}

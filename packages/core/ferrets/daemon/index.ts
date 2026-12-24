@@ -28,6 +28,7 @@ import { scratchPortFor } from './features/scratch.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { harnessVersionReader } from './lib/ferrets/harness-version.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
+import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
   hasLocalFolder,
@@ -75,7 +76,7 @@ import manifest from '../manifest.ts';
 import { harnessFrom, harnessKeysFrom } from './lib/harnesses.ts';
 import { archivedNameClaims } from './lib/names/session-names.ts';
 import { ferretsPort } from './lib/ferrets/port.ts';
-import { logFirstTaskRecovery } from './lib/ferrets/first-task-recovery-log.ts';
+import { logFirstTaskRecovery, logOwedFirstTask } from './lib/ferrets/first-task-recovery-log.ts';
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
 import { deadlineOn, startModelRefusal } from './lib/ferrets/model-refusal.ts';
@@ -132,6 +133,7 @@ import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-sna
 import { LastSnapshotCapture } from './lib/session/snapshot/capture.ts';
 import { LastSnapshotReading } from './lib/session/snapshot/read.ts';
 import { HarnessTranscript } from './adapters/session/live/harness-transcript.ts';
+import { loginKeyChanged } from './lib/ferrets/changed-key.ts';
 import { outdatedReasons } from './lib/ferrets/launch-basis.ts';
 import { LAUNCH_INSTRUCTION_FILES } from './lib/ferrets/launch-record.ts';
 import { lifecycleStatus, withLifecycleStatus } from './lib/ferrets/session-document.ts';
@@ -208,6 +210,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const tails = wireTails({
     kernel,
     registry,
+    loaded: async () => await ready(),
     harnessOf,
     processIdentityOf: async ferret => await late.processIdentity?.(ferret),
   });
@@ -790,6 +793,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     launchParts: () => hooks.contributions(LaunchParts).map(contribution => contribution.item),
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
+    launchFailed: (step, errorClass) => log.warn('a launch failed', { step, error: errorClass }),
     // The kind that HOLDS the login answers (`LoginKind.holds`): no kind trial, no caught throw. Each failure is a
     // fixed sentence; a Logins error is never quoted, because it can sit beside a credential.
     loginEnv: async (login, harness) => {
@@ -812,6 +816,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
     // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
     untyped: fields => log.warn('a first turn did not get into its pane', fields),
+    owedFirst: (ferret, outcome) => logOwedFirstTask(log, ferret, outcome),
     loginHint: login => {
       const kind = loginKindOf(login);
       if (!kind.ok) return;
@@ -1195,8 +1200,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     ttlMs: 60_000,
   });
   // Whether a RUNNING ferret needs a restart, and why (docs/launch-settings.md, "Restart only when it is needed"): only for
-  // what a restart alone applies. The harness it runs was upgraded, or a launch setting the person changed (runtime, login,
-  // model, or the harness's own settings, hooks and permission mode). The words of Ferretry's own instructions never mark
+  // what a restart alone applies. The harness it runs was upgraded, its login's key changed, or a launch setting the person
+  // changed (runtime, login, model, or the harness's own settings, hooks and permission mode). The words of Ferretry's own instructions never mark
   // a ferret. Nothing recorded, a stopped ferret or a read that fails answers nothing: a restart is only ever taken on proof.
   const outdatedFor = async (ferret: FerretId): Promise<readonly OutdatedReason[]> => {
     const record = registry.get(ferret);
@@ -1207,6 +1212,22 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const drift = await harness?.launchSettings?.(ferret).catch(() => undefined);
     const model = registry.detailsOf(ferret)?.options?.model;
     const version = await harnessVersionOf(record.harness);
+    const { login } = record;
+    const keyChanged =
+      login !== undefined &&
+      (await loginKeyChanged({
+        launched: async () => {
+          const names = await kernel.state.read(FerretLaunchSecretFiles, ferret);
+          const launch = await kernel.state.read(FerretLaunchRecordFiles, ferret);
+          if (!names.ok || !launch.ok || names.value === undefined || launch.value === undefined) return undefined;
+          return { names: names.value.names, at: launch.value.at };
+        },
+        loginNames: async () => {
+          const env = await servicePorts.loginEnv(login, record.harness);
+          return env.ok ? secretReferencesIn(JSON.stringify(env.value)) : [];
+        },
+        written: async () => await needs.vault.names(),
+      }).catch(() => false));
     return outdatedReasons(
       launched.value,
       {
@@ -1217,6 +1238,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       },
       drift?.kind === 'drifted' ? drift.sections : [],
       { harness: harness?.facts.displayName ?? record.harness },
+      keyChanged,
     );
   };
   // The same answer as a MARK on the list and the view (today's `withOutdated`, 5 s): advice, never a restart decision.

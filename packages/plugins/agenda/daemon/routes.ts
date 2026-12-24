@@ -50,7 +50,7 @@ import type { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { AgendaModeError, type AgendaModeService } from './lib/agenda-mode.ts';
 import { MachineAgendaError, type MachineAgendaView } from './lib/machine-agenda.ts';
 import type { AgendaRollup } from './lib/rollup.ts';
-import { type AskChildName, type AskReads } from './lib/ask-reads.ts';
+import type { AskChildName, AskReads } from './lib/ask-reads.ts';
 import { isCardAsk } from './lib/card-ask.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
 

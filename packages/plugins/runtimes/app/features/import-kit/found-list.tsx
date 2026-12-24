@@ -12,7 +12,6 @@ import { becomes } from './mapping-words.ts';
 import {
   CONVERSATIONS_LINE,
   GITHUB_TOKEN_SENTENCE,
-  HOOKS_NOT_IMPORTED,
   plural,
   PROJECT_INSTRUCTIONS_STAY,
   SECRET_KEPT,
@@ -124,6 +123,15 @@ function Fixed({
       <span className="text-cell text-muted">{children}</span>
     </li>
   );
+}
+
+/** What an import does not bring, each with its reason: in the checklist, and beside the choice that brings everything. */
+export function LeftBehindList({ said }: { readonly said: LeftAlone['said'] }) {
+  return said.map(({ what, why }) => (
+    <Fixed key={what} name="left-behind" title={`Not brought over: ${what}`}>
+      {why}
+    </Fixed>
+  ));
 }
 
 export interface FoundListProps {
@@ -239,11 +247,7 @@ export function FoundList({
         </section>
       ))}
       <ul className="m-0 flex list-none flex-col gap-2 p-0" data-found-left-alone="">
-        {leftAlone.hooks > 0 ? (
-          <Fixed name="hooks" title={`Hooks (${String(leftAlone.hooks)})`}>
-            {HOOKS_NOT_IMPORTED}
-          </Fixed>
-        ) : null}
+        <LeftBehindList said={leftAlone.said} />
         {leftAlone.projectFolders > 0 ? (
           <Fixed
             name="project-instructions"

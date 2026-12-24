@@ -59,6 +59,8 @@ async function host(
     /** What the real Usage port answers for `reportedTimeZone()`: the zone a device really reported, or none. */
     readonly reportedZone?: string;
     readonly budget?: boolean;
+    /** Config files the host starts with, e.g. `{ 'packs.yaml': { decision: 'jev' } }`. */
+    readonly config?: Record<string, unknown>;
   } = {},
 ) {
   const runtimes = fakeRuntimes();
@@ -85,6 +87,7 @@ async function host(
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { ferrets: new FakeFerrets() },
     uses: { runtimes, logins, usage },
+    ...(options.config === undefined ? {} : { config: options.config }),
   });
   return { h, panes };
 }
@@ -104,6 +107,41 @@ describe('the end of a budget is worded in the zone a device reported, through t
   test('the reported zone first, else the budget’s own, never an error', async () => {
     expect(await opusRefusal({ reportedZone: 'Asia/Singapore' })).toEndWith('back at Sat 3:00 PM GMT+8');
     expect(await opusRefusal({})).toEndWith('back at Sat 12:00 AM PDT');
+  });
+});
+
+/**
+ * `decision` and `jev.usdPerDay` in packs.yaml: nothing reads them. PROOF (a): in packages/ they appear only in the schema, the loosens
+ * text, the settings form and `PackView.config` (daemon/lib/service.ts:73, which hands the config to the page); Jev's ranking and spend
+ * ledger are not built (plugins/packs/PENDING.md). PROOF (b), here: the recommendation is the same with the defaults and with Jev named
+ * as the decider with a cap.
+ */
+describe('packs.yaml decision and jev.usdPerDay change no recommendation', () => {
+  test('(b) the same models, order, commands and quota, whatever the two keys say', async () => {
+    const plain = await host();
+    const jev = await host({ config: { 'packs.yaml': { decision: 'jev', jev: { usdPerDay: 100 } } } });
+    const capped = await host({ config: { 'packs.yaml': { decision: 'agent', jev: { usdPerDay: 0 } } } });
+
+    const base = await recommend(plain.h);
+    expect(base.available.length).toBeGreaterThan(0);
+    expect(await recommend(jev.h)).toEqual(base);
+    expect(await recommend(capped.h)).toEqual(base);
+    await Promise.all([plain.h.stop(), jev.h.stop(), capped.h.stop()]);
+  });
+
+  test('the file warns once, naming only the keys that are not at their default', async () => {
+    const { PACKS_CONFIG } = await import('../../../contract/index.ts');
+    const [note] = PACKS_CONFIG.notes?.({ decision: 'jev', jev: { usdPerDay: 3 }, enabled: true }) ?? [];
+    expect(note).toMatchObject({
+      message:
+        "Not in effect yet: who picks the model (decision); Jev's daily cap (jev.usdPerDay). This version does not use them; a later update may, with the values that stand here. The ferret that asks still picks the model; `fy recommend` shows it which ones are ready.",
+    });
+    expect(JSON.stringify(PACKS_CONFIG.notes?.({ decision: 'agent', jev: { usdPerDay: 3 } }))).toContain(
+      "Not in effect yet: Jev's daily cap (jev.usdPerDay). This version does not use it",
+    );
+    expect(PACKS_CONFIG.notes?.({ decision: 'agent', jev: { usdPerDay: 0.25 } })).toEqual([]);
+    expect(PACKS_CONFIG.notes?.({})).toEqual([]);
+    expect(PACKS_CONFIG.notes?.(undefined)).toEqual([]);
   });
 });
 

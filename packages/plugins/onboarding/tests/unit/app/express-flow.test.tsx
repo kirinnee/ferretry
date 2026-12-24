@@ -75,6 +75,7 @@ async function draw(
   fake: { readonly client: ReturnType<typeof expressMachine>['client'] },
   onAdvanced = () => {},
   onDone: (href: string, ferret: string) => void = () => {},
+  onSkip = () => {},
 ) {
   view = await mount(
     <RouterProvider>
@@ -82,6 +83,7 @@ async function draw(
         client={{ ...fake.client, subscribe: fake.client.subscribe ?? (() => () => undefined) }}
         machine="Studio"
         onAdvanced={onAdvanced}
+        onSkip={onSkip}
         onDone={onDone}
       />
     </RouterProvider>,
@@ -115,6 +117,22 @@ describe('Express, as the person meets it', () => {
     expect(text()).toContain('What do you have?');
     await press('[data-express-go="else"]');
     expect(asked).toBe(2);
+  });
+
+  it('can be put off on its first page only: after that, Back is the way out', async () => {
+    let skipped = 0;
+    const fake = expressMachine('ok');
+    await draw(fake, undefined, undefined, () => {
+      skipped += 1;
+    });
+    expect(find('[data-step-later]')?.textContent).toBe('Skip for now');
+    expect(text()).toContain('You can do this later in Settings.');
+    await press('[data-step-later]');
+    expect(skipped).toBe(1);
+    expect([...fake.logins]).toEqual([]);
+    await press('[data-express-go="express"]');
+    expect(find('[data-step-later]')).toBeNull();
+    expect(find('[data-step-back]')).not.toBeNull();
   });
 
   it('takes a paste with no press, says it works, and keeps the key out of the page and the tab', async () => {

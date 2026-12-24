@@ -70,15 +70,17 @@ function Go({
   );
 }
 
-/** The first question. */
+/** The first question, and the one page of Express that can be put off: after it, Back is the way out. */
 export function StartPage({
   machine,
   onExpress,
   onAdvanced,
+  onSkip,
 }: {
   readonly machine: string | undefined;
   readonly onExpress: () => void;
   readonly onAdvanced: () => void;
+  readonly onSkip: () => void;
 }): ReactNode {
   return (
     <StepPageFrame
@@ -87,6 +89,7 @@ export function StartPage({
       page="express.start"
       pose="wave"
       next={NO_NEXT}
+      later={{ means: 'You can do this later in Settings.', onClick: onSkip }}
     >
       <div className="fy-ex-stack">
         <Go

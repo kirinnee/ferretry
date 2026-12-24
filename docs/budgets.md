@@ -54,7 +54,13 @@ timeZone: America/Los_Angeles # IANA; absent: the host's own zone
 ```
 
 `fy config check` refuses a period with neither level, a hard limit below its trigger, an amount that is not
-positive, and a zone `Intl` does not know. A budget can sit on any login. On a subscription login (Claude
+positive, and a zone `Intl` does not know. **Limits live in one place: this file.** A `budget` key in a login's own file (`config/logins/<id>.yaml`) is still allowed by
+its schema, but nothing measures it: the meter reads `usage.yaml` only. So a save that puts or changes one is **refused**, at every door
+that writes for somebody (a ferret's config tool, `fy config`, Settings › Files, the Logins and Runtimes routes), by one rule in the
+kernel's config service (a def's `refuses`); the sentence names the login and the exact lines to write here. A login file that
+**already** has one keeps loading and everything else in it is in effect; `fy config check` and Settings show one warning, "This limit is
+not in effect", with the same lines and the fix (write it here, then take `budget` out of the login file). Taking it out, or leaving it
+untouched in a save, is accepted and loosens nothing, so it never waits for the owner. A login that arrives by a copy from another computer or by the import of this machine's own setup comes without limits (a copied login travels as a descriptor of harness, label and email, and the import writes only the environment), so no copy is ever refused for one. A budget can sit on any login. On a subscription login (Claude
 Max, Codex plans) the amount is what the same requests would cost at API prices, so it works as a usage
 throttle rather than a bill.
 
@@ -87,6 +93,13 @@ form in the app does the same: its fields are what is in effect, and a waiting v
 when a call failed. Exit 0 when what was asked IS in effect (a problem elsewhere in the file is said first and does not fail
 it); 1 when it is held or a call failed.
 
+**Run by a ferret**, the same verb reads `GET /v1/usage/budgets` through the schemas (the owner's view, else the ferret's
+`{budgets:[{login, paused}]}`, which carries no limit and no etag). Any change (`--clear`, a level, `--time-zone`, also with
+`--dry-run`) sends nothing and says "Only the owner can change a budget. Nothing was changed." with one way on (exit 1). A plain
+read says only paused or not, and for a login that is not in its answer that a ferret sees only the budgeted logins its own
+ferrets run on, never an amount, a limit or "no budget"; `--json` carries `login`, `seen` and (when seen) `paused`. An answer
+of neither shape is a plain sentence and exit 1. The owner's output and exit codes are unchanged.
+
 **"In effect" is what the kernel says, never the meter.** `GET /v1/usage/budgets` answers `limits` (and `timeZone`, `publicFeed`)
 from the version of `usage.yaml` in effect, with the `etag` of the text on disk they were read with, and `budgets`, the METER
 (spend, level, pause: the last measurement, which lags a save). A save is built on `limits`, never on the meter, and always
@@ -97,20 +110,22 @@ a stale copy. **One case is left open:** a confirm puts a waiting text into effe
 ### Who may change it
 
 Lowering or adding a limit **tightens** spending and applies at once. Raising a limit, removing one,
-removing a period or the whole `budget`, and **any** change to the budget's `timeZone` **loosen** it: the
+removing a period or the whole `budget` of `usage.yaml` (a `budget` in a login file is no limit: it loosens nothing), and **any** change to the budget's `timeZone` **loosen** it: the
 edit is held and the tighter version stays in effect until the owner confirms it (`fy config confirm`, or a
 passkey in the app), exactly like every other loosening
 ([config-files.md](config-files.md#how-a-file-is-read)). The first budget zone set, one changed and one removed
 are all held: moving a reset boundary could otherwise lift an over-budget day's hold. A device report writes
 no config file at all and cannot do that.
 
-A budget can also be taken away without touching `budget:`, so these are held as removals too:
+A budget can also be taken away without touching `budget:`, so this is held as a removal too:
 
-- **deleting the login file** of a login with a budget (with or without its runtimes) — and a login made
-  again under the same id is judged against the one still in effect, so delete-then-recreate cannot drop it;
-- **moving a runtime off a budgeted login** — its `credential` re-pointed, or its file deleted. A budget
-  counts the spend of the runtimes on its login and stops their ferrets, so a runtime that leaves takes its
-  week of spend and its running ferrets out of the budget's reach.
+- **moving a runtime off a login** (any login: the file judge cannot see which logins have limits, so it fails closed) — its
+  `credential` re-pointed, or its file deleted. A budget counts the spend of the runtimes on its login and stops their ferrets, so a
+  runtime that leaves takes its week of spend and its running ferrets out of the budget's reach.
+
+**Deleting a login** is not held, whatever limits `usage.yaml` names for it: the limit stays in `usage.yaml` attached to that id (the
+meter goes by the stored id), and applies to a login made again with the same id. It was never held for a `usage.yaml` limit; only a
+limit written in the login's own file, which nothing measured, used to hold it.
 
 The owner's own reviewed changes (`fy login rm`, `fy runtime rm`, a runtime's login changed in the app) are
 acknowledged as they are applied and are not asked about again.

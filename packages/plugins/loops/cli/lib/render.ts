@@ -1,4 +1,5 @@
 /** The words `fy loop` prints: short lines, the answer first, and "waits for the owner" said plainly when it does. */
+import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import {
   formatLoopRef,
   type LoopHaltAnswer,
@@ -26,7 +27,9 @@ const line = (row: LoopRow): string => {
 
 export const renderList = (rows: readonly LoopRow[], halt: LoopHaltAnswer['halted']): string => {
   const banner =
-    halt === null ? [] : [`ALL LOOPS HALTED by ${halt.by} — nothing new starts (fy loop halt --clear lifts it)`];
+    halt === null
+      ? []
+      : [`ALL LOOPS HALTED by ${halt.by} — nothing new starts (${SHOWN_COMMANDS.loopHalt()} lifts it)`];
   return `${[...banner, ...(rows.length === 0 ? ['no loops'] : rows.map(line))].join('\n')}\n`;
 };
 

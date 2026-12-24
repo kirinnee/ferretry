@@ -10,6 +10,11 @@
  *    covers every file of the act; a device without one is answered `403 grant_step_up_required` (`loosen-config`)
  *    with nothing written and the change still pending, so the carrier asks for the passkey and sends the apply
  *    again. Somebody at the machine claims nothing, as before.
+ *    A single change opens an act of its own for the two things the config judge would otherwise hold: a login edit that
+ *    adds a secret reference, and a write or removal of an instructions file (a held set is not written at all, so
+ *    without the question the page could never save one from a paired device), and a set that takes a runtime off its login
+ *    (moved to another login or removed, alone or with the login: `takesRuntimeOffItsLogin`, the same rule the config layer judges the
+ *    runtime files by): the file cannot see a budget, so it holds every such set, and the page asks once, before the write.
  * 2. **The act ends with the request.** It closes when the apply settles AND when the request ends (its signal): a
  *    request that ended while it waited its turn consumes nothing and writes nothing, and one that ends mid-way ends
  *    the act, so no later loosening of that request rides on its proof. Once execution has started the service checks
@@ -40,6 +45,11 @@ const ACT_KINDS: ReadonlySet<string> = new Set(['setup.import', 'clone.import'])
 const ACT_WORDS: Readonly<Record<string, string>> = {
   'setup.import': 'import this setup',
   'clone.import': 'copy this setup',
+  'component.put': 'save these instructions',
+  'component.remove': 'delete these instructions',
+  'credential.remove': 'remove this login and move its runtimes',
+  'runtime.put': 'change this runtime',
+  'runtime.remove': 'remove this runtime',
 };
 
 /** What the log says for a change id the catalogue does not hold: a fixed code, never the path segment itself. */
@@ -101,13 +111,14 @@ export async function applyAsOneAct(input: {
     known: () => {
       recognised = true;
     },
-    open: (named, addsSecretReference): ApplyAct | undefined => {
+    open: (named, needsOwnConfirmation): ApplyAct | undefined => {
       known(named);
-      if (!ACT_KINDS.has(named) && addsSecretReference !== true) return undefined;
+      if (!ACT_KINDS.has(named) && needsOwnConfirmation !== true) return undefined;
       const act = openLooseningAct(
         call,
-        ACT_WORDS[named] ?? 'save this login change',
-        addsSecretReference === true ? input.id : undefined,
+        ACT_WORDS[named] ?? 'save this change',
+        // The proof is for THIS staged change, by its id: one given for another never saves it.
+        needsOwnConfirmation === true ? input.id : undefined,
       );
       if ('refused' in act) throw new ActRefused(act.refused);
       let ended = false;

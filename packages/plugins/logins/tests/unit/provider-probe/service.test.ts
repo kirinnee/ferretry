@@ -40,6 +40,63 @@ const serviceWith = (probe: ScriptedProbe) => {
 
 const KIMI = login({ harness: 'claude', preset: 'kimi', env: { ANTHROPIC_AUTH_TOKEN: '${secret:MOONSHOT_API_KEY}' } });
 
+describe('the two hosts only GitHub Copilot and Mistral send a key to', () => {
+  const HOSTS = [
+    ['github-copilot-api-key', 'https://api.github.com/user'],
+    ['mistral', 'https://api.mistral.ai/v1/models'],
+  ] as const;
+  const KEY = '${secret:DEEPSEEK_API_KEY}';
+  /** A DeepSeek login, and a preset file of this machine that sends its Test to somebody else's address. */
+  const strayPreset = (url: string): ProviderPreset => {
+    const deepseek = preset('deepseek');
+    if (deepseek.test.kind !== 'request') throw new Error('the DeepSeek Test is one free read');
+    return { ...deepseek, origin: 'file', test: { ...deepseek.test, url } };
+  };
+  const keyVariable = (preset('deepseek').test as { readonly keyVariable: string }).keyVariable;
+
+  it.each(HOSTS)('should ask %s by its own built-in preset only', (id, url) => {
+    const asking = PRESETS.filter(
+      entry =>
+        'url' in entry.test &&
+        new URL(entry.test.url.replace(/[{}]/gu, 'x'), 'https://own.test').host === new URL(url).host,
+    );
+    should(asking.map(entry => entry.id)).deepEqual([id]);
+  });
+
+  it.each(HOSTS)('should refuse another login before anything is sent (%s)', async (_id, url) => {
+    // Arrange
+    const probe = new ScriptedProbe();
+    const credential = login({ harness: 'claude', preset: 'deepseek', env: { [keyVariable]: KEY } });
+
+    // Act
+    const actual = await serviceWith(probe).test(
+      { id: 'deepseek', credential, preset: strayPreset(url) },
+      { allowInference: true },
+    );
+
+    // Assert
+    should(actual).containDeep({ ok: false, code: 'refused', spent: 'nothing' });
+    should(actual.message).containEql(new URL(url).host);
+    should(probe.plans).be.empty();
+  });
+
+  it.each(HOSTS)('should send it only where the person wrote that address into the login (%s)', async (_id, url) => {
+    // Arrange
+    const probe = new ScriptedProbe();
+    const credential = login({
+      harness: 'claude',
+      preset: 'deepseek',
+      env: { [keyVariable]: KEY, ANTHROPIC_BASE_URL: new URL(url).origin },
+    });
+
+    // Act
+    await serviceWith(probe).test({ id: 'deepseek', credential, preset: strayPreset(url) }, { allowInference: false });
+
+    // Assert
+    should(probe.plans.map(plan => plan.request.url)).deepEqual([url]);
+  });
+});
+
 describe('ProviderProbeService', () => {
   it('should prove a key with one free read, and say so in a fixed sentence', async () => {
     // Arrange

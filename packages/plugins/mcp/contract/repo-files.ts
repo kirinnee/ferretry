@@ -102,6 +102,14 @@ export type RepoFilesRead = z.infer<typeof RepoFilesReadSchema>;
 export const REPO_FILES_CONTENT_BOUNDARY =
   "Approving these files does not trust the repository's own skills, agents and commands: a Claude ferret loads those only while one of its MCP servers is approved.";
 
+/**
+ * The list an ask carries as its `context`: one line per entry, `- <file> › <label>: <text>`. The daemon writes it when it raises the
+ * ask and the ask's page writes it again from a live read, so the page can say that the files changed since: ONE function, so the
+ * two never disagree about the shape.
+ */
+export const repoFilesContextOf = (entries: readonly Pick<RepoFileEntry, 'file' | 'label' | 'text'>[]): string =>
+  entries.map(entry => `- ${entry.file} › ${entry.label}: ${entry.text}`).join('\n');
+
 export const RepoFilesApproveRequestSchema = z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u) });
 export type RepoFilesApproveRequest = z.infer<typeof RepoFilesApproveRequestSchema>;
 

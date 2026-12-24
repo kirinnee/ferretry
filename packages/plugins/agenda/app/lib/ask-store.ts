@@ -42,6 +42,8 @@ export interface AskList {
   readonly total: number | undefined;
   /** A page is being read now. */
   readonly reading: boolean;
+  /** When the LIVE read this list came from was SENT (epoch ms); `undefined` if none answered well. The store outlives the page: a copy read hours ago is not "now". */
+  readonly readAt: number | undefined;
 }
 
 const NOTHING: AskList = {
@@ -53,6 +55,7 @@ const NOTHING: AskList = {
   failed: false,
   total: undefined,
   reading: false,
+  readAt: undefined,
 };
 
 /** The list a query holds before anything was read of it. */
@@ -78,6 +81,8 @@ export class AskStore {
   readonly #lists = new Map<string, AskList>();
   readonly #listeners = new Set<() => void>();
   readonly #inFlight = new Map<string, Promise<void>>();
+  /** When the first-page read of each list that is out was sent. */
+  readonly #sentAt = new Map<string, number>();
   readonly #generations = new Map<DaemonId, number>();
   readonly #peeked = new Set<string>();
   /** How many pages each list holds, and the query of each: what a refresh re-reads. */
@@ -121,25 +126,39 @@ export class AskStore {
 
   /**
    * Reads the first page: the held one is looked for once, drawn, then ONE live request replaces it. Once at a time per
-   * list: a second call joins the first.
+   * list: a second call joins the first, unless that one was sent before `since` (epoch ms): then one more follows it.
    */
-  read(daemon: DaemonId, client: AgendaCall, query: AskQuery): Promise<void> {
+  read(daemon: DaemonId, client: AgendaCall, query: AskQuery, since?: number): Promise<void> {
     const key = keyOf(daemon, query);
     const existing = this.#inFlight.get(key);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      const sent = this.#sentAt.get(key);
+      if (since === undefined || (sent !== undefined && sent >= since)) return existing;
+      return existing.then(() => this.read(daemon, client, query));
+    }
     const generation = this.#generations.get(daemon) ?? 0;
     this.#usedAt.set(key, this.now());
     this.#queries.set(key, { daemon, query });
     this.#paint(daemon, client, query, generation);
     this.#set(key, { ...this.list(daemon, query), reading: true });
+    const leftAt = this.now();
+    this.#sentAt.set(key, leftAt);
     const promise = readAskPage(client, query)
       .then(
         async ({ page, unchanged }) => {
           if (!this.#current(daemon, generation)) return;
           const now = this.list(daemon, query);
-          // A `304` against a live list: what is held is what the machine says, so nothing is replaced and nothing redraws.
-          if (unchanged && !now.held && now.next !== undefined && !now.failed)
-            return void this.#set(key, { ...now, reading: false });
+          if (this.#outrun(key, leftAt)) return;
+          // A `304` against a live list: what is held is what the machine says, so no row is replaced; only when it was confirmed (`readAt`) moves.
+          if (unchanged && !now.held && now.next !== undefined && !now.failed) {
+            // The `304` carries the page the machine holds (what this device drew may lack an item it hid when it was put off and
+            // brought back): that page, minus the ids still on their way, then the deeper rows already drawn. The same array when equal.
+            const first = this.#visible(daemon, page.rows);
+            const onFirst = new Set(first.map(each => each.id));
+            const rows = [...first, ...now.rows.filter(each => !onFirst.has(each.id))];
+            const same = rows.length === now.rows.length && rows.every((each, at) => each.id === now.rows[at]?.id);
+            return void this.#set(key, { ...now, rows: same ? now.rows : rows, reading: false, readAt: leftAt });
+          }
           if (page.reset === true) return void (await this.#reread(daemon, client, query, generation));
           this.#set(key, {
             rows: this.#visible(daemon, page.rows),
@@ -148,18 +167,21 @@ export class AskStore {
             savedAt: undefined,
             complete: page.next === null,
             failed: false,
+            readAt: leftAt,
             total: totalOf(page),
             reading: false,
           });
           this.#depth.set(key, 1);
         },
         () => {
-          if (!this.#current(daemon, generation)) return;
+          if (!this.#current(daemon, generation) || this.#outrun(key, leftAt)) return;
           this.#set(key, { ...this.list(daemon, query), failed: true, reading: false });
         },
       )
       .finally(() => {
-        if (this.#inFlight.get(key) === promise) this.#inFlight.delete(key);
+        if (this.#inFlight.get(key) !== promise) return;
+        this.#inFlight.delete(key);
+        this.#sentAt.delete(key);
       });
     this.#inFlight.set(key, promise);
     return promise;
@@ -168,6 +190,7 @@ export class AskStore {
   /** `reset`: read page one again, once, without trusting the answer to be a delta. */
   async #reread(daemon: DaemonId, client: AgendaCall, query: AskQuery, generation: number): Promise<void> {
     const key = keyOf(daemon, query);
+    const leftAt = this.now();
     const { page } = await readAskPage(client, query);
     if (!this.#current(daemon, generation)) return;
     this.#set(key, {
@@ -177,6 +200,7 @@ export class AskStore {
       savedAt: undefined,
       complete: page.next === null,
       failed: false,
+      readAt: leftAt,
       total: totalOf(page),
       reading: false,
     });
@@ -186,15 +210,28 @@ export class AskStore {
   /**
    * Reads every list of a machine again, each as deep as it was, and swaps each in ONCE when its pages are all in: a
    * list never shrinks to its first page while the rest is fetched. A page that fails keeps the list as it was, and says so.
+   * `told`: something was heard to change (or may have, while the feed was away), so a FIRST read that is still out does not do: it may
+   * have left before, and one more follows it.
    */
-  async refresh(daemon: DaemonId, client: AgendaCall): Promise<void> {
+  async refresh(daemon: DaemonId, client: AgendaCall, told = true): Promise<void> {
     const generation = this.#generations.get(daemon) ?? 0;
     this.#forget();
     const known = this.#worthReading(daemon);
     await Promise.all(
       known.map(async ([key, { query }]) => {
         const before = this.#lists.get(key);
-        if (before === undefined || before.held || before.next === undefined) return;
+        if (before === undefined) return;
+        // A list that never answered (its first read is out or failed; the device's own copy may be drawn) and that somebody shows is read as a first read: nothing else would,
+        // and "could not check" would stay for good after the computer came back.
+        if (before.held || before.next === undefined) {
+          if (!this.#retained.has(key)) return;
+          const out = told ? this.#inFlight.get(key) : undefined;
+          const read = (out ?? Promise.resolve()).then(() => this.read(daemon, client, query)).catch(() => undefined);
+          // With the device's copy drawn the other lists do not wait for this one: its first read may hang.
+          if (!before.held) await read;
+          return;
+        }
+        const leftAt = this.now();
         try {
           let rows: readonly AskRow[] = [];
           let page = (await readAskPage(client, query)).page;
@@ -209,7 +246,7 @@ export class AskStore {
             next = page.next;
             total = totalOf(page) ?? total;
           }
-          if (!this.#current(daemon, generation)) return;
+          if (!this.#current(daemon, generation) || this.#outrun(key, leftAt)) return;
           this.#set(key, {
             rows,
             next,
@@ -217,11 +254,12 @@ export class AskStore {
             savedAt: undefined,
             complete: next === null,
             failed: false,
+            readAt: leftAt,
             total,
             reading: false,
           });
         } catch {
-          if (this.#current(daemon, generation))
+          if (this.#current(daemon, generation) && !this.#outrun(key, leftAt))
             this.#set(key, { ...(this.#lists.get(key) ?? before), failed: true, reading: false });
         }
       }),
@@ -295,6 +333,8 @@ export class AskStore {
   /** Reads up to `pages` more pages after the first, stopping at the end or on a failure. Bounded; never in a `build()`. */
   async walk(daemon: DaemonId, client: AgendaCall, query: AskQuery, pages: number): Promise<void> {
     for (let page = 0; page < Math.min(pages, MAX_PAGES); page += 1) {
+      // A read of this list that is still out ends first (its page is what this walk goes on from, and `more` refuses while one is out).
+      await this.#inFlight.get(keyOf(daemon, query));
       const now = this.list(daemon, query);
       if (typeof now.next !== 'string') return;
       const before = now.next;
@@ -347,6 +387,14 @@ export class AskStore {
     if (changed) this.#notify();
   }
 
+  /** A read that left later has already answered this list: this older one lands nowhere (it only stops saying "reading"). */
+  #outrun(key: string, leftAt: number): boolean {
+    const list = this.#lists.get(key);
+    if (list?.readAt === undefined || list.readAt <= leftAt) return false;
+    this.#set(key, { ...list, reading: false });
+    return true;
+  }
+
   #current(daemon: DaemonId, generation: number): boolean {
     return (this.#generations.get(daemon) ?? 0) === generation;
   }
@@ -382,6 +430,7 @@ export class AskStore {
         failed: false,
         total: undefined,
         reading: this.list(daemon, query).reading,
+        readAt: undefined,
       });
     });
   }

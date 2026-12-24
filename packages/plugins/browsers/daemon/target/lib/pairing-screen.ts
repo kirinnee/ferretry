@@ -36,8 +36,11 @@ export async function readPairingScreen(session: InputCdpSession): Promise<Pairi
   try {
     // The DOM agent answers searches only once it has handed out the document.
     await session.send('DOM.getDocument', { depth: 0 });
-    const marked = await hitsOf(session, PAIRING_SCREEN_SELECTOR, PAIRING_SCREEN_META_NAME);
+    // THE COUNT IS ASKED FIRST, then the marker: the count only goes up, and a marker shown after the count was read is
+    // still found by the second search. The other order let a code that came on screen between the two searches and went
+    // again before the second look read as "no marker, count 1" twice, which is the same answer both times.
     const counts = await hitsOf(session, PAIRING_SCREEN_SEEN_SELECTOR, PAIRING_SCREEN_SEEN_META_NAME);
+    const marked = await hitsOf(session, PAIRING_SCREEN_SELECTOR, PAIRING_SCREEN_META_NAME);
     if (marked === undefined || counts === undefined) return PAIRING_SCREEN_UNKNOWN;
     let seen = 0;
     for (const hit of counts) {

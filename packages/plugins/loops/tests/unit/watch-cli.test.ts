@@ -187,7 +187,8 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     expect(await r.run('watch stop', ['&F2'])).toBe(0);
     expect(r.sent[0]).toEqual({
       route: 'POST /v1/watches/:task/stop',
-      init: { params: { task: 'F2' }, headers: { 'x-fy-request-id': expect.any(String) } },
+      // A terminal stop is deliberate and names no start: the empty body is the wire form.
+      init: { params: { task: 'F2' }, body: {}, headers: { 'x-fy-request-id': expect.any(String) } },
     });
     expect(r.out.join('')).toContain('F2  active  approved');
   });
@@ -199,5 +200,71 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     expect(await r.run('watch show', ['&'])).toBe(2);
     expect(r.sent).toEqual([]);
     expect(r.err.join('')).toContain('name the task');
+  });
+});
+
+describe('fy watch show says only what is true for whoever reads it, a lead included', () => {
+  const base = {
+    task: 'F1',
+    state: 'active',
+    digest: 'a'.repeat(64),
+    lead: 'fy-lead',
+    creator: 'fy-lead',
+    spec: {
+      probe: { kind: 'command', target: 'sort pine-ledger', timeoutSec: 10 },
+      everySec: 60,
+      window: 'forever',
+      rules: [{ kind: 'contains', text: 'ERROR', ignoreCase: false }],
+      wake: ':maple',
+      decisionApi: false,
+      modelFilter: false,
+    },
+    stats: { checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0, startedAt: '2027-01-01T17:00:00.000Z' },
+    brokenReported: false,
+    window: { state: 'running', canProve: false },
+    recent: [],
+  };
+  const show = async (extra: Record<string, unknown>) => {
+    const r = rig({ ...base, ...extra });
+    await r.run('watch show', ['F1']);
+    return r.out.join('');
+  };
+
+  test('waiting with a readable folder (the agenda approval is off): only the owner approves, by typing it himself; never "for him"', async () => {
+    const text = await show({ approval: 'pending', folder: '/srv/example/pine' });
+    expect(text).toContain('only the owner approves this, by typing fy watch approve F1 --digest');
+    expect(text).not.toContain('agenda');
+    expect(text).toContain('themselves');
+    expect(text).not.toContain('for him');
+    expect(text).toContain('started: ');
+    expect(text).toContain('Pacific');
+    expect(text).toContain('runs as fy-lead in /srv/example/pine');
+  });
+
+  for (const state of ['stopped', 'ended'] as const)
+    test(`a ${state} watch that was never approved says ${state}, not that it waits for the owner`, async () => {
+      const text = await show({ approval: 'pending', state });
+      expect(text).toContain(`${state}: nothing runs`);
+      expect(text).not.toContain('WAITING FOR THE OWNER');
+    });
+
+  test('waiting with a folder that cannot be read: it cannot be approved now, and no command is named', async () => {
+    const text = await show({ approval: 'pending', folder: undefined });
+    expect(text).toContain('it cannot be approved now');
+    expect(text).not.toContain('fy watch approve');
+  });
+
+  test('approved with a folder that cannot be read: approved, nothing runs until it can', async () => {
+    const text = await show({ approval: 'approved', folder: undefined });
+    expect(text).toContain('approved, but the folder cannot be read now: nothing runs until it can');
+    expect(text).not.toContain('WAITING');
+  });
+
+  test('approved with a readable folder: it says plain approved, no waiting and no command to type', async () => {
+    const text = await show({ approval: 'approved', folder: '/srv/example/pine' });
+    expect(text).toContain('approved');
+    expect(text).not.toContain('WAITING');
+    expect(text).not.toContain('cannot be read');
+    expect(text).not.toContain('fy watch approve');
   });
 });

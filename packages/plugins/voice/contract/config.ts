@@ -99,6 +99,11 @@ export const VoiceConfigSchema = z.strictObject({
    * is not, and never touches everyday English. Off is the product glossary alone, exactly.
    */
   contextTerms: z.boolean().default(true),
+  /**
+   * "Send short words too" (Settings › Voice › Voice mode). Off, a turn that is only a noise ("um", or "okay" while the ferret works)
+   * waits for the words that follow, and stays unsent when none come. On, every word is sent. The app writes the key only while it is on.
+   */
+  sendShortWords: z.boolean().default(false),
   postProcessing: z
     .strictObject({
       provider: VoicePostProcessorSchema.default('off'),

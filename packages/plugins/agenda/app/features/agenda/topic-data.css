@@ -1,0 +1,250 @@
+/* THE DATA PAGE AND ITS VIEWS (topic pages, plan 2). Tokens only. Wide things scroll in their own box: the page itself never goes sideways. */
+.fy-data {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  min-width: 0;
+  max-width: 100%;
+}
+.fy-data__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  margin: 0;
+}
+.fy-data__title small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: normal;
+}
+.fy-data__note {
+  margin: 0;
+  padding: var(--gap-sm);
+  border: var(--border-width, 1px) solid var(--warn-border, var(--border));
+  background: var(--warn-bg, var(--panel-bg));
+  border-radius: var(--card-radius);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-data__switch {
+  display: flex;
+  gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 3px;
+  border: var(--border-width, 1px) solid var(--border);
+  border-radius: var(--card-radius);
+  scrollbar-width: none;
+}
+.fy-data__switch button {
+  flex: none;
+  min-height: var(--control-h-sm, 36px);
+  padding: 0 var(--gap-sm);
+  border: 0;
+  border-radius: calc(var(--card-radius) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fy-data__switch button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-weight: var(--weight-strong);
+  box-shadow: inset 0 0 0 1px var(--accent-border, var(--border-strong));
+}
+.fy-data__view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-data__link {
+  align-self: flex-start;
+  min-height: var(--target-floor, 0);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-strong, var(--accent));
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.fy-data__scroll,
+.fy-data__board {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.fy-data__table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  min-width: 100%;
+}
+.fy-data__table th,
+.fy-data__table td {
+  padding: var(--gap-xs) var(--gap-sm);
+  border-bottom: 1px solid var(--border-soft, var(--border));
+  text-align: start;
+  vertical-align: top;
+}
+.fy-data__table th {
+  color: var(--muted);
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+.fy-data__table .fy-data__num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.fy-data__board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(10rem, 1fr);
+  gap: var(--gap-sm);
+  padding-bottom: var(--gap-xs);
+}
+.fy-data__lane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  padding: var(--gap-sm);
+  border-radius: var(--card-radius);
+  background: var(--panel-bg);
+  min-width: 0;
+}
+.fy-data__lane-head {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+.fy-data__lane-head span {
+  color: var(--muted);
+  font-weight: normal;
+}
+.fy-data__card {
+  display: flex;
+  flex-direction: column;
+  padding: var(--gap-xs) var(--gap-sm);
+  border: var(--border-width, 1px) solid var(--border);
+  border-radius: var(--card-radius);
+  background: var(--card-bg);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+.fy-data__card small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: normal;
+}
+.fy-data__time {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  min-width: 0;
+}
+.fy-data__time-row {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, 32%) 1fr;
+  gap: var(--gap-sm);
+  align-items: center;
+  font-size: var(--text-sm);
+}
+.fy-data__time-row .fy-data__time-dates {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-data__time-label {
+  overflow-wrap: anywhere;
+}
+.fy-data__time-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-data__time-rail {
+  position: relative;
+  height: 1.5rem;
+  background: linear-gradient(var(--border), var(--border)) 0 50% / 100% 1px no-repeat;
+}
+.fy-data__time-rail i {
+  position: absolute;
+  top: 0.25rem;
+  height: 1rem;
+  min-width: 0.5rem;
+  border-radius: 4px;
+  background: var(--viz-1);
+}
+.fy-data__chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  min-width: 0;
+}
+.fy-data__svg {
+  width: 100%;
+  max-width: 26rem;
+  height: auto;
+  /* the text is sized in the drawing's own units (the `fontSize` of the svg) so a label always fits its room */
+}
+.fy-data__svg text {
+  fill: var(--fg);
+  font-family: inherit;
+}
+.fy-data__svg .fy-data__tick,
+.fy-data__svg .fy-data__label {
+  fill: var(--muted);
+}
+.fy-data__svg .fy-data__value {
+  font-weight: var(--weight-strong);
+}
+.fy-data__grid,
+.fy-data__axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.fy-data__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.fy-data__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+/* A fieldset only because it is the element for a group of controls: none of its own look. */
+.fy-data__board,
+.fy-data__switch {
+  margin: 0;
+  min-width: 0;
+}
+.fy-data__switch {
+  border: var(--border-width, 1px) solid var(--border);
+}
+.fy-data__board {
+  border: 0;
+  padding: 0 0 var(--gap-xs);
+}
+
+.fy-data__unit {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.fy-data__card-name {
+  color: var(--muted);
+}

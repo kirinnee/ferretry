@@ -210,3 +210,14 @@ test('C58 an outage keeps ONE sentence and the ONE action that fixes it in view;
   expect(JSON.stringify(card.toJSON())).toContain('data-connection-meta');
   run(() => card.unmount());
 });
+
+test('while a walk is still looking the card says Connecting…, and a walk that found nothing still says Not connected', () => {
+  const lead = (choice: ReturnType<typeof chooseConnection> | undefined): string => {
+    const html = renderToStaticMarkup(
+      createElement(ActiveCarrierCard, { choice, connecting: true, relayAdvertised: true }),
+    );
+    return (/data-connection-status="none">(.*?)<\/p>/u.exec(html)?.[1] ?? '').replace(/<[^>]+>/gu, '');
+  };
+  expect(lead(undefined)).toBe('Connecting…');
+  expect(lead(chooseConnection([{ method: direct, reachable: false, detail: 'refused' }]))).toBe('Not connected');
+});

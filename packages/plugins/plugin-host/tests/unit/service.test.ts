@@ -271,7 +271,7 @@ describe('a save', () => {
     w.host.noteWriter('standup', 'ferret-9');
     w.folders.save('standup', { ...DAEMON, 'daemon/index.ts': 'y' });
     await w.host.scan();
-    expect(w.asks.raised[1]!.input.context).toContain('the ferret ferret-9');
+    expect(w.asks.raised[1]!.input.context).toContain('the ferret `ferret-9`');
     expect((await waiting())?.changedBy).toBe('ferret-9');
     w.host.noteWriter('standup', undefined);
   });
@@ -354,7 +354,7 @@ describe('the owner approves', () => {
     expect(next.approved?.hash).toBe(view.approved?.hash);
     expect(w.launcher.started).toHaveLength(1);
     const ask = w.asks.raised.at(-1)!.input;
-    expect(ask.title).toContain('(replaces 1.0.0)');
+    expect(ask.context).toContain('replaces 1.0.0');
     expect(ask.context).toContain('Added a thing.');
   });
 
@@ -1229,7 +1229,11 @@ describe('the ask cannot be dressed up by the plugin’s own words', () => {
     ])
       expect(outside.split('\n').filter(line => line === heading)).toHaveLength(1);
     expect(context).toContain('shown as plain text');
-    expect(w.asks.raised[0]!.input.why).not.toContain('\n');
+    // The words under the title are the daemon's own, line by line: nothing the author wrote is in them.
+    expect(w.asks.raised[0]!.input.why.split('\n')).toEqual([
+      'Someone saved a new plugin. It does not run until you approve.',
+      '- Plugin `standup` 1.0.0, new',
+    ]);
   });
 });
 

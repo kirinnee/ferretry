@@ -78,6 +78,86 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     expect(w.runner.deliveries).toHaveLength(typed + 1);
   });
 
+  test('a ferret the turn watch already saw idle at its prompt is typed too, when its first task never began', async () => {
+    const w = await world();
+    const id = await working(w);
+    await w.service.turnObserved(id, 'your-turn');
+    expect(w.registry.get(id)?.state).toBe('idle');
+    const typed = w.runner.deliveries.length;
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('typed');
+    expect(w.runner.deliveries.slice(typed).map(delivery => delivery.delivery.text)).toEqual([POINTER]);
+  });
+
+  test('an idle ferret whose first task BEGAN or SETTLED is still never typed again', async () => {
+    const w = await world();
+    const id = await working(w);
+    await w.service.turnObserved(id, 'your-turn');
+    const typed = w.runner.deliveries.length;
+    answering(w, { standing: 'unsettled', prompt: 'Build the thing.', instruction: POINTER });
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('begun');
+    answering(w, { standing: 'settled', prompt: 'Build the thing.', instruction: POINTER });
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('settled');
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+
+  test('every skip says which one it was: not running, no pane, no way to read the task back', async () => {
+    const w = await world();
+    const stopped = await working(w);
+    await w.service.stop(stopped, 'now');
+    expect(await w.service.recoverFirstTurn(stopped, w.runner)).toBe('not-running');
+    expect(await w.service.recoverFirstTurn('mw7bp88g-00000009' as FerretId, w.runner)).toBe('not-running');
+
+    const unhandled = await working(w);
+    const record = w.registry.get(unhandled);
+    if (record === undefined) throw new Error('the fixture ferret exists');
+    w.registry.put({ ...record, handle: undefined });
+    expect(await w.service.recoverFirstTurn(unhandled, w.runner)).toBe('no-pane');
+
+    const unread = await working(w);
+    const session = w.ports.session;
+    (w.ports as { session: unknown }).session = { ...session, firstTurnRecovery: undefined };
+    expect(await w.service.recoverFirstTurn(unread, w.runner)).toBe('unavailable');
+  });
+
+  test('a stop seen while the ledger is being re-read refuses the typing, nothing is typed', async () => {
+    const w = await world();
+    const id = await working(w);
+    const typed = w.runner.deliveries.length;
+    let stopped = false;
+    let looks = 0;
+    const found = { standing: 'unclaimed' as const, prompt: 'Build the thing.', instruction: POINTER };
+    (w.ports as { session: unknown }).session = {
+      ...w.ports.session,
+      admitFirstTurn: async () => 'perform',
+      // The first look is the service's; the second is the write boundary's: the stop lands DURING it.
+      firstTurnRecovery: async () => {
+        looks += 1;
+        if (looks === 2) stopped = true;
+        return found;
+      },
+    };
+    expect(await w.service.recoverFirstTurn(id, w.runner, () => stopped)).toBe('stopping');
+    expect(looks).toBe(2);
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+
+  test('a stop seen only AFTER the ledger began does not claim that nothing was typed', async () => {
+    const w = await world();
+    const id = await working(w);
+    let stopped = false;
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER });
+    // The admission answers `conflict` (a failure past the write boundary's own look), and the daemon is stopping by then.
+    (w.ports as { session: unknown }).session = {
+      ...w.ports.session,
+      admitFirstTurn: async () => {
+        stopped = true;
+        return 'conflict';
+      },
+    };
+    expect(await w.service.recoverFirstTurn(id, w.runner, () => stopped)).toBe('failed');
+  });
+
   test('a first turn the admission refuses is reported failed and types nothing', async () => {
     const w = await world();
     const id = await working(w);
@@ -114,11 +194,13 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     };
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('unreadable');
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
-    expect(await w.service.recoverFirstTurn('mw7bp88g-0000ffff' as FerretId, w.runner)).toBe('skipped');
+    expect(await w.service.recoverFirstTurn('mw7bp88g-0000ffff' as FerretId, w.runner)).toBe('not-running');
+    const session = w.ports.session;
+    (w.ports as { session: unknown }).session = { ...session, firstTurnRecovery: undefined };
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('unavailable');
+    (w.ports as { session: unknown }).session = session;
     await w.service.stop(id, 'now');
-    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('skipped');
-    (w.ports as { session: unknown }).session = { ...w.ports.session, firstTurnRecovery: undefined };
-    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('skipped');
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('not-running');
     expect(w.runner.deliveries).toHaveLength(typed);
   });
 
@@ -128,9 +210,36 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     const record = w.registry.get(id) as FerretRecord;
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     const typed = w.runner.deliveries.length;
-    w.registry.put({ ...record, stateAt: new Date(Date.parse(T0) - 16 * 60_000).toISOString() as never });
+    const launched = (at: string) => ({
+      ...record,
+      launches: [{ ...(record.launches?.[0] as object), at: at as never, fresh: true }],
+    });
+    w.registry.put(launched(new Date(Date.parse(T0) - 16 * 60_000).toISOString()) as never);
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
-    w.registry.put({ ...record, stateAt: 'not a time' as never });
+    w.registry.put(launched('not a time') as never);
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+
+  test('a ferret that worked for hours and only just went idle is not one that lost its task, however fresh its idle time', async () => {
+    const w = await world();
+    const id = await working(w);
+    const record = w.registry.get(id) as FerretRecord;
+    const typed = w.runner.deliveries.length;
+    // Launched an hour ago, idle since a moment ago, its ledger never written (a start from before the ledger existed).
+    w.registry.put({
+      ...record,
+      state: 'idle',
+      stateAt: T0,
+      launches: [
+        {
+          ...(record.launches?.[0] as object),
+          at: new Date(Date.parse(T0) - 60 * 60_000).toISOString() as never,
+          fresh: true,
+        },
+      ],
+    } as never);
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
     expect(w.runner.deliveries).toHaveLength(typed);
   });
@@ -217,9 +326,11 @@ describe('the line a restart says about a lost first task', () => {
       'not-first',
       'unreadable',
       'stopping',
+      'not-running',
+      'no-pane',
+      'unavailable',
       'settled',
       'no-task',
-      'skipped',
     ] as const)
       logFirstTaskRecovery(log, id, outcome);
     expect(said.map(line => line.level + ':' + (line.fields as { recovered: string }).recovered)).toEqual([
@@ -230,8 +341,11 @@ describe('the line a restart says about a lost first task', () => {
       'info:not-first',
       'warn:unreadable',
       'info:stopping',
+      'info:not-running',
+      'info:no-pane',
+      'warn:unavailable',
     ]);
     expect(said.every(line => (line.fields as { ferret: string }).ferret === id)).toBe(true);
-    expect(new Set(said.map(line => line.message)).size).toBe(7);
+    expect(new Set(said.map(line => line.message)).size).toBe(10);
   });
 });

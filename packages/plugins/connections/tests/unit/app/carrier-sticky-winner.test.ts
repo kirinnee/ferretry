@@ -17,7 +17,7 @@ import { RACE_JOIN_CAP_MS, raceHeadStartMs } from '../../../app/carriers/router.
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
-import { carriedOver, rig } from '../../support/router-rig.ts';
+import { carriedOver, promptRedials, rig } from '../../support/router-rig.ts';
 
 const DIRECT = 'https://laptop.example.test';
 const RELAY = 'wss://relay.example';
@@ -106,7 +106,8 @@ async function page(
     options.preference ?? 'relay',
     null,
     options.openSocket,
-    () => ({
+    (_fx, _network, timers) => ({
+      ...promptRedials(timers),
       machineRtt: new MachineRttLog(null),
       chosen: () => options.chosen ?? false,
       clockTime: () => '5:12 PM',

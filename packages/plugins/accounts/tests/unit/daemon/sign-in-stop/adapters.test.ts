@@ -24,7 +24,8 @@ function asksWorld() {
 
 const words = {
   id: STOP,
-  subject: 'A sign-in stopped and needs you',
+  ferretDoes: 'stopped signing in',
+  why: 'It stopped signing in to github.com.',
   context: 'It stopped at the code step.',
   howToResolve: 'Open it.',
 };
@@ -53,6 +54,7 @@ describe('a stopped sign-in’s ask', () => {
       key: 'accounts.phone-approval:pa_' + 'b'.repeat(24),
       kind: 'task',
       subject: 'other',
+      why: 'w',
       context: 'c',
       howToResolve: 'h',
     });

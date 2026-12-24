@@ -214,10 +214,11 @@ describe('the sweep watch', () => {
     w.advance(10 * MIN);
     await w.watch.look();
     should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`]);
-    should(w.raised[0]?.subject).equal(
-      'Warden has made no progress for 5 min since 14:00 PST; restart the daemon if it stays.',
+    should(w.raised[0]?.subject).match(/Warden has made no progress for 5 min, since .*2:00 PM PST\./u);
+    should(w.raised[0]?.why).equal(
+      "Warden's check has made no progress for 5 min. Restart Ferretry if it stays stuck.",
     );
-    should(w.raised[0]?.why).match(/reported, not restarted/u);
+    should(w.raised[0]?.context).match(/reported, not restarted/u);
     should(w.raised[0]?.notice).be.true();
   });
 

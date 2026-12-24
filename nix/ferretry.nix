@@ -170,76 +170,47 @@ let
     '';
   };
 
-  # WHICH hosted app a build links to. A nix build is pure (no environment from the caller), so the
-  # preview's origin cannot arrive as `FY_HOSTED_APP_ORIGIN` the way it does for compile.sh; it is read
-  # from the one committed file that already names it, the preview workflow's workflow-level env, which
-  # scripts/validate/hosted-app-origin.sh pins to exactly this line. The origin is never spelled here, and
-  # the switch itself stays scripts/ci/hosted-app-origin.sh's (nothing here parses or validates it).
-  # Absent where there is no preview workflow: then there is no `preview` output, only the production one.
-  previewWorkflow = "${src}/.github/workflows/pwa-pages-v5.yaml";
-  originPrefix = "  FY_HOSTED_APP_ORIGIN: ";
-  # Only the workflow-level `env:` block counts: the same line under another top-level key (`run-name`, a job's
-  # own env, ...) would leave `env.FY_HOSTED_APP_ORIGIN` null in the workflow while the preview still built. So
-  # the lines are walked with the top-level key they sit under; the line must sit under `env:` and nowhere else.
-  # scripts/validate/hosted-app-origin.sh applies the same rule to the same file.
-  previewOriginScan =
-    lines:
-    lib.foldl'
-      (
-        acc: line:
-        let
-          topLevel = builtins.match "([^ #\t][^:]*):.*" line;
-          key = if topLevel == null then acc.key else lib.head topLevel;
-          isOrigin = lib.hasPrefix originPrefix line;
-        in
-        {
-          inherit key;
-          inEnv = acc.inEnv ++ lib.optional (isOrigin && key == "env") (lib.removePrefix originPrefix line);
-          anywhere = acc.anywhere + (if isOrigin then 1 else 0);
-        }
-      )
-      {
-        key = "";
-        inEnv = [ ];
-        anywhere = 0;
-      }
-      lines;
-  previewScan = previewOriginScan (lib.splitString "\n" (builtins.readFile previewWorkflow));
-  previewOrigin =
-    if !builtins.pathExists previewWorkflow then
-      null
-    else if builtins.length previewScan.inEnv == 1 && previewScan.anywhere == 1 then
-      lib.head previewScan.inEnv
-    else
-      throw "${previewWorkflow} must set FY_HOSTED_APP_ORIGIN exactly once, under the workflow-level `env:` block (found ${toString (builtins.length previewScan.inEnv)} there, ${toString previewScan.anywhere} in all)";
+  # WHICH hosted app a build links to is scripts/ci/hosted-app-origin.sh's decision, for every build: it prints the
+  # origin and the release key (always, the default app too) from the committed source, so nothing here spells an
+  # origin or reads a workflow. The only difference between this flake's two kinds of build is the test switch.
+
+  # What a build is called: nothing for the real build, `-preview` for the TEST build.
+  buildSuffix = { testInstance }: if testInstance then "-preview" else "";
 
   # One derivation per shipped package, compiling EVERY executable it ships into the same bin/: a helper
   # a package runs from beside its own resolved path would be invisible to it in a different store path. Every executable goes through the release compile script so
   # the flake and the archives apply the same build-time fixes.
   #
-  # `hostedAppOrigin` is null for the production app: the build is then exactly what it always was (no
-  # define, no extra step, the same derivation). A named origin builds a daemon that links to ITS app,
-  # the way scripts/release/compile.sh does: it asks scripts/ci/hosted-app-origin.sh --defines (which also
-  # carries the app's own release key) and passes each line as a --define.
+  # Every build asks scripts/ci/hosted-app-origin.sh --defines for the app's origin and release key and passes each
+  # line as a --define, the way scripts/release/compile.sh does.
+  #
+  # `testInstance` is the ONE switch between the two builds of the same app address: true is the `-preview` TEST build
+  # (the test switch: no passkey, two-hour codes), false is the real build (passkey on, ordinary pairing codes, no
+  # `FY_PREVIEW_INSTANCE`). Only `tryInstanceStep` below acts on it.
   mkBinary =
     {
       pname,
       executables,
       postInstall ? "",
-      hostedAppOrigin ? null,
+      testInstance ? false,
     }:
     let
-      preview = hostedAppOrigin != null;
-      # Captured as an assignment, never through a process substitution: a failure inside `< <(...)` is
-      # ignored even under `set -e`, and the daemon would compile for the production app, silently. Both the
-      # origin and the release key must come out, or the build stops (a missing key file only warns).
-      definesStep = lib.optionalString preview ''
-        export FY_HOSTED_APP_ORIGIN=${lib.escapeShellArg hostedAppOrigin}
-        # The preview is a TEST build (no passkey, two-hour codes): the one switch is honoured only for the preview origin,
+      # The test switch is the only part that differs between the `-preview` and the real builds, so it is a block of its own
+      # and nothing else in this file may name it: the block is empty in every derivation but `-preview`.
+      # scripts/validate/try-instance.sh reads from the line that opens it to its closing `'';`.
+      tryInstanceStep = lib.optionalString testInstance ''
+        # The preview is a TEST build (no passkey, two-hour codes): the script honours the switch only for a test origin,
         # and this block exists only in the `-preview` derivations. scripts/validate/try-instance.sh holds both facts.
         export FY_TRY_INSTANCE=1
-        hosted_app_defines=()
-        hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"
+        hosted_app_flags=(--preview-test-build)
+      '';
+      # Captured as an assignment, never through a process substitution: a failure inside `< <(...)` is
+      # ignored even under `set -e`, and the daemon would compile for the wrong app, silently. Both the
+      # origin and the release key must come out, or the build stops.
+      definesStep = ''
+        hosted_app_flags=()
+        ${tryInstanceStep}hosted_app_defines=()
+        hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines "''${hosted_app_flags[@]}")"
         while IFS= read -r define; do
           [ -z "$define" ] && continue
           hosted_app_defines+=(--define "$define")
@@ -247,15 +218,15 @@ let
         for required in __FY_HOSTED_APP_ORIGIN__= __FY_HOSTED_APP_RELEASE_KEY__=; do
           case "$hosted_app_output" in
             *"$required"*) ;;
-            *) echo "hosted-app-origin.sh --defines gave no $required define for $FY_HOSTED_APP_ORIGIN" >&2; exit 1 ;;
+            *) echo "hosted-app-origin.sh --defines gave no $required define" >&2; exit 1 ;;
           esac
         done
       '';
-      compileFlags = lib.optionalString preview " \"\${hosted_app_defines[@]}\"";
+      compileFlags = " \"\${hosted_app_defines[@]}\"";
     in
     pkgs.stdenvNoCC.mkDerivation {
       inherit src postInstall;
-      pname = pname + lib.optionalString preview "-preview";
+      pname = pname + buildSuffix { inherit testInstance; };
       version = releaseVersion;
       nativeBuildInputs = [
         bun
@@ -300,12 +271,12 @@ let
       '';
     };
 
-  # The shipped binaries for one hosted app: null is production, an origin is that app (see mkBinary).
+  # The shipped binaries: the real build, or the test build (`testInstance`); see mkBinary.
   binariesFor =
-    hostedAppOrigin:
+    testInstance:
     let
       fy = mkBinary {
-        inherit hostedAppOrigin;
+        inherit testInstance;
         pname = "fy";
         executables = [
           {
@@ -315,7 +286,7 @@ let
         ];
       };
       fyd = mkBinary {
-        inherit hostedAppOrigin;
+        inherit testInstance;
         pname = "fyd";
         # The hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). It is a DEPENDENCY,
         # never a download: this package names the store's own binary through FY_CLOUDFLARED, which the
@@ -347,28 +318,29 @@ let
     {
       inherit fy fyd;
       bundle = pkgs.symlinkJoin {
-        name = "ferretry" + lib.optionalString (hostedAppOrigin != null) "-preview";
+        name = "ferretry" + buildSuffix { inherit testInstance; };
         paths = [
           fy
           fyd
         ];
       };
     };
-  production = binariesFor null;
-  preview = binariesFor previewOrigin;
+  real = binariesFor false;
+  preview = binariesFor true;
 in
 {
-  inherit (production) fy fyd;
+  inherit (real) fy fyd;
   # The dependency derivation, exposed so scripts/validate/bun-deps-hash.sh can read its installDigest.
   inherit bunDeps;
-  default = production.bundle;
-}
-// lib.optionalAttrs (previewOrigin != null) {
-  # The same build for the 5.0 preview's own hosted app (nix profile install <flake>#preview). A separate
-  # output, never a switch on `default`: this branch lands on main, and main's default must keep linking
-  # to the production app. It is a TEST build (no passkey, two-hour codes): its daemon boots only on port 7457 with FY_PREVIEW_INSTANCE=1.
-  # The fy5 unit needs a systemd drop-in with Environment=FY_PREVIEW_INSTANCE=1 (and the daemon on port 7457); without it this
-  # test build refuses to boot (exit 78) and says why.
+  # The real build: Ferretry 5's one hosted app, passkeys on. `v5` is the same thing under the name a machine that
+  # installed `#v5` already holds, so it keeps updating to main's default.
+  default = real.bundle;
+  fy-v5 = real.fy;
+  fyd-v5 = real.fyd;
+  v5 = real.bundle;
+  # The TEST build (nix profile install <flake>#preview): the same app address with the test switch on (no passkey,
+  # two-hour codes). A separate output, never a switch on `default`. Its daemon boots only with
+  # FY_PREVIEW_INSTANCE=1; without that systemd drop-in it refuses to boot (exit 78) and says why. For real use, install the default.
   fy-preview = preview.fy;
   fyd-preview = preview.fyd;
   preview = preview.bundle;

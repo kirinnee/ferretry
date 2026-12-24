@@ -405,9 +405,9 @@ connect link on his agenda and use it when he gets to it (`fy-try link`, [script
   `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
 - **The 5.0 preview is a test build too (owner order, 2026-12-11).** The owner's `fy5` test install (`https://ferretry-v5.pages.dev`, port 7457,
   `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and an app connected to it says "TEST INSTANCE · PREVIEW · no passkey".
-  The define is set by the preview's daemon compile only (`FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev
-FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package); `hosted-app-origin.sh` honours it on exactly that origin or a
-  try origin. **The hosted preview app is NOT built with it** (owner, 2026-12-12): it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
+  The define is set by the preview's daemon compile only (`FY_TRY_INSTANCE=1 ./scripts/release/compile.sh --preview-test-build`; the script refuses the switch on the default address without that argument, and beside any release tag, or the nix `#preview` package);
+  `hosted-app-origin.sh` honours it on exactly the default origin (which IS the preview's address: Ferretry 5 keeps one) or a try origin. **A test build
+  is known by its switch, never by the address**: without it the same address is a real build, and no default route carries the switch. **The hosted preview app is NOT built with it** (owner, 2026-12-12): it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
   so each daemon tells the app on `/v1/health` whether it is a test instance. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
   field refuses with a sentence naming it. A release build never sets the define, and the daemon says no `tryInstance` on `/v1/health` (there is no pull request).
 - **Real logins are a try build too (owner order, 2026-12-11).** Every `fy-try` build, including `up --real-logins`, is compiled with the define, so its devices
@@ -532,6 +532,17 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   document a frame shows now began, against the daemon's own ledger). So a target a link once tainted reads the app's own page again
   once a REAL document load brought it in after the pairing was over: that is why the `/pair` page leaves by a document load
   (`location.assign`) rather than a router move, which would keep the link's own document.
+  **A document that comes AND goes between the two looks of a call takes its marker and its sighting count with it**, so
+  both looks can say "nothing". The worker therefore counts real document commits and frames that go
+  (`NavigationEvidence.documents`; a hash change or a pushState does not move it), and a call that HANDS CONTENT BACK (a read, a
+  picture, a pdf, a script's result, the console and network logs, a wait or scroll that answers about the page's words — not a
+  click or a form fill) is discarded when that count moved and an app origin was in the group before, after or at any point
+  between — with no credential of this daemon live, because a code another machine minted is not in the daemon's own ledger. A
+  That refusal has its OWN sentence ("not shown: the page loaded a new document during this call. Nothing was read; try
+  again."), because an ordinary redirect of an app page ends there with no code anywhere and "this page shows a pairing code"
+  would be untrue; a marker seen or a live code keeps the pairing sentence (HTTP 409 on the REST route, `conflict` in the tools). A
+  page that loads foreign frames all the time (an ad, a video) is not refused. The worker also asks the sighting count BEFORE
+  the marker, so a code that shows between the two searches is found by the second.
   **Console and network reads keep the lifetime refusal**: their worker buffers span document loads and may still hold
   records from the pairing document. A new document authorizes only current-document content, never those older logs.
   The non-secret, pending "Name this machine" offer stays with the paired machine across this document load until the

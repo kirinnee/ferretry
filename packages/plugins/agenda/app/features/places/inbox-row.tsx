@@ -8,6 +8,7 @@
  * chip beside it, never moves the rows below it on a phone.
  */
 
+import { summaryOf } from '../../lib/ask-view.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { askAge } from '../../lib/ask-time.ts';
 
@@ -51,7 +52,7 @@ export function InboxRow({
     >
       <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button">
         <span className="fy-ask-row__title">{row.title}</span>
-        {row.summary === undefined ? null : <span className="fy-ask-row__summary">{row.summary}</span>}
+        {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
         <span className="fy-ask-row__meta">
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>

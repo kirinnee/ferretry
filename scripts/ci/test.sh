@@ -79,8 +79,8 @@ if [[ ${mode} == "perf" ]]; then
     fi
     perf_files=("${kept[@]}")
   fi
-  # THE PERF PART (nightly): FY_PERF_PART=<i>/<n> keeps only part i of n of the files, by measured seconds (scripts/ci/perf-split.ts part,
-  # config/perf-seconds.tsv), so the nightly runs the tier as n jobs that each end well under 10 minutes (int-after.yaml `perf`). The parts
+  # THE PERF PART (daily): FY_PERF_PART=<i>/<n> keeps only part i of n of the files, by measured seconds (scripts/ci/perf-split.ts part,
+  # config/perf-seconds.tsv), so the daily speed check runs the tier as n jobs that each end well under 10 minutes (perf-daily.yaml `speed`). The parts
   # are every file exactly once (perf-split.test.ts); a part that cannot be computed FAILS here and never falls back to the whole tier
   # or to nothing. Unset: the whole tier, as ci.yaml's `perf` job runs it.
   if [[ -n ${FY_PERF_PART:-} ]]; then
@@ -132,9 +132,29 @@ if [[ ${mode} == "sit" ]]; then
     [[ ${#sit_files[@]} -gt 0 ]] || { echo "❌ sit half ${group} holds no test files" >&2 && exit 1; }
     echo "🧪 Running sit half ${group}: ${#sit_files[@]} files..."
   else
+    # THE WHOLE TIER (what ready.sh runs) never dealt halves, so a SIT file without a seconds row, or a deal out of balance, passed READY and then stopped
+    # SIT (a) and (b) in the train (E1, Dec 24): check the deal here too.
+    bun scripts/ci/sit-halves.ts check || { echo "❌ sit: the halves are not right (scripts/ci/sit-halves.ts check)" >&2 && exit 1; }
     echo "🧪 Running sit tests..."
   fi
-  SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}" "${sit_files[@]}"
+  sit_rc=0
+  SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}" "${sit_files[@]}" || sit_rc=$?
+  # THE TAIL: the files that boot big daemons in the test process (sit-halves.ts ISOLATED) run EACH IN A PROCESS OF ITS OWN, after the first has ended and
+  # swept.sh has removed its children and its homes from the tmpfs, so two of them never add up on a 4 GB runner (run 51437007957, exit 137; train E2 halves).
+  # Every process runs, and the first red status is the one the job ends with.
+  if [[ -n ${group} ]]; then
+    tail_list="$(mktemp)"
+    bun scripts/ci/sit-halves.ts "${group}-tail" >"${tail_list}" || { echo "❌ sit half ${group}: sit-halves.ts ${group}-tail failed" >&2 && rm -f "${tail_list}" && exit 1; }
+    mapfile -t tail_files <"${tail_list}"
+    rm -f "${tail_list}"
+    for tail_file in "${tail_files[@]}"; do
+      echo "🧪 Running sit half ${group} tail (own process): ${tail_file}"
+      tail_rc=0
+      SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}" "${tail_file}" || tail_rc=$?
+      [[ ${sit_rc} -ne 0 ]] || sit_rc=${tail_rc}
+    done
+  fi
+  [[ ${sit_rc} -eq 0 ]] || { echo "❌ sit tests failed (exit ${sit_rc})" >&2 && exit "${sit_rc}"; }
   echo "✅ sit tests passed"
   exit 0
 fi

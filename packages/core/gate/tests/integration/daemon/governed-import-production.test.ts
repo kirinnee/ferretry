@@ -108,7 +108,7 @@ function hold() {
  * The machine: Gate's PRODUCTION admission over Access's REAL step-up service (its registry, window and settings), the
  * paired phone enrolled and unlocked, and the real Runtimes + Claude Code halves behind it.
  */
-async function machine(mode: Mode, settings: object = JSON.parse(OWNER_SETTINGS)) {
+async function machine(mode: Mode, settings: object = JSON.parse(OWNER_SETTINGS), grants = FULL_DEVICE_GRANTS) {
   const world = await fleetWorld();
   const person = world.person;
   await writeFile(join(person, '.claude', 'CLAUDE.md'), 'Be kind to Claude.\n');
@@ -140,7 +140,7 @@ async function machine(mode: Mode, settings: object = JSON.parse(OWNER_SETTINGS)
     },
   };
   const devices = new FakeDeviceProvider();
-  devices.enrol(holder(phone.deviceId), FULL_DEVICE_GRANTS, instantFromEpochMs(NOW_MS + 3_600_000));
+  devices.enrol(holder(phone.deviceId), grants, instantFromEpochMs(NOW_MS + 3_600_000));
   const witness = stepUpProvider(() => access.service);
   const gate = new GateAdmission({
     tokens: () => ({
@@ -240,11 +240,21 @@ async function machine(mode: Mode, settings: object = JSON.parse(OWNER_SETTINGS)
   const prove = (act?: Parameters<typeof access.registry.grant>[3]): void => {
     access.registry.grant(subject, epochMs(instantFromEpochMs(NOW_MS)) - 1_000, true, act);
   };
+  /** The passkey proved for ONE staged change, as the app proves it: for the subject the refusal named. */
+  const proveFor = (change: string): void => {
+    access.registry.grant(
+      subject,
+      epochMs(instantFromEpochMs(NOW_MS)) - 1_000,
+      true,
+      STEP_UP_ACTS.loosenConfig,
+      change,
+    );
+  };
   /** The phone confirmed it is the person (an unlock-style step-up): it holds the window, never a fresh proof. */
   const confirm = (): void => {
     access.registry.grant(subject, epochMs(instantFromEpochMs(NOW_MS)) - 1_000, false);
   };
-  return { host, access, subject, prove, confirm, loginEnvImport, loginChanges, door, holds, filed };
+  return { host, access, subject, prove, proveFor, confirm, loginEnvImport, loginChanges, door, holds, filed };
 }
 
 const as = { as: device(phone.deviceId) } as const;
@@ -596,5 +606,70 @@ describe('C59 O5-10b R1 item 5: the log names minted ids and fixed codes, and wh
     ]);
     // The refusal's sentence is for the person, never for the log.
     expect(JSON.stringify(host.logs)).not.toContain('not yours to change');
+  });
+});
+
+describe('an instructions item saved from the profile page: one passkey, for exactly that change', () => {
+  const FILE = 'instructions/my-words.yaml';
+  const put = (content: string, create: boolean) => ({
+    kind: 'component.put',
+    name: 'my-words',
+    component: { kind: 'instructions' },
+    content,
+    create,
+  });
+  const staged = async (m: Awaited<ReturnType<typeof machine>>, change: object): Promise<string> => {
+    m.confirm();
+    const answer = await m.host.request('POST', '/v1/runtimes/proposals', { ...as, body: { change } });
+    expect([answer.status, answer.status === 200 ? '' : answer.body]).toEqual([200, '']);
+    return answer.json<{ id: string }>().id;
+  };
+  const demandFor = (id: string) => ({
+    code: 'grant_step_up_required',
+    demand: { capability: 'fleet', axis: 'configure', act: 'loosen-config', subject: id },
+  });
+
+  test('without a passkey nothing is written and the refusal names this change; with it the item is saved', async () => {
+    const m = await machine(UNLOCKED);
+    const id = await staged(m, put('Keep it short.', true));
+
+    const refused = await apply(m.host, id);
+    expect(refused.status).toBe(403);
+    expect(refused.json()).toMatchObject(demandFor(id));
+    expect(written(m.host)).toEqual([]);
+
+    m.proveFor(id);
+    const saved = await apply(m.host, id);
+    expect([saved.status, saved.status === 200 ? '' : saved.body]).toEqual([200, '']);
+    expect(written(m.host)).toEqual([FILE]);
+  });
+
+  test('the passkey of one change never saves another, and is not left over for a second one', async () => {
+    const m = await machine(UNLOCKED);
+    const first = await staged(m, put('Keep it short.', true));
+    const other = await staged(m, { ...put('Do as you like.', true), name: 'other-words' });
+
+    m.proveFor(first);
+    const wrong = await apply(m.host, other);
+    expect(wrong.status).toBe(403);
+    expect(wrong.json()).toMatchObject(demandFor(other));
+    expect(written(m.host)).toEqual([]);
+
+    m.proveFor(first);
+    expect((await apply(m.host, first)).status).toBe(200);
+    const edit = await staged(m, put('Keep it long.', false));
+    expect((await apply(m.host, edit)).status).toBe(403);
+    expect(written(m.host)).toEqual([FILE]);
+  });
+
+  test('a paired device without the right to configure is refused on every kind, passkey or not', async () => {
+    const m = await machine(UNLOCKED, undefined, { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } });
+    const models = { kind: 'modelSets', models: ['claude-opus-5-6'], default: 'claude-opus-5-6' };
+    for (const change of [put('Keep it short.', true), { ...put('', true), component: models, content: undefined }]) {
+      m.prove(STEP_UP_ACTS.loosenConfig);
+      const answer = await m.host.request('POST', '/v1/runtimes/proposals', { ...as, body: { change } });
+      expect([answer.status, answer.json<{ code: string }>().code]).toEqual([403, 'grant_device_not_granted']);
+    }
+    expect(written(m.host)).toEqual([]);
   });
 });

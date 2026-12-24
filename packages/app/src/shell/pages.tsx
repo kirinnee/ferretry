@@ -3,12 +3,15 @@ import { useSetupHolder } from './banner-queue.ts';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { daemonHomeHref, daemonSettingsHref, DEVICE_SETTINGS_HREF, HOME_HREF } from '../router/routes.ts';
 import { destinationPath, useRouter } from '../router/router.tsx';
+import { useScreenHref } from '../router/screen-href.ts';
+import { HomePage } from '../home/home-page.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
 import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
 import { SettingsNav } from './settings-nav.tsx';
+import { SettingsLines, settingsViewOf, useReopenedPage } from './settings-back.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
 import {
   APPEARANCE_TAB,
@@ -21,7 +24,7 @@ import {
 } from './settings-tab.ts';
 import { Loading } from '../ui/loading.tsx';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
-import { PanelSlot, PluginView, ShellLine } from './views.tsx';
+import { PluginView, ShellLine } from './views.tsx';
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { useListStacked } from './use-list-stacked.ts';
 
@@ -111,18 +114,21 @@ export function DaemonListPage() {
 /** A daemon's own page: its status panels (`daemon.status`), or the full-screen sentence. */
 export function DaemonHomePage({ daemon }: { readonly daemon: string }) {
   const { runtime } = useShell();
+  const router = useRouter();
+  const screenHref = useScreenHref();
   useRuntimeVersion(runtime);
   // While first-run setup holds the page, only the panel that holds it (the setup rail) is drawn: everything else waits.
   const holder = useSetupHolder(daemon);
   const paired = runtime.daemons.get(daemon);
   if (paired === undefined) return <ShellLine>This device is not paired with that daemon.</ShellLine>;
+  const compose = screenHref(daemon, 'ferrets', 'new-ferret');
   return (
     <section className="fy-page">
-      <h1>{daemonTitle(paired)}</h1>
-      <PanelSlot
+      <HomePage
         daemon={daemon}
-        slot="daemon.status"
-        {...(holder === undefined ? {} : { include: panel => `${panel.plugin}.${panel.id}` === holder })}
+        title={daemonTitle(paired)}
+        {...(holder === undefined ? {} : { holder })}
+        {...(compose === undefined ? {} : { newFerret: () => router.navigate(compose) })}
       />
     </section>
   );
@@ -207,6 +213,9 @@ export function DaemonSettingsPage({
     tabId !== undefined ? undefined : tab === DEVICE_TAB ? 'device' : tab === APPEARANCE_TAB ? 'appearance' : undefined;
   const shellEntry = SHELL_PAGES.find(entry => entry.page === shellPage);
   const active = choice.kind === 'tab' && !listOnly && shellPage === undefined ? choice.tab : undefined;
+  // A machine page of an away machine: the shell's one line stands over it and no loader turns under the line (`shell.css`), once it has been away a moment: a machine still being connected to is not away yet.
+  const back = useReopenedPage(daemon, active, online);
+  const { away } = back;
   // A tab the address NAMES (a click on its link, or a deep link) takes focus (a screen reader says its name) and the
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings
   // steals no focus, and a Back/Forward/reload whose scroll was saved is the scroll memory's to put back.
@@ -275,11 +284,19 @@ export function DaemonSettingsPage({
         ) : choice.kind === 'missing' ? (
           <ShellLine>{`There is no settings tab called "${choice.name}" on this daemon. Pick one from the list.`}</ShellLine>
         ) : listOnly ? null : (
-          <section ref={pageRef} className="fy-settings-page" aria-label={choice.tab.label} tabIndex={-1}>
+          <section
+            ref={pageRef}
+            className="fy-settings-page"
+            aria-label={choice.tab.label}
+            tabIndex={-1}
+            data-machine-offline={away ? '' : undefined}
+            {...back.touch}
+          >
             {/* The shell owns the panel's heading, for EVERY tab at EVERY width: one h2 from the tab's own label (a tab draws none). */}
             <h2 className="fy-settings-title">{choice.tab.label}</h2>
+            <SettingsLines paired={paired} away={away} back={back} retry={() => runtime.retryReads()} />
             <PanelTitleContext.Provider value={choice.tab.label}>
-              <PluginView daemon={daemon} plugin={choice.tab.plugin} section="settings" id={choice.tab.id} props={{}} />
+              <PluginView key={back.round} {...settingsViewOf(daemon, choice.tab)} />
             </PanelTitleContext.Provider>
           </section>
         )}

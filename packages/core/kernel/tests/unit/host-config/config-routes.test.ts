@@ -33,8 +33,10 @@ function world(
       ? { allowed: true, mayLoosen: false, claimLoosening: () => claim(spent, false) }
       : { allowed: true },
   admission: 'given' | 'absent' | 'throws' = 'given',
+  /** A later daemon over the same disk, whose `updates.yaml` rule says its words differently. */
+  later?: { readonly fs: ReturnType<typeof createMemoryHostFs>; readonly def: typeof updatesDef },
 ): World {
-  const fs = createMemoryHostFs();
+  const fs = later?.fs ?? createMemoryHostFs();
   const files = createConfigFiles({
     home: HOME,
     fs,
@@ -43,7 +45,7 @@ function world(
     binary: 'fy',
     etagKey: TEST_ETAG_KEY,
     defs: [
-      { plugin: 'updates', def: updatesDef },
+      { plugin: 'updates', def: later?.def ?? updatesDef },
       { plugin: 'logins', def: loginsDef },
     ],
   });
@@ -574,6 +576,39 @@ describe('POST /v1/config/discard', () => {
     expect(json(response)).toEqual({ path: 'updates.yaml', discarded: true });
     expect(w.files.held()).toHaveLength(0);
     expect(w.files.port('updates').file(updatesDef)).toMatchObject({ limit: 5 });
+  });
+
+  test('words changed by an update: a removal held under the old words is a NEW edit, and the old etag allows nothing', async () => {
+    // Arrange: a removal held under today's words, at its etag.
+    const before = world();
+    await before.files.reload();
+    await before.files.write('updates', updatesDef, undefined, 'limit: 5\n');
+    expect((await before.files.remove('updates', updatesDef, undefined)).kind).toBe('held');
+    const old = before.files.held()[0];
+    const oldEtag = String(old?.etag);
+    expect(old?.sentences).toEqual(['raises the limit from 5 to 10']);
+
+    // Act: the daemon starts again after an update that says the same change in other words.
+    const wording: typeof updatesDef = {
+      ...updatesDef,
+      loosens: (was, now) => ((now?.limit ?? 10) > (was?.limit ?? 10) ? ['the limit goes up'] : []),
+    };
+    const after = world(undefined, 'given', { fs: before.fs, def: wording });
+    await after.files.reload();
+    const now = after.files.held()[0];
+    const nowEtag = String(now?.etag);
+
+    // Assert: the same removal is held again with another etag, so it is a new edit to ask about...
+    expect(now).toMatchObject({ removal: true, sentences: ['the limit goes up'] });
+    expect(nowEtag).toStartWith('absent:');
+    expect(nowEtag).not.toBe(oldEtag);
+    // ...and an Allow or a Refuse carrying the old etag does nothing: the removal still waits and nothing took effect.
+    for (const route of ['POST /v1/config/confirm', 'POST /v1/config/discard'] as const) {
+      const response = await after.handlers[route](call(request('POST', [], { path: 'updates.yaml', etag: oldEtag })));
+      expect(json(response)).toMatchObject(route.endsWith('confirm') ? { confirmed: false } : { discarded: false });
+    }
+    expect(after.files.held().map(held => held.etag)).toEqual([nowEtag]);
+    expect(after.files.port('updates').file(wording)).toMatchObject({ limit: 5 });
   });
 
   test('a ferret or an agent credential is refused by Gate: nothing is dropped', async () => {

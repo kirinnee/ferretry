@@ -62,8 +62,9 @@ const SHOTS: readonly Shot[] = [
 const TOUCH = { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } as const;
 
 describe('the Pack page, built', () => {
+  // The two cases each open their own context and page (`scene.open`) and read nothing the other writes, so their waits run beside each other.
   for (const touch of [false, true]) {
-    it(
+    it.concurrent(
       `draws the tree with nothing cut, at every width and look, and takes the pictures (${touch ? 'touch' : 'mouse'})`,
       () =>
         scene.open(

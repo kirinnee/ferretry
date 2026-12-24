@@ -70,6 +70,23 @@ export class FerretNames {
   /** Whether the list has been read: a deep link waits for a machine whose list is `unread`, and passes one whose read `failed`. */
   state = (): 'unread' | 'read' | 'failed' => this.#state;
 
+  /**
+   * The names Ferrets' own list drew (id -> the title it shows), handed over by the list that is already on the page: a name
+   * is known with no read of this half's own. Adds ids this half does not know yet and keeps what a read of its own said.
+   */
+  learn(titles: ReadonlyMap<string, string>): void {
+    let next: Map<string, FerretName> | undefined;
+    for (const [id, title] of titles) {
+      const known = this.#names.get(id);
+      if (known?.task === title) continue;
+      next ??= new Map(this.#names);
+      next.set(id, { ...(known ?? { callsign: displayCallsign(id) }), task: title });
+    }
+    if (next === undefined) return;
+    this.#names = next;
+    for (const listener of this.#listeners) listener();
+  }
+
   /** Reads the list once; a failed read leaves the names as they were and may be asked again. */
   read(client: AgendaCall): Promise<void> {
     this.#reading ??= agendaHeldRead(client, FERRETS_LIST).then(
@@ -91,3 +108,9 @@ export class FerretNames {
 /** What a row says of its ferret: the name the list gave, else the id's own callsign. */
 export const ferretLabel = (names: ReadonlyMap<string, FerretName>, id: string | undefined): string | undefined =>
   id === undefined ? undefined : (names.get(id)?.callsign ?? displayCallsign(id));
+
+/** The name the list gave a ferret (the title it draws), or `undefined` while it has not said: never the raw id. */
+export const knownFerretName = (names: ReadonlyMap<string, FerretName>, id: string): string | undefined => {
+  const known = names.get(id);
+  return known?.task ?? (known === undefined ? undefined : known.callsign);
+};

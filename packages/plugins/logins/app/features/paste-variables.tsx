@@ -51,6 +51,8 @@ export function PasteVariables({ client, presets, onBack, onContinue }: PasteVar
   /** The held names the person chose to replace. Empty unless they said so: a held key is never replaced by default. */
   const [replacing, setReplacing] = useState<readonly string[]>([]);
   const latest = useRef(0);
+  /** The names this paste already filed: a second Continue after a refusal does not take its own key for somebody else's. */
+  const filed = useRef<ReadonlySet<string>>(new Set());
 
   /** Files each pasted key the Vault does not hold (or the person chose to replace), then continues. A refusal stays here. */
   const save = async (preset: ProviderPresetView, pasted: PasteReading): Promise<void> => {
@@ -58,8 +60,17 @@ export function PasteVariables({ client, presets, onBack, onContinue }: PasteVar
     setRefusal(null);
     try {
       for (const [name, value] of Object.entries(pastedSecrets(preset, pasted.values))) {
-        if ((held ?? []).includes(name) && !replacing.includes(name)) continue;
-        await saveSecret(client, name, value);
+        const replace = replacing.includes(name);
+        if (filed.current.has(name) || ((held ?? []).includes(name) && !replace)) continue;
+        if ((await saveSecret(client, name, value, replace)) === 'exists') {
+          setHeld(now => [...(now ?? []), name]);
+          setRefusal(
+            `${name} is already in the secret store, so the pasted key was not saved. Press Continue to keep the one there, or tick Replace first.`,
+          );
+          setSaving(false);
+          return;
+        }
+        filed.current = new Set([...filed.current, name]);
       }
     } catch (error) {
       setRefusal(refusalSentence(error));
@@ -78,6 +89,7 @@ export function PasteVariables({ client, presets, onBack, onContinue }: PasteVar
     const turn = latest.current;
     setReading(next);
     paste.clear();
+    filed.current = new Set();
     setReplacing([]);
     setRefusal(null);
     if (names.length === 0) {
@@ -133,7 +145,7 @@ export function PasteVariables({ client, presets, onBack, onContinue }: PasteVar
         </span>
       </div>
       <div>
-        <Button type="button" data-paste-read="" disabled={!paste.filled} onClick={read}>
+        <Button type="button" data-paste-read="" disabled={!paste.filled || saving} onClick={read}>
           Read
         </Button>
       </div>

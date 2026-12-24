@@ -98,6 +98,28 @@ describe('the navigation ledger', () => {
     expect(ledger.evidence().documentAt).toBe(400);
   });
 
+  test('the document count rises on a real commit and on a frame going, and NOT on a hash change, a pushState or an attach', async () => {
+    const ledger = new NavigationLedger(() => 5);
+    const { session, emit } = source({ frame: frame('main', 'https://docs.example.test/') });
+    await ledger.attach(session);
+    const seeded = ledger.evidence().documents;
+
+    emit('Page.navigatedWithinDocument', { frameId: 'main', url: 'https://docs.example.test/#a' });
+    emit('Page.frameAttached', { frameId: 'kid' });
+    const quiet = ledger.evidence().documents;
+    emit('Page.frameNavigated', { frame: frame('kid', 'https://app.example.test/pair', { parentId: 'main' }) });
+    const committed = ledger.evidence().documents;
+    emit('Page.frameNavigated', { frame: frame('kid', 'https://app.example.test/plain', { parentId: 'main' }) });
+    const replaced = ledger.evidence().documents;
+    emit('Page.frameDetached', { frameId: 'kid' });
+
+    expect(seeded).toBeGreaterThan(0);
+    expect(quiet).toBe(seeded);
+    expect(committed).toBe(seeded + 1);
+    expect(replaced).toBe(seeded + 2);
+    expect(ledger.evidence().documents).toBe(seeded + 3);
+  });
+
   test('a committed address carrying the pairing grammar taints the target for life, even after it is replaced', async () => {
     const ledger = new NavigationLedger(() => 5);
     const { session, emit } = source({ frame: frame('main', 'https://docs.example.test/') });
@@ -252,6 +274,7 @@ describe('the daemon’s belief in the worker’s navigation evidence', () => {
     linked: false,
     watchedSince: 5,
     documentAt: 6,
+    documents: 2,
     totals: { links: {}, lost: 0 },
   };
 
@@ -276,6 +299,9 @@ describe('the daemon’s belief in the worker’s navigation evidence', () => {
       { ...good, watchedSince: Number.POSITIVE_INFINITY },
       { ...good, documentAt: -1 },
       { ...good, documentAt: undefined },
+      { ...good, documents: -1 },
+      { ...good, documents: undefined },
+      { ...good, documents: '2' },
       { ...good, frames: 'x' },
       { ...good, frames: [1] },
       { ...good, frames: [''] },

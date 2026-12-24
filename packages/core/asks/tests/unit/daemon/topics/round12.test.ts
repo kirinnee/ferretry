@@ -22,7 +22,7 @@ const serviceOf = (activity: never) =>
 beforeAll(async () => {
   rig = await asksRig({ now: NOW, applyDeadlineMs: 200 });
   topics = serviceOf(idle);
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 

@@ -508,6 +508,10 @@ describe('the first run, end to end', () => {
           'the three device defaults are on this device after the closing page',
         ).toEqual(expect.arrayContaining(['onboarding.appearance', 'layouts.layout', 'voice.voice']));
         expect(await recorded(tab, A, 'warden.warden')).toBe('done');
+        expect(
+          (await daemonOf(tab, A)).mutations.filter(mutation => mutation.route === 'PATCH /v1/warden/config'),
+          'the Warden is done because its default was written, once',
+        ).toHaveLength(1);
         expect(await recorded(tab, A, 'shells.nix'), 'Shells recorded as found or skipped').toMatch(/found|skipped/u);
         // The Voice default is OFF: the hidden settle must not turn dictation on for a person who never pressed a card.
         const sttSettings = await tab.evaluate(() => window.localStorage.getItem('fy:voice:stt-settings'));

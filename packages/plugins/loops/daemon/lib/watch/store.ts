@@ -216,16 +216,26 @@ export class WatchStore {
     return answer === 'stale' ? 'exists' : 'started';
   }
 
-  /** The owner's approval of exactly the spec whose digest is `digest`. `stale` when the watch is gone, stopped or another spec now. */
-  async approve(caller: string, requestId: string, task: string, digest: string): Promise<'approved' | 'stale'> {
+  /**
+   * The owner's approval of exactly the digest they read, for exactly the watch they read: it lands only while the watch is still
+   * the SAME one (its generation), so a stop and a new start between the read and the press can never carry an approval over.
+   * `stale` when the watch is gone, stopped or another start now.
+   */
+  async approve(
+    caller: string,
+    requestId: string,
+    task: string,
+    digest: string,
+    generation: number,
+  ): Promise<'approved' | 'stale'> {
     const answer = await this.stamped(
       caller,
       requestId,
-      { op: 'approve', task, digest },
+      { op: 'approve', task, digest, generation },
       [
         {
-          sql: `UPDATE watches SET approved_digest = ?, approved_by = ? WHERE task = ? AND state = 'active'`,
-          params: [digest, caller, task],
+          sql: `UPDATE watches SET approved_digest = ?, approved_by = ? WHERE task = ? AND state = 'active' AND generation = ?`,
+          params: [digest, caller, task, generation],
           expectChanges: 1,
         },
       ],

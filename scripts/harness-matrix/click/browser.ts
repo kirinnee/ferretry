@@ -11,7 +11,6 @@ import type { World } from '../world.ts';
 import { serveSiteFolder } from './site-serve.ts';
 
 export const APP_NORMAL = 'https://ferretry.pages.dev';
-export const APP_PREVIEW = 'https://ferretry-v5.pages.dev';
 /** Bun fetches this exact version on first import; a variable keeps the type checker from looking for it. */
 const PLAYWRIGHT: string = 'playwright-core@1.62.1';
 const sleep = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
@@ -45,7 +44,7 @@ export const openClick = async (o: ClickOptions): Promise<Click> => {
       return '';
     }
   })();
-  const app = o.kind === 'preview' ? APP_PREVIEW : /^https:\/\/[a-z0-9.-]+$/u.test(named) ? named : APP_NORMAL;
+  const app = /^https:\/\/[a-z0-9.-]+$/u.test(named) ? named : APP_NORMAL;
   const pictures = join(o.out, 'pictures');
   mkdirSync(pictures, { recursive: true });
   const { chromium } = (await import(PLAYWRIGHT)) as Pw;
@@ -71,7 +70,7 @@ export const openClick = async (o: ClickOptions): Promise<Click> => {
       '-subj',
       `/CN=${new URL(app).host}`,
       '-addext',
-      'subjectAltName=DNS:ferretry.pages.dev,DNS:ferretry-v5.pages.dev,DNS:*.test',
+      `subjectAltName=DNS:ferretry.pages.dev,DNS:${new URL(app).hostname},DNS:*.test`,
     ],
     { stdio: 'ignore' },
   );

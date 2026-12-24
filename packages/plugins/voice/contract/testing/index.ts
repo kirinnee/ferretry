@@ -42,6 +42,7 @@ function fakeEngine(): VoiceEngineApi {
       finish: async () => ({ text: 'fake words', decodeMs: 0, realTimeFactor: 0 }),
       cancel: () => undefined,
     }),
+    warm: async () => undefined,
     detectSpeech: async () => [],
   };
 }

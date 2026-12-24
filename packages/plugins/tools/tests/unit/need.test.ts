@@ -54,7 +54,7 @@ describe('a ferret needs a tool', () => {
     expect(w.installs.files.has(ID_A)).toBe(false);
   });
 
-  test('the ask a person approves from carries the full address, hash, skill and secret names, before any Allow', async () => {
+  test('the ask a person approves from carries the full address, hash, skill and secret names, before any approval', async () => {
     const w = needWorld();
     await w.service.add(addRequest({ project: 'liftoff-infra' }));
     await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
@@ -138,7 +138,7 @@ function applyWorld() {
 }
 
 describe('the owner answers a tool request', () => {
-  test('Allow installs the tool into the ferret’s project under its own name, through the add path', async () => {
+  test('Approve installs the tool into the ferret’s project under its own name, through the add path', async () => {
     const w = applyWorld();
     await w.service.add(addRequest({ project: 'liftoff-infra' }));
     const before = w.installs.writes;
@@ -150,7 +150,7 @@ describe('the owner answers a tool request', () => {
     expect(w.installs.writes).toBe(before + 1);
   });
 
-  test('Allow refuses a missing record, a changed flake, skill, secret slot or inherited project pin', async () => {
+  test('Approve refuses a missing record, a changed flake, skill, secret slot or inherited project pin', async () => {
     for (const change of ['record', 'flake', 'skill', 'secrets', 'pin']) {
       const w = world();
       const pkg = manifest();
@@ -176,7 +176,7 @@ describe('the owner answers a tool request', () => {
       });
       const before = w.installs.writes;
       expect(await apply.apply(answerOf())).toEqual({
-        refused: `${CHANGED_SINCE}. Choose Not now; the ferret can ask again.`,
+        refused: `${CHANGED_SINCE}. Choose Reject; the ferret can ask again.`,
       });
       expect(w.installs.writes).toBe(before);
     }
@@ -201,7 +201,7 @@ describe('the owner answers a tool request', () => {
     expect(w.installs.files.has(ID_A)).toBeFalse();
   });
 
-  test('Not now installs nothing', async () => {
+  test('Reject installs nothing', async () => {
     const w = applyWorld();
     await w.service.add(addRequest({ project: 'liftoff-infra' }));
     for (const effect of ['reject', 'dismiss']) expect(await w.apply.apply(answerOf({ effect }))).toBe('applied');
@@ -213,7 +213,7 @@ describe('the owner answers a tool request', () => {
     await w.service.add(addRequest({ project: 'liftoff-infra' }));
     expect(await w.apply.apply(answerOf({ by: 'lead-ferret' }))).toEqual({ refused: 'only you can allow a tool' });
     expect(await w.apply.apply(answerOf({ by: 'device:abc' }))).toBe('applied');
-    expect(await w.apply.apply(answerOf({ effect: 'good' }))).toEqual({ refused: 'answer Allow or Not now' });
+    expect(await w.apply.apply(answerOf({ effect: 'good' }))).toEqual({ refused: 'answer Approve or Reject' });
     expect(await w.apply.apply(answerOf({ raiseKey: 'mcp.repo-files:x' }))).toEqual({
       refused: 'this ask is not a request for a tool',
     });

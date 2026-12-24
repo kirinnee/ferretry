@@ -1,10 +1,12 @@
 import { AnthropicUsageProbe, quotaFetch } from '../adapters/credentials/anthropic-usage-probe.ts';
 import { CodexUsageProbe } from '../adapters/credentials/codex-usage-probe.ts';
 import { readHostClaudeCredential } from '../adapters/credentials/host-claude-file.ts';
+import { readHostSignInUsage } from '../adapters/credentials/host-sign-in-usage.ts';
 import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
 import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
 import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
-import { LOGINS_CONFIG, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
+import { LOGINS_CONFIG, LoginChanged, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
+import type { LoginId } from '../../contract/index.ts';
 import { CREDENTIAL_LIST_FRESH_MS, FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
 import { CredentialStatusService } from '../lib/credentials/credential-status.ts';
 import { loginFoldersCheck } from '../lib/credentials/credential-folder.ts';
@@ -43,10 +45,13 @@ export default {
     lifecycle.onStop(() => housekeeping.stop());
     const vaultNames = async (): Promise<ReadonlySet<string>> =>
       new Set((await needs.vault.names()).map(summary => String(summary.name)));
+    const probes = {
+      anthropic: new AnthropicUsageProbe({ fetch: quota }),
+      codex: new CodexUsageProbe({ fetch: quota, now: () => clock.nowMs() }),
+    };
     const status = new CredentialStatusService(
       store.statusPorts({
-        anthropic: new AnthropicUsageProbe({ fetch: quota }),
-        codex: new CodexUsageProbe({ fetch: quota, now: () => clock.nowMs() }),
+        ...probes,
         activeUsage: async resolution =>
           await housekeeping.activeUsage(resolution.harness, store.signInFile(resolution)),
         refresh: codexTokenRefresh(kernel.spawn, clock, async () => await harnessProgram(hooks)('codex')),
@@ -54,6 +59,12 @@ export default {
         secretNames: vaultNames,
         // A login kept in the terminal is judged from its own file's expiry and shape (never a token kept).
         hostFacts: async () => await readHostClaudeCredential(kernel.roots, kernel.paths.home()),
+        // What is left on it: the one use of its token the owner allowed, made in one function and kept nowhere.
+        hostUsage: async harness =>
+          await readHostSignInUsage(
+            { ...probes, roots: kernel.roots, userHome: () => kernel.paths.home(), now: () => clock.nowMs() },
+            harness,
+          ),
       }),
     );
     const credentials = new FleetCredentialsService({
@@ -118,6 +129,19 @@ export default {
     late.credentials = credentials;
     const view: SharedLoginsApi['get'] = async id => (await credentials.list()).logins.find(login => login.id === id);
     late.view = view;
+    // Only a sign-in: a key's quota is Usage's to read.
+    // Announced once more when the read is over, so a page that shows the login reads it again.
+    late.newUsage = async (id, by) => {
+      try {
+        const login = await view(id as LoginId);
+        if (login === undefined || login.store === 'environment') return;
+        if (login.disabled !== undefined || login.status.word === 'needs_sign_in') return;
+        await credentials.readNewUsage(id, by);
+        kernel.events.publish(LoginChanged, { loginId: id as LoginId, change: 'status' });
+      } catch {
+        kernel.log.warn('logins: the quota of a new sign-in could not be read', { login: id });
+      }
+    };
 
     const folders = loginFoldersCheck(() => store.folderCounts());
 

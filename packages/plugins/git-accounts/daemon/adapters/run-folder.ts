@@ -10,6 +10,28 @@ type RunRoot = Pick<
 /** A folder the owner can change while it is being emptied: the mode is only narrowed once it is empty. */
 const WORKING_MODE = 0o700;
 
+/** The tail of each folder's queue. A tail never rejects, so a failed run is never kept: the next in line runs anew. */
+const turns = new Map<string, Promise<void>>();
+
+/**
+ * Emptying a folder is several steps (make, open, clear, narrow) and two launches that interleave them break each other:
+ * one removes the folder under the other's mode change. So the work on ONE folder path runs one at a time, in the order
+ * asked, for every adapter in this file (a pane's `gh` config and a GPG public home both come through here). There is no
+ * timer: the next run starts the moment the one before it settles, whether it worked or not. Another folder never waits.
+ */
+function inTurn<T>(folder: string, work: () => Promise<T>): Promise<T> {
+  const run = (turns.get(folder) ?? Promise.resolve()).then(work);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  turns.set(folder, tail);
+  void tail.then(() => {
+    if (turns.get(folder) === tail) turns.delete(folder);
+  });
+  return run;
+}
+
 /**
  * The root's folder IS the run folder, so its path is the same on every run (no kernel port names a state file's path;
  * Terminals finds its tmux socket the same way, a declared gap). Nothing in it is ever listed to a ferret: the root is
@@ -37,10 +59,12 @@ export function rootRunFolder(root: RunRoot): RunFolder {
     },
     emptyDirectory: async (name, mode) => {
       const folder = at(name);
-      if ((await root.lstat(folder)) === undefined) await root.makeDirectory(folder, { mode: WORKING_MODE });
-      await root.setMode(folder, WORKING_MODE);
-      for (const entry of await root.list(folder)) await root.remove(`${folder}/${entry}` as FencedPath);
-      await root.setMode(folder, mode);
+      await inTurn(folder, async () => {
+        if ((await root.lstat(folder)) === undefined) await root.makeDirectory(folder, { mode: WORKING_MODE });
+        await root.setMode(folder, WORKING_MODE);
+        for (const entry of await root.list(folder)) await root.remove(`${folder}/${entry}` as FencedPath);
+        await root.setMode(folder, mode);
+      });
     },
   };
 }
@@ -75,12 +99,15 @@ export function rootGhShimFolder(roots: Pick<RootsPort, 'root'>): RunFolder {
     },
     emptyDirectory: async (name, mode) => {
       if (name !== 'pane-gh-config') throw new Error('git-accounts: unexpected config folder');
-      // Creating through the scoped base proves it is a plain folder before any recursive removal.
-      await config.makeDirectory(locate(config), { mode: 0o700 });
-      await managed.setMode(locate(config), 0o700);
-      await config.remove(locate(config));
-      await config.makeDirectory(locate(config), { mode });
-      await managed.setMode(locate(config), mode);
+      // One turn per folder path: an install and a close (or ten launches) never remove it under each other's mode change.
+      await inTurn(locate(config), async () => {
+        // Creating through the scoped base proves it is a plain folder before any recursive removal.
+        await config.makeDirectory(locate(config), { mode: 0o700 });
+        await managed.setMode(locate(config), 0o700);
+        await config.remove(locate(config));
+        await config.makeDirectory(locate(config), { mode });
+        await managed.setMode(locate(config), mode);
+      });
     },
   };
 }

@@ -4,11 +4,13 @@
  * second modal and offers no button of its own: the modal is where the owner acts.
  */
 
+import { summaryOf } from '../../lib/ask-view.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { opensRequestModal, requestsOf } from '../../lib/places.ts';
 import type { ShownAskList } from '../../hooks/use-ask-list.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { PlaceStatus } from './place-status.tsx';
+import { SortButton } from './sort-button.tsx';
 
 const waiting = (at: string): string => {
   const age = askAge(at);
@@ -18,14 +20,18 @@ const waiting = (at: string): string => {
 export function RequestsPlace({
   open,
   onRequest,
+  onSort,
 }: {
   readonly open: ShownAskList;
   /** Opens one Request: the shared modal, or the ask's page. The caller knows the machine. */
   readonly onRequest: (row: AskRow) => void;
+  /** Opens the card deck over the open Requests. */
+  readonly onSort: (rows: readonly AskRow[]) => void;
 }) {
   const rows = requestsOf(open.list.rows);
   return (
     <section aria-label="Requests" className="fy-places__section" data-place-body="requests">
+      <SortButton onSort={() => onSort(rows)} rows={rows.length} />
       <PlaceStatus
         empty="No Requests. Nothing is stopped, waiting on you."
         list={open.list}
@@ -37,7 +43,7 @@ export function RequestsPlace({
           <li className="fy-ask-row fy-request-row" data-ask={row.id} key={row.id}>
             <button className="fy-ask-row__open" onClick={() => onRequest(row)} type="button">
               <span className="fy-ask-row__title">{row.title}</span>
-              {row.summary === undefined ? null : <span className="fy-ask-row__summary">{row.summary}</span>}
+              {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
               <span className="fy-ask-row__meta">
                 <span className="fy-ask-row__kind">{opensRequestModal(row) ? 'Opens the form' : 'Opens the page'}</span>
                 <span className="fy-ask-row__age" data-request-clock="">

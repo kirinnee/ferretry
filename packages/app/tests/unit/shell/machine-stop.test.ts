@@ -293,12 +293,17 @@ describe('the words of each page', () => {
     expect(stop.why).not.toContain('newer than this app');
     expect(stop.why).toContain('Both say version 5.0.0');
     // `fy update` says "already up to date" on equal versions, so the page shows the nix profile upgrade that really moves it.
-    expect(stop.command).toBe('nix profile upgrade --refresh preview && fy daemon restart');
+    expect(stop.command).toBe('nix profile upgrade --refresh v5 && fy daemon restart');
+    expect(stop.command).not.toContain('refresh preview');
     expect(stop.command).not.toBe('fy update');
-    expect(stop.why).toContain('nix profile list');
+    expect(stop.why).toBe(
+      'Both say version 5.0.0, so the app cannot tell which is older. Reload once. If this page comes back, update Orbstack machine.',
+    );
+    expect(stop.next).toBe('Run this in a terminal on Orbstack machine:');
     expect(stop.primary.action).toBe('reload');
+    // The name hint is small, below the command, in front of the reference line, and only beside the nix command.
     expect(stop.reference).toBe(
-      'Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
+      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
     );
   });
 
@@ -315,10 +320,40 @@ describe('the words of each page', () => {
   });
 
   test('a machine older on the same version is told the nix upgrade, because `fy update` says it is up to date', () => {
-    expect(describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' }).command).toBe(
-      'nix profile upgrade --refresh preview && fy daemon restart',
+    const older = describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' });
+    expect(older.command).toBe('nix profile upgrade --refresh v5 && fy daemon restart');
+    expect(older.next).toBe('Run this in a terminal on laptop:');
+    expect(older.reference).toContain(
+      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again.',
     );
-    expect(describeStop({ kind: 'needs-update', machine: 'laptop' }).command).toBe('fy update');
+    const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
+    expect(plain.command).toBe('fy update');
+    // `fy update` is the right command there: no nix hint, but the machine is named all the same.
+    expect(plain.next).toBe('Run this in a terminal on laptop:');
+    expect(plain.reference).not.toContain('nix profile');
+  });
+
+  test('the update page makes no promise that it opens by itself, and says to press Reload if it is still here', () => {
+    for (const sameVersion of [undefined, '5.0.0'] as const) {
+      const stop = describeStop({
+        kind: 'needs-update',
+        machine: 'laptop',
+        ...(sameVersion === undefined ? {} : { sameVersion }),
+      });
+      expect(stop.why).toBe('This app is newer than laptop. Update it, then press Reload if this page is still here.');
+      expect(stop.why).not.toMatch(/by itself|\d+ seconds|then reload here/u);
+    }
+  });
+
+  test('no page words carry a backtick', () => {
+    for (const facts of [
+      { kind: 'needs-update', machine: 'laptop' },
+      { kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' },
+      { kind: 'needs-reload', machine: 'laptop', sameVersion: '5.0.0' },
+    ] as const) {
+      const stop = describeStop(facts);
+      expect([stop.headline, stop.why, stop.next ?? '', stop.reference].join(' ')).not.toContain('`');
+    }
   });
 
   test('a reference with any other cause keeps its own words', () => {

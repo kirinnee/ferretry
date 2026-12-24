@@ -29,6 +29,8 @@ export default {
           // The sign-in counter never resets: a removed login's number moves up, so the same id added again is a new sign-in.
           void late.health?.health.onRemoved(id).catch(() => undefined);
         } else void built(late.modelLists, 'model lists').refresh(id, { force: true });
+        // A login that arrives signed in (an import, a copy) says what is left on it before a ferret works on it.
+        if (change === 'added') void late.newUsage?.(id, 'file');
       }
       inEffect = next;
     });

@@ -344,7 +344,17 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       try {
         // Only the owner writes a value, at any scope: a ferret was refused above, before the body was read.
         const target = request.target ?? MACHINE_TARGET;
-        const stored = await directory.put(scopedKey(target, request.name), request.value);
+        const key = scopedKey(target, request.name);
+        const stored =
+          request.onlyNew === true
+            ? await directory.putNew(key, request.value)
+            : await directory.put(key, request.value);
+        if (stored === undefined)
+          throw new ApiError(
+            409,
+            `${request.name} is already in the secret store. It was left as it is, and the new value was not saved.`,
+            'secret_exists',
+          );
         const summary: SecretSummary = {
           ...stored,
           name: request.name,

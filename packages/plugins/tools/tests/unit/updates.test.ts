@@ -505,7 +505,7 @@ describe('a ferret asks for the newer version', () => {
   const answer = (effect: string): ApplyingAnswer =>
     ({ by: 'host', raiseKey: needKey(ID_A, 'jq', 1, REV), answer: { effect } }) as unknown as ApplyingAnswer;
 
-  test('Allow moves the project to the revision asked, through the same update; Not now changes nothing', async () => {
+  test('Approve moves the project to the revision asked, through the same update; Reject changes nothing', async () => {
     const w = await updateWorld();
     let recorded: ToolApproval | undefined = await w.offered();
     const apply = new NeedApply({
@@ -524,7 +524,7 @@ describe('a ferret asks for the newer version', () => {
     expect(w.entry()?.pin?.rev).toBe(REV);
     // Asked against what the project ran before that: stale now, so the ask stays open and says what to do.
     w.listed.current = { pin: NEXT, entry: { attr: 'jq', version: '1.9.0' } };
-    const stale = { refused: `${CHANGED_SINCE}. Choose Not now; the ferret can ask again.` };
+    const stale = { refused: `${CHANGED_SINCE}. Choose Reject; the ferret can ask again.` };
     recorded = to(recorded as ToolApproval, NEXT);
     expect(await apply.apply({ ...answer('approve'), raiseKey: needKey(ID_A, 'jq', 2, NEXT) })).toEqual(stale);
     recorded = undefined;

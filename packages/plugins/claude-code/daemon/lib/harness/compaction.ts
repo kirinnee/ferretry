@@ -12,7 +12,7 @@
  *   hook's stdout becomes context the ferret reads.
  *
  * The verbs are the ones the 5.0 CLI manifests declare (a CLI test reads the registry and fails on a verb that is not
- * there): `agenda ls`, `agenda show`, `logs --turn`, `transcript --tail`, `reply`. The only
+ * there): `agenda all`, `topic ls`, `topic show`, `topic agenda show`, `agenda ls`, `agenda show`, `logs --turn`, `transcript --tail`, `reply`. The only
  * ferret-specific value is `FY_SESSION_ID`, which every launch hands the pane; nothing secret is read or printed.
  */
 
@@ -21,6 +21,7 @@ import {
   COMPACTION_KEEP_LINES,
   COMPACTION_REABSORB_LINES,
   compactionKeepLines,
+  compactionPageTemplate,
   compactionReabsorbTemplate,
 } from '@ferretry/core-ferrets/contract';
 
@@ -38,8 +39,31 @@ export const CLAUDE_KEEP_LINES = COMPACTION_KEEP_LINES;
 
 const print = (lines: readonly string[], args: string): string => `printf '${lines.join('\\n')}\\n' ${args}; exit 0`;
 
-export const CLAUDE_REABSORB_COMMAND = print(CLAUDE_REABSORB_LINES, [SESSION, SESSION, SESSION].join(' '));
 export const CLAUDE_KEEP_COMMAND = print(CLAUDE_KEEP_LINES, '');
+
+/** How long the hook waits for `fy agenda all` before it stops it: the command ends itself at 2.5 s, this is the net for a start that hangs. */
+const PAGE_WAIT_SECONDS = 4;
+
+/**
+ * The text after a compaction when Ferretry can print the ferret's topics and items: it asks `fy agenda all`, and prints
+ * the re-read lines around the page. A page that is empty, an `fy` that fails or does not answer in
+ * {@link PAGE_WAIT_SECONDS} prints today's sentence instead ({@link compactionReabsorbTemplate}). The hook always exits 0, so it
+ * never blocks the ferret, and what it prints is plain text (the page's own control characters are already replaced).
+ */
+const reabsorbCommand = (extras?: CompactionExtras): string => {
+  const { before, after } = compactionPageTemplate(extras);
+  const args = (count: number): string => Array.from({ length: count }, () => SESSION).join(' ');
+  const count = (lines: readonly string[]): number => lines.join('\n').split('%s').length - 1;
+  return [
+    // No `timeout` program is needed (a Mac has none): the command runs in the background and a second background job stops it.
+    `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then fy agenda all >"$out" 2>/dev/null & job=$!; ( trap 'kill $nap; exit' TERM; sleep ${PAGE_WAIT_SECONDS} & nap=$!; wait $nap && kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`,
+    `if [ -n "$page" ]; then printf '${before.join('\\n')}\\n' ${args(count(before))}; printf '%s\\n' "$page"; printf '${after.join('\\n')}\\n' ${args(count(after))}; exit 0; fi`,
+    print(compactionReabsorbTemplate(extras), args(3)),
+  ].join('; ');
+};
+
+/** The re-read hook with nothing added: the page when `fy agenda all` answers, today's sentence when it does not. */
+export const CLAUDE_REABSORB_COMMAND = reabsorbCommand();
 
 /**
  * The two hooks for ONE launch: with a plugin's `extras` (Board's task lines while Board is on) the payloads carry them,
@@ -53,7 +77,7 @@ export const claudeCompactionHooks = (extras?: CompactionExtras) => ({
       hooks: [
         {
           type: 'command',
-          command: print(compactionReabsorbTemplate(extras), [SESSION, SESSION, SESSION].join(' ')),
+          command: reabsorbCommand(extras),
         },
       ],
     },

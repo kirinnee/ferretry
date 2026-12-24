@@ -95,6 +95,9 @@ const FIXTURE_LANES: Readonly<
   parked: { stage: 'parked' },
 };
 
+/** An ask a ferret wrote on its own (no owner named, no owner words): the task is the agent's, so a ferret's start takes the quick path. */
+export const AGENT_ASK = { text: 'build the board', source: 'session:lead' } as const;
+
 /** A stored task: `F1` by ferret `lead`, in New (stage triage), unless told otherwise (`laneId` names the lane it should read as). */
 export const boardTask = (given: Omit<Partial<Task>, 'laneId'> & { readonly laneId?: string } = {}): Task => {
   const { laneId: named, ...rest } = given;
@@ -125,7 +128,7 @@ export const boardTask = (given: Omit<Partial<Task>, 'laneId'> & { readonly lane
     brief: '',
     howToTest: '',
     owner: 'lead',
-    assignee: null,
+    assignee,
     parent: null,
     dependsOn: [],
     blocked: null,

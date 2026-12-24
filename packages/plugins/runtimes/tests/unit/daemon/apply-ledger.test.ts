@@ -15,7 +15,7 @@ const PLAN: PlannedWrites = {
   secrets: [{ name: 'KEY_A' }, { name: 'KEY_B' }],
   newLogins: [{ id: 'claude-you' }],
   owners: { writes: [{ file: 'components/skills/review/SKILL.md' }] },
-  configWrites: [{ path: 'learning.yaml' }],
+  configWrites: [{ path: 'lessons.yaml' }],
   loginEnvs: [{ login: 'claude-you' }],
 };
 
@@ -31,19 +31,19 @@ describe('ApplyLedger', () => {
     should(ledger.landed()).eql(['secret-store key KEY_A', 'login claude-you', 'components/skills/review/SKILL.md']);
     should(ledger.notLanded()).eql([
       'secret-store key KEY_B',
-      'learning.yaml',
+      'lessons.yaml',
       'the runtimes and fleet files',
       'variables of login claude-you',
     ]);
   });
 
   it('should count the fleet and each login whose variables were added', () => {
-    const files = ['learning.yaml'];
+    const files = ['lessons.yaml'];
     const ledger = new ApplyLedger(files, PLAN);
     ledger.fleet();
     ledger.loginVariables('claude-you');
 
-    should(ledger.landed()).eql(['learning.yaml', 'the runtimes and fleet files', 'variables of login claude-you']);
+    should(ledger.landed()).eql(['lessons.yaml', 'the runtimes and fleet files', 'variables of login claude-you']);
     should(ledger.notLanded()).eql([
       'secret-store key KEY_A',
       'secret-store key KEY_B',

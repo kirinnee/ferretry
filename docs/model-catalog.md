@@ -113,8 +113,16 @@ manifest, the wrapper and the runtime list can never disagree:
 
 The daemon republishes the fleet — rewrites the wrappers and the manifest, writes no configuration file —
 whenever what a catalog makes the runtimes offer would change: when it starts with a newer built-in
-catalog, and whenever the configuration files are reloaded. A manifest that would read the same is left
-alone.
+catalog, when another published catalog or local model list is in effect (`logins.models-changed`), and whenever the
+configuration files are reloaded. A manifest that would read the same is left alone.
+
+**The first moment after a start.** The daemon publishes at once, before the published catalog has been read: until then only
+the built-in catalogs are known, and they may name models a login does not have. So for 3 seconds at the most, a publish the
+daemon makes takes a runtime's model values (its list, default and tier pins) from its last published row wherever the login
+still reads that row's catalog and only the built-in one is known (`daemon/lib/models/last-row.ts`). All else is written fresh:
+the login, its address, the settings, and every model a file names. A runtime with no row, a login that became another
+company's and a catalog file of the machine's own are derived as at any other time. An Apply in that moment writes the rows it
+showed. An automatic resume after a restart waits for the first publish, so it runs on what was edited while the daemon was off.
 
 ## Codex's own picker
 
@@ -198,10 +206,10 @@ A model list changes without a release: Ferretry publishes the catalogs with the
 paired daemon follows them.
 
 **Publishing.** The hosted app's build (Logins' `packages/plugins/logins/scripts/publish-model-catalog.ts`, chained by `packages/app`'s `bun run build` and run by
-`pwa-pages.yaml` on every push to `main`) writes two files beside the app:
+`pwa-pages-v5.yaml` on every push to `rebuild/preview`) writes two files beside the app:
 
-- `https://ferretry.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
-- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
+- `https://ferretry-v5.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
+- `https://ferretry-v5.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
   every `packages/plugins/logins/daemon/data/models/*.yaml` as JSON, with each model's price moved into `prices` (§ Prices),
   the catalogs with a newer half in `catalogsV2` and a trimmed models.dev snapshot in `suggestions` (§ Suggestions).
 
@@ -215,7 +223,7 @@ so `catalog/models.json` carries the same Ed25519 signature the app's own files 
 - **both equal** — nothing else is downloaded;
 - **different, or no digest** — it reads `catalog/models.json`, `release-manifest.json` and `release-manifest.sig`,
   and takes the catalog only if the signature verifies with the release key compiled into the daemon
-  (`packages/pwa/release-signing-key.pub`) and the signed list names the catalog's exact SHA-256. A
+  (`packages/app/release-signing-key.pub`) and the signed list names the catalog's exact SHA-256. A
   catalog in it that does not check is left out on its own; anything else wrong refuses the whole
   update, and the catalog held — or the built-in one — stays in effect.
 
@@ -224,6 +232,9 @@ A taken catalog and its exact signed release list, signature and catalog bytes a
 either curated catalogs or discovery. Missing or invalid proof is refused with a reason; built-in catalogs remain
 available. The daemon then republishes the fleet, so every runtime's models, default and
 tier pins move with it.
+
+**GAP:** the 5.0 daemon keeps the catalog in `state/logins/models.json` WITHOUT its proof, so a restart refuses it and starts
+from the built-in catalogs until it has read the published one again; with no network it stays on them.
 
 **When it checks.** At boot, and then every hour (Logins' `logins.catalog-check` job, which replaced the lazy six-hour
 check a read of the catalogs used to start). `fy models refresh` checks now. A check is plain GETs with no credential and

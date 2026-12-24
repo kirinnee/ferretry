@@ -209,10 +209,10 @@ export const profileDisplayName = (name: string): string => {
   }
   const standard = /^ferretry-(claude-code|claude|codex)$/u.exec(name);
   if (standard?.[1] !== undefined) return `Ferretry standard for ${standard[1] === 'codex' ? 'Codex' : 'Claude'}`;
-  const pinned = /^ferretry-(claude-code|claude|codex)-pinned-(.+)$/u.exec(name);
+  const pinned = /^ferretry-(claude-code|claude|codex)-pinned-(.+?)(-own)?$/u.exec(name);
   return pinned?.[1] === undefined || pinned[2] === undefined
     ? name
-    : `Ferretry standard for ${pinned[1] === 'codex' ? 'Codex' : 'Claude'}, pinned to ${pinned[2]}`;
+    : `Ferretry standard for ${pinned[1] === 'codex' ? 'Codex' : 'Claude'}, pinned to ${pinned[2]}${pinned[3] === undefined ? '' : " (this machine's own)"}`;
 };
 
 /**

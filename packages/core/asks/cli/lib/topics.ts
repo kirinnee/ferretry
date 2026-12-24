@@ -4,6 +4,11 @@ import {
   AgendaCreateSchema,
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
+  ItemCreateSchema,
+  ItemReplaceSchema,
+  type ItemPage,
+  NOT_NEEDED,
+  itemOfRead,
   MAX_OBJECT_FILE_BYTES,
   TopicCreateSchema,
   TopicBodySchema,
@@ -30,6 +35,21 @@ const ChangePreviousSchema = z.object({
   agenda: z.unknown().optional(),
 });
 const ReadAgendaSchema = AgendaBodySchema.omit({ rounds: true }).extend({ rounds: z.array(AgendaRoundSchema) });
+
+/** One row of the topic list, as far as `topic ls` reads it: `from` / `raiser` say whose it is. */
+interface TopicRow {
+  readonly id: string;
+  readonly title: string;
+  readonly from?: string;
+  readonly raiser?: string;
+}
+
+/** How many topics that are not the ferret's own `topic ls` names (an item goes only on a topic it made, but "look first" needs the titles). */
+const SHOWN_OTHERS = 20;
+
+/** The page `topic ls` asks for (the route's most), and the most pages it reads before it says the list goes on. */
+const LIST_PAGE = 200;
+const MAX_LIST_PAGES = 50;
 
 /** The daemon calls the two objects' verbs need; the controller never sees a status code. */
 export interface TopicsClient {
@@ -59,11 +79,18 @@ export class TopicsController {
     private readonly client: TopicsClient,
     private readonly io: TopicsIo,
     private readonly owner = true,
+    /** The ferret this `fy` runs inside (`FY_SESSION_ID`): `topic ls` puts its own topics first. Absent at the owner's terminal. */
+    private readonly ferret?: string,
   ) {}
 
-  async newTopic(file: string | undefined): Promise<void> {
+  async newTopic(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = await this.#document(file, 'topic new --file <path | ->');
-    const wrapped = wrap(document, 'topic');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different topic>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    const wrapped: unknown = distinct
+      ? { ...(wrap(document, 'topic') as object), newItem: { reason: (reason as string).trim() } }
+      : wrap(document, 'topic');
     this.#made('topic', await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
   }
 
@@ -130,15 +157,76 @@ export class TopicsController {
   }
 
   async listTopics(): Promise<void> {
+    if (this.ferret !== undefined) return await this.#listOwnTopics(this.ferret);
     const page = (await this.client.call('GET /v1/topics')) as {
       rows: readonly { id: string; title: string; state: string }[];
     };
     this.io.success(page.rows.length === 0 ? 'no topics' : page.rows.map(row => `${row.id}  ${row.title}`).join('\n'));
   }
 
-  async newAgenda(file: string | undefined): Promise<void> {
+  /**
+   * `topic ls` inside a ferret: its own open topics first, each with the items open on it, then the newest few that are someone else's and how many more.
+   * The list route has no "mine" filter and is left as it is, so every page is read here and the rows are told apart by who raised them.
+   */
+  async #listOwnTopics(ferret: string): Promise<void> {
+    const mine: TopicRow[] = [];
+    const theirs: TopicRow[] = [];
+    let others = 0;
+    let more = false;
+    let cursor: string | undefined;
+    for (let pages = 0; ; pages++) {
+      if (pages === MAX_LIST_PAGES) {
+        more = true;
+        break;
+      }
+      const page = (await this.client.call('GET /v1/topics', {
+        query: { limit: String(LIST_PAGE), ...(cursor === undefined ? {} : { cursor }) },
+      })) as { rows: readonly TopicRow[]; next?: string | null };
+      for (const row of page.rows) {
+        if (row.from === ferret || row.raiser === ferret) mine.push(row);
+        else {
+          // The route lists newest first, so the first ones met are the newest.
+          if (theirs.length < SHOWN_OTHERS) theirs.push(row);
+          others += 1;
+        }
+      }
+      if (page.next === undefined || page.next === null) break;
+      cursor = page.next;
+    }
+    const lines: string[] = [];
+    if (mine.length === 0)
+      lines.push('Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)');
+    else {
+      lines.push('Yours:');
+      for (const topic of mine) {
+        lines.push(`${topic.id}  ${topic.title}`);
+        const read = (await this.client.call('GET /v1/agendas', { query: { topic: topic.id, state: 'open' } })) as {
+          agendas: readonly { id: string; title: string; action: string }[];
+          next?: string;
+        };
+        if (read.agendas.length === 0) lines.push('  no open items');
+        for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}`);
+        if (read.next !== undefined)
+          lines.push(`  more: fy topic agenda ls --topic ${topic.id} --state open --before ${read.next}`);
+      }
+    }
+    if (theirs.length > 0) {
+      lines.push('Not yours (newest first):');
+      for (const topic of theirs) lines.push(`${topic.id}  ${topic.title}`);
+    }
+    if (others > theirs.length) lines.push(`${others - theirs.length} more that are not yours`);
+    if (more) lines.push('the list goes on: more topics exist than were read');
+    this.io.success(lines.join('\n'));
+  }
+
+  async newAgenda(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = await this.#document(file, 'topic agenda new --file <path | ->');
-    const wrapped = wrap(document, 'agenda');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different agenda>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    const wrapped: unknown = distinct
+      ? { ...(wrap(document, 'agenda') as object), newItem: { reason: (reason as string).trim() } }
+      : wrap(document, 'agenda');
     this.#made('agenda', await this.#send('POST /v1/agendas', this.#parse(AgendaCreateSchema, wrapped, file)));
   }
 
@@ -158,9 +246,11 @@ export class TopicsController {
     );
   }
 
-  async putAgenda(id: string, file: string | undefined): Promise<void> {
+  async putAgenda(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
     const document = await this.#document(file, `topic agenda put ${id} --file <path | ->`);
-    const body = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
+    const written = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
+    const body =
+      stillTrue.length === 0 ? written : { ...written, stillTrue: [...(written.stillTrue ?? []), ...stillTrue] };
     this.#put(id, await this.#send('PUT /v1/agendas/:id', body, { id }));
   }
 
@@ -233,6 +323,96 @@ export class TopicsController {
     this.io.success(`${id} answered${sent.until === undefined ? '' : `, back on ${sent.until}`}`);
   }
 
+  // ─── items (plan number 4): `fy agenda add --file`, `fy agenda put --file`, `fy agenda show --yaml` of an item ──────────────────────────────
+
+  /** `fy agenda add --file f`: a ferret writes an item (a file with `type:` and `topic:` or `newTopic:`); the daemon projects it. */
+  async addItem(file: string | undefined, distinct = false, reason?: string): Promise<void> {
+    const document = await this.#document(file, 'agenda add --file <path | ->');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different question>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    if (document === null || typeof document !== 'object' || !('type' in document))
+      throw new Error(
+        `${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it) and \`topic: A12\` or \`newTopic: "<title>"\`: ${ITEM_HELP}`,
+      );
+    const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
+    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
+    this.io.success(`item ${made.id ?? ''} created on ${made.topic ?? 'its topic'} (${made.etag ?? ''})`);
+  }
+
+  /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
+  async putItem(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
+    const document = await this.#document(file, `agenda put ${id} --file <path | ->`);
+    const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
+    const written = this.#parse(
+      ItemReplaceSchema,
+      { etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) },
+      file,
+    );
+    const result = await this.#sendItem('PUT /v1/agendas/:id', written, { id }).catch((error: unknown) => {
+      // An ask of an older kind (a choice, a yes-or-no …) is not an agenda: it is never written as an item.
+      if (error instanceof Error && /not found/iu.test(error.message) && !/older than this fy/u.test(error.message))
+        throw new Error(
+          `there is no item ${id}: check the number (an ask of an older kind, a choice or a yes-or-no, is no item and is never written as one: add a new item with \`fy agenda add --file f\`)`,
+        );
+      throw error;
+    });
+    this.#put(id, result);
+    if (result.hadTicked !== undefined && result.hadTicked.length > 0)
+      this.io.success(
+        `he had ticked: ${result.hadTicked.map(words => `«${words}»`).join(', ')} (no longer ticked: taken out or reworded)`,
+      );
+    if (result.detailChanged !== undefined && result.detailChanged.length > 0)
+      this.io.success(
+        `his tick stays on a step whose detail changed: ${result.detailChanged.map(words => `«${words}»`).join(', ')}`,
+      );
+  }
+
+  /**
+   * `fy agenda show <id> --yaml` for an item that has a page: the item as the one file to edit, with the etag, and his ticks as a comment (never
+   * a key: a file never carries ticks). Returns false for any other agenda, which the caller shows as it always did.
+   */
+  async showItemYaml(id: string): Promise<boolean> {
+    const read = (await this.client.call('GET /v1/agendas/:id', { params: { id } }).catch(() => undefined)) as
+      | {
+          etag: string;
+          topic: string;
+          agenda: Parameters<typeof itemOfRead>[0]['agenda'];
+          page?: ItemPage;
+        }
+      | undefined;
+    if (read?.page === undefined) return false;
+    const item = itemOfRead({ topic: read.topic, agenda: read.agenda, page: read.page });
+    this.io.success(
+      documentYaml({ etag: read.etag, ...(item as Record<string, unknown>) }, [
+        `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
+        `Say every part every time. A part that is not useful this time: write ${NOT_NEEDED}. The first sentence of need is always in view: keep it under 45 characters.`,
+        ...ticksComment(read.page),
+        'Never write ticks: they are his.',
+      ]),
+    );
+    return true;
+  }
+
+  async #sendItem(
+    route: string,
+    body: unknown,
+    params?: Record<string, string>,
+  ): Promise<{
+    readonly id?: string;
+    readonly etag?: string;
+    readonly topic?: string;
+    readonly changed?: boolean;
+    readonly hadTicked?: readonly string[];
+    readonly detailChanged?: readonly string[];
+  }> {
+    try {
+      return (await this.#send(route, body, params)) as never;
+    } catch (error) {
+      throw olderDaemon(error);
+    }
+  }
+
   // ─── private ────────────────────────────────────────────────────────────────────────────────────────────────
 
   async #document(path: string | undefined, usage: string): Promise<unknown> {
@@ -300,4 +480,34 @@ function withoutReplies(document: unknown): unknown {
       }),
     },
   };
+}
+
+/** What a ferret reads when its file has no `type`: the one sentence of how an item is written. */
+const ITEM_HELP =
+  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters.';
+
+/** His ticks as comment lines: which steps are done and which are open, in the round they belong to. */
+export function ticksComment(page: ItemPage): readonly string[] {
+  const steps = page.steps ?? [];
+  if (steps.length === 0) return [];
+  const done = steps.filter(step => Object.hasOwn(page.ticks.done, step.id)).map(step => step.id);
+  const open = steps.filter(step => !Object.hasOwn(page.ticks.done, step.id)).map(step => step.id);
+  return [
+    `His ticks, round ${page.ticks.round}: done ${done.length === 0 ? 'none' : done.join(', ')}; open ${open.length === 0 ? 'none' : open.join(', ')}.`,
+  ];
+}
+
+/**
+ * A daemon from before items takes none of this: its strict body refuses the key. Said plainly, so a new `fy` never shows a raw schema error
+ * for what is only an old daemon.
+ */
+function olderDaemon(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/unrecognized key/iu.test(message) && /\bitem\b/u.test(message))
+    return new Error(
+      'this daemon is older than this fy and does not take items yet: update the daemon (`fy daemon update`), then write the item again',
+    );
+  if (/not found|404/iu.test(message) && /ticks/u.test(message))
+    return new Error('this daemon is older than this fy and has no ticks yet: update the daemon (`fy daemon update`)');
+  return error;
 }

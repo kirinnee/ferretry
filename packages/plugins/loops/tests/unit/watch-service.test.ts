@@ -4,7 +4,6 @@ import { err } from '@ferretry/std';
 import { MAX_WATCHES } from '../../contract/index.ts';
 import { LoopsStoreError } from '../../daemon/lib/store.ts';
 import type { Asker } from '../../daemon/lib/watch/approval.ts';
-import { specDigest } from '../../daemon/lib/watch/approval.ts';
 import { WatchService } from '../../daemon/lib/watch/service.ts';
 import type { WatchStore } from '../../daemon/lib/watch/store.ts';
 import { spec, T0, timerRig } from '../support/watch-rig.ts';
@@ -22,8 +21,10 @@ async function serviceRig(wrap: (store: WatchStore) => WatchStore = store => sto
     clock: r.time.clock,
     github: undefined,
     resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
+    folderOf: r.folderOf,
     abort: () => undefined,
     started: task => void started.push(task),
+    taskEnd: r.taskEnd,
   });
   return { ...r, service, started };
 }
@@ -56,10 +57,48 @@ describe('the watch service refuses with a sentence', () => {
     const watch = spec();
     const r = await serviceRig(store => overriding(store, { approve: async () => 'stale' }));
     await r.start('F1', watch, false);
-    const refused = await refusal(r.service.approve(OWNER, 'req-2', 'F1', { digest: specDigest(watch) }));
+    const { digest } = await r.service.show('F1');
+    const refused = await refusal(r.service.approve(OWNER, 'req-2', 'F1', { digest }));
     expect(refused.status).toBe(409);
     expect(refused.message).toBe("F1's watch is not running");
     expect((await r.store.get('F1'))?.approvedDigest).toBeNull();
+  });
+});
+
+describe('a watch ends with its task, so none starts on a task that is over', () => {
+  for (const how of ['dropped', 'done', 'superseded'] as const)
+    test(`a start on a ${how} task is refused in words and stores nothing`, async () => {
+      const r = await serviceRig();
+      r.endTask('F1', how);
+      const refused = await refusal(r.service.start(OWNER, 'req-1', 'F1', { spec: spec() }));
+      expect(refused.status).toBe(409);
+      expect(refused.message).toBe(
+        `F1 ${how === 'done' ? 'is done' : `was ${how}`}, and a watch ends with its task: start it on a task that is still open.`,
+      );
+      expect(await r.store.get('F1')).toBeUndefined();
+      expect(r.started).toEqual([]);
+    });
+
+  for (const mode of ['off', 'throws'] as const)
+    test(`a Board that is ${mode} starts the watch as before`, async () => {
+      const r = await serviceRig();
+      r.endTask('F1', 'dropped');
+      r.setBoard(mode);
+      await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
+      expect((await r.store.get('F1'))?.state).toBe('active');
+    });
+
+  test('a task whose plan was replaced (it rests) is open: a watch starts on it', async () => {
+    const r = await serviceRig();
+    r.endTask('F1', 'rests');
+    await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
+    expect((await r.store.get('F1'))?.state).toBe('active');
+  });
+
+  test('a task that is still open starts as before', async () => {
+    const r = await serviceRig();
+    await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
+    expect(r.started).toEqual(['F1']);
   });
 });
 

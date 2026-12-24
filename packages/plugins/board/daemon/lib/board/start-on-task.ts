@@ -39,13 +39,45 @@ import { mergeTargetBrief, type StackedOn } from '../work/stack.ts';
 import { BoardError } from './errors.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 
+/** The most a session's title holds: `FerretTitleSchema` counts `.length` (UTF-16 units), not signs. */
+const TITLE_UNITS = 120;
+
+/**
+ * The task's title as a session title: cut after whole characters (graphemes) until it is at most {@link TITLE_UNITS} units long
+ * (never through the middle of an emoji), then trimmed. `undefined` when nothing is left: the session then has no title.
+ */
+export function sessionTitleOf(title: string): string | undefined {
+  let kept = '';
+  // Whole visible characters (a family emoji or a flag is several signs joined, and stays whole or goes whole).
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(title)) {
+    if (kept.length + segment.length > TITLE_UNITS) break;
+    kept += segment;
+  }
+  const trimmed = kept.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+/**
+ * What the board asks Ferrets for when he starts a ferret on a task: no `name` (the ferret gets a free callsign like any other
+ * start; a title is never a callsign), and the task's title as the session's TITLE when one is left after the cut.
+ */
+export function ferretStartOf(input: { readonly folder: string; readonly prompt: string; readonly title: string }) {
+  const title = sessionTitleOf(input.title);
+  return {
+    folder: input.folder,
+    prompt: input.prompt,
+    by: 'board' as const,
+    ...(title === undefined ? {} : { options: { title } }),
+  };
+}
+
 /** What a new ferret on a task is started with: all of it the daemon's decision, none of it the client's. */
 export interface NewFerretOnTask {
   readonly card: TaskView;
   /** The task's project's folder. */
   readonly folder: string;
-  /** What the session is called. */
-  readonly name: string;
+  /** The session's TITLE: the task's title, free-form. The ferret gets a free callsign of its own; a title is never a callsign. */
+  readonly title: string;
   /** The brief built from the task. */
   readonly prompt: string;
 }
@@ -57,6 +89,8 @@ export interface StartOnTaskPorts {
    * stacked on with where its PR goes once that one merged. Absent, or an unreadable section, tells the ferret nothing.
    */
   mergeTargetOf?(id: TaskId): Promise<{ readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] }>;
+  /** Why the task stays in New once a ferret holds it (the one sentence of the Work rules), else `undefined`. */
+  heldIn?(id: TaskId): Promise<string | undefined>;
   /** The folder the task's project is registered at; `undefined` for a project with none (Unfiled). */
   folderOf(task: TaskView): Promise<string | undefined>;
   /** Every ferret that is alive on this machine, with the task it is working on (`null`: none). */
@@ -156,6 +190,7 @@ export function startOnTaskBrief(
   task: TaskView,
   bin: string,
   target: { readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] } = { repos: [], stacked: [] },
+  held?: string,
 ): string {
   const ref = formatTaskRef(task);
   return [
@@ -174,7 +209,9 @@ export function startOnTaskBrief(
     focusTaskBrief(task),
     ...mergeTargetBrief(target.repos, target.stacked),
     '',
-    `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
+    held !== undefined
+      ? `The daemon assigned ${ref} to you; it stays in New and nothing moves it yet. ${held} \`${bin} task note\` adds progress.`
+      : `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
   ].join('\n');
 }
 
@@ -216,8 +253,8 @@ export async function startOnTask(
       launched = await ports.start({
         card: task,
         folder,
-        name: task.title,
-        prompt: startOnTaskBrief(task, ports.bin, await ports.mergeTargetOf?.(id)),
+        title: task.title,
+        prompt: startOnTaskBrief(task, ports.bin, await ports.mergeTargetOf?.(id), await ports.heldIn?.(id)),
       });
     } catch (error) {
       if (error instanceof TaskStartRefused)

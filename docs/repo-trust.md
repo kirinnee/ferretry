@@ -54,7 +54,7 @@ proofs are `packages/plugins/mcp/tests/integration/repo-files-real.test.ts` and
   unpinned: all three reached the model; pinned: none did), and `--add-dir` does not bring them back. A `--plugin-dir` folder
   does: all three reached the model as a plugin, and no live project hook ran.
 - _Codex._ A repository's `.codex/hooks.json` hook does **not** run: Codex runs a hook only after its own hook trust (`[hooks.state]`),
-  which a ferret never gives (the Warden declines "Hooks need review", [harness-dialogs.md](harness-dialogs.md)). A repository's
+  which a ferret never gives to a repository's hook (only Ferretry's own four are approved; the Warden declines "Hooks need review", [harness-dialogs.md](harness-dialogs.md)). A repository's
   `.codex/rules/*.rules` file **does** run: a rule that says `allow` let `touch ran.txt` run in a read-only sandbox in a trusted
   folder. Only an untrusted folder turns the rules off, and that stops the ferret on the "Open restricted" screen no key answers.
   **No flag or configuration key of an interactive Codex points its rules at another file or turns the project's off**: the TUI
@@ -78,6 +78,35 @@ read. An approved (or empty) reading adds a `project-settings` launch part carry
    `.claude/rules` still load;
 4. for a **trusted** repository only ([below](#what-a-repository-loads-and-when)), passes `--plugin-dir=<ferret home>/repo-content`:
    the repository's own `.claude/skills`, `agents` and `commands`, copied there at the launch.
+
+**Path rules in the pin.** A deny or ask rule of a path tool (`Read`, `Edit`) whose path starts with ONE slash (`Read(/private/**)`) names the **working folder** live
+(measured, also when it stands in the main checkout's `settings.local.json` or a repository root's, seen from a subfolder), but the pin's
+settings file sits in the ferret's home, where it would name nothing: so the pin writes it as `Read(//<working folder>/private/**)`
+(a backslash before a `*`, `[` or `]` in the folder's own name; a `?` is left bare, which also denies a folder one letter apart, the safe direction). It only
+tightens: `allow` is untouched (a one-slash allow stays without effect in a ferret, as before), what is shown and approved stays as the files say, and
+a folder name with a backslash or a control sign, where such a rule is really there, refuses the start with a sentence naming the rule. Only `Read` and
+`Edit` rules take a path (measured: `Write`, `NotebookEdit`, `MultiEdit`, `Glob` and `Grep` rules block nothing); `sandbox.filesystem` was not measured.
+
+**Joining the files.** Live, Claude reads each settings file on its own; the pin joins them into one file, and (measured, real Claude 2.1.327 and 2.1.353) that
+changes three things, so the pin settles them first: (1) an exception rule (`Read(!private/open.txt)`, `Edit(!...)`, in any spelling of the path)
+opens only what its OWN file denies live, but joined it opens what another file denies, so when two or more documents hold deny or ask rules (of
+any tool), the exception rules of every document are left out — with one such document the pin is exactly what live is. The one case that
+becomes stricter than live is a file with its own deny plus exception beside a second file that also denies or asks something; never looser.
+(2) The join keeps the first of equal rules but live the last counts, so each list keeps its last copy (one pass, so a very long list costs
+no more than its length). (3) A value of the wrong shape in one file replaces the other file's value (a `sandbox` or `env` that is no object,
+a `deny` that is no list: the other file's own is lost) or stops Claude making any call (a `model` that is no text, a `permissions`, `deny`,
+`ask` or `allow` of the wrong shape, a hook group or handler of the wrong shape: a `matcher` or `if` that is no text, a `timeout` that is no
+number, a handler of a type that is none of command, http, mcp_tool, prompt and agent, or one without the text its type needs: `command`, `url`, `server` and
+`tool`, `prompt`; a `timeout` of 0 or below, which live skips too), so it is left out of the pin: at every depth, a value that is no object never replaces an
+object and one that is no list never replaces a list (only a file's own keys count: a key named `__proto__` is an ordinary key), and the fields
+whose shape is known are checked on their own, also when no other file holds them: `env`, `sandbox`, `sandbox.filesystem` and `sandbox.network` are
+objects, `sandbox.filesystem.denyRead` and `denyWrite` and `permissions.additionalDirectories` are lists of text, so a broken one — alone, or in a lower
+file — neither stops the launch nor pushes out the real one of a higher file. Only the fields named here are checked; any other field is still open (a later row). Where live skips a hook of the
+wrong shape the pin leaves exactly it out (measured); a good handler of each of the five types stays as it is, and so does
+a rule text Claude skips by itself (measured on 2.1.327 and 2.1.353: a malformed or lower-case rule, `Bash(:*)`, `(x)`, an escaped or plain bracket
+changes nothing). A document that lost anything for its shape does not carry its `allow` either. What a person is shown and approves is of the
+files as they are. Whatever is left out is said to the ferret (the start instruction) and in one log line, by file name, a number and a fixed
+field word (`permissions`, `hooks`, `model`, `env`, `sandbox`, or "a setting"), never a rule or a value or a name from the repository.
 
 A repository with nothing to approve is pinned too (to its documents as read). A launch whose files cannot be read, or are not
 approved, is **refused**: it is never started on the live files. The documents live in the launch's memory and in the ferret's home
@@ -158,12 +187,33 @@ the gate (start, resume, restart, revive; it is a required `launch.parts` source
 from an optional source is skipped). Then, at once:
 
 1. the ferret is remembered as waiting for **that repository and that digest** (`state/mcp/catalog.json`, `waiting`);
-2. ONE agenda ask is raised about the ferret (one per repository and digest), naming each file and showing each command in full;
+2. ONE agenda ask is raised about the ferret (one per repository and digest): a short title naming the topic (`Approve 3 commands in app`) and a plain reason. The ask page draws the approval itself, in the place of the generic Approve / Reject (which would approve nothing): it reads the ferret's files now, shows every entry in full at once, and its button approves exactly the digest it shows — the same route, passkey step-up and one gate as the panel. If the files changed since the ask was raised it says so and shows what they say now; if the files cannot be read it shows the ask's own list as text and offers no approve. Declining is the page's own Not needed (Skip leaves it open). The inbox row says Review and opens the page, and a generic Approve or Reject that arrives anyway (an older app, the command line) is refused with that sentence: the ask stays open;
 3. the ferret's MCP panel shows the same one line with **Review** and the approve button.
 
-The tap claims, **in one write, only the waiting ferrets of that repository and that digest** and starts them by themselves
-(Ferrets' resume, as the person who approved). A ferret that did not start goes back to waiting; an ask is closed only after every
+**An ask does not outlive its reason.** On every `ferret.changed` of a ferret that waits, the row and its ask go (the ask closes as `approved`, noted "Approved. Nothing waits for it any more.", when the owner's approval for those files stands, else as `withdrawn` with a plain note; the approval is read in the same write that takes the row away) when the ferret is gone or archived; when a person stopped it (its end cause is `stopped` — a REFUSED start ends `start_failed`, exactly when the ask is needed, so a failed ferret keeps it); or when it runs with its files approved (started some other way). New files that raise a second ask for the same ferret close the first. The check reads the ferret's state and files now, never the event's words. A daemon restart does not sweep rows of ferrets that vanished while it was down.
+
+The tap claims, **in memory, only the waiting ferrets of that repository and that digest** and starts them by themselves
+(Ferrets' resume, as the person who approved). The row stays in `waiting` until the ferret started, so a daemon that dies between the
+claim and the start loses nothing. A ferret that did not start keeps its row; an ask is closed only after every
 ferret that waited on it started. Approving one branch never starts, or closes the ask of, another branch that waits for other files.
+
+**A start refused too early is tried again by itself.** Right after a restart Ferrets may refuse the resume ("no runtime … exists",
+"its models are not ready yet"). Such a refusal comes with the code `refused` and **before anything is written to the ferret** (no
+pane, no cause, no state change); only that is retried, by ONE loop for all waiting rows: pauses of 2, 5, 10, 20, 30, 30 … seconds, for
+at most 3 minutes from the approval (or the boot) by the loop's own count AND by the wall clock (it gives up when it was armed more than
+5 minutes ago or the clock went back: a laptop that slept never goes on trying later), ended when the daemon stops. Any other answer, or a refusal after which the
+ferret's state or launch count moved, is never tried again by itself: the person's button starts it. **Before every try** all of it
+is judged again: the approval still stands for exactly that key and digest; the row still waits; the person has not skipped the ask or said it is not
+needed (the row goes), nor put it off with Later (the tries end but the row STAYS, so the button works when the ask comes back); an ask that
+cannot be read is NOT started; a ferret Ferrets does not know yet (its records still load) is never taken for gone: it is tried again, and a
+ferret really removed or archived is withdrawn by its own change; a change event never withdraws a row whose own start is running; the ferret is stopped, not on purpose, its last end is still the
+refused start and nothing was written to it since (a ferret started by hand is never started a second time). The gate stays in
+front of every launch. The log keeps one line per outcome, `repo files: <ferret id> <word>`, the word from a closed list
+(`retrying`, `started`, `gave-up`, `needs-you`, `revoked`, `changed-files`, `skipped`, `put-off`, `ask-unreadable`, `stopped`, `running`,
+`moved-on`, `too-old`), never a refusal's text or a path. A boot tries only rows whose approval is 0 to 15 minutes old (a date in the future, or one that cannot be read, is not young); an
+older one waits for the button, so a ferret never wakes days later by itself. The approve answer never waits for the loop. On the ask's
+page, where the files are already approved and the ask is still open (so a ferret waits), **Start the waiting ferret** presses the
+same approve (same digest, `changed: false`): no route and no field of its own.
 
 ## Declared gaps
 
@@ -213,7 +263,7 @@ surfaces above. The in-tree engines' instruction/skill text remains outside the 
 - **Codex hooks the owner would want.** There is no way yet to give a ferret a repository's Codex hook: Ferretry would have to write
   the hook's trust hash. Until then it never runs.
 - **Rules in a folder above the ferret's** are not read (they are untrusted for Codex), so they are not gated either.
-- **Claude 2.1.327 is the measured version.** The sources and the pin were measured on it; another version is another measurement.
+- **Claude 2.1.327 is the measured version, and the pin rows were repeated on 2.1.353.** The sources were measured on 2.1.327; another version is another measurement.
 
 ## Kiro's repository surface
 
