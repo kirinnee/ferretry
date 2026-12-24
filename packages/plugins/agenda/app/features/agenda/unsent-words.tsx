@@ -13,8 +13,8 @@ import { Button } from '@ferretry/app';
 import { useMemo, useState } from 'react';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
-import { type FormField, formReply, readKept } from '../../lib/form-values.ts';
-import { currentRound, itemPageOf } from '../../lib/item-page.ts';
+import { type FormField, keptQuestions, readKept, unchangedFieldIds } from '../../lib/form-values.ts';
+import { currentRound } from '../../lib/item-page.ts';
 import { itemDraftKey } from './item/item-sections.tsx';
 
 /** One question and what was typed for it. */
@@ -26,19 +26,26 @@ export interface UnsentLine {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** The long form's kept entry: its form, and the long texts that left their question. */
-const longEntry = (raw: string): { readonly form: string; readonly wrote: readonly UnsentLine[] } => {
+/** The long form's kept entry: its form, the titles it was answered under, and the long texts that left their question. */
+const longEntry = (
+  raw: string,
+): { readonly form: string; readonly titles: Readonly<Record<string, string>>; readonly wrote: readonly UnsentLine[] } => {
   try {
     const body: unknown = JSON.parse(raw);
-    if (!isRecord(body) || typeof body.form !== 'string') return { form: '', wrote: [] };
+    if (!isRecord(body) || typeof body.form !== 'string') return { form: '', titles: {}, wrote: [] };
+    const titles = Object.fromEntries(
+      Object.entries(isRecord(body.titles) ? body.titles : {}).filter(
+        (pair): pair is [string, string] => typeof pair[1] === 'string',
+      ),
+    );
     const wrote: UnsentLine[] = [];
     if (isRecord(body.wrote))
       for (const each of Object.values(body.wrote))
         if (isRecord(each) && typeof each.title === 'string' && typeof each.text === 'string' && each.text !== '')
           wrote.push({ title: each.title, text: each.text });
-    return { form: body.form, wrote };
+    return { form: body.form, titles, wrote };
   } catch {
-    return { form: '', wrote: [] };
+    return { form: '', titles: {}, wrote: [] };
   }
 };
 
@@ -51,27 +58,33 @@ const takenOf = (round: AgendaRound): Readonly<Record<string, unknown>> => {
   return isRecord(values) ? values : {};
 };
 
-const said = (value: string | readonly string[]): string => (typeof value === 'string' ? value : value.join(', '));
-const sameWords = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** Whether what the machine took for a field is what he had typed or picked: a text trimmed, a list of picks in any order. */
+const sameAnswer = (taken: unknown, answer: string): boolean =>
+  Array.isArray(taken)
+    ? taken.map(String).sort().join(', ') === answer.split(', ').sort().join(', ')
+    : typeof taken === 'string' && taken.trim() === answer;
 
 /** The lines to show, pure: what was typed here, left out where the machine took exactly that. */
 const unsentLines = (input: {
   readonly fields: readonly FormField[];
-  readonly titles: Readonly<Record<string, string>>;
-  readonly kept: readonly string[];
+  /** Each kept form (the short form's draft, the long form's) with the titles it was answered under, when it has them. */
+  readonly kept: readonly { readonly text: string; readonly titles: Readonly<Record<string, string>> }[];
   readonly wrote: readonly UnsentLine[];
   readonly taken: Readonly<Record<string, unknown>>;
 }): readonly UnsentLine[] => {
   const lines: UnsentLine[] = [];
   const seen = new Set<string>();
-  for (const text of input.kept) {
-    const draft = readKept(text)?.draft;
-    if (draft === undefined) continue;
-    for (const [id, value] of Object.entries(formReply(input.fields, draft).values)) {
-      if (seen.has(id) || sameWords(input.taken[id], value)) continue;
-      seen.add(id);
-      const field = input.fields.find(each => each.id === id);
-      lines.push({ title: input.titles[id] ?? field?.label ?? id, text: said(value) });
+  for (const entry of input.kept) {
+    const kept = readKept(entry.text);
+    if (kept === undefined) continue;
+    const stayed = unchangedFieldIds(input.fields, kept);
+    // The question and the words are the ones he saw and typed, from the kept entry itself; a line is left out as "taken" only when that
+    // question is still the same one (a reworded "Delete it?" turned "Keep it?" must never turn his Yes around, nor count as taken).
+    for (const each of keptQuestions(kept)) {
+      if (seen.has(each.id)) continue;
+      if (stayed.has(each.id) && sameAnswer(input.taken[each.id], each.answer)) continue;
+      seen.add(each.id);
+      lines.push({ title: entry.titles[each.id] ?? each.question, text: each.answer });
     }
   }
   for (const each of input.wrote) if (!lines.some(line => line.text === each.text)) lines.push(each);
@@ -109,11 +122,12 @@ export function UnsentWords({
   const lines = useMemo(() => {
     if (hidden) return [];
     const long = longEntry(keys.long === undefined ? '' : peekKept(owner, keys.long));
-    const page = round === undefined ? undefined : itemPageOf(round);
     return unsentLines({
       fields: round?.action.type === 'form' ? round.action.fields : [],
-      titles: Object.fromEntries((page?.sections ?? []).map(section => [section.id, section.title])),
-      kept: [keys.form === undefined ? '' : peekKept(owner, keys.form), long.form],
+      kept: [
+        { text: keys.form === undefined ? '' : peekKept(owner, keys.form), titles: {} },
+        { text: long.form, titles: long.titles },
+      ],
       wrote: long.wrote,
       taken: round === undefined ? {} : takenOf(round),
     });
