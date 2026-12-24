@@ -6468,6 +6468,7 @@ async function s63(rig: Rig, w: World): Promise<void> {
       const dir = join(PROJECT, 'walkedit');
       mkdirSync(dir, { recursive: true });
       const fileName = 'notes.md';
+      const parts = process.env.MW_S63_PARTS ?? 'files,ferret,terminal';
       const file = join(dir, fileName);
       const original = ['# Walk notes', 'line one stays', 'line two stays', 'line three stays', ''].join('\n');
       writeFileSync(file, original);
@@ -6527,7 +6528,9 @@ async function s63(rig: Rig, w: World): Promise<void> {
           return '(unreadable)';
         }
       };
-      if (!(await openFile())) {
+      if (!parts.includes('files')) {
+        pressedLine('FILES: skipped in this run (MW_S63_PARTS)');
+      } else if (!(await openFile())) {
         note(
           `FILES: NOT TESTED, walkedit/${fileName} not in the Files tree: ${flat(
             await p.page
@@ -6732,170 +6735,220 @@ async function s63(rig: Rig, w: World): Promise<void> {
         await conflictRound('theirs');
         await conflictRound('merge');
       }
-      // ── (2) THE FERRET ───────────────────────────────────────────────────────────────────────────────────
-      await go(p, m, chatPath(id), 5000);
-      await dismissNotNow(p);
-      const box = (): ReturnType<typeof p.page.getByRole> => p.page.getByRole('textbox').last();
-      const typeAndSend = async (words: string, how: 'arrow' | 'interrupt'): Promise<string> => {
-        await box()
-          .click()
-          .catch(() => undefined);
-        await box()
-          .fill('')
-          .catch(() => undefined);
-        await box()
-          .fill(words)
-          .catch(() => undefined);
-        await sleep(400);
-        const sel = how === 'arrow' ? '[data-composer-send]' : '[data-composer-interrupt]';
-        const present =
-          (await p.page
+      ferret: {
+        if (!parts.includes('ferret')) break ferret;
+        // ── (2) THE FERRET ───────────────────────────────────────────────────────────────────────────────────
+        await go(p, m, chatPath(id), 5000);
+        await dismissNotNow(p);
+        const box = (): ReturnType<typeof p.page.getByRole> => p.page.getByRole('textbox').last();
+        const typeAndSend = async (words: string, how: 'arrow' | 'interrupt'): Promise<string> => {
+          await p.page.keyboard.press('Escape').catch(() => undefined);
+          await sleep(300);
+          await box()
+            .click()
+            .catch(() => undefined);
+          await box()
+            .fill('')
+            .catch(() => undefined);
+          await box()
+            .fill(words)
+            .catch(() => undefined);
+          await sleep(400);
+          const sel = how === 'arrow' ? '[data-composer-send]' : '[data-composer-interrupt]';
+          const present =
+            (await p.page
+              .locator(sel)
+              .count()
+              .catch(() => 0)) > 0;
+          if (!present) return `no ${how} button on the page`;
+          const enabled = await p.page
             .locator(sel)
+            .first()
+            .isEnabled()
+            .catch(() => false);
+          await p.page
+            .locator(sel)
+            .first()
+            .click({ timeout: 4000 })
+            .catch(() => undefined);
+          return `${how} button pressed (${enabled ? 'enabled' : 'DISABLED'})`;
+        };
+        const w1 = `arrowone${String(Date.now()).slice(-5)}`;
+        const how1 = await typeAndSend(`hello ${w1}`, 'arrow');
+        await sleep(15000);
+        note(
+          `FERRET 1 Send arrow: ${how1}; the daemon recorded the send ${String(sentCount(w1))} time(s) (1 = once); the chat shows an answer naming it: ${/Done\. You said[^]*arrowone/u.test(await bodyText(p))}; box after: "${(
+            await box()
+              .inputValue()
+              .catch(() => '?')
+          ).slice(0, 40)}"`,
+        );
+        api.check(sentCount(w1) === 1, 'Send arrow: the message is recorded exactly once');
+        api.picture(await rig.shot(p, 'S63-ferret-arrow'));
+        // busy: a long call, then Interrupt & send
+        const wBusy = `busy${String(Date.now()).slice(-5)}`;
+        await typeAndSend(`SLEEP: 90 || SAY: ${wBusy}`, 'arrow');
+        await sleep(12000);
+        const busyShows =
+          (await p.page
+            .locator('[data-composer-interrupt]')
             .count()
             .catch(() => 0)) > 0;
-        if (!present) return `no ${how} button on the page`;
-        const enabled = await p.page
-          .locator(sel)
-          .first()
-          .isEnabled()
-          .catch(() => false);
-        await p.page
-          .locator(sel)
-          .first()
-          .click({ timeout: 4000 })
-          .catch(() => undefined);
-        return `${how} button pressed (${enabled ? 'enabled' : 'DISABLED'})`;
-      };
-      const w1 = `arrowone${String(Date.now()).slice(-5)}`;
-      const how1 = await typeAndSend(`hello ${w1}`, 'arrow');
-      await sleep(15000);
-      note(
-        `FERRET 1 Send arrow: ${how1}; the daemon recorded the send ${String(sentCount(w1))} time(s) (1 = once); the chat shows an answer naming it: ${/Done\. You said[^]*arrowone/u.test(await bodyText(p))}; box after: "${(
-          await box()
-            .inputValue()
-            .catch(() => '?')
-        ).slice(0, 40)}"`,
-      );
-      api.check(sentCount(w1) === 1, 'Send arrow: the message is recorded exactly once');
-      api.picture(await rig.shot(p, 'S63-ferret-arrow'));
-      // busy: a long call, then Interrupt & send
-      const wBusy = `busy${String(Date.now()).slice(-5)}`;
-      await typeAndSend(`SLEEP: 90 ${wBusy}`, 'arrow');
-      await sleep(12000);
-      const busyShows =
-        (await p.page
-          .locator('[data-composer-interrupt]')
-          .count()
-          .catch(() => 0)) > 0;
-      const stateBusy = await alive();
-      const w2 = `jumpin${String(Date.now()).slice(-5)}`;
-      const how2 = busyShows
-        ? await typeAndSend(`stop and say ${w2}`, 'interrupt')
-        : 'the Interrupt & send button was NOT on the page while it should be busy';
-      await sleep(20000);
-      note(
-        `FERRET 2 Interrupt & send: while busy (state ${stateBusy}) the button ${busyShows ? 'was on the page' : 'was NOT on the page'}; ${how2}; the daemon recorded ${w2} ${String(sentCount(w2))} time(s) and the long call's message ${String(sentCount(wBusy))} time(s); answer to the second seen: ${/You said[^]*jumpin/u.test(await bodyText(p))}; the long call now: ${flat(await bodyText(p)).includes('interrupted') ? 'said interrupted' : 'no word "interrupted" on the page'}`,
-      );
-      // Options > Interrupt turn
-      const wLong = `longrun${String(Date.now()).slice(-5)}`;
-      await typeAndSend(`SLEEP: 90 ${wLong}`, 'arrow');
-      await sleep(12000);
-      const menuOpen = async (): Promise<void> => {
-        await p.page
-          .getByRole('button', { name: 'Options' })
-          .first()
-          .click({ timeout: 4000 })
-          .catch(() => undefined);
-        await sleep(1200);
-      };
-      await menuOpen();
-      const menuText = flat(
-        await p.page
-          .locator('[role="menu"]')
-          .first()
-          .innerText()
-          .catch(() => ''),
-      );
-      const it = p.page.getByRole('button', { name: /Interrupt turn/u }).first();
-      const itThere = (await it.count().catch(() => 0)) > 0;
-      if (itThere) await it.click({ timeout: 3000 }).catch(() => undefined);
-      await sleep(8000);
-      note(
-        `FERRET 3 Options > Interrupt turn: entry ${itThere ? 'present and pressed' : 'NOT in the menu (menu: ' + menuText.slice(0, 160) + ')'}; the ferret is ${await alive()}; the composer now shows ${
-          (
+        const stateBusy = await alive();
+        const w2 = `jumpin${String(Date.now()).slice(-5)}`;
+        const how2 = busyShows
+          ? await typeAndSend(`stop and say ${w2}`, 'interrupt')
+          : 'the Interrupt & send button was NOT on the page while it should be busy';
+        await sleep(20000);
+        note(
+          `FERRET 2 Interrupt & send: while busy (state ${stateBusy}) the button ${busyShows ? 'was on the page' : 'was NOT on the page'}; ${how2}; the daemon recorded ${w2} ${String(sentCount(w2))} time(s) and the long call's message ${String(sentCount(wBusy))} time(s); answer to the second seen: ${/You said[^]*jumpin/u.test(await bodyText(p))}; the long call now: ${flat(await bodyText(p)).includes('interrupted') ? 'said interrupted' : 'no word "interrupted" on the page'}`,
+        );
+        // Options > Interrupt turn
+        const wLong = `longrun${String(Date.now()).slice(-5)}`;
+        await typeAndSend(`SLEEP: 90 || SAY: ${wLong}`, 'arrow');
+        await sleep(12000);
+        const menuOpen = async (): Promise<void> => {
+          await p.page
+            .getByRole('button', { name: 'Options' })
+            .last()
+            .click({ timeout: 4000 })
+            .catch(() => undefined);
+          await sleep(1200);
+        };
+        await menuOpen();
+        const menuText = flat(
+          await p.page
+            .locator('[role="menu"]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const it = p.page.getByRole('button', { name: /Interrupt turn/u }).first();
+        const itThere = (await it.count().catch(() => 0)) > 0;
+        if (itThere) await it.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(8000);
+        note(
+          `FERRET 3 Options > Interrupt turn: entry ${itThere ? 'present and pressed' : 'NOT in the menu (menu: ' + menuText.slice(0, 160) + ')'}; the ferret is ${await alive()}; the composer now shows ${
+            (
+              await p.page
+                .locator('[data-composer-interrupt]')
+                .count()
+                .catch(() => 0)
+            ) > 0
+              ? 'still busy (Interrupt & send visible)'
+              : 'idle'
+          }`,
+        );
+        // the HEADER's Stop: it asks first ("Yes, stop" / "Keep running"): Keep running, then Stop and Yes
+        {
+          const hs = p.page.getByRole('button', { name: /^Stop$/u }).first();
+          const hsThere = (await hs.count().catch(() => 0)) > 0;
+          if (hsThere) await hs.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(1200);
+          const head = flat(
             await p.page
-              .locator('[data-composer-interrupt]')
-              .count()
-              .catch(() => 0)
-          ) > 0
-            ? 'still busy (Interrupt & send visible)'
-            : 'idle'
-        }`,
-      );
-      // Stop ferret + confirm
-      await menuOpen();
-      const stop = p.page.getByRole('button', { name: /Stop ferret/u }).first();
-      const stopThere = (await stop.count().catch(() => 0)) > 0;
-      if (stopThere) await stop.click({ timeout: 3000 }).catch(() => undefined);
-      await sleep(1200);
-      const stopQuestion = flat(
-        await p.page
-          .locator('[role="menu"], [role="dialog"], [role="alertdialog"]')
-          .first()
-          .innerText()
-          .catch(() => ''),
-      );
-      const stateBeforeStop = await alive();
-      const confirmStop = p.page.getByRole('button', { name: /^Stop ferret$/u }).last();
-      const confirmThere = (await confirmStop.count().catch(() => 0)) > 0;
-      if (confirmThere) await confirmStop.click({ timeout: 3000 }).catch(() => undefined);
-      await sleep(8000);
-      note(
-        `FERRET 4 Stop ferret: entry ${stopThere ? 'pressed' : 'NOT found'}; the question before the confirm: "${stopQuestion.slice(0, 220)}"; confirm ${confirmThere ? 'pressed' : 'NOT found'}; state ${stateBeforeStop} -> ${await alive()}; page: "${(await pageWords(160)).slice(0, 160)}"`,
-      );
-      api.picture(await rig.shot(p, 'S63-ferret-stopped'));
-      // Resume
-      await menuOpen();
-      const resume = p.page.getByRole('button', { name: /Resume ferret/u }).first();
-      const resumeThere = (await resume.count().catch(() => 0)) > 0;
-      if (resumeThere) await resume.click({ timeout: 3000 }).catch(() => undefined);
-      await sleep(25000);
-      note(
-        `FERRET 5 Resume: entry ${resumeThere ? 'pressed' : 'NOT in the menu'}; state now ${await alive()}; the old conversation still on the page (first answer word seen): ${/arrowone/u.test(await bodyText(p))}`,
-      );
-      // a message after the resume, once
-      const w3 = `afterresume${String(Date.now()).slice(-5)}`;
-      await typeAndSend(`hello ${w3}`, 'arrow');
-      await sleep(20000);
-      note(
-        `FERRET 5b after Resume: ${w3} recorded ${String(sentCount(w3))} time(s); answered: ${/You said[^]*afterresume/u.test(await bodyText(p))}`,
-      );
-      // Restart CLI + confirm
-      const beforeRestart = (await bodyText(p)).length;
-      await menuOpen();
-      const rs = p.page.getByRole('button', { name: /Restart CLI/u }).first();
-      const rsThere = (await rs.count().catch(() => 0)) > 0;
-      if (rsThere) await rs.click({ timeout: 3000 }).catch(() => undefined);
-      await sleep(1200);
-      const rsQuestion = flat(
-        await p.page
-          .locator('[role="menu"], [role="dialog"], [role="alertdialog"]')
-          .first()
-          .innerText()
-          .catch(() => ''),
-      );
-      const confirmRs = p.page.getByRole('button', { name: /^Restart$/u }).last();
-      const rsConfirmThere = (await confirmRs.count().catch(() => 0)) > 0;
-      if (rsConfirmThere) await confirmRs.click({ timeout: 3000 }).catch(() => undefined);
-      await sleep(30000);
-      const w4 = `afterrestart${String(Date.now()).slice(-5)}`;
-      await typeAndSend(`hello ${w4}`, 'arrow');
-      await sleep(25000);
-      note(
-        `FERRET 6 Restart CLI: entry ${rsThere ? 'pressed' : 'NOT found'}; the question before the confirm: "${rsQuestion.slice(0, 220)}"; confirm ${rsConfirmThere ? 'pressed' : 'NOT found'}; state now ${await alive()}; the conversation stayed (old words on the page: ${/arrowone/u.test(await bodyText(p))}; page text before ${String(beforeRestart)} chars, now ${String((await bodyText(p)).length)}); ${w4} recorded ${String(sentCount(w4))} time(s), earlier ${w1} still ${String(sentCount(w1))} time(s), ${w3} ${String(sentCount(w3))} time(s); answered: ${/You said[^]*afterrestart/u.test(await bodyText(p))}`,
-      );
-      api.picture(await rig.shot(p, 'S63-ferret-restarted'));
+              .locator('header, [data-ferret-header], [data-status-panel]')
+              .first()
+              .innerText()
+              .catch(() => ''),
+          );
+          const q1 = `${head.slice(0, 160)} | page top: ${(await pageWords(260)).slice(80, 260)}`;
+          const keep = p.page.getByRole('button', { name: /^Keep running$/u }).first();
+          const keepThere = (await keep.count().catch(() => 0)) > 0;
+          if (keepThere) await keep.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2500);
+          const stateKept = await alive();
+          note(
+            `FERRET 3b header Stop: button ${hsThere ? 'pressed' : 'NOT found'}; what the page said before: "${q1.slice(0, 300)}"; "Keep running" ${keepThere ? 'pressed' : 'NOT found'}; the ferret is ${stateKept} (must still be alive)`,
+          );
+          api.check(stateKept !== 'stopped', 'header Stop then Keep running: the ferret keeps running');
+        }
+        // Stop ferret + confirm
+        await menuOpen();
+        const stop = p.page.getByRole('button', { name: /Stop ferret/u }).first();
+        const stopThere = (await stop.count().catch(() => 0)) > 0;
+        if (stopThere) await stop.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(1200);
+        const stopQuestion = flat(
+          await p.page
+            .locator('[role="menu"], [role="dialog"], [role="alertdialog"]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const stateBeforeStop = await alive();
+        const confirmStop = p.page.getByRole('button', { name: /^Stop ferret$/u }).last();
+        const confirmThere = (await confirmStop.count().catch(() => 0)) > 0;
+        if (confirmThere) await confirmStop.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(8000);
+        note(
+          `FERRET 4 Stop ferret: entry ${stopThere ? 'pressed' : 'NOT found'}; the question before the confirm: "${stopQuestion.slice(0, 220)}"; confirm ${confirmThere ? 'pressed' : 'NOT found'}; state ${stateBeforeStop} -> ${await alive()}; page: "${(await pageWords(160)).slice(0, 160)}"`,
+        );
+        api.picture(await rig.shot(p, 'S63-ferret-stopped'));
+        // Resume
+        await menuOpen();
+        const resume = p.page.getByRole('button', { name: /Resume ferret/u }).first();
+        const resumeThere = (await resume.count().catch(() => 0)) > 0;
+        if (resumeThere) await resume.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(25000);
+        note(
+          `FERRET 5 Resume: entry ${resumeThere ? 'pressed' : 'NOT in the menu'}; state now ${await alive()}; the old conversation still on the page (first answer word seen): ${/arrowone/u.test(await bodyText(p))}`,
+        );
+        // a message after the resume, once
+        const w3 = `afterresume${String(Date.now()).slice(-5)}`;
+        await typeAndSend(`hello ${w3}`, 'arrow');
+        await sleep(20000);
+        note(
+          `FERRET 5b after Resume: ${w3} recorded ${String(sentCount(w3))} time(s); answered: ${/You said[^]*afterresume/u.test(await bodyText(p))}`,
+        );
+        // the header's Stop, confirmed ("Yes, stop"), then the header's Resume button
+        {
+          const hs = p.page.getByRole('button', { name: /^Stop$/u }).first();
+          const hsThere = (await hs.count().catch(() => 0)) > 0;
+          if (hsThere) await hs.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(1200);
+          const yes = p.page.getByRole('button', { name: /^Yes, stop$/u }).first();
+          const yesThere = (await yes.count().catch(() => 0)) > 0;
+          const stateBefore = await alive();
+          if (yesThere) await yes.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(8000);
+          const stateStopped = await alive();
+          const res = p.page.getByRole('button', { name: /^Resume$/u }).first();
+          const resThere = (await res.count().catch(() => 0)) > 0;
+          if (resThere) await res.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(25000);
+          note(
+            `FERRET 4b header Stop + Yes, stop + header Resume: Stop ${hsThere ? 'pressed' : 'NOT found'}; "Yes, stop" ${yesThere ? 'pressed' : 'NOT found'}; state ${stateBefore} -> ${stateStopped}; header "Resume" ${resThere ? 'pressed' : 'NOT found'}; state now ${await alive()}; the old words still on the page: ${/arrowone/u.test(await bodyText(p))}`,
+          );
+        }
+        // Restart CLI + confirm
+        const beforeRestart = (await bodyText(p)).length;
+        await menuOpen();
+        const rs = p.page.getByRole('button', { name: /Restart CLI/u }).first();
+        const rsThere = (await rs.count().catch(() => 0)) > 0;
+        if (rsThere) await rs.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(1200);
+        const rsQuestion = flat(
+          await p.page
+            .locator('[role="menu"], [role="dialog"], [role="alertdialog"]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const confirmRs = p.page.getByRole('button', { name: /^Restart$/u }).last();
+        const rsConfirmThere = (await confirmRs.count().catch(() => 0)) > 0;
+        if (rsConfirmThere) await confirmRs.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(30000);
+        const w4 = `afterrestart${String(Date.now()).slice(-5)}`;
+        await typeAndSend(`hello ${w4}`, 'arrow');
+        await sleep(25000);
+        note(
+          `FERRET 6 Restart CLI: entry ${rsThere ? 'pressed' : 'NOT found'}; the question before the confirm: "${rsQuestion.slice(0, 220)}"; confirm ${rsConfirmThere ? 'pressed' : 'NOT found'}; state now ${await alive()}; the conversation stayed (old words on the page: ${/arrowone/u.test(await bodyText(p))}; page text before ${String(beforeRestart)} chars, now ${String((await bodyText(p)).length)}); ${w4} recorded ${String(sentCount(w4))} time(s), earlier ${w1} still ${String(sentCount(w1))} time(s), ${w3} ${String(sentCount(w3))} time(s); answered: ${/You said[^]*afterrestart/u.test(await bodyText(p))}`,
+        );
+        api.picture(await rig.shot(p, 'S63-ferret-restarted'));
+      }
       // ── (3) TERMINAL: close a running process with its question ──────────────────────────────────────────
+      if (!parts.includes('terminal')) return;
       const term = await rig.fy(m, [
         'terminal',
         'open',
@@ -6910,8 +6963,18 @@ async function s63(rig: Rig, w: World): Promise<void> {
       rig.log(`terminal open: exit ${String(term.code)} ${flat(term.out + term.err).slice(0, 200)}`);
       await sleep(5000);
       await go(p, m, chatPath(id), 5000);
-      const tOpened = await openSide(p, /^terminals?/i);
+      const tOpened = await openSide(p, /terminal|console|shell/i);
+      note(`TERMINAL: New tab offers: ${tOpened.offered.join(' | ').slice(0, 200)}; opened: ${String(tOpened.opened)}`);
       await sleep(3500);
+      await p.page
+        .getByRole('tab', { name: /^Terminal/u })
+        .first()
+        .click({ timeout: 3000 })
+        .catch(() => undefined);
+      await sleep(3000);
+      note(
+        `TERMINAL: tabs of the side column: ${(await names(p, '[role="tablist"]')).join(' | ').slice(0, 200)}; buttons in the panel: ${(await names(p, '[data-panel$=".terminals"]')).join(' | ').slice(0, 300)}`,
+      );
       const tPanel = flat(
         await p.page
           .locator('[data-panel$=".terminals"]')
@@ -6922,7 +6985,7 @@ async function s63(rig: Rig, w: World): Promise<void> {
       const rowTerm = p.page.getByText('presscloseme').first();
       if (await rowTerm.isVisible().catch(() => false)) await rowTerm.click().catch(() => undefined);
       await sleep(2500);
-      const closeBtn = p.page.getByRole('button', { name: 'Close terminal process' }).first();
+      const closeBtn = p.page.locator('[aria-label="Close terminal process"]').first();
       const closeThere = (await closeBtn.count().catch(() => 0)) > 0;
       const stillRunning = async (): Promise<string> => {
         const r = await rig.fy(m, ['terminal', 'read', 'presscloseme', '--session', id]);
@@ -6938,7 +7001,10 @@ async function s63(rig: Rig, w: World): Promise<void> {
           .innerText()
           .catch(() => '(no question appeared)'),
       );
-      const confirmBtn = p.page.getByRole('button', { name: /^(Stop|Close|Yes|Close terminal)$/u }).last();
+      const confirmBtn = p.page
+        .locator('[role="dialog"] button, [role="alertdialog"] button')
+        .filter({ hasText: /^(Stop|Close|Yes|Close terminal)$/u })
+        .last();
       const confirmFound = (await confirmBtn.count().catch(() => 0)) > 0;
       if (confirmFound) await confirmBtn.click({ timeout: 3000 }).catch(() => undefined);
       await sleep(6000);
