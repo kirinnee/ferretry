@@ -186,3 +186,141 @@ describe('login Z has NO version in effect (its first file never checked) and a 
     expect(await names()).toEqual(expect.arrayContaining(['x-one', 'y-renamed', 'y-two']));
   });
 });
+
+/**
+ * THE ADDRESS THAT WAITS REACHES NOTHING. Login X's file is edited so it names ANOTHER address for its key, and the edit waits
+ * for the owner (held) or does not check (broken). Until the owner's yes (or the fix) every wrapper, home and settings file on
+ * disk holds the OLD address and the new one is nowhere, whatever is added, renamed or published meanwhile, and after a restart;
+ * after the yes the new one arrives. The file itself (config/) and the kernel's own record are not a reader of the address.
+ */
+const OLD = 'old.example.test';
+const NEW = 'new.example.test';
+const WITH_ADDRESS = (host: string): string =>
+  `store: environment\nharness: claude-code\nenv:\n  ANTHROPIC_BASE_URL: https://${host}\n  SYNTHETIC_ONE: fixture-one\n`;
+
+/** Every file on the machine, outside its config folder and the kernel's record, that holds `needle`: relative paths. */
+const holding = async (needle: string): Promise<string[]> => {
+  const found: string[] = [];
+  for (const relative of new Bun.Glob('**/*').scanSync({ cwd: daemon.home, onlyFiles: true, dot: true })) {
+    if (relative.startsWith('config/') || relative.startsWith('state/kernel/') || relative.startsWith('logs/'))
+      continue;
+    const text = await readFile(path.join(daemon.home, relative), 'utf8').catch(() => '');
+    if (text.includes(needle)) found.push(relative);
+  }
+  return found.toSorted();
+};
+
+const confirmX = async (): Promise<void> => {
+  const status = await daemon.call('GET', '/v1/config/status');
+  const held = ((status.json?.pending ?? []) as { path: string; etag: string }[]).find(
+    item => item.path === 'logins/x.yaml',
+  );
+  expect(held, status.text).toBeDefined();
+  const done = await daemon.call('POST', '/v1/config/confirm', { path: held?.path, etag: held?.etag });
+  expect(done.status, done.text).toBe(200);
+};
+
+describe.each(['held', 'broken'] as const)('login X names another address and the edit is %s', how => {
+  beforeEach(async () => {
+    await put('logins/x.yaml', WITH_ADDRESS(OLD));
+    await applied({ kind: 'runtime.rename', name: 'x-two', to: 'x-also' });
+    expect(await holding(OLD), 'the old address must be read by something for this row to mean anything').not.toEqual(
+      [],
+    );
+  });
+
+  it('adds, renames and publishes runtimes on X, restarts once: the new address is on no disk, the old one still is', async () => {
+    const edit =
+      how === 'held' ? `${WITH_ADDRESS(NEW)}allowAutoMove: true\n` : `${WITH_ADDRESS(NEW)}harness: [this is not\n`;
+    await writeFile(path.join(daemon.home, 'config/logins/x.yaml'), edit);
+    const seen = await eventually(
+      async () => (await file('logins/x.yaml')).json?.state as string | undefined,
+      state => state === BAD[how].state,
+    );
+    expect(seen).toBe(BAD[how].state);
+
+    await applied({
+      kind: 'runtime.put',
+      name: 'x-three',
+      credential: 'x',
+      profile: PROFILE,
+      create: true,
+      addAnother: true,
+    });
+    await applied({ kind: 'runtime.rename', name: 'x-one', to: 'x-renamed' });
+    await daemon.restart();
+    await applied({
+      kind: 'runtime.put',
+      name: 'x-four',
+      credential: 'x',
+      profile: PROFILE,
+      create: true,
+      addAnother: true,
+    });
+
+    expect(await holding(NEW)).toEqual([]);
+    expect(await holding(OLD)).not.toEqual([]);
+  });
+
+  it('after the owner’s yes (or the fix) the new address arrives, and only then', async () => {
+    if (how === 'held') {
+      await writeFile(path.join(daemon.home, 'config/logins/x.yaml'), `${WITH_ADDRESS(NEW)}allowAutoMove: true\n`);
+      await eventually(
+        async () => (await file('logins/x.yaml')).json?.state as string | undefined,
+        state => state === 'pending',
+      );
+      await applied({ kind: 'runtime.rename', name: 'x-one', to: 'x-renamed' });
+      expect(await holding(NEW)).toEqual([]);
+      await confirmX();
+    } else {
+      await writeFile(path.join(daemon.home, 'config/logins/x.yaml'), `${WITH_ADDRESS(NEW)}harness: [this is not\n`);
+      await eventually(
+        async () => (await file('logins/x.yaml')).json?.state as string | undefined,
+        state => state === 'invalid',
+      );
+      await applied({ kind: 'runtime.rename', name: 'x-one', to: 'x-renamed' });
+      expect(await holding(NEW)).toEqual([]);
+      await put('logins/x.yaml', WITH_ADDRESS(NEW));
+    }
+
+    await applied({
+      kind: 'runtime.put',
+      name: 'x-three',
+      credential: 'x',
+      profile: PROFILE,
+      create: true,
+      addAnother: true,
+    });
+
+    expect(await holding(NEW)).not.toEqual([]);
+  });
+});
+
+describe('a raw secret in the version in effect', () => {
+  // A write that holds a raw-looking value is refused, and so is a hand edit of one, so no version in effect can hold one: the
+  // value stays in the file the person wrote and reaches no wrapper, home or settings file, and nothing else is stopped.
+  const RAW = `${'sk-ant-api03-'}${'A'.repeat(50)}`;
+
+  it('cannot be put in effect: the file does not check, other changes are written, the value is on no disk but its own file', async () => {
+    await writeFile(path.join(daemon.home, 'config/logins/x.yaml'), `${CLEAN}  SYNTHETIC_TWO: ${RAW}\n`);
+    const seen = await eventually(
+      async () => (await file('logins/x.yaml')).json?.state as string | undefined,
+      state => state === 'invalid',
+    );
+    expect(seen).toBe('invalid');
+
+    await applied({
+      kind: 'runtime.put',
+      name: 'y-two',
+      credential: 'y',
+      profile: PROFILE,
+      create: true,
+      addAnother: true,
+    });
+    await applied({ kind: 'runtime.remove', name: 'x-two' });
+    await daemon.restart();
+    await applied({ kind: 'runtime.rename', name: 'y-one', to: 'y-renamed' });
+
+    expect(await holding(RAW)).toEqual([]);
+  });
+});
