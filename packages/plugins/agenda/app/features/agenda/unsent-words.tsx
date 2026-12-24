@@ -58,7 +58,7 @@ const longEntry = (
 };
 
 /** What the machine took in the closed round (a form's values), when the read carries it. */
-const takenOf = (round: AgendaRound): Readonly<Record<string, unknown>> => {
+export const takenOf = (round: AgendaRound): Readonly<Record<string, unknown>> => {
   const reply = (
     round.agenda.rounds.at(-1) as { readonly reply?: { readonly answer?: { readonly values?: unknown } } } | undefined
   )?.reply;

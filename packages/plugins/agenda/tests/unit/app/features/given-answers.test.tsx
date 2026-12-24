@@ -1,0 +1,94 @@
+/**
+ * WHICH ANSWER COUNTS: a closed form says, under each question, what the machine took ("You answered: …"), as a long form's section does.
+ * Made-up content.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+
+ensureDom();
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  globalThis.localStorage.clear();
+});
+
+const FIELDS = [
+  { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+  { id: 'alerts', type: 'many', label: 'Which alerts?', options: [{ label: 'Page' }, { label: 'Mail' }] },
+  { id: 'note', type: 'text', label: 'Anything else?' },
+  { id: 'size', type: 'text', label: 'Which size?' },
+];
+const round = (state: 'open' | 'answered', values?: Record<string, unknown>, page?: Record<string, unknown>) => ({
+  id: 'A9',
+  etag: state === 'open' ? 'etag-1' : 'etag-2',
+  state,
+  waiting: 'owner',
+  topic: 'A7',
+  agenda: {
+    title: 'Night settings',
+    topic: 'A7',
+    premise: 'The night job needs your settings.',
+    context: '',
+    whereWeAre: 'Waiting for the form.',
+    links: { tasks: [], artifacts: [] },
+    rounds: [
+      {
+        action: { type: 'form', fields: FIELDS },
+        ...(values === undefined
+          ? {}
+          : { reply: { at: '2026-12-24T01:00:00.000Z', by: 'owner', answer: { effect: 'answer', values } } }),
+      },
+    ],
+  },
+  action: { type: 'form', fields: FIELDS },
+  ...(page === undefined ? {} : { page }),
+});
+const load = async (agenda: unknown, state: 'open' | 'answered'): Promise<HTMLElement> => {
+  const world = askWorld();
+  world.daemon.asks.A9 = full(9, {
+    type: 'agenda',
+    state,
+    from: undefined,
+    about: { kind: 'machine' },
+    raiser: 'board',
+  });
+  world.daemon.agendas.A9 = agenda;
+  const table = tableOf(world);
+  mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+  await spin(20);
+  return mounted.container;
+};
+const given = (root: ParentNode): string[] =>
+  [...root.querySelectorAll('[data-ask-given-line]')].map(each => each.textContent ?? '');
+
+describe('which answer counts, on a closed form', () => {
+  it('says what the machine took under each question: a pick, a list, a text; a question nobody answered says nothing', async () => {
+    const root = await load(
+      round('answered', { region: 'EU', alerts: ['Page', 'Mail'], note: '  fine  ' }),
+      'answered',
+    );
+    expect(given(root)).toEqual([
+      'Which region?You answered: EU',
+      'Which alerts?You answered: Page, Mail',
+      'Anything else?You answered: fine',
+    ]);
+  });
+
+  it('is not drawn for an open form, for a closed one that carries no values, or for a long form (its sections say it)', async () => {
+    expect(given(await load(round('open'), 'open'))).toEqual([]);
+    await mounted?.unmount();
+    expect(given(await load(round('answered'), 'answered'))).toEqual([]);
+    await mounted?.unmount();
+    const page = { type: 'long-form', need: 'x', leftOut: [], tabs: [], sections: [], ticks: { round: 1, done: {} } };
+    expect(given(await load(round('answered', { region: 'EU' }, page), 'answered'))).toEqual([]);
+  });
+
+  it('is not drawn while the ask is closed but its round still reads open (a moment, not an end)', async () => {
+    expect(given(await load(round('open', { region: 'EU' }), 'answered'))).toEqual([]);
+  });
+});
