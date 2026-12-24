@@ -8,7 +8,7 @@
  * file `0755`: the same user (the ferret) runs it, nobody else can write it.
  */
 import type { RunFolder } from '@ferretry/plugin-accounts/contract';
-import type { BoundProgram } from '@ferretry/kernel/contract';
+import type { BoundProgram, Log } from '@ferretry/kernel/contract';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 
 /** `<run folder>/shims`: put first on every pane's `PATH`. */
@@ -43,10 +43,20 @@ export const ghShimFolders = (folder: RunFolder): GhShimFolders => ({
   paneConfig: `${folder.path}/${PANE_CONFIG_FOLDER}`,
 });
 
-/** Every pane needs an empty config even when client discovery or shim publication fails. Fail closed if unavailable. */
-export async function closeGhConfig(folder: RunFolder): Promise<string> {
-  if (!(await folder.isPrivate())) throw new LaunchRefusal('GitHub config unavailable');
-  await folder.emptyDirectory(PANE_CONFIG_FOLDER, PANE_CONFIG_MODE);
+/**
+ * Every pane needs an empty config even when client discovery or shim publication fails. Fail closed if unavailable: the launch is
+ * refused, and the log says so in ONE fixed line that carries the error's class only, never its text or a path.
+ */
+export async function closeGhConfig(folder: RunFolder, log?: Pick<Log, 'warn'>): Promise<string> {
+  try {
+    if (!(await folder.isPrivate())) throw new LaunchRefusal('GitHub config unavailable');
+    await folder.emptyDirectory(PANE_CONFIG_FOLDER, PANE_CONFIG_MODE);
+  } catch (error) {
+    log?.warn('git-accounts: the closed gh config could not be made ready', {
+      reason: error instanceof Error ? error.name : 'unknown',
+    });
+    throw error;
+  }
   return ghShimFolders(folder).paneConfig;
 }
 
