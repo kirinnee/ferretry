@@ -54,6 +54,12 @@ export interface CodexLaunchParts {
   /** The file with the prompt Codex summarises with at a compaction; it must be there. Absent leaves Codex's own prompt in charge. */
   readonly compactPromptFile?: string;
   /**
+   * The flags of the model provider and key the login has of its own, in front of everything else, as its runtime's wrapper places
+   * them: the profile's settings and every flag the launch sets win over them. Absent adds nothing, so the argv of every other login
+   * is the one it always had, to the byte.
+   */
+  readonly providerFlags?: readonly string[];
+  /**
    * The settings items' launch flags (`launchFlagsKept`, the ones the launch decides already dropped by it): placed BEFORE
    * every argument the launch sets, so the model, effort, tier, trigger and fixed layer all win over them.
    */
@@ -94,6 +100,7 @@ export function buildCodexLaunchArgv(parts: CodexLaunchParts): readonly string[]
     parts.executable,
     ...(parts.resume === undefined ? [] : [CODEX_RESUME, parts.resume]),
     ...(parts.remote === undefined ? [] : [CODEX_REMOTE, parts.remote]),
+    ...(parts.providerFlags ?? []),
     ...launchFlagsKept(parts.settingsFlags ?? []),
     ...(parts.model === undefined ? [] : startupModelArguments(parts.model)),
     ...effortLaunchArguments(parts.effort),

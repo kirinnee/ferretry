@@ -41,8 +41,8 @@ const overriddenDirectory = process.env.FY_RELAY_DIRECTORY_ORIGIN?.trim() ?? '';
 
 /**
  * THE HOSTED APP'S ORIGIN this bundle links to, from the one script every build route asks
- * (`scripts/ci/hosted-app-origin.sh`, switched by `FY_HOSTED_APP_ORIGIN`): the production address unless a build
- * names another (the 5.0 preview). The daemon compile sets the same define from the same script, so a pairing link,
+ * (`scripts/ci/hosted-app-origin.sh`, switched by `FY_HOSTED_APP_ORIGIN`): Ferretry 5's one address unless a build
+ * names another (a try app). The daemon compile sets the same define from the same script, so a pairing link,
  * a catalog and a share link point at one app on both ends. Plugin code reads it through the kernel's
  * `hosted-app` module, the only place the address is spelled.
  */
@@ -82,8 +82,16 @@ const recentChangelog = readFileSync(fileURLToPath(new URL('../../Changelog.md',
   .slice(0, RECENT_RELEASES)
   .join('');
 
+/**
+ * THE INSTALL TAG, read here once: the git tag a release build is cut from (`FY_RELEASE_TAG`; `vX.Y.Z` for a release,
+ * `v5-preview` or unset for the preview app). It decides which install lines the app and the get-started page show
+ * (`plugins/access/app/lib/install-facts.ts`), so the live app never points at a release that does not exist yet.
+ */
+const releaseTag = process.env.FY_RELEASE_TAG ?? '';
+
 export default defineConfig({
   define: {
+    __FY_RELEASE_TAG__: JSON.stringify(releaseTag),
     __FY_BUILD_TIME__: JSON.stringify(buildTime),
     __FY_CHANGELOG__: JSON.stringify(recentChangelog),
     __FY_HOSTED_APP_ORIGIN__: JSON.stringify(hostedAppOrigin),
@@ -104,7 +112,7 @@ export default defineConfig({
         handler: html => html.replaceAll('%FY_RELEASE_VERSION%', release.version),
       },
     },
-    getStartedPagePlugin({ version: release.version }),
+    getStartedPagePlugin({ version: release.version, tag: releaseTag }),
     prefetchViewChunks(),
   ],
   // POSTCSS IS CONFIGURED HERE, not in a sibling `postcss.config.js` (as today): the Tailwind config is a TypeScript

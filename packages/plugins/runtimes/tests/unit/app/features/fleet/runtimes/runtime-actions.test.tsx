@@ -1,3 +1,4 @@
+import { STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { chooseStarting, labelOf, openBox, optionsOpen } from '../../../../support/select-box.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -508,7 +509,42 @@ describe('Runtime actions: Remove after a rolled-back apply', () => {
   });
 });
 
+const NOT_CONFIRMED = Object.assign(
+  new Error(
+    'to remove this runtime from this device, confirm with a passkey: it changes settings that need your OK, and one passkey covers all of it',
+  ),
+  { status: 403, code: STEP_UP_REQUIRED_CODE },
+);
+
 describe('Runtime actions: Remove', () => {
+  it('a passkey that was not given keeps the dialog open with one true sentence, and the next press applies the same change', async () => {
+    const calls: Call[] = [];
+    let pressed = 0;
+    const view = await open({
+      calls,
+      routes: {
+        [PROPOSE]: removalStaged([]),
+        [APPLY_CALL]: () => {
+          pressed += 1;
+          if (pressed === 1) throw NOT_CONFIRMED;
+          return COMMITTED;
+        },
+      },
+    });
+    await chooseRuntimeAction(view.container, 'codex-default', 'remove');
+    await interact(() => submit(view.container).click());
+    await settle();
+    expect(text(view.container, '[data-runtime-dialog] [data-change-refusal]')).toBe(
+      'Nothing was changed, because it was not confirmed with a passkey.',
+    );
+    expect(view.container.querySelector('[data-runtime-dialog]')).not.toBeNull();
+    expect(submit(view.container).hasAttribute('disabled')).toBe(false);
+    await interact(() => submit(view.container).click());
+    await settle();
+    expect(pressed).toBe(2);
+    expect(view.container.querySelector('[data-runtime-dialog]')).toBeNull();
+  });
+
   it('shows the impact from a dry run first: who is running on it, and that they keep running', async () => {
     // Arrange
     const calls: Call[] = [];

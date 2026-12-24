@@ -905,7 +905,7 @@ describe('a reload keeps a half-filled long form (read 2, block 5)', () => {
     expect(text(again.root, '[data-item-count]')).toBe('1 of 1 answered');
   });
 
-  it('is gone from the device once the round is answered', async () => {
+  it('stays on the device when the round turns answered elsewhere: it is what the page shows as "not sent"', async () => {
     const { root } = await draw(yesno(), { owner: {} });
     const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
       each.textContent?.includes('Yes'),
@@ -918,7 +918,7 @@ describe('a reload keeps a half-filled long form (read 2, block 5)', () => {
     await draw(closed, { owner: {} });
     flushKept();
     await mounted?.unmount();
-    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').not.toContain('photos');
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').toContain('photos');
   });
 
   it('damaged or denied storage is simply nothing: the form opens blank and nothing throws', async () => {

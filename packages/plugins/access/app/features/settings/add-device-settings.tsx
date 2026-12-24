@@ -34,6 +34,7 @@ import { ConfirmToSee, STEP_UP_REFUSAL_CODE, Loading } from '@ferretry/app/ui';
 import { Plus } from 'lucide-react';
 import { PanelSlot, Segmented, SettingGroup, SettingRow } from '@ferretry/app';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import { DEVICE_NOTE_SLOT } from './device-note-slot.ts';
 import type {
   DeviceForm,
@@ -254,15 +255,6 @@ export function AddDeviceSurface({
   // reaches no daemon at all, because a paired browser is answered only inside its own session.
   const routedClient = useDaemonClient();
   const createClient = injectedClient ?? routedClient;
-  const [client, setClient] = useState<PairingClient | null>(null);
-  const [loaded, setLoaded] = useState<{
-    readonly daemonId: DaemonConnection['daemonId'];
-    readonly view: PairedDevicesView;
-  } | null>(null);
-  const [loadFailure, setLoadFailure] = useState<{
-    readonly daemonId: DaemonConnection['daemonId'];
-    readonly failure: PairingFailure;
-  } | null>(null);
   const [invite, setInvite] = useState<HeldInvite | null>(null);
   // A PREFILL from this browser's own kind, nothing more: the person answers, and only their answer is sent.
   const [form, setForm] = useState<DeviceForm>(
@@ -277,30 +269,19 @@ export function AddDeviceSurface({
   const [nowMs, setNowMs] = useState(() => now());
   /** How many times the owner pressed "Confirm it's you to see this"; the read after a press is theirs. */
   const [reads, setReads] = useState(0);
-  useEffect(() => {
-    let current = true;
-    setClient(null);
-    setLoaded(null);
-    setLoadFailure(null);
-    setFailure(null);
-    setGrantFailure(null);
-    // The code belongs to the daemon that minted it, so switching machines drops it rather than carrying a
-    // live credential across the boundary everything else here is keyed by.
-    setInvite(null);
-    void createClient(connection)
-      .then(async next => {
-        const view = await readPairedDevices(next, reads > 0);
-        if (!current) return;
-        setClient(next);
-        setLoaded({ daemonId: connection.daemonId, view });
-      })
-      .catch((cause: unknown) => {
-        if (current) setLoadFailure({ daemonId: connection.daemonId, failure: pairingFailure(cause) });
-      });
-    return () => {
-      current = false;
-    };
+  // The list is read on every trigger it always was (the connection, the client factory, a press), but BEHIND what
+  // stands: nothing is emptied, so typed text, open panels and a held code survive a read, and what the machine now says
+  // still replaces what is drawn. A held code belongs to the daemon that minted it: another machine drops it below.
+  const read = useCallback(async () => {
+    const next = await createClient(connection);
+    return { client: next, view: await readPairedDevices(next, reads > 0) };
   }, [connection, createClient, reads]);
+  const page = useQuietRead(String(connection.daemonId), read);
+  const client: PairingClient | null = page.state.kind === 'ready' ? page.state.value.client : null;
+  const loaded = page.state.kind === 'ready' ? { daemonId: connection.daemonId, view: page.state.value.view } : null;
+  const loadFailure =
+    page.state.kind === 'failed' ? { daemonId: connection.daemonId, failure: pairingFailure(page.state.cause) } : null;
+  const { begin, commit } = page;
 
   /**
    * The countdown's clock, running ONLY while a code is on screen.
@@ -349,55 +330,58 @@ export function AddDeviceSurface({
   const revokeDevice = useCallback(
     async (deviceId: string) => {
       if (client === null || loaded?.daemonId !== connection.daemonId) return;
+      const ticket = begin();
       setBusy(true);
       setFailure(null);
       try {
-        setLoaded({ daemonId: connection.daemonId, view: await revokePairedDevice(client, deviceId) });
+        commit(ticket, { client, view: await revokePairedDevice(client, deviceId) });
       } catch (cause) {
         setFailure(pairingFailure(cause));
       } finally {
         setBusy(false);
       }
     },
-    [client, connection.daemonId, loaded?.daemonId],
+    [client, connection.daemonId, loaded?.daemonId, begin, commit],
   );
 
   const changeGrants = useCallback(
     async (deviceId: string, patch: DeviceGrantsPatch) => {
       if (client === null || loaded?.daemonId !== connection.daemonId) return;
+      const ticket = begin();
       setBusy(true);
       setFailure(null);
       setGrantFailure(null);
       try {
         // The view the daemon answers with is what gets rendered: a toggle that guessed the new state is
         // how a refused widen reads as granted.
-        setLoaded({ daemonId: connection.daemonId, view: await changeDeviceGrants(client, deviceId, patch) });
+        commit(ticket, { client, view: await changeDeviceGrants(client, deviceId, patch) });
       } catch (cause) {
         setGrantFailure({ deviceId, failure: pairingFailure(cause) });
       } finally {
         setBusy(false);
       }
     },
-    [client, connection.daemonId, loaded?.daemonId],
+    [client, connection.daemonId, loaded?.daemonId, begin, commit],
   );
 
   const changeUnlock = useCallback(
     async (deviceId: string, patch: DeviceUnlockPatch) => {
       if (client === null || loaded?.daemonId !== connection.daemonId) return;
+      const ticket = begin();
       setBusy(true);
       setFailure(null);
       setGrantFailure(null);
       try {
         // The list the daemon answers is what is drawn: a switch that guessed its new position would read a refused
         // loosening as done.
-        setLoaded({ daemonId: connection.daemonId, view: await changeDeviceUnlock(client, deviceId, patch) });
+        commit(ticket, { client, view: await changeDeviceUnlock(client, deviceId, patch) });
       } catch (cause) {
         setGrantFailure({ deviceId, failure: pairingFailure(cause) });
       } finally {
         setBusy(false);
       }
     },
-    [client, connection.daemonId, loaded?.daemonId],
+    [client, connection.daemonId, loaded?.daemonId, begin, commit],
   );
 
   if (loaded?.daemonId === connection.daemonId)

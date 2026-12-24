@@ -63,7 +63,7 @@ export type ConnectionHealthState =
     };
 
 /** What every surface reads. Owned by the composition root (`store.connectionHealth`). */
-interface ConnectionHealth {
+export interface ConnectionHealth {
   state(daemonId: DaemonId): ConnectionHealthState;
   /** Called on every state change for that daemon (including `stalled` flipping). */
   subscribe(daemonId: DaemonId, listener: () => void): () => void;
@@ -76,28 +76,34 @@ interface ConnectionHealth {
 /* ---------- the implementation ---------------------------------------------- */
 
 /**
- * The first retry waits between half of this and this; each later one doubles it.
+ * The longest wait before each automatic retry of an outage; the last one stands for every retry after it.
  *
- * UNDER 300 MS, so a recoverable drop is back before anything says it left: the reconnecting line waits
- * {@link RECONNECTING_GRACE_MS}, and a carrier that answers at once (a tunnel, a relay that is still
- * there) is re-dialled and answering well inside it. The doubling still keeps a machine that is really
- * gone from being asked more than once every ten seconds.
+ * TWO LIMITS HOLD IT FROM BOTH SIDES. The first dial after the machine is back must not be late, so no wait passes ten
+ * seconds, and the first two retries come within 300 ms and about a second: a carrier that answers at once is back before
+ * {@link RECONNECTING_GRACE_MS} says it left. And the relay admits 30 dials a minute for one machine, counting those it
+ * answers "no daemon": a page asks nine or ten times in an outage's first minute and seven in each later one, so two pages
+ * leave room for the sessions they both open when the machine is back.
  */
-export const RECONNECT_BASE_MS = 300;
-
-/** No retry ever waits longer than this, however long the outage. */
-export const RECONNECT_CEILING_MS = 10_000;
+const RECONNECT_WAITS_MS: readonly number[] = [300, 1_000, 3_000, 10_000];
 
 /**
- * How long the `attempt`-th automatic retry waits (0-based), with EQUAL JITTER: half the capped
- * exponential delay is fixed and half is random. The fixed half keeps a phone from hammering a relay
- * that just came back; the random half keeps every tab of every device that lost the same relay
- * deploy from retrying in lockstep. `random` is `[0, 1)`.
+ * How long the `attempt`-th automatic retry waits (0-based): three quarters of its {@link RECONNECT_WAITS_MS} fixed, the
+ * last quarter random. The fixed part is what bounds the dials a minute; the random part keeps every page that lost the
+ * same relay deploy from retrying in lockstep. `random` is `[0, 1)`.
  */
 export const reconnectDelayMs = (attempt: number, random: number): number => {
-  const capped = Math.min(RECONNECT_CEILING_MS, RECONNECT_BASE_MS * 2 ** Math.min(attempt, 30));
-  return capped / 2 + random * (capped / 2);
+  const longest = RECONNECT_WAITS_MS[Math.min(attempt, RECONNECT_WAITS_MS.length - 1)] as number;
+  return longest * (0.75 + random * 0.25);
 };
+
+/**
+ * How long one attempt holds the loop: the longest wait between two. A silent carrier is given 45 s to answer, and a machine
+ * that is back must not wait for the end of a dial made while it was away; the attempt goes on, and the next goes beside it.
+ */
+export const ATTEMPT_LASTS_MS = 10_000;
+
+/** An attempt at least this old may be asking over a link that is gone: {@link ConnectionHealth.retryNow} goes beside it. */
+export const ATTEMPT_STALE_AFTER_MS = 1_000;
 
 /**
  * What the router saw when no carrier carried a request.
@@ -129,13 +135,6 @@ interface ConnectionHealthReporter {
    * an outage: the screen that owns that refusal says it, and the loop stops.
    */
   settled(daemonId: DaemonId): void;
-  /**
-   * Whether the router may DIAL a new session for this daemon on a caller's behalf. `false` while it
-   * is reconnecting: then only the loop's own attempt dials, so every panel, stream and terminal
-   * retrying on its own schedule cannot turn one outage into a storm of rendezvous arrivals — the
-   * storm that used up a relay's per-rendezvous arrival budget and kept the daemon itself out.
-   */
-  dialAllowed(daemonId: DaemonId): boolean;
 }
 
 /** Everything the model reads from the world. Injected so no suite waits on a real clock. */
@@ -189,6 +188,12 @@ const CONNECTED: ConnectionHealthState = { kind: 'connected' };
 
 type Reconnecting = Extract<ConnectionHealthState, { kind: 'reconnecting' }>;
 
+interface RunningAttempt {
+  readonly since: number;
+  /** Cancels {@link ATTEMPT_LASTS_MS}, once the attempt ended or was overtaken. */
+  readonly cancelLimit: () => void;
+}
+
 interface DaemonHealth {
   state: ConnectionHealthState;
   readonly listeners: Set<() => void>;
@@ -197,7 +202,8 @@ interface DaemonHealth {
   cancelRetry: (() => void) | undefined;
   /** Cancels the stall flip, while an outage is younger than {@link CONNECTION_STALL_MS}. */
   cancelStall: (() => void) | undefined;
-  inFlight: boolean;
+  /** The loop's own attempt, while it holds the loop ({@link ATTEMPT_LASTS_MS}). */
+  running: RunningAttempt | undefined;
   /** Bumped on every outage start and every stop, so a stall timer from an old outage is inert. */
   epoch: number;
 }
@@ -243,8 +249,10 @@ export class DaemonConnectionHealth implements ConnectionHealth, ConnectionHealt
 
   retryNow(daemonId: DaemonId): void {
     const health = this.#daemons.get(daemonId);
-    // COALESCED: an attempt already in flight is the retry this asked for.
-    if (health === undefined || health.state.kind !== 'reconnecting' || health.inFlight) return;
+    if (health === undefined || health.state.kind !== 'reconnecting') return;
+    // COALESCED: an attempt that has just begun is the retry this asked for.
+    if (health.running !== undefined && this.environment.now() - health.running.since < ATTEMPT_STALE_AFTER_MS) return;
+    health.running?.cancelLimit();
     health.cancelRetry?.();
     health.cancelRetry = undefined;
     this.#run(daemonId, health);
@@ -301,11 +309,7 @@ export class DaemonConnectionHealth implements ConnectionHealth, ConnectionHealt
     });
     // A report that arrived from the loop's OWN attempt is followed by that attempt settling, which
     // schedules the next one; anything else starts the loop here.
-    if (!health.inFlight) this.#scheduleNext(daemonId, health);
-  }
-
-  dialAllowed(daemonId: DaemonId): boolean {
-    return this.state(daemonId).kind !== 'reconnecting';
+    if (health.running === undefined) this.#scheduleNext(daemonId, health);
   }
 
   settled(daemonId: DaemonId): void {
@@ -337,7 +341,7 @@ export class DaemonConnectionHealth implements ConnectionHealth, ConnectionHealt
       recovered: new Set(),
       cancelRetry: undefined,
       cancelStall: undefined,
-      inFlight: false,
+      running: undefined,
       epoch: 0,
     };
     this.#daemons.set(daemonId, created);
@@ -350,6 +354,9 @@ export class DaemonConnectionHealth implements ConnectionHealth, ConnectionHealt
     health.cancelRetry = undefined;
     health.cancelStall?.();
     health.cancelStall = undefined;
+    // An attempt still under way belongs to the outage that ended: a new one starts its own loop at once.
+    health.running?.cancelLimit();
+    health.running = undefined;
   }
 
   #scheduleNext(daemonId: DaemonId, health: DaemonHealth): void {
@@ -364,16 +371,19 @@ export class DaemonConnectionHealth implements ConnectionHealth, ConnectionHealt
 
   #run(daemonId: DaemonId, health: DaemonHealth): void {
     const current = health.state as Reconnecting;
-    health.inFlight = true;
-    this.#publish(health, { ...current, attempt: current.attempt + 1, nextAttemptAt: null });
     const finish = (): void => {
-      health.inFlight = false;
-      // Recovered, unpaired or settled while this was in flight: nothing to schedule. Still (or AGAIN —
-      // a recovery and a fresh outage can both land under one slow attempt) reconnecting with nothing
-      // scheduled: this attempt was the loop's only tick, so it schedules the next.
-      if (health.state.kind !== 'reconnecting' || health.cancelRetry !== undefined) return;
+      // Overtaken, or its outage is over (recovered, unpaired, settled): the loop is not this attempt's any more.
+      if (health.running !== run) return;
+      run.cancelLimit();
+      health.running = undefined;
       this.#scheduleNext(daemonId, health);
     };
+    const run: RunningAttempt = {
+      since: this.environment.now(),
+      cancelLimit: this.environment.schedule(finish, ATTEMPT_LASTS_MS),
+    };
+    health.running = run;
+    this.#publish(health, { ...current, attempt: current.attempt + 1, nextAttemptAt: null });
     // The outage this read belongs to: every outage start and every stop bumps the epoch, so a read begun
     // under a pairing that was since cleared (and an outage since begun anew) is no longer this outage's.
     const epoch = health.epoch;

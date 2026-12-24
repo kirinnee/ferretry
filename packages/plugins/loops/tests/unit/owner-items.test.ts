@@ -83,6 +83,20 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(own.told).toHaveLength(0);
   });
 
+  for (const stage of ['dropped', 'done', 'superseded'] as const)
+    test(`a watch that ended with its task (${stage}) closes its item and says why, and tells nobody`, async () => {
+      const r = withWatch();
+      await r.items.reconcile();
+      r.world.watches.set('F12', watchFacts({ state: 'stopped' }));
+      r.world.holds.set('F12', { stage, hold: undefined });
+      await r.items.reconcile();
+      expect(r.itemsList()[0]?.closed).toEqual({
+        reason: 'withdrawn',
+        note: `The task was ${stage}, so the watch ended.`,
+      });
+      expect(r.told).toHaveLength(0);
+    });
+
   test('a new digest is a new item: the old one is closed as superseded, the new one raised', async () => {
     const r = withWatch();
     await r.items.reconcile();

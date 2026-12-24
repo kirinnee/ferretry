@@ -51,6 +51,10 @@
   justify-content: center;
   min-height: 240px;
 }
+/* "Open the ferret" under the wait before the first ferret opens: a 44px target. */
+.fy-sf-cover[data-flow-opening] .kt-btn {
+  min-height: 44px;
+}
 /* C59 O8-4: THE WAIT SITS IN THE MIDDLE of the space between the title and the footer (owner: "very top heavy"). While the
    cover is up, every box from the frame's main column down to the cover grows to fill that space, and the cover centres its
    loader in it; the page itself is hidden, so nothing else is in that space. */

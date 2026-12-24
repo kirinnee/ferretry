@@ -32,11 +32,15 @@ import manifest from '../manifest.ts';
  * Settings › ‹machine› › Devices: add a device, and every paired device with its grants (today's Add Device). Built per
  * machine: its client reaches that machine only.
  */
-export function devicesTab(client: PluginClient) {
+export function devicesTab(client: PluginClient, useMachine: typeof useMachineOf = useMachineOf) {
   return function DevicesTab() {
-    const connection = useMachineOf();
+    const connection = useMachine();
     return connection === undefined ? null : (
-      <AddDeviceSurface connection={connection} createClient={async () => pairingClientOf(client)} />
+      <AddDeviceSurface
+        key={connection.daemonId}
+        connection={connection}
+        createClient={async () => pairingClientOf(client)}
+      />
     );
   };
 }
@@ -50,7 +54,11 @@ export function grantsTab(client: PluginClient, useMachine: typeof useMachineOf 
   return function GrantsTab() {
     const connection = useMachine();
     return connection === undefined ? null : (
-      <GrantsSurface connection={connection} createClient={async () => pairingClientOf(client)} />
+      <GrantsSurface
+        key={connection.daemonId}
+        connection={connection}
+        createClient={async () => pairingClientOf(client)}
+      />
     );
   };
 }
@@ -61,6 +69,7 @@ export function securityTab(client: PluginClient, useMachine: typeof useMachineO
     const connection = useMachine();
     return connection === undefined ? null : (
       <SecuritySurface
+        key={connection.daemonId}
         connection={connection}
         machineName={daemonDisplayName(connection)}
         createClient={async () => pairingClientOf(client)}
@@ -74,7 +83,11 @@ export function securityLogTab(client: PluginClient, useMachine: typeof useMachi
   return function SecurityLogTab() {
     const connection = useMachine();
     return connection === undefined ? null : (
-      <SecurityLogSurface connection={connection} createClient={async () => pairingClientOf(client)} />
+      <SecurityLogSurface
+        key={connection.daemonId}
+        connection={connection}
+        createClient={async () => pairingClientOf(client)}
+      />
     );
   };
 }
