@@ -320,7 +320,9 @@ describe('answering a form in the app', () => {
       expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
       await click(root, '[data-earlier-words] [data-left-remove]');
       await spin();
-      expect(root.querySelector('[data-earlier-words]')).toBeNull();
+      // The words are gone from the page; the one line left is the way back (until the page is closed).
+      expect(root.querySelector('[data-earlier-round]')).toBeNull();
+      expect(root.querySelector('[data-left-undo]')).not.toBeNull();
       root = await reload(table);
       expect(root.querySelector('[data-earlier-words]')).toBeNull();
     });

@@ -215,3 +215,12 @@
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+.fy-item__wroteActions {
+  display: flex;
+  gap: var(--gap-sm);
+  width: 100%;
+}
+.fy-item__wroteActions [data-item-wrote-remove] {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
