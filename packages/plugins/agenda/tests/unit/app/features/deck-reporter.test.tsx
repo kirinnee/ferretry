@@ -1,6 +1,6 @@
 /**
- * THE DECK REPORTER: the one Later an item hands its deck. After the item is put off its page draws with no Later of its own (it is no
- * longer open), yet the deck's bar still holds this very act for Undo and Change: it must keep working.
+ * THE DECK REPORTER: the one Later an item hands its deck. A press takes the page's live act at that instant (`capture`: none = refused, no
+ * fallback) and the bar keeps exactly that act for Undo and Change, so a newer render or a page that now says no Later never repoints it.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -25,96 +25,87 @@ const until = async (done: () => boolean): Promise<void> => {
 };
 
 describe('the reporter of an item to its deck', () => {
-  const setup = () => {
-    const calls: (string | null)[] = [];
-    const act: LaterAct = async until => {
-      calls.push(until);
+  const act =
+    (calls: (string | null)[], tag: string, outcome: 'sent' | 'refuse' = 'sent'): LaterAct =>
+    async until => {
+      calls.push(`${tag}:${until}`);
+      if (outcome === 'refuse') throw new Error('refused');
       return 'sent';
     };
+  const setup = (first: LaterAct | null) => {
     const facts: DeckFact[] = [];
     const seam = { facts: (fact: DeckFact) => void facts.push(fact) } as unknown as AskDeckSeam;
-    const control: { off: () => void } = { off: () => undefined };
+    const control: { set: (next: LaterAct | null) => void } = { set: () => undefined };
     function Page() {
-      const [later, setLater] = useState<LaterAct | null>(() => act);
-      control.off = () => setLater(null);
+      const [later, setLater] = useState<LaterAct | null>(() => first);
+      control.set = next => setLater(() => next);
       return <DeckReporter deck={seam} id="A1" later={later} version="1:" />;
     }
-    return { calls, facts, control, Page };
+    return { facts, control, Page };
   };
+  const last = (facts: DeckFact[]): DeckFact => facts.at(-1) as DeckFact;
 
-  it('put off once: Undo and Change go on with that very act after the page says no Later, and after it is gone', async () => {
-    const { calls, facts, control, Page } = setup();
+  it('the act a press captured keeps working for Undo and Change after the page says no Later, and after it is gone', async () => {
+    const calls: (string | null)[] = [];
+    const { facts, control, Page } = setup(act(calls, 'a'));
     mounted = await mountShell(<Page />);
-    await until(() => facts.at(-1)?.later !== null && facts.length > 0);
-    const held = facts.at(-1)?.later;
-    expect(held).not.toBeNull();
-    // The Later is pressed while the page still has one.
-    await held?.('2099-01-01T09:00:00.000Z');
-    // The item is put off: its page re-renders with no Later of its own.
-    await interact(() => control.off());
-    await until(() => facts.at(-1)?.later === null);
-    // Change (a second Later) goes on with the pressed act, and so does the page being gone; the Undo then ends it.
-    await held?.('2099-01-01T10:00:00.000Z');
+    await until(() => facts.length > 0);
+    const pressed = last(facts).capture();
+    expect(pressed).not.toBeNull();
+    await pressed?.('t1');
+    await interact(() => control.set(null));
+    await until(() => last(facts).later === null);
+    await pressed?.('t2');
     await mounted?.unmount();
     mounted = null;
-    await held?.('2099-01-01T11:00:00.000Z');
-    await held?.(null);
-    expect(calls).toEqual(['2099-01-01T09:00:00.000Z', '2099-01-01T10:00:00.000Z', '2099-01-01T11:00:00.000Z', null]);
+    await pressed?.(null);
+    expect(calls).toEqual(['a:t1', 'a:t2', 'a:null']);
   });
 
-  it('never put off from here and the page says no Later: refused, not run with an old act', async () => {
-    const { calls, facts, control, Page } = setup();
+  it('a newer act on the page never repoints the captured one; a new press gets the newer', async () => {
+    const calls: (string | null)[] = [];
+    const { facts, control, Page } = setup(act(calls, 'old'));
     mounted = await mountShell(<Page />);
-    await until(() => facts.at(-1)?.later !== null && facts.length > 0);
-    const held = facts.at(-1)?.later;
-    await interact(() => control.off());
-    await until(() => facts.at(-1)?.later === null);
-    await expect(held?.('2099-01-01T09:00:00.000Z')).rejects.toThrow('cannot be put off');
+    await until(() => facts.length > 0);
+    const pressed = last(facts).capture();
+    await interact(() => control.set(act(calls, 'new')));
+    await spin();
+    await pressed?.('t1');
+    await last(facts).capture()?.('t2');
+    expect(calls).toEqual(['old:t1', 'new:t2']);
+  });
+
+  it('a page that says no Later: a new press captures nothing and the item cannot be put off, nothing is sent', async () => {
+    const calls: (string | null)[] = [];
+    const { facts, control, Page } = setup(act(calls, 'a'));
+    mounted = await mountShell(<Page />);
+    await until(() => facts.length > 0);
+    const early = last(facts);
+    await interact(() => control.set(null));
+    await until(() => last(facts).later === null);
+    expect(early.capture()).toBeNull();
+    await expect(early.later?.('t1')).rejects.toThrow('cannot be put off');
+    expect(last(facts).capture()).toBeNull();
     expect(calls).toEqual([]);
   });
 
-  it('a refused first Later keeps nothing: after the page says no Later, a new press is refused and nothing is sent', async () => {
+  it('a refused first press keeps nothing for a later press', async () => {
     const calls: (string | null)[] = [];
-    const act: LaterAct = async until => {
-      calls.push(until);
-      throw new Error('refused');
-    };
-    const facts: DeckFact[] = [];
-    const seam = { facts: (fact: DeckFact) => void facts.push(fact) } as unknown as AskDeckSeam;
-    const control: { off: () => void } = { off: () => undefined };
-    function Page() {
-      const [later, setLater] = useState<LaterAct | null>(() => act);
-      control.off = () => setLater(null);
-      return <DeckReporter deck={seam} id="A1" later={later} version="1:" />;
-    }
+    const { facts, control, Page } = setup(act(calls, 'a', 'refuse'));
     mounted = await mountShell(<Page />);
     await until(() => facts.length > 0);
-    const held = facts.at(-1)?.later;
-    await expect(held?.('2099-01-01T09:00:00.000Z')).rejects.toThrow('refused');
-    await interact(() => control.off());
-    await until(() => facts.at(-1)?.later === null);
-    await expect(held?.('2099-01-01T10:00:00.000Z')).rejects.toThrow('cannot be put off');
-    expect(calls).toEqual(['2099-01-01T09:00:00.000Z']);
-  });
-
-  it('Later, Undo, then the page says no Later: a new press is refused (an Undo ends the kept act)', async () => {
-    const { calls, facts, control, Page } = setup();
-    mounted = await mountShell(<Page />);
-    await until(() => facts.length > 0);
-    const held = facts.at(-1)?.later;
-    await held?.('2099-01-01T09:00:00.000Z');
-    await held?.(null);
-    await interact(() => control.off());
-    await until(() => facts.at(-1)?.later === null);
-    await expect(held?.('2099-01-01T10:00:00.000Z')).rejects.toThrow('cannot be put off');
-    expect(calls).toEqual(['2099-01-01T09:00:00.000Z', null]);
+    await expect(last(facts).capture()?.('t1')).rejects.toThrow('refused');
+    await interact(() => control.set(null));
+    await until(() => last(facts).later === null);
+    expect(last(facts).capture()).toBeNull();
+    expect(calls).toEqual(['a:t1']);
   });
 
   it('says so when an item never had a Later', async () => {
-    const facts: DeckFact[] = [];
-    const seam = { facts: (fact: DeckFact) => void facts.push(fact) } as unknown as AskDeckSeam;
-    mounted = await mountShell(<DeckReporter deck={seam} id="A2" later={null} version="1:" />);
+    const { facts, Page } = setup(null);
+    mounted = await mountShell(<Page />);
     await spin();
-    expect(facts.at(-1)?.later).toBeNull();
+    expect(last(facts).later).toBeNull();
+    expect(last(facts).capture()).toBeNull();
   });
 });
