@@ -149,6 +149,7 @@ describe('stopping a watch', () => {
       clock: r.time.clock,
       github: undefined,
       resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
+      folderOf: r.folderOf,
       abort: () => undefined,
       started: () => undefined,
     });
