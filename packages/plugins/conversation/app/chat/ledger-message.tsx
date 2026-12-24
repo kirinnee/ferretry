@@ -378,6 +378,13 @@ function useLedgerActions({
   // Held for a revive is kept deliberately; delivered and cancelled are done. Everything else can be taken back.
   const actionable =
     !queueBacked && (open || ((record.fate === 'timed_out' || record.fate === 'unaccounted') && record.held !== true));
+  // It will still go into the ferret: putting it away would hide a message that is sent all the same. Cancel takes it back.
+  const stillGoes =
+    (record.fate === 'accepted' || record.fate === 'queued') &&
+    record.withdrawn !== true &&
+    record.outbox?.refused !== true &&
+    queueState !== 'failed' &&
+    queueState !== 'unconfirmed';
   const showCopy = !delivered && body.length > 0;
   const openRetry = open && !typed && !queueBacked && onRetry !== undefined && result !== 'accepted';
   const unconfirmedRetry = unconfirmed && onRetry !== undefined && result !== 'accepted';
@@ -535,7 +542,7 @@ function useLedgerActions({
         separatorBefore: items.length > 0,
         onSelect: () => onCollapse(record, false),
       });
-    if (onDismiss !== undefined && !delivered)
+    if (onDismiss !== undefined && !delivered && !stillGoes)
       items.push({
         key: 'dismiss',
         label: 'Dismiss',

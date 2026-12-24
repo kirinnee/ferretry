@@ -16,6 +16,7 @@ import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
+import { FRESH_FERRET_MS } from '../../../../app/chat/use-fresh-ferret.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
@@ -53,7 +54,7 @@ const withEvents = (client: FakeClient) => {
 
 const follows: string[] = [];
 const synced = new WeakMap<FakeClient, { readonly sync: DeviceSync; readonly publish: () => void }>();
-const daemon = (log: () => string, absent: boolean | (() => boolean) = false) => {
+const daemon = (log: () => string, absent: boolean | (() => boolean) = false, createdAt?: string) => {
   const client = fakeClient(
     {
       [VIEW]: call => ferretSummary(call.params['ferretId'] ?? ''),
@@ -170,7 +171,7 @@ const clock = pageClock();
 
 describe('the chat screen', () => {
   test('opens an ended ferret from the log when it has no live window', async () => {
-    const client = daemon(() => '', true);
+    const client = daemon(() => '', true, new Date().toISOString());
     client.on(VIEW, () => ({ ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' }));
     client.on('GET /v1/ferrets/:ferretId/conversation-rows', () => ({
       rows: [
@@ -219,6 +220,32 @@ describe('the chat screen', () => {
       const before = follows.length;
       for (const ask of asks.splice(0)) ask();
       expect(follows.slice(before)).toContain('conversation:shared');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a ferret started moments ago is starting, not unreadable; after its first seconds the notice comes', async () => {
+    const real = globalThis.setTimeout;
+    const ends: (() => void)[] = [];
+    const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+      // The end of the first seconds: the only wait this long and no round number. Run by hand below.
+      if (ms === undefined || ms <= 15_000 || ms > FRESH_FERRET_MS) return real(tick, ms);
+      ends.push(tick);
+      return real(() => undefined, 0);
+    }) as typeof setTimeout);
+    try {
+      const client = daemon(() => '', true, new Date().toISOString());
+      const view = await open(client, 'shared');
+      const text = () => view.container.textContent ?? '';
+      await waitFor(() => text().includes('Starting. The first answer will stand here.'), 'the starting words', text);
+      expect(text()).not.toContain('no replies can be read');
+
+      await runAsync(async () => {
+        for (const end of ends.splice(0)) end();
+      });
+      await waitFor(() => text().includes('no replies can be read for this ferret right now'), 'the notice', text);
+      expect(text()).not.toContain('Starting.');
     } finally {
       spy.mockRestore();
     }

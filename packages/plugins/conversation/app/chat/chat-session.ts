@@ -69,6 +69,8 @@ export type ChatSessionState = Partial<
 
 export interface ChatSession {
   readonly movedTo?: FerretSummary['movedTo'];
+  /** When this ferret was started for the first time. */
+  readonly createdAt?: string;
   readonly config: ChatSessionConfig;
   readonly state: ChatSessionState;
   readonly context?: FerretContext | undefined;
@@ -151,6 +153,7 @@ const lastTurnOf = (summary: FerretSummary, prompt: ChatPrompt | undefined): { r
 /** Ferrets' summary of one ferret, with what the observer recorded about its turn (when that was read), as the chat draws it. */
 export const chatSessionOf = (summary: FerretSummary, prompt?: ChatPrompt): ChatSession => ({
   ...(summary.movedTo === undefined ? {} : { movedTo: summary.movedTo }),
+  createdAt: summary.createdAt,
   ...(summary.runner === 'tmux'
     ? {}
     : { agentProcess: { startedAt: summary.createdAt, ...lastTurnOf(summary, prompt) } }),
