@@ -47,6 +47,7 @@ import {
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater } from './client-later.ts';
 import { finishingOf, PROJECTS_PLUGIN } from './finishing.ts';
+import { nowSaved } from './not-saved.ts';
 import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
@@ -179,6 +180,8 @@ export interface SetupFlow {
   readonly retrySave: () => void;
   /** The machine has not been online for a while. */
   readonly away: boolean;
+  /** The name of the machine being set up. */
+  readonly machine: string | undefined;
 }
 
 export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFlow {
@@ -213,7 +216,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   });
   const targetRow = rows.find(row => row.daemon === target);
   // Back after it was away: the answers it did not take are sent again (use-answers.ts), so the closing page goes on by itself.
-  const { away, returns } = useAway(targetRow?.online ?? false, targetRow?.locked ?? false);
+  const { away, returns, open } = useAway(targetRow?.online ?? false, targetRow?.locked ?? false);
   const {
     failed,
     outcomes,
@@ -228,7 +231,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     tookOver,
     retrySave,
     reset,
-  } = useAnswers(client, target, env, returns);
+  } = useAnswers(client, target, env, { returns, open });
   /** The run as the last render saw it (for guards that must not wait for the next render). */
   const runNow = useRef<RunState | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
@@ -325,6 +328,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
           .map(step => step.key),
       );
       if (!live) return;
+      // An answer can be saved while only its reply was lost, or finished on another device: the machine says it here.
+      for (const { plugin, id, state } of landed.get(mine.daemon)?.steps ?? [])
+        if (state !== 'pending' && state !== 'later') nowSaved(mine.daemon, `${plugin}.${id}`);
       setLoading({ kind: 'ready', flow, pages, answered, unaskedAnswered, journey: address.journey });
       planRead.current = plan;
       setRun(resumed === undefined ? startRun(pages, answered) : finishRun(startRun(pages, answered), pages, answered));
@@ -537,5 +543,6 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     offers,
     retrySave,
     away,
+    machine: targetRow?.machine,
   };
 }

@@ -8,7 +8,15 @@ import { useEffect, useRef, useState } from 'react';
 const AWAY_MS = 3_000;
 
 /** A machine that is back but locked to this device is not back yet: a send nobody pressed must not raise the passkey prompt. */
-export function useAway(online: boolean, locked: boolean): { readonly away: boolean; readonly returns: number } {
+export function useAway(
+  online: boolean,
+  locked: boolean,
+): {
+  readonly away: boolean;
+  readonly returns: number;
+  /** Whether a send nobody pressed may go out now. */
+  readonly open: boolean;
+} {
   const [away, setAway] = useState(false);
   const [returns, setReturns] = useState(0);
   const was = useRef(false);
@@ -26,5 +34,5 @@ export function useAway(online: boolean, locked: boolean): { readonly away: bool
     }, AWAY_MS);
     return () => clearTimeout(timer);
   }, [online, locked]);
-  return { away: away && !online, returns };
+  return { away: away && !online, returns, open: online && !locked };
 }

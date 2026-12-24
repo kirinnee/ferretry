@@ -311,6 +311,7 @@ function Scene(): ReactNode {
         onBack={noop}
         onRetry={noop}
         away={scene === 'end-away'}
+        machine="studio-box"
         unsaved={
           scene === 'end'
             ? []
