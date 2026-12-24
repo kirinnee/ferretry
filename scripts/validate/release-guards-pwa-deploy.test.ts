@@ -662,8 +662,8 @@ describe.concurrent('the Cloudflare token never meets checkout code (the PWA dep
       checkout(p =>
         edit(
           p(file),
-          'needs: [gate, build, sign, project, verify, public-build]',
-          'needs: [gate, build, sign, project, public-build]',
+          'needs: [gate, build, sign, project, verify, public-build, wait-release]',
+          'needs: [gate, build, sign, project, public-build, wait-release]',
         ),
       ),
       ['deploy must need both'],

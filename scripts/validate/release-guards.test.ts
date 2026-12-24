@@ -371,8 +371,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     expect(workflow).toContain('compare/${live}...${AFTER}');
     expect(workflow).toContain('behind | diverged)');
     expect(workflow).toContain('unexpected compare status');
-    // build, sign, project, verify, public-build, deploy and publish-build all wait on that decision.
-    expect(workflow.match(/needs\.gate\.outputs\.deploy == 'true'/gu)).toHaveLength(7);
+    // build, sign, project, verify, public-build, wait-release, deploy, served-app and publish-build all wait on that decision.
+    expect(workflow.match(/needs\.gate\.outputs\.deploy == 'true'/gu)).toHaveLength(9);
     // A deploy still goes to the Pages project's PRODUCTION alias.
     expect(workflow).toContain('--project-name=ferretry-v5 --branch=rebuild/5.0');
     expect(workflow).not.toContain('--branch=rebuild/preview');
