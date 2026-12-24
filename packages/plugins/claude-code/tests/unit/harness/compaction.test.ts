@@ -84,6 +84,7 @@ describe('the compaction hooks in the fixed layer', () => {
     for (const real of [
       'task show',
       'board status',
+      'agenda all',
       'agenda ls',
       'agenda show',
       'topic ls',
@@ -98,6 +99,7 @@ describe('the compaction hooks in the fixed layer', () => {
     const { found, unknown } = namedVerbs(CLAUDE_REABSORB_LINES, declared);
     should(unknown).eql([]);
     should(found).eql([
+      'agenda all',
       'agenda ls',
       'agenda show',
       'logs',

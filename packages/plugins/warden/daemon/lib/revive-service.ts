@@ -80,7 +80,7 @@ interface WardenReviveEvents {
  * both count as a revive). `caveat` is then one sentence for the record where it differs from the plain story.
  */
 export type WardenResumeOutcome =
-  | { readonly ok: true; readonly caveat?: string }
+  | { readonly ok: true; readonly caveat?: string; readonly doubt?: 'start_unknown' | 'not_told' }
   | {
       readonly ok: false;
       readonly reason: string /** The internet was down: nothing was asked, so nothing is charged or marked used. */;
@@ -404,6 +404,7 @@ export class WardenReviveService {
   private async tellDied(
     subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt' | 'unrecorded'>,
     outcome: DiedOutcome,
+    doubt?: 'start_unknown' | 'not_told',
   ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
@@ -417,6 +418,7 @@ export class WardenReviveService {
         diedAt: subject.diedAt,
         outcome,
         ...(subject.unrecorded === true ? { unrecorded: true as const } : {}),
+        ...(doubt === undefined ? {} : { doubt }),
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
       ...(outcome.status === 'left' && outcome.why.code === 'hourly_cap' ? { ownerFallback: false } : {}),
@@ -805,7 +807,7 @@ export class WardenReviveService {
       attempt: attempts,
       wave: planned.wave,
     });
-    await this.tellDied(planned, { status: 'revived' });
+    await this.tellDied(planned, { status: 'revived' }, outcome.doubt);
     return {
       state: {
         ...state,
