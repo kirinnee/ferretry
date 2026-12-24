@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type FerretId } from '@ferretry/core-ferrets/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';

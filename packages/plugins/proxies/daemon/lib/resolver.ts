@@ -1,11 +1,5 @@
 import { OwnSecret, type SecretsPort } from '@ferretry/kernel/contract';
-import {
-  type MachineSwitch,
-  type PoolEntry,
-  type ProxiesApi,
-  type ProxiesFile,
-  type ProxyResolution,
-} from '../../contract/index.ts';
+import type { MachineSwitch, PoolEntry, ProxiesApi, ProxiesFile, ProxyResolution } from '../../contract/index.ts';
 
 /**
  * Turns the pool in effect into entries other plugins can use. Stateless: the file is asked at every call, so an edit

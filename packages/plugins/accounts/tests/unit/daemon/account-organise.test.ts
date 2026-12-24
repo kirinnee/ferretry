@@ -22,7 +22,7 @@ import {
   AccountSwitchArchived,
   AccountVault,
   type AccountDefaultsWriter,
-  LoginDirectory,
+  type LoginDirectory,
   LoginStoreLock,
 } from './lib.ts';
 import { CLOCK, FakeSecretCipher, MemoryLoginIndex, MemorySecretDocuments } from './support.ts';

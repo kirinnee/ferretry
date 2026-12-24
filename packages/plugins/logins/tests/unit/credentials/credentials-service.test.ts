@@ -6,7 +6,7 @@ import {
   type CredentialEntry,
   FleetCredentialCatalog,
   type FleetCredentialCatalogDeps,
-  FleetCredentialRefusal,
+  type FleetCredentialRefusal,
   FleetCredentialsService,
   type FleetCredentialsServiceDeps,
 } from '../../../daemon/lib/credentials/credentials-service.ts';

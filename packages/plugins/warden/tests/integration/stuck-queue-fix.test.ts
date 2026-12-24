@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { wardenAsks } from '../support/asks.ts';
-import { type FerretId, type FerretSummary, type MoveOptions } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretSummary, MoveOptions } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';

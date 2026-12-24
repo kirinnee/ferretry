@@ -34,7 +34,7 @@ import { LiveVoiceSettingsStore } from './voice-chat/live-settings.ts';
 import { DictationDebugLog, type DictationDebugSnapshot } from './stt/dictation-debug.ts';
 import {
   browserOnDeviceVoices,
-  OnDeviceVoices,
+  type OnDeviceVoices,
   type SpeechAssets,
   type SpeechGlobalLike,
 } from './stt/on-device-voices.ts';

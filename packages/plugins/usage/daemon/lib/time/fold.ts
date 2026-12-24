@@ -1,7 +1,7 @@
 import type { ContextCommandKind, ContextEvent } from '@ferretry/plugin-conversation/contract';
 import type { TimeKind } from '../../../contract/index.ts';
 import { inheritedEvent } from '../context/call-ownership.ts';
-import { type CommandGroup } from '../../../contract/index.ts';
+import type { CommandGroup } from '../../../contract/index.ts';
 import { groupOf } from '../context/command-cost.ts';
 import { isQuestionTool } from '../context/tool-kind.ts';
 import { ownRun } from '../run-rule.ts';

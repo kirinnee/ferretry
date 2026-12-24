@@ -477,10 +477,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       `Not shown: ${plural(hidden, 'topic')}${hiddenAnswered > 0 ? `, ${plural(hiddenAnswered, 'answered item')} among them` : ''} (the page holds at most ${ALL_MAX_BYTES / 1024} KB). \`fy topic ls\` lists the topics; \`fy topic show <id>\` reads one.`,
     );
   if (shrunk > 0) notes.push(`${plural(shrunk, 'topic')} shown as one line: \`fy topic show <id>\` reads one.`);
-  if (owed > 0)
-    notes.push(
-      'Done with an answered item? Write the item back with the round that says so: `fy agenda put <id> --file f` (read it with `fy agenda show <id> --yaml > f`).',
-    );
+  if (owed > 0) notes.push('Done with an answered item? `fy agenda done <id> --result "<what came out>"`.');
   if (gotItsTotal > 0) notes.push('A Got it he answered owes little: `fy topic show <id>` lists it with the topic.');
   if (oldHidden > 0) notes.push(`Not shown: ${oldHidden} old-kind items. \`fy agenda ls\` lists them.`);
   if (oldAnswered.length > oldAnsweredShown)
