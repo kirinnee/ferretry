@@ -87,6 +87,21 @@ const menu = (
   return { setting, machine };
 };
 
+describe('where Undo stands', () => {
+  test('Undo is its own place (the left end of the row), and no "Use" button is marked as that place', async () => {
+    const { setting } = menu('side');
+    const { view, press, button } = await draw('layout.menu bottom', [setting]);
+    const marked = (): string[] =>
+      [...view.container.querySelectorAll('.fy-setting-undo')].map(each => each.textContent ?? '');
+    // Before the press: the buttons that keep the change stand where Undo will not.
+    expect(marked()).toEqual([]);
+    await press('Use A bar at the bottom here');
+    // After it: nothing but Undo stands in the place of the pressed button's row end, and it has its own mark.
+    expect(button('Use A bar at the bottom here')).toBeUndefined();
+    expect(marked()).toEqual(['Undo']);
+  });
+});
+
 describe('On all my devices', () => {
   test('is a second press beside the first, says what it does, and drawn it changes nothing', async () => {
     const { setting, machine } = menu('side');

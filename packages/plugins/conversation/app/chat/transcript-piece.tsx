@@ -5,7 +5,7 @@ import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { ConversationGap, RecordRest } from './conversation-rest.tsx';
 import { RowSlot } from './row-slots.tsx';
-import { RowSettingCard } from '../setting-cards/setting-card.tsx';
+import { RowSettingCard } from '../setting-cards/row-setting-card.tsx';
 import { CONVERSATION_ROW_SLOT } from '../../contract/index.ts';
 
 interface PieceProps {

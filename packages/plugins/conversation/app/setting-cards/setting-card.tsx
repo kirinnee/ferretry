@@ -17,15 +17,12 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useReducer,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 import type { ConversationRowFyCommand } from '../../contract/index.ts';
-import { rowFyCommands, useRowSlotPlace } from '../chat/row-slots.tsx';
-import type { TranscriptEntry } from '../chat/transcript-entries.ts';
 import {
   askedSettings,
   type AskedSetting,
@@ -51,16 +48,8 @@ const SECOND_PRESS_MS = 500;
 /** The longest value the button says: a voice's whole name is wider than a phone, and it stands above the button anyway. */
 const BUTTON_NAME = 24;
 
-/** The card of one transcript row, inside a chat that said which ferret it draws; nothing for a row that asked for none. */
-export function RowSettingCard({ entry }: { readonly entry: TranscriptEntry }) {
-  const place = useRowSlotPlace();
-  const commands = useMemo(() => rowFyCommands(entry).filter(command => command.words[0] === 'setting'), [entry]);
-  if (place === null || commands.length === 0) return null;
-  return <SettingRequestCard commands={commands} saidAt={entry.at} {...place} />;
-}
-
-/** What the commands ask for, as this app knows it on this machine; nothing when that is no setting at all. */
-function SettingRequestCard({
+/** What the commands ask for, as this app knows it on this machine; nothing when that is no setting at all. Loaded by `row-setting-card.tsx`. */
+export function SettingRequestCard({
   commands,
   saidAt,
   daemon,
@@ -355,7 +344,7 @@ export function SettingCard({
           </div>
         )}
         {pressed ? (
-          <Button className="fy-setting-press" disabled={busy} onClick={undo} ref={action}>
+          <Button className="fy-setting-press fy-setting-undo" disabled={busy} onClick={undo} ref={action}>
             {busy ? 'Putting back…' : 'Undo'}
           </Button>
         ) : waits ? (

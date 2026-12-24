@@ -123,6 +123,10 @@
 .fy-setting-foot > .fy-setting-keeps {
   align-self: flex-end;
 }
+/* Undo takes the LEFT end of the buttons row: a button never stands where "Use ..." stood, so a slow second tap on that spot (700 ms later) cannot take the change back. */
+.fy-setting-foot > .fy-setting-undo {
+  align-self: flex-start;
+}
 /* The folded card ("asked a while ago", "Open again") is one line: its words at the left, its one button at the right. It has no link. */
 .fy-setting-card[data-setting-card='folded'] .fy-setting-foot {
   align-items: center;
@@ -175,4 +179,14 @@
   flex-wrap: wrap;
   gap: 6px;
   justify-content: flex-end;
+}
+
+/* The place of a card while its chunk comes (row-setting-card.tsx): about the height of a card, so the chat does not jump when it draws. */
+.fy-setting-reserve {
+  min-height: 142px;
+}
+@media (max-width: 640px) {
+  .fy-setting-reserve {
+    min-height: 228px;
+  }
 }
