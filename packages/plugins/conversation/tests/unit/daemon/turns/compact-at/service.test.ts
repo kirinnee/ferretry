@@ -75,6 +75,33 @@ describe('SessionCompactAtService.get', () => {
   });
 });
 
+describe('a size the last launch did not carry', () => {
+  const unused = 'Compact memory at 100k is not used: the reason.';
+
+  it('should read as Auto with the launch’s own sentence, and ask for no restart that would change nothing', async () => {
+    const reading = await world(facts({ own: 100_000, unused })).service.get('s1');
+
+    should(reading).deepEqual({ effective: 'auto', own: 100_000, restartRequired: false, note: unused });
+  });
+
+  it('should say the same to the same size again, and treat any other as a change from Auto', async () => {
+    const { service, writes } = world(facts({ own: 100_000, unused }));
+
+    should(await service.set('s1', 100_000)).deepEqual({ effective: 'auto', restartRequired: false, note: unused });
+    should((await service.set('s1', 250_000)).note).equal(
+      'Now memory is compacted at 250k tokens. This ferret is running, so it takes effect when the ferret restarts.',
+    );
+    should(await service.set('s1', 'auto')).deepEqual({
+      effective: 'auto',
+      restartRequired: false,
+      note: 'Memory is compacted at the harness’s own trigger (Auto) already.',
+    });
+    // Back on the login's default, whose size nobody knows here: a restart is needed.
+    should((await service.set('s1', 'inherit')).restartRequired).be.true();
+    should(writes.map(([, value]) => value)).deepEqual([100_000, 250_000, 'auto', undefined]);
+  });
+});
+
 describe('SessionCompactAtService.set', () => {
   it('should record the value and say a running ferret takes it at its next restart', async () => {
     // Arrange

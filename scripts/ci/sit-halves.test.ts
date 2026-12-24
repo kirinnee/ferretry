@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deal, HALVES, parseSeconds, problems, sitFiles, TABLE } from './sit-halves.ts';
+import { deal, HALVES, ISOLATED, parseSeconds, problems, sitFiles, TABLE } from './sit-halves.ts';
 
 // SIT runs as two halves (the jobs `SIT (a)` and `SIT (b)`). A file in NO half is a SIT test that runs nowhere and still reads green,
 // so these tests hold the halves to the whole list, the whole list to what Bun would really collect, and the CI wiring to both.
@@ -86,13 +86,13 @@ test('the SIT files are exactly the test files Bun collects with the SIT bunfig,
   expect(collected.sort()).toEqual(whole);
 });
 
-test('the CLI: check passes, a and b together are list, a bad half is refused', () => {
+test('the CLI: check passes, a and b with their tails together are list, a bad half is refused', () => {
   expect(run('check').status).toBe(0);
   const a = run('a');
   const b = run('b');
   const list = run('list');
   expect(a.status).toBe(0);
-  expect([...a.lines, ...b.lines].sort()).toEqual(list.lines);
+  expect([...a.lines, ...b.lines, ...run('a-tail').lines, ...run('b-tail').lines].sort()).toEqual(list.lines);
   expect(list.lines).toEqual(whole.map(file => `./${file}`));
   expect(run('c').status).toBe(2);
   expect(run().status).toBe(2);
@@ -166,4 +166,20 @@ test('a SIT file with any ending Bun takes is found (x.spec.ts, x_test.ts, x.tes
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the files that run in a process of their own are in exactly one half, and the half and its tail are that half together', () => {
+  const halves = deal(whole, seconds);
+  for (const file of ISOLATED) expect(whole, `${file} is a SIT file`).toContain(file);
+  const tails = [run('a-tail'), run('b-tail')];
+  for (const [index, half] of (['a', 'b'] as const).entries()) {
+    const main = run(half).lines.map(line => line.replace(/^\.\//u, ''));
+    const tail = tails[index]!.lines.map(line => line.replace(/^\.\//u, ''));
+    expect([...main, ...tail].sort(), `half ${half}: main + tail`).toEqual([...halves[half]].sort());
+    for (const file of tail) expect(ISOLATED, `${file} is in the tail`).toContain(file);
+    for (const file of main) expect(ISOLATED, `${file} is not isolated`).not.toContain(file);
+  }
+  expect(tails.flatMap(t => t.lines).sort(), 'every isolated file runs once').toEqual(
+    ISOLATED.map(file => `./${file}`).sort(),
+  );
 });

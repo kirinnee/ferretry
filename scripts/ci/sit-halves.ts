@@ -5,6 +5,7 @@
  * `SIT (b)`, each one half of the files, so the compile chain is one half long instead of the whole.
  *
  *   sit-halves.ts <a|b>     the files of that half, one `./path` per line (what `test.sh sit <half>` runs)
+ *   sit-halves.ts <a|b>-tail   the files of that half that run in their own second process (ISOLATED); `<a|b>` then prints the others
  *   sit-halves.ts list      every SIT file, one `./path` per line (what a whole-tier run, `test.sh sit`, runs)
  *   sit-halves.ts check     the halves together are exactly the list and share no file; exit 1 and say which, if not
  *
@@ -21,6 +22,18 @@ import { join } from 'node:path';
 export const HALVES = ['a', 'b'] as const;
 type Half = (typeof HALVES)[number];
 export const TABLE = 'config/sit-seconds.tsv';
+
+/**
+ * THE FILES THAT RUN IN A PROCESS OF THEIR OWN. These two boot TWO compiled daemons at once and move several 1 MB chunks between them
+ * (run 51437007957, train 24j: SIT (b) was `Killed`, exit 137, at the start of `import.sit` on a 4 GB runner, after the children and the RAM-backed
+ * test homes of the 22 files before it). Each half still deals them (the seconds stay counted), but `test.sh sit <half>` runs them in a SECOND
+ * `bun test` after the first one has ended and been swept, so nothing of the earlier files is alive or on the tmpfs when they start. No runner is added.
+ */
+export const ISOLATED: readonly string[] = [
+  'packages/plugins/relocate/tests/sit/import.sit.test.ts',
+  'packages/plugins/relocate/tests/sit/two-daemons.sit.test.ts',
+];
+const isolated = (file: string): boolean => ISOLATED.includes(file);
 
 /** `file -> seconds`; a bad row throws, naming its line. */
 export const parseSeconds = (text: string): Map<string, number> => {
@@ -110,10 +123,26 @@ const main = (): number => {
       for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
       return 1;
     }
-    console.log(halves[command].map(file => `./${file}`).join('\n'));
+    console.log(
+      halves[command]
+        .filter(file => !isolated(file))
+        .map(file => `./${file}`)
+        .join('\n'),
+    );
     return 0;
   }
-  console.error('usage: sit-halves.ts a | b | list | check');
+  if (command === 'a-tail' || command === 'b-tail') {
+    const wrong = problems(halves, whole);
+    if (wrong.length > 0) {
+      for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
+      return 1;
+    }
+    const half = command === 'a-tail' ? 'a' : 'b';
+    const tail = halves[half].filter(isolated);
+    if (tail.length > 0) console.log(tail.map(file => `./${file}`).join('\n'));
+    return 0;
+  }
+  console.error('usage: sit-halves.ts a | b | a-tail | b-tail | list | check');
   return 2;
 };
 
