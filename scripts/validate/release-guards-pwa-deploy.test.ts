@@ -193,6 +193,10 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
       deployment: readFileSync(output, 'utf8')
         .split('\n')
         .find(line => line.startsWith('deployment=')),
+      // The commit that must be live after this run (`served-app` checks the live site against it): every line written, in order.
+      serves: readFileSync(output, 'utf8')
+        .split('\n')
+        .filter(line => line.startsWith('serves=')),
     };
   }
 
@@ -240,6 +244,8 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     git(r.directory, 'tag', 'v5.1.0', r.c3);
     const result = run(r.directory, { ...live(r.c3), after: r.d, mode: 'release', tag: 'v5.0.0' });
     expect(result).toMatchObject({ status: 0, out: 'skip=true' });
+    // Overtaken: nothing is uploaded and the NEWER live commit must stay live, so that is what served-app asks for (never this run's own commit).
+    expect(result.serves).toEqual([`serves=${r.c3}`]);
   });
 
   test('a RELEASE whose live commit carries only an OLDER or an rc tag is still red', async () => {
@@ -261,6 +267,7 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     expect(run(r.directory, { ...live(r.c2, 5), after: r.c3, sequence: 6 })).toMatchObject({
       status: 0,
       out: 'skip=false',
+      serves: [`serves=${r.c3}`],
     });
     for (const sequence of [5, 4]) {
       const result = run(r.directory, { ...live(r.c2, 5), after: r.c3, sequence });
@@ -274,12 +281,17 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     expect(run(r.directory, { ...live(r.c3, 5), after: r.c3, sequence: 6 })).toMatchObject({
       status: 0,
       out: 'skip=true',
+      serves: [`serves=${r.c3}`],
     });
   });
 
   test('the first deploy ever (the API shows no production deployment) deploys, and needs no record', async () => {
     const r = repo();
-    expect(run(r.directory, { api: project(null), after: r.c1 })).toMatchObject({ status: 0, out: 'skip=false' });
+    expect(run(r.directory, { api: project(null), after: r.c1 })).toMatchObject({
+      status: 0,
+      out: 'skip=false',
+      serves: [`serves=${r.c1}`],
+    });
   });
 
   test('verify hands on the id of the deployment it approved (\"none\" before the first deploy): deploy compares it right before the upload', async () => {

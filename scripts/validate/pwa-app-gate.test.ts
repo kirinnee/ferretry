@@ -206,6 +206,8 @@ describe('waiting for a release to be public with all its files', () => {
     'fy_linux_arm64.tar.gz',
     'fy_5.0.0_linux_amd64.deb',
     'fy_5.0.0_linux_amd64.rpm',
+    'fy_5.0.0_linux_arm64.deb',
+    'fy_5.0.0_linux_arm64.rpm',
   ];
   const hex = 'a'.repeat(64);
   const sums = (names: string[]) => names.map(name => `${hex}  ${name}\n`).join('');
@@ -297,9 +299,25 @@ describe('waiting for a release to be public with all its files', () => {
       'checksums.txt does not name fy_darwin_arm64.tar.gz',
     ],
     [
-      'a checksums.txt with no .rpm',
+      'a checksums.txt with no .rpm at all',
       { 'release.json': release(), 'checksums.txt': sums(ARCHIVES.filter(name => !name.endsWith('.rpm'))) },
-      'checksums.txt names no .rpm package',
+      'checksums.txt names no amd64 .rpm package, checksums.txt names no arm64 .rpm package',
+    ],
+    [
+      'a checksums.txt with no arm64 .deb',
+      {
+        'release.json': release(),
+        'checksums.txt': sums(ARCHIVES.filter(name => name !== 'fy_5.0.0_linux_arm64.deb')),
+      },
+      'checksums.txt names no arm64 .deb package',
+    ],
+    [
+      'a checksums.txt with no amd64 .rpm',
+      {
+        'release.json': release(),
+        'checksums.txt': sums(ARCHIVES.filter(name => name !== 'fy_5.0.0_linux_amd64.rpm')),
+      },
+      'checksums.txt names no amd64 .rpm package',
     ],
     ['a release that does not exist yet', { 'release.err': 'gh: Not Found (HTTP 404)' }, 'does not exist yet'],
   ])('%s ends red once the wait is over', (_name, files, reason) => {

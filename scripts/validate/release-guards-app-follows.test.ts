@@ -276,6 +276,27 @@ describe.concurrent('the hosted app has two ways in, and only two', () => {
       (t: string) => t.replace(' && always()', ''),
       "the last job 'outcome'",
     ],
+    [
+      'served-app back on GITHUB_SHA',
+      (t: string) => t.replace('--commit "${SERVES}"', '--commit "${GITHUB_SHA}"'),
+      'served-app must take the commit to expect from verify',
+    ],
+    [
+      'served-app that does not wait for verify',
+      (t: string) => t.replace('    needs: [gate, verify, deploy]\n', '    needs: [gate, deploy]\n'),
+      'served-app must take the commit to expect from verify',
+    ],
+    [
+      'verify that does not hand on serves in the overtaken path',
+      (t: string) => t.replace('              serves "${live}"\n', ''),
+      'verify must write serves in every path',
+    ],
+    [
+      'verify that does not hand on serves in the normal path',
+      (t: string) =>
+        t.replace('          serves "${AFTER}"\n          echo "skip=false"', '          echo "skip=false"'),
+      'verify must write serves in every path',
+    ],
   ] as const)('%s is refused', async (_name, mutate, message) => {
     const result = await refusal(checkout(mutate), [message]);
     expect(result.status).toBe(1);
@@ -377,5 +398,54 @@ describe('the last looks right before the upload', () => {
     const result = exec(tagLook, directory, tagEnv);
     expect(result.status).toBe(1);
     expect(result.text).toContain('could not read the tags');
+  });
+});
+
+describe('served-app expects the commit verify handed on, and nothing else', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(repository, '.github/workflows/pwa-pages-v5.yaml'), 'utf8')) as {
+    jobs: Record<string, { steps: { name?: string; run?: string }[] }>;
+  };
+  const script =
+    workflow.jobs['served-app']?.steps.find(step => step.name === 'Check every accepted address')?.run ?? '';
+  const newer = 'b'.repeat(40);
+  const own = 'a'.repeat(40);
+
+  // The two scripts it calls are replaced by ones that write down what they were asked.
+  function run(serves: string): { status: number; asked: string } {
+    const directory = mkdtempSync(join(tmpdir(), 'served-app-'));
+    scratch.push(directory);
+    mkdirSync(join(directory, 'scripts/ci'), { recursive: true });
+    writeFileSync(join(directory, 'scripts/ci/hosted-app-origin.sh'), '#!/bin/sh\necho https://app.example\n');
+    writeFileSync(join(directory, 'scripts/ci/check-served-app.sh'), '#!/bin/sh\necho "$@" >> asked\n');
+    chmodSync(join(directory, 'scripts/ci/hosted-app-origin.sh'), 0o755);
+    chmodSync(join(directory, 'scripts/ci/check-served-app.sh'), 0o755);
+    const result = Bun.spawnSync(['bash', '-c', script], {
+      cwd: directory,
+      env: { PATH: process.env.PATH ?? '', SERVES: serves, GITHUB_SHA: own },
+    });
+    let asked = '';
+    try {
+      asked = readFileSync(join(directory, 'asked'), 'utf8').trim();
+    } catch {
+      asked = '';
+    }
+    return { status: result.exitCode, asked };
+  }
+
+  test('release A was overtaken by the newer B (verify handed on B): the live B is what is checked, green, never A', () => {
+    expect(run(newer)).toEqual({ status: 0, asked: `https://app.example --commit ${newer}` });
+  });
+
+  test('a run that uploaded its own commit checks that commit', () => {
+    expect(run(own)).toEqual({ status: 0, asked: `https://app.example --commit ${own}` });
+  });
+
+  test.each([
+    ['an empty value', ''],
+    ['a short value', 'abc123'],
+    ['a value that is not hex', 'z'.repeat(40)],
+    ['a value with a flag in it', `${own} --commit ${newer}`],
+  ])('%s is red and asks nobody', (_name, value) => {
+    expect(run(value)).toEqual({ status: 1, asked: '' });
   });
 });
