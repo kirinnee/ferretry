@@ -57,6 +57,11 @@ export const FACE_LIMITS = {
      * double the time with every one in another; twenty flex columns take four seconds.
      */
     boxesInBoxes: 8,
+    /**
+     * How often all is laid out together: every element, and 20 letters of its words, counts twice as much for each such box around it; one that is
+     * such a box itself counts eight times. MEASURED in Safari's engine: at this sum the worst mixture stays under half a second.
+     */
+    layouts: 40_000,
     scrollsInScrolls: 4,
     rulesInRules: 3,
     clipsInClips: 2,

@@ -856,6 +856,15 @@ describe('a face — the walls', () => {
     should(drawn.filter(one => !one.endsWith(': drawn'))).eql([]);
   });
 
+  test('should draw cards that only cut off what stands out, however deep', async () => {
+    await mount(
+      `face(() => '<div class="card">'.repeat(12) + '<p>calm</p>' + '</div>'.repeat(12));`,
+      '.card{overflow:hidden;border-radius:9px;padding:2px}',
+    );
+    await said('ready');
+    await words('calm');
+  });
+
   test('should lay nothing out while it is hidden, and draw the last one when it is shown', async () => {
     await mount(
       `let n = 0; setInterval(() => state('n', 0)[1](n += 1), 50); face(() => '<p>turn ' + state('n', 0)[0] + '</p>');`,
@@ -923,8 +932,17 @@ describe('a face — the walls', () => {
       ],
       ['<div class="i"><div class="h">'.repeat(5), '.i{display:inline-block}.h{height:50%}', 'more than 8 boxes'],
       ['<div>'.repeat(34), '', 'more than 32 levels'],
+      // All at the bottom of a few boxes: it is laid out again for each of them.
+      [`${'<div class="f">'.repeat(8)}${'<p>x</p>'.repeat(1_900)}`, '.f{display:flex;flex-direction:column;height:100%}', 'too many elements in boxes'],
+      [`${'<div class="f">'.repeat(8)}<p>${'word '.repeat(40_000)}</p>`, '.f{display:flex;flex-direction:column;height:100%}', 'too many elements in boxes'],
+      [`${'<div class="f">'.repeat(2)}${'<p>x</p>'.repeat(1_900)}`, '.f{display:flex;flex-direction:column;height:100%}p{height:100%}', 'too many elements in boxes'],
+      [`${'<div class="f">'.repeat(6)}${'<p></p>'.repeat(450)}`, '.f{display:flex;flex-direction:column;height:100%}p::before{content:"x"}p::after{content:"x"}', 'too many elements in boxes'],
       ['<p>x</p>', 'p{grid-row:9999}', '200 rows and columns'],
       ['<div class="a">'.repeat(5), '.a{overflow:auto}', '4 boxes that scroll'],
+      // The other direction scrolls then, says CSS.
+      ['<div class="a">'.repeat(5), '.a{overflow-x:hidden}', '4 boxes that scroll'],
+      ['<div class="a">'.repeat(5), '.a{overflow:hidden}.a{overflow-y:visible}', '4 boxes that scroll'],
+      ['<div class="a"><div class="t">'.repeat(5), '.a{overflow-x:hidden}.t{display:table}', '4 boxes that scroll'],
       [
         '<p>x</p>',
         '*{animation:k 1s infinite}@keyframes k{to{transform:scale(4)}}p{background:conic-gradient(red,blue);filter:blur(9px)}',

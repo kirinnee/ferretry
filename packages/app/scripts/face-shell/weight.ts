@@ -301,12 +301,23 @@ export const askedBy = (block: string): Asked => {
   return sum;
 };
 
+/**
+ * Does this make a box that scrolls? With `hidden` in one direction the browser makes `auto` of a `visible` in the other, and the two may be said in
+ * two rules. So all counts but the one that says both directions, the same, and no bar.
+ */
+export const scrolling = (style: CSSStyleDeclaration): boolean => {
+  const [across, down] = [style.getPropertyValue('overflow-x'), style.getPropertyValue('overflow-y')];
+  return (across !== '' || down !== '') && !(across === down && /^(?:hidden|clip|visible)$/u.test(across));
+};
+
+/** A box that lays out what is in it is laid out itself so many times as often as a plain one: read off `height: 100%` in flex columns. */
+const OWN_LAYOUT = 8;
 /** Does this make a box that asks what is in it how large it would like to be, or lays it out in a way of its own? */
 const ownLayout = (style: CSSStyleDeclaration): boolean => {
   const is = (what: RegExp, ...names: string[]): boolean => names.some(name => what.test(style.getPropertyValue(name)));
   return (
     is(/grid|flex|box|table|ruby|inline-/u, 'display') ||
-    is(/auto|scroll/u, 'overflow-x', 'overflow-y') ||
+    scrolling(style) ||
     is(/left|right|inline/u, 'float') ||
     is(/absolute|fixed/u, 'position') ||
     is(/\d/u, 'aspect-ratio') ||
@@ -326,9 +337,15 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
   if (over(questions * elements.length, most.questions)) return 'too many rules for so many elements';
 
   let made = elements.length;
+  /** How many `::before` and `::after` an element may have. */
+  const partsOf = new Map<Element, number>();
   for (const { selector } of rules) {
     const parts = selector.match(/::(?:before|after)/gu)?.length ?? 0;
-    if (parts > 0) made += parts * dressedBy(drawing, selector).length;
+    if (parts > 0)
+      for (const element of dressedBy(drawing, selector)) {
+        made += parts;
+        partsOf.set(element, (partsOf.get(element) ?? 0) + parts);
+      }
   }
   if (over(made, FACE_LIMITS.drawingElements))
     return `more than ${FACE_LIMITS.drawingElements} elements: what ::before and ::after make counts too`;
@@ -347,7 +364,7 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
       [/grid|table|ruby/u.test(display), grids],
       [ownLayout(style), boxes],
       // With bars that take room, each one is laid out twice, and what is in it with it.
-      [/auto|scroll/u.test(style.cssText.includes('overflow') ? `${style.overflowX} ${style.overflowY}` : ''), scrolls],
+      [scrolling(style), scrolls],
     ] as const;
     for (const [is, kind] of kinds) if (is) for (const element of dressed) kind.add(element);
   };
@@ -386,17 +403,17 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
   if (over(spans.reduce((sum, area) => sum + area, 0), most.spans))
     return 'table cells that reach over too many rows and columns';
 
-  const deepest = (kind: ReadonlySet<Element>): number => {
+  /** How many of a kind stand in one another down to each element, itself too. */
+  const levelsOf = (kind: ReadonlySet<Element>): ReadonlyMap<Element, number> => {
     const levels = new Map<Element, number>();
-    let found = 0;
     // In the order of the document, so the parent is known already.
     for (const element of elements) {
       const level = (levels.get(element.parentElement as Element) ?? 0) + (kind.has(element) ? 1 : 0);
       levels.set(element, level);
-      found = Math.max(found, level);
     }
-    return found;
+    return levels;
   };
+  const deepest = (kind: ReadonlySet<Element>): number => Math.max(0, ...levelsOf(kind).values());
   if (over(deepest(scrolls), most.scrollsInScrolls))
     return `more than ${most.scrollsInScrolls} boxes that scroll in one another`;
   if (over(deepest(new Set(drawing.querySelectorAll('[clip-path^="url("], [mask^="url("]'))), most.clipsInClips))
@@ -404,6 +421,20 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
   if (over(deepest(grids), most.gridsInGrids)) return `more than ${most.gridsInGrids} grids or tables in one another`;
   if (over(deepest(boxes), most.boxesInBoxes))
     return `more than ${most.boxesInBoxes} boxes with their own layout in one another: grid, flex, table, inline-block, float, absolute, scrolling and a height in % count together`;
+  const levels = levelsOf(boxes);
+  let layouts = 0;
+  for (const element of elements) {
+    const level = levels.get(element) ?? 0;
+    const own = boxes.has(element);
+    const letters = Array.from(element.childNodes).reduce(
+      (sum, child) => sum + (child.nodeType === Node.TEXT_NODE ? (child.nodeValue?.length ?? 0) : 0),
+      0,
+    );
+    // What is in it stands one box deeper than it does itself.
+    layouts += (own ? OWN_LAYOUT * 2 ** (level - 1) : 2 ** level) + (letters / 20 + (partsOf.get(element) ?? 0)) * 2 ** level;
+  }
+  if (over(layouts, most.layouts))
+    return 'too many elements in boxes with their own layout in one another (grid, flex, table, a height in %): put fewer in one another, or fewer elements in the innermost';
   return null;
 };
 

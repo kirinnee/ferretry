@@ -1,7 +1,7 @@
 /** What a rule is counted for before a drawing is painted. What the points hold back is `tests/face-proof/cost.ts`, in real browsers. */
 import { describe, test } from 'bun:test';
 import should from 'should';
-import { askedBy, widest } from '../../../scripts/face-shell/weight.ts';
+import { askedBy, scrolling, widest } from '../../../scripts/face-shell/weight.ts';
 
 describe('the colours of a gradient', () => {
   const many = (count: number): string => Array(count).fill('rgb(1, 2, 3)').join(', ');
@@ -46,6 +46,26 @@ describe('the rows and columns of a grid', () => {
       'minmax(min(200px, 0.01vw), 1fr)',
     ])
       should(filled(bad).narrow).be.true();
+  });
+});
+
+describe('a box that scrolls', () => {
+  const says = (...said: readonly [string, string][]): CSSStyleDeclaration =>
+    ({ getPropertyValue: (name: string) => new Map(said).get(name) ?? '' }) as unknown as CSSStyleDeclaration;
+
+  test('should be one unless both directions say the same, and that word has no bar', () => {
+    for (const word of ['hidden', 'clip', 'visible'])
+      should(scrolling(says(['overflow-x', word], ['overflow-y', word]))).be.false();
+    should(scrolling(says(['color', 'red']))).be.false();
+    for (const [across, down] of [
+      ['auto', 'auto'],
+      ['hidden', 'visible'],
+      ['hidden', 'auto'],
+      ['clip', 'hidden'],
+      ['hidden', ''],
+      ['', 'visible'],
+    ] as const)
+      should(scrolling(says(['overflow-x', across], ['overflow-y', down]))).be.true();
   });
 });
 
