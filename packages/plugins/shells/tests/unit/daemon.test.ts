@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { device, ferret, testHost } from '@ferretry/kernel/testing';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
-import { NixFactsSchema, SHELL_CODES, ShellsPort, ShellListSchema } from '../../contract/index.ts';
+import { NixFactsSchema, SHELL_CODES, SHELLS_LOCKS, ShellsPort, ShellListSchema } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { shellsRoutes } from '../../daemon/lib/routes.ts';
 import manifest from '../../manifest.ts';
@@ -99,6 +99,7 @@ describe('shells on the test host', () => {
             return this;
           },
         },
+        lifecycle: { onStop() {} },
         // The client's name and the lookup of a program in the shell's folders: this shell holds none of that name.
         identity: { binaries: { client: 'fy' } },
         paths: { which: async () => '/daemon/bin/fy' },
@@ -121,6 +122,19 @@ describe('shells on the test host', () => {
     expect(parts).toEqual([{ kind: 'shell', name: 'claude-default', env: { PATH: '/nix/store/s/bin' } }]);
     expect(await source.parts({ runtime: 'other' } as never)).toEqual([]);
     expect(manifest.hooks?.takes?.map(take => take.hook.name)).toEqual(['launch.parts']);
+
+    // What others read through the port: the item and its lock, or nothing for a name that is no shell.
+    if (half === undefined) throw new Error('the daemon half was not built');
+    const shells = (
+      half.provides as { shells: { get(name: string): Promise<{ item: unknown; lock: unknown } | undefined> } }
+    ).shells;
+    expect(await shells.get('nothing-here')).toBeUndefined();
+    expect((await shells.get('claude-default'))?.lock).toMatchObject({ name: 'claude-default' });
+
+    // There is NO boot look at the locks: this config knows no such file (it answers "absent"), and the lock that lies there stays,
+    // because a lock goes only when the running daemon SEES its file go.
+    expect(half.beforeListen).toBeUndefined();
+    expect(await h.state.port.list(SHELLS_LOCKS)).toEqual(['claude-default']);
   });
 });
 
