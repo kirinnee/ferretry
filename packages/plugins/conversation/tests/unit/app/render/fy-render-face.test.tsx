@@ -8,10 +8,10 @@ import type { ReactElement } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import should from 'should';
 import { MADE_UP_COUNTS, madeUpWorld } from '@ferretry/app';
-import { ensureDom, render as mountTree, run } from '@ferretry/app/testing';
+import { ensureDom, installManualClock, render as mountTree, run } from '@ferretry/app/testing';
 
 ensureDom();
-import { FyRenderFace, type FyRenderFaceActions, previewWorld } from '../../../../app/render/fy-render-face.tsx';
+import { fitScale, FyRenderFace, type FyRenderFaceActions, previewWorld } from '../../../../app/render/fy-render-face.tsx';
 import type { FyRenderHtmlPaint } from '../../../../app/render/fy-render-html-frame.tsx';
 import { faceWorldProblem } from '../../../../contract/index.ts';
 
@@ -96,6 +96,39 @@ describe('using a face', () => {
     // The face's own button lives in the frame's page, never in this document: in OUR tree there is exactly one.
     should(named(tree, 'Use this look').length).equal(1);
     should(seen.used).eql([]);
+  });
+
+  test('the button waits 750 ms after the preview first shows, and the words have a place that is always there', () => {
+    ensureDom();
+    const clock = installManualClock();
+    try {
+      const tree = mount(element(GOOD, actions(calls())));
+      should(only(tree, 'Use this look').props.disabled).equal(true);
+      should(tree.root.findAllByProps({ 'data-fy-face-preview-says': 'true' }).length).equal(1);
+      run(() => clock.advance(700));
+      should(only(tree, 'Use this look').props.disabled).equal(true);
+      run(() => clock.advance(100));
+      should(only(tree, 'Use this look').props.disabled).equal(false);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('a stage in a column of 700 px keeps its scale after ten rounds of the observer: it is read from the column, not from the stage', () => {
+    // The stage is as wide as its scale says, and has a border of 1 px each side. The old read took the stage's own width.
+    let scale = 1;
+    const wide = 1000;
+    for (let round = 0; round < 10; round += 1) {
+      scale = fitScale(700, wide, scale);
+    }
+    should(scale).equal(0.698);
+    const first = scale;
+    for (let round = 0; round < 10; round += 1) scale = fitScale(700, wide, scale);
+    should(scale).equal(first);
+    // A column that is not laid out (0) leaves the stage at its own size, and a change of a hair is no change.
+    should(fitScale(0, wide, 1)).equal(1);
+    should(fitScale(700.3, wide, 0.698)).equal(0.698);
+    should(fitScale(1200, wide, 0.698)).equal(1);
   });
 
   test('with no use given the button cannot be pressed, so it never claims a look is in use', () => {
