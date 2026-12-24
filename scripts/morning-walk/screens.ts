@@ -7420,7 +7420,7 @@ async function s66(rig: Rig, w: World): Promise<void> {
         )
           await p.page
             .getByText(/^Agenda$/u)
-            .first()
+            .last()
             .click({ timeout: 3000 })
             .catch(() => undefined);
         await sleep(1500);
