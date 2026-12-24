@@ -741,17 +741,48 @@ describe('Security limits: a typed number over a value that moved elsewhere', ()
     await shown.unmount();
   });
 
-  it('a switch refused because the setting moved keeps its “Not saved” line after its own re-read, with no typed number', async () => {
+  const REFUSED_SWITCHES: ReadonlyArray<readonly [string, Record<string, number | boolean>]> = [
+    ['the same switch was moved elsewhere', { stepUpOnActions: true }],
+    ['another limit was moved elsewhere', { idleExpiryDays: 1 }],
+    ['nothing else differs (control)', {}],
+  ];
+  for (const [how, over] of REFUSED_SWITCHES) {
+    it(`a switch refused because the setting moved keeps its “Not saved” line after its own re-read, with no typed number: ${how}`, async () => {
+      const shown = await open(SECURITY);
+      world.answers = {
+        ...SECURITY.first,
+        'PATCH /v1/security': failing(new DaemonCallError(409, SETTING_MOVED_CODE, SETTING_MOVED_SENTENCE)),
+        'GET /v1/security': now(settingsWith(over as unknown as Record<string, number>)),
+      };
+      await interact(async () => switchOf(shown.container, '[data-security-switch="stepUpOnActions"]').click());
+      await settleUntil(
+        () => world.calls.filter(route => route === 'GET /v1/security').length >= 2,
+        'the re-read',
+        runAsync,
+      );
+      await turns();
+      expect(shown.container.textContent ?? '', 'the line on the switch’s row stays').toContain(SETTING_MOVED_SENTENCE);
+      await shown.unmount();
+    });
+  }
+
+  it('a save refused with nothing moved, then a later read brings another value: the typed number is dropped, with the sentence', async () => {
     const shown = await open(SECURITY);
-    world.answers = {
-      ...SECURITY.first,
-      'PATCH /v1/security': failing(new DaemonCallError(409, SETTING_MOVED_CODE, SETTING_MOVED_SENTENCE)),
-      'GET /v1/security': now(settingsWith({ idleExpiryDays: 1 })),
-    };
-    await interact(async () => switchOf(shown.container, '[data-security-switch="stepUpOnActions"]').click());
-    await settleUntil(() => input(shown.container, 'idleExpiryDays').value === '1', 'the re-read to show', runAsync);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    world.answers = { ...SECURITY.first, 'PATCH /v1/security': failing(refused()) };
+    const save = shown.container.querySelector('[data-security-save="form"]') as HTMLElement;
+    await interact(async () => save.click());
+    await settleUntil(() => sent().length === 1, 'the save to be sent', runAsync);
     await turns();
-    expect(shown.container.textContent ?? '', 'the line on the switch’s row stays').toContain(SETTING_MOVED_SENTENCE);
+    expect(input(shown.container, 'idleExpiryDays').value).toBe('4');
+    world.answers = { ...SECURITY.first, 'GET /v1/security': now(settingsWith({ idleExpiryDays: 1 })) };
+    await again();
+    await settleUntil(
+      () => (shown.container.textContent ?? '').includes(SETTING_MOVED_SENTENCE),
+      'the moved-setting sentence',
+      runAsync,
+    );
+    expect(input(shown.container, 'idleExpiryDays').value).toBe('1');
     await shown.unmount();
   });
 
