@@ -280,8 +280,9 @@ jobs:
               "every live daemon and browser session"
           elif [[ "$FORCE_DEPLOY" != "true" ]] && ((serving_run > GITHUB_RUN_NUMBER)); then
             # A warning, not a green echo: a skipped publish is a decision an operator may need to see in the summary
-            # (re-running an old run never rolls back, and a reset run number skips every automatic deploy until a manual
-            # `deploy`: packages/plugins/connections/worker/README.md, "Operating the hosted deployment").
+            # (a run number lower than the serving one is skipped; a by-hand run always publishes, a RE-RUN of an old run too, which
+            # would put old code over newer code: never re-run an old run, see packages/plugins/connections/worker/README.md,
+            # "Operating the hosted deployment").
             echo "::warning::run ${serving_run} already published a newer hosted relay than this run (${GITHUB_RUN_NUMBER});" \
               "not publishing an older build over it"
           else

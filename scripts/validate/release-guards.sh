@@ -238,15 +238,18 @@ for workflow in "${!reached[@]}"; do
   json "${workflow}" | jq -e '[.. | strings | select(test("secrets\\.cloudflare|secrets\\[|tojson\\(\\s*secrets|^inherit$|wrangler"; "i"))] == [] and ([.. | objects | has("environment")] | any | not)' >/dev/null ||
     fail "${workflow}: what a push to main starts (this file, or one it calls) reads a Cloudflare secret, uses an environment or runs wrangler"
 done
-# Every Pages deploy names its project, as a literal from this list (never a variable), and so does every --project-name.
+# Every Pages deploy names its project, as a literal from this list (never a variable), and so does every --project-name. A run step is
+# read whole, its backslash-newline continuations joined: a step that holds `pages deploy` anywhere must hold a listed --project-name.
+# The version 4 project name `ferretry` is refused in every other place a project is named (project create/delete, an API path).
 pages_projects='ferretry-v5|ferretry-try|ferretry-feed'
 for workflow in "${workflows[@]}"; do
   json "${workflow}" | jq -e --arg names "${pages_projects}" '
-    [.jobs[]?.steps[]? | (.run // "") | gsub("\\\n"; " ") | split("\n")[]] as $lines
+    [.jobs[]?.steps[]? | (.run // "") | gsub("\\\\\n"; " ")] as $steps
     | ("--project-name(=|\\s+)[\"\u0027]?(" + $names + ")[\"\u0027]?(\\s|$)") as $named
-    | ([$lines[] | select(test("^\\s*([^\\s\"\u0027;&|()]*/)?wrangler\\s+pages\\s+deploy"))] | all(test($named)))
-      and ([$lines[] | scan("--project-name(?:=|\\s+)(\\S+)") | .[0] | gsub("[\"\u0027]"; "") | select(test("^(" + $names + ")$") | not)] == [])' >/dev/null ||
-    fail "${workflow}: every wrangler pages deploy and every --project-name must name a literal Pages project from (${pages_projects//|/, }); never a variable, never \`ferretry\` itself (the version 4 app)"
+    | ([$steps[] | select(test("pages\\s+deploy"))] | all(test($named)))
+      and ([$steps[] | scan("--project-name(?:=|\\s+)(\\S+)") | .[0] | gsub("[\"\u0027]"; "") | select(test("^(" + $names + ")$") | not)] == [])
+      and ([.. | strings | select(test("pages\\s+project\\s+(create|delete)\\s+[\"\u0027]?ferretry(?![\\w.-])|pages/projects/ferretry(?![\\w.-])|project_name\\s*==\\s*\"ferretry\"|projectName:\\s*[\"\u0027]?ferretry(?![\\w.-])"))] == [])' >/dev/null ||
+    fail "${workflow}: every step with \`pages deploy\` and every --project-name must name a literal Pages project from (${pages_projects//|/, }); never a variable, never \`ferretry\` itself (the version 4 app), in a deploy, a project create or an API path"
 done
 
 # 4e. The rolling preview

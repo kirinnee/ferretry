@@ -36,7 +36,7 @@ const workflow = (on: string, body = '    steps:\n      - run: echo hi\n') =>
   `name: Extra\non:\n${on}\njobs:\n  go:\n    runs-on: ubuntu-latest\n${body}`;
 const PUSH_REFUSED = 'may start only ci.yaml, release.yaml';
 const NOTHING_STARTED = 'what a push to main starts';
-const PROJECT_REFUSED = 'every wrangler pages deploy and every --project-name';
+const PROJECT_REFUSED = 'must name a literal Pages project';
 const deploy = (flag: string) =>
   `    steps:\n      - run: |\n          wrangler pages deploy dist ${flag} --branch=x\n`;
 
@@ -72,10 +72,19 @@ describe.concurrent('a merge into main deploys nothing', () => {
     ['a branch pattern that reaches main', 'extra.yaml', workflow("  push:\n    branches: ['m*in']")],
     ['a negated pattern', 'extra.yaml', workflow("  push:\n    branches: ['!main', '**']")],
     ['branches-ignore', 'extra.yaml', workflow('  push:\n    branches-ignore: [other]')],
+    ['a push to main put back in relay-hosted.yaml', 'relay-hosted.yaml', null],
     ['a workflow_run after CI', 'extra.yaml', workflow('  workflow_run:\n    workflows: [CI]\n    branches: [main]')],
   ])('%s is refused', async (_name, file, text) => {
     const result = await refusal(
-      checkout(p => writeFileSync(p(`.github/workflows/${file}`), text)),
+      checkout(p =>
+        text === null
+          ? edit(
+              p(`.github/workflows/${file}`),
+              'on:\n  workflow_dispatch:',
+              'on:\n  push:\n    branches: [main]\n    paths:\n      - packages/plugins/connections/**\n  workflow_dispatch:',
+            )
+          : writeFileSync(p(`.github/workflows/${file}`), text),
+      ),
       [PUSH_REFUSED],
     );
     expect(result.status).toBe(1);
@@ -142,5 +151,50 @@ describe.concurrent('a merge into main deploys nothing', () => {
       ),
       [PROJECT_REFUSED],
     );
+  });
+
+  test('a deploy step without the flag, after setup commands and behind env, is refused', async () => {
+    await refusal(
+      checkout(p =>
+        writeFileSync(
+          p('.github/workflows/extra.yaml'),
+          workflow(
+            '  workflow_dispatch:',
+            '    steps:\n      - run: |\n          set -e\n          cd dist\n          env CI=1 "${RUNNER_TEMP}/bin/wrangler" pages deploy . --branch=x\n',
+          ),
+        ),
+      ),
+      [PROJECT_REFUSED],
+    );
+  });
+
+  test('the version 4 project name in a project API path is refused', async () => {
+    await refusal(
+      checkout(p =>
+        writeFileSync(
+          p('.github/workflows/extra.yaml'),
+          workflow(
+            '  workflow_dispatch:',
+            '    steps:\n      - run: curl "https://api.example.test/accounts/1/pages/projects/ferretry/deployments"\n',
+          ),
+        ),
+      ),
+      [PROJECT_REFUSED],
+    );
+  });
+
+  test('a deploy continued over lines with a listed project passes the rule', async () => {
+    const result = await gate(
+      checkout(p =>
+        writeFileSync(
+          p('.github/workflows/extra.yaml'),
+          workflow(
+            '  workflow_dispatch:',
+            '    steps:\n      - run: |\n          wrangler pages deploy dist \\\n            --project-name=ferretry-v5 --branch=x\n',
+          ),
+        ),
+      ),
+    );
+    expect(result.err).not.toContain(PROJECT_REFUSED);
   });
 });

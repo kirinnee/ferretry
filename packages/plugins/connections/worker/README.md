@@ -97,9 +97,9 @@ fingerprint, that the configuration holds only allow-listed keys (never a `build
 publishes `worker.js`, and that it names `ferretry-hosted-relay`.
 
 **Nothing but a person starts a deploy.** A push or a merge to `main` deploys nothing (version 4 and 5.0 share this one Worker), so the
-workflow runs only by `workflow_dispatch`, on `main`. Two runs build side by side and their deploys queue, so a deploy skips (with a
-`::warning::`, not a green line) when a NEWER run already published. Going back is therefore a new run: re-running an OLD run skips (it
-is older than what is serving), so start a new `deploy` from the commit you want, and a manual `deploy` always publishes. It publishes
+workflow runs only by `workflow_dispatch`, on `main`. Two runs build side by side and their deploys queue. A by-hand run always publishes (the check that skips a run older than the serving one
+applies only to a run that is not by hand, and none is left), also a RE-RUN of an old run, which would put old Worker code over newer code: never re-run an old run. To go back, put
+the wanted code on `main` and start a new run. It publishes
 to the Worker's own `workers.dev` origin by default; set the `HOSTED_RELAY_ORIGIN` repository variable to advertise a custom origin
 instead. Manual `enable`, `disable` and `metrics` operations talk to the already-deployed control object; they do not deploy a release.
 

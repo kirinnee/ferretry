@@ -163,8 +163,8 @@ outranks.
 
 Two consequences to know:
 
-- **Re-running an old workflow run republishes an old release** (a re-run keeps its run number), and
-  installed copies refuse it. Deploy a fix by pushing a new commit to `rebuild/preview` (the workflow has no manual trigger).
+- **Re-running an old run of the 5.0 workflow is refused**: its deploy job sees that the release is older than the live one and
+  publishes nothing. Deploy a fix by pushing a new commit to `rebuild/preview` (the workflow has no manual trigger).
 - **Renaming `pwa-pages-v5.yaml` restarts the counter at 1**, and every installed copy would refuse every
   later release as `older`. Do not rename it. If it must be renamed, add the old workflow's last run
   number to `PWA_RELEASE_SEQUENCE` in the build job.
