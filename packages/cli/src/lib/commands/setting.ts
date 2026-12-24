@@ -1,21 +1,27 @@
 /**
  * `fy setting find|show|set`: the settings a person can ask a ferret for in plain words, from the one list the app reads
- * too (`ui.settables` of the manifests this `fy` is built with, `facts.ts`). Needs no daemon.
+ * too (`ui.settables` of the manifests this `fy` is built with, `facts.ts`).
  *
- * A device's setting lives in the app on that device, so NOTHING IS CHANGED HERE: `set` checks the words and says so. The
- * chat finds the same command in the ferret's transcript and draws the card the person presses (Conversation's
- * `fy-commands.ts`). A mistake exits 2 and draws no card.
+ * A DEVICE'S setting lives in the app on that device, so nothing is changed here and no daemon is asked: `set` checks the
+ * words and says so. The chat finds the same command in the ferret's transcript and draws the card the person presses
+ * (Conversation's `fy-commands.ts`). A COMPUTER'S setting is a key of a configuration file: `set` writes it through the
+ * daemon (`setting-door.ts`), and the first lines it prints say what was there before, for the card and its Undo. A mistake
+ * exits 2 and draws no card.
  */
 import {
   allowedValues,
   changeLabel,
   readSettingRequests,
   type SettableDecl,
+  settingAnswerLine,
+  settingMark,
   type SettingRequest,
+  valueLabel,
 } from '@ferretry/kernel/manifest';
 import { inPane } from '../credential.ts';
 import { EXIT, ShellError } from '../errors.ts';
 import type { CommandRegistry } from '../registry.ts';
+import { readSetting, type SettingsWritten, writeSettings } from '../setting-door.ts';
 import type { ShellVerb } from '../shell-context.ts';
 
 /** Every declared setting, in the order the plugins start. */
@@ -62,9 +68,14 @@ export const findSettings = (settables: readonly SettableDecl[], words: readonly
     .map(each => each.decl);
 };
 
+const placeOf = (decl: SettableDecl): string =>
+  decl.stored === undefined
+    ? 'Kept in the app, on each device by itself.'
+    : `Kept on the computer, in ${decl.stored.file}.`;
+
 const describe = (decl: SettableDecl): string =>
   [
-    `${decl.name}: ${decl.title}. Takes ${allowedValues(decl)}. Kept in the app, on each device by itself.`,
+    `${decl.name}: ${decl.title}. Takes ${allowedValues(decl)}. ${placeOf(decl)}`,
     ...(decl.note === undefined ? [] : [`  ${decl.note}`]),
   ].join('\n');
 
@@ -78,11 +89,12 @@ export const settingFind: ShellVerb = async ({ world, invocation }) => {
     );
     return EXIT.failure;
   }
-  world.io.out(`${found.map(describe).join('\n')}\nTo ask the person: ${bin} setting set <name> <value>\n`);
+  world.io.out(`${found.map(describe).join('\n')}\nTo change one: ${bin} setting set <name> <value>\n`);
   return EXIT.ok;
 };
 
-export const settingShow: ShellVerb = async ({ world, invocation }) => {
+export const settingShow: ShellVerb = async ctx => {
+  const { world, invocation } = ctx;
   const all = settablesOf(world.registry);
   const name = invocation.args[0];
   const decl = all.find(each => each.name === name);
@@ -91,6 +103,14 @@ export const settingShow: ShellVerb = async ({ world, invocation }) => {
       `there is no setting "${name ?? ''}"; there are ${all.map(each => each.name).join(', ')}`,
       EXIT.usage,
     );
+  if (decl.stored !== undefined) {
+    const now = await readSetting(ctx, decl);
+    const held = now.state === 'pending' ? ' (a change of this file waits for the owner)' : '';
+    const words =
+      now.value !== undefined ? valueLabel(decl, now.value) : now.absent ? 'not set' : 'something this command can not read';
+    world.io.out(`${describe(decl)}\n  Now${held}: ${words}\n`);
+    return EXIT.ok;
+  }
   world.io.out(
     `${describe(decl)}\n  Its value now is on the device: ${world.identity.binary} can not read it. Say what you want changed ("slower"), not from what.\n`,
   );
@@ -108,9 +128,52 @@ const askedText = (requests: readonly SettingRequest[]): string => {
   ].join('\n');
 };
 
-export const settingSet: ShellVerb = async ({ world, invocation }) => {
+/** What was done to the computer's settings, and for a ferret what to tell the person and the lines its chat reads. */
+const writtenText = ({ outcome, settings }: SettingsWritten, chat: boolean, bin: string): string => {
+  const lines = settings.map(({ decl, before, value }) => {
+    if (outcome === 'already') return `  ${decl.title}: ${valueLabel(decl, value)}`;
+    if (decl.value.kind === 'text') return `  ${decl.title}: the new text`;
+    const old = before.value === undefined ? 'not set' : valueLabel(decl, before.value);
+    return `  ${decl.title}: ${old} → ${valueLabel(decl, value)}`;
+  });
+  if (outcome === 'already') return ['Nothing is changed: it is so already.', ...lines].join('\n');
+  const notes = [...new Set(settings.flatMap(({ decl }) => (decl.note === undefined ? [] : [decl.note])))];
+  const file = settings[0]?.decl.stored?.file ?? '';
+  const [head, person, ferret] =
+    outcome === 'applied'
+      ? ['Changed, and in effect on this computer:', [], 'The person sees it in the chat with a button to undo it. Tell them what changed.']
+      : [
+          'Saved, but it waits for the owner, because it allows more than before. The old value is in effect until then:',
+          [`Allow it: ${bin} config confirm ${file}`],
+          'Tell them it waits for them. Do not say it is done.',
+        ];
+  if (!chat) return [head, ...lines, ...notes, ...person].join('\n');
+  const answers = settings.map(({ decl, before, value }) =>
+    settingAnswerLine({
+      name: decl.name,
+      old: before.absent ? null : (before.value ?? null),
+      ...(decl.value.kind === 'text' ? { mark: settingMark(value) } : { value }),
+    }),
+  );
+  return [...answers, head, ...lines, ...notes, ferret].join('\n');
+};
+
+export const settingSet: ShellVerb = async ctx => {
+  const { world, invocation } = ctx;
   const read = readSettingRequests(invocation.raw ?? invocation.args, settablesOf(world.registry));
   if (!read.ok) throw new ShellError(`nothing is asked: ${read.problem}`, EXIT.usage);
+  const places = new Set(read.requests.map(({ decl }) => decl.stored?.file));
+  if (places.size > 1)
+    throw new ShellError(
+      `nothing is asked: ${read.requests.map(({ decl }) => decl.name).join(' and ')} are kept in different places; use one command for each`,
+      EXIT.usage,
+    );
+  const [file] = places;
+  if (file !== undefined) {
+    const written = await writeSettings(ctx, file, read.requests);
+    world.io.out(`${writtenText(written, inPane(world.environment), world.identity.binary)}\n`);
+    return EXIT.ok;
+  }
   if (!inPane(world.environment)) {
     world.io.err(
       `nothing is changed: ${read.requests.map(({ decl }) => decl.title).join(', ')} is kept in the app on each device. Change it there in Settings, or ask a ferret in its chat.\n`,

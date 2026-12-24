@@ -3,10 +3,16 @@
 A person says "my voice is too fast"; the ferret puts a box into the chat; the person presses it. This page is the
 contract: what a setting must declare, what a ferret may run, and what the app draws.
 
-**A ferret can ask, never set.** No command, route or message carries a value to a device. The box is drawn from the words
-of the ferret's command, checked again by the app, and the write is the person's own press on their own device.
+There are two kinds, and each says so in its box:
 
-## The path
+- **A device's** (the look, the voice of this phone). **A ferret can ask, never set.** No command, route or message carries a
+  value to a device. The box is drawn from the words of the ferret's command, checked again by the app, and the write is the
+  person's own press on their own device.
+- **The computer's** (how many helpers, the agenda). It is one key of a configuration file. The ferret's command changes it at
+  once, where the owner lets agents change settings; what allows more than before waits for the owner. The box says what it is
+  now and puts the old value back.
+
+## The path of a device's setting
 
 1. The person says what bothers them.
 2. The ferret runs `fy setting find <words>`, then `fy setting set voice.speed slower`. `fy` checks the words and answers
@@ -16,24 +22,56 @@ of the ferret's command, checked again by the app, and the write is the person's
 4. The person presses "Use 1.0x". The value is written into this device's own store, the one Settings writes.
 5. Undo puts back exactly the old value.
 
+## The path of a computer's setting
+
+1. The ferret runs `fy setting set helpers.at-once 5`.
+2. `fy` reads the file through `POST /v1/agent/config`, changes the one key (comments and other keys stay) and writes it against
+   the etag it read. A file that moved is read again, once. **A file with a change already waiting for the owner is not
+   written**: the whole text would be saved over that change and mixed into it.
+3. The daemon alone decides: in effect, held for the owner, or refused because the switch "Ferretry settings" is off (the
+   ferret is told, exit 1).
+4. `fy` prints one line per setting that the app reads, with the value before (`settingAnswerLine`). It comes first, because a
+   chat keeps only the first 2 KiB of a long answer.
+5. The box reads the file itself for "now", again whenever the daemon says it moved. So every device says the same, and an old
+   box says what is true today: in effect, waiting, back at the old value, or changed again since.
+6. Undo is the person's own `PUT /v1/config/file` of that key. A key that was absent is removed again. An Undo that allows
+   more than now is held like any edit.
+
+**The value before is a claim.** Any program can print such a line. It is taken only when the setting takes such a value, and
+the button says what it would write ("Undo: back to 20").
+
+**A command the app cannot read** (`fy setting set helpers.routing "$(cat new.txt)"`, or one inside a script file) changed the
+setting all the same. Then the printed line alone tells of it, and the box is drawn only when the file holds what the line says. A
+long text is known by a short mark, so an Undo is still refused once somebody changed it again.
+
+**Gap: a file changed another way** (`config_write`, `fy config write`, an editor) draws no box yet.
+
+A person who runs `fy setting set` in their own terminal changes the file as themselves, over `PUT /v1/config/file`.
+
 ## Declaring a setting
 
 A plugin lists it in its manifest (`ui.settables`, `packages/core/kernel/manifest/settables.ts`) and binds it in its app half
-(`shell.settings`, `packages/app/src/shell/setting-bindings.ts`). A test fails a declared setting with no binding, and a binding
+(`shell.settings`, `packages/app/src/shell/setting-bindings.ts`). A computer's setting needs no binding. A test fails a declared setting with no binding, and a binding
 that does not take a value it is said to take.
 
 | Field   | What it is                                                                                |
 | ------- | ----------------------------------------------------------------------------------------- |
 | `name`  | `<area>.<setting>`, such as `voice.speed`. It is the word in `fy` and never changes       |
-| `where` | `device`: kept in this browser, and only there                                            |
+| `where` | `device`: kept in this browser, and only there. `computer`: a key of a configuration file |
+| `stored` | A computer's setting: the file, the key, what a file without the key means, and the keys that go with the old value |
 | `title` | What Settings calls it. The box shows this, never the ferret's words                      |
 | `says`  | Words a person uses for it, for `fy setting find`                                         |
-| `value` | A number with a range and a step, a switch, a choice, or a name only the device can check |
+| `value` | A number with a range and a step, a switch, a choice, a name only its place can check, or a text |
 | `note`  | What the setting does not reach. `fy` tells the ferret and the box tells the person       |
 | `page`  | The Settings tab that holds it                                                            |
 
 The first settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-button`, `voice.pause`, `look.mode`,
 `look.text-size` and `look.motion`.
+
+Of the computer: `helpers.routing`, `helpers.at-once`, `helpers.depth`, `agenda.mode`, `agenda.reminder`,
+`agenda.deadline-hours`, `voice.short-words`, `voice.fix-names`, `voice.stop-words`, `voice.clean-up`, `usage.time-zone`,
+`runtimes.default` and `runtimes.auto-resume`. `helpers.routing` is ONE text for all kinds of work: a ferret reads it first
+(`fy setting show helpers.routing`) and sets it whole.
 
 ## The words
 
@@ -70,5 +108,7 @@ nobody can see in the command. It reads `fy setting set` and `fy show`; another 
 ## Declared gaps
 
 - The computer's own voice has no speed setting yet, so `voice.speed` says that it counts for replies the device reads itself.
-- Only settings of this device can be asked for, and each waits for the press; a setting that a ferret may change by itself
-  needs its own words here and in the ferret's instruction. Settings of the computer are files ([config-files.md](config-files.md)).
+- One command changes settings of one place: a device's and a computer's, or two files, need two commands.
+- A change that waits is allowed in its pop-up or in Settings › Files, not in the box yet.
+- When the old text of `helpers.routing` is too long for the 2 KiB the chat keeps, the box has no Undo and says so.
+- Budgets have no name here yet; they are files ([config-files.md](config-files.md)).

@@ -1,5 +1,5 @@
 /** The agenda roll-up: the owner's list screen and its ask page, the side panel, the settings tab, and `fy agenda` / `fy agenda open`. */
-import { manifestFragment, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { manifestFragment, panel, route, screen, settable, settingsTab, verb } from '@ferretry/kernel/manifest';
 import type { VerbOptionDecl } from '@ferretry/kernel/manifest';
 import { AGENDA_CLEARED_AUDIT } from '../../contract/index.ts';
 
@@ -104,6 +104,31 @@ export default manifestFragment({
       screen('agenda-topic', { path: 'topic/:topic' }),
     ],
     panels: [panel('ferret.side', { id: 'ferret-agenda', order: 10 })],
+    // What a person can change by asking a ferret (`fy setting`): keys of `agenda.yaml`, for every ferret that has no choice of its own.
+    settables: [
+      settable('agenda.mode', {
+        where: 'computer',
+        title: 'Agenda mode for new ferrets',
+        says: ['agenda', 'questions', 'asks', 'inbox', 'list'],
+        value: { kind: 'switch' },
+        note: 'A ferret whose own switch was pressed keeps its choice.',
+        stored: { file: 'agenda.yaml', key: ['agendaMode'], unset: 'on' },
+      }),
+      settable('agenda.reminder', {
+        where: 'computer',
+        title: 'Remind a ferret to use the agenda',
+        says: ['agenda', 'remind', 'reminder', 'nudge', 'forgets'],
+        value: { kind: 'switch' },
+        stored: { file: 'agenda.yaml', key: ['agendaNudge'], unset: 'on' },
+      }),
+      settable('agenda.deadline-hours', {
+        where: 'computer',
+        title: 'Deadline warning',
+        says: ['agenda', 'deadline', 'due', 'warn', 'warning', 'buzz', 'hours', 'earlier', 'later'],
+        value: { kind: 'number', min: 1, max: 168, step: 1, less: 'later', more: 'earlier', unit: ' h before' },
+        stored: { file: 'agenda.yaml', key: ['deadlineWarnHours'], unset: '3' },
+      }),
+    ],
     settings: [
       settingsTab('agenda', {
         icon: 'clipboard-list',

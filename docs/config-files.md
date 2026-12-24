@@ -1191,8 +1191,9 @@ only moves when a deadline warning buzzes: no spend and no authority, so an agen
 The built-in **Set up Ferretry** skill teaches any agent the layout, the schemas, the commands and the rules.
 Every agent runtime's system prompt carries its short form (no secret values, `fy config check` after every edit, a
 loosening waits for the owner) and points at `fy config guide`, which prints the whole skill as a `SKILL.md` to drop into
-any skills directory. What a person sees and hears on their own device is not a file: a ferret asks for it with
-`fy setting` ([chat-settings.md](chat-settings.md)).
+any skills directory. The settings people ask for most have a name, and `fy setting set` changes that one key through
+the same `POST /v1/agent/config`, with an Undo in the chat; what a person sees and hears on their own device is not a file
+and is asked for the same way ([chat-settings.md](chat-settings.md)).
 
 ## Live changes
 
