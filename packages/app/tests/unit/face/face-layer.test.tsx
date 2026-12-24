@@ -292,11 +292,52 @@ describe('our real chat in the hole', () => {
     await interact(() => frame().onParts?.(parts(1, { x: 200 })));
     expect(chatBox(page).style.left).toBe('40px');
     await pass(FOLLOW);
+    // The program empties the box: no `input` event comes; the message box says so with its mark.
     await interact(() => {
       box.value = '';
-      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.setAttribute('data-composer-empty', '');
     });
     expect(chatBox(page).style.left).toBe('200px');
+  });
+
+  test('after a message was SENT (the box emptied with no input event) a tap on another ferret opens it', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    const box = must(page.querySelector<HTMLTextAreaElement>('[data-testid="box"]'), 'the message box');
+    await interact(() => {
+      box.value = 'half a thought';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await interact(() => frame().onOpen(2));
+    expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-aaa-1');
+    expect(chatBox(page).textContent).toContain('Not sent yet: send or clear it first.');
+    await interact(() => {
+      box.value = '';
+    });
+    await interact(() => frame().onOpen(2));
+    expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
+  });
+
+  test('a voice mode or an answered question that leaves the page frees the chat', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    for (const html of ['<div data-voice-mode-controls=""><span data-voice-phase="listening"></span></div>', '<section class="fy-question-form" data-fy-busy=""></section>']) {
+      const part = document.createElement('div');
+      part.innerHTML = html;
+      const inside = must(chatBox(page).querySelector('[data-testid="real-chat"]') ?? chatBox(page), 'the chat');
+      await interact(() => inside.appendChild(part));
+      await interact(() => frame().onOpen(2));
+      expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-aaa-1');
+      await interact(() => part.remove());
+      await interact(() => frame().onOpen(2));
+      expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
+      await interact(() => frame().onClose());
+      await pass(100);
+    }
   });
 
   test('a hole under 320 x 360 opens the chat over the whole face, with Back', async () => {

@@ -326,13 +326,25 @@ function FaceStage({
     box.addEventListener('change', settleNow);
     box.addEventListener('click', settleNow);
     // Speaking, an attachment and a chosen answer say so with a mark inside the chat: a change of one is read too.
-    const marks = new MutationObserver(settleNow);
+    // Parts that come and go (a voice mode stopped, an answered question) and an emptied box (`data-composer-empty`: the program empties it
+    // and sends no `input`) are read too; a chat being written changes often, so a change of the tree is read at most once per picture.
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const marks = new MutationObserver(records => {
+      if (records.some(record => record.type === 'attributes')) settleNow();
+      else if (pending === undefined)
+        pending = setTimeout(() => {
+          pending = undefined;
+          settleNow();
+        }, 16);
+    });
     marks.observe(box, {
       subtree: true,
+      childList: true,
       attributes: true,
-      attributeFilter: ['data-voice-phase', 'data-fy-busy'],
+      attributeFilter: ['data-voice-phase', 'data-fy-busy', 'data-composer-empty'],
     });
     return () => {
+      if (pending !== undefined) clearTimeout(pending);
       marks.disconnect();
       box.removeEventListener('change', settleNow);
       box.removeEventListener('click', settleNow);
@@ -394,22 +406,35 @@ function FaceStage({
     return stop;
   }, []);
 
-  // The face's own calls. While a person types in the chat, a face cannot move it, open another or close it.
+  // The face's own calls. While a person types in the chat, a face cannot move it, open another or close it. Asked AT THE MOMENT of the call
+  // (the note of the last event is not enough: a sent message empties the box with no `input`), and said once when it holds.
+  const [held, setHeld] = useState(false);
+  const heldTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(heldTimer.current), []);
+  const busyNow = useCallback((): boolean => {
+    typing.current = isTyping(chat.current);
+    if (typing.current) {
+      setHeld(true);
+      clearTimeout(heldTimer.current);
+      heldTimer.current = setTimeout(() => setHeld(false), 5_000);
+    }
+    return typing.current;
+  }, []);
   const onOpen = useCallback(
     (id: number) => {
-      if (typing.current) return;
+      if (busyNow()) return;
       const key = maker.keyOf(id);
       if (key !== undefined) {
         setDismissed(undefined);
         setOpenKey(key);
       }
     },
-    [maker],
+    [maker, busyNow],
   );
   const onClose = useCallback(() => {
-    if (typing.current) return;
+    if (busyNow()) return;
     setOpenKey(undefined);
-  }, []);
+  }, [busyNow]);
   const goTo = useCallback(
     (place: FacePlace) => {
       if (daemon === undefined) return;
@@ -423,18 +448,18 @@ function FaceStage({
   );
   const onGo = useCallback(
     (place: FacePlace) => {
-      if (typing.current) return;
+      if (busyNow()) return;
       goTo(place);
     },
-    [goTo],
+    [goTo, busyNow],
   );
   const onParts = useCallback(
     (next: readonly FacePart[]) => setParts(current => (same(current, next) ? current : next)),
     [],
   );
   const onEscape = useCallback(() => {
-    if (!typing.current) setOpenKey(undefined);
-  }, []);
+    if (!busyNow()) setOpenKey(undefined);
+  }, [busyNow]);
   const onEnded = useCallback((why: FaceEnd, problem?: FaceProblem) => {
     lookStore.markEnded();
     lookStore.turnOff();
@@ -514,7 +539,7 @@ function FaceStage({
         <ChatHole
           boxRef={chat}
           place={shown}
-          name={nameOf(snapshot.ferrets, shown, maker)}
+          name={held ? `${nameOf(snapshot.ferrets, shown, maker)} · Not sent yet: send or clear it first.` : nameOf(snapshot.ferrets, shown, maker)}
           bounds={view}
           daemon={daemon}
           armed={armed}
