@@ -60,7 +60,7 @@ that writes for somebody (a ferret's config tool, `fy config`, Settings › File
 kernel's config service (a def's `refuses`); the sentence names the login and the exact lines to write here. A login file that
 **already** has one keeps loading and everything else in it is in effect; `fy config check` and Settings show one warning, "This limit is
 not in effect", with the same lines and the fix (write it here, then take `budget` out of the login file). Taking it out, or leaving it
-untouched in a save, is accepted and loosens nothing, so it never waits for the owner. A budget can sit on any login. On a subscription login (Claude
+untouched in a save, is accepted and loosens nothing, so it never waits for the owner. A login that arrives by a copy from another computer or by the import of this machine's own setup comes without limits (a copied login travels as a descriptor of harness, label and email, and the import writes only the environment), so no copy is ever refused for one. A budget can sit on any login. On a subscription login (Claude
 Max, Codex plans) the amount is what the same requests would cost at API prices, so it works as a usage
 throttle rather than a bill.
 
