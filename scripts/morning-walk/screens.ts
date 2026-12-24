@@ -7077,9 +7077,23 @@ async function s64(rig: Rig, w: World): Promise<void> {
         api.seen(`[${p.tag}] the held change's page BEFORE ${action}: ${before}`);
         api.seen(`[${p.tag}] buttons: ${(await names(p)).join(' | ').slice(0, 300)}`);
         await shotAs(p, `held-page-before-${action.toLowerCase()}`);
-        const btn = p.page.getByRole('button', { name: new RegExp(`^${action}`, 'u') }).first();
+        let btn = p.page.getByRole('button', { name: new RegExp(`^${action}`, 'u') }).first();
         if (!(await btn.isVisible().catch(() => false))) {
-          api.notSeen(`[${p.tag}] no "${action}" button on the held change's page`);
+          // this page offers no answer button (the old build): the way on is "Open in Settings"
+          const os = p.page.getByRole('button', { name: /Open in Settings/u }).first();
+          if (await os.isVisible().catch(() => false)) {
+            await os.click({ timeout: 4000 }).catch(() => undefined);
+            await sleep(4000);
+            api.seen(
+              `[${p.tag}] no "${action}" on the ask page; after Open in Settings (${p.page.url().replace(m.daemonId, '<d>')}): ${flat(await bodyText(p)).slice(0, 500)}`,
+            );
+            api.seen(`[${p.tag}] buttons there: ${(await names(p)).join(' | ').slice(0, 300)}`);
+            await shotAs(p, `settings-page-before-${action.toLowerCase()}`);
+            btn = p.page.getByRole('button', { name: new RegExp(`^${action}`, 'u') }).first();
+          }
+        }
+        if (!(await btn.isVisible().catch(() => false))) {
+          api.notSeen(`[${p.tag}] no "${action}" button on the ask page nor in Settings`);
           continue;
         }
         await btn.click({ timeout: 5000 }).catch(() => undefined);
