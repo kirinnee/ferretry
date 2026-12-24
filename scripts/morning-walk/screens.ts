@@ -8207,6 +8207,38 @@ async function s73(rig: Rig, w: World): Promise<void> {
         api.notSeen('neither the spec nor the item could be made: nothing to open');
         return;
       }
+      // the item with the task's spec and cards as TABS: the item's own document gets two from-work tabs (a ferret writes them)
+      const listed = await run(['agenda', 'list', '--session', helper]);
+      const itemId = [...listed.text.matchAll(/\bA(\d+)\b[^\n]*Build the stop button\?/gu)].at(-1)?.[1];
+      const itemRef = itemId === undefined ? undefined : `A${itemId}`;
+      if (itemRef === undefined) api.notSeen('the item id could not be read from the agenda list');
+      else {
+        const yaml = await run(['agenda', 'show', itemRef, '--yaml', '--session', helper]);
+        say(
+          'item as a document (tabs line)',
+          yaml.text
+            .split('\n')
+            .filter(l => /tabs|type:|about|where|need|after|topic/u.test(l))
+            .join(' | '),
+        );
+        const edited = yaml.text.includes('tabs:')
+          ? yaml.text.replace(
+              /^tabs:.*$(\n(?:[ -].*$\n?)*)?/mu,
+              'tabs:\n  - id: spec\n    from-work: spec\n    task: ' +
+                id +
+                '\n  - id: cards\n    from-work: cards\n    task: ' +
+                id +
+                '\n',
+            )
+          : `${yaml.text}\ntabs:\n  - id: spec\n    from-work: spec\n    task: ${id}\n  - id: cards\n    from-work: cards\n    task: ${id}\n`;
+        const itemFile = join(specDir, 'item-with-tabs.yaml');
+        writeFileSync(itemFile, edited);
+        let put = await run(['agenda', 'put', itemRef, '--file', itemFile, '--session', helper]);
+        const still = /--still-true ([a-zA-Z,:]+)/u.exec(put.text)?.[1];
+        if (put.code !== 0 && still !== undefined)
+          put = await run(['agenda', 'put', itemRef, '--file', itemFile, '--still-true', still, '--session', helper]);
+        api.seen(`the item with two work tabs: exit ${String(put.code)}`);
+      }
       await sleep(4000);
       const board = await run(['task', 'show', id]);
       for (const p of [w.phone, w.desk]) {
@@ -8226,7 +8258,7 @@ async function s73(rig: Rig, w: World): Promise<void> {
           .click({ timeout: 2500 })
           .catch(() => undefined);
         await sleep(1000);
-        const row = p.page.getByText(/Build the stop button/u).first();
+        const row = p.page.getByText(/^Build the stop button\?/u).first();
         if ((await row.count().catch(() => 0)) === 0) {
           api.notSeen(
             `[${p.tag}] the item 'Build the stop button?' is not in the Inbox: ${flat(await bodyText(p)).slice(0, 250)}`,
