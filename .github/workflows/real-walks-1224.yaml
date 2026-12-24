@@ -69,11 +69,14 @@ jobs:
             local out rc
             printf '\n$ %s\n' "$*"
             out="$(mktemp)"
+            local r0=$SECONDS
             perl -e 'alarm shift; exec @ARGV' "${T:-240}" bash -c "$*" >"${out}" 2>&1
             rc=$?
+            LAST_SECS=$((SECONDS - r0))
             cat "${out}"
             rm -f "${out}"
             printf '[exit %s]\n' "${rc}"
+            printf '[took %s s]\n' "${LAST_SECS}"
             LAST_RC=${rc}
             return 0
           }
@@ -253,6 +256,58 @@ jobs:
             untrustall
             run 'brew upgrade --cask kirinnee/ferretry/ferretry'
             run 'fy --version'
+          }
+          up_now() { fy daemon status 2>&1 | grep -qE '^(fyd is serving|daemon +running at)'; }
+          case_cold() {
+            say "COLD STARTS: 3 x 4.297.4 and 3 x 5.0.0, each from nothing. ONE machine, cleaned between starts (fy daemon uninstall, folder moved away): NOT six fresh machines"
+            run 'command -v tmux git; tmux -V'
+            command -v tmux >/dev/null || run 'brew install tmux'
+            run 'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            mkdir -p "$HOME/v5bin" && tar -xzf "${WALK}/fy_darwin_arm64.tar.gz" -C "$HOME/v5bin" && xattr -dr com.apple.quarantine "$HOME/v5bin" 2>/dev/null
+            ls -l "$HOME/v5bin"
+            local P4="/opt/homebrew/bin" P5="$HOME/v5bin" base="$PATH" n=0 ver dir secs
+            local results=""
+            for ver in 4 5 4 5 4 5; do
+              n=$((n + 1))
+              if [ "${ver}" = 4 ]; then dir="${P4}"; else dir="${P5}"; fi
+              say "START ${n}: version ${ver}.x from nothing"
+              # clean: whatever is there goes (a service, a daemon, the folder)
+              PATH="${dir}:${base}" run 'fy daemon uninstall'
+              for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do kill -TERM "${pid}" 2>/dev/null || true; done
+              sleep 2
+              [ -e "$HOME/.ferretry" ] && mv "$HOME/.ferretry" "$HOME/.ferretry-cold-${n}"
+              ls -ld "$HOME/.ferretry" 2>&1 | head -1
+              export PATH="${dir}:${base}"
+              run 'fy --version'
+              run 'fy daemon install'
+              # count: from the start of 'fy daemon install' we measure with a separate timed run
+              secs="not up in 90"
+              local t0=${SECONDS}
+              while [ $((SECONDS - t0)) -lt 90 ]; do
+                if up_now; then secs="$((SECONDS - t0))"; break; fi
+                sleep 1
+              done
+              echo "COLD START ${n} (version ${ver}): fy daemon install itself took ${LAST_SECS} s (it waits for the daemon to serve); status serving ${secs} s after it returned"
+              echo "COLD START ${n} (version ${ver}): seconds from the end of 'fy daemon install' until status says serving: ${secs}"
+              results="${results}start ${n} v${ver}: after install returned: ${secs}s; "
+              run 'fy daemon status'
+              [ "${secs}" = "not up in 90" ] && { diag; check "cold ${n}: serving" false; }
+            done
+            PATH="${base}"
+            echo "SUMMARY: ${results}"
+            say "the same, timed around fy daemon install itself (one more of each, 4 then 5)"
+            for ver in 4 5; do
+              if [ "${ver}" = 4 ]; then dir="${P4}"; else dir="${P5}"; fi
+              export PATH="${dir}:${base}"
+              run 'fy daemon uninstall'
+              for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do kill -TERM "${pid}" 2>/dev/null || true; done
+              sleep 2
+              [ -e "$HOME/.ferretry" ] && mv "$HOME/.ferretry" "$HOME/.ferretry-cold-x${ver}"
+              local s0=${SECONDS}
+              run 'fy daemon install'
+              echo "COLD (timed install) version ${ver}: fy daemon install took $((SECONDS - s0)) s (the run line above includes the status wait it does itself)"
+            done
           }
           case_a() {
             install4
@@ -518,9 +573,9 @@ jobs:
     runs-on: macos-15
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
-        case: [u, a, d, e]
+        case: [u, cold]
     permissions:
       contents: read
     steps:
@@ -549,7 +604,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         case: [linux_script]
     permissions:
