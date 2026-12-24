@@ -89,7 +89,7 @@ const pagesFor = (width: number): readonly { path: string; regions: readonly Reg
 
 /** Studio on the train tip's CSS, before this change (x, y, width, height), measured in this scene on a test server, 22 Dec 2026. */
 const STUDIO_BEFORE: Readonly<Record<number, Readonly<Record<string, readonly number[]>>>> = {
-  1_280: { header: [4, 9, 271, 32], firstRow: [4, 65, 271, 28], newFerret: [4, 704, 271, 28] },
+  1280: { header: [4, 9, 271, 32], firstRow: [4, 65, 271, 28], newFerret: [4, 704, 271, 28] },
   390: { header: [4, 9, 381, 32], firstRow: [4, 65, 381, 44], newFerret: [4, 736, 381, 44] },
 };
 

@@ -1,12 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import {
-  type Task,
-  type TaskId,
-  type TriageRecord,
-  type WorkBlock,
-  type WorkStageRequest,
-} from '../../../contract/index.ts';
+import type { Task, TaskId, TriageRecord, WorkBlock, WorkStageRequest } from '../../../contract/index.ts';
 import {
   type BoardCaller,
   BoardError,

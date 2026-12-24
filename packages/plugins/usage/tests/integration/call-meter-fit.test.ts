@@ -11,10 +11,10 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  type FerretId,
-  type AccountingTranscriptBytes as HarnessTranscriptBytes,
-  type TailRecord,
+import type {
+  FerretId,
+  AccountingTranscriptBytes as HarnessTranscriptBytes,
+  TailRecord,
 } from '@ferretry/core-ferrets/contract';
 import { openTranscriptBytes, transcriptSourceIdentity } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';

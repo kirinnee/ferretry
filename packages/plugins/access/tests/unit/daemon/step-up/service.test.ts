@@ -16,7 +16,7 @@ import {
   passkeyAddedNotice,
   relyingPartyIdFor,
   type StepUpCaller,
-  StepUpService,
+  type StepUpService,
   type StoredPasskey,
   type UnlockLedgerPort,
 } from '../../../../daemon/lib/step-up/index.ts';

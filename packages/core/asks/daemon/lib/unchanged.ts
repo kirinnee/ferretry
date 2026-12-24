@@ -67,7 +67,7 @@ export function stillTrueProblem(
   if (!changed) return undefined;
   const missing = unchanged.filter(name => !claimed.includes(name));
   if (missing.length === 0) return undefined;
-  return `Not written: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} word for word what ${missing.length === 1 ? 'it' : 'they'} was. If still true, say so: ${binary} agenda put ${id} --file f --still-true ${missing.join(',')}. If not, rewrite ${missing.length === 1 ? 'it' : 'them'}.`;
+  return `Not written: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} word for word what ${missing.length === 1 ? 'it was' : 'they were'}. If still true, say so: ${binary} agenda put ${id} --file f --still-true ${missing.join(',')}. If not, rewrite ${missing.length === 1 ? 'it' : 'them'}.`;
 }
 
 /** A new round that asks a choice or a form again with the same question and the same options (Got it after Got it is fine). */
