@@ -28,6 +28,7 @@ import { Composer } from '../../../../app/composer/composer.tsx';
 import { referencesOf } from '../../../../app/composer/seam.ts';
 import { QuestionDrawer } from '../../../../app/questions/question-drawer.tsx';
 import { QuestionForm } from '../../../../app/questions/question-form.tsx';
+import { ModesMenu } from '../../../../app/toolbar/modes-menu.tsx';
 import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/composer-host.tsx';
 import { ferretView } from '../../../support/app/ferret-view.ts';
@@ -1035,6 +1036,21 @@ describe('the issue line', () => {
     const page = draw();
     expect(page.root.findByType(Composer).props.disabled).toBe(false);
     expect(page.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(0);
+  });
+});
+
+describe('a ferret that moves to another machine while its chat is open', () => {
+  test('keeps the Options menu mounted and hidden, so the Move dialog it opened keeps its receipt', () => {
+    const base = { client: fakeClient({}), daemonId: 'alpha', entries: [] };
+    const session = ferretView('shared');
+    const page = render(<SessionChatPage {...base} session={session} />);
+    mounted.push(page);
+    expect(page.root.findByType(ModesMenu).props.moved).toBe(false);
+
+    const movedTo = { daemonId: `fy_daemon_${'B'.repeat(43)}`, ferretId: 'g9', machine: 'Example computer' };
+    run(() => page.update(<SessionChatPage {...base} session={{ ...session, movedTo }} />));
+
+    expect(page.root.findByType(ModesMenu).props.moved).toBe(true);
   });
 });
 

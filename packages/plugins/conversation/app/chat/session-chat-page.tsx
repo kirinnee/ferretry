@@ -492,7 +492,7 @@ export function SessionChatPage({
               <PanelSlot daemon={daemonId} slot="ferret.toolbar" subject={ferretId} />
             </ChatTurnContext.Provider>
           </div>
-          {session.movedTo === undefined ? <ModesMenu daemon={daemonId} ferret={ferretId} /> : null}
+          <ModesMenu daemon={daemonId} ferret={ferretId} moved={session.movedTo !== undefined} />
           {/* The side column's open/close button lives here, in the top bar, so a closed column takes no room of its own. */}
           {session.movedTo === undefined ? (
             <div className="flex shrink-0 items-center pr-2">
