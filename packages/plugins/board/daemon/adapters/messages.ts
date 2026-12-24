@@ -63,8 +63,8 @@ const reminderSendId = (task: string, fresh: string): string =>
  */
 /** What the Board may do for a message whose ferret is stopped: start it again in its own name, or write the message on its task. */
 export interface StoppedPorts {
-  /** Whether the ferret may be started again at all: only one that ended by itself (never after a stop by the owner or the Warden). */
-  mayStart(ferret: string): Promise<boolean>;
+  /** Why the Board may NOT start the ferret again by itself, or `undefined` when it may: only one that ended by itself or by the Board's own tidying. */
+  refusal(ferret: string): Promise<string | undefined>;
   /** Starts an ended ferret again WITHOUT words, as the Board (they are sent afterwards, as the Board: a resume carries no author of its own). */
   resume(ferret: string): Promise<Result<string, string>>;
   /** Writes a note on the task as the daemon; the same `key` twice is one note. */
@@ -165,22 +165,26 @@ export class ConversationMessages implements FerretMessenger {
     if (about.start) {
       // ONE start per key: words that already reached this ferret once (a start, then they were sent) and found it ended again without a
       // change of the task's stage are not a reason to start it a second time - done, woken, done, woken would turn in a circle.
-      const already = await this.conversation()
+      const sentBefore = await this.conversation()
         ?.sendRecord(ferret, sendIdOf(key))
         .catch(() => undefined);
-      if (already !== undefined) {
-        why =
-          'the ferret was started once for these words and ended again without acting on them, so it was not started a second time';
-      } else if (!(await this.stopped.mayStart(ferret).catch(() => false))) {
-        why = 'the ferret was stopped on purpose, or its cause cannot be read, so it was not started again';
+      // A send that was taken back before it was typed never reached it: it does not count as "already sent".
+      if (sentBefore !== undefined && sentBefore.withdrawn !== true) {
+        why = 'these words were already sent to it once, so it was not started for them again';
       } else {
-        const resumed = await this.stopped.resume(ferret);
-        if (!resumed.ok) why = `the ferret is stopped and was not started again (${resumed.error})`;
+        const notStarted = await this.stopped
+          .refusal(ferret)
+          .catch(() => 'its cause cannot be read, so it was not started again');
+        if (notStarted !== undefined) why = `the ferret is stopped and ${notStarted}`;
         else {
-          // Started, WITHOUT words: they follow as the Board's own (the start itself has no author). One start, whatever happens now.
-          const refused = await this.deliver(ferret, message, key);
-          if (refused === undefined) return;
-          why = `the ferret was started again but the words were refused (${refused})`;
+          const resumed = await this.stopped.resume(ferret);
+          if (!resumed.ok) why = `the ferret is stopped and was not started again (${resumed.error})`;
+          else {
+            // Started, WITHOUT words: they follow as the Board's own (the start itself has no author). One start, whatever happens now.
+            const wordsRefused = await this.deliver(ferret, message, key);
+            if (wordsRefused === undefined) return;
+            why = `the ferret was started again but the words were refused (${wordsRefused})`;
+          }
         }
       }
     }

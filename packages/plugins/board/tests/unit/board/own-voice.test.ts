@@ -3,8 +3,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { ConversationMessages, reminderPrefix } from '../../../daemon/adapters/messages.ts';
 import { ScheduledFerrets } from '../../../daemon/adapters/scheduled-ferrets.ts';
-import { stoppedLead } from '../../../daemon/adapters/stopped-lead.ts';
-import { stopOf } from '../../../daemon/lib/work/lead-stop.ts';
+import { startRefusal } from '../../../daemon/adapters/may-start.ts';
 
 /**
  * The Board speaks as the Board: its words are the daemon's own (never the owner's), a stopped ferret is never started by
@@ -31,10 +30,7 @@ const world = (state: 'working' | 'stopped' = 'working') => {
     { leadOf: async () => undefined } as never,
     { warn: message => warnings.push(message) },
     {
-      mayStart: async ferret => {
-        const lead = await stoppedLead(ferrets, ferret);
-        return lead !== 'running' && lead.ended !== 'gone' && stopOf(lead) === undefined;
-      },
+      refusal: async ferret => await startRefusal(ferrets, ferret),
       resume: async ferret => await new ScheduledFerrets(ferrets).resume(ferret),
       note: async (task, text, key) => void notes.push({ task, text, key }),
     },
@@ -104,8 +100,32 @@ describe('a message to a stopped ferret never starts it by itself', () => {
 
     expect(ferrets.resumes).toHaveLength(1);
     expect(notes).toHaveLength(1);
-    expect(notes[0]?.text).toContain('not started a second time');
+    expect(notes[0]?.text).toContain('not started for them again');
     expect(notes[0]?.key).toBe('still-new-F7-triage');
+  });
+
+  test('a ferret that Loops (a round) or Usage (a money limit) stopped is never started by the Board, whatever the alert: a note; the Board\u2019s own tidying is as before', async () => {
+    for (const id of ['loops', 'usage'] as const) {
+      const { ferrets, messages, notes } = world('stopped');
+      ferrets.setCauses(F1, {
+        kind: 'read',
+        causes: [{ at: '2026-12-24T10:00:00.000Z', act: 'stop', actor: { kind: 'plugin', id }, bootId: 'b' }],
+      } as never);
+
+      await messages.send('f1', 'CI is red on &F7', 'board-alert-1', { task: 'F7', start: true });
+
+      expect(ferrets.resumes).toEqual([]);
+      expect(notes).toHaveLength(1);
+      expect(notes[0]?.text).toContain('stopped by its limit or its round; not started again');
+    }
+    const { ferrets, messages, notes } = world('stopped');
+    ferrets.setCauses(F1, {
+      kind: 'read',
+      causes: [{ at: '2026-12-24T10:00:00.000Z', act: 'stop', actor: { kind: 'plugin', id: 'board' }, bootId: 'b' }],
+    } as never);
+    await messages.send('f1', 'CI is red on &F7', 'board-alert-1', { task: 'F7', start: true });
+    expect(ferrets.resumes).toEqual([{ ferret: F1 }]);
+    expect(notes).toEqual([]);
   });
 
   test('a ferret the Warden or the owner stopped is never started again, whatever the alert: a note, and its cause record is untouched', async () => {

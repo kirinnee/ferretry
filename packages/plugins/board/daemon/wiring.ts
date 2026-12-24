@@ -43,8 +43,7 @@ import {
 } from './adapters/projects/index.ts';
 import { ConversationMessages } from './adapters/messages.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
-import { stoppedLead } from './adapters/stopped-lead.ts';
-import { stopOf } from './lib/work/lead-stop.ts';
+import { startRefusal } from './adapters/may-start.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
@@ -281,10 +280,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   // ── talking to ferrets: through Conversation when it is on, held with a warning when it is off (messages.ts) ───
   const messages = new ConversationMessages(needs.conversation, ferrets, helpers, diagnostics, {
-    mayStart: async ferret => {
-      const lead = await stoppedLead(ferrets, ferret);
-      return lead !== 'running' && lead.ended !== 'gone' && stopOf(lead) === undefined;
-    },
+    refusal: async ferret => await startRefusal(ferrets, ferret),
     resume: async ferret => await new ScheduledFerrets(ferrets).resume(ferret),
     note: async (task, text, requestId) => {
       await service.act(task as TaskId, { action: 'note', text }, { kind: 'daemon' }, requestId);
