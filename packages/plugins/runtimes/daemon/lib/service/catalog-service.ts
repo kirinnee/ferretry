@@ -1055,6 +1055,7 @@ export class FleetCatalogService {
       throw error instanceof Error ? new FleetCatalogRefusal('fleet_change_refused', errorMessage(error)) : error;
     }
     const rename = change.kind === 'runtime.rename' ? { from: change.name, to: change.to } : undefined;
+    const logins = (await this.deps.credentials.list()).logins.map(login => login.id as string);
     const documents: FleetDocumentWrite[] = [...reading.documents(edit.model, rename)];
     for (const file of edit.files) {
       const path = assetPath(layout, file.file);
@@ -1070,7 +1071,7 @@ export class FleetCatalogService {
       model: edit.model,
       payload: {
         kind: 'apply',
-        takesRuntimeOffLogin: takesRuntimeOffItsLogin(reading.model, edit.model, rename),
+        takesRuntimeOffLogin: takesRuntimeOffItsLogin(reading.model, edit.model, logins),
         plan,
         unreadable: reading.unreadable,
         holds: holdsKey(held.budgetHolds),

@@ -1894,6 +1894,49 @@ describe('a tool of its own and the logins nothing is derived for', () => {
     expect((await f.api.list()).map(row => row.id as string)).not.toContain('key');
   });
 
+  test('what the config layer would hold asks for the passkey before the write; without it nothing is written and the change waits', async () => {
+    const f = await fixture({ solo: true });
+    const native = f.generic.assembly(f.base);
+    const on = (name: string, credential: string) =>
+      ({ kind: 'runtime.put', name, credential, profile: 'plain', harness: 'fourth', create: true }) as const;
+    const asked: [string, boolean | undefined][] = [];
+    const ends: string[] = [];
+    const bracket = (yes: boolean) => ({
+      open: (kind: string, needs?: boolean) => {
+        asked.push([kind, needs]);
+        if (needs === true && !yes) throw new Error('the page asks for a passkey');
+        return { covered: true, end: () => void ends.push(kind) };
+      },
+    });
+    const file = (name: string) =>
+      f.kernel.config.collection(RUNTIME_ITEMS as never).get(name) as { login?: string } | undefined;
+
+    // The name of the login `solo`'s own runtime, on another login.
+    const taken = await native.catalog.propose(on('solo', 'key'));
+    await expect(native.catalog.apply(taken.id, undefined, undefined, bracket(false))).rejects.toThrow('passkey');
+    expect(file('solo')).toBeUndefined();
+    await native.catalog.apply(taken.id, undefined, undefined, bracket(true));
+    expect(file('solo')?.login).toBe('key');
+    // Added under a new name: nothing to ask.
+    const added = await native.catalog.propose(on('evening', 'solo'));
+    await native.catalog.apply(added.id, undefined, undefined, bracket(false));
+    // Taken away.
+    const removed = await native.catalog.propose({ kind: 'runtime.remove', name: 'evening' });
+    await expect(native.catalog.apply(removed.id, undefined, undefined, bracket(false))).rejects.toThrow('passkey');
+    expect(file('evening')?.login).toBe('solo');
+    await native.catalog.apply(removed.id, undefined, undefined, bracket(true));
+    expect(file('evening')).toBeUndefined();
+
+    expect(asked).toEqual([
+      ['runtime.put', true],
+      ['runtime.put', true],
+      ['runtime.put', false],
+      ['runtime.remove', true],
+      ['runtime.remove', true],
+    ]);
+    expect(ends).toEqual(['runtime.put', 'runtime.put', 'runtime.remove']);
+  });
+
   test('removing one of two keeps the login off the list, and removing the default clears it in the same write', async () => {
     const f = await fixture({ files: { second: { harness: 'fourth', login: 'key', profile: 'plain' } } });
     f.host.setConfig('runtimes.yaml', { defaultRuntime: 'second' });

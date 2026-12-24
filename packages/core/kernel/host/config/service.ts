@@ -48,7 +48,7 @@ import type {
   Log,
   StatePort,
 } from '../../contract/index.ts';
-import { judgeLoosening } from '../../contract/define.ts';
+import { judgeLoosening, type LooseningPlace } from '../../contract/define.ts';
 import { StoreDamagedError } from '../state/errors.ts';
 import type { HostFs } from '../state/host-fs.ts';
 import { createStatePort } from '../state/state-port.ts';
@@ -687,10 +687,24 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     );
   };
 
+  /** Where a file is judged (`LooseningPlace`): its name, and the names of the files among `paths`. */
+  const placeOf = (slot: Slot, paths: readonly string[]): LooseningPlace => ({
+    ...(slot.name === undefined ? {} : { name: slot.name }),
+    names: collection =>
+      paths.flatMap(path =>
+        path.startsWith(`${collection}/`) && !path.slice(collection.length + 1).includes('/')
+          ? [configNameOf(path)]
+          : [],
+      ),
+  });
+  /** The same for a write: the files of the last load. */
+  const placeNow = (slot: Slot): LooseningPlace => placeOf(slot, [...settled.keys()]);
+
   const loadAll = async (preparation?: PreparationRun): Promise<void> => {
     await recoverWriteSet();
     const extra: ConfigIssue[] = [];
     const slots = await gatherSlots(extra);
+    const paths = slots.map(slot => slot.path);
     const now = options.clock.nowMs();
     const next = new Map<string, Settled>();
     for (const slot of slots) {
@@ -720,6 +734,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         accepted,
         digest,
         binary,
+        place: placeOf(slot, paths),
         check: text => checkInLoad(slot.declaration.def, slot.path, text),
       });
       // Compared with this plugin's own record, so another plugin's record is never removed by a load that accepts nothing.
@@ -1092,7 +1107,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       unchanged || !(untrustedWrite(writeOptions) || wholeOverWaiting)
         ? []
         : addedSecretReferenceSentences(before, checked.value);
-    const other = unchanged ? [] : judgeLoosening(def, before, checked.value);
+    const other = unchanged ? [] : judgeLoosening(def, before, checked.value, placeNow(slot));
     const loosens = [...other, ...added];
     // The caller's own write only (`judgeSecretAdds`): a secret reference goes into effect when the ambient call is the
     // owner, and the owner's yes covers ONLY a reference the caller's edit introduces. A reference that is in neither the
@@ -1327,7 +1342,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const unchanged = digest(effectiveText) === inEffect?.etag;
     const added =
       unchanged || !untrustedWrite(writeOptions) ? [] : addedSecretReferenceSentences(before, effective.value);
-    const other = unchanged ? [] : judgeLoosening(def, before, effective.value);
+    const other = unchanged ? [] : judgeLoosening(def, before, effective.value, placeNow(slot));
     const loosens = [...other, ...added];
     // The owner's yes to a secret reference covers ONLY a reference the patch itself introduces: one the held version
     // already names (a ferret's) is not the caller's to confirm, and keeps the whole patch waiting with the held edit.
@@ -1406,7 +1421,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       const defaults = defaultsOf(def);
       // A deletion is judged even with no defaults: `after` is then `undefined` (K5).
       const sentences =
-        current?.evaluated.inEffect === undefined ? [] : judgeLoosening(def, current.evaluated.value, defaults);
+        current?.evaluated.inEffect === undefined
+          ? []
+          : judgeLoosening(def, current.evaluated.value, defaults, placeNow(slot));
       const confirmed =
         writeOptions.confirmedLoosening === true || (sentences.length > 0 && askJudge(writeOptions, sentences, true));
       // Asked to refuse rather than hold: decided by this one judgement, before the disk is touched.
@@ -1487,7 +1504,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const { edit } = document;
     if (typeof edit === 'object' && 'remove' in edit) {
       // A removal is judged against the defaults, as `remove` judges it (K5).
-      const loosens = entry?.evaluated.inEffect === undefined ? [] : judgeLoosening(def, before, defaultsOf(def));
+      const loosens =
+        entry?.evaluated.inEffect === undefined ? [] : judgeLoosening(def, before, defaultsOf(def), placeNow(slot));
       return {
         verdict: { kind: 'ready', document: ref, removal: true, loosens, added: [] },
         planned: { slot, text: undefined, checked: undefined, prior, stored },
@@ -1503,7 +1521,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const unchanged = digest(text) === entry?.evaluated.inEffect?.etag;
     const references = unchanged ? [] : addedSecretReferenceSentences(before, checked.value);
     const added = untrusted ? references : [];
-    const widened = unchanged ? [] : judgeLoosening(def, before, checked.value);
+    const widened = unchanged ? [] : judgeLoosening(def, before, checked.value, placeNow(slot));
     // Made over a text that does not check: what still loosens may be a line of that text nobody was shown. A held set is
     // written nowhere, so there would be nothing to confirm: it is refused until the file is settled, as over a held edit.
     if (prior !== undefined && entry?.evaluated.state === 'invalid' && widened.length + references.length > 0)
