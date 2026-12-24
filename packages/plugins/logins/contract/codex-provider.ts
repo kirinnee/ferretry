@@ -75,13 +75,32 @@ export type CodexLoginProvider =
       readonly id: string;
       readonly args: readonly string[];
       readonly modelArgs: readonly string[];
+      /** The names of the Codex half's variables that are the login's own key ({@link codexKeyVariables}): kept out of what Codex copies into files and shells. */
+      readonly keyVariables: readonly string[];
     }
+  /** A login with NO provider of its own that hands Codex its own key through the environment (an API key login): nothing to add to the argv but the names to keep out. */
+  | { readonly kind: 'secrets'; readonly keyVariables: readonly string[] }
   | { readonly kind: 'problem'; readonly problem: string };
+
+/** The variables Codex itself reads its own key from (a plain API-key login hands the key under one of these). */
+const CODEX_OWN_KEY_VARIABLES: readonly string[] = ['OPENAI_API_KEY', 'CODEX_API_KEY'];
+
+/**
+ * The NAMES of the variables, in the Codex half's environment, that are THE LOGIN'S OWN KEY: the provider's `keyVariable` (Codex's
+ * `env_key`), or, for a login with no provider of its own, the variable Codex reads its key from (`OPENAI_API_KEY`, `CODEX_API_KEY`) when
+ * the template gives it as a `${secret:NAME}` reference. Names only (a template never holds a value). A login may carry OTHER secrets on
+ * purpose for the commands a ferret runs (a `GITHUB_TOKEN`): those are not the key and stay as they are.
+ */
+function codexKeyVariables(env: Readonly<Record<string, string>>, keyVariable?: string): readonly string[] {
+  if (keyVariable !== undefined) return [keyVariable];
+  return CODEX_OWN_KEY_VARIABLES.filter(name => env[name]?.includes('${secret:') === true);
+}
 
 /**
  * The provider Codex is started on for this login, read from the template Logins publishes (`LoginsApi.environmentTemplates`):
  * the login's Codex half when it is written with halves (`claude:` / `codex:`), else its own when its harness is Codex. `undefined`
- * for a login that has none (a sign-in, a `withheld` template, a login of another tool): such a login starts as it always did.
+ * for a login that has none and hands Codex no key of its own (a sign-in, a `withheld` template, a login of another tool): such a login
+ * starts as it always did. A login with its own key but no provider answers `secrets`.
  */
 export function codexLoginProvider(template: EnvironmentLoginTemplate | undefined): CodexLoginProvider | undefined {
   if (template === undefined || template.kind !== 'templates') return undefined;
@@ -106,7 +125,11 @@ export function codexLoginProvider(template: EnvironmentLoginTemplate | undefine
       : { [template.harness]: { env: template.env ?? {}, codexProvider: template.codexProvider } };
   const half = halves.codex;
   const provider = half?.codexProvider;
-  if (half === undefined || provider === undefined) return undefined;
+  if (half === undefined) return undefined;
+  if (provider === undefined) {
+    const keyVariables = codexKeyVariables(half.env);
+    return keyVariables.length === 0 ? undefined : { kind: 'secrets', keyVariables };
+  }
   const built = codexProviderArgs(provider, half.env);
   if ('problem' in built) return { kind: 'problem', problem: built.problem };
   return {
@@ -114,5 +137,6 @@ export function codexLoginProvider(template: EnvironmentLoginTemplate | undefine
     id: provider.id,
     args: built.args,
     modelArgs: provider.model === undefined ? [] : codexProviderModelArgs(provider.model),
+    keyVariables: codexKeyVariables(half.env, provider.keyVariable),
   };
 }

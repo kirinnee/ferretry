@@ -8,7 +8,12 @@ import { canonicalJson } from '@ferretry/std';
 import { codexLoginProvider } from '@ferretry/plugin-logins/contract';
 import { buildCodexLaunchArgv } from '../../daemon/lib/launch.ts';
 import { codexLaunchSettingsRecord } from '../../daemon/lib/launch-settings.ts';
-import { providerFlags, settingsName } from '../../daemon/lib/provider-flags.ts';
+import {
+  keyKeepOutFlags,
+  providerFlags,
+  recordedProviderFlags,
+  settingsName,
+} from '../../daemon/lib/provider-flags.ts';
 
 const found = codexLoginProvider({
   kind: 'templates',
@@ -49,15 +54,118 @@ describe('which keys the settings name', () => {
 
 describe('what the login’s provider adds to a launch', () => {
   test('its flags, and its own model only when neither the launch nor the settings chose one', () => {
-    expect(providerFlags(found, none, undefined)).toEqual({ args: found.args, modelArgs: found.modelArgs });
+    expect(providerFlags(found, none, undefined)).toEqual({
+      args: found.args,
+      modelArgs: found.modelArgs,
+      keepOut: ['-c', 'shell_environment_policy.set.PROVIDER_API_KEY=""'],
+    });
     expect(providerFlags(found, none, 'chosen-model')?.modelArgs).toEqual([]);
     expect(providerFlags(found, { document: { model: 'mine' }, flags: [] }, undefined)?.modelArgs).toEqual([]);
     expect(providerFlags(found, { document: {}, flags: ['--model', 'mine'] }, undefined)?.modelArgs).toEqual([]);
   });
 
-  test('nothing at all when the profile’s own settings name a provider: the person’s choice wins', () => {
-    expect(providerFlags(found, { document: { model_provider: 'mine' }, flags: [] }, undefined)).toBeUndefined();
-    expect(providerFlags(found, { document: {}, flags: ['-c', 'model_provider="mine"'] }, undefined)).toBeUndefined();
+  test('no provider flags when the profile’s own settings name a provider: the person’s choice wins (the key is still kept out)', () => {
+    const keepOut = ['-c', 'shell_environment_policy.set.PROVIDER_API_KEY=""'];
+    expect(providerFlags(found, { document: { model_provider: 'mine' }, flags: [] }, undefined)).toEqual({
+      args: [],
+      modelArgs: [],
+      keepOut,
+    });
+    expect(providerFlags(found, { document: {}, flags: ['-c', 'model_provider="mine"'] }, undefined)).toEqual({
+      args: [],
+      modelArgs: [],
+      keepOut,
+    });
+  });
+});
+
+describe('the login’s own key stays out of what Codex copies', () => {
+  test('one set flag per KEY variable, made up from the template: the provider’s env_key, never another secret the login carries', () => {
+    const carries = codexLoginProvider({
+      kind: 'templates',
+      id: 'login-b',
+      harness: 'codex',
+      env: { PROVIDER_API_KEY: '${secret:GOLDEN_KEY}', GITHUB_TOKEN: '${secret:GH}', TOKEN_LIMIT: '5' },
+      codexProvider: {
+        id: 'golden',
+        name: 'Golden',
+        baseUrl: 'https://llm.example.test/v1',
+        keyVariable: 'PROVIDER_API_KEY',
+      },
+    } as never);
+    if (carries?.kind !== 'provider') throw new Error('must build');
+    expect(carries.keyVariables).toEqual(['PROVIDER_API_KEY']);
+    expect(providerFlags(carries, none, undefined).keepOut).toEqual([
+      '-c',
+      'shell_environment_policy.set.PROVIDER_API_KEY=""',
+    ]);
+  });
+
+  test('a login with no provider but its own API key: the variable Codex reads its key from, when the template gives it as a secret', () => {
+    const apiKey = codexLoginProvider({
+      kind: 'templates',
+      id: 'k',
+      harness: 'codex',
+      env: { OPENAI_API_KEY: '${secret:OAI}', GITHUB_TOKEN: '${secret:GH}' },
+    } as never);
+    expect(apiKey).toEqual({ kind: 'secrets', keyVariables: ['OPENAI_API_KEY'] });
+    if (apiKey?.kind !== 'secrets') throw new Error('must be secrets');
+    expect(providerFlags(apiKey, none, 'any-model')).toEqual({
+      args: [],
+      modelArgs: [],
+      keepOut: ['-c', 'shell_environment_policy.set.OPENAI_API_KEY=""'],
+    });
+    const codexKey = codexLoginProvider({
+      kind: 'templates',
+      id: 'k',
+      harness: 'codex',
+      env: { CODEX_API_KEY: '${secret:C}' },
+    } as never);
+    expect(codexKey).toEqual({ kind: 'secrets', keyVariables: ['CODEX_API_KEY'] });
+  });
+
+  test('everyone else is untouched: a plain value under the key’s name, other secrets only, a sign-in, a login of another tool, withheld', () => {
+    expect(
+      codexLoginProvider({
+        kind: 'templates',
+        id: 'a',
+        harness: 'codex',
+        env: { OPENAI_API_KEY: 'plain-value' },
+      } as never),
+    ).toBeUndefined();
+    expect(
+      codexLoginProvider({
+        kind: 'templates',
+        id: 'b',
+        harness: 'codex',
+        env: { GITHUB_TOKEN: '${secret:GH}' },
+      } as never),
+    ).toBeUndefined();
+    expect(
+      codexLoginProvider({
+        kind: 'templates',
+        id: 'c',
+        harness: 'claude-code',
+        env: { OPENAI_API_KEY: '${secret:X}' },
+      } as never),
+    ).toBeUndefined();
+    expect(
+      codexLoginProvider({ kind: 'withheld', id: 'd', harness: 'codex', variables: ['OPENAI_API_KEY'] } as never),
+    ).toBeUndefined();
+    expect(codexLoginProvider(undefined)).toBeUndefined();
+  });
+
+  test('the flag is a dotted set key that joins the table, with an empty value; an unusual name is quoted; no name, no flag', () => {
+    expect(keyKeepOutFlags(['A_KEY', 'B-KEY'])).toEqual([
+      '-c',
+      'shell_environment_policy.set.A_KEY=""',
+      '-c',
+      'shell_environment_policy.set.B-KEY=""',
+    ]);
+    expect(keyKeepOutFlags(['odd.name'])).toEqual(['-c', 'shell_environment_policy.set."odd.name"=""']);
+    expect(keyKeepOutFlags([])).toEqual([]);
+    expect(recordedProviderFlags(undefined)).toBeUndefined();
+    expect(recordedProviderFlags({ args: ['a'], keepOut: ['b'] })).toEqual(['a', 'b']);
   });
 });
 

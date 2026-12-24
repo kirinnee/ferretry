@@ -3,7 +3,7 @@ import type { HarnessLaunchSettings } from '@ferretry/core-ferrets/contract';
 import { CODEX_LAUNCH_SETTINGS } from '../../../contract/index.ts';
 import { compareCodexLaunchSettings, codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
 import { settingsDocument, settingsFlags } from '../../lib/settings.ts';
-import { providerFlags } from '../../lib/provider-flags.ts';
+import { providerFlags, recordedProviderFlags } from '../../lib/provider-flags.ts';
 import { PLAIN_FERRET, type HarnessPart } from './context.ts';
 
 /** A launch record is two fingerprints (~180 bytes); one larger than this is not one, and is never read. */
@@ -35,7 +35,7 @@ export const launchSettingsPart: HarnessPart<'launchSettings'> = ({
         // The login's own provider, as a launch would build it now: an unreadable one is unknown, never "current".
         const login = await options.loginProvider?.(undefined, recorded.value.runtime);
         const provider =
-          login?.kind === 'provider'
+          login?.kind === 'provider' || login?.kind === 'secrets'
             ? providerFlags(login, { document: settingsDocument(items), flags: settingsFlags(items) }, undefined)
             : undefined;
         return compareCodexLaunchSettings(
@@ -47,7 +47,7 @@ export const launchSettingsPart: HarnessPart<'launchSettings'> = ({
             recorded.value.runtime,
             undefined,
             undefined,
-            provider?.args,
+            recordedProviderFlags(provider),
           ),
         );
       } catch {

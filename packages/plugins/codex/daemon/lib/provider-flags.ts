@@ -38,13 +38,45 @@ export function settingsName(
   );
 }
 
-/** The flags this launch gets from the login's provider: none when the settings name a provider; the model's only when nothing names one. */
+/** A TOML key as Codex splits a dotted path: bare when it can be, quoted otherwise. */
+const tomlKey = (name: string): string => (/^[A-Za-z0-9_-]+$/u.test(name) ? name : JSON.stringify(name));
+
+/**
+ * The flags that keep a login's own KEY out of what Codex copies: ONE `-c shell_environment_policy.set.<NAME>=""` per key variable
+ * the login's template marks as a secret. Codex replays `set` over the environment of every command it runs AND leaves the real
+ * value out of the `shell_snapshots/*.sh` file it writes at each start (measured on 0.170.0: the value is in no file of the machine
+ * home, the model's commands see an empty variable, and the provider still reads its `env_key` itself and is authenticated). A
+ * dotted `set` key joins the table, so a list the person's own `config.toml` (or any other layer) holds is never replaced the way a
+ * `-c ...exclude=[..]` would replace it. Placed LAST in the launch, so a `set` of the same name in the settings does not undo it.
+ */
+export function keyKeepOutFlags(names: readonly string[]): readonly string[] {
+  return names.flatMap(name => ['-c', `shell_environment_policy.set.${tomlKey(name)}=""`]);
+}
+
+type KeyedLogin = Extract<CodexLoginProvider, { kind: 'provider' | 'secrets' }>;
+
+/**
+ * What this launch gets from the login: the provider's flags (none when the settings name a provider; the model's only when nothing
+ * names one) and, for any login that hands Codex its own key, the flags that keep it out of Codex's files.
+ */
 export function providerFlags(
-  provider: Extract<CodexLoginProvider, { kind: 'provider' }>,
+  provider: KeyedLogin,
   settings: { readonly document: Readonly<Record<string, unknown>>; readonly flags: readonly string[] },
   chosenModel: string | undefined,
-): { readonly args: readonly string[]; readonly modelArgs: readonly string[] } | undefined {
-  if (settingsName(settings.document, settings.flags, 'model_provider')) return undefined;
+): { readonly args: readonly string[]; readonly modelArgs: readonly string[]; readonly keepOut: readonly string[] } {
+  const keepOut = keyKeepOutFlags(provider.keyVariables);
+  if (provider.kind === 'secrets' || settingsName(settings.document, settings.flags, 'model_provider'))
+    return { args: [], modelArgs: [], keepOut };
   const namesModel = chosenModel !== undefined || settingsName(settings.document, settings.flags, 'model');
-  return { args: provider.args, modelArgs: namesModel ? [] : provider.modelArgs };
+  return { args: provider.args, modelArgs: namesModel ? [] : provider.modelArgs, keepOut };
 }
+
+/** What a launch records of the login's flags: the provider's own and the keep-out ones, so a changed set reads as a relaunch. `undefined` for none. */
+export function recordedProviderFlags(
+  flags: { readonly args: readonly string[]; readonly keepOut: readonly string[] } | undefined,
+): readonly string[] | undefined {
+  return flags === undefined ? undefined : [...flags.args, ...flags.keepOut];
+}
+
+/** The folder, in a ferret's Codex home, where Codex writes its copy of the shell environment at every start (`shell_snapshots/<id>.sh`). */
+export const SNAPSHOT_FOLDER = 'shell_snapshots';
