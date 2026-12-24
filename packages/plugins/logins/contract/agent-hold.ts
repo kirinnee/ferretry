@@ -15,9 +15,19 @@ import type { HeldWords } from '@ferretry/kernel/contract';
 import { heldUnlessHarmless } from '@ferretry/std/held-words';
 import type { LoginFile } from './wire.ts';
 
-const HARMLESS: ReadonlySet<string> = new Set(['label', 'disabled', 'budget']);
+/** The keys of a login an agent may change, each with the one line why. A key with no line waits. */
+const HARMLESS: ReadonlyMap<string, string> = new Map([
+  ['label', 'the name shown'],
+  ['disabled', 'switching OFF only (switching a login ON again waits)'],
+  ['budget', 'a lower limit only; a raised or removed one is held by `loginLoosening` as before'],
+]);
 
 export const loginFileAgentHeld = (before: LoginFile | undefined, after: LoginFile | undefined): readonly HeldWords[] =>
   after === undefined
     ? []
-    : heldUnlessHarmless('login', before, after, key => HARMLESS.has(key));
+    : heldUnlessHarmless(
+        'login',
+        before,
+        after,
+        (key, was, now) => HARMLESS.has(key) && (key !== 'disabled' || now !== undefined || was === undefined),
+      );

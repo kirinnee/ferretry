@@ -185,8 +185,19 @@ export interface SettingsPolicy {
   readonly harmlessFlag: (unit: FlagUnit) => boolean;
 }
 
+/**
+ * A plain word: the form a model name, an effort level or a theme takes (letters, digits, `.` `_` `:` `/` `-`, spaces and
+ * square brackets for `[1m]`; it starts with a letter or digit). Anything with a quote, a dollar, a backtick, a pipe, a
+ * semicolon, a backslash or a newline is not one, so a harmless key set to a command line waits.
+ */
+export const isPlainWord = (text: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._:/[\] -]{0,63}$/u.test(text);
+
+/** A scalar in the form the harmless keys take: a boolean, a number, or a plain word; or nothing at all. */
 const plainScalar = (value: unknown): boolean =>
-  value === undefined || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+  value === undefined ||
+  typeof value === 'boolean' ||
+  typeof value === 'number' ||
+  (typeof value === 'string' && isPlainWord(value));
 
 /**
  * The hold for a Claude Code or Codex settings component (`{ description?, settings, flags? }`): EVERY key and flag
@@ -205,21 +216,26 @@ export function heldSettingsItem(
   const keys = changedKeys(was, now).filter(
     key => !(policy.harmlessSettings.has(key) && plainScalar(was[key]) && plainScalar(now[key])),
   );
-  const flags = changedFlagUnits(
-    flagUnits(before?.flags ?? [], policy.takesValue),
-    flagUnits(after?.flags ?? [], policy.takesValue),
-  ).filter(unit => !policy.harmlessFlag(unit));
-  if (keys.length === 0 && flags.length === 0) return [];
+  const unitsBefore = flagUnits(before?.flags ?? [], policy.takesValue);
+  const unitsAfter = flagUnits(after?.flags ?? [], policy.takesValue);
+  const flags = changedFlagUnits(unitsBefore, unitsAfter).filter(unit => !policy.harmlessFlag(unit));
+  // The exact ORDER counts: the flags that are not harmless, in the order they stand, must be the ones that stood. A reorder
+  // of them (same flags, other order) changes what the launch reads, so it waits.
+  const standing = (units: readonly FlagUnit[]): string =>
+    JSON.stringify(units.filter(unit => !policy.harmlessFlag(unit)).map(unit => [unit.name, unit.value]));
+  const reordered = flags.length === 0 && standing(unitsBefore) !== standing(unitsAfter);
+  if (keys.length === 0 && flags.length === 0 && !reordered) return [];
   const lead = before === undefined ? 'a new' : after === undefined ? 'a deleted' : 'a changed';
   const said = [
     ...keys.map(key => describeKey(key, was, now)),
     ...flags.slice(0, LEAVES_SHOWN).map(unit => `flag ${describeUnit(unit)}`),
     ...(flags.length > LEAVES_SHOWN ? [`and ${String(flags.length - LEAVES_SHOWN)} more flags`] : []),
+    ...(reordered ? ['the launch flags in another order'] : []),
   ];
   return [
     {
       words: `${lead} ${subject} ${after === undefined ? 'takes away' : 'sets'}: ${clip(said.join('; '), 360)}`,
-      plain: `${lead} ${subject} changes: ${[...keys.map(key => clip(key, 40)), ...flags.slice(0, LEAVES_SHOWN).map(unit => clip(unit.name, 40))].join(', ')}`,
+      plain: `${lead} ${subject} changes: ${[...keys.map(key => clip(key, 40)), ...flags.slice(0, LEAVES_SHOWN).map(unit => clip(unit.name, 40)), ...(reordered ? ['the order of its launch flags'] : [])].join(', ')}`,
     },
   ];
 }

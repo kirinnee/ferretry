@@ -11,7 +11,7 @@
  * file. A hook's command is shown as written; the kernel's rule for text that may hold a credential decides whether it stays.
  */
 import type { HeldWords } from '@ferretry/kernel/contract';
-import { heldSettingsItem } from '@ferretry/std/held-words';
+import { heldSettingsItem, isPlainWord } from '@ferretry/std/held-words';
 import type { HooksItem, SettingsItem } from './wire.ts';
 
 /** How much of one command a sentence shows before it says it was cut; the owner's file view shows the whole. */
@@ -110,26 +110,40 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
 }
 
 /**
- * Top-level Claude settings known to be harmless while their value stays a plain string, number or boolean: how it looks and
- * what it says, nothing that starts a program, loads one, reaches an address or widens a permission. A short list on
- * purpose: a new Claude version adds keys, and every key not on it waits.
+ * Top-level Claude settings that are harmless, each with the one line why: it can change only how Claude Code looks or which
+ * model answers, never what it runs, reaches or may do. A key with no line here waits (a new Claude version adds keys, and an
+ * unknown one waits). The value must also be a plain scalar (`isPlainWord`): `model` set to a command line waits.
  */
-const HARMLESS_SETTINGS: ReadonlySet<string> = new Set([
-  'model',
-  'theme',
-  'language',
-  'outputStyle',
-  'verbose',
-  'alwaysThinkingEnabled',
-  'spinnerTipsEnabled',
-  'cleanupPeriodDays',
-  'includeCoAuthoredBy',
-  'editorMode',
+const HARMLESS_SETTINGS: ReadonlyMap<string, string> = new Map([
+  ['model', 'picks which model answers'],
+  ['theme', 'the colours of the screen'],
+  ['editorMode', 'the key bindings of the input box (vim or normal)'],
+  ['spinnerTipsEnabled', 'whether tips show while it waits'],
+  ['verbose', 'how much of its own log it prints'],
+  ['alwaysThinkingEnabled', 'whether the model thinks first; the same model, the same permissions'],
 ]);
 
-/** Launch flags known to be harmless; the others (`--plugin-dir`, `--add-dir`, `--agents`, `--allowedTools`, `--settings`, `--mcp-config`...) wait. */
-const HARMLESS_FLAGS: ReadonlySet<string> = new Set(['--model', '--effort', '--fallback-model', '--verbose']);
-const VALUE_FLAGS: ReadonlySet<string> = new Set(['--model', '--effort', '--fallback-model']);
+/**
+ * Launch flags that are harmless, each with the one line why, and the form of the value the tool takes. A flag outside this
+ * map, or one given without its value, with an extra `=value`, or with a value that is not a plain word, waits
+ * (`--plugin-dir`, `--add-dir`, `--agents`, `--allowedTools`, `--settings`, `--mcp-config`... all wait).
+ */
+const HARMLESS_FLAGS: ReadonlyMap<string, { readonly why: string; readonly value: boolean }> = new Map([
+  ['--model', { why: 'picks which model answers', value: true }],
+  ['--fallback-model', { why: 'picks the model used when the first is busy', value: true }],
+  ['--effort', { why: 'how long the model thinks; the same model, the same permissions', value: true }],
+  ['--verbose', { why: 'how much of its own log it prints', value: false }],
+]);
+const VALUE_FLAGS: ReadonlySet<string> = new Set(
+  [...HARMLESS_FLAGS].filter(([, flag]) => flag.value).map(([name]) => name),
+);
+
+/** Whether a flag unit is on the list in the form the tool takes: a value word where one is taken, none where it is not. */
+const harmlessClaudeFlag = (unit: { readonly name: string; readonly value?: string }): boolean => {
+  const flag = HARMLESS_FLAGS.get(unit.name);
+  if (flag === undefined) return false;
+  return flag.value ? unit.value !== undefined && isPlainWord(unit.value) : unit.value === undefined;
+};
 
 /**
  * What an AGENT's write of `config/claude-code/settings/<name>.yaml` is held for: EVERY key and flag, taking one out too,
@@ -142,7 +156,7 @@ export const settingsItemAgentHeld = (
   after: SettingsItem | undefined,
 ): readonly HeldWords[] =>
   heldSettingsItem('Claude Code settings component', before, after, {
-    harmlessSettings: HARMLESS_SETTINGS,
+    harmlessSettings: new Set(HARMLESS_SETTINGS.keys()),
     takesValue: name => VALUE_FLAGS.has(name),
-    harmlessFlag: unit => HARMLESS_FLAGS.has(unit.name),
+    harmlessFlag: harmlessClaudeFlag,
   });

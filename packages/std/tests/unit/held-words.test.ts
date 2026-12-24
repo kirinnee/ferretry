@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { changedFlagUnits, flagUnits, heldSettingsItem, heldUnlessHarmless, originOf } from '../../src/held-words.ts';
+import { changedFlagUnits, flagUnits, heldSettingsItem, heldUnlessHarmless, isPlainWord, originOf } from '../../src/held-words.ts';
 
 /** Fake only: shaped like a key, never one. */
 const FAKE = 'sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -65,5 +65,23 @@ describe('everything waits except a short harmless list', () => {
       { name: '--y' },
     ]);
     expect(changedFlagUnits(flagUnits(['--a', '--b'], takes), flagUnits(['--b', '--a'], takes))).toEqual([]);
+  });
+
+  test('a reorder of the flags that wait is a change; a harmless flag may move', () => {
+    const p = { ...policy, takesValue: (name: string) => name === '--model' };
+    expect(
+      heldSettingsItem('s', { settings: {}, flags: ['--a', '--b'] }, { settings: {}, flags: ['--b', '--a'] }, p)[0]?.words,
+    ).toContain('another order');
+    expect(
+      heldSettingsItem('s', { settings: {}, flags: ['--model', 'x', '--a'] }, { settings: {}, flags: ['--a', '--model', 'x'] }, p),
+    ).toEqual([]);
+  });
+
+  test('a plain word is a model name or a level, never a command line', () => {
+    expect(isPlainWord('claude-opus-5-6[1m]')).toBe(true);
+    expect(isPlainWord('high')).toBe(true);
+    expect(isPlainWord('a; rm -rf x')).toBe(false);
+    expect(isPlainWord('$(x)')).toBe(false);
+    expect(isPlainWord('')).toBe(false);
   });
 });

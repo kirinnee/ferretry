@@ -1202,7 +1202,33 @@ kernel's own masking (`credential-words`) before anyone reads them; words it wil
 file. A held edit says what will start: the command and its arguments, an address's scheme and host only, the NAMES of the
 environment variables set (never a value), the hook's event and command, and where it applies; the Request names the file. A held
 removal or edit leaves the last approved version in effect, so a launch (new ferret, restart, revive) still carries the guard.
-Files already there stay in effect: a file is judged against its accepted record, so nothing old is held at an update. What else in a ferret's reach can start a program and is **not** held, each a declared GAP, is listed below.
+Files already there stay in effect: a file is judged against its accepted record, so nothing old is held at an update.
+
+The same rule field holds, for an agent, **everything but a short harmless list** in four more places (never a list of bad keys,
+because a new harness version adds keys and an unknown one waits). Each harmless entry is written with the one line that says why
+it can change only looks or the model, and an entry with no such line waits:
+
+- `logins/<id>.yaml`: every key waits (the harness, the store, the provider, the token reference, `env` and each harness half's
+  `env`, `codexProvider` and its base address, a cloud credential, the clone marks) except `label`, `disabled` set (switching
+  a login ON again waits) and `budget` (a raised or removed limit is held by `loginLoosening` as before). A new login waits.
+  The words name the key, an address as scheme and host only, an environment variable by name and a `${secret:NAME}` by its name.
+- `claude-code/settings/<name>.yaml` and `codex/settings/<name>.yaml`: every `settings` key and every launch flag waits, taking
+  one out too (a removed deny rule is a guard gone), except the keys and flags listed in `agent-hold.ts` of each plugin, and only
+  as a plain scalar or plain word (`model: "a; rm x"` waits). The exact ORDER of the flags that wait counts: a reorder waits. A
+  flag counts as harmless only with a value in the form the tool takes (`--model` with a model word, `--verbose` with none).
+- `profiles/<name>.yaml`: any change to the layers that carry authority (`instructions`, `mcp`, `skills`, `settings`, `hooks`, a
+  base `profile`), one pulled in and one taken out (a guard may go with it). Model sets, `compactAt` and the clone mark are harmless.
+- `runtimes/<name>.yaml`: a new runtime, a changed `login`, `profile`, `harness` or `shell`, switching a runtime ON again, and
+  deleting it. `label`, `compactAt`, `channel` and switching OFF pass.
+- `runtimes.yaml` (the default runtime) is **not** held, and this is why: a ferret may already start any existing, switched-on
+  runtime by name, so naming one as the default gives it nothing new. The default can only name a runtime that exists IN EFFECT
+  (a saved name with no runtime in effect reads as unset, `runtimes-model.ts`), a runtime an agent adds or switches on again waits and
+  so is not in effect, and a switched-off runtime does not start.
+
+A person's sign-in (the Claude token flow) writes its login file after the person's request has returned, so the flow carries the call
+that started and answered it with `AsyncResource.bind`; a ferret's own call, carried the same way, is still a ferret's and waits.
+
+What else in a ferret's reach can start a program and is **not** held, each a declared GAP, is listed below.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
 only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.
@@ -1269,10 +1295,8 @@ the file.
   OWNER, because it changes what an agent runs with, which every editor may already change. An AGENT's add or change of
   an MCP server, a Claude Code hook, a Codex hook or an instructions file is held (above).
 - Things in a ferret's reach that can still start a program and are NOT held (each a declared GAP, listed so nobody believes
-  the hold above is whole): a Claude Code or Codex **settings** item (`settings` is the harness's own document, so a
-  `statusLine`, `apiKeyHelper`, `hooks` or `notify` command in it runs; `flags` are held only when they set the permission
-  mode), a **skill** named in `skills/<name>.yaml` (its scripts), a **profile** that pulls any of these in
-  (`profiles/` is `neverLoosens`). An agent with a shell can also write the files by hand today, switch on or off (the
+  the hold above is whole): a **skill** named in `skills/<name>.yaml` (its scripts), and the files listed in
+  `reach-programs.md` of the review that this change came from. An agent with a shell can also write the files by hand today, switch on or off (the
   kill-switch note: "a kill switch, not a boundary"): a hand edit of an MCP server or a Claude Code hook is held at the next
   load, not stopped.
 - A reviewed change in the app is made against the configuration IN EFFECT. If `machine.yaml` holds a

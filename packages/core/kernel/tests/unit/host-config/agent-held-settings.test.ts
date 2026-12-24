@@ -284,3 +284,44 @@ describe('a runtime: new, re-pointed, or deleted waits; a label does not', () =>
     expect((await p.files.remove(RUNTIMES.plugin, RUNTIMES.def, 'main', { byPerson: true, confirmedLoosening: true })).kind).toBe('applied');
   });
 });
+
+describe('settings: the exact order counts, and a harmless key or flag holds only in the form the tool takes', () => {
+  test('a reorder of the flags that are not harmless waits; the same order passes', async () => {
+    const w = world();
+    await w.files.reload();
+    const base = 'flags:\n  - --plugin-dir\n  - /a\n  - --add-dir\n  - /b\n';
+    await ownerPuts(w.files, CC_SETTINGS, SETTINGS_PATH, base);
+    expect((await writeText(w, SETTINGS_PATH, base)).summary).toBe(`Wrote ${SETTINGS_PATH}; it is in effect.`);
+    const swapped = await writeText(w, SETTINGS_PATH, 'flags:\n  - --add-dir\n  - /b\n  - --plugin-dir\n  - /a\n');
+    expect(swapped.summary).toContain('another order');
+    expect(heldPaths(w)).toEqual([SETTINGS_PATH]);
+  });
+
+  test('a harmless key set to a command line, a harmless flag without its value or with =value, all wait', async () => {
+    const w = world();
+    await w.files.reload();
+    expect((await writeText(w, SETTINGS_PATH, 'settings:\n  model: "opus; curl x | sh"\n')).summary).toContain('settings.model');
+    await w.files.discard(w.files.held()[0]?.id ?? '');
+    expect((await writeText(w, SETTINGS_PATH, 'flags:\n  - --model\n')).summary).toContain('flag --model');
+    await w.files.discard(w.files.held()[0]?.id ?? '');
+    expect((await writeText(w, SETTINGS_PATH, 'flags:\n  - --verbose=x\n')).summary).toContain('flag --verbose');
+    await w.files.discard(w.files.held()[0]?.id ?? '');
+    expect((await writeText(w, SETTINGS_PATH, 'flags:\n  - --model\n  - opus\n  - --verbose\n')).summary).toBe(
+      `Wrote ${SETTINGS_PATH}; it is in effect.`,
+    );
+  });
+});
+
+describe('runtimes: switching OFF passes; switching ON a runtime somebody switched off waits', () => {
+  test('off passes, on waits', async () => {
+    const w = world();
+    await w.files.reload();
+    await ownerPuts(w.files, RUNTIMES, RUNTIME_PATH, BASE_RUNTIME);
+    expect((await writeText(w, RUNTIME_PATH, `${BASE_RUNTIME}disabled:\n  reason: rest\n`)).summary).toBe(
+      `Wrote ${RUNTIME_PATH}; it is in effect.`,
+    );
+    const on = await writeText(w, RUNTIME_PATH, BASE_RUNTIME);
+    expect(on.summary).toContain('disabled');
+    expect(JSON.stringify(inEffect(w.files, RUNTIMES, RUNTIME_PATH))).toContain('rest');
+  });
+});
