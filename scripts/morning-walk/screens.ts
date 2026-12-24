@@ -7875,15 +7875,14 @@ async function s71x(rig: Rig, w: World): Promise<void> {
     const { m } = w;
     const run = async (args: string[]): Promise<void> => {
       const r = await rig.fy(m, args);
-      api.seen(`fy ${args.join(' ')}: exit ${String(r.code)} :: ${flat(r.out + ' ' + r.err).slice(0, 1800)}`);
+      api.seen(`fy ${args.join(' ')}: exit ${String(r.code)} :: ${flat(r.out + ' ' + r.err).slice(0, 3200)}`);
     };
-    await run(['board']);
-    await run(['project', 'ls']);
-    await run(['task', 'create', '--help']);
-    await run(['task', 'spec', '--help']);
-    await run(['task', 'ls']);
-    await run(['loop', '--help']);
-    await run(['agenda', 'add', '--help']);
+    await run(['task', 'new', '--help']);
+    await run(['task', 'spec', '--template', 'make']);
+    await run(['task', 'triage', '--help']);
+    await run(['task', 'stage', '--help']);
+    await run(['task', 'approve', '--help']);
+    await run(['task', 'progress', '--help']);
   });
 }
 
