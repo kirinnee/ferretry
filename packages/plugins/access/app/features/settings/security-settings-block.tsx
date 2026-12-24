@@ -34,7 +34,8 @@ import {
   widensWithPasskey,
 } from '@ferretry/core-gate/contract';
 import { SettingGroup, SettingRow, SettingSaveBar, SettingStatus, Segmented } from '@ferretry/app';
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
+import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import { type DaemonConnection, FyHttpError } from '../../shell-grants.ts';
 import { AccessTab, LabelledSwitch, Notice, StateBlock } from './access-kit.tsx';
 import {
@@ -260,7 +261,6 @@ export interface SecuritySettingsBlockProps {
 
 /** The live block for one machine. Reads once, never polls, and sends only the field that changed. */
 export function SecuritySettingsBlock({ connection, createClient }: SecuritySettingsBlockProps) {
-  const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
   const [drafts, setDrafts] = useState<Readonly<Partial<Record<NumericSecuritySetting, string>>>>({});
   const [busy, setBusy] = useState(false);
   /** What the last instant switch change came to, kept with the switch it belongs to so its own row can say it. */
@@ -271,28 +271,20 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
   const [formFailure, setFormFailure] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
-    let current = true;
-    setLoaded({ kind: 'loading' });
-    setDrafts({});
-    setFormFailure(null);
-    setSaved(false);
-    setSwitchStatus(null);
-    setNotice(null);
-    void createClient(connection)
-      .then(async client => ({ client, view: await fetchSecuritySettings(client) }))
-      .then(
-        ({ client, view }) => {
-          if (current) setLoaded({ kind: 'ready', client, view });
-        },
-        () => {
-          if (current) setLoaded({ kind: 'failed' });
-        },
-      );
-    return () => {
-      current = false;
-    };
+  // Read on the triggers it always was, BEHIND what stands: typed numbers, notes and the shown values are kept while the
+  // machine is asked again (another machine gets a fresh block: the caller keys it on its daemon id).
+  const read = useCallback(async () => {
+    const client = await createClient(connection);
+    return { client, view: await fetchSecuritySettings(client) };
   }, [connection, createClient]);
+  const page = useQuietRead(String(connection.daemonId), read);
+  const replaceView = page.replace;
+  const loaded: Loaded =
+    page.state.kind === 'ready'
+      ? { kind: 'ready', client: page.state.value.client, view: page.state.value.view }
+      : page.state.kind === 'failed'
+        ? { kind: 'failed' }
+        : { kind: 'loading' };
 
   if (loaded.kind === 'loading')
     return (
@@ -328,7 +320,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     setSaved(false);
     try {
       const change = await changeSecuritySettings(client, patch);
-      setLoaded({ kind: 'ready', client, view: change.view });
+      replaceView({ client, view: change.view });
       setDrafts(current =>
         Object.fromEntries(Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField))),
       );
@@ -359,7 +351,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE)
         await fetchSecuritySettings(client).then(
           fresh => {
-            setLoaded({ kind: 'ready', client, view: fresh });
+            replaceView({ client, view: fresh });
             setDrafts(current =>
               Object.fromEntries(
                 Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField)),
