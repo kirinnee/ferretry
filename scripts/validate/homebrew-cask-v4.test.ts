@@ -131,11 +131,25 @@ describe('the held channels: a major above scripts/release/everyone-major reache
   });
 
   test('ferretry@5 written by a 4.x or a 6.x release, or by a pre-release, is refused', () => {
+    refused(p => edit(p('.goreleaser.yaml'), '(eq .Major 5) (eq .Prerelease "")', '(eq .Major 5)'));
+    refused(p => edit(p('.goreleaser.yaml'), '(eq .Major 5) (eq .Prerelease "")', '(ge .Major 5) (eq .Prerelease "")'));
+  });
+
+  test('ferretry@4 or ferretry@5 written by a release that a newer one has overtaken is refused', () => {
+    const superseded = ' (eq .Env.FY_RELEASE_SUPERSEDED "false")';
     refused(p =>
-      edit(p('.goreleaser.yaml'), '{{ if and (eq .Major 5) (eq .Prerelease "") }}', '{{ if (eq .Major 5) }}'),
+      edit(
+        p('.goreleaser.yaml'),
+        `(eq .Major 4) (eq .Prerelease "")${superseded}`,
+        '(eq .Major 4) (eq .Prerelease "")',
+      ),
     );
     refused(p =>
-      edit(p('.goreleaser.yaml'), '{{ if and (eq .Major 5) (eq .Prerelease "") }}', '{{ if (ge .Major 5) }}'),
+      edit(
+        p('.goreleaser.yaml'),
+        `(eq .Major 5) (eq .Prerelease "")${superseded}`,
+        '(eq .Major 5) (eq .Prerelease "")',
+      ),
     );
   });
 
