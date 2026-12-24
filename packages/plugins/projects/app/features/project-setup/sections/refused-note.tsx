@@ -29,10 +29,16 @@ export function RefusedNote({ ask, onUnlocked, otherwise }: RefusedNoteProps) {
     }
     let current = true;
     setKind('checking');
-    ask.outside().then(
-      outside => current && setKind(outside ? 'outside' : 'inside'),
-      () => current && setKind('inside'),
-    );
+    // Outside the home? then a quiet look decides what to say: refused for good (never offer a press it cannot use) or not yet.
+    ask
+      .outside()
+      .then(outside =>
+        outside ? ask.probe().then(seen => (seen === 'not-allowed' ? 'not-allowed' : 'outside')) : 'inside',
+      )
+      .then(
+        found => current && setKind(found),
+        () => current && setKind('inside'),
+      );
     return () => {
       current = false;
     };

@@ -5,7 +5,8 @@
  * says. So the page works out for itself which one it is (the project's folder against the home folder the daemon lists) and
  * offers the ONE existing unlock press ("Confirm it's you to see this") only for the outside case.
  *
- * Nothing here grants anything. The press asks for the passkey through the same step-up every outside-home read already uses
+ * Whether this device may EVER look there is read first, quietly (nothing is asked, no passkey prompt): a device refused
+ * for good (a `--limited` one) is told so at once and is offered nothing it cannot use. Nothing here grants anything. The press asks for the passkey through the same step-up every outside-home read already uses
  * (a listing of the project's own folder, sent as a press); what the daemon then allows is the daemon's own decision.
  */
 import { isStepUpRefusal } from '@ferretry/app/ui';
@@ -28,6 +29,8 @@ export type UnlockResult = 'allowed' | 'not-allowed' | 'waiting';
 export interface OutsideAsk {
   /** Whether the project's folder is outside the daemon's home folder; rejects when that cannot be told. */
   readonly outside: () => Promise<boolean>;
+  /** A quiet look (no prompt) at whether the daemon lets this device into the folder now. */
+  readonly probe: () => Promise<UnlockResult>;
   /** The person's press: ask for the passkey step-up, then see whether the daemon lets the folder through. */
   readonly unlock: () => Promise<UnlockResult>;
 }
@@ -42,16 +45,21 @@ export const isInsideFolder = (path: string, folder: string): boolean => {
 const refusedForGood = (cause: unknown): boolean =>
   typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 403 && !isStepUpRefusal(cause);
 
-export const outsideAskFor = (client: ProjectsClient, projectPath: string): OutsideAsk => ({
-  outside: async () => !isInsideFolder(projectPath, (await listFolder(client, '~', false)).path),
-  unlock: async () => {
+export const outsideAskFor = (client: ProjectsClient, projectPath: string): OutsideAsk => {
+  /** One listing of the project's own folder, as a press (`quiet: false`: the step-up may be asked for) or quietly. */
+  const look = async (quiet: boolean): Promise<UnlockResult> => {
     try {
-      await client.call('GET /v1/projects/folders', { query: { path: projectPath }, quiet: false });
+      await client.call('GET /v1/projects/folders', { query: { path: projectPath }, quiet });
       return 'allowed';
     } catch (cause) {
       if (isStepUpRefusal(cause)) return 'waiting';
       if (refusedForGood(cause)) return 'not-allowed';
       throw cause;
     }
-  },
-});
+  };
+  return {
+    outside: async () => !isInsideFolder(projectPath, (await listFolder(client, '~', false)).path),
+    probe: () => look(true),
+    unlock: () => look(false),
+  };
+};

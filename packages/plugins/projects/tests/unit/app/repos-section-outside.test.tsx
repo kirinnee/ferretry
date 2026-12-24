@@ -21,7 +21,11 @@ const refused = (repos: ProjectReposAnswer['repos'] = []): ProjectReposAnswer =>
 
 const rig = (
   answers: ProjectReposAnswer[],
-  ask?: { outside?: () => Promise<boolean>; unlock?: () => Promise<UnlockResult> },
+  ask?: {
+    outside?: () => Promise<boolean>;
+    probe?: () => Promise<UnlockResult>;
+    unlock?: () => Promise<UnlockResult>;
+  },
 ) => {
   let reads = 0;
   let unlocks = 0;
@@ -30,6 +34,7 @@ const rig = (
       ? undefined
       : {
           outside: ask.outside ?? (() => Promise.resolve(true)),
+          probe: ask.probe ?? (() => Promise.resolve('waiting' as const)),
           unlock: () => {
             unlocks += 1;
             return (ask.unlock ?? (() => Promise.resolve('allowed' as const)))();
@@ -91,6 +96,29 @@ describe('a scan that was refused, on a project outside the home folder', () => 
     await settleUntil(() => text(m).includes(UNLOCK_FAILED_NOTE), 'the failed press', interact);
     expect(button(m)).toBeDefined();
     await m.unmount();
+  });
+});
+
+describe('a scan that was refused for a device the machine never lets in', () => {
+  it('says "this device may not look there" at once, and offers no unlock it could not use', async () => {
+    const r = rig([refused()], { probe: () => Promise.resolve('not-allowed') });
+    const m = await mount(<ReposSection read={r.read} {...(r.outside ? { outside: r.outside } : {})} />);
+    await settleUntil(() => text(m).includes(MAY_NOT_LOOK_NOTE), 'the refusal', interact);
+    expect(m.container.querySelector('[data-confirm-to-see]')).toBeNull();
+    expect(text(m)).not.toContain(OUTSIDE_HOME_NOTE);
+    expect(text(m)).not.toContain(NONE);
+    expect(r.unlocks()).toBe(0);
+    await m.unmount();
+  });
+
+  it('offers the unlock when the quiet look says the passkey is what is missing, or that the folder is open now', async () => {
+    for (const seen of ['waiting', 'allowed'] as const) {
+      const r = rig([refused()], { probe: () => Promise.resolve(seen) });
+      const m = await mount(<ReposSection read={r.read} {...(r.outside ? { outside: r.outside } : {})} />);
+      await settleUntil(() => text(m).includes(OUTSIDE_HOME_NOTE), `the offer (${seen})`, interact);
+      expect(button(m)).toBeDefined();
+      await m.unmount();
+    }
   });
 });
 

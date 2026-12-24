@@ -39,6 +39,16 @@ describe('the unlock press', () => {
     expect(calls[0]?.quiet).toBe(false);
   });
 
+  it('looks quietly first (no prompt) and says the same three things', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ [LIST]: refusal(403, 'off', 'grant_device_not_granted') }, calls);
+    expect(await outsideAskFor(client, '/work/app').probe()).toBe('not-allowed');
+    expect(calls[0]?.quiet).toBe(true);
+    const waiting = scripted({ [LIST]: refusal(403, 'needs the passkey', 'grant_step_up_required') });
+    expect(await outsideAskFor(waiting, '/work/app').probe()).toBe('waiting');
+    expect(await outsideAskFor(scripted({ [LIST]: home }), '/work/app').probe()).toBe('allowed');
+  });
+
   it('says waiting while the step-up is not done, not-allowed for any other refusal, and does not hide a failure', async () => {
     const waiting = scripted({ [LIST]: refusal(403, 'needs the passkey', 'grant_step_up_required') });
     expect(await outsideAskFor(waiting, '/work/app').unlock()).toBe('waiting');
