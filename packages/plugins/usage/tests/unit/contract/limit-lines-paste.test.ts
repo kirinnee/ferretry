@@ -3,7 +3,8 @@ import type { Log } from '@ferretry/kernel/contract';
 import { config, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { budgetNote, budgetRefusal } from '@ferretry/plugin-logins/contract';
-import { USAGE_CONFIG } from '../../../contract/config.ts';
+import { parse } from 'yaml';
+import { USAGE_CONFIG, UsageFileSchema } from '../../../contract/config.ts';
 
 /**
  * The lines a login-file refusal or warning shows are the lines to write in config/usage.yaml: pasted AS SHOWN into a usage.yaml that also has
@@ -21,7 +22,8 @@ const LIMITS = { daily: { trigger: 5.25, hard: 10.5 }, weekly: { hard: 70 } };
 
 const pasted = async (shown: string) => {
   const fs = state.createMemoryHostFs();
-  fs.seed(`${HOME}/config/usage.yaml`, `timeZone: Asia/Singapore\n${shown}\n`);
+  const text = `timeZone: Asia/Singapore\n${shown}\n`;
+  fs.seed(`${HOME}/config/usage.yaml`, text);
   const files = config.createConfigFiles({
     home: HOME,
     fs,
@@ -31,7 +33,8 @@ const pasted = async (shown: string) => {
     defs: [{ plugin: 'usage', def: USAGE_CONFIG }],
   });
   await files.reload();
-  return { issues: files.status().issues, value: files.port('usage').file(USAGE_CONFIG) };
+  // The file checks (no issue; a first zone waits for the owner's yes, which is not what is under test), and its text means exactly this.
+  return { issues: files.status().issues, value: UsageFileSchema.parse(parse(text)) };
 };
 
 const linesOf = (message: string | undefined): string => (message ?? '').split('\n').slice(1).join('\n');
