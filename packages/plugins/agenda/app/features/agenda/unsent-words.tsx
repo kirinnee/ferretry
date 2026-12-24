@@ -11,12 +11,13 @@
 
 import { Button } from '@ferretry/app';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
+import { forgetKept, peekKept, putKept } from '../../hooks/use-kept.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { type FormField, keptQuestions, readKept, unchangedFieldIds } from '../../lib/form-values.ts';
 import { CHANGE_LABEL, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { wordsOf } from './item/item-sections.tsx';
+import { useUndo } from './left-words.tsx';
 
 /** One question and what was typed for it. */
 export interface UnsentLine {
@@ -59,7 +60,7 @@ const longEntry = (
 };
 
 /** What the machine took in the closed round (a form's values), when the read carries it. */
-const takenOf = (round: AgendaRound): Readonly<Record<string, unknown>> => {
+export const takenOf = (round: AgendaRound): Readonly<Record<string, unknown>> => {
   const reply = (
     round.agenda.rounds.at(-1) as { readonly reply?: { readonly answer?: { readonly values?: unknown } } } | undefined
   )?.reply;
@@ -149,6 +150,7 @@ export function UnsentWords({
 }) {
   const [removed, setRemoved] = useState(0);
   const [copy, setCopy] = useState<'idle' | 'copied' | 'refused'>('idle');
+  const undo = useUndo();
   const keys = useMemo(
     () =>
       round === undefined
@@ -216,7 +218,7 @@ export function UnsentWords({
     }
     block?.focus({ preventScroll: true });
   }, [shown, closedHere, typing]);
-  if (lines.length === 0) return null;
+  if (lines.length === 0) return undo.line === null ? null : <div className="fy-ask-unsent__undo">{undo.line}</div>;
   const all = lines.map(line => `${line.title}\n${line.text}`).join('\n\n');
   return (
     <section aria-label="Words not sent" className="fy-ask-unsent" data-ask-unsent="" ref={box} tabIndex={-1}>
@@ -246,13 +248,17 @@ export function UnsentWords({
         <Button
           data-ask-unsent-remove=""
           onClick={() => {
-            for (const key of [
+            const gone = [
               keys.form,
               keys.long,
               keys.change,
               keys.change === undefined ? undefined : changeOpenKey(daemon, id),
-            ])
-              if (key !== undefined) forgetKept(owner, key);
+            ].flatMap(key => (key === undefined ? [] : [{ key, words: peekKept(owner, key) }]));
+            for (const { key } of gone) forgetKept(owner, key);
+            undo.hold(() => {
+              for (const { key, words } of gone) putKept(owner, key, words);
+              setRemoved(count => count + 1);
+            });
             setRemoved(count => count + 1);
           }}
           size="sm"

@@ -39,7 +39,15 @@ When somebody is watching, when a login is new, and on one steady round. Never i
 - **A login that was just added or signed in** (`logins.changed` with `added`, and the end of a sign-in): that one login is
   read once, at once, so what is left is known before anybody looks or works. A Claude or Codex sign-in gets its one free
   usage read then. A secret that changes asks the logins whose last reading failed for want of a good key. A login that is
-  switched off is not asked, and an edit asks nobody. A sign-in shared with the person's terminal (`store: host`) is never used for one, and its row says so.
+  switched off is not asked, and an edit asks nobody.
+- **A sign-in shared with the person's terminal** (`store: host`): when a person presses **Check now** or finishes a sign-in, and
+  when its login file appears (owner decision 2026-12-23: that token for this read, "only for that"). A ferret cannot press
+  Check now here, but it can write a file, so files ask at most once in 10 minutes for each tool, whatever they are called.
+  Never by a list, a timer or a start, never a refresh, and an expired sign-in sends nothing. The number is kept by tool, not by login (every
+  such login is that one sign-in), each window is shown until it resets, and a read that brings none drops it. GAP: after the
+  terminal is signed in to another account, the old account's number stands until the next Check now or its
+  reset, and at 100% it holds the login back in `fy recommend`, the runtime picker and the Warden's moves that long. No number comes from a Mac's keychain, a moved home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), an
+  expired sign-in or a company that does not answer, and the row says so.
 - **The steady round** (`usage-steady-reads`): with the Warden running, every login with a key is read every 15 s while a
   ferret works on it and hourly while none does. It asks nothing for a Claude or Codex sign-in, whose numbers come from the
   work of its ferrets: on an idle one they grow old, and a number an hour old says its age (`Read 3 days ago`).
