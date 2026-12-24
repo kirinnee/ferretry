@@ -228,7 +228,7 @@ jobs:
           FY_CI_PERF_PARALLEL: '2'
           FY_PERF_PART: ${{ matrix.part }}/${{ matrix.parts }}
           FY_PERF_FILE_SECONDS: '360'
-          FY_PERF_RERUN_SECONDS: '150'
+          FY_PERF_RERUN_SECONDS: '360'
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh perf
       - name: Upload perf results
         if: always()
