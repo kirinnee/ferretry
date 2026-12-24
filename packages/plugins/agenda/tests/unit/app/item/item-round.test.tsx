@@ -6,6 +6,7 @@
 
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { daemonFerretScope, registerComposerQuoteTarget } from '@ferretry/app';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
@@ -353,6 +354,71 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
     const sent = world.daemon.asked.filter(each => each.route === 'PUT /v1/agendas/:id/ticks');
     expect(sent).toHaveLength(2);
     expect(world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer')).toHaveLength(1);
+  });
+
+  it('a file in the box: Mark all as done stops at the press, ticks nothing and answers nothing, in a deck and on its own', async () => {
+    for (const deck of [seamOf().seam, undefined]) {
+      const world = askWorld();
+      world.daemon.asks.A9 = full(9, { type: 'agenda', from: 'ferret-1', about: { kind: 'machine' }, raiser: 'board' });
+      world.daemon.agendas.A9 = agendaOf(todoPage());
+      const table = tableOf(world);
+      const release = registerComposerQuoteTarget({
+        ...daemonFerretScope({ daemonId: table.runtime.connection.daemonId }, 'ferret-1', 'A9'),
+        draft: () => '',
+        holdsMore: () => true,
+        replaceDraft: () => undefined,
+      } as never);
+      mounted = await mountShell(<AskPage ask="A9" deck={deck} onBack={() => {}} runtime={table.runtime} />);
+      await click(mounted.container as HTMLElement, '[data-item-finish]');
+      await spin();
+      expect(world.daemon.asked.filter(each => each.route === 'PUT /v1/agendas/:id/ticks')).toHaveLength(0);
+      expect(world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer')).toHaveLength(0);
+      expect(mounted.container.textContent).toContain('cannot take files');
+      release();
+      await mounted.unmount();
+      mounted = null;
+    }
+  });
+
+  /** A to-do whose box holds nothing at the press; `during` runs at the answer's look at the box (after the ticks). */
+  const todoWithBox = async (during: (release: () => void) => boolean, closesDuringTicks = false) => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', from: 'ferret-1', about: { kind: 'machine' }, raiser: 'board' });
+    world.daemon.agendas.A9 = agendaOf(todoPage());
+    const table = tableOf(world);
+    let looks = 0;
+    const release = registerComposerQuoteTarget({
+      ...daemonFerretScope({ daemonId: table.runtime.connection.daemonId }, 'ferret-1', 'A9'),
+      draft: () => '',
+      // The first look is the press (an empty box); the second is the answer's, after the ticks.
+      holdsMore: () => {
+        looks += 1;
+        // The page is closed right after the press, while the ticks are still on their way.
+        if (looks === 1 && closesDuringTicks) queueMicrotask(() => release());
+        return looks > 1 ? during(() => release()) : false;
+      },
+      replaceDraft: () => undefined,
+    } as never);
+    mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+    await click(mounted.container as HTMLElement, '[data-item-finish]');
+    await spin();
+    return { world, root: mounted.container as HTMLElement };
+  };
+  const posted = (world: { daemon: { asked: { route: string }[] } }, route: string) =>
+    world.daemon.asked.filter(each => each.route === route).length;
+
+  it('a to-do: a file that came in during the ticks stops the answer, the ticks stay, and it says to press again', async () => {
+    const { world, root } = await todoWithBox(() => true);
+    expect(posted(world, 'PUT /v1/agendas/:id/ticks')).toBe(2);
+    expect(posted(world, 'POST /v1/agendas/:id/answer')).toBe(0);
+    expect(root.textContent).toContain('Press Mark all as done again.');
+  });
+
+  it('a to-do: the page closed (the box is gone) during the ticks, so the answer does not go and takes no batch of its own', async () => {
+    const { world, root } = await todoWithBox(() => false, true);
+    expect(posted(world, 'PUT /v1/agendas/:id/ticks')).toBe(2);
+    expect(posted(world, 'POST /v1/agendas/:id/answer')).toBe(0);
+    expect(root.textContent).toContain('Press Mark all as done again.');
   });
 
   it('a busy deck: Mark all as done sends nothing at all', async () => {

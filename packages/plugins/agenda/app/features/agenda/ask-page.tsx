@@ -185,6 +185,8 @@ const NO_FILES: Held = { ok: true, ids: [], box: null };
 const NOT_SAVED = 'Your files are not saved yet, so nothing was sent. Try again in a moment.';
 const BOX_CHANGED =
   'The files in the box changed while your answer was being prepared, so nothing was sent. Press again.';
+const TODO_NO_FILES = 'A to-do cannot take files yet. Send the file as a message first.';
+const TODO_AGAIN = 'Press Mark all as done again.';
 const CANNOT_TAKE_FILES = 'This answer cannot take files. Send them as a message first.';
 const STILL_READING = 'Still reading what you sent before.';
 const STILL_UPLOADING = 'One file is still uploading. Press again when it is done.';
@@ -483,10 +485,20 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     }
     void give(answer.key, answer.body(said), said, answer.label, taken);
   };
+  /** A to-do's "Mark all as done" waits for its ticks: the box as it was at the press, until its answer (or its refusal). */
+  const todoPress = useRef<{ readonly had: boolean } | null>(null);
   /** The deck's lock was taken when "Mark all as done" was pressed, before the answer itself. */
   const deckHeld = useRef(false);
   /** The press of "Mark all as done": the deck locks now, not after the ticks (a swipe in between could otherwise lose the answer). */
   const working = (on: boolean): boolean => {
+    // "Mark all as done" waits for its ticks BEFORE the answer takes the box: a file in the box would be taken after that wait, as a batch the
+    // owner may have changed or left. A to-do's finish never takes files: the press stops here (in a deck or on its own), says so, and nothing is ticked.
+    if (on && composer()?.holdsMore?.() === true) {
+      setHint(TODO_NO_FILES);
+      return false;
+    }
+    // What the box was when the press was made: the answer after the ticks goes only into the SAME box and only while it still holds nothing.
+    todoPress.current = on ? { had: composer() !== null } : null;
     if (deck === undefined) return true;
     if (on) {
       if (deckHeld.current) return true;
@@ -505,6 +517,18 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     if (giving.current) {
       working(false);
       return;
+    }
+    // The answer of a to-do's "Mark all as done" never picks up a batch of its own: a file that came in during the ticks, a box that is gone, or
+    // one that shows another item stops it. The ticks stay; the owner presses again.
+    const pressed = todoPress.current;
+    todoPress.current = null;
+    if (pressed !== null) {
+      const box = composer();
+      if ((pressed.had && box === null) || box?.holdsMore?.() === true) {
+        working(false);
+        setHint(TODO_AGAIN);
+        return;
+      }
     }
     if (words() !== '' && !without) {
       working(false);

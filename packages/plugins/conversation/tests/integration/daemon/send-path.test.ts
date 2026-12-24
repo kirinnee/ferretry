@@ -3,7 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import asksDaemon from '@ferretry/core-asks/daemon';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import type {
   FerretHarness,
   FerretId,
@@ -29,12 +32,14 @@ import { CONVERSATION_STATE, ConversationPort, QUEUE_BLOB_STATE } from '../../..
 import { ClientConversationGateway } from '../../../cli/lib/gateway.ts';
 import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
+import { ATTACHMENT_ORIGINAL_STATE, nameOf } from '../../../daemon/attachments/adapters/state.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
 import { memoryStatePort } from '../../support/state.ts';
 import { wardenStandIn } from '../../support/warden-plugin.ts';
+import { ownerAdmission } from '../../support/owner-admission.ts';
 
 /**
  * The #45 send path through the real daemon half: the turn document a send goes by (BG-051), the send tracker that
@@ -332,6 +337,93 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       await second.host.stop();
       await rm(home, { recursive: true, force: true });
     }
+  });
+
+  describe('ONE piece: the real asks service, its real outbox, a restart, the real mailbox', () => {
+    const wholeHost = async () => {
+      const ferrets = new SendFerrets();
+      ferrets.add({ id: F1, state: 'idle' });
+      const host = await testHost({
+        plugins: [asksDaemon, mailboxDaemon, daemon, wardenStandIn],
+        fakes: { ferrets, gate: new FakeGate() },
+        gate: ownerAdmission(),
+        clock: fixedClock(START),
+      });
+      await settle();
+      return { host, ferrets };
+    };
+    const part = (id: string) => ({ id, permissions: {}, ownedSecretReferences: () => new Set<string>() });
+
+    test('the owner answers with a file, the machine restarts before delivery, the outbox hands it to the mailbox: ONE message with the words and the file path', async () => {
+      const first = await wholeHost();
+      const files = first.host.provided(ConversationPort);
+      const made = await files.addAttachment(F1, {
+        filename: 'shot.png',
+        mime: 'image/png',
+        base64: Buffer.from('WHOLE-BYTES').toString('base64'),
+      });
+      if (!made.ok) throw new Error('upload refused');
+      const id = made.value.id;
+      const ferretView = first.host.provided(AsksPortV2, part('f1'));
+      const ref = await ferretView.raise(
+        { kind: 'yesno', title: 'Is this the one?', why: 'It matters.', raisedBy: 'agent', from: 'f1' } as never,
+        { requestId: 'raise-1' },
+      );
+      const owner = first.host.provided(AsksPortV2, part('agenda'));
+      await owner.answer(
+        ref,
+        { effect: 'choose', choice: 'Yes', text: 'the photo shows it', attachmentIds: [id] } as never,
+        {
+          requestId: 'answer-1',
+          by: 'host',
+        },
+      );
+      // The machine stops with the answer recorded and nothing delivered yet.
+      expect(first.ferrets.typed).toEqual([]);
+      const second = await first.host.restart();
+      await second.runJob('asks-drain');
+      await settle();
+      expect(first.ferrets.typed).toHaveLength(1);
+      expect(first.ferrets.typed[0]).toContain('the photo shows it');
+      expect(first.ferrets.typed[0]).toContain(`/state/attachments/${id}/shot.png`);
+      expect(new TextDecoder().decode(first.ferrets.handed[0]?.bytes)).toBe('WHOLE-BYTES');
+      // A second drain delivers nothing more.
+      await second.runJob('asks-drain');
+      await settle();
+      expect(first.ferrets.typed).toHaveLength(1);
+      await second.stop();
+    });
+
+    test('the same with the file GONE by delivery: still ONE message, and it says which file could not be attached', async () => {
+      const first = await wholeHost();
+      const files = first.host.provided(ConversationPort);
+      const made = await files.addAttachment(F1, {
+        filename: 'shot.png',
+        mime: 'image/png',
+        base64: Buffer.from('SOON-GONE').toString('base64'),
+      });
+      if (!made.ok) throw new Error('upload refused');
+      const id = made.value.id;
+      const ferretView = first.host.provided(AsksPortV2, part('f1'));
+      const ref = await ferretView.raise(
+        { kind: 'yesno', title: 'Is this the one?', why: 'It matters.', raisedBy: 'agent', from: 'f1' } as never,
+        { requestId: 'raise-2' },
+      );
+      const owner = first.host.provided(AsksPortV2, part('agenda'));
+      await owner.answer(ref, { effect: 'choose', choice: 'Yes', text: 'look at it', attachmentIds: [id] } as never, {
+        requestId: 'answer-2',
+        by: 'host',
+      });
+      const second = await first.host.restart();
+      // The file goes while the machine is down: its original is not there any more.
+      await second.state('conversation').port(CONVERSATION_STATE).remove(ATTACHMENT_ORIGINAL_STATE, nameOf('f1', id));
+      await second.runJob('asks-drain');
+      await settle();
+      expect(first.ferrets.typed).toHaveLength(1);
+      expect(first.ferrets.typed[0]).toContain('look at it');
+      expect(first.ferrets.typed[0]).toContain('(a file could not be attached: shot.png)');
+      await second.stop();
+    });
   });
 
   test('legacy accepted rows are uncertain rather than confirmed passive deliveries', async () => {
