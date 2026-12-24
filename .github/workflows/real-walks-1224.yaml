@@ -110,13 +110,26 @@ jobs:
           
           # ---------------------------------------------------------------- Homebrew helpers
           tapdir() { brew --repo kirinnee/ferretry; }
+          diag() {
+            say "WHY: daemon log and service"
+            run 'tail -60 "$HOME/.ferretry/logs/fyd.log"'
+            run 'ls -la "$HOME/.ferretry/logs" "$HOME/.ferretry"'
+            if [ "$(uname -s)" = Darwin ]; then
+              run 'launchctl print "gui/$(id -u)/com.ferretry.fyd" | head -40'
+              run 'ls "$HOME/Library/LaunchAgents"; ls -la "$HOME/Library/Logs" | head'
+            fi
+          }
           install4() {
+            say "PREP (not a walk step): what a person has that a bare runner may not"
+            run 'command -v tmux git; tmux -V; git --version'
+            command -v tmux >/dev/null || run 'brew install tmux'
             say "START: real tap, real 4.297.4 from its cask, fy daemon install"
             run 'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry'
             run 'brew install --cask kirinnee/ferretry/ferretry'
             run 'fy --version'
             run 'fy daemon install'
             sleep 10
+            [ -n "$(pids)" ] || diag
             snap "4.297.4 installed, daemon install run"
             check "start: fy says 4.297.4" v_is 4.297.4
             check "start: a daemon process exists" test -n "$(pids)"
@@ -147,7 +160,9 @@ jobs:
             git -C "$(tapdir)" remote set-url origin "${src}"
             git -C "$(tapdir)" fetch -q origin
             git -C "$(tapdir)" checkout -q -B "$(git -C "${src}" rev-parse --abbrev-ref HEAD)" FETCH_HEAD
-            echo "local tap now: $(ls "$(tapdir)/Casks" | tr '\n' ' ')"
+            say "PREP of the walk (said plainly): Homebrew refuses a tap whose address changed until it is trusted; this is my local copy of the very tap"
+            run "brew trust kirinnee/ferretry"
+            echo "local tap now:$(ls "$(tapdir)/Casks" | tr '\n' ' ')"
             head -3 "$(tapdir)/Casks/ferretry.rb" | tail -2
             grep -n '^  version' "$(tapdir)/Casks/"*.rb
           }
@@ -302,8 +317,10 @@ jobs:
             linux_files
             say "START: 4.297.4 from the install line (real, from GitHub)"
             run "${FOUR_LINE}"
+            run 'fy daemon install'
             sleep 8
-            snap "4.297.4 installed by the install line"
+            [ -n "$(pids)" ] || diag
+            snap "4.297.4 installed by the install line, then fy daemon install"
             check "L1: fy says 4.297.4" v_is 4.297.4
             local p0
             p0="$(pids)"
