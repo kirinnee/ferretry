@@ -131,7 +131,7 @@ export function classifyInstallMethod(facts: InstallFacts): InstallMethod {
   if (!facts.compiled) return { kind: 'unknown', reason: 'this is a development build run from source' };
   const resolved = facts.resolvedPath;
   const cask = resolved.split('/Caskroom/')[1]?.split('/')[0];
-  if (cask === facts.product || cask === `${facts.product}@4`) {
+  if (cask === facts.product || cask === `${facts.product}@4` || cask === `${facts.product}@5`) {
     return { kind: 'homebrew', cask: `${releaseTapName()}/${cask}` };
   }
   if (facts.systemPackage !== undefined) return { kind: 'system-package', manager: facts.systemPackage };
@@ -329,21 +329,40 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
       const update = nixModuleUpdate(method, { subject: 'This daemon', input: context.product });
       return { kind: 'manual', explanation: update.explanation, steps: [...update.steps, restart] };
     }
-    case 'system-package':
+    case 'system-package': {
+      const explanation =
+        'This daemon was installed by the system package manager, which needs sudo. Ferretry never asks for it.';
+      const release = context.target;
+      // The package file OF THAT RELEASE, on its GitHub release page: apt and dnf hold only version 4 while 5.x is
+      // held, and after the switch the file is still right. Without a known release the repository steps stay.
+      if (release === undefined) {
+        return {
+          kind: 'manual',
+          explanation,
+          steps: [
+            {
+              command:
+                method.manager === 'apt'
+                  ? `sudo apt-get update && sudo apt-get install --only-upgrade ${context.clientName}`
+                  : `sudo ${method.manager} upgrade ${context.clientName}`,
+            },
+            restart,
+          ],
+        };
+      }
+      const extension = method.manager === 'apt' ? 'deb' : 'rpm';
+      const arch = "$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')";
+      const file = `${context.clientName}_${release}_linux_${arch}.${extension}`;
       return {
         kind: 'manual',
-        explanation:
-          'This daemon was installed by the system package manager, which needs sudo. Ferretry never asks for it.',
+        explanation: `${explanation} The repository may not hold ${release} yet, so install that release's own package file.`,
         steps: [
-          {
-            command:
-              method.manager === 'apt'
-                ? `sudo apt-get update && sudo apt-get install --only-upgrade ${context.clientName}`
-                : `sudo ${method.manager} upgrade ${context.clientName}`,
-          },
+          { command: `curl -fsSLO ${releaseDownloadBase(release)}/${file}` },
+          { command: `sudo ${method.manager === 'apt' ? 'apt-get install' : `${method.manager} install`} ./${file}` },
           restart,
         ],
       };
+    }
     case 'standalone':
       if (context.target !== undefined && isPrereleaseVersion(context.target)) {
         return unsignedStandaloneUpdate(context.target, method.directory);

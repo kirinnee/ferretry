@@ -63,6 +63,23 @@ describe('FleetProposalStore', () => {
     should(actual.message).containEql('8 fleet changes awaiting review');
   });
 
+  it('should let go of the unspent changes a newer one stands for, and of no other', () => {
+    // Arrange
+    const { store } = rig();
+    const spent = store.open(staged('pick'));
+    store.consume(spent.id);
+    const older = store.open(staged('pick'));
+    const other = store.open(staged('other'));
+
+    // Act
+    store.drop(mutation => mutation === 'mutation-pick');
+
+    // Assert
+    should(refusal(() => store.require(older.id)).problem).equal('unknown');
+    should(store.require(other.id)).equal(other);
+    should(refusal(() => store.require(spent.id)).problem).not.equal('unknown');
+  });
+
   it('should not count an applied proposal against the bound on open ones', () => {
     // Arrange
     const { store } = rig();

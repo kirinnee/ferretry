@@ -6,7 +6,7 @@
  *     [--public-key <pem>] [--commit <sha>] [--created-at <iso>]
  *
  * `--sequence` (or `PWA_RELEASE_SEQUENCE`) is what ORDERS releases, and only CI chooses it:
- * `pwa-pages.yaml` passes its own run number, a counter GitHub owns and only ever raises. Without it the release is sequence 0, which
+ * `pwa-pages-v5.yaml` passes its own run number, a counter GitHub owns and only ever raises. Without it the release is sequence 0, which
  * every deployed release outranks — a local build can never displace a real one. The other flags exist
  * for `tests/integration/release-worker.test.ts`, which signs with a throwaway key and needs several
  * DIFFERENT releases from one checkout; a real build compiles in the committed
@@ -66,7 +66,7 @@ const listFiles = async (directory: string): Promise<string[]> => {
 /**
  * Which hosted app this build belongs to is decided in ONE place, `scripts/ci/hosted-app-origin.sh`: it names the
  * release public key (and the next-key file) to compile in, from the same `FY_HOSTED_APP_ORIGIN` switch that sets the
- * app's and the daemon's origin. Ordinary builds get `release-signing-key.pub`.
+ * app's and the daemon's origin. Ordinary builds, the preview's included, get `release-signing-key.pub`.
  */
 const hostedApp = (flag: '--key-file' | '--next-key-file'): string => {
   const result = spawnSync(join(repositoryRoot, 'scripts/ci/hosted-app-origin.sh'), [flag], { encoding: 'utf8' });

@@ -470,6 +470,100 @@ describe('chrome is accepted by position, never by what a line starts with', () 
     }
   });
 
+  /** The tip as a narrow pane breaks it: at a space (words kept whole) or in the middle of a word, edges trimmed. */
+  const brokenTip = (width: number, how: 'space' | 'word'): string[] => {
+    if (how === 'word') {
+      const lines: string[] = [];
+      for (let at = 0; at < TIP.length; at += width - 1) lines.push(TIP.slice(at, at + width - 1).trim());
+      return lines;
+    }
+    const lines: string[] = [];
+    let current = '';
+    for (const word of TIP.split(' ')) {
+      if (current !== '' && current.length + 1 + word.length > width - 1) {
+        lines.push(current);
+        current = word;
+      } else current = current === '' ? word : `${current} ${word}`;
+    }
+    return [...lines, current];
+  };
+
+  it('answers Yes when the known Tip is broken over 2 or 3 lines at 40, 45, 60 and 80 columns, at a space or in a word', async () => {
+    for (const width of [40, 45, 60, 80])
+      for (const how of ['space', 'word'] as const) {
+        const lines = brokenTip(width, how);
+        should(lines.length).be.aboveOrEqual(2);
+        const run = stand({ tip: lines.join('\n ') });
+        await run.prompts.handle([watched()]);
+        should(run.pressed).eql(['Enter']);
+        should(commandLines([...lines, 'rm -rf x'])).eql(['rm -rf x']);
+      }
+  });
+
+  it('presses no Yes when a broken Tip is not the whole tip, or something else stands under the title', async () => {
+    for (const tip of [
+      'Tip: auto mode handles',
+      'Tip: auto mode handles\n these prompts for you',
+      `${TIP} and then some`,
+    ]) {
+      const run = stand({ tip });
+      await run.prompts.handle([watched()]);
+      should(run.pressed).not.containEql('Enter');
+    }
+    const run = stand({ tip: 'Tip: auto mode handles', command: 'ls' });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).not.containEql('Enter');
+  });
+
+  it('takes the broken tip away only when the walk ends exactly at its end, from the first line, once', () => {
+    const [first, second, ...rest] = brokenTip(40, 'space') as [string, string, ...string[]];
+    should(commandLines([first, second, ...rest, 'ls'])).eql(['ls']);
+    should(commandLines([first, 'ls'])).eql([first, 'ls']);
+    should(commandLines([first, second, 'ls'])).eql(rest.length === 0 ? ['ls'] : [first, second, 'ls']);
+    should(commandLines(['ls', first, second, ...rest])).eql(['ls', first, second, ...rest]);
+    should(commandLines([TIP, ...brokenTip(40, 'space'), 'ls'])).eql([...brokenTip(40, 'space'), 'ls']);
+    should(commandLines([...brokenTip(40, 'space'), 'ls', 'choose "switch to auto mode" below'])).eql([
+      'ls',
+      'choose "switch to auto mode" below',
+    ]);
+  });
+
+  /** The pane of Claude Code 2.1.353 (tests/fixtures/permission-prompts/claude-2.1.353-bash-short-100.txt in Claude Code's plugin). */
+  const pane353 = [
+    '─'.repeat(100),
+    ' Bash command',
+    ' rig work',
+    '╌'.repeat(100),
+    ' echo made-up-text >> notes.txt',
+    '╌'.repeat(100),
+    ' Rule Bash(echo *) from command line arguments overrides auto mode.',
+    ' /permissions to let auto mode decide',
+    '',
+    ` ${QUESTION}`,
+    ' ❯ 1. Yes',
+    '   2. No',
+    '',
+    ' tab to amend · esc to cancel',
+  ].join('\n');
+
+  it('never presses a Yes on the 2.1.353 layout, which is no layout it knows: its fences and description are lines of the body', async () => {
+    const read: CommandPromptRead = {
+      id: ID,
+      provenance: 'transcript',
+      tool: 'Bash',
+      command: 'echo made-up-text >> notes.txt',
+      question: QUESTION,
+    };
+    const frame: ClearFrame = { visible: pane353, blocking: 'permission' };
+    should(showsPrompt(frame, read, true)).equal(false);
+    should(showsPrompt(frame, read)).equal(false);
+    const lines353 = pane353
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line !== '');
+    should(commandLines(lines353.slice(1, lines353.indexOf(QUESTION)))).have.length(7);
+  });
+
   it('keeps every line that is not chrome by position', () => {
     should(commandLines([TIP, 'ls'])).eql(['ls']);
     should(commandLines(['ls', NOTICE])).eql(['ls']);

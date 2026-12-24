@@ -1074,6 +1074,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         const pruned = await pruneEndedPanes({
           panes,
           tmux: new KernelTmuxProcess(boundedSpawn(kernel.spawn, IDENTITY_SCRUB_TIMEOUT_MS), socketPath),
+          pause: async ms => await new Promise<void>(resolve => kernel.clock.after(milliseconds(ms), resolve)),
         });
         if (pruned > 0) log.info('dropped ended panes from terminals.json', { count: pruned });
       } catch {

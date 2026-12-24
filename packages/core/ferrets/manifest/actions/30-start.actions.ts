@@ -106,7 +106,7 @@ export default fragment({
       ],
     }),
     verb('new [words...]', {
-      summary: 'start a helper ferret (Pack mode); needs --runtime <name> or --auto',
+      summary: 'start a helper ferret (Pack mode); needs --runtime <name>',
       args: [{ name: 'words', help: 'the complete brief for the helper', optional: true, variadic: true }],
       options: [
         { flag: '-a, --agent <agent>', help: 'the same as --runtime', hidden: true },
@@ -118,11 +118,11 @@ export default fragment({
         },
         {
           flag: '--runtime <name>',
-          help: 'the runtime to run it on (`fy recommend` lists them); name one, or pass --auto',
+          help: 'the runtime to run it on (`fy recommend` lists them and their start commands)',
         },
         {
           flag: '--auto',
-          help: 'let Ferretry choose the runtime: the models the routing prompt names, in its order; do not name a runtime with it',
+          help: 'cannot choose a model yet: it refuses and starts nothing; `fy recommend` lists the ready models',
         },
         { flag: '--allow-scratch', help: 'run it in a temporary or scratch folder anyway (refused otherwise)' },
         {

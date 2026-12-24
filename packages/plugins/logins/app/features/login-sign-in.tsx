@@ -61,6 +61,8 @@ export interface LoginSignInProps {
   readonly onAct?: ActSink;
   /** The person cancelled, or chose not to start: a card that opened this folds it away again. Absent, there is nothing to fold. */
   readonly onClose?: () => void;
+  /** The running sign-in in its small form, where the card around it already says whose it is (a chat's). */
+  readonly compact?: boolean;
 }
 
 const WAITING: ReadonlySet<HarnessLoginFlow['state']> = new Set([
@@ -105,6 +107,7 @@ export function LoginSignIn({
   autoStart = false,
   onAct,
   onClose,
+  compact = false,
 }: LoginSignInProps) {
   const [flow, setFlow] = useState<LoginSignInFlow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -309,6 +312,7 @@ export function LoginSignIn({
     busy,
     refusal,
     wording,
+    compact,
     onStart: () => again(),
     onCancel: () => void cancel(),
     ...(waiting(flow) ? { onStartOver: () => void start(true, flow.flowId) } : {}),

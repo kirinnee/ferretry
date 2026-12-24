@@ -39,7 +39,8 @@ import { ConfirmToSee, Loading } from '@ferretry/app/ui';
 import type { AuditView } from '@ferretry/core-gate/contract';
 import { SettingGroup } from '@ferretry/app';
 import { CircleAlert, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 
 import {
   absoluteWords,
@@ -260,6 +261,14 @@ function SecurityLog({
   );
 }
 
+/** What a failed read says on screen: a 403 is the machine's own refusal, anything else is a read that did not happen. */
+function failureOf(cause: unknown): LoadState {
+  const status = (cause as { readonly status?: unknown } | null)?.status;
+  return status === 403
+    ? { status: 'refused', why: refusalKindOf(cause), reason: reasonOf(cause) }
+    : { status: 'failed', reason: reasonOf(cause) };
+}
+
 export function SecurityLogSurface({
   connection,
   createClient,
@@ -269,67 +278,77 @@ export function SecurityLogSurface({
   readonly createClient: SecurityLogClientFactory;
   readonly now?: () => number;
 }) {
-  const [state, setState] = useState<{ readonly daemonId: DaemonConnection['daemonId']; readonly load: LoadState }>({
-    daemonId: connection.daemonId,
-    load: { status: 'loading' },
-  });
-
   /** How many times the owner pressed "Confirm it's you to see this"; the read after a press is theirs. */
   const [reads, setReads] = useState(0);
 
-  useEffect(() => {
-    let current = true;
-    setState({ daemonId: connection.daemonId, load: { status: 'loading' } });
-    void createClient(connection)
-      .then(async client => await readSecurityLog(client, undefined, 0, reads > 0))
-      .then(view => {
-        if (!current) return;
-        setState({ daemonId: connection.daemonId, load: { status: 'loaded', view, older: NO_OLDER } });
-        // Only now, and only the pairings this page puts on screen: see the module comment.
-        announceDevicesLooked(connection.daemonId, pairedDevicesShown(view.kept));
-      })
-      .catch((cause: unknown) => {
-        if (!current) return;
-        const status = (cause as { readonly status?: unknown } | null)?.status;
-        setState({
-          daemonId: connection.daemonId,
-          load:
-            status === 403
-              ? { status: 'refused', why: refusalKindOf(cause), reason: reasonOf(cause) }
-              : { status: 'failed', reason: reasonOf(cause) },
-        });
-      });
-    return () => {
-      current = false;
-    };
-  }, [connection, createClient, reads]);
+  // Read on the triggers it always was (the connection, the client factory, a press), BEHIND what stands: the entries
+  // already drawn are not emptied while the machine is asked again, and what it now says replaces them. Only a failure
+  // that is clearly "no answer, the connection closed" keeps them; a refusal or any other failure shows at once.
+  const read = useCallback(
+    async () => await readSecurityLog(await createClient(connection), undefined, 0, reads > 0),
+    [connection, createClient, reads],
+  );
+  const announce = useCallback(
+    (view: AuditView) => {
+      // Only now, and only the pairings this page puts on screen: see the module comment.
+      announceDevicesLooked(connection.daemonId, pairedDevicesShown(view.kept));
+    },
+    [connection.daemonId],
+  );
+  const page = useQuietRead(String(connection.daemonId), read, announce);
+
+  // The older pages belong to the first page they were counted from: a first page that changed starts them over.
+  const firstPage = page.state.kind === 'ready' ? JSON.stringify(page.state.value.kept) : '';
+  const [olderHeld, setOlderHeld] = useState<{
+    readonly daemonId: DaemonConnection['daemonId'];
+    readonly firstPage: string;
+    readonly older: OlderState;
+  } | null>(null);
+  // What is on screen now: an older page that comes back after the first page changed is not drawn, so it is not announced.
+  const standingFirstPage = useRef({ daemonId: connection.daemonId, firstPage });
+  standingFirstPage.current = { daemonId: connection.daemonId, firstPage };
+  const older =
+    olderHeld !== null && olderHeld.daemonId === connection.daemonId && olderHeld.firstPage === firstPage
+      ? olderHeld.older
+      : NO_OLDER;
 
   const showOlder = useCallback(() => {
     const daemonId = connection.daemonId;
-    const loaded = state.load;
-    if (state.daemonId !== daemonId || loaded.status !== 'loaded') return;
+    if (page.state.kind !== 'ready') return;
+    const view = page.state.value;
+    const base = JSON.stringify(view.kept);
+    const loadedOlder = older;
     // Counted from the newest: a change recorded since the first read shifts the page by one, so a row
     // can repeat at the boundary but never be skipped.
-    const offset = loaded.view.kept.length + loaded.older.kept.length;
-    const update = (older: OlderState): void =>
-      setState(previous =>
-        previous.daemonId === daemonId && previous.load.status === 'loaded'
-          ? { daemonId, load: { ...previous.load, older } }
+    const offset = view.kept.length + loadedOlder.kept.length;
+    // The first write is the press itself; a later one lands only while the first page it was counted from still stands.
+    const start = (next: OlderState): void => setOlderHeld({ daemonId, firstPage: base, older: next });
+    const update = (next: OlderState): void =>
+      setOlderHeld(previous =>
+        previous !== null && previous.daemonId === daemonId && previous.firstPage === base
+          ? { daemonId, firstPage: base, older: next }
           : previous,
       );
-    update({ ...loaded.older, reading: true, failure: null });
+    start({ ...loadedOlder, reading: true, failure: null });
     void createClient(connection)
       .then(async client => await readSecurityLog(client, undefined, offset))
-      .then(page => {
-        update({ kept: [...loaded.older.kept, ...page.kept], reading: false, failure: null });
-        announceDevicesLooked(daemonId, pairedDevicesShown(page.kept));
+      .then(next => {
+        update({ kept: [...loadedOlder.kept, ...next.kept], reading: false, failure: null });
+        // Only what is really drawn counts as looked at: a hidden new device must still be told.
+        if (standingFirstPage.current.daemonId === daemonId && standingFirstPage.current.firstPage === base)
+          announceDevicesLooked(daemonId, pairedDevicesShown(next.kept));
       })
       .catch((cause: unknown) => {
-        update({ ...loaded.older, reading: false, failure: reasonOf(cause) || 'The older changes could not be read.' });
+        update({ ...loadedOlder, reading: false, failure: reasonOf(cause) || 'The older changes could not be read.' });
       });
-  }, [connection, createClient, state]);
+  }, [connection, createClient, older, page.state]);
 
-  const load: LoadState = state.daemonId === connection.daemonId ? state.load : { status: 'loading' };
+  const load: LoadState =
+    page.state.kind === 'ready'
+      ? { status: 'loaded', view: page.state.value, older }
+      : page.state.kind === 'failed'
+        ? failureOf(page.state.cause)
+        : { status: 'loading' };
   if (load.status === 'loaded')
     return <SecurityLog view={load.view} nowMs={now()} older={load.older} onShowOlder={showOlder} />;
   if (load.status === 'refused')
