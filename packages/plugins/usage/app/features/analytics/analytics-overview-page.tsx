@@ -417,7 +417,6 @@ export function AnalyticsOverviewPage({
         // of it: the daemon may not have re-read the file yet), and never more than one read in 5 s (60 ferrets: one read is about 36 KB, the owner may read
         // through a tunnel; measured: about 12 reads and 0.43 MB a minute at the most, only while the page is open and ferrets move).
         confirmUnchanged: true,
-        minGapMs: 5_000,
         fallbackMs: () => undefined,
         read: async () => {
           try {
