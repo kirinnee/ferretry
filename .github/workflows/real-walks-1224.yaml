@@ -235,7 +235,7 @@ jobs:
             run 'brew install --cask kirinnee/ferretry/ferretry'
             untrustall
             run 'brew list --cask'
-            run 'brew uninstall --cask ferretry'
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry'
             run 'brew install --cask kirinnee/ferretry/ferretry'
             untrustall
             run 'brew uninstall --cask kirinnee/ferretry/ferretry'
@@ -357,9 +357,25 @@ jobs:
             run 'brew uninstall --cask kirinnee/ferretry/ferretry@4'
             run 'brew install --cask kirinnee/ferretry/ferretry'
             untrustall
-            run 'brew uninstall --cask ferretry'
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry'
           }
-          case_a() {
+          case_w() {
+            say "w: untrusted tap, 4.297.4 installed: does the updater's own question answer?"
+            unset HOMEBREW_NO_AUTO_UPDATE
+            run 'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            untrustall
+            run 'brew trust --help >/dev/null 2>&1; brew tap-info kirinnee/ferretry 2>&1 | head -3'
+            run 'env HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 kirinnee/ferretry/ferretry | head -c 700'
+            echo "W RESULT (brew info, tap and cask untrusted): exit ${LAST_RC}"
+            run 'env HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 kirinnee/ferretry/ferretry > /tmp/info.json; echo "brew exit $?"; jq -r ".casks[0].version // \"NO VERSION\"" /tmp/info.json; head -c 200 /tmp/info.json'
+            run 'brew tap-info kirinnee/ferretry 2>&1 | head -3'
+            say "w2: the same after the tap alone is untrusted but the installed cask was trusted by its full-name install"
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            run 'brew untrust kirinnee/ferretry 2>&1'
+            run 'env HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 kirinnee/ferretry/ferretry | head -c 300'
+          }
+           case_a() {
             install4
             local p0
             p0="$(pids)"
@@ -423,7 +439,7 @@ jobs:
             run 'brew install --cask kirinnee/ferretry/ferretry@5'
             snap "after: brew install --cask ferretry@5 beside ferretry (Homebrew's own conflict)"
             check "d: version 4 still installed after the conflict" v_is 4.297.4
-            run 'brew uninstall --cask ferretry'
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry'
             run 'brew install --cask kirinnee/ferretry/ferretry@5'
             snap "after: uninstall 4, install ferretry@5 with the folder still there (the person now has NO Ferretry?)"
             check "d: the check stopped ferretry@5 (not installed)" bash -c '! brew list --cask --versions | grep -q "ferretry@5"'
@@ -455,7 +471,7 @@ jobs:
             run 'ls -d ~/.ferretry-v4-saved'
             run 'mv ~/.ferretry ~/.ferretry-v4-saved'
             run 'brew list --cask'
-            run 'brew uninstall --cask ferretry'
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry'
             run 'brew install --cask kirinnee/ferretry/ferretry@5'
             run 'fy daemon which'
             run 'fy daemon install'
@@ -474,7 +490,7 @@ jobs:
             run 'ls -d ~/.ferretry-v5-saved'
             run 'mv ~/.ferretry ~/.ferretry-v5-saved'
             run 'mv ~/.ferretry-v4-saved ~/.ferretry'
-            run 'brew uninstall --cask ferretry@5'
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry@5'
             run 'brew install --cask kirinnee/ferretry/ferretry@4'
             run 'fy daemon which'
             run 'fy daemon install'
@@ -625,7 +641,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        case: [v, a, d, e]
+        case: [w, a, d, e]
     permissions:
       contents: read
     steps:
