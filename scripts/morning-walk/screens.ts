@@ -9784,6 +9784,15 @@ async function s95(rig: Rig, w: World): Promise<void> {
         );
         const pane = await rig.fy(m, ['snapshot', id]);
         api.seen(`DIAG snapshot: exit ${String(pane.code)} ${flat(pane.out + pane.err).slice(-420)}`);
+        const logs = await rig.fy(m, ['daemon', 'logs']);
+        const wl = flat(logs.out + logs.err)
+          .split(' 20')
+          .filter(l => /warden|prompt|permission/iu.test(l))
+          .slice(-8)
+          .join(' // ');
+        api.seen(`DIAG daemon log (warden/prompt/permission lines): ${wl.slice(0, 900) || '(none)'}`);
+        const st = await rig.fy(m, ['status', id]);
+        api.seen(`DIAG fy status: ${flat(st.out + st.err).slice(0, 520)}`);
       }
       row(
         '73-A1',
