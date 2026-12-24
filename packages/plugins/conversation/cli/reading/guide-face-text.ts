@@ -56,9 +56,12 @@ All types: \`fy render guide face-types\`.
 
 - No \`document\`, \`window\`, \`fetch\`, \`import\`, React, \`addEventListener\`: return HTML from \`face(...)\`; press with \`data-tap\`, \`data-open\`, \`data-go\`.
 - No picture from an address, no link, no sound, no text field.
-- Draw with \`div\`, \`span\`, \`button\`, \`table\`, \`canvas\` and SVG shapes. A real chat goes in a hole: \`<fy-part name="chat" ferret="3"></fy-part>\`.
-- A gradient, clip or mask is named in the attribute, \`fill="url(#sky)"\`, never in \`style\` or CSS.
-- A drawing has a cost. Blur, \`drop-shadow\`, \`box-shadow\`, masks, \`clip-path\` and blend modes are slow to paint, and the drawer refuses a drawing that is too heavy: use flat colours and borders. \`fy render check\` warns where.
+- A press: \`data-open="3"\`, \`data-go="agenda"\` and \`data-tap="name"\` work on a \`button\`, and on an SVG \`g\`, shape or \`text\` (give it \`role="button"\` and \`tabindex="0"\`).
+- Draw with \`div\`, \`span\`, \`button\`, \`table\` and SVG shapes (no \`canvas\`). A real chat goes in a hole: \`<fy-part name="chat" ferret="3"></fy-part>\`.
+- A gradient is a \`<linearGradient>\` or \`<radialGradient>\` in \`<defs>\`; a gradient, clip or mask is named in the attribute, \`fill="url(#sky)"\`, never in \`style\` or CSS. A stop may take a colour in its style: \`<stop style="stop-color:var(--bg)"/>\`.
+- A drawing has a cost. Blur, \`drop-shadow\`, \`box-shadow\`, \`clip-path\` are slow to paint, and the drawer refuses a drawing that is too heavy: use flat colours and borders. CSS masks, blend modes, 3D, \`will-change\`, \`zoom\` and \`@container\` are gone (use \`@media\` or \`world.width\`).
+- CSS, short: write a name (\`--card: #fff\`) once, in \`:root\`, as a plain value, or write the value itself; \`@keyframes\` and \`transition\` move only \`transform\`, \`opacity\` and colours (grow a bar with \`transform: scaleX(...)\`); \`:hover\`, \`:focus\` change only colours, shadows, outline, \`opacity\` and \`transform\` (a tooltip is \`opacity\` 0 to 1); no \`!important\`, no rules inside rules, no \`:has()\`; columns are \`grid\`, not \`columns\`; \`content\` is 32 characters or fewer. No \`role="alert"\`, \`dialog\` or \`aria-live\`; \`fill="url(#g)"\` goes on a shape, not on a \`g\`.
+- \`fy render check\` says each of these with its line and what to write instead.
 
 ## Phone and laptop
 
@@ -66,7 +69,7 @@ All types: \`fy render guide face-types\`.
 
 ## Dark and light
 
-Use our colours: \`var(--fg)\`, \`var(--fg-soft)\`, \`var(--bg)\`, \`var(--surface)\`, \`var(--border)\`, \`var(--accent)\`, \`var(--ok)\`, \`var(--warn)\`, \`var(--err)\`. They follow \`world.dark\` by themselves.
+Use our colours: \`var(--fg)\`, \`var(--fg-soft)\`, \`var(--muted)\`, \`var(--faint)\`, \`var(--bg)\`, \`var(--surface)\`, \`var(--surface-2)\`, \`var(--border)\`, \`var(--accent)\`, \`var(--accent-soft)\`, \`var(--ok)\`, \`var(--warn)\`, \`var(--err)\`. They follow \`world.dark\` by themselves.
 
 ## A bigger face
 
@@ -83,7 +86,7 @@ interface FaceFerret {
   readonly state: FaceState;
   /** Whole minutes in this state. */
   readonly minutes: number;
-  readonly harness: FaceHarness;
+  readonly harness: string; // a short lowercase word such as "claude" or "codex"; more may come
   /** The \`id\` of its lead, when it is a helper. */
   readonly helperOf?: number;
   /** Open asks, only how many. */
@@ -104,9 +107,9 @@ interface FaceWorld {
   readonly still: boolean;
 }
 
-type FaceKey = (typeof FACE_KEYS)[number];
+type FaceKey = 'up' | 'down' | 'left' | 'right' | 'space' | 'enter';
 
-type FacePlace = (typeof FACE_PLACES)[number];
+type FacePlace = 'home' | 'agenda' | 'board';
 
 /** Say how the face looks. Called again whenever the world changes or a \`state\` is set; return the HTML as text. */
 declare function face(draw: (world: FaceWorld) => string): void;
@@ -395,11 +398,10 @@ export const FACE_EXAMPLES_TEXT = `## single.html
         const y = glide(\`y\${f.id}\`, gate ? h - 50 : 70 + steady(\`\${f.name}\${step}y\`) * (h - 170), 2.5);
         return \`<g class="ferret \${f.state}" data-open="\${f.id}" transform="translate(\${Math.round(x)} \${Math.round(y)})"
           role="button" tabindex="0" aria-label="\${f.name}, \${f.state}">
-          <circle r="24" fill="url(#fur)"/><text y="42">\${f.name}</text></g>\`;
+          <circle r="24"/><text y="42">\${f.name}</text></g>\`;
       })
       .join('');
     return \`<main><svg viewBox="0 0 \${w} \${h}" role="img" aria-label="A garden of ferrets">
-      <defs><radialGradient id="fur"><stop offset="0" style="stop-color:var(--bg)"/><stop offset="1" style="stop-color:var(--fg-soft)"/></radialGradient></defs>
       <rect class="grass" x="0" y="0" width="\${w}" height="\${h}"/>
       <text class="count" x="16" y="30">\${needsYou} need you</text>
       \${bodies}

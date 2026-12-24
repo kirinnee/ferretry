@@ -47,9 +47,12 @@ All types: `fy render guide face-types`.
 
 - No `document`, `window`, `fetch`, `import`, React, `addEventListener`: return HTML from `face(...)`; press with `data-tap`, `data-open`, `data-go`.
 - No picture from an address, no link, no sound, no text field.
-- Draw with `div`, `span`, `button`, `table`, `canvas` and SVG shapes. A real chat goes in a hole: `<fy-part name="chat" ferret="3"></fy-part>`.
-- A gradient, clip or mask is named in the attribute, `fill="url(#sky)"`, never in `style` or CSS.
-- A drawing has a cost. Blur, `drop-shadow`, `box-shadow`, masks, `clip-path` and blend modes are slow to paint, and the drawer refuses a drawing that is too heavy: use flat colours and borders. `fy render check` warns where.
+- A press: `data-open="3"`, `data-go="agenda"` and `data-tap="name"` work on a `button`, and on an SVG `g`, shape or `text` (give it `role="button"` and `tabindex="0"`).
+- Draw with `div`, `span`, `button`, `table` and SVG shapes (no `canvas`). A real chat goes in a hole: `<fy-part name="chat" ferret="3"></fy-part>`.
+- A gradient is a `<linearGradient>` or `<radialGradient>` in `<defs>`; a gradient, clip or mask is named in the attribute, `fill="url(#sky)"`, never in `style` or CSS. A stop may take a colour in its style: `<stop style="stop-color:var(--bg)"/>`.
+- A drawing has a cost. Blur, `drop-shadow`, `box-shadow`, `clip-path` are slow to paint, and the drawer refuses a drawing that is too heavy: use flat colours and borders. CSS masks, blend modes, 3D, `will-change`, `zoom` and `@container` are gone (use `@media` or `world.width`).
+- CSS, short: write a name (`--card: #fff`) once, in `:root`, as a plain value, or write the value itself; `@keyframes` and `transition` move only `transform`, `opacity` and colours (grow a bar with `transform: scaleX(...)`); `:hover`, `:focus` change only colours, shadows, outline, `opacity` and `transform` (a tooltip is `opacity` 0 to 1); no `!important`, no rules inside rules, no `:has()`; columns are `grid`, not `columns`; `content` is 32 characters or fewer. No `role="alert"`, `dialog` or `aria-live`; `fill="url(#g)"` goes on a shape, not on a `g`.
+- `fy render check` says each of these with its line and what to write instead.
 
 ## Phone and laptop
 
@@ -57,7 +60,7 @@ All types: `fy render guide face-types`.
 
 ## Dark and light
 
-Use our colours: `var(--fg)`, `var(--fg-soft)`, `var(--bg)`, `var(--surface)`, `var(--border)`, `var(--accent)`, `var(--ok)`, `var(--warn)`, `var(--err)`. They follow `world.dark` by themselves.
+Use our colours: `var(--fg)`, `var(--fg-soft)`, `var(--muted)`, `var(--faint)`, `var(--bg)`, `var(--surface)`, `var(--surface-2)`, `var(--border)`, `var(--accent)`, `var(--accent-soft)`, `var(--ok)`, `var(--warn)`, `var(--err)`. They follow `world.dark` by themselves.
 
 ## A bigger face
 
