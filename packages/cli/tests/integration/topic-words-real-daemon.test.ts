@@ -173,7 +173,7 @@ describe('the topic words, with the real CLI and a real daemon', () => {
       '--file',
       await file('a2.yaml', rewrittenItem),
     ]);
-    expect(putItem.code).toBe(0);
+    expect(putItem.code, putItem.err).toBe(0);
     expect(putItem.out).toContain(`${first} written`);
     expect((await fy('fx-lead', ['topic', 'agenda', 'show', first])).out).toContain('the venue is booked');
 
