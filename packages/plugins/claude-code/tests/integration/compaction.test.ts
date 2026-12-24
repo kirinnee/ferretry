@@ -6,6 +6,7 @@ import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { homeText } from '../../daemon/lib/harness/launch.ts';
 import {
+  CLAUDE_CLEAR_COMMAND,
   CLAUDE_COMPACTION_HOOKS,
   CLAUDE_KEEP_COMMAND,
   CLAUDE_REABSORB_COMMAND,
@@ -133,7 +134,7 @@ describe('the compaction hooks a launch writes, with the work switch on and off'
 
   it('with Board off (no part), the payloads are core’s alone and name no task or board verb', async () => {
     const hooks = overlayHooks([]);
-    should({ PreCompact: hooks.PreCompact.slice(0, 1), SessionStart: hooks.SessionStart.slice(0, 1) }).eql(
+    should({ PreCompact: hooks.PreCompact.slice(0, 1), SessionStart: hooks.SessionStart.slice(0, 2) }).eql(
       JSON.parse(JSON.stringify({ ...CLAUDE_COMPACTION_HOOKS })),
     );
     const reabsorb = await run(hooks.SessionStart[0]?.hooks[0]?.command ?? '', { FY_SESSION_ID: 'sess-42' });
@@ -243,4 +244,155 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to today�
       should(out).containEql('Your topics, if you have any');
     });
   }, 20_000);
+});
+
+/** The same Board part the compaction tests use, as a value of its own so the clear tests can hand it to a launch. */
+const BOARD_ADDS_CLEAR: LaunchPart = {
+  kind: 'compaction',
+  reabsorb:
+    'Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
+  keep: 'your task id and its status (now, done so far, next)',
+  reread: 'the task',
+};
+
+describe('the page after a /clear (the hook with the matcher clear)', () => {
+  /** A folder with a stand-in `fy` that answers `agenda all` with a page, and the PATH that finds it. */
+  async function withPage(check: (path: string) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), 'hook-clear-'));
+    try {
+      await writeFile(
+        join(dir, 'fy'),
+        `#!/bin/sh\n[ "$1 $2" = "agenda all" ] && printf '%s\\n' 'Your topics and agenda items (sess-42)' 'A107  [choice]  ANSWERED, your turn' || exit 3\n`,
+        { mode: 0o755 },
+      );
+      await check(`${dir}:/usr/bin:/bin`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('opens with a sentence that is true for a clear, and hands over the same page', async () => {
+    await withPage(async path => {
+      const { code, out, err } = await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: 'sess-42', PATH: path });
+      should(code).equal(0);
+      should(err).equal('');
+      should(out).containEql(
+        'Your context was cleared, so all of your earlier context is gone. This is session sess-42.',
+      );
+      should(out).not.containEql('compacted');
+      should(out).containEql('fy logs sess-42 --turn 1');
+      should(out).containEql('A107  [choice]  ANSWERED, your turn');
+      should(out).containEql('fy transcript sess-42 --tail');
+      should(out).not.containEql('%s');
+    });
+  });
+
+  it('arrives the same for an API-key login, which Ferretry does not follow into the new conversation file', async () => {
+    // The hook reads only the ferret's own id from its pane: no login, no conversation id, no key is needed or printed.
+    await withPage(async path => {
+      for (const login of [{}, { ANTHROPIC_API_KEY: SECRET }, { CLAUDE_CODE_OAUTH_TOKEN: SECRET }] as Record<
+        string,
+        string
+      >[]) {
+        const { code, out } = await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: 'sess-42', PATH: path, ...login });
+        should(code).equal(0);
+        should(out).containEql('A107  [choice]  ANSWERED, your turn');
+        should(out).not.containEql(SECRET);
+      }
+    });
+  });
+
+  it('gives the cleared sentence, not the compaction one, when the page cannot be had', async () => {
+    const { code, out } = await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: 'sess-42' });
+    should(code).equal(0);
+    should(out).containEql('Your context was cleared');
+    should(out).containEql('fy topic ls');
+    should(out).not.containEql('compacted');
+  });
+
+  it('hands a helper only its own page: the stand-in answers by the session id the pane carries, and the lead’s page never shows', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hook-helper-'));
+    try {
+      await writeFile(
+        join(dir, 'fy'),
+        `#!/bin/sh\n[ "$1 $2" = "agenda all" ] || exit 3\ncase "$FY_SESSION_ID" in lead-1) printf '%s\\n' 'LEAD-ONLY topic T9';; *) printf '%s\\n' 'You raise none here; your lead does.';; esac\n`,
+        { mode: 0o755 },
+      );
+      const path = `${dir}:/usr/bin:/bin`;
+      const helper = await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: 'helper-2', PATH: path });
+      should(helper.out).containEql('This is session helper-2.');
+      should(helper.out).containEql('You raise none here; your lead does.');
+      should(helper.out).not.containEql('LEAD-ONLY');
+      const lead = await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: 'lead-1', PATH: path });
+      should(lead.out).containEql('LEAD-ONLY topic T9');
+      should(lead.out).not.containEql('helper-2');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('with Board on, the clear hook carries the task lines too, and with Board off it names no task verb', async () => {
+    const groups = (parts: readonly LaunchPart[]) =>
+      (
+        JSON.parse(
+          homeText({
+            folder: '/work',
+            permissionMode: 'auto',
+            instructions: [],
+            parts,
+            settings: new Map(),
+            hooks: new Map(),
+          }).overlay,
+        ).hooks as { SessionStart: { matcher?: string; hooks: { command: string }[] }[] }
+      ).SessionStart.find(group => group.matcher === 'clear')?.hooks[0]?.command ?? '';
+    const on = await run(groups([BOARD_ADDS_CLEAR]), { FY_SESSION_ID: 'sess-42' });
+    should(on.out).containEql('Your context was cleared');
+    should(on.out).containEql('fy task show <task id>');
+    const off = await run(groups([]), { FY_SESSION_ID: 'sess-42' });
+    should(off.out).containEql('Your context was cleared');
+    should(off.out).not.match(/\bfy (?:task|board)\b/u);
+  });
+
+  it('costs next to nothing for a ferret with nothing open: the lines around an empty page stay under 1,700 bytes', async () => {
+    // The page an empty ferret gets is core Asks's own sentence (its own test pins it); the hook adds only the framing around it.
+    const EMPTY =
+      'You hold no open topics or items. A lead records work with `fy topic new --file t.yaml`; a helper tells its lead.';
+    await withPage(async path => {
+      const dir = path.split(':')[0] ?? '';
+      await writeFile(
+        join(dir, 'fy'),
+        `#!/bin/sh\n[ "$1 $2" = "agenda all" ] && printf '%s\\n' '${EMPTY}' || exit 3\n`,
+        { mode: 0o755 },
+      );
+      const { out } = await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: 'mwk9aqzd-bd4e1844', PATH: path });
+      const bytes = Buffer.byteLength(out);
+      should(out).containEql(EMPTY);
+      should(bytes).be.below(1_700);
+    });
+  });
+
+  it('leaves the compaction text as it was', async () => {
+    const { out } = await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42' });
+    should(out).containEql('You were just compacted');
+    should(out).not.containEql('cleared');
+  });
+
+  it('is in the overlay of a launch next to the compaction one, and nothing is printed for a resume or a first start', () => {
+    const groups = (
+      JSON.parse(
+        homeText({
+          folder: '/work',
+          permissionMode: 'auto',
+          instructions: [],
+          parts: [],
+          settings: new Map(),
+          hooks: new Map(),
+        }).overlay,
+      ).hooks as { SessionStart: { matcher?: string; hooks: { command: string }[] }[] }
+    ).SessionStart;
+    const printing = groups.filter(group => group.hooks.some(hook => hook.command.includes('fy agenda all')));
+    should(printing.map(group => group.matcher)).eql(['compact', 'clear']);
+    should(CLAUDE_COMPACTION_HOOKS.SessionStart.map(group => group.matcher)).not.containEql('resume');
+    should(CLAUDE_COMPACTION_HOOKS.SessionStart.map(group => group.matcher)).not.containEql('startup');
+  });
 });

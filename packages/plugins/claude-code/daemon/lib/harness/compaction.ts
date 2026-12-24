@@ -18,6 +18,7 @@
 
 import {
   type CompactionExtras,
+  type ContextLoss,
   COMPACTION_KEEP_LINES,
   COMPACTION_REABSORB_LINES,
   compactionKeepLines,
@@ -27,6 +28,17 @@ import {
 
 /** The matcher that fires a `SessionStart` hook only for the start a compaction makes. */
 export const CLAUDE_COMPACT_MATCHER = 'compact';
+
+/**
+ * The matcher for the start a `/clear` makes. After it the ferret keeps NOTHING of its conversation, and Claude goes on in a NEW
+ * conversation file that Ferretry does not follow for every login; this hook does not need it, because it runs in the ferret's own
+ * pane (`FY_SESSION_ID`) and asks the daemon by ferret id, whatever the login or the conversation file.
+ *
+ * There is NO `resume` matcher, on purpose: a resumed conversation (a restart, a copy to another login) comes back WITH everything it
+ * held, the earlier page included, so printing it again would double it and say "you lost it" when the ferret did not. A start that
+ * finds no conversation to resume is a fresh start, which prints nothing (never on a first start).
+ */
+export const CLAUDE_CLEAR_MATCHER = 'clear';
 
 /** `printf` argument for the session id: the launch's own, or a plain word when a pane has none. */
 const SESSION = '"${FY_SESSION_ID:-<your session id>}"';
@@ -50,20 +62,23 @@ const PAGE_WAIT_SECONDS = 4;
  * {@link PAGE_WAIT_SECONDS} prints today's sentence instead ({@link compactionReabsorbTemplate}). The hook always exits 0, so it
  * never blocks the ferret, and what it prints is plain text (the page's own control characters are already replaced).
  */
-const reabsorbCommand = (extras?: CompactionExtras): string => {
-  const { before, after } = compactionPageTemplate(extras);
+const reabsorbCommand = (extras?: CompactionExtras, cause: ContextLoss = 'compact'): string => {
+  const { before, after } = compactionPageTemplate(extras, cause);
   const args = (count: number): string => Array.from({ length: count }, () => SESSION).join(' ');
   const count = (lines: readonly string[]): number => lines.join('\n').split('%s').length - 1;
   return [
     // No `timeout` program is needed (a Mac has none): the command runs in the background and a second background job stops it.
     `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then fy agenda all >"$out" 2>/dev/null & job=$!; ( trap 'kill $nap; exit' TERM; sleep ${PAGE_WAIT_SECONDS} & nap=$!; wait $nap && kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`,
     `if [ -n "$page" ]; then printf '${before.join('\\n')}\\n' ${args(count(before))}; printf '%s\\n' "$page"; printf '${after.join('\\n')}\\n' ${args(count(after))}; exit 0; fi`,
-    print(compactionReabsorbTemplate(extras), args(3)),
+    print(compactionReabsorbTemplate(extras, cause), args(3)),
   ].join('; ');
 };
 
 /** The re-read hook with nothing added: the page when `fy agenda all` answers, today's sentence when it does not. */
 export const CLAUDE_REABSORB_COMMAND = reabsorbCommand();
+
+/** The same page after a `/clear`, opening with the sentence that is true for it. */
+export const CLAUDE_CLEAR_COMMAND = reabsorbCommand(undefined, 'clear');
 
 /**
  * The two hooks for ONE launch: with a plugin's `extras` (Board's task lines while Board is on) the payloads carry them,
@@ -80,6 +95,10 @@ export const claudeCompactionHooks = (extras?: CompactionExtras) => ({
           command: reabsorbCommand(extras),
         },
       ],
+    },
+    {
+      matcher: CLAUDE_CLEAR_MATCHER,
+      hooks: [{ type: 'command', command: reabsorbCommand(extras, 'clear') }],
     },
   ],
 });

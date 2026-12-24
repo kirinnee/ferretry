@@ -51,3 +51,25 @@ text (glyphs included) of a live Claude Code 2.1.28x pane while it compacted; th
 frame are filler. The bar-less Claude frame and the Codex frame are reconstructions of the documented
 shapes. If a harness version changes its wording, the tests will not notice; capture a real frame and add
 it before trusting a new version.
+
+## What a ferret reads again after its context is lost
+
+A ferret that loses its context owes the same things afterwards: its assignment, its topics and open items (`fy agenda all`
+prints them on one page), and the messages it still owes a reply to. The text is written once, in
+`packages/core/ferrets/contract/compaction-text.ts`; each harness hands it over its own way.
+
+| Start                                       | Claude Code                                                                              | Codex                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compaction                                  | `SessionStart` hook, matcher `compact`: the page, opening "You were just compacted…"     | The compaction prompt ends the summary with the same lines                                                                                                                                                                                                                                            |
+| `/clear`                                    | `SessionStart` hook, matcher `clear`: the same page, opening "Your context was cleared…" | **Nothing** (declared gap): the four Codex hooks Ferretry installs (`Stop`, `PermissionRequest`, `PreCompact`, `PostCompact`) only report and print no text, and it installs no `SessionStart` hook (a unit test pins both). Whether Codex would hand such a hook's text to the model is not measured |
+| Resume (a restart, a copy to another login) | Nothing printed, on purpose                                                              | Nothing printed                                                                                                                                                                                                                                                                                       |
+| First start                                 | Nothing printed (the assignment is the first turn)                                       | Nothing printed                                                                                                                                                                                                                                                                                       |
+
+- **A clear needs no conversation file.** After `/clear` Claude goes on in a NEW conversation file, which Ferretry does not follow
+  for every login (an API-key login included). The hook is Claude's own and runs in the ferret's pane: it asks `fy agenda all`
+  with the ferret's `FY_SESSION_ID`, so it arrives for every login, whichever file Claude writes to.
+- **A resume prints nothing.** A resumed conversation comes back whole, the earlier page included, so a second copy would double it
+  and tell a ferret it lost something it still holds. The one resume that loses its context is a start that finds no conversation to
+  resume: that is a fresh start, and a fresh start prints nothing (a first start must not either; a hook cannot tell the two apart).
+- A hook that cannot reach `fy` (missing, failing, silent for 4 s) prints the plain re-read sentence instead, with the same true
+  opening, and always exits 0.

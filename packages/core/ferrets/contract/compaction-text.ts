@@ -39,9 +39,24 @@ export const compactionExtrasOf = (parts: readonly LaunchPart[]): CompactionExtr
     : { reabsorb: part.reabsorb, keep: part.keep, reread: part.reread };
 };
 
+/**
+ * What cleared the ferret's context: a compaction (it keeps a summary) or `/clear` (it keeps nothing). The lines say which, so the first
+ * sentence is true; everything after it is the same, because the ferret owes the same things either way.
+ */
+export type ContextLoss = 'compact' | 'clear';
+
+/** The first sentence of the re-read text, true for the cause. `%s` is the session id. */
+const compactionOpening = (cause: ContextLoss): string =>
+  cause === 'clear'
+    ? 'Your context was cleared, so all of your earlier context is gone. This is session %s.'
+    : 'You were just compacted, so part of your earlier context is gone. This is session %s.';
+
 /** The re-read lines for one launch, the placeholder still in them: core's, with a plugin's item after the assignment. */
-export const compactionReabsorbTemplate = (extras?: CompactionExtras): readonly string[] => [
-  'You were just compacted, so part of your earlier context is gone. This is session %s.',
+export const compactionReabsorbTemplate = (
+  extras?: CompactionExtras,
+  cause: ContextLoss = 'compact',
+): readonly string[] => [
+  compactionOpening(cause),
   'Before you continue, take back in everything you still owe:',
   ...[
     'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
@@ -60,6 +75,7 @@ export const compactionReabsorbTemplate = (extras?: CompactionExtras): readonly 
  */
 export const compactionPageTemplate = (
   extras?: CompactionExtras,
+  cause: ContextLoss = 'compact',
 ): { readonly before: readonly string[]; readonly after: readonly string[] } => {
   const items = [
     'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
@@ -69,7 +85,7 @@ export const compactionPageTemplate = (
   ].map((item, at) => `${at + 1}. ${item}`);
   return {
     before: [
-      'You were just compacted, so part of your earlier context is gone. This is session %s.',
+      compactionOpening(cause),
       'Before you continue, take back in everything you still owe:',
       ...items.slice(0, -1),
     ],
