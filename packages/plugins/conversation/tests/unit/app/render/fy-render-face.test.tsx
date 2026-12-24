@@ -107,10 +107,10 @@ describe('using a face', () => {
     should(callable.map(([name]) => name)).eql([]);
   });
 
-  test('works with no actions given: it only remembers the press', () => {
+  test('with no use given the button cannot be pressed, so it never claims a look is in use', () => {
     const tree = mount(element(GOOD, undefined));
-    press(only(tree, 'Use this look'));
-    should(text(tree)).containEql('This look is in use.');
+    should(only(tree, 'Use this look').props.disabled).equal(true);
+    should(text(tree)).not.containEql('This look is in use.');
   });
 });
 

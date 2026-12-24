@@ -25,10 +25,13 @@ import type { FyRenderSandboxFailure } from './fy-render-sandbox.tsx';
 
 /** What the preview may ask of the app. All three are the app's, none is the face's. */
 export interface FyRenderFaceActions {
-  /** The person pressed **Use this look**: make this file the front of the app on this device. */
-  readonly use: (file: string) => void;
+  /**
+   * The person pressed **Use this look**: make this file the front of the app on this device. Absent until the app side (piece
+   * 1b's `useFace`) is wired: the button is then shown but cannot be pressed, so it never claims a look is in use that is not.
+   */
+  readonly use?: (file: string) => void;
   /** The person pressed **Undo**: back to the look before. */
-  readonly undo: () => void;
+  readonly undo?: () => void;
   /** Put these words in the message box. Never sends them. */
   readonly tell?: (words: string) => void;
 }
@@ -144,7 +147,7 @@ export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps)
             <button
               className="fy-face__button"
               onClick={() => {
-                actions?.undo();
+                actions?.undo?.();
                 setUsed(false);
               }}
               type="button"
@@ -155,9 +158,9 @@ export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps)
         ) : (
           <button
             className="fy-face__button fy-face__button--primary"
-            disabled={!parsed.ok || stoppedWords !== null}
+            disabled={!parsed.ok || stoppedWords !== null || actions?.use === undefined}
             onClick={() => {
-              actions?.use(source);
+              actions?.use?.(source);
               setUsed(true);
             }}
             type="button"
