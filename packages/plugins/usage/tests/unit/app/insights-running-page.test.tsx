@@ -3,7 +3,7 @@ import { render, runAsync } from '@ferretry/app/testing';
 import type { ReactElement } from 'react';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
 import type { AnalyticsResponse, AnalyticsRunning } from '../../../contract/index.ts';
-import { type AnalyticsAsk, type AnalyticsRequest } from '../../../app/features/analytics/analytics-custom-query.tsx';
+import type { AnalyticsAsk, AnalyticsRequest } from '../../../app/features/analytics/analytics-custom-query.tsx';
 import { AnalyticsQueryPage } from '../../../app/features/analytics/analytics-query-page.tsx';
 import {
   AnalyticsOverviewPage,
@@ -176,7 +176,8 @@ describe('the overview model with running rows', () => {
       const inStripes = buckets.reduce((sum, bucket) => sum + liveFerrets(bucket, metric).known, 0);
       // the sentence's "in the numbers" is the sum of the striped ferrets over all days
       if (metric !== 'turns') expect(inStripes).toBe(counts.counted);
-      expect(runningNowLine(undefined, 0, counts)).toContain(`${String(inStripes)} are in the numbers below`);
+      // the line never says how many are "in the numbers below": the boxes are read about once a minute, the line every few seconds
+      expect(runningNowLine(undefined, 0, counts)).not.toContain('in the numbers below');
     }
     // 22 Dec: two ferrets with a part, one not counted yet; 21 Dec: one
     expect(liveFerrets(buckets[1]!, 'cost')).toEqual({ known: 2, unknown: 1 });
@@ -223,30 +224,26 @@ describe('the words about running ferrets', () => {
 
   it('says ONE total: how many run, how many are in the numbers, how many are not counted yet, then the cost', () => {
     const all = runningCounts([{ name: 'a', running: READ }]);
-    expect(runningNowLine(now(2), 1, all)).toBe(
-      '4 ferrets running: 1 is in the numbers below (striped), 2 not counted yet. ~$2.00 so far.',
-    );
+    expect(runningNowLine(now(2), 1, all)).toBe('4 ferrets running, 2 not counted yet. ~$2.00 so far.');
     const three = runningCounts([
       { name: 'a', running: { ...READ, running: 5, counted: 3, notCounted: 2, partlyRead: 0 } },
     ]);
-    expect(runningNowLine(now(2), 1, three)).toContain(
-      '5 ferrets running: 3 are in the numbers below (striped), 2 not counted yet.',
-    );
+    expect(runningNowLine(now(2), 1, three)).toContain('5 ferrets running, 2 not counted yet.');
     const full = (n: number) =>
       runningCounts([{ name: 'a', running: { running: n, counted: n, partlyRead: 0, notCounted: 0, ending: 0 } }]);
     expect(runningNowLine(now(2), 1, full(2))).toBe(
-      '2 ferrets running, all in the numbers below (striped). ~$2.00 so far.',
+      '2 ferrets running, ~$2.00 so far. The numbers below follow within a minute.',
     );
-    expect(runningNowLine(now(1), 1, full(1))).toBe('1 ferret running, in the numbers below (striped). ~$1.00 so far.');
+    expect(runningNowLine(now(1), 1, full(1))).toBe(
+      '1 ferret running, ~$1.00 so far. The numbers below follow within a minute.',
+    );
     const none = runningCounts([
       { name: 'a', running: { running: 2, counted: 0, partlyRead: 0, notCounted: 2, ending: 0 } },
     ]);
-    expect(runningNowLine(now(2), 1, none)).toBe(
-      '2 ferrets running, none in the numbers below yet, 2 not counted yet. ~$2.00 so far.',
-    );
+    expect(runningNowLine(now(2), 1, none)).toBe('2 ferrets running, none counted yet. ~$2.00 so far.');
     // no cost route: the counts alone
     expect(runningNowLine(undefined, 0, all)).toBe(
-      '4 ferrets running: 1 is in the numbers below (striped), 2 not counted yet.',
+      '4 ferrets running, 2 not counted yet. The numbers below follow within a minute.',
     );
   });
 
@@ -332,7 +329,7 @@ describe('the overview page with ferrets running', () => {
     expect(asks.length).toBeGreaterThan(0);
     for (const ask of asks) expect(ask).toEqual({ running: true });
     const said = text(renderer);
-    expect(said).toContain('4 ferrets running: 1 is in the numbers below (striped), 2 not counted yet. ~$1.00 so far.');
+    expect(said).toContain('4 ferrets running, 2 not counted yet. ~$1.00 so far.');
     expect(said).not.toContain('joins the numbers below');
     // the one total is said once: the second line is only what just ended
     expect(said).toContain('1 ferret just ended, its figures come with the next read.');
@@ -428,15 +425,13 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
   it('says a ferret that started before the period is not in these numbers (one running row on the page, the daemon counted 2)', () => {
     const counts = runningCounts([{ name: 'studio', running: counted(2) }], 1, 1);
     expect(counts).toMatchObject({ counted: 2, outside: 1, before: 1 });
-    expect(runningNowLine(now(2), 1, counts)).toBe(
-      '2 ferrets running: 1 is in the numbers below (striped), 1 started before this period, so it is not in these numbers. ~$2.00 so far.',
-    );
+    expect(runningNowLine(now(2), 1, counts)).toBe('2 ferrets running, 1 started before this period. ~$2.00 so far.');
   });
 
   it('says none are in the numbers when every running ferret started before the period', () => {
     const counts = runningCounts([{ name: 'studio', running: counted(2) }], 0, 2);
     expect(runningNowLine(now(2), 1, counts)).toBe(
-      '2 ferrets running: none in the numbers below, 2 started before this period, so they are not in these numbers. ~$2.00 so far.',
+      '2 ferrets running, both started before this period. ~$2.00 so far.',
     );
   });
 
@@ -444,7 +439,7 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
     const counts = runningCounts([{ name: 'studio', running: counted(2) }], 2);
     expect(counts.outside).toBe(0);
     expect(runningNowLine(now(2), 1, counts)).toBe(
-      '2 ferrets running, all in the numbers below (striped). ~$2.00 so far.',
+      '2 ferrets running, ~$2.00 so far. The numbers below follow within a minute.',
     );
   });
 
@@ -452,7 +447,7 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
     const counts = runningCounts([{ name: 'studio', running: counted(2) }], 1, 0);
     expect(counts).toMatchObject({ outside: 1, before: 0 });
     const line = runningNowLine(now(2), 1, counts);
-    expect(line).toContain('1 is in the numbers below (striped), 1 is not in these numbers.');
+    expect(line).toContain('2 ferrets running, 1 not in the numbers.');
     expect(line).not.toContain('started before this period');
   });
 
@@ -461,7 +456,7 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
     const counts = runningCounts([{ name: 'studio', running: counted(3) }], 1, 1);
     expect(counts).toMatchObject({ outside: 2, before: 1 });
     expect(runningNowLine(undefined, 0, counts)).toBe(
-      '3 ferrets running: 1 is in the numbers below (striped), 1 started before this period, so it is not in these numbers, 1 more is not in these numbers.',
+      '3 ferrets running: 1 started before this period, 1 more not in the numbers.',
     );
     // a ferret that has just ended is in no list of running rows: more cannot be said than the rows show
     expect(runningCounts([{ name: 'studio', running: counted(3) }], 1, 5).before).toBe(2);
@@ -474,7 +469,7 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
       1,
     );
     expect(runningNowLine(undefined, 0, counts)).toBe(
-      '5 ferrets running: 2 are in the numbers below (striped), 1 started before this period, so it is not in these numbers, 2 not counted yet.',
+      '5 ferrets running: 1 started before this period, 2 not counted yet.',
     );
   });
 
@@ -514,9 +509,7 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
       />,
     );
     await pass();
-    expect(text(renderer)).toContain(
-      '2 ferrets running: 1 is in the numbers below (striped), 1 started before this period, so it is not in these numbers.',
-    );
+    expect(text(renderer)).toContain('2 ferrets running, 1 started before this period.');
   });
 });
 

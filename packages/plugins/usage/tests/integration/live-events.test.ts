@@ -19,7 +19,7 @@ import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
-import { FiguresChanged } from '../../contract/index.ts';
+import { FiguresChanged, type LiveCost } from '../../contract/index.ts';
 import {
   CONNECTED_FALLBACK_MS,
   type LoopClock,
@@ -28,6 +28,7 @@ import {
   readOk,
 } from '../../app/features/live/paced-loop.ts';
 import { fetchContext } from '../../app/features/context/context-api.ts';
+import { sameAnswer } from '../../app/features/live/same-answer.ts';
 import { fetchPack } from '../../app/features/time/time-api.ts';
 import { DaemonCallError, type UsageClient } from '../../app/shell.ts';
 
@@ -434,21 +435,42 @@ describe('the usage figures event over the real daemon half', () => {
     expect(answer.status).toBe(200);
     const runningLine = JSON.stringify(answer.json()).length;
     // Today one open Insights page reads about 583 KB a minute (32 requests, docs/insights-refresh.md) and the running line with it.
-    // With events the whole read is the same; the running line may be read again on an event, but its loop is held to 10 % of one
-    // whole read a minute (paced-loop.test.ts proves the loop keeps to it), so the page adds at most that.
+    // With events the whole read is the same; the running line is read again on an event (and once more 3 s later when the first
+    // read found nothing new), but never more than once in 5 s: 12 reads a minute at the most (paced-loop.test.ts proves the loop keeps
+    // to it), only while the page is open and ferrets move. Measured with 60 running ferrets: about +0.43 MB on top of the whole
+    // read, about +69 % of what one open page reads today. That is the price of a number a few seconds old instead of up to a minute old (daven's reading).
     const whole = 583_000;
     const today = whole + runningLine;
-    const added = Math.min(24 * runningLine, whole / 10);
+    // The page reads the running line at most 13 times a minute (live-rules.test.tsx proves that count with a daemon that speaks every 2.5 s).
+    const added = 13 * runningLine;
     console.log(
       JSON.stringify({
         runningLineBytes: runningLine,
         todayKBPerMinute: today / 1000,
         withEventsKBPerMinuteAtMost: (today + added) / 1000,
         increase: `${String(Math.round((added / today) * 1000) / 10)} %`,
-        withoutAnAllowanceItWouldBeKBPerMinute: (today + 24 * runningLine) / 1000,
+        withoutTheFiveSecondGapItWouldBeKBPerMinute: (today + 24 * runningLine) / 1000,
       }),
     );
-    expect(added / today).toBeLessThanOrEqual(0.1);
+    // HARD CEILING with 60 running ferrets: measured 35.6 KB a read, 13 reads = 463 KB; the ceiling is 500 KB a minute (about 8 % margin).
+    // A bigger answer, or a bigger share, is red here and a decision for the owner, not a drift.
+    expect(added).toBeLessThanOrEqual(500_000);
+    await h.stop();
+  });
+
+  test('two cost answers a moment apart with nothing written in between say the same (sameAnswer): a field that moves on every read is red here', async () => {
+    const { h, clock } = await boot(3);
+    const ask = async () => (await h.request('GET', '/v1/usage/cost')).json() as LiveCost;
+    // The first asks fill the table; then nothing moves but the clock.
+    for (let n = 0; n < 4; n += 1) {
+      await ask();
+      await clock.advance(3_000);
+    }
+    const first = await ask();
+    await clock.advance(3_000);
+    const second = await ask();
+    expect(second.computedAt).not.toBe(first.computedAt);
+    expect(sameAnswer(second, first)).toBe(true);
     await h.stop();
   });
 

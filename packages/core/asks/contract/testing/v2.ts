@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { sha256Hex } from '../snapshot/sha256.ts';
+import { checkNoticeWords } from './notice-words.ts';
 import {
   actorOf,
   type AskVerb,
@@ -30,6 +31,7 @@ import {
   type AskTab,
   type AskVersion,
   type AsksApiV2,
+  clipAtWord,
   CLOSE_REASONS,
   type CloseInput,
   checkRaiseAuthority,
@@ -40,6 +42,7 @@ import {
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
+  NOTICE_LINE_LENGTH,
   type NoticeInput,
   type AgendaCreate,
   AgendaCreateSchema,
@@ -70,6 +73,8 @@ import {
   type AskLineage,
   type AskTarget,
 } from '../v2/index.ts';
+
+export { checkNoticeWords, noticeWordFaults } from './notice-words.ts';
 
 const NOW = '2026-12-08T12:00:00.000Z';
 
@@ -118,10 +123,12 @@ export class StubAsksV2Store {
   readonly answers: AskAnswerV2[] = [];
   readonly answered: StubAnswered[] = [];
   readonly sources = new Map<string, AskSourceV2>();
-  readonly tellers = new Set<string>(['vault', 'accounts']);
+  readonly tellers = new Set<string>(['vault', 'accounts', 'board']);
   readonly told = new Set<string>();
   /** Who started whom: sub-ferret → its lead. */
   readonly leads = new Map<string, string>();
+  /** `true` only in a test about HIDING words: it raises what no part may say, to prove that a ferret never reads it. */
+  anyWords = false;
   seq = 0;
   version = 0;
   clock = 0;
@@ -172,6 +179,8 @@ export class StubAsksV2 implements AsksApiV2 {
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
     const by = this.#by(meta, 'raise');
     checkRaiseAuthority(parsed, by, this.#caller);
+    // Every plugin's tests raise through this stub, so a notice the owner could not understand fails where it is written.
+    if (parsed.raisedBy === 'daemon' && !this.#store.anyWords) checkNoticeWords(parsed);
     if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     const store = this.#store;
@@ -213,7 +222,7 @@ export class StubAsksV2 implements AsksApiV2 {
             raisedBy: parsed.raisedBy,
             raiser: by,
             at: store.at(),
-            summary: parsed.why.slice(0, 160),
+            summary: clipAtWord(parsed.why, NOTICE_LINE_LENGTH),
             why: parsed.why,
             ...(parsed.recommendation === undefined ? {} : { recommendation: parsed.recommendation }),
             ...(parsed.context === undefined ? {} : { context: parsed.context }),
@@ -233,7 +242,7 @@ export class StubAsksV2 implements AsksApiV2 {
       ...held.full,
       title: parsed.title,
       why: parsed.why,
-      summary: parsed.why.slice(0, 160),
+      summary: clipAtWord(parsed.why, NOTICE_LINE_LENGTH),
       urgency: parsed.urgency,
       ...(parsed.context === undefined ? {} : { context: parsed.context }),
     };
@@ -1187,9 +1196,12 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
     });
 
     test('a row is a summary of at most 512 bytes, with its ^A reference', async () => {
-      const { api, input } = await make();
-      await api.raise(input(1, { title: 'T'.repeat(240), why: 'W'.repeat(2_000) }), { requestId: 'r1' });
-      const [row] = (await api.find({})).rows;
+      const { fixture, input, ferret } = await make();
+      // A ferret's own words may be this long; a notice of the daemon's never is (`checkNoticeWords`).
+      const own = fixture.view(ferret);
+      const long = { title: 'T'.repeat(240), why: 'W'.repeat(2_000), raisedBy: 'agent', from: ferret } as const;
+      await own.raise(input(1, long), { requestId: 'r1' });
+      const [row] = (await own.find({})).rows;
       expect(Buffer.byteLength(JSON.stringify(row))).toBeLessThanOrEqual(512);
       expect(row?.ref).toBe(`^${row?.id}`);
     });

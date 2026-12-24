@@ -34,8 +34,8 @@
  * VERIFY AND QUICK FIX (E11), both between the reviewers' verdicts and the judge (`verifyStage`, `quickFixStage`): every code-reading
  * finding gets a verifier (a fresh ferret, `verify.ts`) and an unfinished one is a pending review, so nothing is judged while it
  * runs; a quick fixer (`quick-fix.ts`) runs the spec's own tools at most once per round, and the push it leaves moves the head, which
- * voids the verdicts the usual way. A TRIP (`breaker.ts`) moves the task to `stalled` (or `failed` for the deadline), raises ONE
- * Inbox item with the owner's four choices and tells the lead; all three are outbox parts, retried until each lands.
+ * voids the verdicts the usual way. A TRIP (`breaker.ts`) moves the task to `stalled` (or `failed` for the deadline) and tells the lead;
+ * for a stalled task the owner-items reconcile raises ONE agenda item with the choices offered (three: More rounds, New spec, Drop it; Split is stored, never offered). Both parts are outbox parts, retried until each lands.
  *
  * WHAT IT NEVER DOES: arm auto-merge (a pass tells the LEAD, who may merge only with the owner's topic grant, Part M), merge,
  * rule on a finding, or move a task but through the Board's port. A fact it cannot read means DO NOT JUDGE this round: an
@@ -56,6 +56,7 @@ import {
   readMakeSpec,
   stepBackLine,
 } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
@@ -69,7 +70,7 @@ import {
   unsettledChecks,
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
-import { stoppedWhen, tripAsk, tripKey, tripOutcome } from './breaker.ts';
+import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
 import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
@@ -80,7 +81,6 @@ import type {
   RoundCommands,
   RoundFerrets,
   RoundGit,
-  RoundInbox,
   RoundLimits,
   RoundWake,
   TaskFacts,
@@ -106,7 +106,6 @@ export interface RunnerDeps {
   readonly git: RoundGit;
   readonly ci: RoundCi;
   readonly commands: RoundCommands;
-  readonly inbox: RoundInbox;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
   readonly nowMs: () => number;
@@ -128,6 +127,9 @@ const problemsLine = (problems: readonly string[]): string => problems.join('; '
 
 /** How long a line the lead's inbox keeps refusing is tried before it is given up (the board note alone stands). */
 const OUTBOX_GIVE_UP_MS = 24 * 60 * 60_000;
+
+/** What `stale` answers when the lead is not known yet (the records are still loading): the entry is neither told nor voided. */
+const LEAD_NOT_KNOWN: unique symbol = Symbol('lead-not-known');
 
 /** A short, stable key for a line of words (an outbox kind is a key, not the text). */
 const shortKey = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
@@ -155,7 +157,7 @@ const epochOf = (step: Step): Epoch => ({
   spec: step.digest,
 });
 
-/** The outbox row that tells a trip: the Board's stage move, the Inbox item, then the lead (delivered in that order). */
+/** The outbox row that tells a trip: the Board's stage move, then the lead (the owner's item is raised by the owner-items reconcile, not here). */
 const tripLine = (at: Pick<OutboxEntry, 'round' | 'visit' | 'recipient'>, trip: BreakerTrip): OutboxEntry => {
   const outcome = tripOutcome(trip);
   return {
@@ -329,8 +331,10 @@ export class RoundRunner {
     const { board, ferrets, rounds } = this.deps;
     const facts = await board.facts(run.task);
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
-    if (!(await ferrets.leadExists(run.lead)))
-      return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
+    // Gone only in a complete roster; a lead not known yet (a restart still loading its records) leaves the run exactly as it is.
+    const standing = await ferrets.leadStanding(run.lead);
+    if (standing === 'unknown') return;
+    if (standing === 'gone') return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
       // Built by somebody else's hand (a lead's move, the watcher): the run is COMPLETED from outside. It is never a judged pass, and a merge proof reads only the judge's.
       return await this.end(
@@ -445,7 +449,7 @@ export class RoundRunner {
   }
 
   /** Why an entry is no longer worth telling, or `undefined` when it still is. */
-  private async stale(entry: PendingEntry): Promise<string | undefined> {
+  private async stale(entry: PendingEntry): Promise<string | typeof LEAD_NOT_KNOWN | undefined> {
     if (this.deps.nowMs() - entry.createdAt > OUTBOX_GIVE_UP_MS) return 'it was not delivered within a day';
     // A stored decision is told whatever the run does next. A wait or a wake is about a moment: gone with the moment.
     if (!entry.terminal) {
@@ -458,16 +462,19 @@ export class RoundRunner {
     const { message } = entry;
     if (message.type === 'text' && !message.wake) return undefined;
     // The lead is told while it exists; a reviewer while it lives.
-    const gone =
-      entry.recipient === entry.lead
-        ? !(await this.deps.ferrets.leadExists(entry.recipient))
-        : (await this.deps.ferrets.standing(entry.recipient)) !== 'live';
-    return gone ? `${entry.recipient} is gone` : undefined;
+    if (entry.recipient === entry.lead) {
+      const standing = await this.deps.ferrets.leadStanding(entry.recipient);
+      if (standing === 'unknown') return LEAD_NOT_KNOWN;
+      return standing === 'gone' ? `${entry.recipient} is gone` : undefined;
+    }
+    return (await this.deps.ferrets.standing(entry.recipient)) !== 'live' ? `${entry.recipient} is gone` : undefined;
   }
 
   private async deliver(entry: PendingEntry): Promise<void> {
     const { ledger, board, wake } = this.deps;
     const why = await this.stale(entry);
+    // The lead is not known yet (a restart still loading its records): the entry stays owed, untouched, for the next tick.
+    if (why === LEAD_NOT_KNOWN) return;
     if (why !== undefined) return await ledger.progress(entry, { voided: why });
     const { message } = entry;
     let text = message.type === 'text' ? message.text : '';
@@ -488,10 +495,10 @@ export class RoundRunner {
       text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if (message.type === 'trip') {
-      // The Board moves first, and what it answered is KEPT at once (its own part of the row, apart from the Inbox): a retry then
-      // never asks the Board again, so it can neither lose the hold nor put it back after the owner's disposition. The owner's item
-      // follows, raised once (its key names the task, run and round: the Inbox answers a repeat with the item it holds). A refusal
-      // throws and the row is tried again from where it stopped.
+      // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
+      // again, so it can neither lose the hold nor put it back after the owner's disposition. The OWNER'S ITEM is not raised here: the
+      // owner-items reconcile raises it while the Board's hold stands (the task is the truth, the item its picture), so this row only
+      // moves the task and tells the lead. A refusal throws and the row is tried again from where it stopped.
       const key = tripKey(entry.task, entry.generation, entry.round);
       let built = entry.built;
       if (built === null) {
@@ -500,15 +507,6 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
-      const ask = tripAsk({
-        task: entry.task,
-        generation: entry.generation,
-        round: entry.round,
-        outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
-        choices: message.choices,
-        board: JSON.parse(built) as { moved: boolean; reason?: string },
-      });
-      await this.deps.inbox.raise(ask);
       text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if ((message.type !== 'text' || message.note) && !entry.noted) {
@@ -528,10 +526,12 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'trip' }>,
   ): string {
-    const board = moved.moved
-      ? `${entry.task} is now ${message.stage}${message.stage === 'stalled' ? ', held for the owner: only the owner sends it back to work' : ''}.`
-      : `${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself.`;
-    return `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text} ${board} The owner has one Inbox item with the choices (${message.choices.join(' | ')}); do not start the rounds again until they answer.`;
+    const head = `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text}`;
+    if (!moved.moved)
+      return `${head} ${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself. Nobody was asked: the owner has no item for this, so tell him yourself what you need.`;
+    if (message.stage === 'stalled')
+      return `${head} ${entry.task} is now stalled, held for the owner: only the owner sends it back to work. The owner has one item on his agenda with three choices (More rounds | New spec | Drop it); do not start the rounds again until he answers, and you are told what he chose.`;
+    return `${head} ${entry.task} is now ${message.stage}: the task failed on its deadline. Nobody was asked and no item was raised: you decide what comes next (tell the owner, or write a new spec).`;
   }
 
   private passText(
@@ -551,7 +551,7 @@ export class RoundRunner {
     const verify =
       message.unverified === 0
         ? ''
-        : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`fy round show ${entry.task}\`.`;
+        : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
     return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}`;
   }
 
@@ -1218,7 +1218,7 @@ export class RoundRunner {
     );
   }
 
-  /** The breaker tripped: ONE decision that ends the run and owes the Board, the owner's Inbox and the lead (see `tripLine`). */
+  /** The breaker tripped: ONE decision that ends the run and owes the Board and the lead (the owner-items reconcile raises the owner's item for a stalled task) (see `tripLine`). */
   private async tripped(step: Step, visit: number, trip: BreakerTrip): Promise<void> {
     const epoch = epochOf(step);
     if (step.round.state !== 'closed' && !(await this.holds(epoch))) return;

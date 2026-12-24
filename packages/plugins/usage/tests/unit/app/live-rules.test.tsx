@@ -142,8 +142,27 @@ describe('usage#0 pages keep today’s pace while a ferret runs, the event feed 
       return calls;
     };
     expect(await reads('working', true)).toBeGreaterThanOrEqual(2);
-    // The first read and the one the event asked for (2.5 s later); then the minute.
-    expect(await reads('stopped', true)).toBe(2);
+    // The first read, the one the event asked for (2.5 s later) and, because that one found nothing new, the confirm read 3 s after it
+    // (the daemon may not have re-read the file yet); then the minute.
+    expect(await reads('stopped', true)).toBe(3);
+  });
+
+  it('the Info card: answers that differ ONLY by the moment they were computed are not a change, so the confirm read follows an event read (red before: computedAt made every read "changed")', async () => {
+    let calls = 0;
+    const feed = withFeed({
+      call: async () => {
+        calls += 1;
+        // A new computedAt on every read, as the daemon sends it; the figures stay the same.
+        return { ...cost('stopped'), computedAt: new Date(Date.UTC(2026, 11, 21, 10, 0, calls)).toISOString() };
+      },
+    });
+    const Card = () => <p>{useLiveSpend(feed.client, 'f1').kind}</p>;
+    const view = await mountOpened(<Card />);
+    feed.fire();
+    await page.wait(8_000);
+    await view.unmount();
+    // The first read, the one the event asked for, and the confirm read after it: three, the same as when the moment never changed.
+    expect(calls).toBe(3);
   });
 
   it('the Info card on an OLDER daemon (the feed is live, no event ever comes): never slower than today, so an idle card still reads every 10 s', async () => {
@@ -219,9 +238,125 @@ describe('usage#0 the Insights overview', () => {
       await page.wait(5_000);
     }
     await view.unmount();
-    // 40 s of events: not one more whole read, and the running line was read again (never more than its allowance).
+    // 40 s of events: not one more whole read, and the running line was read again (at most one read in 5 s, the loop's own gap).
     expect(count(client, 'GET /v1/usage/insights')).toBe(whole);
     expect(count(client, 'GET /v1/usage/cost')).toBeGreaterThan(running);
+  });
+
+  it('HIDDEN: the daemon speaks every 2.5 s for a minute (the most it ever does) and the "Running now" line is not read once in a hidden tab (the count while shown is the HARD CEILING case below)', async () => {
+    const { client, feed, view } = await overview();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await page.wait(6_000);
+    const hiddenFrom = count(client, 'GET /v1/usage/cost');
+    for (let n = 0; n < 24; n += 1) {
+      feed.fire();
+      await page.wait(2_500);
+    }
+    await view.unmount();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    expect(count(client, 'GET /v1/usage/cost') - hiddenFrom).toBe(0);
+  });
+
+  describe('the "Running now" line as the answer moves', () => {
+    /** The daemon's answer with a spend that the test moves; the time it was computed moves on every read, as the daemon's does. */
+    const moving = () => {
+      const state = { micros: 1_000_000, reads: 0 };
+      const answer = (): LiveCost => {
+        state.reads += 1;
+        const figure = { usdMicros: state.micros, calls: 1, unpricedCalls: 0 };
+        const base = cost('working');
+        return {
+          ...base,
+          computedAt: new Date(Date.UTC(2026, 11, 21, 10, 0, state.reads)).toISOString(),
+          windows: { '1h': figure, '24h': figure, '7d': figure },
+          sessions: base.sessions.map(session => ({
+            ...session,
+            windows: { '1h': figure, '24h': figure, '7d': figure },
+            total: figure,
+          })),
+        };
+      };
+      const client = fakeClient({ 'GET /v1/usage/insights': () => rawResponse([]), 'GET /v1/usage/cost': answer });
+      return { client, state };
+    };
+    const mountOverview = async (client: ReturnType<typeof fakeClient>) => {
+      const feed = withFeed(client);
+      const view = await mountOpened(
+        <GlobalAnalyticsPage
+          connection={daemonConnection({ daemonId: 'daemon-a' })}
+          client={feed.client}
+          onNavigate={() => undefined}
+          now={() => new Date('2026-12-21T10:00:00.000Z')}
+          initialQuery={null}
+        />,
+      );
+      await page.wait(200);
+      return { feed, view };
+    };
+    const costCalls = (client: ReturnType<typeof fakeClient>): number =>
+      client.calls.filter(call => call.route === 'GET /v1/usage/cost').length;
+
+    it('the compare keeps the last answer OUTSIDE the state: a number that moved once, then an event with the same number, is read twice (the read and its confirm), not once', async () => {
+      const { client, state } = moving();
+      const { feed, view } = await mountOverview(client);
+      await page.wait(6_000);
+      state.micros = 2_000_000;
+      let from = costCalls(client);
+      feed.fire();
+      await page.wait(6_000);
+      // The number moved: one read, and it found news, so no confirm follows.
+      expect(costCalls(client) - from).toBe(1);
+      from = costCalls(client);
+      feed.fire();
+      await page.wait(12_000);
+      await view.unmount();
+      // Nothing moved but the moment the answer was computed: the read AND the confirm read after it.
+      expect(costCalls(client) - from).toBe(2);
+    });
+
+    it('HARD CEILING while the number moves on every read: events every 2.5 s for 57.5 s, at most 12 reads of the line (one in 5 s); the whole read a minute after the first adds its own', async () => {
+      const { client, state } = moving();
+      const { feed, view } = await mountOverview(client);
+      const from = costCalls(client);
+      for (let n = 0; n < 23; n += 1) {
+        state.micros += 1_000_000;
+        feed.fire();
+        await page.wait(2_500);
+      }
+      const shown = costCalls(client) - from;
+      await view.unmount();
+      expect(shown).toBeLessThanOrEqual(12);
+      expect(shown).toBeGreaterThanOrEqual(8);
+    });
+
+    it('NO JUMPING: the numbers change in place: the same line, the same open row, the same focus after the answer moved three times', async () => {
+      const { client, state } = moving();
+      const { feed, view } = await mountOverview(client);
+      await page.wait(6_000);
+      const line = document.querySelector('[data-analytics-running]');
+      expect(line).not.toBeNull();
+      const toggle = document.querySelector<HTMLElement>('[data-fold-toggle]');
+      expect(toggle).not.toBeNull();
+      toggle?.click();
+      await page.wait(300);
+      const open = document.querySelectorAll('[aria-expanded="true"]').length;
+      toggle?.focus();
+      const said = line?.textContent ?? '';
+      for (let n = 1; n <= 3; n += 1) {
+        state.micros += 1_000_000;
+        feed.fire();
+        await page.wait(6_000);
+        expect(document.querySelector('[data-analytics-running]')).toBe(line);
+        expect(document.querySelectorAll('[aria-expanded="true"]').length).toBe(open);
+        expect(document.activeElement).toBe(toggle);
+      }
+      await view.unmount();
+      // And the line really did say the new number, in the same place.
+      expect(line?.textContent ?? '').not.toBe(said);
+    });
   });
 
   it('reads on its own rhythm quietly: no read of it can raise an unlock prompt', async () => {

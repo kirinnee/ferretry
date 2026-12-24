@@ -49,6 +49,7 @@ import type { MachineRtt } from '../lib/machine-rtt.ts';
 import { keptTunnel, type TunnelCarrier } from '../lib/tunnel-switch.ts';
 import type { WebRtcDialer } from '../lib/webrtc-carrier.ts';
 import { deferredSocket } from './deferred-socket.ts';
+import { ProvingPlaces } from './proving-places.ts';
 import type { CarrierDropLog } from '../lib/carrier-drops.ts';
 import {
   type CarriedChoice,
@@ -185,6 +186,8 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
    * and WebRTC's signalling. `undefined` while no half of Connections holds a client for that machine.
    */
   readonly introduce?: (daemonId: string) => IntroducerRequest | undefined;
+  /** The pairing's record as it is stored now: a transport is made once per page, and a rewalk reads it again. */
+  readonly stored?: (daemonId: string) => PairedDaemon | undefined;
   /** Told a tunnel a lookup found, so the stored set keeps it for the next load (R635). */
   readonly learned?: (daemonId: string, tunnel: TunnelCarrier) => void;
   /** Whether the machine itself said its tunnel is switched off — the reason "Tunnel only" names first. */
@@ -475,8 +478,13 @@ export class CarrierRouter {
   readonly #stopped = new Map<string, StoppedCarrier>();
   /** The race being run for each machine now. */
   readonly #racing = new Map<string, RaceFlight>();
+  /** The walks each machine's own sessions are on that no carrier has answered yet: what "Connecting…" is said from. */
+  readonly #searching = new Map<string, Set<WalkPlan>>();
   readonly #listeners = new Set<() => void>();
+  /** Each machine's record as it was stored at its last rewalk: a transport keeps the one it was made with. */
+  readonly #records = new Map<string, PairedDaemon>();
   readonly #dial: (url: string) => ReturnType<ReturnType<typeof createBrowserRelayDial>>;
+  readonly #places: ProvingPlaces;
 
   /**
    * The hosted address once the directory answered, only to LABEL a published relay as Ferretry's. The wire names no
@@ -495,6 +503,7 @@ export class CarrierRouter {
 
   constructor(private readonly deps: CarrierRouterDependencies) {
     this.#dial = createBrowserRelayDial({ openSocket: deps.openSocket, after: deps.after });
+    this.#places = new ProvingPlaces(deps);
     this.#labelled = deps.hostedRelay().then(
       url => {
         this.#hostedLabel = url;
@@ -512,8 +521,21 @@ export class CarrierRouter {
       id: 'connections',
       order: 0,
       dial: daemon => this.dial(daemon),
-      control: { paths: CONTROL_PATHS, dial: daemon => this.control(daemon) },
+      control: {
+        paths: CONTROL_PATHS,
+        dial: daemon => this.control(daemon),
+        shares: daemon => this.#onIntroducersOnly(daemon.daemon),
+      },
     };
+  }
+
+  /** Whether this page holds sessions to the machine and each of them travels its own address or a relay. */
+  #onIntroducersOnly(daemonId: string): boolean {
+    const live = [...(this.#entries.get(daemonId)?.live ?? [])];
+    return (
+      live.length > 0 &&
+      live.every(({ choice }) => choice.ok && (choice.method.kind === 'relay' || choice.method.kind === 'direct'))
+    );
   }
 
   /**
@@ -533,6 +555,23 @@ export class CarrierRouter {
   /** What the walks measured for this daemon, or `undefined` before anything has been carried. */
   choice(daemonId: string): ConnectionChoice | undefined {
     return this.#entries.get(daemonId)?.choice;
+  }
+
+  /** Nothing has carried yet and a walk is looking: "connecting", as opposed to never having tried. */
+  connecting(daemonId: string): boolean {
+    return this.choice(daemonId) === undefined && this.#searching.has(daemonId);
+  }
+
+  #searches(daemonId: string, plan: WalkPlan, looking: boolean): void {
+    const before = this.connecting(daemonId);
+    if (looking) this.#searching.set(daemonId, (this.#searching.get(daemonId) ?? new Set<WalkPlan>()).add(plan));
+    else this.#forgetSearch(daemonId, plan);
+    if (this.connecting(daemonId) !== before) this.#announce();
+  }
+
+  #forgetSearch(daemonId: string, plan: WalkPlan): void {
+    const walks = this.#searching.get(daemonId);
+    if (walks?.delete(plan) === true && walks.size === 0) this.#searching.delete(daemonId);
   }
 
   /**
@@ -555,6 +594,10 @@ export class CarrierRouter {
       lookup: entry.lookup,
     });
     this.#forgetWinner(daemonId);
+    // A page that is open keeps the ways it was opened with; from here on it walks the ones stored now (a new tunnel).
+    const stored = this.deps.stored?.(daemonId);
+    if (stored !== undefined) this.#records.set(daemonId, stored);
+    // Also said when a page moves to a new tunnel: the session layer knows its own fences by these exact words.
     entry.generation.end(PREFERENCE_CHANGED_REASON);
     // A peer connection found under the old preference is not kept open for a person who may have just excluded it.
     this.deps.webrtc?.release(daemonId);
@@ -563,6 +606,7 @@ export class CarrierRouter {
 
   /** The pairing went away: nothing about it is kept, and everything it holds or is still dialling ends. */
   clearDaemon(daemonId: string): void {
+    this.#records.delete(daemonId);
     const entry = this.#entries.get(daemonId);
     if (entry === undefined) return;
     this.#entries.delete(daemonId);
@@ -581,8 +625,9 @@ export class CarrierRouter {
   }
 
   /** A dial for one session to this daemon, over the preference's walk. */
-  dial(daemon: PairedDaemon): CarrierDial {
+  dial(paired: PairedDaemon): CarrierDial {
     return events => {
+      const daemon = this.#stored(paired);
       // The preference is read once per session, so one walk never mixes two.
       const plan = this.#plan(daemon.daemon);
       const entry = this.#entry(daemon);
@@ -596,8 +641,9 @@ export class CarrierRouter {
   }
 
   /** A dial for a carrier-control session: the introducers only, and no winner remembered (R634). */
-  control(daemon: PairedDaemon): CarrierDial {
+  control(paired: PairedDaemon): CarrierDial {
     return events => {
+      const daemon = this.#stored(paired);
       const plan = this.#plan(daemon.daemon);
       const entry = this.#entry(daemon);
       return walkingDial(
@@ -607,6 +653,12 @@ export class CarrierRouter {
         this.#scope(daemon.daemon, entry),
       )(events);
     };
+  }
+
+  /** This walk's record: the one read at the last rewalk while it is still the same pairing, else the transport's own. */
+  #stored(paired: PairedDaemon): PairedDaemon {
+    const now = this.#records.get(paired.daemon);
+    return now?.deviceId === paired.deviceId && now.address === paired.address ? now : paired;
   }
 
   #preference(daemonId: string): CarrierPreference {
@@ -735,7 +787,8 @@ export class CarrierRouter {
     if (url === null) return { kind: 'untried', method, detail: 'this daemon fingerprint cannot address a session' };
     const leg: WalkLeg = {
       method,
-      open: () => this.#dial(url),
+      // The relay counts by daemon, not by address, and refuses in words: only a direct or tunnel address has places.
+      open: () => (method.kind === 'relay' ? this.#dial(url) : this.#places.dial(url, () => this.#dial(url))),
       // A tunnel is a remote carrier like the relay, not a LAN address: it gets the direct cap, never the 4 s direct floor.
       deadlineMs:
         method.kind === 'relay'
@@ -1108,6 +1161,8 @@ export class CarrierRouter {
         this.deps.health?.answered(daemonId);
         this.deps.drops?.reconnected(daemonId);
         if (!decides) return undefined;
+        // This walk found its carrier. Not announced here: the choice below is what the screens read next.
+        this.#forgetSearch(daemonId, plan);
         // Under the unchosen default the only direct leg is the fallback: the relay did not carry this session.
         // With no relay known at all (switched off, none advertised) the direct address is simply the connection: it
         // stands in for nothing that was ever offered, so no line says a relay failed. A relay that is ON but whose
@@ -1152,9 +1207,11 @@ export class CarrierRouter {
       ended: () => {
         plan.over = true;
         plan.leads?.settle();
+        if (decides) this.#searches(daemonId, plan, false);
       },
       started: () => {
         delete plan.over;
+        if (decides) this.#searches(daemonId, plan, true);
       },
       exhausted: (failures: readonly LegFailure[]) => {
         plan.leads?.settle();

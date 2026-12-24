@@ -1,7 +1,7 @@
 /**
  * THE ONE SEAM TO THE ASK READS (G1): every read the Agenda screens make is a function here, and nothing else in this half
- * knows a route, a query string or a page shape. They are the daemon's three GET routes (`GET /v1/agenda/asks` and `…/:ask`), each a pass-through of the v2
- * `find` and `show` (the item view's `child` reads are PAUSED). A2's summary rows and `since=` deltas plug in
+ * knows a route, a query string or a page shape. They are the daemon's GET routes (`GET /v1/agenda/asks`, `…/:ask` and the ask's `…/tabs`), each a pass-through of the v2
+ * `find`, `show` and `child`. A2's summary rows and `since=` deltas plug in
  * HERE (a `sinceVersion` argument of {@link readAskPage}, the page's `reset`), and nowhere else.
  *
  * The list is a held read (`keep: true`): the page is held on this device, asked for again with its etag (`304` when nothing
@@ -11,16 +11,21 @@
 
 import { peekHeld, type HeldReadInit } from '@ferretry/kernel/manifest';
 import {
+  AGENDA_CHILD_PAGE,
   AGENDA_FIRST_PAGE,
   AskFullSchema,
   type AskFull,
   type AskRowsPage,
   AskRowsPageSchema,
+  type AskTabsPage,
+  AskTabsPageSchema,
 } from '../../contract/index.ts';
 import { agendaCall, agendaHeldRead, type AgendaCall } from './agenda-call.ts';
+import { type AskTabText, joinTabs } from './ask-view.ts';
 
 export const ASK_LIST = 'GET /v1/agenda/asks';
 export const ASK_ONE = 'GET /v1/agenda/asks/:ask';
+const ASK_CHILD = 'GET /v1/agenda/asks/:ask/:child';
 
 /** The ask states a Find reads; `open` is the default. */
 type AskStateName = 'open' | 'answered' | 'dismissed' | 'archived';
@@ -93,3 +98,24 @@ export const peekAskPage = async (
 /** One whole ask. */
 export const readAsk = async (client: AgendaCall, ask: string): Promise<AskFull> =>
   AskFullSchema.parse(await agendaCall(client, ASK_ONE, { params: { ask } })) as AskFull;
+
+/** The most tab pages one ask is read for: an ask holds at most 200,000 characters of tabs, which is one page of the daemon's. */
+const TAB_PAGES = 6;
+
+/** The ferret's own tabs of one ask, whole and in order. */
+export const readAskTabs = async (client: AgendaCall, ask: string): Promise<readonly AskTabText[]> => {
+  const rows: AskTabsPage['rows'] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < TAB_PAGES; page += 1) {
+    const read = AskTabsPageSchema.parse(
+      await agendaCall(client, ASK_CHILD, {
+        params: { ask, child: 'tabs' },
+        query: { limit: String(AGENDA_CHILD_PAGE), ...(cursor === undefined ? {} : { cursor }) },
+      }),
+    );
+    rows.push(...read.rows);
+    if (read.next === null) break;
+    cursor = read.next;
+  }
+  return joinTabs(rows);
+};

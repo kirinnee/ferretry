@@ -9,7 +9,9 @@ import { config } from '@ferretry/kernel/host';
 import type { Needer } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { AsksPortV2, RequestRaiseSchema } from '../../../contract/v2/index.ts';
+import { checkNoticeWords } from '../../../contract/testing/notice-words.ts';
 import asks from '../../../daemon/index.ts';
+import { HELD_CHANGE_KEY_PREFIX } from '../../../daemon/lib/topics/held-change.ts';
 import { ownerAdmission } from '../../support/daemon/owner-admission.ts';
 
 const kernel: Needer = { id: 'kernel', permissions: {}, ownedSecretReferences: () => new Set() };
@@ -119,4 +121,62 @@ test('an edit that was decided and is made again is a NEW Request: the one the d
     state: 'open',
     raiseKey: expect.stringMatching(/^config-held:[0-9a-f]{24}\.1$/u),
   });
+});
+
+test('the machine refuses an answer to a held change under the very prefix the kernel raises it with', () => {
+  expect(HELD_CHANGE_KEY_PREFIX).toBe(config.HELD_KEY_PREFIX);
+});
+
+test('the Request for a held edit reads well with the worst input: a long path, a removal, several sentences, an unknown ferret', () => {
+  const longPath = 'plugins/a-plugin-with-a-very-long-folder-name/a-configuration-file-with-a-very-long-name.yaml';
+  for (const edit of [
+    { ...held('e1'), path: longPath },
+    { ...held('e2'), removal: true },
+    {
+      ...held('e3'),
+      sentences: ['raises the limit from 5 to 50', 'turns voice on', 'lets any ferret use the browser'],
+    },
+  ]) {
+    const input = config.heldRequestOf(edit, { ferret: 'mxko2u9z-c3d4b16d' });
+    expect(input.title.length).toBeLessThanOrEqual(50);
+    checkNoticeWords({ title: input.title, why: input.premise, context: input.context });
+  }
+  // A spend change says what it allows ABOVE the button: its first changes, then that nothing changes until it is allowed.
+  const spend = ['trigger', 'hard'].flatMap(level =>
+    ['alpha', 'beta'].map(login =>
+      level === 'trigger'
+        ? `Login ${login}: no new ferrets start once $50.00 a day is spent (was $5.00)`
+        : `Login ${login}: everything on it stops once $100.00 a week is spent (was $10.00)`,
+    ),
+  );
+  const budget = config.heldRequestOf({ ...held('e4'), path: 'usage.yaml', sentences: spend }, { ferret: 'wren' });
+  expect(RequestRaiseSchema.parse(budget).premise).toBe(budget.premise);
+  expect(budget.premise.split('\n')).toEqual([
+    'Login alpha: no new ferrets start once $50.00 a day is spent (was $5.00).',
+    'Login beta: no new ferrets start once $50.00 a day is spent (was $5.00).',
+    'Login alpha: everything on it stops once $100.00 a week is spent (was $10.00).',
+    'and 1 more, listed below.',
+    'Nothing changes until you allow it.',
+  ]);
+  expect(budget.round.action.why).toBe('Allow it only if you meant it.');
+  checkNoticeWords({ title: budget.title, why: budget.premise, context: budget.context });
+  // Three changes of the greatest length (a long login id, the widest amounts): none fits a line, so none is cut: they are counted.
+  const widest = ['a', 'b', 'c'].map(
+    letter =>
+      `Login ${letter.repeat(60)}-long-login-name: everything on it stops once $99999999999.99 a week is spent (was $88888888888.88)`,
+  );
+  const longest = config.heldRequestOf({ ...held('e5'), path: 'usage.yaml', sentences: widest }, { ferret: 'wren' });
+  expect(RequestRaiseSchema.parse(longest).premise).toBe(longest.premise);
+  expect(longest.premise).toBe('3 changes, listed below.\nNothing changes until you allow it.');
+  expect(longest.context).toContain(widest[0] as string);
+  checkNoticeWords({ title: longest.title, why: longest.premise, context: longest.context });
+  // Three that fit are shown whole, amounts included, however wide the amounts.
+  const wide = ['a', 'b', 'c'].map(
+    letter => `Login ${letter}: everything on it stops once $99999999999.99 a week is spent (was $88888888888.88)`,
+  );
+  const fitting = config.heldRequestOf({ ...held('e6'), path: 'usage.yaml', sentences: wide }, { ferret: 'wren' });
+  expect(RequestRaiseSchema.parse(fitting).premise).toBe(fitting.premise);
+  expect(fitting.premise.split('\n').slice(0, 3)).toEqual(wide.map(line => `${line}.`));
+  checkNoticeWords({ title: fitting.title, why: fitting.premise, context: fitting.context });
+  expect(config.heldRequestOf({ ...held('e1'), path: longPath }).title).toBe('Allow a change to a settings file?');
 });

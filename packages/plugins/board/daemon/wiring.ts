@@ -69,6 +69,7 @@ import {
   TaskStartRefused,
   type FerretRoster,
   LivenessActivityDeriver,
+  ferretStartOf,
   startOnTask,
   type StartOnTaskPorts,
   BoardError,
@@ -80,6 +81,7 @@ import {
 } from './lib/board/index.ts';
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
+import { ownNoteLine } from './lib/board/own-note-line.ts';
 import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
@@ -351,9 +353,20 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     host: service,
     asks,
     projectName: async project => (await projectBoards.project(project))?.name ?? project,
+    // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
+    dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
+    note: async (task, text, requestId) => {
+      await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
+    },
   });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
-  const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
+  const work = new WorkService(
+    workPorts,
+    service,
+    (task, caller) => specs.service.topicWord(task, caller),
+    // A task a helper holds under his ask could not start after the triage: its holder is told why.
+    async (task, holder, sentence) => await messages.send(holder, sentence, `board-start-refused-${task.id}`),
+  );
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const outcomes = new WorkOutcomes(workPorts, service);
 
@@ -368,6 +381,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
+    heldIn: async id => {
+      const held = await service.heldInNew(id);
+      // A task only assigned waits on nothing: the first turn speaks of New only when his ask is not triaged yet or needs its spec.
+      return held?.kind === 'waits' ? undefined : held?.sentence;
+    },
     mergeTargetOf: async id => await stack.mergeTarget(id),
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);
@@ -383,12 +401,18 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // Ferrets has no `kill_failed` state: a pane that would not stop reads as stopped (GAP).
     stuck: async () => new Map(),
     exclusive: async (id, work) => await serial.run(`board:start:${id}`, work),
-    start: async ({ card: task, folder, name, prompt }) => {
+    start: async ({ card: task, folder, title, prompt }) => {
       // Only the owner reaches this (`startOnTask` refuses any other caller before the port is asked), so it is a person's start.
       // The dependency admission runs BEFORE the launch (a blocked task launches nothing); the assignment re-judges it in its write.
       await service.requireHandOver(task.id);
-      const started = await ferrets.start({ folder, name, prompt, by: 'board' }, PERSON_ORIGIN);
-      if (!started.ok) throw new TaskStartRefused(started.error.reason);
+      // The task's title is the session's TITLE (free-form, cut to its 120): no callsign is asked for, so the ferret gets a free name
+      // and a title with a space, an emoji or a twin on another task starts.
+      const started = await ferrets.start(ferretStartOf({ folder, prompt, title }), PERSON_ORIGIN);
+      if (!started.ok) {
+        // ONE line for the log: the task and the reason, never its title.
+        kernel.log.warn(`no ferret started on ${task.id}: ${started.error.reason}`);
+        throw new TaskStartRefused(started.error.reason);
+      }
       const ferret = started.value;
       // The new ferret holds the task from the first turn: assigned as the owner's act, and its focus.
       await service
@@ -401,6 +425,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
           throw error;
         });
       await focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
+      // His Start IS the work starting, as a start by a ferret is: a task nobody triaged takes the quick path (his own untriaged ask
+      // stays in New and the ferret is told). Best effort: the ferret is already running on the task.
+      await work.quickStart(task.id, { kind: 'ferret', ferret }).catch(() => null);
       return { ferret, status: 'started' as const };
     },
     recall: key => startResults.get(key),
@@ -547,6 +574,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
 
   // ── a started ferret's task (Ferrets' `ferret.started`; today's SessionCards) ───────────────────────────────
+  // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
+  const tellFerret = async (ferret: string, message: string, key: string): Promise<void> => {
+    await messages.send(ferret, message, `board-${key}`);
+  };
   const ferretTasks = new FerretTasks({
     board: service,
     work,
@@ -564,8 +595,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     focus,
     diagnostics,
     bin: 'fy',
+    tell: tellFerret,
   });
-  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log);
+  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
 
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
@@ -713,7 +745,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     lines: async ferret => {
       const held = await heldBy(ferret);
       if (held.length === 0) return [];
-      return held.map(task => {
+      const note = ownNoteLine(ferret, held);
+      const tasks = held.map(task => {
         const lane = workLaneName(task.laneId);
         const pr = prOf(prHistory(task));
         return {
@@ -724,6 +757,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
           ...(pr === undefined ? {} : { pr }),
         };
       });
+      return note === undefined ? tasks : [...tasks, note];
     },
     heldBy,
     orphanedCards: async () => {

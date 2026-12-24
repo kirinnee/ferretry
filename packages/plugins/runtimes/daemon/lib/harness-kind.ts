@@ -93,6 +93,7 @@ const CLAUDE_ALIASES: ReadonlySet<string> = new Set(['opus', 'sonnet', 'haiku', 
  *  - `needs`: the kit members a runtime of it is refused without, to plan (`planned`) and then to launch (`launched`).
  *  - `comfort`: whether its built-in profile layers comfort settings (`kit.comfortSettings`): a saved profile of it names that component
  *    whether or not its plugin is on, so the name is known (and its runtime refused by name) rather than unreadable.
+ *  - `limitsCompactAt`: it compacts near its own window whatever larger size it is given, plugin on or off.
  *  - `documents`: where its profile's settings and instructions land (`kit.settingsFile`, `kit.importSetup.instructionsName`), for a kit that
  *    does not say, so the plan of its runtime is what it always was.
  *  - `signInCatalog`: the model catalog a SIGN-IN login of its CLI reads (its maker's; `kit.signInCatalog` says the same). Its starter model,
@@ -105,6 +106,7 @@ const KIT_FACTS = {
   claude: {
     keepsSharedState: false,
     comfort: true,
+    limitsCompactAt: false,
     signInCatalog: 'anthropic',
     documents: { settings: { file: 'settings.json', format: 'json' }, memory: 'CLAUDE.md' },
     needs: { planned: [], launched: [] },
@@ -113,6 +115,7 @@ const KIT_FACTS = {
   codex: {
     keepsSharedState: true,
     comfort: false,
+    limitsCompactAt: true,
     signInCatalog: 'openai',
     documents: { settings: { file: 'config.toml', format: 'toml' }, memory: 'AGENTS.md' },
     ownsModel: (id: string) => id.startsWith('gpt-') || id.startsWith('codex-') || /^o\d/.test(id),
@@ -124,6 +127,7 @@ const KIT_FACTS = {
     {
       readonly keepsSharedState: boolean;
       readonly comfort: boolean;
+      readonly limitsCompactAt: boolean;
       readonly signInCatalog: string;
       readonly documents: {
         readonly settings: { readonly file: string; readonly format: 'json' | 'toml' };
@@ -140,6 +144,12 @@ export const keepsSharedStateOf = (kind: HarnessKind): boolean => KIT_FACTS[kind
 
 /** Whether the built-in profile of `kind` layers comfort settings (its plugin's `kit.comfortSettings`), whether or not its plugin is on. */
 export const hasComfortOf = (kind: HarnessKind): boolean => KIT_FACTS[kind].comfort;
+
+/**
+ * Whether `kind` compacts near the window it knows itself, whatever larger size it is given: it may then be handed a size nobody can
+ * check against its model (docs/compact-at.md).
+ */
+export const limitsCompactAtOf = (kind: HarnessKind): boolean => KIT_FACTS[kind].limitsCompactAt;
 
 /** The catalog a SIGN-IN login of `kind` reads: its CLI's maker's, whether or not its plugin is on (`kit.signInCatalog` says the same). */
 export const signInCatalogOf = (kind: HarnessKind): string => KIT_FACTS[kind].signInCatalog;

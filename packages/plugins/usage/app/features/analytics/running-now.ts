@@ -194,6 +194,12 @@ export function runningScopeLine(
     : `${full} ${answered.without.join(', ')} cannot count running ferrets yet: ended ferrets only there.`;
 }
 
+/**
+ * How many characters of the running line fit in two lines on a 360 px phone (measured in a real Chrome: 80 to 87 of this line's own
+ * words; a 390 px phone takes 92). The words are chosen so that every state, with the largest numbers, stays under it.
+ */
+export const LINE_FITS = 80;
+
 /** What the running ferrets cost so far, as a sentence: "At least ~$6.80 so far.", or `null` when there is nothing to say of it. */
 const costSentence = (now: RunningNow | undefined): string | null => {
   if (now === undefined || now.ferrets === 0) return null;
@@ -202,9 +208,10 @@ const costSentence = (now: RunningNow | undefined): string | null => {
 };
 
 /**
- * ONE sentence with ONE total when the answers counted the running ferrets: "7 ferrets running: 4 are in the numbers below (striped),
- * 3 not counted yet. At least ~$6.80 so far." The ferrets of a machine that does not know the question are not in it: they are named
- * and join when they end. Without any counting machine (or none running), the old words: they join the numbers when they end.
+ * ONE sentence with ONE total when the answers counted the running ferrets: "7 ferrets running, 3 not counted yet. At least ~$6.80 so far."
+ * It never says a ferret is "in the numbers below": the boxes are read about once a minute and this line every few seconds, so it says
+ * only that they follow. The ferrets of a machine that does not know the question are not in it: they are named and join when they
+ * end. Without any counting machine (or none running), the old words: they join the numbers when they end.
  */
 export function runningNowLine(now: RunningNow | undefined, asked: number, counts?: RunningCounts): string {
   const silent = now?.silent ?? [];
@@ -212,41 +219,60 @@ export function runningNowLine(now: RunningNow | undefined, asked: number, count
   if (counts !== undefined && counts.counting > 0 && counts.running > 0) {
     const all = ferrets(counts.running);
     // What is "in the numbers" is what stands in a bar of this page: a ferret that started before the period is counted by the daemon
-    // and in no bar, so it is said apart.
+    // and in no bar, so it is said apart. Short on purpose: the whole line fits in TWO lines on a phone in every state, so a change of
+    // state moves nothing under it (docs/insights-refresh.md, "No jumping").
     const inBars = counts.counted - counts.outside;
     const rest = counts.outside - counts.before;
-    const apartWords = [
+    const every = (n: number): boolean => n === counts.running;
+    const both = counts.running === 1 ? '' : counts.running === 2 ? 'both ' : 'all ';
+    // ONLY what is NOT in the numbers is said by count. "In the numbers below" is never claimed: the boxes below are read about once a
+    // minute and this line every few seconds, so while ferrets work the two differ by a minute of spending; what the line says is true
+    // alone (the money is the daemon's own answer), and it says that the boxes follow (LAG).
+    const gaps = [
       ...(counts.before === 0
         ? []
         : [
-            `${String(counts.before)} started before this period, so ${counts.before === 1 ? 'it is' : 'they are'} not in these numbers`,
+            every(counts.before)
+              ? `${both}started before this period`
+              : `${String(counts.before)} started before this period`,
           ]),
-      ...(rest === 0
+      ...(rest === 0 ? [] : [`${String(rest)}${counts.before === 0 ? '' : ' more'} not in the numbers`]),
+      ...(counts.notCounted === 0
         ? []
-        : [`${String(rest)}${counts.before === 0 ? '' : ' more'} ${rest === 1 ? 'is' : 'are'} not in these numbers`]),
-    ].join(', ');
-    const before = counts.outside === 0 ? null : apartWords;
-    const inNumbers =
-      counts.notCounted === 0 && counts.outside === 0
-        ? counts.running === 1
-          ? 'in the numbers below (striped)'
-          : 'all in the numbers below (striped)'
-        : counts.notCounted === 0 && inBars === 0
-          ? `none in the numbers below, ${before ?? ''}`
-          : inBars === 0 && counts.outside === 0
-            ? `none in the numbers below yet, ${String(counts.notCounted)} not counted yet`
-            : [
-                inBars === 0
-                  ? 'none in the numbers below'
-                  : `${String(inBars)} ${inBars === 1 ? 'is' : 'are'} in the numbers below (striped)`,
-                ...(before === null ? [] : [before]),
-                ...(counts.notCounted === 0 ? [] : [`${String(counts.notCounted)} not counted yet`]),
-              ].join(', ');
-    const joined =
-      (counts.notCounted === 0 || inBars === 0) && counts.outside === 0
-        ? `${all} running, ${inNumbers}.`
-        : `${all} running: ${inNumbers}.`;
+        : [
+            every(counts.notCounted)
+              ? counts.running === 1
+                ? 'not counted yet'
+                : 'none counted yet'
+              : `${String(counts.notCounted)} not counted yet`,
+          ]),
+    ];
     const cost = costSentence(now);
+    const out = counts.outside + counts.notCounted;
+    const lag = inBars === 0 ? '' : ' The numbers below follow within a minute.';
+    const lower = (text: string): string =>
+      text.startsWith('~') ? text : `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+    const said = (gap: string | null, withLag: boolean): string => {
+      const head =
+        gap === null
+          ? cost === null
+            ? `${all} running.`
+            : `${all} running, ${lower(cost)}`
+          : `${all} running${gap.includes(', ') || gap.includes(': ') ? ':' : ','} ${gap}.${cost === null ? '' : ` ${cost}`}`;
+      return `${head}${withLag ? lag : ''}`;
+    };
+    const fullGap = gaps.length === 0 ? null : gaps.length === 1 ? (gaps[0] ?? null) : gaps.join(', ');
+    const shortGap = out > 0 ? `${String(out)} not in the numbers` : null;
+    // From the most to the least said: the first that fits in two lines of a 360 px phone (LINE_FITS characters), so a change of state
+    // moves nothing under the line.
+    const sayings: string[] = [
+      said(fullGap, true),
+      said(shortGap, true),
+      said(fullGap, false),
+      said(shortGap, false),
+      said(null, false),
+    ];
+    const joined = sayings.find(text => text.length <= LINE_FITS) ?? sayings[sayings.length - 1] ?? '';
     const apart =
       counts.plain.length === 0 ? '' : ` Not on ${counts.plain.join(', ')}: those join the numbers when they end.`;
     // A machine whose Insights answered but whose cost did not: its ferrets ARE counted above; only its cost so far is missing.
@@ -255,7 +281,7 @@ export function runningNowLine(now: RunningNow | undefined, asked: number, count
     const costMissing = noCost.length === 0 ? '' : ` ${noCost.join(', ')}: its cost so far is not known.`;
     const silentLine =
       noAnswer.length === 0 ? '' : ` ${noAnswer.join(', ')} did not answer, so its ferrets are not counted.`;
-    return `${joined}${cost === null ? '' : ` ${cost}`}${apart}${costMissing}${silentLine}`;
+    return `${joined}${apart}${costMissing}${silentLine}`;
   }
   if (now === undefined) return 'Running now: not known.';
   if (silent.length === asked) return 'Running now: not known, no machine answered.';

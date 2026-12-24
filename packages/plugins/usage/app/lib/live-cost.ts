@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { type CostFigure, type CostSession, costWords, type LiveCost, LiveCostSchema } from '../../contract/index.ts';
 import { usdText } from '../features/context/format.ts';
 import { feedConnected, listenFor, PacedLoop, readFailed, readOk, restingWait } from '../features/live/paced-loop.ts';
+import { sameAnswer } from '../features/live/same-answer.ts';
 import type { UsageClient } from '../shell.ts';
 
 /** How often the figures are read again while the card is open and the event feed is not connected. */
@@ -18,7 +19,7 @@ export type LiveSpend =
   | { readonly kind: 'read'; readonly cost: LiveCost; readonly own: CostSession | undefined }
   | { readonly kind: 'unavailable' };
 
-const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortSignal): Promise<LiveCost> =>
+export const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortSignal): Promise<LiveCost> =>
   LiveCostSchema.parse(
     await client.call('GET /v1/usage/cost', {
       query: { under },
@@ -45,11 +46,14 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
     if (subject === undefined) return;
     setSpend({ kind: 'loading' });
     let running = true;
-    // One loop reads for this card: the daemon's "something moved" event brings the next read forward (at most one per 2.5 s, and
-    // never over 2 % of the time spent reading). Events only make it faster: the timer is today's 10 s while a ferret runs, and a
+    let lastCost: LiveCost | undefined;
+    // One loop reads for this card: the daemon's "something moved" event brings the next read forward (at most one per 2.5 s). Events only make it faster: the timer is today's 10 s while a ferret runs, and a
     // minute only where nothing runs and the feed is connected.
+    // One small answer from a table already held: the read is not costly, and what it took on the wire (a relay can add 100 ms) must not
+    // space it out 50 times (5 s: the line said the new number 6 s after a write, measured).
     const loop = new PacedLoop({
-      costly: true,
+      // An event read that found nothing new may have come before the daemon re-read the file: one more read, a gap later.
+      confirmUnchanged: true,
       // Events only make the card FASTER: while a ferret runs the timer keeps today's 10 s, and the slow minute is for a card where
       // nothing runs.
       fallbackMs: () =>
@@ -60,10 +64,15 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
           idleMs: LIVE_COST_POLL_MS,
         }),
       read: async signal => {
+        let changed = true;
         try {
           const cost = await fetchLiveCost(client, subject, signal);
           if (signal.aborted) return readOk(false, false);
           running = cost.sessions.some(session => session.state !== 'stopped');
+          // `computedAt` differs on every read: it is not a change (comparing whole answers called every read changed, and no confirm read
+          // ever followed an event read that found the old number).
+          changed = lastCost === undefined || !sameAnswer(lastCost, cost);
+          lastCost = cost;
           setSpend(previous =>
             previous.kind === 'read' && JSON.stringify(previous.cost) === JSON.stringify(cost)
               ? previous
@@ -73,7 +82,7 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
           if (!signal.aborted) setSpend({ kind: 'unavailable' });
           return readFailed;
         }
-        return readOk(true, false);
+        return readOk(changed, false);
       },
     });
     loop.start();

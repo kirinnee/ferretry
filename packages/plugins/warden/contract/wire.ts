@@ -279,12 +279,34 @@ export function effectiveWardenConfig(file: WardenFile): WardenConfig {
  * Reads the file as written, so a default never triggers it.
  */
 export function wardenNotes(written: unknown): readonly string[] {
-  const when = (written as { autoMove?: { when?: unknown } } | null | undefined)?.autoMove?.when;
-  return Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
-    ? [
-        `autoMove.when names "${NOT_ACTIVE_TRIGGERS.join('", "')}", which is not active yet: Ferretry stops a ferret at its login's hard spend limit but does not move it, so this does nothing.`,
-      ]
-    : [];
+  const moving = (
+    written as
+      | { autoMove?: { when?: unknown; waitMinutes?: unknown; forceStopBackground?: unknown } }
+      | null
+      | undefined
+  )?.autoMove;
+  const when = moving?.when;
+  // ONE warning per file: the sentences below share it. `waitMinutes` has no reader and `forceStopBackground` stops nothing (the wiring's
+  // `stopsJobs` is false), so the Warden never stops a ferret's background jobs and does not move the ferret while they are running.
+  const jobKeys = [
+    ...(moving?.waitMinutes !== undefined && moving.waitMinutes !== DEFAULT_WARDEN_AUTO_MOVE.waitMinutes
+      ? ['how long the Warden waits for background jobs (autoMove.waitMinutes)']
+      : []),
+    ...(moving?.forceStopBackground === true ? ['stopping background jobs (autoMove.forceStopBackground)'] : []),
+  ];
+  const parts = [
+    ...(jobKeys.length === 0
+      ? []
+      : [
+          `Not in effect yet, so a change does nothing: ${jobKeys.join('; ')}. The Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running.`,
+        ]),
+    ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
+      ? [
+          `autoMove.when names "${NOT_ACTIVE_TRIGGERS.join('", "')}", which is not active yet: Ferretry stops a ferret at its login's hard spend limit but does not move it, so this does nothing.`,
+        ]
+      : []),
+  ];
+  return parts.length === 0 ? [] : [parts.join(' ')];
 }
 
 /**
@@ -683,6 +705,16 @@ export const WardenOpenNoticeSchema = z.strictObject({
 });
 export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 
+/** One of the Warden's own open notices that sits on one ferret ("Zoe is waiting on a trust prompt"). */
+export const WardenFerretNoticeSchema = z.object({
+  id: z.string().min(1),
+  ferret: FerretIdSchema,
+  title: z.string().min(1),
+  why: z.string(),
+  since: InstantSchema,
+});
+export type WardenFerretNotice = z.infer<typeof WardenFerretNoticeSchema>;
+
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
   /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
@@ -718,6 +750,11 @@ export const WardenStatusViewSchema = z.looseObject({
    * read), NEVER "none": a surface that says "no notifications" must have an array, empty or not.
    */
   notices: z.array(WardenOpenNoticeSchema).optional(),
+  /**
+   * The Warden's own OPEN notices about ferrets (owner view only), the newest 20, a flag above or not. Absent means "not read", as
+   * for `notices`. Every reader of this answer reads it loosely, so an app from before this field passes it over.
+   */
+  ferretNotices: z.array(WardenFerretNoticeSchema).optional(),
 });
 /** `POST /v1/warden/run`: `spawn` also starts a warden for what the sweep found; default off. */
 export const WardenRunRequestSchema = z.strictObject({ spawn: z.boolean().default(false) });

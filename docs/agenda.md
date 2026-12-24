@@ -15,15 +15,16 @@ task's agenda, and the owner's answer there moves the task ([board.md](board.md#
 
 **A question the owner asks is answered on the agenda too.** The owner reads the agenda, not every reply, so an answer
 given only in chat can be missed. When the owner asks a question ABOUT an open item ("[re ^A163 …] what is X?"), the
-ferret answers ON that item: `fy agenda answer A163 "<text>"` brings it back to the owner's list, in its old place, with an "Answer to your
+ferret answers ON that item, in the same `put` that rewrites it (the answer in `where`, or in `why` for a `-k info` item, or in `context`, plus an `answer:` line, for an item without `type:`; `fy agenda put A163 --file f`), which brings it back to the owner's list, in its old place, with an "Answer to your
 question" block above its own options, which stay visible and answerable. **A question item keeps its own answer shape
 until the ferret closes it with `done`**: the owner's answer rests it, waiting on the ferret ([States](#states)), and
 never closes it. The owner's reply never turns
-it into a Got it, and an answer is never a separate `--kind info` item standing in for it: tapping Got it on an info item
+it into a Got it; only the ferret finishing it does (`fy agenda done <id> --result "<what came out>"`: [Finished](#finished-is-a-got-it)). An answer is never a separate `--kind info` item standing in for it: tapping Got it on an info item
 resolves only that info item, never the question it was about. A question the owner asks about nothing in particular
 gets one `--kind info` item holding the answer (premise = the question, ask or body = the answer, readable with no chat
 open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
-answered asks for `--reason`, and the item reads as **withdrawn**, never as answered.
+answered asks for `--result` (what came out) or `--reason`: with `--reason` the item reads as **withdrawn**, never as answered; with
+`--result` it becomes a Got it whose first line says `You did not answer this: <question>`.
 
 ## The four places
 
@@ -46,8 +47,16 @@ Nothing is stored twice: every place reads what the daemon already holds.
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
   an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
-  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. An agenda row offers Got it
+  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. The approval of a
+  repository's commands says **Review** and opens the page that shows them: it is never approved unseen. **One rule decides it**
+  (`app/lib/answer-acts.ts`, replacing MCP's single case): a row gives a one-tap answer only when its raiser acts on it, an ALLOW list
+  (a ferret's own asks, and tools, warden, board, conversation's questions, git-accounts, create, each with the code that reads the
+  answer); a notice keeps Got it from anybody; every other row says **Open** (an approval or a held change: **Review**), so a raiser
+  nobody thought of gets Open, never Approve. Accounts' link-again ask keeps the ordinary Approve and Reject on its page beside its panel. An agenda row offers Got it
   (a got-it round) or Use default (a choice whose writer named a default). A form, or a choice with no default, opens its own page.
+  **Later fits every open round** (the owner, 2026-12-23: Later works on everything; it replaces "this round asks for choice; the reply is later"):
+  the owner's `later` parks a choice, a got-it and a form like any other, the round is not used up (it is the same question when it
+  comes back), and the open, etag and Request-authority checks around it stay.
   **A tap answers the round the button showed.** The row is drawn from one read of the agenda (its etag, its action type and, for
   a choice, the option "Use default" stands for). The tap reads the agenda again and, when it no longer says what was shown (the
   writer rewrote the round, changed the default or moved the etag), sends nothing and says "This changed. Open it to answer."
@@ -68,6 +77,39 @@ Nothing is stored twice: every place reads what the daemon already holds.
   `more` is a "Show more" you press. The box holds at most 200 characters (the daemon's bound). Nothing is searched on the device.
   A machine without the search (a 404, or an older search refusing `v`) says "Update its daemon"; any other refusal shows the
   daemon's own sentence.
+
+## An open ask
+
+An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an open ask (`agenda/:ferret/:ask`) is its words over **that
+ferret's real message box**, never over a text box of its own. One column, always in this order:
+
+1. **Its short topic, a clock, "…" and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
+   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), sent at once; the page then says "Back at 9:00 AM tomorrow · Change · Undo". **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One act at a time**: while an answer or a Later is on its way everything else waits, and "Back at" is said only once the machine has it. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
+2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
+3. **What I need from you**: the ask, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
+   one under the other. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
+   **Once an answer is sent the page leaves by itself**, back to where it was opened, which says "With your ferret: <answer>" (a chat shows the answer itself); a refusal or a doubt keeps the page with its sentence (there is no "Next": one click is one answer).
+4. The ferret's further tabs, closed until opened.
+
+- **How Skip and Later are shown and what they mean is the owner's, per device** (Settings › Agenda › Agenda, `lib/sort-preferences.ts`, kept in this
+  browser and sent nowhere): what a swipe left and a swipe right do (Skip, Later or nothing; today Skip and Later), what Later means when no time is picked (1 hour, 4 hours,
+  tomorrow 9 AM, or a time of day some days ahead; today tomorrow 9 AM), and whether they are swiped, in a menu or buttons. A broken value falls back to these (the owner, 2026-12-23).
+
+- **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
+- **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
+  small chip with the topic, which can be taken off for one plain message. Words
+  typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
+- **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed asks once more** ("Close it without an answer?") and sends nothing
+  before that second press; a rewrite of the item takes the question away.
+- **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
+  ask as its title.
+- A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
+- **Words that quote a part are a question** (that is what Ask writes): Send sends them as a message and the item stays open, also where Send is
+  otherwise the answer. "It is my answer" beside the box says otherwise.
+- An answer is words only: with a file or a place in the box the page says so and sends nothing. An agenda round's pick carries no
+  words either: with words in the box the page says so and offers "pick without them".
+- With no message box to draw (the machine's own ask, a stopped ferret), an answer that needs words has a small box of its own. **A
+  secret has no message box beside it**: a password typed there would go to the ferret as a message.
 
 ## Requests
 
@@ -126,6 +168,9 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
 - **No storms.** `requestPush(ref)` is the one question a pusher asks: at most one urgent push per cause (`problemKey`) per 10 minutes. Codes and
   the four loudest causes skip the cap; an ended Request is never pushed; a push the cap holds back is written on the agenda (the Log), never dropped.
 - **A risky yes needs a match.** The answer path refuses the guarded option without the typed text, before the raiser's `apply`.
+  On the item's page (and in Sort quickly, which shows the same page) the word stands above that option with a field to type it: the button is off
+  until it is typed in full, the other options stay free, the word goes with that one pick and is kept nowhere. The topic's Decisions tab and
+  the Inbox row do not offer the option; the page does.
 
 Declared gaps: the push itself and the two notification groups are the Surfaces lane's; the modal is Secrets' (`app/features/requests`); `place: log` is stored but nothing writes a Log row from it yet. **Never expires.** The kinds the spec gives an expiry of "none" are named exactly: the causes `daemon-down`, `disk-full` and `unknown-device`, and the `kind`s `loosened-limit`, `spec-approval`, `stopped-task`, `chain-merge` and `warden-retry` (cause `other`). Only those are raised with no `expiresAt` (the daemon stores the word `never`; saying `never` is accepted too) and the default `wait-for-reset` ("stay until the cause ends"; any other default is refused). Only a fixed daemon part may: it needs `place: request`, so a ferret's raise (it must name an instant, kept at 24 hours) and a lead's promotion can never be one, and every other Request (a `code`, any `other` with no `kind`) names an instant even from a fixed part. A raise that would be refused as a new Request is refused before it joins one. The word is stored as it is and sorts after every instant, so no sweep ever applies a default to it, a second raise of its problem still joins it, and the stack lists it after every dated Request. It ends with its cause (`fy request end`) or the owner's answer. If the owner's answer is still being applied past its deadline, the sweep settles that round like any other (it never applies a default). An end that races an answer ends the answer's cover too: it never says `ended` while a yes still covers the next raise. No "remind me" reminder is built: the push cap and the Requests modal are what keep it in front of the owner.
 
@@ -166,23 +211,23 @@ they would want to hear about in the same place, against the same background, an
   open when the owner answers ONE ask of a multi-ask item (an open task ask keeps the item in Needs you), so the ferret
   does not re-ask by hand.
 - **Always current.** Every update rewrites the WHOLE item: the ferret reads it as one document (`fy agenda show <id> --yaml > f`),
-  edits every part (the ask, `context`, its options and each tab; `context` holds what `add` took as premise, context, decided and still-open) and writes it back (`fy agenda patch <id> --file f`),
+  edits every part (the ask, `context`, its options and each tab; `context` holds what `add` took as premise, context, decided and still-open) and writes it back (`fy agenda put <id> --file f`),
   so none is left stale (_"make sure the chat ALWAYS update their asks, their body? they should
   ALWAYS check such that the asks, follow up, and all the different documents are updated."_); the chat only points at it
-  ([Patch](#patch-the-item-as-one-document)).
+  ([Put](#put-the-item-as-one-document)).
 - **Explainers are ADHD-friendly**, walked through with hypermedia the reader drives, with an example for each point
   ([hypermedia.md](hypermedia.md#the-injected-instruction)).
 - **Its states, as the ferret is taught them:** Needs you buzzes the owner; Resting is quiet. The owner's reply rests
-  an item, the ferret's answer on it brings it back (`fy agenda answer <id> "<text>"`), and only the ferret marks it Done,
+  an item, the ferret's answer on it brings it back (`answer:` in a `fy agenda put`), and only the ferret marks it Done,
   when nothing more is expected: [States](#states).
 - **Chat discussion lands in the agenda.** When the owner discusses an agenda in the main chat, the ferret links the
   agenda from its chat reply and puts the owner's words, verbatim, on the item in a tab named `Conversation` through
-  `patch` (the owner's rule, ^A304; 5.0 has no `log` verb to copy them). Unsure which agenda: the closest, and say so.
+  `put` (the owner's rule, ^A304; 5.0 has no `log` verb to copy them). Unsure which agenda: the closest, and say so.
 - **Two standing rules, in the prompt word for word.** "Bug batch: ONE agenda, line each + where tracked." and "Owner
   Q: answer ON it, options stay; no item: ONE `-k info`." (an owner's question about an item is answered on that
   item and its options stay; with no item to answer on, one `info` agenda carries the answer).
 
-**Look first, then add.** `fy agenda ls` lists the open agendas; `fy agenda add` opens a new one and does not search
+**Look first, then add.** `fy agenda ls` lists the open agendas (topics and the items on them are apart: `fy topic ls`); `fy agenda add` opens a new one and does not search
 for you. A ferret reads the list, and opens a new agenda only when none passes the test above. If one does, it puts
 the new ask there.
 
@@ -275,7 +320,7 @@ The owner is asked about one thing **once**:
   opening another (above), and a second open copy of the same ask is withdrawn.
 - **A second add is refused.** `fy agenda add --task <task>` by an agent, for a task whose ask is open, answers
   `invalid`, pointing to the agenda that carries the task: on the agent's own agenda `&F12 already asks the owner on ^A3,
-which carries the task: say yours there (fy agenda answer A3 "<what you need>")`, else naming that agenda and
+which carries the task: say yours there (fy agenda put A3 --file f, with `answer:`)`, else naming that agenda and
   `fy task note F12 "<text>"`. An add with no `--task` that would take the focus task while that task is asking is
   raised **without** the task link, and the response carries `notes` (the CLI prints each as `Note: …`). If the task's
   ask cannot be read, the add is raised without the task, with a note saying so. Notices are never refused.
@@ -310,14 +355,14 @@ fields every item already carries, so an item from any daemon reads as exactly o
   (`[re ^A5 …]`), an answer to its ask (a choice, Approve, a typed answer, a form) and a request for more
   information all do. **An answer never closes an item**: it is kept on the open item (`ownerAnswer`) and
   delivered to the ferret as `[answer to ^A5 …]`, and the item leaves the owner's queue.
-- **The ferret's answer brings it back to Needs you, in its OLD place.** `fy agenda answer A5 "<text>"` shows the answer above the item's ask and puts it back
+- **The ferret's answer brings it back to Needs you, in its OLD place.** An `answer:` in `fy agenda put A5 --file f` shows the answer above the item's ask and puts it back
   where it stood in the queue: the item's `waitingSince`, which is when it last STARTED needing the owner
   (`agendaNeedsYouSince`), is left as it was.
 - **A genuinely new ask re-enters fresh** (`waitingSince` is now): the item the ferret raises in place of one it closed
   (`done`, then `add`).
 - **Only the ferret marks it Done** (`fy agenda done`), once nothing more is expected; the owner's own done or
   dismiss closes it too. `fy agenda ls` shows each Resting item's age, so a finished one gets closed. A ferret's
-  `done` on an item the owner answered needs no `--reason`: the question was answered.
+  `done` on an item the owner answered needs no `--reason`: the question was answered; on one nobody answered it needs `--result` or `--reason`.
 - **The silence nudge.** An item waiting on its ferret that the ferret leaves silent for **30 minutes**
   (`AGENDA_REST_NUDGE_MS`) gets the Warden's nudge (`rest-nudge.ts`): ONE message per ferret naming every item due,
   `[attention check] The owner replied on ^A5 «…» and is waiting on you…`, then again on a doubling backoff (1 h,
@@ -503,10 +548,10 @@ fields. **A chat reply is not a turn at all: it rests the item** (stored as `par
 ## Handing it back
 
 On the ferret's turn there are two ways out. An item RESTING on the owner's reply or answer (see [States](#states))
-is off their list: `fy agenda answer` brings it back to its old place. **Neither way pings the owner.**
+is off their list: a `fy agenda put` with the answer in `where` (a `-k info` item: `why`; an item without `type:`: in `context`, plus an `answer:` line) brings it back to its old place. **Neither way pings the owner.**
 
-- `fy agenda answer <id> "<text>"` — answer the owner on it: it is theirs again, in its old place.
-- `fy agenda done <id>` / `dismiss <id>` — close it, once nothing more is expected.
+- `fy agenda put <id> --file f` with `answer: <text>` in the file — answer the owner on it, and rewrite what changed in the same write: it is theirs again, in its old place.
+- `fy agenda done <id> --result "<what came out>"` — finish it: it becomes a Got it. `done <id>` on an item the owner answered and `dismiss <id>` close it, once nothing more is expected.
 
 A human's edit never changes whose turn it is.
 
@@ -522,9 +567,9 @@ The ferret receives the message as
 **A reply is not an answer, and it is not "still open" either.** Each referenced item RESTS at once, waiting on
 the ferret (next section). The message itself is the delivery: the ferret reads `[re ^A5 …]` in its chat,
 and the daemon sends nothing else (a `replied` change that no observer reacts to). A notice is never
-referenced. If the ferret finishes a turn without touching a referenced item (an `answer`, `done` or `dismiss` naming it), the daemon nudges it once (nudge-once keys on the `[re ^A…` opener); after that
+referenced. If the ferret finishes a turn without touching a referenced item (a `put`, `done` or `dismiss` naming it), the daemon nudges it once (nudge-once keys on the `[re ^A…` opener); after that
 only the 30-minute silence nudge ([States](#states)) speaks. The turn-end nudge says: "Owner replied about ^A5; it
-rests, waiting on you. Answer on it: `fy agenda answer A5 "<text>"` (back on their list), or `fy agenda done A5`
+rests, waiting on you. Answer on it: `fy agenda put A5 --file f` with `answer:` in the file (back on their list), or `fy agenda done A5`
 when nothing more is expected." It never says it is the ferret's turn to hand the item back.
 
 Picking an option on the item (`respond`) answers the item and rests it, waiting on the ferret ([States](#states));
@@ -558,7 +603,7 @@ a frozen historical thread instead; its order and text remain fixed. The route r
 
 Every path that carries words writes the conversation in the same transaction as its state change: a chat
 `[re ^A5 …]` reply, the Inbox composer, textual owner answers (including free text without a note), optional notes,
-`fy agenda answer`, gate notes and closing notes.
+an `answer:` in a `fy agenda put`, gate notes and closing notes.
 
 ### Versions
 
@@ -665,7 +710,7 @@ ever, and closing it would lose it when the ferret still needs something.
 
 - **The words are kept.** The reply text, or an answer's note, is a `replied` entry in the item's history, whole up
   to the reply bound. A reply with no words (a bare chip) records the entry without a note.
-- **It stays off the list until the ferret answers on it.** `fy agenda answer <id> "<text>"` brings it back to the owner
+- **It stays off the list until the ferret answers on it.** A `fy agenda put` with `answer:` brings it back to the owner
   **in its old place** (`waitingSince` unchanged). `fy agenda done <id>` / `dismiss <id>` closes it **without
   telling the owner** (no push, no buzz, no badge change): the CLI prints "A5 closed; the owner is not notified
   (they had already replied)", and the item shows under Resolved as usual.
@@ -747,9 +792,14 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
   already have; it is not an extra privilege, and the owner-only `GET` stays the only route that lists the board.
 - **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list, the stuck-queue list and the unsent-message list never ping: a ferret’s lead is told instead (`warden/daemon/lib/lead.ts`: its parent, else that parent’s parent while the parent has finished, one message per episode, one Activity entry), and the list holds only what has no lead above it, so the owner reads it silently. A ferret’s first Warden notification of an episode pings; a second one for the same ferret is listed quietly. The orphans list is raised again only when a task joins it.
 - **One item per cause.** The same `sourceRef` refreshes in place:
-  - `warden:auto-move-failed` — "N ferrets could not be moved", listing each (up to 12, then "…and N more."). A
-    ferret that stops, is gone, or moved to another login drops off; the item resolves when the list is empty. A
-    stopped ferret is never added.
+  - `warden:auto-move-failed` — the ONE notice of every ferret that waits for a login or could not be moved: "Willow is
+    waiting for its login" (one), "3 ferrets are waiting for a login" (several; "could not switch logins" only when ALL
+    failed for another reason). The second line says what is true: "Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST."
+    when the Warden resumes it itself, "Start it again after …" when it does not. One point per ferret (name, its login,
+    why, when it goes on, the command when another login can take it now), whole ferrets up to the cap, then "…and N more.".
+    A ferret that stops, is gone, runs again after its limit reset, or moved to another login drops off; the item resolves
+    when the list is empty. A stopped ferret is never added. A ferret has no notice of its own beside it. Old per-ferret
+    notices (`f.<ferret>.warden-auto-move*`) are closed by the Warden at start and with every pass (`old-notices.ts`).
   - `warden:orphans` — one item naming the tasks that have nobody working on them, titled "A task has nobody working on it"
     (or "N tasks have nobody working on them"), one plain line per task: "&B1 Fix simcha Loge 502 is waiting in
     Review/CI, but no ferret is assigned, so nothing will happen to it." A task leaves it when someone takes it. The
@@ -795,8 +845,8 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
   and `list()`. Only notice-type items belong here; gate items and Not-good follow-ups never do. A Warden notice
   about a sub-ferret with no owner home reaches it through `AgendaService` (home rule, step 4).
 - **The open view of "could not be moved".** One place lists the ferrets: each with its reason and its action. A
-  ferret mid-turn says "Wait for it to finish its turn"; one no login can take says "Wait for a login to reset"
-  (the reason names when, if known); one a login can take shows a command that runs, `fy migrate <id> -a <login>`,
+  ferret mid-turn says "It can switch when its turn ends"; one no login can take says when it goes on, or when to
+  start it again; one a login can take shows a command that runs, `fy move <id> -a <login>`,
   with the login the Warden's own auto-migrate would pick (the most headroom first). The command stays on one line,
   copy button at the right edge. The Why, Context and What-I-need blocks do not repeat the list.
 - **Migration.** On first start after this shipped, the daemon folds the old per-ferret notices (`warden-auto-move`,
@@ -875,7 +925,7 @@ fy agenda add "Please review the held change to warden.yaml" --kind todo --title
 A held edit no longer waits for a ferret to tell the owner. The daemon raises ONE Request per held edit
 (`packages/core/kernel/host/config/held-requests.ts`) at boot and each time a file's state moves to held:
 
-- **What the Request says.** "Held change to <file>", the daemon's own sentences for what it loosens ("raises the limit
+- **What the Request says.** "Allow a change to <file>?" (the file's last part), the daemon's own sentences for what it loosens ("raises the limit
   from 5 to 50"), and who made it. Never file text. A sentence is bounded to one safe line and a sentence that looks like it
   carries a credential is replaced by a line that names none; some sentences do carry a name a ferret chose (a proxy
   address, a login or shell name), which is why the filter exists, not a promise that every word is fixed. Many sentences carry
@@ -914,8 +964,15 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   sweep matches the key by its prefix and keeps the latest. The ferret is told "The owner has been asked" only when that is true.
 - **THE ASK APPROVES NOTHING.** Answering the agenda item never confirms or discards. The Requests screen shows an entry for
   the held change: **Allow** calls `POST /v1/config/confirm` and **Refuse** calls `POST /v1/config/discard`, so Allow gets
-  exactly the Gate check and `loosen-config` passkey Settings › Files gets. A stale etag says the change moved and reads again.
+  exactly the Gate check and `loosen-config` passkey Settings › Files gets. The entry asks for that passkey
+  itself, right after the press and before anything is sent: a background view's client never raises the prompt. A stale etag says the change moved and reads again.
   An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
+- **A held change is opened, never answered in the agenda** (lizzette, 2026-12-23; replaces the older Allow and Refuse on its
+  page, rows and deck). Its page, its row and its deck panel show ONE button, **Open in Settings**, which opens the panel in
+  Settings › Files of that machine; its row says Review. What it changes stays readable on the page, and Skip, Later and X work
+  as everywhere. It is told by who raised it (`kernel`) and its raise-key prefix (`config-held:`), never by its title
+  (`app/lib/held-change.ts`, one function for all three). GAP: an older open page or the command line can still answer the item
+  (the answer changes nothing); the machine does not refuse it, because the kernel's port has no source to refuse with.
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
 Declared gaps: the Request's own text keeps the sentences and author it was raised with when the owner's own save keeps it (the
@@ -930,47 +987,121 @@ and the entry in the app is the only sign.
 
 ## Verbs
 
-`fy agenda add | answer | show | patch | ls | history | snooze | unsnooze | done | dismiss`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
+`fy agenda add | show | put | ls | history | snooze | unsnooze | done | dismiss`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
 
-| Verb                                       | Does                                                                                                                                                        |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `add`                                      | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`. Warns when the ask looks like two decisions.                                     |
-| `add --offer-close`                        | With `--task`: the owner may close the task with the same tap that resolves it.                                                                             |
-| `add --task <task>`                        | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                                                   |
-| `answer <id> "<text>"`                     | Answer the owner on it; a resting item goes back to their list in its old place.                                                                            |
-| `show <id> --yaml` / `patch <id> --file f` | The item as one document to edit, and the edited document written back ([Patch](#patch-the-item-as-one-document)).                                          |
-| `snooze <id>`                              | The owner's: put it away `--for 4h` or `--until 17:00`; it comes back fresh.                                                                                |
-| `unsnooze <id>`                            | The owner's: bring a snoozed or resting item back to the list now.                                                                                          |
-| `done <id>`                                | Close it, optionally answering its ask (`--choice`, `--yes`, `--other`, `--reason`…). Quiet on a resting item.                                              |
-| `dismiss <id>`                             | Close without answering; agents only their own. Quiet on a resting item.                                                                                    |
-| `ls` / `show <id>` / `history`             | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones. |
-| `open`, `mode`, `clear`                    | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                  |
+| Verb                                     | Does                                                                                                                                                                                      |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add`                                    | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`. Refused when it repeats an open item ([Near items](#near-items-are-refused)); `--new --reason "<why>"` passes. |
+| `add --offer-close`                      | With `--task`: the owner may close the task with the same tap that resolves it.                                                                                                           |
+| `add --task <task>`                      | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                                                                                 |
+| `show <id> --yaml` / `put <id> --file f` | The item as one document to edit, and the edited document written back ([Put](#put-the-item-as-one-document)).                                                                            |
+| `snooze <id>`                            | The owner's: put it away `--for 4h` or `--until 17:00`; it comes back fresh.                                                                                                              |
+| `unsnooze <id>`                          | The owner's: bring a snoozed or resting item back to the list now.                                                                                                                        |
+| `done <id>`                              | `--result "<text>"`: finish it (a Got it). Otherwise close it, optionally answering its ask (`--choice`, `--yes`, `--other`, `--reason`…). Quiet on a resting item.                       |
+| `dismiss <id>`                           | Close without answering; agents only their own. Quiet on a resting item.                                                                                                                  |
+| `ls` / `show <id>` / `history`           | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones.                               |
+| `open`, `mode`, `clear`                  | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                                                |
 
-### Patch: the item as one document
+## The item page: one door
 
-To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yaml > f`, edit `f`, `fy agenda patch <id> --file f`
-(`--file -` reads standard input). This is the only update verb; the owner's rule is that every update rewrites every part
+A ferret writes an agenda item as one file and the daemon keeps it twice: the **plain version** the build before the item page reads
+(title, premise, context, where we are, rounds, links: exactly today's agenda) and a **page** (one extra key, `page`, inside the same
+document) that remembers what the plain version cannot: the type, the parts left out, the step ids, the tabs that are references, and his
+ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one pure function that projects an item to the plain version.
+
+- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: A12` or `newTopic: "<title>"`, `title`, the four parts
+  `about`, `where`, `need`, `tabs` (each 1 to 3 sentences of at most 320 characters, or the word `not-needed`; a longer one goes in a tab), the
+  parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. The first sentence of `need` is always in view: keep it
+  under 45 characters. Every part is said every time. `not-needed` exists only in the file: the plain version never holds an empty part.
+- **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or the spec or the work list of a task
+  `{id, from-work: spec|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
+  plain version carries one line (`See the topic ^A12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` is reserved for
+  drawing a `from-work` tab (props `{item, task, kind, stamp}`); nobody fills it yet.
+- **Routes.** `POST /v1/agendas {item, newItem?}` and `PUT /v1/agendas/:id {item, etag, stillTrue?}` beside today's body: both together are
+  refused, and an item that carries request fields stays on today's body. `newTopic` makes the topic and the item in one request; a repeat
+  after a crash finds its own topic, and a NEW request (the CLI makes one each run) is refused with the half-made topic named (`topic: A..`).
+- **Verbs.** `fy agenda add --file f` and `fy agenda put <id> --file f` take a file with `type:`; a file without it is today's document (`put`
+  keeps working for every item without a page; `add` without `type` is told what a file needs). `fy agenda show <id> --yaml` prints today's
+  document and, for an item with a page, the item file with his ticks as a comment. A `fy` talking to a daemon from before the page says
+  "update the daemon" instead of a schema error. Flag-only `add` still works; refusing it for the question kinds waits for the one change that
+  also rewrites every text that teaches it.
+- **His ticks** are `PUT /v1/agendas/:id/ticks {round, step, text, done}`: the owner or a paired device only (never a ferret, its lead included),
+  only while the item is open, only for the current round and a step the item has, and `text` is the step's words EXACTLY as he saw them: a
+  step that says something else now (a rewrite came first), a round that is not the current one and a step that is gone are all refused 409
+  (`stale`) and the app reads again. A tick moves no version, writes no version row, leaves `updated_at` alone, is announced, and is NEVER an
+  answer (no `ask_acts`, no answering mark). A file that carries `ticks:` is refused.
+- **A tick never moves and is never lost without a word.** The status of the list stays across rewrites, a new round included: a tick follows
+  the step id AND its words, and is kept for the same id with the same words, in the round and in the next. Within a round a rewrite is refused
+  when the words of a step sit under another id (the sentence names both ids) and when the words of a TICKED step changed (the ways out:
+  `--still-true step:<id>` for the same job reworded, or a new id for another job). A ticked step taken out, or reworded in a new round, is
+  allowed and the answer of the put says `he had ticked: …`; a ticked step whose detail changed keeps its tick and the answer names it.
+  After he answers a to-do the same list may come back while a step is open; with every step ticked and sent it is asked again and refused.
+- **What the ferret is told** when he answers a to-do names the steps: `done: …` and `still open: …` from the ticks the daemon holds, and the
+  word `done` only when nothing is open (an empty send with two of three ticked never reads as finished).
+- **Going back.** The page lives only inside the document. The build before it reads every item and answers it; a put of its own unchanged
+  file is "no change" because the stored hash leaves the page out (the page is compared on its own, without ticks); a changed old-shape put on an item with a page is refused by this build (it names the `fy agenda` verbs); a real rewrite by it
+  writes the document without `page`, so the words stay and the ticks and parts-left-out marks go. `scripts/test/going-back/` proves this
+  with real daemons on one home.
+
+### Put: the item as one document
+
+To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yaml > f`, edit `f`, `fy agenda put <id> --file f`
+(`--file -` reads standard input). This is the only update verb (`patch` and `answer` are gone and say so); the owner's rule is that every update rewrites every part
 (_"make sure the chat ALWAYS update their asks, their body"_), and a document makes that one step.
 
 - **The document** holds what a person writes and nothing derived: `etag`, `kind`, `title`, `why` (the ask),
   `recommendation`, `howToResolve`, `context` (what `add` took as `--premise`, `--context`, decided and still-open, premise first), `options` or `fields`, and `tabs` (each a `name` and a `body`, in order). No
-  state, history or raiser; the item's urgency is its own and a patch keeps it. Its file is at most `MAX_DOCUMENT_FILE_BYTES`
+  state, history or raiser; the item's urgency is its own and a put keeps it. Earlier rounds of an agenda are never in the file
+  (a comment line says how many and how to read them: `fy agenda show <id>`). Its file is at most `MAX_DOCUMENT_FILE_BYTES`
   (`packages/core/asks/contract/v2/document.ts`), derived from the limits of `add`.
-- **The etag is the read-before-write token** (`A<id>.v<version>`; the version moves on every change). A patch against an item
-  that moved since you read it is refused as _stale_, nothing is written: show it again, edit again, patch again.
+- **The etag is the read-before-write token** (`A<id>.v<version>`; the version moves on every change). A put against an item
+  that moved since you read it is refused as _stale_, nothing is written: show it again, edit again, put again. A put that carries an
+  `answer:` is checked against the etag first, so an old file cannot answer a question asked since.
+- **Whole writes only (a ferret's own put).** Compared: `why`, `context`, `recommendation`, `options` (as one), `fields` (as one) and each tab
+  by name; not the title, links or `after`. A field word for word what it was must be named (`stillTrue:` in the file, `--still-true premise,context` on the
+  command): an unnamed, unchanged field is refused with the names; naming a field that did change, or `all`, is refused. An
+  **empty** field is never "unchanged": it is never refused and never needs naming. A put that changes nothing and names nothing is a no-op. The owner's put, a
+  plugin's and the machine's are not checked.
+- **His question gets its answer in the same write.** `answer: <text>` in the file is stored as the ferret's message with the
+  rewrite, and the turn is the owner's again (waiting moves back to him). With nothing rewritten, it is accepted only when every compared
+  field is named as still true; then it writes the message and moves the version, no new version row.
 - **A no-op is not a version.** A file that says what the item already says writes nothing, adds no history row and prints
-  `no change`. A real change adds one version row, read back by `history` and the app like any other change.
+  `no change`. A real change adds one version row, read back by `history` and the app like any other change. Each version row also records the item's kind and fields, so the Log
+  draws an old version as the question it was.
 - **Refused, nothing changed:** an unknown key (named, so a typo never silently does nothing), a different `kind` (an item cannot
   change what it is), a closed item, anything over `add`'s limits (more than 6 tabs, a tab or the tabs together over their
   size, a title over 240 characters), and a caller who is neither the raiser nor the owner. A file that does not parse or is not
   an item document is refused by the CLI before it is sent. The writing checks `add` has (an ask over about 80 characters, a heading,
-  a single long paragraph) warn on a patch the same way; they never block it.
+  a single long paragraph) warn on a put the same way; they never block it.
 - **Tabs are edited in the document:** add, remove, reorder or rename one by editing the `tabs` list; the list written is the list kept.
-- **Retry is safe:** a patch is applied once per request id.
+- **Retry is safe:** a put is applied once per request id.
+- **`topic agenda new` and `topic agenda put`** carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
 - **Merge** is two steps, no verb: `fy agenda done <from> --reason "merged into ^A<to>"` closes the duplicate (the reason shows in its
-  history and it reads as withdrawn), then `patch` the target with what the duplicate held.
-- **Splitting** a topic is `add` for the new item and `patch` for the old one.
+  history and it reads as withdrawn), then `put` the target with what the duplicate held.
+- **Splitting** a topic is `add` for the new item and `put` for the old one.
 - **The owner's chat words** go on the item verbatim in a tab named `Conversation` the same way.
+
+### Near items are refused
+
+A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items, or any ferret's open item on the same task, is refused
+with the command that rewrites it: `fy agenda put A12 --file f`. When the near item belongs to another ferret the sentence names whose it is and says to tell that ferret
+(`fy send`), never a command that would be refused. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
+with it, and part of the request. `topic new` and `topic agenda new` are checked the same way against the ferret's open topics and the open agendas on that topic. Notices, approvals, inputs, tasks,
+reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
+two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
+ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+
+### Finished is a Got it
+
+`fy agenda done <id> --result "<what came out>"` (the ferret that raised it) turns an old-kind item into a **Got it** that stays open for the owner: the result, then what he decided
+(`You chose Home server.`, a form's field labels and values, his typed words). A question he never answered says so on its first line (`You did not answer this: <question>`, the title and the real ask sentence) and then the
+result; an update (a notice) says `Finished:`. The old words stay in the Log (each version with its own kind and fields) and his answer in the feed. It buzzes nothing and sends nothing to the ferret. The fact that it is finished is written into
+the newest version row's JSON (`finished: { answered }`) by the daemon only, never into the item's words; a later `put` writes a newer row without it and clears it. It is on no list row and no ask: Tidy reads it through the Asks port
+`finishedAmong` and keeps such an item (`fy tidy`: "it is finished and waits for the owner's Got it"). An item the owner already closed or acknowledged is never reopened, a finish twice is a no-op, and a bare `done` (a retry) or a stale Tidy withdraw
+never removes a finished item. A bare `done` on a question nobody answered is refused: say `--result` or `--reason`. A ferret's `dismiss` with `askVersion` is refused `ask_changed` when the item moved since (an already-closed item is a replay and succeeds).
+**An agenda (an item with a page) is finished through the one door.** `done --result` by the ferret that raised it writes a Got it round holding the result, the way `put` does, under the etag just read. A round he has not answered is replaced in place and says `You did not answer this: <title>`; an answered round keeps his answer in the history and the Got it is the next round (`Finished: <result>`). A result longer than a line keeps every word in a page of the item (`What came out`). Refused with a sentence, nothing changed: a Request (an expiry, a default, a match), an answer being applied, and a to-do he answered while steps are still open (the sentence names them). The same words again are one write. A topic is not finished this way.
+
+History keeps what he answered: the finishing row of an old-kind item stores the answer and the row it finished, so the Log shows the answer (and when he gave it) on the version he answered, before and after he taps Got it; a `needs info` reply is not an answer.
 
 **Sub-ferrets raise nothing.** A session another ferret started (`config.parent`) is refused `add`,
 `done` and `dismiss` (and `fy notify`, the same owner-facing channel) with `forbidden`: `You are a sub-ferret, so you can't
@@ -1425,28 +1556,33 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     failed unsnooze loses nothing.
   - **Keys and focus.** The wide-screen run keys keep working after an advance. When focus was in the composer that went,
     it lands on the next item's frame — never on a removed node; reduced motion drops the fly-off as everywhere.
-- **The open items are a deck**, on a phone and a wide screen alike. Swipe with a finger — from the item's head or its
-  who-and-what line; the body scrolls — or press the arrow keys. **Only touch swipes, on every screen size** (decided by
-  the gesture's `pointerType`, never by width): a mouse or trackpad drag never swipes or pulls down anywhere — Inbox
-  items, Answer quickly, the side-panel items — and stays the reader selecting text; a mouse uses the buttons and keys:
-  - **← ↑ →** send the item's answers, which mean the same everywhere (the deck, the item, the item view, what the
-    CLI prints): a row of options is in the **options list's order** — the first ←, the second ↑, the third →
-    (two options: ← and →) — wherever the recommendation sits. **Yes and No have one fixed place: No ←, Yes →**,
-    whichever order the ferret listed them in and whatever its kind (`yesno`, or a two-way `choice` of Yes and No),
-    as a gate is Not good ← · Done →: the forward answer on the right. The row, the docked row, a task ask's own answer,
-    the deck's swipes and keys, a form's yes/no field and the CLI's `answers: ← No · → Yes` all read it from one rule
-    in `@ferretry/protocol` (`yesNoOrder`);
-  - **↓ is Skip**, everywhere an item swipes (the deck, the chat dock, the item's top bar and answer row, the ↓ key,
-    and the to-test and task-panel items): it moves on to the next one; nothing is sent, nothing is dismissed and
-    the item stays open. A single mis-swipe can therefore never close an item.
-  - **Not needed is a button, or the far side of the compass** (below) — never a plain swipe. It is a button in the open
-    item's ⋯ menu, into the same undo window as any answer. A notice has no Not needed
-    (it is cleared, not dismissed). The item's › also skips.
-
-  A held drag is stamped with what letting go would do (there is no hint line under the item); an item pulled down shows
-  "Skip" on the ground it uncovers, in the to-test rows' style. Every answer
-  goes into the same undo window as a tap. Reduced motion (the OS preference or Settings › Appearance › Motion) drops
-  the fly-off and the spring.
+- **Sort quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
+  compass; the older rule that every item swipes in place is gone). A **Sort quickly** button sits at the top of each place and
+  is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
+  time, "3 of 12", an X back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
+  - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
+    second ask. Every option is the same size, one under the other, the pick only a small badge.
+  - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
+    deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
+    waits for **All sorted**, which offers it.
+  - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
+    nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the
+    device's own time zone; the bar then says "Back at 9:00 AM tomorrow · Change · Undo" until the next act. Change offers 1 hour, 4 hours,
+    Tomorrow 9 AM and the device's own date and time; Undo brings the item back (an unsnooze). A refused Later brings the item back
+    with the machine's sentence; one nobody knows arrived says so and brings it back. On a wide screen ← and → do the same,
+    read on the deck's own surface: not a repeat, not in a field, not under a menu or dialog. Up and down only scroll. The item
+    moves with the finger and the ground it uncovers says what letting go does. A swipe works on EVERY item (an approval, a form too):
+    it sends no answer. Where the machine takes no Later (a notice, an agenda round that is not a choice or a got-it) the right
+    swipe springs back and says "Only Skip here". A drag never starts on a button or a field and never takes the page's own
+    scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
+    stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
+  - **An answer is only pressed**, on the page, and goes out at once through the page's own path. When the machine has it the item
+    leaves by itself, the bar says "With your ferret: <the answer>" and the next item comes. Refused or unknown: the item stays,
+    with the page's own sentence. The page's own Skip is the same Skip as left; "Not needed" closes (its own "close it?" step).
+  - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
+    can replace it later. The times are one pure function each (`later-times.ts`).
+  - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows what letting go does above it.
+    Focus lands on the next item. Escape on All sorted goes back to the list. X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Liftoff
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
@@ -1477,25 +1613,6 @@ Ferrets and Find filters keep, never a total taken before they applied.
   record and a task to test — names the **root of the conversation's lineage**, found client-side by walking
   `SessionConfig.parent` through the session list the app already holds (a parent that is gone ends the walk at the
   topmost session that is held; a loop ends where it repeats). Find also matches the sub-ferret's own words.
-
-### The compass
-
-Every item — a question, a gate, a notice — has a second swipe layer. Pull **down** past the Skip threshold and **keep the
-pointer down**: a small compass opens on the ground the item uncovers, and where the pointer goes from there is what
-letting go does:
-
-- **↓ (let go)** is Skip, unchanged: the plain swipe down never reaches the compass.
-- **↓ ←** is Skip too, the left arm of the compass.
-- **↓ →** is **Not needed**: the item is dismissed into the undo window, and **Undo** (about five seconds, the toast every
-  answer gets) really un-dismisses it — nothing is sent while the window is open.
-- **↓ ↓** is **Snooze**, and going further down shows the three lengths — **↓↓↓ 1 h / 4 h / 1 day**, one per column;
-  letting go over one snoozes the item until then, into the same undo window.
-- Pulling back up, or letting go before the threshold, cancels: the item springs back and nothing happens.
-
-A swipe down is therefore never destructive without Undo. The choices are a pure state machine
-(`agenda-compass.ts`: a drag path in, an intent out), so the thresholds are tested without a pointer. Nothing depends on the
-gesture: behind every open item's ⋯ are plain buttons — **Skip** and **Not needed** — and **Snooze** (1 h / 4 h /
-tomorrow / custom); the arrow keys are unchanged. Snooze is offered in the compass and in the menu alike. The touch rules stay: a drag never starts on a control, and the direction locks on its first move.
 
 ### Task asks in the Inbox
 

@@ -53,12 +53,16 @@ function useLive(client: UsageClient, subject: string | undefined): Live {
   useEffect(() => {
     if (subject === undefined) return;
     setLive({ kind: 'loading' });
+    let lastText: string | undefined;
     // One loop reads for this card, as the cost beside it does: the daemon's event asks for the next read, the timer is the fallback.
+    // One small answer, as the cost beside it: not costly (a slow wire must not space it out 50 times).
     const loop = new PacedLoop({
-      costly: true,
+      // An event read that found nothing new may have come before the daemon re-read the file: one more read, a gap later.
+      confirmUnchanged: true,
       // Events only make the card FASTER: its timer keeps today's 10 s.
       fallbackMs: () => LIVE_POLL_MS,
       read: async signal => {
+        let changed = true;
         try {
           const answer = await client.call('GET /v1/ferrets/:ferretId/live', {
             params: { ferretId: subject },
@@ -67,12 +71,15 @@ function useLive(client: UsageClient, subject: string | undefined): Live {
           if (signal.aborted) return readOk(false, false);
           const parsed = FerretLiveReadSchema.safeParse(answer);
           const next: Live = parsed.success ? { kind: 'read', read: parsed.data } : { kind: 'unavailable' };
+          const text = JSON.stringify(next);
+          changed = text !== lastText;
+          lastText = text;
           setLive(previous => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
         } catch {
           if (!signal.aborted) setLive({ kind: 'unavailable' });
           return readFailed;
         }
-        return readOk(true, false);
+        return readOk(changed, false);
       },
     });
     loop.start();

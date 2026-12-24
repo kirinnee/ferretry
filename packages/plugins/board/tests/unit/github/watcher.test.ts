@@ -728,6 +728,30 @@ describe('GitHubWatcher: nudges and refiling', () => {
     should(failing.warnings).deepEqual(['GitHub watcher: could not nudge anyone about &F1: session gone']);
   });
 
+  it('should nudge when a PR merges on the owner’s own ask that is still in New and never triaged (never silent), and not on a ferret’s own task', async () => {
+    const merged = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] });
+    const his = rig({
+      cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'new' })],
+      gh: new FakeGh(merged),
+    });
+    const theirs = rig({
+      cards: [
+        withLinks([link(940, { state: 'open', polledAt: NOW })], {
+          laneId: 'new',
+          ask: { text: 'build the board', source: 'session:lead' },
+        }),
+      ],
+      gh: new FakeGh(merged),
+    });
+
+    await his.watcher.tick();
+    await theirs.watcher.tick();
+
+    should(his.nudges.map(nudge => nudge.reason)).deepEqual(['merged-held']);
+    should(his.nudges[0]?.message).containEql('fy task triage &F1 --kind');
+    should(theirs.nudges.map(nudge => nudge.reason)).deepEqual([]);
+  });
+
   it('should refile an Unfiled card to the project that owns its PR at once, and only the first such project', async () => {
     const done = link(940, { state: 'closed', polledAt: NOW });
     const subject = rig({

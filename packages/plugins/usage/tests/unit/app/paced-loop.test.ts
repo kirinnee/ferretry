@@ -85,6 +85,8 @@ const loop = (
     clock: m.clock,
   });
 
+const CONFIRM_MS = 3_000;
+
 describe('usage#0 the paced loop', () => {
   it('reads at once, then on the slow fallback while the feed is connected', async () => {
     const m = manual();
@@ -337,30 +339,127 @@ describe('usage#0 the paced loop', () => {
     expect(restingWait({ running: false, connected: false, ...today })).toBe(30_000);
   });
 
-  it('a loop with a byte allowance never adds more than it, however often the daemon speaks (60 ferrets: 36 KB a read, 58 KB a minute)', async () => {
+  it('minGapMs: events however often keep a loop to one read in that gap (12 a minute for 5 s), and confirm reads count too', async () => {
     const m = manual();
-    const starts: number[] = [];
-    const BYTES = 35_611;
-    const ALLOWANCE = 58_300;
+    const r = reads(
+      m,
+      0,
+      Array.from({ length: 400 }, () => false),
+    );
     const l = new PacedLoop({
-      eventBytesPerMinute: ALLOWANCE,
+      read: r.read,
       fallbackMs: () => undefined,
-      read: async () => {
-        starts.push(m.now());
-        return { ...readOk(true, false), bytes: BYTES };
-      },
+      confirmUnchanged: true,
+      minGapMs: 5_000,
       clock: m.clock,
     });
     l.listen();
-    // The daemon speaks every 2.5 s for ten minutes, the most it ever does.
-    for (let at = 0; at < 240; at += 1) {
+    for (let at = 0; at < 24; at += 1) {
       l.event();
       await m.advance(EVENT_GAP_MS);
     }
-    const perMinute = (starts.length * BYTES) / 10;
-    expect(perMinute).toBeLessThanOrEqual(ALLOWANCE * 1.1);
-    // And it never goes silent: a read about every 37 s.
-    expect(starts.length).toBeGreaterThan(10);
+    // 60 s of events every 2.5 s, none finding anything new: the first read, then one in 5 s at the most, the confirm included.
+    expect(r.starts.length).toBeLessThanOrEqual(13);
+    for (let n = 1; n < r.starts.length; n += 1) expect(r.starts[n]! - r.starts[n - 1]!).toBeGreaterThanOrEqual(5_000);
+    expect(r.starts.length).toBeGreaterThan(6);
+  });
+
+  describe('confirmUnchanged: one more read after an event read that found nothing new', () => {
+    const confirming = (m: ReturnType<typeof manual>, answers: boolean[]) => {
+      const r = reads(m, 0, answers);
+      const l = new PacedLoop({
+        read: r.read,
+        fallbackMs: () => undefined,
+        confirmUnchanged: true,
+        clock: m.clock,
+      });
+      l.listen();
+      return { l, r };
+    };
+
+    it('reads again CONFIRM_MS after the event read when that read found nothing new, and stops there', async () => {
+      const m = manual();
+      const { l, r } = confirming(m, [false, false]);
+      l.event();
+      await m.advance(0);
+      expect(r.starts).toEqual([0]);
+      await m.advance(CONFIRM_MS - 1);
+      expect(r.starts).toEqual([0]);
+      await m.advance(1);
+      expect(r.starts).toEqual([0, CONFIRM_MS]);
+      // The confirm read found nothing either: that is the end of it, no timer, no read.
+      await m.advance(120_000);
+      expect(r.starts).toEqual([0, CONFIRM_MS]);
+      expect(m.timers()).toBe(0);
+    });
+
+    it('does not read again when the event read found something new', async () => {
+      const m = manual();
+      const { l, r } = confirming(m, [true]);
+      l.event();
+      await m.advance(0);
+      await m.advance(120_000);
+      expect(r.starts).toEqual([0]);
+      expect(m.timers()).toBe(0);
+    });
+
+    it('a confirm that finds the number asks again for nothing, and a new event starts the sequence again', async () => {
+      const m = manual();
+      const { l, r } = confirming(m, [false, true, false, false]);
+      l.event();
+      await m.advance(CONFIRM_MS);
+      expect(r.starts).toEqual([0, CONFIRM_MS]);
+      await m.advance(60_000);
+      expect(r.starts).toEqual([0, CONFIRM_MS]);
+      l.event();
+      await m.advance(CONFIRM_MS);
+      expect(r.starts.length).toBe(4);
+    });
+
+    it('an event that comes while the confirm waits replaces it with its own read (one read, not two)', async () => {
+      const m = manual();
+      const { l, r } = confirming(m, [false, true]);
+      l.event();
+      await m.advance(0);
+      await m.advance(1_000);
+      l.event();
+      await m.advance(0);
+      // The event read is due a gap after the first read started (2.5 s), before the confirm (3 s).
+      await m.advance(EVENT_GAP_MS);
+      expect(r.starts).toEqual([0, EVENT_GAP_MS]);
+      await m.advance(10_000);
+      expect(r.starts).toEqual([0, EVENT_GAP_MS]);
+    });
+
+    it('a failed or partial read is asked again by the failure rule, not the confirm', async () => {
+      const m = manual();
+      const starts: number[] = [];
+      const l = new PacedLoop({
+        read: async () => {
+          starts.push(m.now());
+          return starts.length === 1 ? readFailed : readOk(true, false);
+        },
+        fallbackMs: () => 60_000,
+        confirmUnchanged: true,
+        clock: m.clock,
+      });
+      l.listen();
+      l.event();
+      await m.advance(0);
+      await m.advance(CONFIRM_MS + 100);
+      expect(starts).toEqual([0]);
+    });
+
+    it('without the option nothing is added', async () => {
+      const m = manual();
+      const r = reads(m, 0, [false]);
+      const l = new PacedLoop({ read: r.read, fallbackMs: () => undefined, clock: m.clock });
+      l.listen();
+      l.event();
+      await m.advance(0);
+      await m.advance(120_000);
+      expect(r.starts).toEqual([0]);
+    });
   });
 
   it('a listening loop reads nothing and holds no timer until an event comes, and after a read it holds none', async () => {

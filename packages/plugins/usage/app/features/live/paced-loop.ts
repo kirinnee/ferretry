@@ -12,6 +12,9 @@
  *    ferret this page shows is quiet and another one moves), back to 2.5 s when one finds something; and for a page whose reads
  *    are not cheap, never less than 50 times what the last read took (capped at 60 s, a prompt is not reading time);
  *  - a read that failed, was busy or came back partial is asked again in 5 s, feed or no feed;
+ *  - `confirmUnchanged` (a page that shows a running ferret): an event read that found NOTHING new is followed by ONE more read a
+ *    gap later. The daemon looks at a ferret's file about once a second and re-reads one ferret at most every 2.5 s, so the first
+ *    read after an event can come before the daemon has re-read it and bring the old number. One confirm per event, never a timer;
  *  - the feed coming back reads once, by the same gap, so a feed that flaps cannot make a read each time;
  *  - a hidden page (or a stopped loop: closed, or showing another ferret) reads nothing, hears nothing, holds no timer, and when it
  *    is seen again reads once.
@@ -27,6 +30,8 @@ export const CONNECTED_FALLBACK_MS = 60_000;
 export const COST_FACTOR = 50;
 /** Whatever a read took, the wait for the next one never passes this: a page is never frozen by one slow read (or a prompt). */
 export const MAX_SPACING_MS = 60_000;
+/** The confirm read after an event read that found nothing new comes this long after that read STARTED (the daemon re-reads in 2.5 s). */
+const CONFIRM_AFTER_MS = 3_000;
 /** After a read that failed, was busy or came back partial the page asks again at today's pace, feed or no feed. */
 export const FAILED_RETRY_MS = 5_000;
 
@@ -81,8 +86,6 @@ interface ReadOutcome {
   readonly partial: boolean;
   /** What the daemon says the read cost (ms). Absent: the time the read took, which counts a wait for an unlock too, so it is capped. */
   readonly costMs?: number;
-  /** How many bytes the read brought, for a loop with a byte allowance (`eventBytesPerMinute`). */
-  readonly bytes?: number;
 }
 
 /** The three ways a read ends, so a page writes one word and not a record. */
@@ -94,13 +97,12 @@ interface PacedLoopOptions {
   readonly read: (signal: AbortSignal) => Promise<ReadOutcome>;
   /** The wait after a read when no event comes: today's rhythm, or the slow fallback while the feed is connected. `undefined`: no timer at all (a loop that only follows events). */
   readonly fallbackMs: () => number | undefined;
-  /**
-   * What reads asked for by events may add, in bytes a minute: after a read of B bytes the next waits B / this per minute, so a loop
-   * of heavy reads can never add more than this however often the daemon speaks. Absent: no allowance (small reads).
-   */
-  readonly eventBytesPerMinute?: number;
   /** A page whose reads are not held (no "nothing changed" answer) keeps 50 x what a read took between reads. */
   readonly costly?: boolean;
+  /** An event read that found nothing new is followed by one more read {@link CONFIRM_AFTER_MS} later (see the head of this file). */
+  readonly confirmUnchanged?: boolean;
+  /** The least wait between two reads of this loop, whatever the events say (a heavy-ish read the owner may pay for through a tunnel). */
+  readonly minGapMs?: number;
   readonly clock?: LoopClock;
   readonly visibility?: Visibility;
 }
@@ -117,12 +119,14 @@ export class PacedLoop {
   #pending = false;
   #startedAt = Number.NEGATIVE_INFINITY;
   #lastMs = 0;
-  #lastBytes = 0;
   #quiet = 0;
   #retry = false;
   #reported: number | undefined;
   #byEvent = false;
   #timerByEvent = false;
+  #timerConfirm = false;
+  #confirmRun = false;
+  #wantConfirm = false;
 
   constructor(options: PacedLoopOptions) {
     this.#options = options;
@@ -166,7 +170,8 @@ export class PacedLoop {
     }
     const delay = Math.max(0, this.#startedAt + this.#gap() - this.#clock.now());
     // A read already due sooner stays; otherwise the wait is cut to the event's own.
-    if (this.#clock.now() + delay < this.#timerDue) this.#arm(delay, true);
+    // A confirm read waiting for its time is replaced by an event's own read, which is the better one.
+    if (this.#clock.now() + delay < this.#timerDue || this.#timerConfirm) this.#arm(delay, true);
   }
 
   /** The event feed is back: one read, by the same gap as any event (a feed that flaps one second in two cannot read each time). */
@@ -205,35 +210,38 @@ export class PacedLoop {
     const base = this.#quiet >= 2 ? QUIET_GAP_MS : EVENT_GAP_MS;
     const byCost =
       this.#options.costly === true ? Math.min(MAX_SPACING_MS, Math.max(base, COST_FACTOR * this.#lastMs)) : base;
-    // The bytes allowance is not capped at 60 s on purpose: it is what keeps a heavy read from adding to what the page reads.
-    const allowance = this.#options.eventBytesPerMinute;
-    return allowance === undefined ? byCost : Math.max(byCost, (this.#lastBytes / allowance) * 60_000);
+    return Math.max(byCost, this.#options.minGapMs ?? 0);
   }
 
   #clear(): void {
     if (this.#timer !== undefined) this.#clock.clearTimer(this.#timer);
     this.#timer = undefined;
     this.#timerDue = Number.POSITIVE_INFINITY;
+    this.#timerConfirm = false;
   }
 
-  #arm(delayMs: number, byEvent: boolean): void {
+  #arm(delayMs: number, byEvent: boolean, confirm = false): void {
     this.#clear();
     this.#timerDue = this.#clock.now() + delayMs;
     this.#timerByEvent = byEvent;
+    this.#timerConfirm = confirm;
     this.#timer = this.#clock.setTimer(() => {
       this.#timer = undefined;
       this.#timerDue = Number.POSITIVE_INFINITY;
+      this.#timerConfirm = false;
       if (this.#visibility.hidden()) return;
-      this.#run(byEvent);
+      this.#run(byEvent, confirm);
     }, delayMs);
   }
 
-  #run(byEvent: boolean): void {
+  #run(byEvent: boolean, confirm = false): void {
     const controller = this.#controller;
     if (controller === undefined || this.#inFlight) return;
     this.#inFlight = true;
     this.#pending = false;
     this.#byEvent = byEvent;
+    this.#confirmRun = confirm;
+    this.#wantConfirm = false;
     this.#startedAt = this.#clock.now();
     this.#options
       .read(controller.signal)
@@ -241,10 +249,18 @@ export class PacedLoop {
         outcome => {
           this.#retry = outcome.failed || outcome.partial;
           if (outcome.costMs !== undefined) this.#reported = outcome.costMs;
-          if (outcome.bytes !== undefined) this.#lastBytes = outcome.bytes;
           // Only a read an EVENT asked for tells a quiet ferret from a moving one.
           if (this.#byEvent) this.#quiet = outcome.changed ? 0 : this.#quiet + 1;
           else if (outcome.changed) this.#quiet = 0;
+          // An event read that found nothing new may have come before the daemon re-read the file: ask once more. A confirm read
+          // that finds nothing ends it.
+          this.#wantConfirm =
+            this.#options.confirmUnchanged === true &&
+            this.#byEvent &&
+            !this.#confirmRun &&
+            !outcome.changed &&
+            !outcome.failed &&
+            !outcome.partial;
         },
         () => {
           this.#retry = true;
@@ -261,6 +277,13 @@ export class PacedLoop {
         if (this.#pending) {
           this.#pending = false;
           this.#arm(Math.max(0, this.#startedAt + this.#gap() - this.#clock.now()), true);
+        } else if (this.#wantConfirm) {
+          this.#wantConfirm = false;
+          this.#arm(
+            Math.max(0, this.#startedAt + Math.max(CONFIRM_AFTER_MS, this.#gap()) - this.#clock.now()),
+            true,
+            true,
+          );
         } else {
           const wait = this.#options.fallbackMs();
           if (wait !== undefined) this.#arm(this.#retry ? Math.min(FAILED_RETRY_MS, wait) : wait, false);

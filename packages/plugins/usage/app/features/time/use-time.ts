@@ -78,6 +78,8 @@ function useLiveRead<T>(
     let live = true;
     const loop = new PacedLoop({
       costly: held === undefined,
+      // An event read that found nothing new may have come before the daemon re-read the file: one more read, a gap later.
+      confirmUnchanged: true,
       fallbackMs: () =>
         // Events only make a page FASTER: while a ferret on it runs the timer keeps today's rhythm, feed or no feed (a long command
         // writes no line, so no event); the slow minute is for a page where nothing runs.

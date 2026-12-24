@@ -5,7 +5,8 @@
  */
 import type { ReviewTag } from '../../../contract/index.ts';
 import type { Result } from '@ferretry/std';
-import type { TripAsk } from './breaker.ts';
+import type { MovedBy } from '../items/texts.ts';
+import type { LeadStanding } from '../lead-standing.ts';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
 /** One live pull request of a task, as far as picking the run's own takes it (see `pull.ts`). */
@@ -23,6 +24,8 @@ export interface TaskPr {
 /** What the runner reads of a make task: only what it decides on. */
 export interface TaskFacts {
   readonly task: string;
+  /** The task's own title, for the words the owner reads. */
+  readonly title?: string | undefined;
   readonly project: string;
   /** The task's own stage (`work`, `built`, `superseded`...); `undefined` for a task with no work block (a legacy task). */
   readonly stage: string | undefined;
@@ -67,13 +70,27 @@ export interface RoundBoard {
     task: string,
     trip: { readonly stage: 'stalled' | 'failed'; readonly words: string; readonly ask: string },
   ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
+  /**
+   * What the Board holds of a task for the owner NOW: its stage and the owner hold a trip put on it (the key of the trip and its
+   * words). `undefined` when there is no such task; a Board that is off THROWS. The owner's item stands exactly while this says so.
+   */
+  hold(task: string): Promise<
+    | {
+        readonly stage: string | undefined;
+        /** The reason of its newest stage move or drop: what the owner's answer wrote. */
+        readonly lastReason?: string | undefined;
+        /** Who wrote that move or drop: only a person's words are "his words". */
+        readonly lastBy?: MovedBy | undefined;
+        /** The task's owner ferret, when its owner is a ferret. */
+        readonly owner?: string | undefined;
+        /** The task's own title. */
+        readonly title?: string | undefined;
+        readonly hold: { readonly ask: string; readonly words: string } | undefined;
+      }
+    | undefined
+  >;
   /** A note on the task's history, written as `by` (the lead, who holds the task). Best effort: a refused note is not a failed round. */
   note(task: string, by: string, text: string): Promise<void>;
-}
-
-/** The owner's Inbox: ONE item per key, however often it is raised. A refusal throws, so the outbox row is tried again. */
-export interface RoundInbox {
-  raise(ask: TripAsk): Promise<void>;
 }
 
 /** Where a role's ferret stands, in the words the runner decides on. */
@@ -99,8 +116,11 @@ export interface RoundFerrets {
   standing(ferret: string): Promise<RoleStanding>;
   /** Asks a live role to stop (polite). Never kills. */
   stop(ferret: string, reason: string): Promise<void>;
-  /** Whether the lead is a live or resumable ferret that exists: a run for a lead that is gone is stopped. */
-  leadExists(lead: string): Promise<boolean>;
+  /**
+   * Whether the lead is there. Anything that STOPS, DROPS, TELLS or CLOSES because a lead is gone asks this: only `gone` (not found
+   * in a COMPLETE roster) may; `unknown` (the records are still loading, or one cannot be read) waits for the next tick.
+   */
+  leadStanding(lead: string): Promise<LeadStanding>;
 }
 
 export interface RoundGit {

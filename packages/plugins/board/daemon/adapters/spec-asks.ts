@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { type AgendaCreate, type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef, SPEC_APPROVE } from '../../contract/index.ts';
+import { type AgendaCreate, type AsksApiV2, AskIdSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { formatTaskRef, ROUNDS_STOPS, SPEC_APPROVE } from '../../contract/index.ts';
 import {
   autonomyEntry,
   specEntry,
@@ -23,8 +23,11 @@ export const AUTONOMY_ASK = 'ask';
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
   `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
 
-/** A title or a line in one piece: a task's own words may hold a line break, an agenda's one-line fields may not. */
-const oneLine = (text: string, max: number): string => text.replace(/\s+/gu, ' ').trim().slice(0, max);
+/** How much of the task's name the first line takes, so the line stays short. */
+const SPEC_NAME_LENGTH = 60;
+
+/** What the title takes of the task's own: "Approve the spec of " is 21 of the 50. */
+const APPROVAL_TITLE_TASK = 29;
 
 /**
  * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
@@ -39,28 +42,35 @@ export class AsksSpecAsks implements SpecAsks {
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const ref = formatTaskRef(draft.task);
+    const name = `“${clipAtWord(draft.task.title, SPEC_NAME_LENGTH)}”`;
     const because = draft.reasons.join('; ');
     await this.raise(specEntry(draft.task.id, draft.version), {
       agenda: {
-        title: oneLine(`Approve the spec of ${draft.task.title}`, 200),
+        title: `Approve the spec of ${clipAtWord(draft.task.title, APPROVAL_TITLE_TASK)}`,
         topic: AskIdSchema.parse(draft.topic.id),
-        premise: oneLine(`${ref} has a spec (version ${String(draft.version)}) that needs your yes: ${because}.`, 2000),
-        context: draft.intent === '' ? `The spec of ${ref}.` : `Intent: ${draft.intent}`,
-        whereWeAre: `${ref} waits at spec version ${String(draft.version)}: nothing starts until you say yes.`,
+        premise: `${name} has a spec that needs your yes before it moves on.`,
+        context: [
+          `Task: ${ref}`,
+          draft.intent === '' ? `The spec of ${ref}, version ${String(draft.version)}.` : `Intent: ${draft.intent}`,
+          ...(because === '' ? [] : [`Why it needs you: ${because}.`]),
+        ].join('\n'),
+        whereWeAre: `${name} waits at spec version ${String(draft.version)}: it does not move on until you say yes.`,
         rounds: [
           {
             action: {
               type: 'choice',
               options: [
-                { id: SPEC_APPROVE, label: 'Approve', detail: 'The spec is right: start the work.' },
-                { id: SPEC_CHANGE, label: 'Change', detail: 'It needs changes: the lead writes a new version.' },
+                { id: SPEC_APPROVE, label: 'Approve', detail: 'The spec is right: the task moves on.' },
+                { id: SPEC_CHANGE, label: 'Change', detail: 'It needs changes: a new version has to be written.' },
                 { id: SPEC_NOT_NOW, label: 'Not now', detail: 'Park the task until you ask for it again.' },
               ],
               recommended: SPEC_APPROVE,
-              why: 'Approve starts the work when you say yes; Change or Not now keep it from starting.',
+              why: 'Your yes lets the task move on; Change or Not now keep it back.',
             },
-            after:
-              'Approve starts the work, Change sends it back to its lead for a new version, Not now parks the task.',
+            after: [
+              'Approve moves the task on, Change keeps it at its spec, Not now parks it. If its ferret does not go on by itself, write it a line.',
+              ...(draft.task.work?.kind === 'make' ? [ROUNDS_STOPS] : []),
+            ].join(' '),
           },
         ],
         links: { tasks: [draft.task.id], artifacts: [] },
@@ -77,8 +87,8 @@ export class AsksSpecAsks implements SpecAsks {
         premise:
           'Work on this topic needs one answer, once: should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
         context:
-          'It holds for the whole topic until you change it. Until you answer, every agent spec on the topic comes to you.',
-        whereWeAre: 'No answer yet: an agent’s spec on this topic waits for your yes.',
+          'It holds for the whole topic until you change it. Until you answer, every spec a ferret writes to build something on the topic comes to you.',
+        whereWeAre: 'No answer yet: a ferret’s spec to build something on this topic waits for your yes.',
         rounds: [
           {
             action: {
@@ -87,18 +97,20 @@ export class AsksSpecAsks implements SpecAsks {
                 {
                   id: AUTONOMY_OWN,
                   label: 'Keep going on its own',
-                  detail: 'Specs run on and the lead decides when to merge. You are asked about risky steps.',
+                  detail:
+                    'Specs a ferret thought of run on, and the lead decides when to merge. You are asked about risky steps; what rounds cost is not one of them.',
                 },
                 {
                   id: AUTONOMY_ASK,
                   label: 'Ask me every time',
-                  detail: 'Every spec and every merge on this topic comes to you.',
+                  detail:
+                    'Every spec to build something on this topic comes to you. The lead is told to ask before it merges.',
                 },
               ],
-              recommended: AUTONOMY_OWN,
-              why: 'You still hear about anything that is hard to undo, crosses its bound or is a new decision.',
+              recommended: AUTONOMY_ASK,
+              why: 'Rounds have no money limit yet, so your yes to a spec is the brake on them.',
             },
-            after: 'Your pick is the topic’s word from then on.',
+            after: `Your pick is the topic’s word from then on. On its own, a task a ferret thought of may run rounds without asking you. ${ROUNDS_STOPS}`,
           },
         ],
         links: { tasks: [], artifacts: [] },

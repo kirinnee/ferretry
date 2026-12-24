@@ -123,6 +123,11 @@ describe('planTidy: asks', () => {
       'A1:owner-replying',
     ]);
   });
+  test('keeps a finished item: it waits for the owner’s Got it', () => {
+    const plan = planTidy(facts({ asks: [ask('A2', { kind: 'notice', finished: true })] }));
+    expect(kept(plan)).toEqual(['A2:finished']);
+    expect(JSON.stringify(plan)).toContain('it is finished and waits for the owner’s Got it');
+  });
   test('still closes a helper’s own tracking asks', () => {
     expect(closed(planTidy(facts({ helper: true, asks: [ask('A1')] })))).toEqual(['A1']);
   });

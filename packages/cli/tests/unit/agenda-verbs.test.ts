@@ -108,7 +108,7 @@ describe('fy agenda item verbs', () => {
     });
   });
 
-  it('agenda dismiss, snooze, unsnooze and answer each reach their route', async () => {
+  it('agenda dismiss, snooze and unsnooze each reach their route', async () => {
     const run = async (words: string[]) => {
       const w = world();
       const code = await runFy(words, w.world);
@@ -125,10 +125,6 @@ describe('fy agenda item verbs', () => {
       id: 'A3',
     });
     should((await run(['agenda', 'unsnooze', 'A3'])).posted()[0]).containEql({ action: 'unsnooze', id: 'A3' });
-    should((await run(['agenda', 'answer', 'A3', 'It is the second one'])).posted()[0]).containEql({
-      action: 'edit',
-      id: 'A3',
-    });
     // The v4 verbs that 5.0 removed are no sub-verb at all: the shell refuses them (exit 2) and sends nothing.
     for (const gone of [
       'edit',

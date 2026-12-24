@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import {
   type AccountId,
   type AccountSummary,
@@ -80,7 +81,10 @@ export interface RecipeAgendaPort {
       readonly sourceRef: string;
       /** The sign-in the proposal is filed on: the ask names it and the proposal, never the account. */
       readonly signIn: SignInId;
-      readonly subject: string;
+      /** What the ferret did, to follow its name in the title. */
+      readonly ferretDoes: string;
+      /** One sentence: what happens now and that a yes is the owner's. */
+      readonly why: string;
       readonly context: string;
       readonly howToResolve: string;
     },
@@ -148,7 +152,7 @@ function proposalPin(signIn: SignInSummary, proposal: LoginRecipeProposal): stri
 const UNSHOWN = 'The change could not be shown here; see it in Settings.';
 
 /** What an agenda ask says of a proposal: the change itself is read behind the owner-only accounts read, never here. */
-const CARD_CONTEXT = 'A ferret proposed a sign-in recipe change — review it here';
+const CARD_WHAT = 'proposes a recipe change';
 
 const HOLDS_VALUE = 'a recipe never holds a value, and this one contains a saved or secret value; take it out';
 
@@ -210,10 +214,14 @@ export class LoginRecipeService {
     const card = await this.ports.agenda.raise(sessionId, {
       sourceRef: proposal.id,
       signIn: signIn.id,
-      subject: `Recipe change ${placeWords(signIn.place)}`,
+      ferretDoes: CARD_WHAT,
+      why: `Review the sign-in recipe change ${clipAtWord(placeWords(signIn.place), 70)}. Nothing changes until you approve it.`,
       // A FIXED sentence: asks are every ferret's to read (non-Warden asks pass through ferret reads), so the recipe lines and the
       // ferret's reason stay behind the owner-only accounts read the card is drawn from.
-      context: CARD_CONTEXT,
+      context: [
+        `The sign-in ${placeWords(signIn.place)}.`,
+        'The recipe and the reason are in Settings › Accounts.',
+      ].join('\n'),
       howToResolve: `Approve or decline it in Settings › Accounts, on the account's ${placeName(signIn.place)} › Recipe, or at the machine: \`fy account site recipe approve ${signIn.id} ${proposal.id}\`.`,
     });
     if (!card.ok) return { ...answer, state: 'pending' };
