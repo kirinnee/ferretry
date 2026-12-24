@@ -121,7 +121,7 @@ export class ConversationHistory {
         (object.version !== undefined && this.#epoch !== undefined && object.version.epoch !== this.#epoch))
     )
       this.#reset();
-    // Asked again while it is gone (`GONE_RETRY_MS`): the notice and the older rows read meanwhile stay until there is an answer.
+    // Asked again while it is gone (`GONE_RETRIES_MS`): the notice and the older rows read meanwhile stay until there is an answer.
     if (
       this.#view.status === 'gone' &&
       previous?.generation === object.generation &&
