@@ -143,3 +143,8 @@ export function launchFlagsLoosen(before: readonly string[], after: readonly str
     .filter(name => !had.has(name))
     .map(name => `a launch flag sets the permission mode (${name})`);
 }
+
+/** The `key=value` words of the item's `-c` / `--config` flags, as written (a key's quotes and blanks are the reader's to take out). */
+export function configAssignments(words: readonly string[]): readonly string[] {
+  return flagItems(words).flatMap(({ name, value }) => (OWNED.get(name) === 'config' && value !== undefined ? [value] : []));
+}
