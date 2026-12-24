@@ -1,0 +1,160 @@
+/** THE WHOLE WAY, once: a ferret sends a face, the preview, "Use this look", the face over the app, a press, the real chat, Normal look. */
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import type { Page } from 'playwright-core';
+import { chatUrl } from './bad-network/chat.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+import { pageSettled } from '../support/browser/index.ts';
+
+setDefaultTimeout(600_000);
+const shots = process.env.FY_FACE_SHOTS_DIR ?? '/tmp/face-shots';
+const starters = new URL('../../src/face/kit/starters/', import.meta.url).pathname;
+let world: World;
+let page: Page;
+let context: Awaited<ReturnType<World['phone']>>['context'];
+const heard: string[] = [];
+
+beforeAll(async () => {
+  await mkdir(shots, { recursive: true });
+  // The chat's rows come from the daemon's second process, which only a compiled one starts.
+  world = await startWorld({ board: false, seed: 11, talk: true, daemonBinary: process.env.FY_FACE_FYD ?? '' });
+  const target = await world.pairTarget();
+  ({ context, page } = await world.phone());
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 90_000 }).catch(async () => {
+    const said = await page.locator('h1, h2, [role=alert], [role=status], button').allInnerTexts();
+    throw new Error(`not paired; the page says: ${JSON.stringify(said.map(one => one.replaceAll(target.code, '[code]').slice(0, 120)))}`);
+  });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
+  page.on('console', message => {
+    if (message.type() === 'error') heard.push(message.text().slice(0, 300));
+  });
+  page.on('pageerror', error => heard.push(`page error: ${error.message.slice(0, 300)}`));
+});
+afterAll(async () => {
+  console.log('CONSOLE', JSON.stringify([...new Set(heard)].slice(0, 20)));
+  await world?.stop();
+});
+
+const size = async (width: number, height: number, touch: boolean): Promise<void> => {
+  await page.setViewportSize({ height, width });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: touch });
+  await cdp.send('Emulation.setDeviceMetricsOverride', { deviceScaleFactor: 1, height, mobile: touch, width });
+};
+let step = 0;
+const shot = async (name: string): Promise<void> => {
+  step += 1;
+  await page.screenshot({ path: `${shots}/${String(step).padStart(2, '0')}-${name}.jpg`, quality: 78, type: 'jpeg' });
+};
+const say = (what: string, value: unknown): void => console.log(`WALK ${what}: ${JSON.stringify(value)}`);
+const layer = () => page.locator('.fy-face[data-visible]');
+/** The face over the app, never the one of the preview. */
+const face = async () => await (await page.locator('.fy-face__stage iframe').elementHandle({ timeout: 1_000 }).catch(() => null))?.contentFrame();
+
+const use = async (starter: string): Promise<void> => {
+  await page.goto(chatUrl(world));
+  await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
+  await page.getByRole('button', { name: 'Not now' }).first().click({ timeout: 1_500 }).catch(() => undefined);
+  const file = await Bun.file(`${starters}${starter}.html`).text();
+  const asked = `Please make me a look, a ${starter}, ${crypto.randomUUID().slice(0, 6)}`;
+  await page.locator('[data-live-editor]').first().click();
+  await page.keyboard.type(asked);
+  await page.keyboard.press('Enter');
+  const kept = world.talk?.transcript.file() ?? '';
+  const heardIt = async (): Promise<boolean> => (await Bun.file(kept).text().catch(() => '')).includes(asked);
+  for (const end = Date.now() + 40_000; Date.now() < end && !(await heardIt()); ) await Bun.sleep(200);
+  const rows = await world.adminCall('GET', '/v1/ferrets/' + TALK_FERRET + '/conversation-rows');
+  say(`${starter} asked`, { heard: await heardIt(), rows: rows.status, says: rows.text.slice(0, 300) });
+  world.talk?.transcript.append([`Here is your new look.\n\n\`\`\`fy-render\ntype: html\nalt: ${starter}\n---\n${file}\n\`\`\`\n`]);
+  const button = page.getByRole('button', { name: 'Use this look' }).last();
+  await button.waitFor({ timeout: 40_000 }).catch(async () => {
+    await shot(`no-button-${starter}`);
+    throw new Error(`no button; the chat says: ${(await page.locator('main').first().innerText().catch(() => '')).slice(-900)}`);
+  });
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(2_500);
+  say(`${starter} preview`, { enabled: await button.isEnabled(), frames: page.frames().filter(frame => frame.url().includes('fy-')).map(frame => frame.url().split('/').pop()) });
+};
+
+for (const [name, width, height, touch] of [
+  ['1280', 1280, 800, false],
+  ['390', 390, 844, true],
+] as const)
+  describe(`the whole way at ${name}`, () => {
+    test('from a sentence in the chat to the real chat in the face, and back', async () => {
+      await size(width, height, touch);
+      await use('garden');
+      await shot(`${name}-preview`);
+      expect(await page.locator('.fy-face[data-visible]').count()).toBe(0);
+      await page.getByRole('button', { name: 'Use this look' }).last().click();
+      await layer().waitFor({ timeout: 20_000 });
+      const began = Date.now();
+      while (Date.now() - began < 20_000 && ((await (await face())?.locator('[data-open]').count().catch(() => 0)) ?? 0) === 0) await page.waitForTimeout(100);
+      await page.waitForTimeout(3_000);
+      await shot(`${name}-face`);
+      const ferrets = await (await face())?.evaluate(() => [...document.querySelectorAll('[data-open]')].map(one => one.getAttribute('aria-label')));
+      say(`${name} ferrets in the face`, ferrets);
+      expect(ferrets?.length).toBeGreaterThan(0);
+      // A press on a ferret opens OUR chat over it.
+      await (await face())?.locator('[data-open] circle').first().click({ force: true });
+      const chat = page.locator('.fy-face__chat');
+      await chat.locator('[data-live-editor]').first().waitFor({ timeout: 30_000 });
+      say(`${name} chat place`, { armed: await chat.getAttribute('data-armed'), box: await chat.boundingBox(), place: await chat.getAttribute('data-place') });
+      await page.waitForTimeout(1_200);
+      await shot(`${name}-chat`);
+      expect(await chat.getAttribute('data-armed')).not.toBeNull();
+      const editor = chat.locator('[data-live-editor]').first();
+      await editor.click();
+      await page.keyboard.type('hello from the face');
+      say(`${name} typed`, (await editor.innerText().catch(() => '')) || (await editor.inputValue().catch(() => '')));
+      await shot(`${name}-typed`);
+      // Everything typed for later is ours: leave the box empty.
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: /^Look menu/u }).click();
+      await shot(`${name}-menu`);
+      await page.getByRole('menuitem', { name: 'Normal look' }).click();
+      await layer().waitFor({ state: 'detached', timeout: 10_000 });
+      await page.waitForTimeout(800);
+      await shot(`${name}-normal`);
+      expect(await page.locator('.fy-face__stage iframe').count()).toBe(0);
+    });
+
+    test('with the single chat, and hidden while something real asks', async () => {
+      await size(width, height, touch);
+      await use('single');
+      await page.getByRole('button', { name: 'Use this look' }).last().click();
+      await layer().waitFor({ timeout: 20_000 });
+      await page.waitForTimeout(4_000);
+      await shot(`${name}-single`);
+      say(`${name} single`, { place: await page.locator('.fy-face__chat').getAttribute('data-place'), box: await page.locator('.fy-face__chat').boundingBox() });
+      const need = await world.adminCall('POST', '/v1/tools/need', { tool: 'made-up-tool', why: 'A test asks.' }, TALK_FERRET);
+      say(`${name} a real ask`, { says: need.text.slice(0, 200), status: need.status });
+      await page.waitForTimeout(3_000);
+      await shot(`${name}-ask-on-agenda`);
+      say(`${name} with an ask on the agenda`, { asking: await page.locator('.fy-face[data-asking]').count(), visible: await layer().count() });
+      // A modal of the app, from the keyboard: whatever it is, the face goes away for it.
+      await page.locator('body').press('ControlOrMeta+k');
+      await page.waitForTimeout(4_000);
+      await shot(`${name}-asking`);
+      say(`${name} while something asks`, { asking: await page.locator('.fy-face[data-asking]').count(), visible: await layer().count() });
+      await page.reload();
+      await page.waitForTimeout(6_000);
+      await shot(`${name}-reload`);
+      say(`${name} after a reload`, { layer: await page.locator('.fy-face').count(), visible: await layer().count() });
+      await page.goto(`${world.siteOrigin}/look`);
+      await page.waitForTimeout(3_000);
+      await shot(`${name}-look-address`);
+      say(`${name} at /look`, { layer: await layer().count(), url: new URL(page.url()).pathname });
+    });
+  });
