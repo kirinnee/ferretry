@@ -3,6 +3,9 @@
  * clock. The unit file pins the shapes with fakes; this one pins that a deadline really kills the whole group, that the
  * bounded tail holds for real pipes, and that a pipe held by something outside the group cannot keep the run waiting.
  */
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'bun:test';
 import { bunSpawn, systemClock } from '@ferretry/kernel/host';
 import should from 'should';
@@ -111,18 +114,32 @@ describe('packageRunner over real processes', () => {
     const run = runner();
 
     // Act: the manager starts a grandchild, tells us its pid, then waits for it.
-    // A shell that starts later than the 400 ms deadline (a box under heavy load) is killed before it printed anything: that run says
-    // nothing about the group. Run it again, bounded, until one prints its pid before the deadline; the checks below stay the same.
-    let result = await run(sh('sleep 60 & echo $!; wait', 400));
-    for (let again = 0; again < 5 && result.kind === 'timed-out' && (result.tail[0] ?? '').trim() === ''; again += 1)
-      result = await run(sh('sleep 60 & echo $!; wait', 400));
+    // A shell that starts later than the 400 ms deadline (a box under heavy load) is killed before it did anything: that run says nothing
+    // about the group. The shell also writes the pid to a file BEFORE it prints it, which tells "the shell was late" (file empty) from
+    // "the line was lost" (the file holds the pid, the tail does not): only the first is run again (at most five more times), the second
+    // stays red. The checks below are the same.
+    const folder = mkdtempSync(join(tmpdir(), 'package-run-pid-'));
+    try {
+      const file = (attempt: number): string => join(folder, `pid-${String(attempt)}`);
+      const script = (attempt: number): string => `sleep 60 & echo $! > '${file(attempt)}'; echo $!; wait`;
+      const started = (attempt: number): boolean =>
+        existsSync(file(attempt)) && readFileSync(file(attempt), 'utf8').trim() !== '';
+      let attempt = 0;
+      let result = await run(sh(script(attempt), 400));
+      while (attempt < 5 && result.kind === 'timed-out' && (result.tail[0] ?? '').trim() === '' && !started(attempt)) {
+        attempt += 1;
+        result = await run(sh(script(attempt), 400));
+      }
 
-    // Assert
-    should(result.kind).equal('timed-out');
-    if (result.kind !== 'timed-out') return;
-    const pid = Number(result.tail[0]);
-    should(pid).be.above(1);
-    should(await gone(pid)).be.true();
+      // Assert
+      should(result.kind).equal('timed-out');
+      if (result.kind !== 'timed-out') return;
+      const pid = Number(result.tail[0]);
+      should(pid).be.above(1);
+      should(await gone(pid)).be.true();
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it('should kill what a manager that exited by itself left running behind it', async () => {
