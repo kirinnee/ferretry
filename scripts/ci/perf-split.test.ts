@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { parsePart, parseWeights, partFiles, splitByWeight, weightsFromReports } from './perf-split.ts';
 
 const REPO = join(import.meta.dir, '..', '..');
@@ -56,6 +56,22 @@ test('refresh sums each file`s test seconds from JUnit reports, sorted', () => {
   const table = weightsFromReports([xml]);
   expect(table).toContain('packages/a/tests/perf/a.test.ts\t3.0\npackages/b/tests/perf/b.test.ts\t2.0\n');
   expect(parseWeights(table).size).toBe(2);
+});
+
+// The runner compares a row letter by letter, so a row that only MEANS a perf file (`./`, `..`, `//`) would send that file to the memory disk.
+test('every file of config/perf-disk.txt is a perf file that exists, spelled as the runner names it', () => {
+  const rows = readFileSync(join(REPO, 'config/perf-disk.txt'), 'utf8')
+    .split('\n')
+    .filter(row => row !== '' && !row.startsWith('#'));
+  expect(rows.length).toBeGreaterThan(0);
+  expect(
+    rows.filter(
+      row =>
+        row !== normalize(row) ||
+        !/^packages\/.+\/tests\/perf\/.+\.test\.tsx?$/u.test(row) ||
+        !existsSync(join(REPO, row)),
+    ),
+  ).toEqual([]);
 });
 
 test('every row of config/perf-seconds.tsv names a perf file that exists', () => {
