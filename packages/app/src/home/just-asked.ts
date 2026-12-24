@@ -50,6 +50,8 @@ const PROMPT_ROUTE = 'GET /v1/ferrets/:ferretId/prompt';
 /** The part of a listed ferret this needs; the list's own rows carry more. */
 export interface JustAskedRow {
   readonly id: string;
+  /** The ferret's lead, when it is a helper (the list's own `parent`). */
+  readonly parent?: string | undefined;
   readonly state: string;
   readonly stateAt: string;
 }
@@ -64,10 +66,22 @@ const refused = (failure: unknown): boolean => {
   return status === 401 || status === 403 || status === 404;
 };
 
-/** The ferrets that went idle in the last 215 seconds, newest first (the only ones a question can be parked on). */
+/**
+ * Whether the question of this ferret goes to a lead that can answer it: it is a helper, and its lead stands in the list and is not
+ * stopped. That question is the lead's business for the first minutes (Conversation holds it five minutes), not the owner's, so "all
+ * done" is honest for the owner meanwhile. A lead that is stopped or not in the list cannot answer: the helper counts like any ferret.
+ * A lead parked on the owner is itself a row of the list and says `yes` by its own row. Judged from the WHOLE list, not the idle rows.
+ */
+const goesToItsLead = (row: JustAskedRow, byId: ReadonlyMap<string, JustAskedRow>): boolean => {
+  const lead = row.parent === undefined ? undefined : byId.get(row.parent);
+  return lead !== undefined && lead.state !== 'stopped';
+};
+
+/** The ferrets that went idle in the last 215 seconds, newest first (the only ones a question can be parked on), but for a helper whose lead can answer. */
 export function recentIdle(rows: readonly JustAskedRow[], now: number): readonly JustAskedRow[] {
+  const byId = new Map(rows.map(row => [row.id, row]));
   const stamped = rows
-    .filter(row => row.state === 'idle')
+    .filter(row => row.state === 'idle' && !goesToItsLead(row, byId))
     .map(row => ({ row, ms: Date.parse(row.stateAt) }))
     .filter(each => !Number.isNaN(each.ms));
   const reached = stamped.reduce((newest, each) => Math.max(newest, each.ms), Number.NEGATIVE_INFINITY);
@@ -79,12 +93,14 @@ export function recentIdle(rows: readonly JustAskedRow[], now: number): readonly
 }
 
 /** What a list says to this hook, by content: a list built anew with the same idle ferrets is the same list. */
-const signatureOf = (rows: readonly JustAskedRow[]): string =>
-  rows
+const signatureOf = (rows: readonly JustAskedRow[]): string => {
+  const byId = new Map(rows.map(row => [row.id, row]));
+  return rows
     .filter(row => row.state === 'idle')
-    .map(row => `${row.id} ${row.stateAt}`)
+    .map(row => `${row.id} ${row.stateAt} ${goesToItsLead(row, byId) ? 'lead' : '-'}`)
     .sort()
     .join('\n');
+};
 
 /** One read of whether a ferret just asked something. Total: it never throws. */
 export async function readJustAsked(

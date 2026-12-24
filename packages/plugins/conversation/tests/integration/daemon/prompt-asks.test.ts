@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type AskId, type AskRow, harnessPromptIdOfKey, harnessPromptKindOfKey } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
+  GROUP_BUZZ_AGAIN_MS,
   HELPER_HOLD_MS,
   HOLD_MS,
   LOOK_AGAIN_MS,
@@ -38,7 +39,9 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
   let next = 0;
   // The entry is the key without its prefix and without the prompt id it ends in (`:<prompt id>`, read by the chat).
   const entryOf = (key: string | undefined): string =>
-    /^conversation\.prompt:(?<entry>p:[a-z]+:[0-9a-f]{40})/u.exec(key ?? '')?.groups?.['entry'] ?? '';
+    /^conversation\.prompt:(?<entry>p:[a-z]+:[0-9a-f]{40})/u.exec(key ?? '')?.groups?.['entry'] ?? key ?? '';
+  /** The tasks that were newly opened, by entry (a standing raise that only changes the wording opens none). */
+  const opened: string[] = [];
   const port: PromptAsksPort = {
     raise: async (input, meta) => {
       if (options.failRaise?.() === true) throw new Error('asks is down');
@@ -56,9 +59,14 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
       };
       raises.push(draft);
       const known = tasks.get(draft.entry);
-      if (known !== undefined) return known.id;
+      if (known !== undefined && meta.mode === 'standing' && known.open) {
+        known.draft = draft;
+        return known.id;
+      }
+      if (known !== undefined && !(meta.mode === 'standing' && !known.open)) return known.id;
       const id = `A${++next}` as AskId;
       tasks.set(draft.entry, { id, open: true, draft });
+      opened.push(draft.entry);
       return id;
     },
     close: async (ref, input) => {
@@ -81,7 +89,7 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
       return { v: 1, entity: 'ask', rows, next: null, version: 0, indexedAt: '2026-12-09T00:00:00.000Z' };
     },
   };
-  return { port, raises, closes, opens, open: () => [...tasks.values()].filter(task => task.open) };
+  return { port, raises, closes, opens, opened, open: () => [...tasks.values()].filter(task => task.open) };
 }
 
 /** What a raise carried, as these tests read it. */
@@ -1140,6 +1148,145 @@ describe('a helper whose lead can answer is held for five minutes', () => {
     at(made, 480_000);
     await made.prompts.sweep(crew());
     expect(made.asks.raises).toHaveLength(1);
+  });
+});
+
+describe('several helpers of one lead that wait for the owner', () => {
+  const asked = (id: string) => parked(id, new Date(CLOCK_START).toISOString());
+  const helper = (id: string, lead = 'lead'): PromptRoster => ({ id, name: id, state: 'idle', parent: lead });
+  const leadOf = (id = 'lead'): PromptRoster => ({ id, name: id === 'lead' ? 'atlas' : id, state: 'working' });
+  /** The ferrets that stand on a question now: each reads as its own permission prompt. */
+  const setup = (waiting: readonly string[]) => {
+    const made = harness();
+    const standing = new Set(waiting);
+    made.state.read = ferret => (standing.has(ferret) ? asked(`${ferret.padEnd(16, '0')}`.slice(0, 16)) : working);
+    made.clock.ms = CLOCK_START + HELPER_HOLD_MS;
+    return { made, standing };
+  };
+  const sweepAll = async (made: ReturnType<typeof harness>, roster: PromptRoster[]) => {
+    for (const ferret of roster) made.prompts.changed(ferret.id);
+    await made.prompts.sweep(roster);
+  };
+
+  test('one helper alone keeps its own task', async () => {
+    const { made } = setup(['maple']);
+    await sweepAll(made, [leadOf(), helper('maple')]);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Maple is waiting for permission');
+  });
+
+  test('two are ONE task for the lead: the lead and the number in the title, every helper with its question in the context, one buzz', async () => {
+    const { made } = setup(['maple', 'birch']);
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch')]);
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch')]);
+    expect(made.asks.open()).toHaveLength(1);
+    const task = made.asks.open()[0]?.draft;
+    expect(task?.key).toBe('conversation.prompt:g:lead');
+    expect(task?.subject).toBe('Atlas has 2 helpers waiting for you');
+    expect(task?.context?.split('\n')).toEqual([
+      expect.stringContaining('- :birch — Permission: Bash ls. Do you want to proceed?'),
+      expect.stringContaining('- :maple — Permission: Bash ls. Do you want to proceed?'),
+    ]);
+    expect(made.asks.opened).toEqual(['conversation.prompt:g:lead']);
+  });
+
+  test('a later helper changes the wording in place, silently', async () => {
+    const { made, standing } = setup(['maple', 'birch']);
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch')]);
+    standing.add('oak');
+    made.clock.ms += 60_000;
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch'), helper('oak')]);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Atlas has 3 helpers waiting for you');
+    expect(made.asks.opened).toHaveLength(1);
+    expect(made.asks.closes).toEqual([]);
+  });
+
+  test('a later helper buzzes again only when ten minutes have passed since the last buzz', async () => {
+    const { made, standing } = setup(['maple', 'birch']);
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch')]);
+    standing.add('oak');
+    made.clock.ms += GROUP_BUZZ_AGAIN_MS;
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch'), helper('oak')]);
+    expect(made.asks.opened).toHaveLength(2);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Atlas has 3 helpers waiting for you');
+  });
+
+  test('a helper whose question ended leaves the list at once; one left keeps its own task; none left closes it', async () => {
+    const { made, standing } = setup(['maple', 'birch', 'oak']);
+    const crew = [leadOf(), helper('maple'), helper('birch'), helper('oak')];
+    await sweepAll(made, crew);
+    standing.delete('oak');
+    await sweepAll(made, crew);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Atlas has 2 helpers waiting for you');
+    expect(made.asks.opened).toHaveLength(1);
+
+    standing.delete('birch');
+    await sweepAll(made, crew);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Maple is waiting for permission');
+
+    standing.delete('maple');
+    await sweepAll(made, crew);
+    expect(made.asks.open()).toHaveLength(0);
+  });
+
+  test('each lead has its own task', async () => {
+    const { made } = setup(['a1', 'a2', 'b1', 'b2']);
+    await sweepAll(made, [
+      leadOf('lead'),
+      leadOf('other'),
+      helper('a1'),
+      helper('a2'),
+      helper('b1', 'other'),
+      helper('b2', 'other'),
+    ]);
+    expect(
+      made.asks
+        .open()
+        .map(task => task.draft.key)
+        .sort(),
+    ).toEqual(['conversation.prompt:g:lead', 'conversation.prompt:g:other']);
+  });
+
+  test('a restart finds the open task of the lead and keeps it: no second buzz', async () => {
+    const { made } = setup(['maple', 'birch']);
+    const crew = [leadOf(), helper('maple'), helper('birch')];
+    await sweepAll(made, crew);
+    const restarted = made.make();
+    for (const ferret of crew) restarted.changed(ferret.id);
+    await restarted.sweep(crew);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.opened).toHaveLength(1);
+  });
+
+  test('a restart that finds one helper left closes the group task it forgot', async () => {
+    const { made, standing } = setup(['maple', 'birch']);
+    const crew = [leadOf(), helper('maple'), helper('birch')];
+    await sweepAll(made, crew);
+    standing.delete('birch');
+    const restarted = made.make();
+    for (const ferret of crew) restarted.changed(ferret.id);
+    await restarted.sweep(crew);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Maple is waiting for permission');
+  });
+
+  test('a failing Asks is said once and asked again by the next sweep', async () => {
+    let failing = true;
+    const made = harness({ failRaise: () => failing });
+    made.state.read = ferret =>
+      ferret === 'maple' || ferret === 'birch' ? asked(`${ferret.padEnd(16, '0')}`.slice(0, 16)) : working;
+    made.clock.ms = CLOCK_START + HELPER_HOLD_MS;
+    const crew = [leadOf(), helper('maple'), helper('birch')];
+    await sweepAll(made, crew);
+    await sweepAll(made, crew);
+    expect(made.said.filter(line => line.includes('helpers of lead'))).toHaveLength(1);
+    failing = false;
+    await sweepAll(made, crew);
+    expect(made.asks.open()).toHaveLength(1);
   });
 });
 

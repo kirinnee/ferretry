@@ -106,6 +106,24 @@ describe('a ferret that just asked something', () => {
     expect(await readJustAsked(c, rows, NOW)).toBe('no');
   });
 
+  test('leaves out a helper whose lead is in the list and not stopped: that question goes to the lead, not the owner', async () => {
+    const c = clientOf({ h: { turnState: 'needs-input' }, lead: { turnState: 'your-turn' } });
+    const helper = { ...row('h', 1_000), parent: 'lead' };
+    expect(await readJustAsked(c, [helper, row('lead', 500, 'working')], NOW)).toBe('no');
+    expect(c.asked).toEqual([]);
+    // The lead is idle too (parked on the owner): its own row says yes, the helper's is still the lead's business.
+    const parked = clientOf({ h: { turnState: 'needs-input' }, lead: { turnState: 'needs-input' } });
+    expect(await readJustAsked(parked, [helper, row('lead', 500)], NOW)).toBe('yes');
+    expect(parked.asked).toEqual(['lead']);
+  });
+
+  test('counts a helper like any ferret when its lead is stopped or is not in the list', async () => {
+    const helper = { ...row('h', 1_000), parent: 'lead' };
+    const c = clientOf({ h: { turnState: 'needs-input' } });
+    expect(await readJustAsked(c, [helper, row('lead', 500, 'stopped')], NOW)).toBe('yes');
+    expect(await readJustAsked(clientOf({ h: { turnState: 'needs-input' } }), [helper], NOW)).toBe('yes');
+  });
+
   test('costs no prompt read when every ferret has long been idle, however many', async () => {
     const rows = Array.from({ length: 20 }, (_, i) => row(`f${i}`, 3_600_000 + i));
     const c = clientOf();
@@ -164,6 +182,20 @@ describe('the page hook', () => {
     expect(p.said[0]).toBe('unknown');
     await wait(5);
     expect(p.said.at(-1)).toBe('yes');
+    await p.view.unmount();
+  });
+
+  test('a lead that stops makes its helper count at once: the answer is read again, not kept', async () => {
+    const c = clientOf({ h: { turnState: 'needs-input' } });
+    const helper = { ...row('h', 1_000), parent: 'lead' };
+    const p = await page(c, [helper, row('lead', 500, 'working')]);
+    await wait(5);
+    expect(p.said.at(-1)).toBe('no');
+    expect(c.asked).toEqual([]);
+    await p.view.render(<p.Probe list={[helper, row('lead', 500, 'stopped')]} />);
+    await wait(5);
+    expect(p.said.at(-1)).toBe('yes');
+    expect(c.asked).toEqual(['h']);
     await p.view.unmount();
   });
 
