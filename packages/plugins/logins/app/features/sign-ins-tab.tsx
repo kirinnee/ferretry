@@ -11,8 +11,8 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import { keyRefused, LOGIN_METER_SLOT, LoginChanged, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
+import { Fragment, useState } from 'react';
+import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -38,6 +38,7 @@ import {
 } from '../lib/logins-view.ts';
 import { Badge, Button, ChangeApplyPanel, cn, InlineCode } from '../ui.ts';
 import { useSignInsLogin } from '../lib/sign-ins-route.ts';
+import { useLoginReads } from '../lib/use-login-reads.ts';
 import { AddLoginPanel } from './add-login-panel.tsx';
 import {
   authorityRefusal,
@@ -650,11 +651,6 @@ export interface SignInsTabProps {
   readonly browser?: Window;
 }
 
-type ReadState =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly sentence: string }
-  | { readonly kind: 'ready'; readonly list: Awaited<ReturnType<typeof readLogins>> };
-
 /** The tab, in the container its columns are measured against (the Settings panel's width, never the window's). */
 export function SignInsTab(props: SignInsTabProps) {
   return (
@@ -665,7 +661,7 @@ export function SignInsTab(props: SignInsTabProps) {
 }
 
 function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browser }: SignInsTabProps) {
-  const [state, setState] = useState<ReadState>({ kind: 'loading' });
+  const [state, reload] = useLoginReads(client);
   const [adding, setAdding] = useState(false);
   // The page the address names, and the way the tab opens one: a link from another tab (Runtimes'
   // "Add a new login in Sign-ins", a runtime's login that needs sign-in) lands on the login's page.
@@ -677,30 +673,6 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
 
   /** The login last signed in from its card, said above the groups until another card's act starts. */
   const [signedIn, setSignedIn] = useState<string | null>(null);
-
-  const reload = useCallback(async (): Promise<void> => {
-    try {
-      setState({ kind: 'ready', list: await readLogins(client) });
-    } catch (error) {
-      setState({ kind: 'failed', sentence: refusalSentence(error) });
-    }
-  }, [client]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  // A quota read right after a sign-in arrives when the list is already drawn. A read that fails keeps the list shown.
-  useEffect(
-    () =>
-      client.subscribe?.(LoginChanged, () => {
-        readLogins(client).then(
-          list => setState({ kind: 'ready', list }),
-          () => undefined,
-        );
-      }),
-    [client],
-  );
 
   if (state.kind === 'loading') return <Loading kind="page" label="Reading the logins on this machine…" />;
   if (state.kind === 'failed')

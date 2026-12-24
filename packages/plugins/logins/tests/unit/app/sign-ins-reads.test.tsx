@@ -91,6 +91,76 @@ describe('what is left on a login', () => {
     expect(age((await open([read(undefined)])).container)).toBeUndefined();
   });
 
+  /** The page over a list whose every read is answered by hand, in any order, and the way to say `logins.changed`. */
+  const byHand = async () => {
+    const answers: ((list: unknown) => void)[] = [];
+    const listeners: (() => void)[] = [];
+    // Only the reads of the list are answered by hand; what a card asks for itself once it is drawn fails.
+    const list = scripted({ [LIST]: () => new Promise(resolve => answers.push(resolve)) });
+    const client = {
+      ...list,
+      subscribe: ((_event: unknown, listener: () => void) => {
+        listeners.push(listener);
+        return () => undefined;
+      }) as never,
+    };
+    const view = await mount(<SignInsTab client={client} now={() => NOW} />);
+    const changed = () =>
+      interact(() => {
+        for (const listener of listeners) listener();
+      });
+    const answer = (read: number, ...rows: Parameters<typeof loginList>) =>
+      interact(() => must(answers[read], `read ${read}`)(loginList(...rows)));
+    return { view, answers, changed, answer, shows: () => view.container.textContent ?? '' };
+  };
+  const used = (percent: number, more: Parameters<typeof login>[0] = {}) =>
+    login({ usage: { fiveHour: { usedPercent: percent }, weekly: {} }, ...more });
+
+  it('never lets an older answer that arrives late replace a newer one', async () => {
+    const page = await byHand();
+    await page.answer(0, used(10));
+    await until(() => page.shows().includes('10% used'), 'the first numbers');
+    await page.changed();
+    await page.changed();
+    await page.answer(2, used(30));
+    await until(() => page.shows().includes('30% used'), 'the newer numbers');
+    await page.answer(1, used(20));
+    expect(page.shows()).toContain('30% used');
+    expect(page.shows()).not.toContain('20% used');
+  });
+
+  it('reads the numbers once more when a word came while the whole list was being read', async () => {
+    const page = await byHand();
+    await page.changed();
+    await page.answer(1, used(30));
+    await page.answer(0, used(10));
+    await until(() => page.answers.length === 3, 'one more read');
+    await page.answer(2, used(30));
+    await until(() => page.shows().includes('30% used'), 'the newer numbers');
+  });
+
+  it('takes only the numbers in the background: no card moves, appears or goes under a person', async () => {
+    const page = await byHand();
+    await page.answer(0, used(10));
+    await until(() => page.shows().includes('10% used'), 'the card');
+    const cards = () =>
+      Array.from(page.view.container.querySelectorAll('[data-logins-group]')).map(
+        group => `${group.getAttribute('data-logins-group')}:${group.querySelectorAll('[data-login-row]').length}`,
+      );
+    const before = cards();
+    const card = page.view.container.querySelector('[data-login-row]');
+    await page.changed();
+    await page.answer(
+      1,
+      used(44, { status: status('needs_sign_in', 'Needs sign-in', 'Sign in.') }),
+      used(1, { id: 'another', harness: 'codex', harnesses: ['codex'] }),
+    );
+    await until(() => page.shows().includes('44% used'), 'the numbers');
+    expect(cards()).toEqual(before);
+    expect(page.view.container.querySelector('[data-login-row]')).toBe(card);
+    expect(page.shows()).not.toContain('Needs sign-in');
+  });
+
   it('shows the numbers of a new sign-in when they arrive, without another visit', async () => {
     const listeners: (() => void)[] = [];
     let used: number | undefined;
