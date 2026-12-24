@@ -70,13 +70,14 @@ async function control(home: string) {
 }
 
 /**
- * What a message to an idle ferret waits for delivery to go through the ferret's own transcript, beside the same send without it: at the
- * 95th percentile at most 20 ms. The written promise is 50 ms; 20 is the alarm, set 2026-12-24 when it was 6.6 to 8.3 ms on GitHub's runners.
+ * What delivery through the Tail (saved attempt, hand-over, claim, typing) adds to a message for an idle ferret, beside the same send
+ * without it: at the 95th percentile at most 20 ms. The target is 50 ms; 20 is the alarm, set 2026-12-24 when single measurements on
+ * GitHub's runners were about 7 to 12 ms, once 14.3.
  * The four disk barriers are printed for the reader and judge nothing: the limit used to be 2.5 times their time, so a FASTER disk was red.
  */
 const ADDED_P95_MS = 20;
 
-test('delivery through the transcript adds at most 20 ms to an idle send at the p95', async () => {
+test('delivery through the Tail adds at most 20 ms to an idle send at the p95', async () => {
   const triples = [];
   for (let triple = 1; triple <= 3; triple += 1) {
     const home = await mkdtemp(join(tmpdir(), 'fy-tail-latency-'));
@@ -89,8 +90,8 @@ test('delivery through the transcript adds at most 20 ms to an idle send at the 
       console.log(JSON.stringify({ kind: 'idle-delivery-phase', triple, profile: 'B', load: loadavg() }));
       const after = await profile(tailHome, true);
       expect(barriers.p95).toBeGreaterThan(0);
-      expect(after.p95Typed).toBeGreaterThan(0);
       const addedP95Ms = after.p95Typed - before.p95Typed;
+      expect(addedP95Ms).toBeGreaterThan(0);
       triples.push({ triple, before, control: barriers, after, addedP95Ms, ratio: addedP95Ms / barriers.p95 });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -116,7 +117,7 @@ test('delivery through the transcript adds at most 20 ms to an idle send at the 
       medianAddedP95Ms,
       limitAddedP95Ms: ADDED_P95_MS,
       tailStartedWrites: 360,
-      promisedMs: 50,
+      targetMs: 50,
     }),
   );
   expect(medianAddedP95Ms).toBeLessThanOrEqual(ADDED_P95_MS);
