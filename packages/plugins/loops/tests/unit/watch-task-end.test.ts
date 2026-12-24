@@ -176,7 +176,7 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     await r.fire();
     expect(r.ran).toEqual(['F1']);
     expect(r.woke).toHaveLength(1);
-    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect((await r.store.get('F1'))?.state).toBe('ended');
     for (let i = 0; i < 3; i += 1) {
       r.time.advance(MIN);
       await r.fire();
@@ -193,7 +193,7 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     await r.fire();
     expect(r.ran).toEqual(['F1']);
     expect(r.woke).toEqual([]);
-    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect((await r.store.get('F1'))?.state).toBe('ended');
   });
 
   test('a done task waits for its next check: until then the watch stays', async () => {
@@ -211,7 +211,7 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     await r.fire();
     expect(r.ran).toEqual(['F1', 'F1']);
     expect(r.woke).toHaveLength(1);
-    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect((await r.store.get('F1'))?.state).toBe('ended');
   });
 
   test('done, then a restart, then the due check: at most one wake in all', async () => {
@@ -229,7 +229,7 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     }
     expect(r.ran).toEqual(['F1', 'F1']);
     expect(r.woke).toHaveLength(1);
-    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect((await r.store.get('F1'))?.state).toBe('ended');
   });
 
   test('the last check cannot send its wake: the watch ends but keeps what is owed, and the lead hears it once the send works', async () => {
@@ -269,7 +269,7 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     await restarted.settled();
     expect(r.ran).toEqual(['F1', 'F1']);
     expect(r.woke).toHaveLength(1);
-    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect((await r.store.get('F1'))?.state).toBe('ended');
   });
 
   test('a watch nobody approved, or one whose approval no longer matches, ends with a done task and nothing runs', async () => {
@@ -281,8 +281,62 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     r.endTask('F2', 'done');
     await r.fire();
     expect(r.ran).toEqual([]);
-    expect((await r.store.get('F1'))?.state).toBe('stopped');
-    expect((await r.store.get('F2'))?.state).toBe('stopped');
+    expect((await r.store.get('F1'))?.state).toBe('ended');
+    expect((await r.store.get('F2'))?.state).toBe('ended');
+  });
+
+  test('an approved watch of a done task whose folder cannot be read waits: nothing runs, then one check, one wake, ended', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec(), true);
+    alarming(r);
+    r.endTask('F1', 'done');
+    r.folder.current = undefined;
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    r.folder.current = '/lead-folder';
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect(r.woke).toHaveLength(1);
+    expect((await r.store.get('F1'))?.state).toBe('ended');
+  });
+
+  test('the lead not known yet AND no folder: the watch of a done task waits, then runs once', async () => {
+    const r = await timerRig({ leadExists: 'unknown' });
+    await r.start('F1', spec(), true);
+    alarming(r);
+    r.endTask('F1', 'done');
+    r.folder.current = undefined;
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    r.setLead('live');
+    r.folder.current = '/lead-folder';
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect(r.woke).toHaveLength(1);
+    expect((await r.store.get('F1'))?.state).toBe('ended');
+  });
+
+  test('an older owed wake survives a last check that owes nothing itself', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    alarming(r);
+    r.failWake();
+    await r.fire();
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 1 });
+    r.endTask('F1', 'done');
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    r.time.advance(MIN);
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('ended');
+    expect(r.woke).toEqual([]);
+    r.restoreWake();
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
   });
 
   test('a lead whose records are not loaded yet makes the watch of a done task wait, as before', async () => {
@@ -304,7 +358,7 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     held.release();
     await r.timer.settled();
     expect(r.woke).toHaveLength(1);
-    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect((await r.store.get('F1'))?.state).toBe('ended');
     r.time.advance(MIN);
     await r.fire();
     expect(r.woke).toHaveLength(1);

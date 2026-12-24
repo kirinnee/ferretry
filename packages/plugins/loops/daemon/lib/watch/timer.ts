@@ -88,8 +88,13 @@ export class WatchTimer {
       }
       if (step.kind !== 'run') continue;
       // A done task and no standing approval (never approved, or no longer the approved one): there will never be a check to wait for, so the
-      // watch ends now. Only a folder that cannot be read, or a lead not known yet, waits.
-      if (taskNow === 'done' && (row.approvedDigest === null || this.approvedNow(row) === undefined)) {
+      // watch ends now. A folder that cannot be read means "cannot tell" (the approval needs a folder to hold), and a lead not known yet
+      // too: those go on to `eligible` and wait.
+      if (
+        taskNow === 'done' &&
+        (row.approvedDigest === null ||
+          (this.deps.folderOf(row.lead as FerretId) !== undefined && this.approvedNow(row) === undefined))
+      ) {
         await this.stopForTask(row, 'done');
         continue;
       }
@@ -110,9 +115,8 @@ export class WatchTimer {
         })
         .then(async recorded => {
           // The last word of a done task: the watch ends only after a check that was really RECORDED (not aborted, not thrown, not spent
-          // without counting), so a check that did not do its work runs again; a wake that is still owed is kept ('ended', not 'stopped').
-          if (recorded !== undefined && (taskNow === 'done' || recorded.done))
-            await this.stopAfterDone(row.task, recorded.owed);
+          // without counting), so a check that did not do its work runs again.
+          if (recorded !== undefined && (taskNow === 'done' || recorded.done)) await this.stopAfterDone(row.task);
         })
         .catch((error: unknown) =>
           this.deps.warn('a watch could not be ended', { task: row.task, error: String(error) }),
@@ -202,22 +206,23 @@ export class WatchTimer {
   }
 
   /** The one place a watch ends with its task, and the one line that says why (`fy watch show` has no place for a reason without a contract change). */
-  private async stopForTask(row: WatchRecord, end: TaskEnd, owed = false): Promise<void> {
+  private async stopForTask(row: WatchRecord, end: TaskEnd): Promise<void> {
     this.abort(row.task);
     this.deps.warn('a watch ended because its task is over', { task: row.task, end });
-    // 'ended' keeps a wake that is still owed (it is sent by the retry); 'stopped' deletes it.
+    // A done task's watch finishes as 'ended': it adds no message of its own and keeps every wake still owed (the retry sends it, an older
+    // one too). Dropped and superseded finish as 'stopped', which deletes what is owed.
     await this.deps.store.finish(
       row.task,
       row,
-      owed ? 'ended' : 'stopped',
+      end === 'done' ? 'ended' : 'stopped',
       stopWatch(row.stats, this.deps.clock.now()),
     );
   }
 
   /** The check of a done task has run (and told the lead once if it had something to tell): the watch ends, whatever the check said. */
-  private async stopAfterDone(task: string, owed: boolean): Promise<void> {
+  private async stopAfterDone(task: string): Promise<void> {
     const row = await this.deps.store.get(task);
-    if (row?.state === 'active') await this.stopForTask(row, 'done', owed);
+    if (row?.state === 'active') await this.stopForTask(row, 'done');
   }
 
   /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
@@ -268,12 +273,12 @@ export class WatchTimer {
     return approved !== undefined && approved.folder !== undefined;
   }
 
-  /** `undefined`: the check was not recorded (aborted, not approved, spent without counting, lost a race). `done`: the Board said the task is done when the wake was decided; `owed`: its wake could not be sent. */
+  /** `undefined`: the check was not recorded (aborted, not approved, spent without counting, lost a race). `done`: the Board said the task is done when the wake was decided. */
   private async check(
     row: WatchRecord,
     tick: Instant,
     control: AbortController,
-  ): Promise<{ readonly done: boolean; readonly owed: boolean } | undefined> {
+  ): Promise<{ readonly done: boolean } | undefined> {
     // Rule 1, read again from the row: no approval for THIS spec, lead, folder and start, no probe. An unreadable folder is neither the
     // approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);
@@ -321,6 +326,6 @@ export class WatchTimer {
       ...(unsent === undefined ? {} : { unsent }),
       check: { tickAt: tick, at: run.observation.at, outcome: settled.outcome, reason: settled.reason },
     });
-    return answer === 'recorded' ? { done, owed: unsent !== undefined } : undefined;
+    return answer === 'recorded' ? { done } : undefined;
   }
 }
