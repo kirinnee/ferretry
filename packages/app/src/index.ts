@@ -438,10 +438,12 @@ export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,
   fenceLanguage,
+  type Highlight,
   highlightToHtml,
   isKnownLanguage,
   langFromPath,
   type Tokenizer,
+  useHighlight,
 } from './prose/highlight.ts';
 export {
   type ReferenceFences,

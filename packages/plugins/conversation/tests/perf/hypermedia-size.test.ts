@@ -169,6 +169,13 @@ describe('the transcript bundle', () => {
     expect(lazyModules.some(path => path.endsWith('ui/image-viewer.tsx'))).toBe(true);
   });
 
+  test('the languages a chat rarely shows are not in the first load: they come together with the first code block of one', () => {
+    const rare = /\/highlight\.js\/(es|lib)\/languages\/(csharp|kotlin|lua|perl|php|r|ruby|scala|scss|swift)\.js$/u;
+    expect(real.firstModules.filter(path => rare.test(path))).toEqual([]);
+    const late = real.lazy.find(chunk => chunk.modules.some(path => path.endsWith('prose/highlight-late.ts')));
+    expect(late?.modules.filter(path => rare.test(path))).toHaveLength(10);
+  });
+
   test('Durian’s stylesheet IS in the first load: the plugin keeps the bare import of a side-effect-free package', () => {
     // Durian's own selectors, not ours: the animation stage's mode button and the part chrome.
     const css = real.firstStyles.map(style => style.text).join('\n');

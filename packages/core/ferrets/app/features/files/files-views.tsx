@@ -40,7 +40,7 @@ import {
 import { highlightDiffRows } from './diff-syntax.ts';
 import { RichFilePreview, richFileKind } from './rich-file-preview.tsx';
 import type { FilesScope } from './scope.ts';
-import { highlightToHtml, langFromPath, WorkProse } from './seams.tsx';
+import { langFromPath, useHighlight, WorkProse } from './seams.tsx';
 import type { FsChange, FsFile, FsListing } from './wire.ts';
 
 export interface NoteProps {
@@ -247,7 +247,8 @@ export const BrowseList = ({ listing, dir, changes, onEnter, onOpenFile }: Brows
 /** `lang` (a highlighter id) colours the code of each row by syntax; none leaves the text plain. */
 export const DiffBody = ({ parsed, lang }: { parsed: ParsedDiff; lang?: string | undefined }) => {
   const lines = useMemo(() => renderableDiffLines(parsed), [parsed]);
-  const markup = useMemo(() => highlightDiffRows(lines, lang, highlightToHtml), [lines, lang]);
+  const highlight = useHighlight(lang);
+  const markup = useMemo(() => highlightDiffRows(lines, lang, highlight), [lines, lang, highlight]);
   // Both number columns are as wide as the largest number any row carries (never narrower than four digits).
   const digits = lines.reduce(
     (most, line) => Math.max(most, String(Math.max(line.oldNo ?? 0, line.newNo ?? 0)).length),
@@ -454,9 +455,10 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
     richKind !== null &&
     preview !== undefined &&
     (file.binary === true || !!content);
+  const highlight = useHighlight(lang);
   const html = useMemo(
-    () => (refusal || raw || renderedMarkdown ? null : highlightToHtml(content, lang)),
-    [refusal, raw, renderedMarkdown, content, lang],
+    () => (refusal || raw || renderedMarkdown ? null : highlight(content, lang)),
+    [refusal, raw, renderedMarkdown, content, lang, highlight],
   );
   const highlightingOff = !raw && html === null && lang !== undefined && content.length > HIGHLIGHT_LIMIT;
   const maskedNote = file.redacted ? (
