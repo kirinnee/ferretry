@@ -123,6 +123,29 @@ describe("Settings › Voice mode › Computer's voice", () => {
     expect(shown()).toBe('1.2×');
   });
 
+  test('a finger still moving when a save ends keeps its place, and letting go saves the new value', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const m = machine(FILE, { hold });
+    mounted = await mount(<ReplySpeedRow client={m.client} />);
+    await idle();
+    await typeInto(slider(), '1.1');
+    await interact(() => slider().dispatchEvent(new Event('pointerup', { bubbles: true })));
+    await idle();
+    // The first save is held; the finger moves on to 1.2 without letting go.
+    await typeInto(slider(), '1.2');
+    release();
+    await idle();
+    expect(shown()).toBe('1.2×');
+    expect(slider().value).toBe('1.2');
+    await interact(() => slider().dispatchEvent(new Event('pointerup', { bubbles: true })));
+    await idle();
+    expect(readReplySpeed(m.state.file)).toBe(1.2);
+    expect(m.state.writes).toBe(2);
+  });
+
   test('a file that says more than is offered shows where it stands and can be pulled down to the end', async () => {
     const m = machine('replyVoice:\n  speed: 1.5\n');
     mounted = await mount(<ReplySpeedRow client={m.client} />);

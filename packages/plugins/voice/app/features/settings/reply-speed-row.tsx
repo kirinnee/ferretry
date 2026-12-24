@@ -111,8 +111,10 @@ export function ReplySpeedRow({
     running.current = true;
     setSaving(true);
     let value: number | null = first;
+    let lastWritten: number | null = null;
     try {
       while (value !== null) {
+        lastWritten = value;
         if (value !== saved.current) {
           const waits = await save(target, value);
           const said = (await read(target)).speed;
@@ -127,7 +129,8 @@ export function ReplySpeedRow({
     } finally {
       running.current = false;
       queued.current = null;
-      setDraft(null);
+      // The person may already be moving the slider again: only a draft that is the value just written is cleared.
+      setDraft(now => (now === lastWritten ? null : now));
       setSaving(false);
     }
   };
