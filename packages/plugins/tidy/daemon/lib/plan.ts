@@ -38,6 +38,8 @@ export interface TidyAskFact {
   readonly from: string | undefined;
   /** `answered`: the owner has answered and the answer is not applied yet. */
   readonly state: 'open' | 'answered';
+  /** The ferret finished it (`done --result`) and it waits for the owner's Got it: the daemon wrote that into its last version. */
+  readonly finished?: boolean;
 }
 
 export interface TidyFacts {
@@ -103,6 +105,8 @@ const judgeAsk = (ask: TidyAskFact, ferret: string): AskVerdict => {
   if (ask.raisedBy !== 'agent' || ask.from !== ferret)
     return { keep: keepsAsk(ask, 'not-yours', 'you did not raise it') };
   if (ask.state === 'answered') return { keep: keepsAsk(ask, 'owner-replying', 'the owner is answering it now') };
+  if (ask.finished === true)
+    return { keep: keepsAsk(ask, 'finished', 'it is finished and waits for the owner’s Got it') };
   if (asksOwner(ask))
     return {
       keep: keepsAsk(ask, 'needs-owner', `it asks the owner; close it by hand with fy ask (${ask.id})`),

@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stampGetStarted } from '@ferretry/std';
 import '../support/dom.ts';
 
 // Boots the page's own script in a DOM; `../support/dom.ts` is happy-dom.
 const pluginDir = join(import.meta.dir, '../../..');
-const page = readFileSync(join(pluginDir, 'app/get-started/index.html'), 'utf8');
+const source = readFileSync(join(pluginDir, 'app/get-started/index.html'), 'utf8');
+// The page as a RELEASE build serves it (FY_RELEASE_TAG=v5.0.1), the one a person copies from.
+const page = stampGetStarted(source, '5.0.1', 'v5.0.1');
 
 describe('the page script', () => {
   const script = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)][0]?.[1] ?? '';
@@ -66,7 +69,7 @@ describe('the page script', () => {
     (document.querySelector('#panel-brew .copy') as HTMLElement).click();
     await Promise.resolve();
     expect(copied).toEqual([
-      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask ferretry\nfy onboard',
+      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask ferretry@5\nfy onboard',
     ]);
   });
 
@@ -77,6 +80,158 @@ describe('the page script', () => {
     for (const button of buttons) {
       expect(button.closest('.command')?.querySelector('[data-command]')).not.toBeNull();
       expect(button.getAttribute('aria-label')).toMatch(/^Copy: /);
+    }
+  });
+});
+
+/** The install lines of the REAL page, stamped for a release and for the preview, and no line that installs version 4. */
+describe('the stamped page', () => {
+  const commands = (html: string): string[] =>
+    [...html.matchAll(/<code[^>]*data-command[^>]*>([\s\S]*?)<\/code>/g)].map(match => match[1] ?? '');
+
+  it('gives a release build the 5.x cask and the versioned installer', () => {
+    const lines = commands(page);
+    expect(lines).toContain('brew install --cask ferretry@5');
+    expect(lines.some(line => line.includes('releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash'))).toBe(true);
+  });
+
+  it('gives the preview build only the preview installer: no release address, no cask that is not there', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const lines = commands(preview);
+    expect(lines.some(line => line.includes('releases/download/v5-preview/install.sh | CHANNEL=preview bash'))).toBe(
+      true,
+    );
+    expect(preview).not.toContain('ferretry@5');
+    expect(preview).not.toContain('releases/download/v5.0.0');
+    expect(preview).not.toContain('%FY_');
+  });
+
+  it('gives a preview build NO line that gives version 4 and none that points at what does not exist yet', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const lines = commands(preview);
+    for (const line of lines) {
+      expect(line).not.toMatch(/github:kirinnee\/ferretry(?![\w/])/u); // the plain flake is main: version 4
+      expect(line).not.toMatch(/brew (install|tap)/u); // Homebrew has no 5.0 cask yet
+      expect(line).not.toContain('ferretry@4');
+      expect(line).not.toContain('ferretry@5');
+      expect(line).not.toContain('releases/latest');
+      expect(line).not.toMatch(/apt|dnf/u);
+      expect(line).not.toContain('v5.0.0');
+      expect(line).not.toMatch(/\.default\b/u);
+    }
+    expect(lines).toContain('nix profile install github:kirinnee/ferretry/rebuild/preview#v5');
+    expect(preview).toContain('inputs.ferretry.url = &quot;github:kirinnee/ferretry/rebuild/preview&quot;;');
+    expect(preview).toContain('.v5 ]');
+    // The Homebrew tab is the note alone: no commands at all.
+    const brewPanel = preview.slice(preview.indexOf('id="panel-brew"'), preview.indexOf('id="panel-nix"'));
+    expect(brewPanel).not.toContain('data-command');
+    expect(brewPanel).toContain('There is no Homebrew cask for 5.0 before its release');
+  });
+
+  /** Every command on the page that installs something, exactly as a person copies it. */
+  const installing = (html: string): string[] =>
+    commands(html).filter(line => /^(curl|brew|nix profile)|ferretry\.url|home\.packages/u.test(line));
+
+  it('copies EXACTLY these install commands from a release build, each once and none doubled', () => {
+    expect(installing(page)).toEqual([
+      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
+      'brew install --cask ferretry@5',
+      'nix profile install github:kirinnee/ferretry',
+      'inputs.ferretry.url = &quot;github:kirinnee/ferretry&quot;;',
+      'home.packages = [ inputs.ferretry.packages.${pkgs.stdenv.hostPlatform.system}.default ];',
+      'curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash',
+    ]);
+  });
+
+  it('copies EXACTLY these install commands from a preview build', () => {
+    expect(installing(stampGetStarted(source, '5.0.0', undefined))).toEqual([
+      'nix profile install github:kirinnee/ferretry/rebuild/preview#v5',
+      'inputs.ferretry.url = &quot;github:kirinnee/ferretry/rebuild/preview&quot;;',
+      'home.packages = [ inputs.ferretry.packages.${pkgs.stdenv.hostPlatform.system}.v5 ];',
+      'curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash',
+    ]);
+  });
+
+  it('leads a preview page nowhere that is version 4: every link and the Nix note are checked, not only the commands', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const hrefs = [...preview.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
+    for (const href of hrefs.filter(link => link.startsWith('https://github.com/'))) {
+      expect(href).not.toMatch(/\/blob\/main\b/u);
+      expect(href).not.toMatch(/^https:\/\/github\.com\/kirinnee\/ferretry$/u);
+      expect(href).not.toContain('releases/latest');
+    }
+    expect(hrefs).toContain(
+      'https://github.com/kirinnee/ferretry/blob/rebuild/preview/INSTALLATION.md#test-builds-the-rolling-50-preview',
+    );
+    expect(hrefs).toContain('https://github.com/kirinnee/ferretry/tree/rebuild/preview');
+    expect(preview).not.toContain('Updates with <code>fy update</code>');
+    expect(preview).toContain('nix profile rollback');
+    expect(preview).not.toContain('%FY_');
+    // A release build keeps main and its own note.
+    const release = [...page.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
+    expect(release).toContain('https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md');
+    expect(page).toContain('Updates with fy update, no config to edit.');
+  });
+
+  /** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens. */
+  const slug = (heading: string): string =>
+    heading
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N} _-]/gu, '')
+      .replaceAll(' ', '-');
+
+  it('links a preview page to the preview part of INSTALLATION.md, a heading that stands there, with no version 4 line below it', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const link = [...preview.matchAll(/href="([^"]*INSTALLATION\.md[^"]*)"/gu)].map(match => match[1] ?? '');
+    expect(link).toHaveLength(1);
+    const anchor = (link[0] ?? '').split('#')[1] ?? '';
+    expect(anchor).not.toBe('');
+    const doc = readFileSync(join(pluginDir, '../../../INSTALLATION.md'), 'utf8').split('\n');
+    const start = doc.findIndex(line => /^#{2,3} /u.test(line) && slug(line.replace(/^#+ /u, '')) === anchor);
+    expect(start).toBeGreaterThan(-1); // a renamed heading turns this red
+    const end = doc.findIndex((line, index) => index > start && line === '## Daemon credential');
+    expect(end).toBeGreaterThan(start);
+    const section = doc.slice(start, end).join('\n');
+    expect(section).not.toContain('releases/latest');
+    expect(section).not.toContain('brew install');
+    // No INSTALL line with the plain flake (a sentence that warns against it is not one).
+    const installLines = section
+      .split('\n')
+      .filter(line => /nix (profile install|run|shell)|ferretry\.url/u.test(line));
+    expect(installLines.length).toBeGreaterThan(0);
+    for (const line of installLines) expect(line).not.toMatch(/github:kirinnee\/ferretry(?![\w/])/u);
+    // A release build links the plain file, and says every option is there; a preview says what is true.
+    expect(preview).toContain("The preview's options are in");
+    expect(preview).not.toContain('Every option is in');
+    expect(page).toContain('Every option is in');
+    expect(page).toContain('blob/main/INSTALLATION.md"');
+  });
+
+  it('tells a preview Nix reader the measured way to update and to go back, and nothing about fy update', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const note = /<p class="note">(To take a newer build[^<]*)<\/p>/u.exec(preview)?.[1] ?? '';
+    expect(note).toContain('nix profile upgrade --refresh v5, then fy daemon restart');
+    expect(note).toContain('nix profile rollback, then fy daemon restart');
+    expect(note).not.toContain('install line again');
+    expect(note).not.toContain('fy update');
+    // The entry name in the note is the attribute of the install line.
+    const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
+    expect(entry).not.toBe('');
+    expect(note).toContain(`--refresh ${entry},`);
+  });
+
+  it('keeps the plain flake and the default package in a release build', () => {
+    expect(commands(page)).toContain('nix profile install github:kirinnee/ferretry');
+    expect(page).toContain('inputs.ferretry.url = &quot;github:kirinnee/ferretry&quot;;');
+    expect(page).toContain('.default ]');
+  });
+
+  it('turns red when any install line points at releases/latest or installs the plain cask', () => {
+    for (const html of [page, stampGetStarted(source, '5.0.0', undefined)]) {
+      for (const line of commands(html)) {
+        expect(line).not.toContain('releases/latest');
+        expect(line).not.toMatch(/brew install --cask ferretry$/u);
+      }
     }
   });
 });
