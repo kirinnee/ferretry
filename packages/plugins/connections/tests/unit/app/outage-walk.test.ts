@@ -895,14 +895,14 @@ const OFFER_LASTS_MS = 15_000;
 
 describe('a relay that opens and says nothing, before the page knows that the machine is away', () => {
   /** A page whose sessions all ended without a request under them: nothing has told it that the machine is away. */
-  const lost = async (preference: 'default' | 'auto', had = true) => {
+  const lost = async (preference: 'default' | 'auto' | 'relay' | 'webrtc', had = true) => {
     const offers = { hang: false };
     const w = await away({
       preference,
       carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }],
       unknown: true,
       read: false,
-      ...(preference === 'auto'
+      ...(preference === 'auto' || preference === 'webrtc'
         ? { offers: async () => (offers.hang ? await new Promise<Response>(() => undefined) : new Response('{}')) }
         : {}),
     });
@@ -921,7 +921,7 @@ describe('a relay that opens and says nothing, before the page knows that the ma
     const heard: string[] = [];
     w.health.subscribe(w.r.fx.daemonId, () => heard.push(w.health.state(w.r.fx.daemonId).kind));
     const dials = (host: string) => w.dialled.filter(each => each === host).length;
-    return { ...w, heard, dials };
+    return { ...w, heard, dials, offers };
   };
 
   for (const preference of ['default', 'auto'] as const)
@@ -948,6 +948,43 @@ describe('a relay that opens and says nothing, before the page knows that the ma
       w.dialled.length = 0;
       expect(await w.ask()).toBe('200');
       expect(w.dials(RELAY_HOST)).toBe(0);
+      w.r.fx.layer.close();
+    });
+
+  for (const [preference, silent, lasts] of [
+    ['relay', 'the relay', RELAY_SESSION_DEADLINE_MS],
+    ['webrtc', 'the offer', OFFER_LASTS_MS],
+    ['webrtc', 'the channel', OFFER_LASTS_MS],
+  ] as const)
+    test(`“${preference} only”: a tunnel that is there is never dialled, while ${silent} is silent and after it`, async () => {
+      const w = await lost(preference);
+      w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+      if (silent === 'the channel') {
+        w.offers.hang = false;
+        w.hosts[PEER_HOST] = { kind: 'silent' };
+      }
+      const from = w.sockets.length;
+      const chat = w.stream('/v1/events');
+      await settle();
+      const waits = (): number => (silent === 'the offer' ? w.r.timers.pending.filter(timer => timer.ms === lasts).length : w.held(from));
+      expect(waits()).toBeGreaterThan(0);
+      // Long enough for the first look and all that would follow it.
+      await w.passes(ATTEMPT_LASTS_MS);
+      for (let looks = 0; looks < 12; looks += 1) await w.passes(TUNNEL_TRY_EVERY_MS);
+      expect(chat.seen).toEqual([]);
+      expect(waits()).toBeGreaterThan(0);
+      expect(w.dials(TUNNEL_HOST)).toBe(0);
+
+      // Its whole wait is over, and the page knows that the machine is away.
+      await w.passes(lasts);
+      expect(chat.seen).toHaveLength(1);
+      expect(chat.seen).not.toContain('open');
+      expect(w.heard).toContain('reconnecting');
+      const again = w.stream('/v1/events');
+      await settle();
+      for (let looks = 0; looks < 3; looks += 1) await w.passes(TUNNEL_TRY_EVERY_MS);
+      expect(again.seen).not.toContain('open');
+      expect(w.dials(TUNNEL_HOST)).toBe(0);
       w.r.fx.layer.close();
     });
 
