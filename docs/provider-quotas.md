@@ -36,9 +36,10 @@ When somebody is watching, when a login is new, and on one steady round. Never i
 - **Not watchers**: the daemon's unattended usage refresh timer, `GET /usage` and `GET /metrics` (both opt-in, `publicUsageFeed`;
   scraped on someone else's timer). They read the cached readings and ask no provider anything
   (`WatchedUsageFeed.unattended`).
-- **A login that was just added, signed in or given another key** (`logins.changed`, and the end of a sign-in): that one login
-  is read once, at once, so what is left is known before anybody looks or works. A Claude or Codex sign-in gets its one free
-  usage read then. A sign-in shared with the person's terminal (`store: host`) is never used for one, and its row says so.
+- **A login that was just added or signed in** (`logins.changed` with `added`, and the end of a sign-in): that one login is
+  read once, at once, so what is left is known before anybody looks or works. A Claude or Codex sign-in gets its one free
+  usage read then. A secret that changes asks the logins whose last reading failed for want of a good key. A login that is
+  switched off is not asked, and an edit asks nobody. A sign-in shared with the person's terminal (`store: host`) is never used for one, and its row says so.
 - **The steady round** (`usage-steady-reads`): with the Warden running, every login with a key is read every 15 s while a
   ferret works on it and hourly while none does. It asks nothing for a Claude or Codex sign-in, whose numbers come from the
   work of its ferrets: on an idle one they grow old, and a number an hour old says its age (`Read 3 days ago`).
