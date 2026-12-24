@@ -11970,6 +11970,14 @@
     },
     {
       "table": "route",
+      "key": "PUT /v1/agendas/:id/ticks",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "PUT /v1/board/projects/:projectId/switch",
       "minimum": "operator",
       "caller": "person",

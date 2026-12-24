@@ -406,11 +406,24 @@ describe.concurrent('a ferret authenticates end to end (merge bar 7)', () => {
     throw new Error('the stand-in claude was never launched');
   };
 
+  /** Long enough for a second typing of the same task to show, had there been one. */
+  const SETTLE_MS = 2_000;
+
+  /** What was typed into the launched stand-in: the user lines of the transcript it writes itself, signed in or not. */
+  const linesTyped = (launched: Record<string, unknown> | undefined): string[] => {
+    const projects = join(String(launched?.configDir), 'projects');
+    if (!existsSync(projects)) return [];
+    return readdirSync(projects, { recursive: true, encoding: 'utf8' })
+      .filter(file => file.endsWith('.jsonl'))
+      .flatMap(file => readFileSync(join(projects, file), 'utf8').split('\n'))
+      .filter(line => line.includes('"type":"user"'));
+  };
+
   /**
    * Starts a ferret on `login` in a repository whose own settings file sets `env`, the way an owner meets it (Registry W1d,
    * docs/repo-trust.md): the repository's environment is code it brings, so the start is REFUSED until the owner approves
    * exactly those files (the refusal names the file and nothing is launched), and the approval, a person's act on the fleet,
-   * starts the ferret by itself. Returns the launch the approval caused.
+   * starts the ferret by itself, with its first task typed once. Returns the launch the approval caused.
    */
   const startRefusedThenApproved = async (daemon: Daemon, login: string, settingsFile: string) => {
     const started = await daemon.call(
@@ -444,23 +457,13 @@ describe.concurrent('a ferret authenticates end to end (merge bar 7)', () => {
     expect(approved.status, `approve: ${approved.text}`).toBeLessThan(300);
     expect(JSON.parse(approved.text)).toEqual({ approval: 'approved', changed: true, resumed: 1 });
     const launched = await waitForLaunch(daemon);
-    // A start that waited for an approval comes back by a resume, which carries no first message: the owner types it, as here.
-    let sent = await daemon.call(
-      'POST',
-      `/v1/ferrets/${id}/send`,
-      { message: 'say hello' },
-      { 'x-fy-request-id': crypto.randomUUID() },
-    );
-    for (let tries = 0; sent.status >= 300 && tries < 40; tries += 1) {
-      await Bun.sleep(500);
-      sent = await daemon.call(
-        'POST',
-        `/v1/ferrets/${id}/send`,
-        { message: 'say hello' },
-        { 'x-fy-request-id': crypto.randomUUID() },
-      );
-    }
-    expect(sent.status, `send: ${sent.text}`).toBeLessThan(300);
+    // Nobody types here: the approval's start gives the ferret the first task its refused start still owed, exactly once.
+    const until = Date.now() + SEE_MS;
+    while (linesTyped(launched).length === 0 && Date.now() < until) await Bun.sleep(250);
+    await Bun.sleep(SETTLE_MS);
+    const typed = linesTyped(launched);
+    expect(typed).toHaveLength(1);
+    expect(typed[0]).toContain(`${id}/turns/turn-001.md`);
     return launched;
   };
 
@@ -510,8 +513,8 @@ describe.concurrent('a ferret authenticates end to end (merge bar 7)', () => {
     // 1. The project's blank beat the login's base URL (the login's value is in the process environment only), so the
     //    provider was never reached BY THE FERRET. (The daemon's own model-list read of this ON login, to its own base URL
     //    with its own key, is wanted and is not a ferret request: K4-2.)
+    //    The first task WAS typed (`startRefusedThenApproved` saw it), so "nothing seen" is the blank's doing.
     expect(launched?.baseUrl).toBeNull();
-    await Bun.sleep(1_000);
     expect(ferretSeen(provider)).toEqual([]);
     // 2. Still no credential anywhere, and no pin in the ferret's private settings file.
     expectNoCredentialAnywhere(daemon, launched?.argv, { ANTHROPIC_BASE_URL: '' });
