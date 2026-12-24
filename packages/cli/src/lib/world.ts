@@ -85,6 +85,8 @@ export interface CliWorld {
   daemon?(reads: DaemonControlReads): Promise<{ readonly controller: DaemonController; exitCode(): number }>;
   /** Asks a person one question on the terminal and reads the line they type. Never used off a terminal. */
   readonly prompt?: IDaemonPrompt;
+  /** Whether standard error, where a question is written, is a terminal. Absent: the world cannot say, and `io.isTty` decides. */
+  readonly stderrIsTty?: boolean;
   /**
    * Reads one line typed at the terminal without echoing it (`fy secret set`): `undefined` when standard input is not a
    * terminal. The value goes to the caller and nowhere else.
