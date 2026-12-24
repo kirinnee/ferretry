@@ -137,7 +137,7 @@ import {
   sameReply,
 } from './agenda-answers.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
-import { deliveryText } from './delivery-text.ts';
+import { deliveryText, type StepsNote } from './delivery-text.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
 export interface AsksServiceDeps {
@@ -341,6 +341,7 @@ export class AsksService {
       // read-scoped: none — AskSearch opens the vault's read scope itself and answers masked text only
       search: (query, options) => this.#search.search(query, options),
       show: ref => this.show(ref),
+      finishedAmong: refs => this.finishedAmong(refs),
       child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
@@ -371,12 +372,21 @@ export class AsksService {
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     if (near?.reason !== undefined && !storableText(near.reason))
       throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
-    const digest = digestOf('raise', [parsed, raiseKey ?? null, mode ?? null, near?.reason ?? null]);
+    // The digest of a raise with no reason is exactly the one the program of today wrote, so a retry of a lost response still matches it.
+    const digest = digestOf(
+      'raise',
+      near?.reason === undefined
+        ? [parsed, raiseKey ?? null, mode ?? null]
+        : [parsed, raiseKey ?? null, mode ?? null, near.reason],
+    );
     const run = async (): Promise<AskRef> =>
       (await this.#once(by, requestId, digest, () =>
         this.#raise(by, requestId, digest, parsed, raiseKey, mode, near),
       )) as AskRef;
-    return near === undefined ? await run() : await this.#raises.run(by, run);
+    if (near === undefined) return await run();
+    // One at a time per ferret and per card (the card first, always), so two ferrets on one card cannot both pass the check.
+    const byFerret = async (): Promise<AskRef> => await this.#raises.run(`ferret:${by}`, run);
+    return near.card === undefined ? await byFerret() : await this.#raises.run(`card:${near.card}`, byFerret);
   }
 
   notify(caller: string, input: NoticeInput, meta: RaiseMeta): Promise<AskRef> {
@@ -579,6 +589,11 @@ export class AsksService {
    * (an agenda patch, a standing re-word) makes the stale close `consumed: false` and leaves the ask open. A replay of the
    * same request answers `false` too (its first result is not kept): the caller reads the ask, never assumes.
    */
+  /** Whether this caller already has a receipt for this request id: a repeat of a request that landed (a lost response), not a new one. */
+  async hasReceipt(caller: string, requestId: string): Promise<boolean> {
+    return (await this.#deps.store.seen(caller, requestId)) !== undefined;
+  }
+
   async closeIfRevision(
     caller: string,
     ref: AskRef,
@@ -715,6 +730,19 @@ export class AsksService {
             projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id))),
           );
         const words = patchedWords(row, document);
+        // A recommendation never names an option the list no longer has.
+        if (document.options !== undefined) {
+          const kept = new Set((document.options as readonly { label: string }[]).map(o => o.label.toLowerCase()));
+          const said = (document.recommendation ?? '').toLowerCase();
+          const gone = (JSON.parse(row.options_json ?? '[]') as readonly { label: string }[]).find(
+            o => !kept.has(o.label.toLowerCase()) && said.includes(o.label.toLowerCase()),
+          );
+          if (gone !== undefined)
+            throw new AskRefusedError(
+              `the recommendation names "${gone.label}", which is no longer an option: rewrite the recommendation`,
+              'invalid',
+            );
+        }
         if (options.ferret === true) {
           const stored = await readDocument(this.#deps.store, row.id);
           const before = comparedOfDocument((stored as NonNullable<typeof stored>).read.document);
@@ -870,9 +898,23 @@ export class AsksService {
         // The question the owner saw: the title, and the real ask sentence when a short title was given beside it.
         const sentence = (row.how_to_resolve ?? '').split(/\n\s*\n/u)[0]?.trim() ?? '';
         const question = sentence === '' || sentence === row.title ? row.title : `${row.title}: ${sentence}`;
-        const why = finishedWords({ result: text, question: clipText(question, 400), decided, answered });
+        // The whole decision stays whole in a tab; the Got it itself says it in at most a few lines.
+        const shortDecided =
+          decided === undefined
+            ? undefined
+            : decided.length > 300
+              ? `${clipText(decided, 260)} (shortened: his full words are in the tab “What you decided”)`
+              : decided;
+        const why = finishedWords({ result: text, question: clipText(question, 240), decided: shortDecided, answered });
         const words = documentWords(
-          { etag: etagOf(idText(row.id), row.version), kind: 'notice', title: row.title, why, tabs: [] },
+          {
+            etag: etagOf(idText(row.id), row.version),
+            kind: 'notice',
+            title: row.title,
+            why,
+            tabs:
+              decided !== undefined && decided !== shortDecided ? [{ name: 'What you decided', body: decided }] : [],
+          },
           {
             about: { kind: row.about_kind, ...(row.about_ref === null ? {} : { ref: row.about_ref }) } as never,
             urgency: Math.min(row.urgency, 1),
@@ -1105,6 +1147,7 @@ export class AsksService {
     answerId: AnswerId,
     answer: AnswerInput,
     fields?: readonly AgendaFormField[],
+    steps?: StepsNote,
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
     return [
@@ -1113,7 +1156,7 @@ export class AsksService {
         kind: 'deliver',
         payload: JSON.stringify({
           ferret: row.from_ferret,
-          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields),
+          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps),
         }),
       },
     ];
@@ -1169,7 +1212,16 @@ export class AsksService {
     // A late allow to an expired Request (the topics service decides that): recorded for its raiser, who raises it again. The raiser's `apply` never runs.
     if (answer.effect === 'ask-again') {
       if (!options.durable) throw new AskRefusedError('ask-again answers an expired Request only', 'invalid');
-      return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
+      return this.#answered(
+        row,
+        by,
+        answer,
+        act,
+        talk,
+        options.durable,
+        await this.#formFields(row, answer),
+        await this.#stepsNote(row),
+      );
     }
     if (answer.effect === 'needs-info')
       return {
@@ -1181,7 +1233,16 @@ export class AsksService {
     // producer: it is recorded here and the raiser's `apply` never runs (a source that refuses every answer, as Vault does for its inputs,
     // would otherwise make the one action the agenda names always fail). The request stays with its producer, which closes the agenda by key.
     if (options.durable && oneOffProducerKey(row.raise_key ?? undefined) !== undefined)
-      return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
+      return this.#answered(
+        row,
+        by,
+        answer,
+        act,
+        talk,
+        options.durable,
+        await this.#formFields(row, answer),
+        await this.#stepsNote(row),
+      );
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
       ask: idText(row.id),
@@ -1221,7 +1282,37 @@ export class AsksService {
       if (holding) await this.#unmark(row.id, given.attempt);
       throw new AskRefusedError(applied.refused, 'source_refused');
     }
-    return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
+    return this.#answered(
+      row,
+      by,
+      answer,
+      act,
+      talk,
+      options.durable,
+      await this.#formFields(row, answer),
+      await this.#stepsNote(row),
+    );
+  }
+
+  /**
+   * The steps of an item's to-do and which of them he had ticked when he answered: the ferret is told 'done: …' and 'still open: …' from what the
+   * daemon holds, so an empty send with two of three ticked is never read as finished. Only an item with steps has one.
+   */
+  async #stepsNote(row: AskDb): Promise<StepsNote | undefined> {
+    if (row.kind !== 'agenda') return undefined;
+    const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
+    if (object === undefined) return undefined;
+    const page = (
+      JSON.parse(object.body_json) as {
+        page?: { steps?: readonly { id: string; text: string }[]; ticks?: { done?: Record<string, unknown> } };
+      }
+    ).page;
+    if (page?.steps === undefined || page.steps.length === 0) return undefined;
+    const ticked = page.ticks?.done ?? {};
+    return {
+      done: page.steps.filter(step => Object.hasOwn(ticked, step.id)).map(step => step.text),
+      open: page.steps.filter(step => !Object.hasOwn(ticked, step.id)).map(step => step.text),
+    };
   }
 
   /** The decision that records an answer the raiser applied: the ask answered, the act in the feed, and (an agenda) the round no longer answering. */
@@ -1233,6 +1324,7 @@ export class AsksService {
     talk: readonly Statement[],
     durable: boolean,
     fields?: readonly AgendaFormField[],
+    steps?: StepsNote,
   ): Decision {
     return {
       statements: [
@@ -1248,7 +1340,7 @@ export class AsksService {
         ...(durable ? [clearAnswering(row.id)] : []),
       ],
       changes: [mark(row.id)],
-      outbox: this.#deliver(row, by, act.answerId, answer, fields),
+      outbox: this.#deliver(row, by, act.answerId, answer, fields, steps),
       answered: { answerId: act.answerId, raiser: row.raiser },
     };
   }
@@ -1479,6 +1571,7 @@ export class AsksService {
       talk,
       true,
       await this.#formFields(row, pending.answer),
+      await this.#stepsNote(row),
     );
     const done = unwrap(
       await this.#deps.store.commit({
@@ -1617,11 +1710,24 @@ export class AsksService {
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
     if (row === undefined) return undefined;
-    const full = toFull(row, this.#deps.clock.now());
-    if (row.kind !== 'notice' || row.state !== 'open') return full;
-    const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
-    const mark = finishedOf(last[0]?.content_json);
-    return mark === undefined ? full : { ...full, finished: mark };
+    return toFull(row, this.#deps.clock.now());
+  }
+
+  /**
+   * Which of these asks are open notices their ferret finished (they wait for the owner's Got it). Read by Tidy through this port only:
+   * no list row, no `show` and no wire shape carries the fact, so an older app parses every page and every ask as before.
+   */
+  async finishedAmong(refs: readonly AskRef[]): Promise<readonly AskRef[]> {
+    const found: AskRef[] = [];
+    for (const ref of refs.slice(0, 200)) {
+      const parsed = AskIdSchema.safeParse(ref);
+      if (!parsed.success) continue;
+      const row = await this.#deps.store.ask(idNumber(parsed.data));
+      if (row === undefined || row.kind !== 'notice' || row.state !== 'open') continue;
+      const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
+      if (finishedOf(last[0]?.content_json) !== undefined) found.push(ref);
+    }
+    return found;
   }
 
   /**
@@ -1658,6 +1764,18 @@ export class AsksService {
    * Who dismissed each of these asks (the `by` of its `dismiss` act): what a board needs to say whether the OWNER cleared an ask
    * or a lead did. An ask with no entry was closed by its raiser, with no act. At most one chunk of 200 per call.
    */
+  /** The owner's last answer to this ask, as recorded when he gave it (the item's own copy is cleared when it is finished or re-asked). */
+  async lastAnswerAct(id: string): Promise<{ readonly at: string; readonly json: string } | undefined> {
+    const parsed = AskIdSchema.safeParse(id);
+    if (!parsed.success) return undefined;
+    const found = await this.#deps.store.rows<{ at: string; answer_json: string }>({
+      sql: "SELECT at, answer_json FROM ask_acts WHERE ask_id = ? AND effect <> 'dismiss' ORDER BY seq DESC LIMIT 1",
+      params: [idNumber(parsed.data)],
+    });
+    const row = found[0];
+    return row === undefined ? undefined : { at: row.at, json: row.answer_json };
+  }
+
   async dismissers(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
     const wanted = ids.slice(0, FIND_MAX_LIMIT);
     if (wanted.length === 0) return new Map();

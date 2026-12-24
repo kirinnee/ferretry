@@ -870,6 +870,46 @@ describe('a reload keeps a half-filled long form (read 2, block 5)', () => {
   });
 });
 
+describe('a changed label alone is named (read 4, point 1)', () => {
+  const labelled = (label: string) =>
+    roundOf(
+      {
+        type: 'long-form',
+        need: 'Answer if you wish.',
+        leftOut: [],
+        tabs: [],
+        sections: [{ id: 'photos', title: 'Old photos', body: '' }],
+        ticks: { round: 1, done: {} },
+      },
+      { type: 'form', fields: [{ id: 'photos', type: 'yesno', label }] },
+    );
+
+  it('his Yes goes and the sentence names the question, with the title and the body the same', async () => {
+    const owner = {};
+    const { root } = await draw(labelled('Delete them all?'), { owner });
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
+      each.textContent?.includes('Yes'),
+    );
+    await interact(() => yes?.click());
+    await spin();
+    expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+    await rerender(
+      <ItemParts
+        daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        disabled={false}
+        onAnswer={() => {}}
+        onTick={async () => {}}
+        owner={owner}
+        pressed={null}
+        read={labelled('Keep them all?')}
+        renderTopicTab={() => null}
+      />,
+    );
+    expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
+    expect(text(root, '[data-item-questions-changed]')).toContain('Old photos');
+  });
+});
+
 describe('his long text is never gone for good (read 3, block 2)', () => {
   const story = (title: string, body: string, tabs: unknown[] = [], keep = true) =>
     roundOf(
