@@ -77,7 +77,10 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
       [`${needs}\n    if: `, `${needs}\n    if: ${"github.ref == 'refs/heads/rebuild/preview' && always() && "}`],
       ['    name: Deploy PWA\n', '    name: Deploy PWA\n    continue-on-error: true\n'],
       // An app deployed without its build.
-      ['needs: [gate, build, sign, project, verify, public-build]', 'needs: [gate, build, sign, project, verify]'],
+      [
+        'needs: [gate, build, sign, project, verify, public-build, wait-release]',
+        'needs: [gate, build, sign, project, verify, wait-release]',
+      ],
       // More rights than it needs, a secret, an environment, another artifact.
       ['      contents: write\n', '      contents: write\n      actions: write\n'],
       ['BUILD_SHA: ${{ needs.public-build.outputs.sha }}', 'BUILD_SHA: ${{ secrets.SOMETHING }}'],

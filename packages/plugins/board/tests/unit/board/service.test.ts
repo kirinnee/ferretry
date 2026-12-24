@@ -22,6 +22,7 @@ import {
   neighbourhoodOf,
 } from '../../../daemon/lib/board/index.ts';
 import {
+  AGENT_ASK,
   boardTask,
   FakeFocus,
   FakeParents,
@@ -783,7 +784,7 @@ describe('handing a card to a helper', () => {
 
   it('should still hand the card over, with a warning, when the helper cannot be focused', async () => {
     // Arrange
-    const { service, ports } = serviceWith([boardTask({ id: 'F1', owner: 'lead' })], {
+    const { service, ports } = serviceWith([boardTask({ id: 'F1', owner: 'lead', ask: AGENT_ASK })], {
       focus: new FakeFocus(new Set()),
     });
 
@@ -836,7 +837,7 @@ describe('handing a card on after another start changed who holds it', () => {
 
   it('should let the second of two sequential hand-overs through only when the card is held as it was judged', async () => {
     // Arrange
-    const { service } = serviceWith([boardTask({ id: 'F1', owner: 'lead' })]);
+    const { service } = serviceWith([boardTask({ id: 'F1', owner: 'lead', ask: AGENT_ASK })]);
 
     // Act
     const first = await service.handOver('F1', 'lead', 'child-a', LEAD_HELD);
@@ -931,7 +932,7 @@ describe('an assignee handing its card down', () => {
 
   it('should hand an existing card down on `fy new --card`, then refuse a sibling and a non-assignee', async () => {
     // Arrange
-    const { ports, service } = serviceWith([boardTask({ owner: 'owner-lead', assignee: 'lead' })], {
+    const { ports, service } = serviceWith([boardTask({ owner: 'owner-lead', assignee: 'lead', ask: AGENT_ASK })], {
       parents: new FakeParents({ child: 'lead', sibling: 'other' }),
     });
 

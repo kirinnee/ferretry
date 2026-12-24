@@ -49,7 +49,8 @@ export function NeedLine({
   readonly tone: NeedTone;
   readonly icon: ReactNode;
   readonly title: ReactNode;
-  readonly why: ReactNode;
+  /** Absent when there is nothing to add to the title (a notice whose words only repeat it). */
+  readonly why?: ReactNode;
   /** Never folded away on a busy day: a device the person may not know. */
   readonly keep?: boolean;
   /** The button (or two) that settles it. */
@@ -63,7 +64,7 @@ export function NeedLine({
       </span>
       <span>
         <span className="fy-need__title">{title}</span>
-        <span className="fy-need__why">{why}</span>
+        {why === undefined ? null : <span className="fy-need__why">{why}</span>}
       </span>
       <span className="fy-need__act">{children}</span>
     </div>

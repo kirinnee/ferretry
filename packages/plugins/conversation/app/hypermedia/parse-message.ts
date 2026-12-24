@@ -1,7 +1,8 @@
 import { type Document, parse, UNTRUSTED_LIMITS } from 'durian-hypermedia';
 import { configureDurian } from './durian.ts';
 import { settleFences } from './fence-boundaries.ts';
-import { type DrawableFyRenderBodiesMap, drawableBodies, fyRenderParseBlock } from './fy-render-parse.ts';
+import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
+import { drawableBodies, fyRenderParseBlock } from './fy-render-parse.ts';
 import { heldFenceParseBlocks, holdFences } from './held-fence-parse.ts';
 import { LITERAL_CODE_PARSE_INLINES, mayHoldLiteralCode } from './literal-code-match.ts';
 import {

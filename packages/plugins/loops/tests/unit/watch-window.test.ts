@@ -149,6 +149,7 @@ describe('stopping a watch', () => {
       clock: r.time.clock,
       github: undefined,
       resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
+      folderOf: r.folderOf,
       abort: () => undefined,
       started: () => undefined,
     });
@@ -180,7 +181,10 @@ describe('stopping a watch', () => {
 });
 
 /** The delivery over the rig's own database, with a board and a lead the test controls. */
-const deliveryRig = async (board: WindowBoard) => {
+const deliveryRig = async (
+  board: WindowBoard,
+  taskEnd?: () => Promise<'dropped' | 'done' | 'superseded' | undefined>,
+) => {
   const r = await endedRig();
   await r.fire();
   const sent: { lead: string; sendId: string; message: string }[] = [];
@@ -197,6 +201,7 @@ const deliveryRig = async (board: WindowBoard) => {
       },
     },
     clock: r.time.clock,
+    ...(taskEnd === undefined ? {} : { taskEnd }),
     warn: what => warnings.push(what),
   });
   return {
@@ -213,6 +218,20 @@ const proven: BoardTold = {
   kind: 'told',
   answer: { watch: 'done', proof: 'proven', proved: 'F1', reason: '&F1 is proven and done.' },
 };
+
+describe('WindowEnds: a task that ended since', () => {
+  for (const [how, messages] of [
+    ['dropped', 0],
+    ['superseded', 0],
+    ['done', 1],
+  ] as const)
+    test(`a task ${how} since the window ended: ${messages} message to the lead, and the row is gone`, async () => {
+      const r = await deliveryRig({ tell: async () => proven }, async () => how);
+      await r.ends.deliver();
+      expect(r.sent).toHaveLength(messages);
+      expect(endRows(r)).toEqual([]);
+    });
+});
 
 describe('WindowEnds: the board, then the lead', () => {
   test('the board gets exactly the facts, the lead gets one message with the board words, then the row is gone', async () => {
