@@ -738,6 +738,16 @@ if (ROWS.includes('h4635')) {
   out(`  ferrets: F1 ${F1} (on ra1, in the middle of an 80 s turn), F2 ${F2} (ra2, idle), F3 ${F3} (rb1 on cc-b, idle): replies F2 ${await waitReply(F2, 'MK-F2', 60)}, F3 ${await waitReply(F3, 'MK-F3', 60)}; login in F1/F2/F3: ${whichL(F1)}/${whichL(F2)}/${whichL(F3)}`);
   await sleep(4000);
   const guard = new RegExp(`cc-b|rb1|${F3}|proj:|cc-c|cc-d`);
+  const quiet = /^(?!.*(state\/tails\/|history-pool\/projects\/)).*$/;
+  // login, profile and model of EVERY runtime, as the daemon reports them: what a removal must not change without saying so
+  const rtState = (): string => {
+    const r = fy(TREE, ['runtime', 'ls', '--json']);
+    try {
+      const j = JSON.parse(r.out) as unknown; const rows = (Array.isArray(j) ? j : ((j as Record<string, unknown>).runtimes ?? [])) as Array<Record<string, unknown>>;
+      return rows.map(x => `${String(x.name)}: login=${JSON.stringify(x.login ?? x.credential ?? x.loginId ?? '?')} profile=${JSON.stringify(x.profile ?? '?')} model=${JSON.stringify(x.model ?? (x.launch as Record<string, unknown> | undefined)?.model ?? '?')}`).sort().join('\n         ');
+    } catch { return r.out.replace(/\s+/g, ' ').slice(0, 400) + ' (json not read)'; }
+  };
+  out('  runtimes (login/profile/model) BEFORE anything:\n         ' + rtState());
   const stage = async (label: string, change: Record<string, unknown>): Promise<{ id?: string; status: number; refused: boolean }> => {
     const r = await call('POST', '/v1/runtimes/proposals', { change });
     const j = r.json ?? {};
@@ -752,24 +762,25 @@ if (ROWS.includes('h4635')) {
   };
   let s0 = snapH();
   await stage('S0 today: no choice, runtimes still on it', { kind: 'credential.remove', id: 'cc-a' });
-  let s1 = snapH(); diffH('S0 after stage', s0, s1, /./); s0 = s1;
+  let s1 = snapH(); diffH('S0 after stage', s0, s1, quiet); s0 = s1;
   await stage('S1 move ra1 to a DISABLED login cc-c', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-c' }, removeRuntimes: ['ra2'] });
-  s1 = snapH(); diffH('S1 after stage', s0, s1, /./); s0 = s1;
+  s1 = snapH(); diffH('S1 after stage', s0, s1, quiet); s0 = s1;
   await stage('S1b move ra1 to a login that does not exist', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-nope' }, removeRuntimes: ['ra2'] });
-  s1 = snapH(); diffH('S1b after stage', s0, s1, /./); s0 = s1;
-  const good = await stage('S2 move ra1 -> cc-b, remove ra2 with the login', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-b' }, removeRuntimes: ['ra2'] });
-  s1 = snapH(); diffH('S2 after stage (CANCEL = the staged change is never applied: nothing may differ)', s0, s1, /./);
+  s1 = snapH(); diffH('S1b after stage', s0, s1, quiet); s0 = s1;
+  await stage('S2a move ra1 -> cc-b, remove ra2, cc-a (the made one) left out', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-b' }, removeRuntimes: ['ra2'] });
+  s1 = snapH(); diffH('S2a after stage', s0, s1, quiet); s0 = s1;
+  const good = await stage('S2 move ra1 -> cc-b, remove ra2 and cc-a (every runtime on the login named)', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-b' }, removeRuntimes: ['ra2', 'cc-a'] });
+  s1 = snapH(); diffH('S2 after stage (CANCEL = the staged change is never applied: nothing may differ)', s0, s1, quiet);
   out(`  F1 right now: ${(await record(F1)).state}; F1 login ${whichL(F1)}`);
   const before = snapH();
-  const beforeRt = fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500);
+  const beforeRt = rtState(); out('  runtimes BEFORE apply (after the stages = Cancel proof):\n         ' + beforeRt);
   if (good.id !== undefined && process.env.UT_H_APPLY !== '0') {
     const ap = await call('POST', `/v1/runtimes/proposals/${good.id}/apply`, {});
     out(`  [S3 APPLY] HTTP ${ap.status}; ${JSON.stringify(ap.json ?? ap.text).replace(/\s+/g, ' ').slice(0, 900)}`);
     await sleep(6000);
     const after = snapH();
     diffH('S3 after apply (guarded = cc-b, rb1, F3, project, cc-c, cc-d must NOT change)', before, after, guard);
-    out('  runtimes before: ' + beforeRt);
-    out('  runtimes after:  ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500));
+    out('  runtimes AFTER apply:\n         ' + rtState());
     out('  logins after:    ' + fy(TREE, ['login', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500));
     out(`  F1 after: state ${(await record(F1)).state}; still on the OLD login (${whichL(F1)}); F2 state ${(await record(F2)).state}; F3 state ${(await record(F3)).state}`);
     for (let i = 0; i < 40 && !(await waitReply(F1, 'MK-F1', 1)); i++) await sleep(3000);
