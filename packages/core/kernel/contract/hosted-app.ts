@@ -54,7 +54,7 @@ export const HOSTED_APP_ORIGIN = hostedAppOrigin(
 );
 
 /**
- * THE ADDRESSES A BUILD ALSO ACCEPTS, beside the main one (owner decision, 2026-12-23: accept two). A BUILD CONSTANT: never read from a
+ * THE ADDRESSES A BUILD ALSO ACCEPTS, beside the main one (lead decision 2026-12-23 (lizzette): accept two; the owner's own words were to use the v5 address for now and migrate later). A BUILD CONSTANT: never read from a
  * setting, from the environment of a running daemon or from the network, because an address that decides who may unlock a machine must
  * not be one a process can be talked into. EMPTY today; a second name goes here, in the first release that carries it, and a daemon
  * knows only the addresses it was built with. The main address above is the only one a link, a notice or a catalog names.

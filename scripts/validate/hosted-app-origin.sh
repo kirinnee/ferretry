@@ -219,6 +219,22 @@ check_try_workflow() {
 # and the script is then run with exactly the environment that phase exports (only the test switch can be one), so what is checked is
 # what the build would compile in: version 4's address nowhere, the default origin and key in every build, the test switch in
 # `preview` and in neither `default` nor `v5`.
+# Whether <text> holds <line> as a whole ACTIVE line: leading blanks are ignored, but a line that merely contains it (a comment, a
+# string, a longer command) is not it. A substring test passes on "# export FY_TRY_INSTANCE=1", which builds nothing.
+has_line() {
+  local text="$1" line="$2"
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"${text}" | grep -Fxq -- "${line}"
+}
+
+# Every compile line of <text> passes the defines: there is at least one, and none lacks them.
+every_compile_passes_defines() {
+  local text="$1" total bad
+  total="$(grep -c '^[[:space:]]*bun scripts/release/compile-executable.ts ' <<<"${text}" || true)"
+  # shellcheck disable=SC2016 # the literal text of the derivation's build script
+  bad="$(grep '^[[:space:]]*bun scripts/release/compile-executable.ts ' <<<"${text}" | grep -vc '"${hosted_app_defines\[@\]}"$' || true)"
+  [[ ${total} -ge 1 && ${bad} -eq 0 ]]
+}
+
 check_nix() {
   local status=0 system=${NIX_SYSTEM:-x86_64-linux} attr output expected_origin phase defines
   local real_phase='' v5_phase=''
@@ -234,16 +250,16 @@ check_nix() {
       }
       [[ ${output} != "${attr}" ]] || real_phase="${phase}"
       [[ ${output} != "${attr}-v5" ]] || v5_phase="${phase}"
+      # Whole ACTIVE lines, not a mention in a comment.
       # shellcheck disable=SC2016 # the literal text of the derivation's build script
-      [[ ${phase} == *'hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"'* ]] ||
-        fail "the nix ${output} output must capture scripts/ci/hosted-app-origin.sh --defines in an assignment" || status=1
-      # shellcheck disable=SC2016 # the literal text of the derivation's build script
-      [[ ${phase} == *'"${hosted_app_defines[@]}"'* ]] ||
+      has_line "${phase}" 'hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"' ||
+        fail "the nix ${output} output must capture scripts/ci/hosted-app-origin.sh --defines in an assignment, as its own line" || status=1
+      every_compile_passes_defines "${phase}" ||
         fail "the nix ${output} output must pass those defines to every compile" || status=1
       [[ ${phase} != *FY_HOSTED_APP_ORIGIN=* ]] ||
         fail "the nix ${output} output must not set FY_HOSTED_APP_ORIGIN: the origin is the script's default" || status=1
       # Run the script as that phase would: the only variable a phase may export is the test switch.
-      if [[ ${phase} == *"export FY_TRY_INSTANCE=1"* ]]; then
+      if has_line "${phase}" "export FY_TRY_INSTANCE=1"; then
         defines="$(env -u FY_HOSTED_APP_ORIGIN -u FY_RELEASE_TAG FY_TRY_INSTANCE=1 ./scripts/ci/hosted-app-origin.sh --defines)" || defines=''
       else
         defines="$(env -u FY_HOSTED_APP_ORIGIN -u FY_RELEASE_TAG -u FY_TRY_INSTANCE ./scripts/ci/hosted-app-origin.sh --defines)" || defines=''
@@ -256,6 +272,9 @@ check_nix() {
       if [[ ${output} == "${attr}-preview" ]]; then
         [[ ${defines} == *__FY_TRY_INSTANCE__=true* ]] ||
           fail "the nix ${output} build must carry the test switch (it is the test build)" || status=1
+        # ...and names it exactly once: the active export, not a comment or a repeat inside the block.
+        [[ "$(grep -c FY_TRY_INSTANCE <<<"${phase}")" -eq 1 ]] ||
+          fail "the nix ${output} output must name FY_TRY_INSTANCE exactly once (the active export)" || status=1
       else
         [[ ${phase} != *FY_TRY_INSTANCE* && ${defines} != *__FY_TRY_INSTANCE__* ]] ||
           fail "the nix ${output} build must not carry the test switch FY_TRY_INSTANCE (it is the real build: a passkey stays on)" || status=1

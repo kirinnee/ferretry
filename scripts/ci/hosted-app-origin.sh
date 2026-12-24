@@ -107,10 +107,26 @@ case "${1:-}" in
 '') printf '%s\n' "${origin}" ;;
 --default) printf '%s\n' "${default_origin}" ;;
 --accepted)
-  printf '%s\n' "${default_origin}"
-  # The list is one line in the source module (`= ['https://a', 'https://b'];`); an entry that is not a plain https origin is not listed.
-  also_line="$(sed -n "s/^export const ALSO_ACCEPTED_HOSTED_APP_ORIGINS: readonly string\[\] = \[\(.*\)\];$/\1/p" "${source_module}")"
-  grep -oE "'https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'" <<<"${also_line}" | tr -d "'" | grep -vxF "${default_origin}" || true
+  # The list is ONE line in the source module (`= ['https://a', 'https://b'];`). A list that is not found there (a formatter broke it over
+  # several lines, the line was renamed) or holds an entry that is not a plain https origin is a FAILURE, never a shorter list: a second
+  # address that silently drops out of the check is an address nobody checks.
+  declaration='^export const ALSO_ACCEPTED_HOSTED_APP_ORIGINS: readonly string\[\] = \[(.*)\];$'
+  [[ "$(grep -cE "${declaration}" "${source_module}" || true)" -eq 1 ]] ||
+    fail "ALSO_ACCEPTED_HOSTED_APP_ORIGINS must be declared on ONE line in ${source_module} (\"= ['https://a', 'https://b'];\"); it was not found, so the accepted addresses cannot be read"
+  also_line="$(sed -nE "s/${declaration}/\1/p" "${source_module}")"
+  listed="$(grep -oE "'[^']*'" <<<"${also_line}" | tr -d "'" || true)"
+  plain='^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'
+  # Every item between the brackets must be a quoted plain origin: count the commas too, so a double-quoted or bare entry cannot slip by.
+  items="$(awk -F, '{ print NF }' <<<"${also_line}")"
+  [[ -z ${also_line// /} || ${items} -eq "$(grep -c . <<<"${listed}")" ]] ||
+    fail "ALSO_ACCEPTED_HOSTED_APP_ORIGINS holds an entry that is not a single-quoted string"
+  accepted_out="${default_origin}"
+  while IFS= read -r entry; do
+    [[ -n ${entry} ]] || continue
+    [[ ${entry} =~ ${plain} ]] || fail "ALSO_ACCEPTED_HOSTED_APP_ORIGINS holds '${entry}', which is not a plain https origin"
+    [[ ${entry} == "${default_origin}" ]] || accepted_out+=$'\n'"${entry}"
+  done <<<"${listed}"
+  printf '%s\n' "${accepted_out}"
   ;;
 --try-instance) printf '%s\n' "${try_instance}" ;;
 --key-file) key_file ;;

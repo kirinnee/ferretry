@@ -19,6 +19,14 @@ describe('the addresses a build accepts (one main address, a list of others)', (
     expect(ACCEPTED_HOSTED_APP_ORIGINS).toEqual([HOSTED_APP_ORIGIN]);
   });
 
+  test('every entry of the REAL list is a plain https origin (a bad one would be dropped, and so never checked)', () => {
+    for (const entry of ALSO_ACCEPTED_HOSTED_APP_ORIGINS) {
+      expect(acceptedHostedAppOrigins(MAIN, [entry])).toEqual([MAIN, entry]);
+      expect(new URL(entry).origin).toBe(entry);
+    }
+    expect(ACCEPTED_HOSTED_APP_ORIGINS).toHaveLength(new Set(ACCEPTED_HOSTED_APP_ORIGINS).size);
+  });
+
   test('the main address comes first, then each other address once', () => {
     expect(acceptedHostedAppOrigins(MAIN, [SECOND])).toEqual([MAIN, SECOND]);
     expect(acceptedHostedAppOrigins(MAIN, [SECOND, MAIN, SECOND, `${SECOND}/`])).toEqual([MAIN, SECOND]);

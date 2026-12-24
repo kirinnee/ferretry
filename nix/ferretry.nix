@@ -185,8 +185,8 @@ let
   # line as a --define, the way scripts/release/compile.sh does.
   #
   # `testInstance` is the ONE switch between the two builds of the same app address: true is the `-preview` TEST build
-  # (the test switch: no passkey, two-hour codes, port 7457), false is the real build (passkey on, the ordinary port and
-  # home). Only `tryInstanceStep` below acts on it.
+  # (the test switch: no passkey, two-hour codes), false is the real build (passkey on, ordinary pairing codes, no
+  # `FY_PREVIEW_INSTANCE`). Only `tryInstanceStep` below acts on it.
   mkBinary =
     {
       pname,
@@ -337,7 +337,7 @@ in
   fyd-v5 = real.fyd;
   v5 = real.bundle;
   # The TEST build (nix profile install <flake>#preview): the same app address with the test switch on (no passkey,
-  # two-hour codes). A separate output, never a switch on `default`. Its daemon boots only on port 7457 with
+  # two-hour codes). A separate output, never a switch on `default`. Its daemon boots only with
   # FY_PREVIEW_INSTANCE=1; without that systemd drop-in it refuses to boot (exit 78) and says why. For real use, install the default.
   fy-preview = preview.fy;
   fyd-preview = preview.fyd;

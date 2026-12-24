@@ -5,7 +5,7 @@ import { fixture, OTHER_ORIGIN, remote } from '../../../support/daemon/step-up-f
 import { acceptedHostedAppOrigins } from '@ferretry/kernel/contract';
 
 /**
- * A build may ACCEPT two addresses for one app (owner decision, 2026-12-23). The service asks the host's list, so these tests inject
+ * A build may ACCEPT two addresses for one app (lead decision, 2026-12-23). The service asks the host's list, so these tests inject
  * the list the host would hand it with a second address built in: the second address is served, a third is refused, (a passkey made at one address does not answer at the other: step-up/service.test.ts, "a confirmation no passkey at this origin could give").
  */
 const THIRD = 'https://third.example.test';

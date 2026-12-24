@@ -1,6 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -331,6 +340,63 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
 
     test('--default ignores the tag like every other switch', () => {
       expect(run(tree(), ['--default'], undefined, rc).out).toBe(`${DEFAULT}\n`);
+    });
+  });
+
+  describe('--accepted: every address a build accepts, read from ONE line of the source module', () => {
+    const declared = 'export const ALSO_ACCEPTED_HOSTED_APP_ORIGINS: readonly string[] = [];';
+    /** A tree whose source module declares the list as given (the real line is replaced by `replacement`). */
+    function withList(replacement: string): string {
+      const directory = tree();
+      const file = join(directory, 'packages/core/kernel/contract/hosted-app.ts');
+      const text = readFileSync(file, 'utf8');
+      if (!text.includes(declared)) throw new Error('the real list declaration is not the one line this test expects');
+      writeFileSync(file, text.replace(declared, replacement));
+      return directory;
+    }
+    const list = (entries: string): string =>
+      `export const ALSO_ACCEPTED_HOSTED_APP_ORIGINS: readonly string[] = [${entries}];`;
+
+    test('the real module: the main address alone (the list is empty today)', () => {
+      expect(run(tree(), ['--accepted']).out).toBe(`${DEFAULT}\n`);
+    });
+
+    test('a list of plain origins: the main address first, then each one, a repeat of the main one once', () => {
+      const directory = withList(
+        list(`'https://second.example.test', 'https://third.example.test:8443', '${DEFAULT}'`),
+      );
+      expect(run(directory, ['--accepted']).out).toBe(
+        `${DEFAULT}\nhttps://second.example.test\nhttps://third.example.test:8443\n`,
+      );
+    });
+
+    test('a list the formatter broke over several lines FAILS: the second address must not silently drop out of the check', () => {
+      const directory = withList(
+        `export const ALSO_ACCEPTED_HOSTED_APP_ORIGINS: readonly string[] = [\n  'https://second.example.test',\n];`,
+      );
+      const result = run(directory, ['--accepted']);
+      expect(result.status).toBe(1);
+      expect(result.out).toBe('');
+      expect(result.err).toContain('ONE line');
+    });
+
+    test('a declaration that is not found FAILS', () => {
+      const result = run(withList('export const SOMETHING_ELSE: readonly string[] = [];'), ['--accepted']);
+      expect(result.status).toBe(1);
+      expect(result.out).toBe('');
+    });
+
+    test('an entry that is not a plain https origin, or not single-quoted, FAILS and prints no half list', () => {
+      for (const entries of [
+        "'https://second.example.test', 'http://insecure.example.test'",
+        "'https://second.example.test/path'",
+        '\'https://second.example.test\', "https://double.example.test"',
+        "'https://second.example.test', someConstant",
+      ]) {
+        const result = run(withList(list(entries)), ['--accepted']);
+        expect(result.status).toBe(1);
+        expect(result.out).toBe('');
+      }
     });
   });
 });

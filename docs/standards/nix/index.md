@@ -97,7 +97,7 @@ Ferretry 5 has ONE hosted app address, and `default` (also named `v5`, for machi
 release key. `scripts/validate/hosted-app-origin.sh` evaluates the build scripts and runs the script as each one would: it fails when a build names version 4's address, `default` or `v5` carries the test switch, `preview` loses it, or one of them stops passing the defines.
 
 `v5` (with `fy-v5` and `fyd-v5`) is the SAME derivation as `default`, kept so a machine that installed `#v5` keeps updating: the real
-build, without the test switch, so the passkey stays on and the daemon boots on the ordinary port. It differs from `preview` by exactly one block,
+build, without the test switch, so the passkey stays on, pairing codes keep their ordinary life and the daemon needs no `FY_PREVIEW_INSTANCE`. It differs from `preview` by exactly one block,
 `tryInstanceStep` in `nix/ferretry.nix`; `scripts/validate/try-instance.sh` allows the switch nowhere else, and `check_nix` asserts
 that `default` and `v5` have none of it, are the same build, and `preview` has it.
 
