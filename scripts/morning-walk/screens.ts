@@ -9976,6 +9976,7 @@ async function s96(rig: Rig, w: World): Promise<void> {
       await rig.sayAs(m, id, `PERMIT: ${Q1}`, 'owner');
       await waitFor('the second dialog of Q1', () => count('SHOWN', Q1) >= 2);
       await waitFor('the chat card for the second ask', cardUp, 45_000);
+      await sleep(9000);
       row(
         'B3',
         `the same command again: dialog shown ${String(count('SHOWN', Q1))}x in all; ran ${String(count('RUN', Q1))}x; card up: ${String(await cardUp())}`,
@@ -9984,6 +9985,18 @@ async function s96(rig: Rig, w: World): Promise<void> {
       const always = card(/^always allow/i);
       if ((await always.count()) > 0) {
         await always.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(6000);
+        row(
+          'B4a',
+          `after the press the card says: ${
+            flat(
+              await ph.page
+                .locator('[role="alert"], [role="status"]')
+                .allInnerTexts()
+                .catch(() => []),
+            ).slice(0, 240) || '(no message)'
+          }; Always allow still there: ${String((await always.count()) > 0)}`,
+        );
         await waitFor('Q1 to run the second time', () => count('RUN', Q1) >= 2);
         await sleep(2000);
         row('B4', `pressed "Always allow": ran ${String(count('RUN', Q1))}x; permit-q.txt: ${qLines().join(',')}`);
