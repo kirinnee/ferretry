@@ -12,6 +12,7 @@ import {
   InMemoryCredentialStatusStore,
   localCredentialFacts,
   type CredentialStatusPorts,
+  usageStillRunning,
   type HostCredentialFacts,
 } from '../../../daemon/lib/credentials/credential-status.ts';
 import type { CredentialMaterial } from '../../../daemon/lib/shared/identity.ts';
@@ -144,5 +145,87 @@ describe('CredentialStatusService on a Claude login kept in the terminal', () =>
     should((await service(undefined).view(host)).status.reason).equal('host_terminal');
     const codex = { id: 'codex-host', resolution: { harness: 'codex', store: 'host', unavailable: 'x' } } as const;
     should((await service(async () => read(DEAD_ENDED)).view(codex)).status.reason).equal('host_terminal');
+  });
+});
+
+describe('what is left on a sign-in kept in the terminal', () => {
+  const HOUR = 3_600_000;
+  const subject = (harness: 'claude' | 'codex') =>
+    ({ id: `${harness}-host`, resolution: { harness, store: 'host', unavailable: 'x' } }) as const;
+  const world = (hostUsage?: CredentialStatusPorts['hostUsage']) => {
+    let now = NOW;
+    const service = new CredentialStatusService({
+      local: async () => {
+        throw new Error('a host login has no owned store');
+      },
+      passiveUsage: async () => undefined,
+      activeUsage: async () => {
+        throw new Error('no network');
+      },
+      refresh: { refresh: async () => ({ outcome: 'unavailable', reason: 'no' }) },
+      heads: new InMemoryCredentialStatusStore(),
+      ...(hostUsage === undefined ? {} : { hostUsage }),
+      now: () => now,
+      usageIntervalMs: 60_000,
+    });
+    return { service, at: (next: number) => (now = next) };
+  };
+  const reading = (usedPercent: number, resetAt?: number) => ({
+    source: 'anthropic-usage' as const,
+    at: NOW,
+    fiveHour: { usedPercent, ...(resetAt === undefined ? {} : { resetAt }) },
+  });
+
+  it('should be read by its own door only: neither the usage pass nor a check a start shares ever asks', async () => {
+    const asked: string[] = [];
+    const { service } = world(async harness => {
+      asked.push(harness);
+      return reading(42);
+    });
+    for (const harness of ['claude', 'codex'] as const) {
+      await service.observe(subject(harness));
+      await service.checkNow(subject(harness));
+      await service.view(subject(harness));
+    }
+    should(asked).eql([]);
+    should((await service.readHostUsage(subject('codex'))).usage.fiveHour).eql({ usedPercent: 42 });
+    should(asked).eql(['codex']);
+  });
+
+  it('should keep the last numbers when a read brings none or fails, and never touch the status', async () => {
+    const answers = [
+      async () => reading(42),
+      async () => undefined,
+      async () => Promise.reject(new Error('fake-access')),
+    ];
+    const { service } = world(async () => await (answers.shift() ?? (async () => undefined))());
+    for (let press = 0; press < 3; press += 1) {
+      const view = await service.readHostUsage(subject('claude'));
+      should(view.usage.fiveHour).eql({ usedPercent: 42 });
+      should(view.status).match({ word: 'ready', reason: 'host_terminal' });
+      should(view.status).not.have.property('lastCheckedAt');
+    }
+  });
+
+  it('should do nothing for a login of another kind, or where nothing reads it', async () => {
+    const { service } = world();
+    should((await service.readHostUsage(subject('claude'))).usage).eql({ fiveHour: {}, weekly: {} });
+  });
+
+  it('should show a window only until it resets, so an old "100%" ends with it', async () => {
+    const { service, at } = world(async () => reading(100, NOW + HOUR));
+    await service.readHostUsage(subject('claude'));
+    at(NOW + HOUR - 1);
+    should((await service.view(subject('claude'))).usage.fiveHour.usedPercent).equal(100);
+    at(NOW + HOUR);
+    should((await service.view(subject('claude'))).usage).eql({ fiveHour: {}, weekly: {} });
+  });
+
+  it('should end a window whose company named no reset after its own length', () => {
+    const both = { source: 'codex-usage' as const, at: NOW, fiveHour: { usedPercent: 1 }, weekly: { usedPercent: 2 } };
+    should(usageStillRunning(both, NOW + 5 * HOUR - 1)).eql(both);
+    should(usageStillRunning(both, NOW + 5 * HOUR)).eql({ source: 'codex-usage', at: NOW, weekly: { usedPercent: 2 } });
+    should(usageStillRunning(both, NOW + 7 * 24 * HOUR)).eql({ source: 'codex-usage', at: NOW });
+    should(usageStillRunning(undefined, NOW)).be.undefined();
   });
 });

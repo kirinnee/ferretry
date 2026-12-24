@@ -127,6 +127,28 @@ describe('loginRoutes', () => {
     should(asked).eql(['check claude-you', 'test glm false', 'test glm true']);
   });
 
+  it('should tell a check whether a person pressed it: the host and a paired device do, nothing else', async () => {
+    const people: boolean[] = [];
+    const routes = loginRoutes(
+      subsystem({
+        check: async (id, _governance, person) => {
+          people.push(person);
+          return login({ id });
+        },
+      }),
+    );
+    for (const credential of [
+      { tokenClass: 'admin' },
+      { tokenClass: 'device', principal: { holder: 'phone' } },
+      { tokenClass: 'ferret', ferret: 'f1' },
+      { tokenClass: 'warden' },
+      { tokenClass: 'connector', grant: 'g1' },
+      undefined,
+    ])
+      await call(routes, 'POST /v1/logins/:loginId/check', { path: '/v1/logins/you/check', body: {}, credential });
+    should(people).eql([true, true, false, false, false, false]);
+  });
+
   it('should refuse a field a client still sends to the empty check body', async () => {
     const error = await rejection(
       call(loginRoutes(subsystem()), 'POST /v1/logins/:loginId/check', {
