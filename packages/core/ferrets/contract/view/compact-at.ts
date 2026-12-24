@@ -66,6 +66,13 @@ export function checkCompactAt(value: CompactAt, window: number | undefined): st
   return undefined;
 }
 
+/**
+ * What is said of a ferret's own size its launch did not carry. One sentence, made here: Ferrets leaves it as the launch's
+ * notice and Conversation knows it again by it, so neither says that a size is in force which the harness was never given.
+ */
+export const compactAtUnused = (value: number): string =>
+  `Compact memory at ${formatTokens(value)} is not used: this model’s window is smaller or not known, or its harness takes no such size. The harness compacts at its own trigger (Auto).`;
+
 /** `250k`, `1m`, `1.5m`, `120,500` — the short form a person reads. */
 function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000 && tokens % 100_000 === 0) return `${tokens / 1_000_000}m`;
