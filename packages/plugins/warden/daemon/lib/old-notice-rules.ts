@@ -38,6 +38,19 @@ const HOOKS_TRUST = supersededByNewerDay(new RegExp(`^(warden:hooks-trust:.+):${
 
 const RULES_BY_DAY: readonly OldNoticeRule[] = [DAILY_LINE, HOOKS_TRUST];
 
+const HOOKS_TRUST_KEY = /^warden:hooks-trust:/u;
+/** The titles under which older builds asked the owner to say yes to FERRETRY'S OWN hooks ("press 2, Trust all and continue"). */
+const OWN_HOOKS_TITLE = /^(?:Trust Ferretry's hooks in Codex\? |Codex asks you one question before it starts$)/u;
+
+/**
+ * An older build's question about Ferretry's own hooks is over: a launch approves those itself now, so the screen can only be about
+ * somebody else's hooks, and the old words would ask for a yes to them in Ferretry's name. The notice of this build says what is true.
+ */
+const OWN_HOOKS_ASKED: OldNoticeRule = {
+  matches: notice => HOOKS_TRUST_KEY.test(notice.key) && OWN_HOOKS_TITLE.test(notice.title),
+  isOver: async () => true,
+};
+
 /** What the rules that read a fact beyond the notices themselves need. */
 export interface OldNoticeFacts {
   /**
@@ -128,6 +141,7 @@ const stoppedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
 export const oldNoticeRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
   movedRule(facts),
   stoppedRule(facts),
+  OWN_HOOKS_ASKED,
   ...RULES_BY_DAY,
   ...reviveRules(facts),
 ];

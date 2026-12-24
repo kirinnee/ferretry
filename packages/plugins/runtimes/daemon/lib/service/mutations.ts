@@ -42,6 +42,7 @@ import {
 import { refusedIndexes, type ShownWord, shownWords, shownWordsEtag } from './command-line.ts';
 import { slugName } from '../account/document.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
+import { type ProfileMoveFacts, profileMove } from './profile-move.ts';
 import { modelProfileFor, unknownModelSentence } from './runtime-model.ts';
 import {
   holdsControlCharacter,
@@ -161,6 +162,8 @@ export interface AccountChangeFacts {
   readonly derivedRuntimes?: ReadonlySet<string>;
   /** The profiles that exist only because Ferretry generates them: one can vanish, so nothing new is built on it. */
   readonly derivedProfiles?: ReadonlySet<string>;
+  /** The model a runtime of a login is pinned to: what its copy of a generated profile is saved with. */
+  readonly pinnedModelOf?: ProfileMoveFacts['pinnedModelOf'];
   /** The sessions still running on the runtime a `runtime.remove` or `runtime.rename` names, when known. */
   readonly runningOn?: readonly RunningSession[];
   /** The same, by runtime, for a change that touches several (removing a login that runtimes use). */
@@ -541,7 +544,7 @@ function applyAccountChange(
     case 'profile.put':
       return putProfile(model, draft, change, facts, consequences);
     case 'profile.remove':
-      return removeProfile(model, draft, change, consequences);
+      return removeProfile(model, draft, change, facts, consequences);
     case 'component.put':
       return putComponent(model, draft, change, facts, files, consequences);
     case 'component.remove':
@@ -994,11 +997,14 @@ function removeProfile(
   model: AccountModel,
   draft: Draft,
   change: Extract<PlanChange, { kind: 'profile.remove' }>,
+  facts: AccountChangeFacts,
   consequences: string[],
 ): string {
   if (model.profiles[change.name] === undefined) refuse(`no profile ${change.name} exists on this machine`);
   // P6, E21: a base is removed from the profiles built on it first; they would lose what it gave them.
   const usage = profileUsage(model, change.name);
+  const runtimes = runtimesUsingProfile(model, change.name);
+  const behind = usage.runtimes.filter(runtime => !runtimes.includes(runtime));
   if (usage.direct.length > 0) {
     if (change.removeFromProfiles !== true) {
       refuse(
@@ -1015,12 +1021,10 @@ function removeProfile(
       }
       (draft.profiles[profile] as { layers: string[] }).layers = layers;
     }
-    const behind = usage.runtimes.filter(runtime => !runtimesUsingProfile(model, change.name).includes(runtime));
     consequences.push(
       `Removes it from ${listed(usage.direct)}${behind.length === 0 ? '' : `, which changes ${counted(behind.length, 'runtime')}`}. Running sessions keep the old version until restarted.`,
     );
   }
-  const runtimes = runtimesUsingProfile(model, change.name);
   if (runtimes.length > 0) {
     const target = change.switchRuntimesTo;
     if (target === undefined) {
@@ -1031,9 +1035,30 @@ function removeProfile(
     if (target === change.name) refuse(`pick a profile other than ${change.name} to switch to`);
     if (model.profiles[target as string] === undefined) refuse(`no profile ${target} exists on this machine`);
     for (const runtime of runtimes) (draft.runtimes[runtime] as Record<string, unknown>).profile = target;
-    consequences.push(`Switches ${counted(runtimes.length, 'runtime')} to ${target}.`);
   }
   delete draft.profiles[change.name];
+  // Judged on the model as it will be, the one the files are written from: without the profile, its base layers taken out.
+  const moveOf = (runtime: string) => ({
+    runtime,
+    ...profileMove(model, draft as unknown as AccountModel, runtime, facts),
+  });
+  if (runtimes.length > 0) {
+    const target = change.switchRuntimesTo;
+    const moves = runtimes.map(moveOf);
+    // The copy a runtime gets of a generated profile can be the very one being deleted: it would land on nothing.
+    const back = moves.filter(move => move.endsOn === change.name).map(move => move.runtime);
+    if (back.length > 0) {
+      refuse(
+        `${change.name} is the fixed copy of ${target} that ${listed(back)} would get again, so nothing would change. Pick another profile.`,
+      );
+    }
+    consequences.push(
+      `Switches ${counted(runtimes.length, 'runtime')} to ${target}.`,
+      ...moves.flatMap(move => move.sentences),
+    );
+  }
+  // A runtime whose profile only lost a base can start on another model too.
+  consequences.push(...behind.map(moveOf).flatMap(move => (move.changes ? move.sentences : [])));
   consequences.push('Its components stay saved.');
   return runtimes.length > 0
     ? `Switch ${counted(runtimes.length, 'runtime')} and delete profile ${change.name}`

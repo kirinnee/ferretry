@@ -7,6 +7,10 @@
  * - A client step is recorded on the device ledger (done) or the device's later list (later).
  * - A failed record never holds the person on a page: it is kept per step until it is saved (`failed`), and the end page says which.
  * - `applied` lists the defaulted steps whose registered save really ran in this run and that nobody has taken over since.
+ * - WHAT A PAGE DRAWS COMES FROM STATE (`answered`, `unheard`), never from the refs beside it. A ref is changed without telling React:
+ *   a draw it causes nothing for may still read it, React then throws that draw away as "nothing changed" but keeps the dependencies
+ *   its effects were given, and an effect that waited for the change never runs. The first setup stood on "Opening your ferret…" for
+ *   good that way: nothing was left to settle, and the effect that goes to the ferret had already been counted as run.
  */
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useRef, useState } from 'react';
@@ -16,6 +20,7 @@ import type { Instant } from '@ferretry/std';
 import { rememberLater } from './client-later.ts';
 import type { Settled } from './defaults-host.tsx';
 import { mayRecord } from './flow-model.ts';
+import { nowSaved } from './not-saved.ts';
 import { forgetProjectDraft, PROJECT_SETUP_STEP } from './project-resume.ts';
 
 /** An answer the machine did not take: shown with Try again, and the page itself is long gone. */
@@ -47,6 +52,10 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
   const [applied, setApplied] = useState<ReadonlySet<string>>(new Set());
   /** How each page was answered during this run (so Next after a `done()` records nothing twice, and Later may become done). */
   const answeredNow = useRef(new Map<string, HowAnswered>());
+  /** The keys of `answeredNow`, for drawing (see the header). */
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  /** The machine steps whose record was sent and not answered yet, for drawing. */
+  const [unheard, setUnheard] = useState<ReadonlyMap<string, FlowStep>>(new Map());
 
   /** How a page was answered in this run, if it was. */
   const answeredOf = useCallback((key: string): HowAnswered | undefined => answeredNow.current.get(key), []);
@@ -56,6 +65,8 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
   const reset = useCallback((): void => {
     answeredNow.current = new Map();
     lanes.current = new Map();
+    setAnswered(new Set());
+    setUnheard(new Map());
     setFailed({});
     setOutcomes({});
   }, []);
@@ -74,11 +85,17 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
       setFailed(known =>
         step.key in known ? Object.fromEntries(Object.entries(known).filter(([key]) => key !== step.key)) : known,
       );
+      setUnheard(known => new Map(known).set(step.key, step));
       if (lane.inFlight) return;
       const pump = (): void => {
         const intent = lane.queued;
         if (intent === undefined) {
           lane.inFlight = false;
+          setUnheard(known => {
+            const left = new Map(known);
+            left.delete(step.key);
+            return left;
+          });
           return;
         }
         lane.queued = undefined;
@@ -89,8 +106,10 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
           .catch((error: unknown) => (isUnknownStep(error) ? undefined : Promise.reject(error)))
           .then(
             () => {
-              if (mine !== lanes.current) return;
-              if (lane.queued === undefined) setOutcomes(known => ({ ...known, [step.key]: intent }));
+              if (mine !== lanes.current || lane.queued !== undefined) return;
+              setOutcomes(known => ({ ...known, [step.key]: intent }));
+              // The page may be gone by now: what it said was not saved is taken back.
+              if (target !== undefined && intent !== 'later') nowSaved(target, step.key);
             },
             () => {
               if (mine !== lanes.current) return;
@@ -104,7 +123,7 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
       };
       pump();
     },
-    [client],
+    [client, target],
   );
 
   const record = useCallback(
@@ -118,8 +137,10 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
       if (how === 'later') {
         rememberLater(env.current.storage(), step.key, env.current.now());
         if (step.key === PROJECT_SETUP_STEP) forgetProjectDraft(env.current.storage(), target);
-      } else if (how === 'done' || how === 'found')
+      } else if (how === 'done' || how === 'found') {
         recordClientStep(env.current.storage(), step.plugin, step.id, daemon, env.current.now());
+        nowSaved(target, step.key);
+      }
       // This device's own answers reach the closing summary from here (a machine step's come back from the machine).
       setOutcomes(known => ({ ...known, [step.key]: how }));
     },
@@ -132,6 +153,7 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
       const before = answeredNow.current.get(step.key);
       if (!mayRecord(step.key, before, how)) return;
       answeredNow.current.set(step.key, how);
+      setAnswered(known => new Set(known).add(step.key));
       record(step, how);
     },
     [record],
@@ -168,6 +190,8 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
     failed,
     outcomes,
     applied,
+    answered,
+    unheard,
     answeredOf,
     answeredKeys,
     sendDaemon,

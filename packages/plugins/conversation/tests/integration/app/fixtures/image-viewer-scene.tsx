@@ -4,17 +4,28 @@
  * carrying an `image` fence — the real `fy-render` block, whose picture is the real `FyRenderZoomImage`. Everything is fake data.
  *
  *   ?theme=<family>-<mode>
+ *   ?slow=1  the viewer's code is held back until the page calls `window.viewerArrives()` (a slow connection)
  */
 
+import { ImageViewer } from '@ferretry/app/ui';
 import { createRoot } from 'react-dom/client';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
+import { LazyImageViewer } from '../../../../app/image-viewer-piece.ts';
 import { ferretView } from '../../../support/app/ferret-view.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-dark';
 const agenda = params.get('ctx') === 'agenda';
 const phone = window.innerWidth < 768;
+if (params.get('slow') === '1') {
+  const arrived = Promise.withResolvers<void>();
+  Object.assign(window, { viewerArrives: arrived.resolve });
+  LazyImageViewer.swapLoader(async () => {
+    await arrived.promise;
+    return { default: ImageViewer };
+  });
+}
 
 const NOW = Date.parse('2026-08-01T12:00:00.000Z');
 

@@ -399,6 +399,8 @@ describe('GrantsSurface', () => {
   ) => {
     const calls: Array<{ method: string; headers: Array<[string, string]> }> = [];
     let reads = 0;
+    // A machine remembers what it answered to a change: the read that follows hears it.
+    let told: unknown;
     return {
       calls,
       reads: () => reads,
@@ -410,10 +412,11 @@ describe('GrantsSurface', () => {
             const body = JSON.parse(String(init?.body));
             const answered = answers.patch?.(body);
             if (answered instanceof Error) throw answered;
-            return answered ?? view();
+            told = answered ?? view();
+            return told;
           }
           reads += 1;
-          return answers.read?.(reads) ?? view();
+          return told ?? answers.read?.(reads) ?? view();
         }) as never,
       }),
     };

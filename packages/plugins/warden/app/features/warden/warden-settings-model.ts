@@ -282,3 +282,20 @@ export function wardenEfforts(
     modelName,
   };
 }
+
+/**
+ * The draft laid on settings that moved while it was being typed: what the person really touched (the patch between the
+ * old base and the draft) goes onto the fresh values, one level into a section as the daemon merges it. Everything they did
+ * not touch takes the fresh value, so an approved change (a cap raised elsewhere meanwhile) is neither shown over nor
+ * carried back by the next save. A list or a plain setting they touched is theirs whole.
+ */
+export const draftOnFreshBase = (oldBase: WardenConfig, draft: WardenConfig, freshBase: WardenConfig): WardenConfig => {
+  const touched = wardenConfigPatchFrom(oldBase, draft) as Record<string, unknown>;
+  const sections: ReadonlySet<string> = new Set(WARDEN_CONFIG_SECTIONS);
+  const out: Record<string, unknown> = { ...freshBase };
+  for (const [key, value] of Object.entries(touched))
+    out[key] = sections.has(key)
+      ? { ...((freshBase as unknown as Record<string, object>)[key] ?? {}), ...(value as object) }
+      : value;
+  return out as unknown as WardenConfig;
+};

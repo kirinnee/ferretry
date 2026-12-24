@@ -309,6 +309,25 @@
     }
   }
 }
+/* The small form (a chat's card): the link and the paste field stand together, so the picture is only drawn beside them. */
+.fy-sd-layout[data-compact] {
+  gap: 12px;
+}
+@container (max-width: 559.98px) {
+  .fy-sd-layout[data-compact] {
+    grid-template-areas:
+      'steps'
+      'form';
+  }
+  .fy-sd-layout[data-compact] > .fy-sd {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-sd-layout[data-compact] > .fy-sd {
+    display: none;
+  }
+}
 /* The room for what went wrong is always there, under the buttons: a refusal arriving moves nothing (C59 O5 item 7). */
 .fy-sd-notes {
   display: flex;

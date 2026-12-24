@@ -72,7 +72,7 @@ const ROWS: readonly Row[] = [
   {
     path: 'warden.yaml',
     base: 'enabled: false\n',
-    loosening: { text: 'enabled: true\n', sentence: 'the warden is switched on' },
+    loosening: { text: 'enabled: true\n', sentence: 'The Warden is switched on' },
   },
   {
     path: 'voice.yaml',

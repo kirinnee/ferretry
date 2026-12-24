@@ -36,6 +36,21 @@ describe('the slots Runtimes’ Add runtime page offers and Logins fills', () =>
   });
 });
 
+describe('the slot Conversation offers above its message box', () => {
+  // Written as a literal: Logins imports nothing of Conversation, whose contract pins the same name.
+  const ABOVE_COMPOSER = 'conversation.above-composer';
+
+  test('Logins puts the sign-in card there, after Claude Code’s cards and before the agenda line', () => {
+    expect(isSlotName(ABOVE_COMPOSER)).toBe(true);
+    const panels = panelsInSlot(ABOVE_COMPOSER);
+    const at = (panel: string): number => panels.indexOf(panel);
+    expect(at('logins.ferret-sign-in')).toBeGreaterThan(at('claude-code.harness-dialog'));
+    expect(at('logins.ferret-sign-in')).toBeLessThan(at('agenda.ferret-agenda-line'));
+    expect(dependenciesOf('logins').needs).not.toContain('conversation');
+    expect(dependenciesOf('logins').uses).not.toContain('conversation');
+  });
+});
+
 describe('the slot a sign-in offers when its tool is not on the machine', () => {
   test('Runtimes, which owns the install, fills it', () => {
     expect(isSlotName(MISSING_TOOL_SLOT)).toBe(true);
