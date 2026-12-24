@@ -105,6 +105,7 @@ interface SpecVersionLine {
 }
 
 export interface SpecView {
+  readonly money?: WorkSpecState['money'];
   readonly version: number;
   readonly bytes: number;
   /** The text of the current version; `null` when this read did not carry it. */
@@ -237,6 +238,7 @@ export const specView = (
   };
   return {
     version: spec.version,
+    ...(live?.money === undefined ? {} : { money: live.money }),
     bytes: spec.bytes,
     markdown: spec.markdown ?? null,
     state,

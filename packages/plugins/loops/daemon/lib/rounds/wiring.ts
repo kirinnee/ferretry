@@ -34,12 +34,21 @@ import { RoundDetailService } from './detail-service.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
+import type { UsageApi } from '@ferretry/plugin-usage/contract';
+import type { RoundMoneySource } from '@ferretry/plugin-board/contract';
+import { MoneyStore } from './money-store.ts';
+import { MoneyService } from './money-service.ts';
+import { moneyViews } from './money-view.ts';
+import { moneyItems } from '../items/money-items.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
 const ROUNDS_JOB = 'loops-rounds';
 
 export interface RoundsWiring {
+  readonly hasRunFor: (task: string, version: number) => Promise<'yes' | 'no' | 'unknown'>;
+  readonly money: MoneyService;
+  readonly moneyView: RoundMoneySource;
   readonly service: RunsService;
   readonly runner: RoundRunner;
   readonly detail: RoundDetailService;
@@ -50,6 +59,7 @@ export interface RoundsWiring {
 }
 
 export function buildRounds(input: {
+  readonly usage?: () => UsageApi | undefined;
   readonly kernel: KernelPorts;
   readonly watch: Pick<WatchService, 'show'>;
   readonly db: WorkerDb;
@@ -85,7 +95,29 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(input.pulls);
-  const runner = new RoundRunner({
+  const views = moneyViews({
+    machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
+    project: project => kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project),
+  });
+  const items = moneyItems({ asks: input.asks, displayZone: () => input.usage?.()?.reportedTimeZone() });
+  let runner: RoundRunner;
+  const moneyStore = new MoneyStore(input.store, input.db);
+  const money = new MoneyService({
+    store: moneyStore,
+    runs,
+    home: kernel.identity.daemonId,
+    ferrets: input.ferrets,
+    usage: input.usage ?? (() => undefined),
+    facts: board.facts,
+    limits: views.effective,
+    nowMs: () => kernel.clock.nowMs(),
+    hostTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    stopRun: async (run, sentence) => await runner.stopForMoney(run, sentence),
+    tell: stops => items.reconcile(stops),
+    warn,
+  });
+  runner = new RoundRunner({
+    money,
     rounds: input.rounds,
     runs,
     ledger,
@@ -100,6 +132,7 @@ export function buildRounds(input: {
     warn,
   });
   const service = new RunsService({
+    money,
     runs,
     rounds: input.rounds,
     board,
@@ -133,5 +166,17 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  return {
+    service,
+    runner,
+    detail,
+    runs,
+    money,
+    moneyView: views.view,
+    hasRunFor: async (task, version) => {
+      await moneyStore.backfill();
+      return await moneyStore.hasRunFor(task, version);
+    },
+    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
+  };
 }

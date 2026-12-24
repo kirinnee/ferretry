@@ -6,6 +6,7 @@ import {
   FerretIdSchema,
   type FerretsApi,
   type FerretSummary,
+  type LoopRunMembership,
   type MoveFailure,
   type StartCall,
   type StartFailure,
@@ -149,6 +150,12 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
   const refused = (reason: string): Result<never, { readonly code: 'refused'; readonly reason: string }> =>
     err({ code: 'refused', reason });
   return {
+    ...(consumer !== 'loops'
+      ? {}
+      : {
+          setLoopRun: async (ferret: FerretId, run: LoopRunMembership | undefined) =>
+            await service.setLoopRun(ferret, run),
+        }),
     effectiveLimits: () => service.effectiveLimits(),
     get: ferret => service.get(ferret),
     launchFacts: ferret => service.launchFacts(ferret),
@@ -206,7 +213,14 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       // Every start admitted here for a consumer other than the Warden is told to the service as outside the Warden's
       // tree, so the spawn stamp refuses if lineage resolves true after all (the checks above and the stamp read the
       // ancestry separately, and a resume of the parent can strengthen its stamp in between).
-      const admission = warden ? undefined : { notInWardenTree: true as const };
+      const loopRun = consumer === 'loops' && request.by === 'loop' ? askedCall?.loopRun : undefined;
+      const admission =
+        warden && loopRun === undefined
+          ? undefined
+          : {
+              ...(warden ? {} : { notInWardenTree: true as const }),
+              ...(loopRun === undefined ? {} : { loopRun, loopIntent: askedCall?.requestId }),
+            };
       if (askedCall === undefined) return await service.start(request, origin, admission);
       // Read once, as the request is. With a request id the start is RESERVED, one at a time per id, and a replay adopts.
       const { requestId, digest } = askedCall;

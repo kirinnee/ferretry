@@ -1,0 +1,174 @@
+/** Money admission is a pure read of membership and Usage's figures. It never maintains a running total. */
+import type { EffectiveLimits, Limit } from '../../../contract/effective.ts';
+import type { LoopMoneyRefusal } from '@ferretry/core-ferrets/contract';
+
+export const MONEY_UNKNOWN_GRACE_MS = 5 * 60_000;
+/** Opus 5.6: measured p95 $1.109472 per rolling minute, rounded up. Capped below for small limits. */
+const MONEY_RESERVE_USD = 1.11;
+const MICROS = 1_000_000;
+
+export interface MoneyRun {
+  readonly task: string;
+  readonly generation: number;
+  readonly project: string;
+  readonly startedAt: number;
+}
+
+/** One distinct session, including descendants and sessions of earlier generations. */
+export interface MoneySession {
+  readonly id: string;
+  readonly task: string;
+  readonly generation: number;
+  readonly project: string;
+  readonly startedAt: number;
+  /** null includes an admitted start whose record has not landed yet. */
+  readonly endedAt: number | null;
+  readonly live: boolean;
+  /** Missing is unknown; even a partial read's known floor can already enforce a stop. */
+  readonly usdMicros?: number;
+  readonly unknown?: string;
+}
+
+export type MoneyScope = 'run' | 'task-day' | 'project-day' | 'machine-day';
+interface MoneyBound {
+  readonly scope: MoneyScope;
+  readonly limit: Limit;
+  readonly usedUsd: number;
+  readonly reservedUsd: number;
+}
+
+export type MoneyDecision =
+  | { readonly kind: 'allow'; readonly unknownForMs: 0 }
+  | {
+      readonly kind: 'refuse' | 'stop';
+      readonly sentence: string;
+      readonly unknownForMs: number;
+      readonly bound?: MoneyBound;
+      readonly unknown?: true;
+      readonly refusal: LoopMoneyRefusal;
+    };
+
+export interface MoneyInput {
+  readonly run: MoneyRun;
+  readonly runs: readonly MoneyRun[];
+  readonly sessions: readonly MoneySession[];
+  readonly limits: EffectiveLimits;
+  readonly now: number;
+  readonly day: { readonly startMs: number; readonly endMs: number };
+  readonly start: boolean;
+  /** Only time observed while this daemon runs; a restart must not book its time switched off. */
+  readonly unknownForMs: number;
+  readonly reserveUsd?: number;
+}
+
+const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
+const sameRun = (a: Pick<MoneyRun, 'task' | 'generation'>, b: Pick<MoneyRun, 'task' | 'generation'>): boolean =>
+  a.task === b.task && a.generation === b.generation;
+
+const scopeWords = (scope: MoneyScope): string => {
+  switch (scope) {
+    case 'run':
+      return 'this run may use';
+    case 'task-day':
+      return 'this task may use a day';
+    case 'project-day':
+      return 'this project may use a day';
+    case 'machine-day':
+      return 'all loops on this machine may use a day';
+  }
+};
+
+/** Whole cost on every local day the session overlaps: a midnight crossing never undercounts. */
+const moneyOnDay = (session: MoneySession, day: MoneyInput['day']): boolean =>
+  session.startedAt < day.endMs && (session.endedAt === null || session.endedAt >= day.startMs);
+
+export function decideMoney(input: MoneyInput): MoneyDecision {
+  const { run, limits, day } = input;
+  const reserve = Math.min(
+    input.reserveUsd ?? MONEY_RESERVE_USD,
+    limits.runUsd.value / 10,
+    limits.loopUsdPerDay.value / 10,
+    limits.projectUsdPerDay.value / 10,
+    limits.machineUsdPerDay.value / 10,
+  );
+  // A root may appear both in round_roles and the immutable member table. Count it exactly once.
+  const sessions = [
+    ...new Map(
+      input.sessions.map(session => [`${session.id}:${session.task}:${String(session.generation)}`, session]),
+    ).values(),
+  ];
+  // Broad scopes first: a machine day also caps the effective project/task values, but must stop EVERY affected run.
+  const scopes: readonly [MoneyScope, Limit, (session: MoneySession) => boolean][] = [
+    ['machine-day', limits.machineUsdPerDay, session => moneyOnDay(session, day)],
+    ['project-day', limits.projectUsdPerDay, session => session.project === run.project && moneyOnDay(session, day)],
+    ['task-day', limits.loopUsdPerDay, session => session.task === run.task && moneyOnDay(session, day)],
+    ['run', limits.runUsd, session => sameRun(session, run)],
+  ];
+  let unknown: string | undefined;
+  const bounds: MoneyBound[] = scopes.map(([scope, limit, concerns]) => {
+    const members = sessions.filter(concerns);
+    for (const session of members)
+      if (session.unknown !== undefined || session.usdMicros === undefined)
+        unknown ??= session.unknown ?? 'A ferret’s spend has not been read yet.';
+    return {
+      scope,
+      limit,
+      usedUsd: members.reduce((sum, session) => sum + (session.usdMicros ?? 0), 0) / MICROS,
+      reservedUsd: reserve * (members.filter(session => session.live).length + (input.start ? 1 : 0)),
+    };
+  });
+  // Enforce an already-known floor even when some other spend is unknown.
+  const spent = bounds.find(bound => bound.usedUsd >= bound.limit.value);
+  if (spent !== undefined)
+    return {
+      kind: 'stop',
+      bound: spent,
+      unknownForMs: input.unknownForMs,
+      refusal: spent.scope.endsWith('-day')
+        ? { kind: 'later', scope: spent.scope, laterAtMs: day.endMs }
+        : { kind: 'needs-yes', scope: spent.scope },
+      sentence: `Stopped at ${dollars(spent.usedUsd)} of the ${dollars(spent.limit.value)} ${scopeWords(spent.scope)}.`,
+    };
+  if (unknown !== undefined)
+    return {
+      kind: input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS ? 'stop' : 'refuse',
+      unknown: true,
+      refusal: { kind: 'unknown' },
+      unknownForMs: input.unknownForMs,
+      sentence:
+        input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS
+          ? `Stopped because spend could not be read for five minutes. ${unknown}`
+          : `No new ferret may start until spend is known. ${unknown}`,
+    };
+  if (!input.start) return { kind: 'allow', unknownForMs: 0 };
+  const dayRuns = [
+    ...new Map(input.runs.map(each => [`${each.task}:${String(each.generation)}`, each])).values(),
+  ].filter(each => each.startedAt >= day.startMs && each.startedAt < day.endMs);
+  const counts: readonly [number, Limit, string][] = [
+    [dayRuns.filter(each => each.task === run.task).length, limits.loopRunsPerDay, 'this task'],
+    [dayRuns.filter(each => each.project === run.project).length, limits.projectRunsPerDay, 'this project'],
+    [dayRuns.length, limits.machineRunsPerDay, 'this machine'],
+  ];
+  // An existing run consumes its slot already. Additional roles do not consume another run.
+  if (!dayRuns.some(each => sameRun(each, run)))
+    for (const [count, limit, who] of counts)
+      if (count >= limit.value)
+        return {
+          kind: 'refuse',
+          unknownForMs: 0,
+          refusal: { kind: 'later', laterAtMs: day.endMs },
+          sentence: `No new run may start: ${who} has used its ${String(limit.value)} runs a day (${limit.setBy} setting).`,
+        };
+  const near = bounds.find(bound => bound.usedUsd + bound.reservedUsd >= bound.limit.value);
+  return near === undefined
+    ? { kind: 'allow', unknownForMs: 0 }
+    : {
+        kind: 'refuse',
+        bound: near,
+        unknownForMs: 0,
+        refusal: near.scope.endsWith('-day')
+          ? { kind: 'later', scope: near.scope, laterAtMs: day.endMs }
+          : { kind: 'needs-yes', scope: near.scope },
+        sentence: `No new ferret may start: ${dollars(near.usedUsd)} used and ${dollars(near.reservedUsd)} kept for late spend reach the ${dollars(near.limit.value)} ${scopeWords(near.scope)} (${near.limit.setBy} setting).`,
+      };
+}

@@ -32,8 +32,10 @@ export const createLoopsApi = (
   store: LoopsStore,
   nowMs: () => number,
   judged?: (task: string, head: string) => Promise<boolean>,
+  hasRunFor?: (task: string, version: number) => Promise<'yes' | 'no' | 'unknown'>,
 ): LoopsApi => ({
   ...(judged === undefined ? {} : { judgePassed: judged }),
+  ...(hasRunFor === undefined ? {} : { hasRunFor }),
   list: async options => await service.list({ limit: pageLimit(options.limit), cursor: options.cursor }),
   show: async id => await service.show(id),
   runs: async (id, options): Promise<Page<RunRow>> => {

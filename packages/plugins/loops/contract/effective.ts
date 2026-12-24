@@ -7,7 +7,7 @@
 import type { MachineLoopCeiling, ProjectLoopSettings } from './limits.ts';
 import type { LoopFile } from './loop-file.ts';
 
-export type LimitLevel = 'loop' | 'project' | 'machine';
+export type LimitLevel = 'loop' | 'project' | 'machine' | 'spec';
 
 export interface Limit {
   readonly value: number;
@@ -71,13 +71,19 @@ export const effectiveLimits = (
   loop: Pick<LoopFile, 'budget' | 'stop'>,
   project: ProjectLoopSettings,
   machine: MachineLoopCeiling,
+  /** Server-proved approval of THIS spec version only. A caller's start/config never supplies this fact. */
+  spec?: { readonly maxUsd: number; readonly ownerMoneyApproved: boolean },
 ): EffectiveLimits => ({
   runMinutes: tightest(['project', project.run.minutes], ['loop', loop.budget.minutes]),
-  runUsd: tightest(['project', project.run.usd], ['loop', loop.budget.usdPerRun]),
+  runUsd:
+    spec?.ownerMoneyApproved === true
+      ? tightest(['spec', spec.maxUsd], ['loop', loop.budget.usdPerRun])
+      : tightest(['project', project.run.usd], ['spec', spec?.maxUsd], ['loop', loop.budget.usdPerRun]),
   loopUsdPerDay: tightest(
     ['machine', machine.usdPerDay],
     ['project', project.usdPerDay],
-    ['project', project.perLoop.usdPerDay],
+    ['project', spec?.ownerMoneyApproved === true ? undefined : project.perLoop.usdPerDay],
+    ['spec', spec?.maxUsd],
     ['loop', loop.budget.usdPerDay],
   ),
   loopRunsPerDay: tightest(

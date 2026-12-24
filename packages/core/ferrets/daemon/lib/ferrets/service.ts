@@ -1,4 +1,6 @@
 import { reserveForLogin } from './login-owned-env.ts';
+import { inheritedLoop, loopAdmission } from './loop-admission.ts';
+import type { LoopRunMembership, LoopStartSource } from '../../../contract/hooks/loop-start.hook.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
 import {
   queuedOf,
@@ -126,6 +128,7 @@ import type {
   StartRequest,
 } from '../../../contract/index.ts';
 import type { CompactAt } from '../../../contract/view/compact-at.ts';
+import type { LoopStampStore, LoopStampRead } from './loop-stamp.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
 import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
@@ -254,6 +257,9 @@ export interface FerretsPorts {
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
   decide(input: StartDecideInput): Promise<HookDecision>;
+  /** A mandatory, named Loops answer only for a record stamped as belonging to a run. */
+  loopStart?(): LoopStartSource | undefined;
+  loopStamp?: LoopStampStore;
   /**
    * Which harness and login a runtime starts with (Runtimes' `runtime.start`). Unbound only in a unit fixture; the daemon
    * always binds it, and with no provider it answers a refusal, so a runtime-named start never launches signed out.
@@ -848,6 +854,7 @@ export class FerretsService
   }
 
   async get(ferret: FerretId): Promise<FerretSummary | undefined> {
+    await this.refreshLoopStamp(ferret);
     const summary = this.registry.summary(ferret) ?? (await this.ports.archived?.(ferret));
     return summary === undefined ? undefined : this.mark(summary, await this.pins());
   }
@@ -1116,6 +1123,91 @@ export class FerretsService
     return this.registry.get(ferret)?.handle as RunnerHandle | undefined;
   }
 
+  /** Trusted Loops upgrade/cleanup, under the same lifecycle queue as starts and resumes. */
+  async setLoopRun(ferret: FerretId, run: LoopRunMembership | undefined): Promise<void> {
+    await this.ports.ready?.();
+    await this.serial.run(ferret, async () => {
+      await this.refreshLoopStamp(ferret);
+      const before = this.registry.get(ferret);
+      if (before === undefined) throw new ApiError(404, 'This ferret could not be read.', 'not_found');
+      if (before.loopRunUnreadable && run !== undefined)
+        throw new ApiError(
+          409,
+          'The run stamp cannot be read. Take this ferret out of the run from the app on a paired device.',
+          'conflict',
+        );
+      if (run !== undefined && before.loopRun?.task === run.task && before.loopRun.generation === run.generation)
+        return;
+      if (before.loopRun !== undefined && run !== undefined)
+        throw new ApiError(409, 'This ferret already belongs to another run.', 'conflict');
+      const kept = this.ports.loopStamp === undefined ? run : await this.ports.loopStamp.write(ferret, run);
+      const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = before;
+      // Only the side file changes: the old build's ferret.json stays byte for byte.
+      this.registry.put({ ...rest, ...(kept === undefined ? {} : { loopRun: kept }) });
+    });
+  }
+
+  private async refreshLoopStamp(ferret: FerretId): Promise<LoopStampRead> {
+    const before = this.registry.get(ferret);
+    if (this.ports.loopStamp === undefined)
+      return {
+        ...(before?.loopRun === undefined ? {} : { run: before.loopRun }),
+        ...(before?.loopRunUnreadable ? { unreadable: true } : {}),
+      };
+    const stamp = await this.ports.loopStamp.read(ferret);
+    if (
+      before !== undefined &&
+      (before.loopRun?.task !== stamp.run?.task ||
+        before.loopRun?.generation !== stamp.run?.generation ||
+        before.loopRun?.home !== stamp.run?.home ||
+        before.loopRunUnreadable !== stamp.unreadable)
+    ) {
+      const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = before;
+      this.registry.put({
+        ...rest,
+        ...(stamp.run === undefined ? {} : { loopRun: stamp.run }),
+        ...(stamp.unreadable ? { loopRunUnreadable: true } : {}),
+      });
+    }
+    return stamp;
+  }
+
+  private async loopMayStart(
+    ferret: FerretId,
+    run: LoopRunMembership | undefined,
+    by: 'start' | 'resume',
+    intent?: string,
+    unreadable = false,
+  ) {
+    if (unreadable)
+      return {
+        allow: false as const,
+        refusal: { kind: 'unknown' as const },
+        sentence:
+          'This ferret’s run stamp cannot be read. Take it out of the run from the app on a paired device, or restore loop-run.json from a backup.',
+      };
+    if (run !== undefined && this.ports.after === undefined)
+      return { allow: false as const, sentence: 'Loops could not check this run’s money: the clock is unavailable.' };
+    const answer = await loopAdmission({
+      ferret,
+      ...(run === undefined ? {} : { run }),
+      by,
+      ...(intent === undefined ? {} : { intent }),
+      source: () => this.ports.loopStart?.(),
+      // Production always supplies the kernel clock; a stamped record without it cannot be admitted.
+      after: (ms, fire) => this.ports.after?.(ms, fire) ?? (() => {}),
+    });
+    if (run !== undefined && answer.allow && by === 'start') this.pendingLoopStarts.add(ferret);
+    return answer;
+  }
+
+  private readonly pendingLoopStarts = new Set<FerretId>();
+
+  private async releaseLoopAdmission(ferret: FerretId): Promise<void> {
+    if (!this.pendingLoopStarts.delete(ferret) || this.registry.get(ferret) !== undefined) return;
+    await this.ports.loopStart?.()?.release?.(ferret);
+  }
+
   async start(
     request: StartRequest,
     origin: LaunchOrigin,
@@ -1166,10 +1258,14 @@ export class FerretsService
         origin,
         waitsFor === undefined ? admission : { ...admission, queue: waitsFor },
       );
-      if (!result.ok) await giveBack();
+      if (!result.ok) {
+        await giveBack();
+        await this.releaseLoopAdmission(id);
+      } else this.pendingLoopStarts.delete(id);
       return result;
     } catch (error) {
       await giveBack();
+      await this.releaseLoopAdmission(id);
       throw error;
     }
   }
@@ -1284,6 +1380,47 @@ export class FerretsService
     admission: StartAdmission,
     decide?: FerretsPorts['decide'],
   ): Promise<Result<FerretId, StartFailure>> {
+    const ownStamp = await this.refreshLoopStamp(id);
+    if (origin.kind === 'agent' && origin.ferret !== undefined) await this.refreshLoopStamp(origin.ferret);
+    if (request.parent !== undefined) await this.refreshLoopStamp(request.parent);
+    if (ownStamp.unreadable)
+      return err({
+        code: 'refused',
+        reason: 'The run stamp cannot be read. Take this ferret out of the run from the app on a paired device.',
+        money: { kind: 'unknown' },
+      });
+    const membership = inheritedLoop({
+      origin,
+      ...(request.parent === undefined ? {} : { parent: request.parent }),
+      ...(admission.loopRun === undefined
+        ? {}
+        : {
+            trusted: {
+              ...admission.loopRun,
+              ...(this.ports.loopStamp === undefined
+                ? {}
+                : { home: admission.loopRun.home ?? this.ports.loopStamp.home }),
+            },
+          }),
+      record: id => this.registry.get(id as FerretId),
+    });
+    if (!membership.ok)
+      return err({
+        code: 'refused',
+        reason: membership.sentence,
+        ...(membership.refusal === undefined ? {} : { money: membership.refusal }),
+      });
+    if (
+      ownStamp.run !== undefined &&
+      membership.run !== undefined &&
+      (ownStamp.run.task !== membership.run.task ||
+        ownStamp.run.generation !== membership.run.generation ||
+        (ownStamp.run.home !== undefined &&
+          membership.run.home !== undefined &&
+          ownStamp.run.home !== membership.run.home))
+    )
+      return failed('refused', 'This start names different runs, so nothing was started.');
+    const loopRun = ownStamp.run ?? membership.run;
     // A canonical work folder goes through the same check as the anchor.
     const anchor = this.ports.folder(request.folder);
     if (!anchor.ok) return failed('folder', anchor.error);
@@ -1366,6 +1503,13 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
+        const money = await this.loopMayStart(id, loopRun, 'start', admission.loopIntent);
+        if (!money.allow)
+          return err({
+            code: 'refused',
+            reason: money.sentence,
+            ...(money.refusal === undefined ? {} : { money: money.refusal }),
+          });
         const notice = decided.notice ?? admission.released?.notice;
         request = decided.request;
         // A start that names a past conversation REQUIRES its transcript: staged before the first write, or refused here.
@@ -1397,6 +1541,7 @@ export class FerretsService
             format: 1,
             id,
             name,
+            ...(loopRun === undefined ? {} : { loopRun }),
             ...(request.parent === undefined ? {} : { parent: request.parent }),
             ...(request.pack === undefined ? {} : { pack: request.pack }),
             role,
@@ -1425,13 +1570,30 @@ export class FerretsService
             recordedFailed = reject;
           });
           recorded.catch(() => undefined); // read below only when detached; otherwise the start's own result carries the failure
-          const launchHere = async (running: FerretRecord) =>
-            await this.launch(running, opening.value.prompt, running.harnessConversation, 'start', undefined, {
+          const launchHere = async (running: FerretRecord): Promise<Result<FerretId, StartFailure>> => {
+            const stamp = await this.refreshLoopStamp(running.id);
+            const money = await this.loopMayStart(
+              running.id,
+              stamp.run,
+              'start',
+              admission.loopIntent,
+              stamp.unreadable,
+            );
+            if (!money.allow) {
+              await this.settle(running, 'stopped', 'stopped', { kind: 'start_failed' });
+              return err({
+                code: 'refused',
+                reason: money.sentence,
+                ...(money.refusal === undefined ? {} : { money: money.refusal }),
+              });
+            }
+            return await this.launch(running, opening.value.prompt, running.harnessConversation, 'start', undefined, {
               attached: opening.value.files,
               bound: bound.value,
               ...(request.relocated === undefined ? {} : { relocated: request.relocated }),
               ...(admission.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
             });
+          };
           const launched = this.serial.run(id, async () => {
             if (admission.released !== undefined) {
               // Its turn came: the record and its cause were written when it queued. A stop that came first settled it, and that stands.
@@ -1862,8 +2024,16 @@ export class FerretsService
     options: ServiceResumeOptions,
   ): Promise<Result<FerretId, StartFailure>> {
     await this.ports.ready?.();
+    const stamp = await this.refreshLoopStamp(ferret);
     const found = this.registry.get(ferret);
     if (found === undefined) return failed('refused', `no ferret ${ferret}`);
+    const money = await this.loopMayStart(ferret, stamp.run, 'resume', undefined, stamp.unreadable);
+    if (!money.allow)
+      return err({
+        code: 'refused',
+        reason: money.sentence,
+        ...(money.refusal === undefined ? {} : { money: money.refusal }),
+      });
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
     // No folder here is the same fact as a machine there (the record's schema), and is what the launch below needs.
     if (!hasLocalFolder(found)) return resumeOnMachine();
@@ -3598,6 +3768,10 @@ export class FerretsService
     change: FerretChangedPayload['change'],
     replacing = false,
   ): Promise<void> {
+    if (record.loopRun !== undefined && previous === undefined && this.ports.loopStamp !== undefined) {
+      const run = await this.ports.loopStamp.write(record.id, record.loopRun);
+      record = { ...record, loopRun: run };
+    }
     await this.ports.save(record);
     this.registry.put(record);
     this.ports.changed({

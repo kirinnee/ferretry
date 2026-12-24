@@ -33,6 +33,8 @@ export const WorkApprovalSchema = z
     at: BoardInstantSchema,
     /** `owner`, or the ferret that approved. Absent when `via` is `none`. */
     by: FerretRefSchema.optional(),
+    /** Server-proved paired-device confirmation, bound to the amount on this exact spec version. */
+    moneyUsd: z.number().positive().max(1_000_000).optional(),
   })
   .superRefine((approval, context) => {
     if (approval.via !== 'none' && approval.by === undefined) {

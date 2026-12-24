@@ -80,6 +80,8 @@ export class RunStore {
       readonly lead: string;
       readonly config: RoundRunConfig;
       readonly at: number;
+      readonly specVersion?: number;
+      readonly specDigest?: string;
     },
   ): Promise<boolean> {
     const stamped = await this.store.write(
@@ -99,6 +101,13 @@ export class RunStore {
         {
           sql: `UPDATE rounds SET state = 'closed', ended_at = ?, rev = rev + 1 WHERE task = ? AND state != 'closed'`,
           params: [input.at, input.task],
+        },
+        // The version belongs to the start's transaction: a crash cannot leave a new generation with an unknown version.
+        {
+          sql: `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version)
+            SELECT task, generation, project, started_at, ?, ? FROM round_runs WHERE task = ?
+            ON CONFLICT (task, generation) DO NOTHING`,
+          params: [input.specDigest ?? null, input.specVersion ?? null, input.task],
         },
       ],
       { entity: 'round', id: input.task },

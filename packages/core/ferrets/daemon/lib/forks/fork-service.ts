@@ -16,6 +16,8 @@ import type { StartAdmission } from '../ferrets/start-admission.ts';
 
 /** What a fork reads of the ferret it forks: where it works and on what, never its conversation. */
 export interface ForkSource {
+  readonly loopRun?: StartAdmission['loopRun'];
+  readonly loopRunUnreadable?: true;
   readonly name: string;
   readonly harness: HarnessKey;
   readonly runtime?: string;
@@ -113,6 +115,11 @@ export class ForkService {
   ): Promise<Result<ForkedFerret, ForkFailure>> {
     const source = this.ports.source(from);
     if (source === undefined) return refuse('no_ferret', `there is no ferret ${from} to fork`);
+    if (source.loopRunUnreadable)
+      return refuse(
+        'forbidden',
+        'The source’s run stamp cannot be read. Take it out of the run from the app on a paired device before forking.',
+      );
     if (caller.kind !== 'person' && !(caller.kind === 'agent' && this.mayAct(caller.ferret, from)))
       return refuse('forbidden', 'a ferret forks only itself and its helpers');
     if (source.running)
@@ -160,6 +167,7 @@ export class ForkService {
         // The cut is already in the harness's history: there is nothing to stage from the owner's own computer.
         {
           conversationInPool: true,
+          ...(source.loopRun === undefined ? {} : { loopRun: source.loopRun }),
           ...(plan.spendFromOffset === undefined ? {} : { spendFromOffset: plan.spendFromOffset }),
         },
       )

@@ -96,8 +96,10 @@ import {
 } from './prompts.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
 import type { RunStore } from './run-store.ts';
+import type { RoundMoney } from './money-service.ts';
 
 export interface RunnerDeps {
+  readonly money?: RoundMoney;
   readonly rounds: RoundStore;
   readonly runs: RunStore;
   readonly ledger: Ledger;
@@ -315,6 +317,7 @@ export class RoundRunner {
 
   /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
+    await this.deps.money?.tick();
     for (const run of await this.deps.runs.active()) {
       try {
         await this.step(run);
@@ -328,6 +331,8 @@ export class RoundRunner {
   // ── one step of one run ───────────────────────────────────────────────────────────────────────────────────────────────
 
   async step(run: RoundRunRow): Promise<void> {
+    const money = await this.deps.money?.check(run, false);
+    if (money !== undefined && money.kind !== 'allow') return;
     const { board, ferrets, rounds } = this.deps;
     const facts = await board.facts(run.task);
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
@@ -576,6 +581,8 @@ export class RoundRunner {
 
   /** May one more role start now? A halt, a broken settings file or the machine's and the project's ceiling say no, with a reason. */
   private async mayStart(run: RoundRunRow): Promise<string | undefined> {
+    const money = await this.deps.money?.check(run, true);
+    if (money !== undefined && money.kind !== 'allow') return money.sentence;
     const gate = await this.deps.limits.gate(run.project);
     if (!gate.open) return gate.reason;
     const ceiling = this.deps.limits.ceiling(run.project);
@@ -614,22 +621,25 @@ export class RoundRunner {
       runtime: intent.runtime,
       title: intent.title,
       prompt,
+      run: { task: run.task, generation: run.generation },
     });
     if (!started.ok) {
+      const refusal = typeof started.error === 'string' ? started.error : started.error.sentence;
       this.deps.warn('a round role could not start', {
         task: run.task,
         n: step.round.n,
         role: intent.role,
-        reason: started.error,
+        reason: refusal,
       });
       // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
       // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
-      if (intent.role === 'design-reviewer') await this.deps.rounds.designs.launchFailed(run);
+      if (intent.role === 'design-reviewer' && typeof started.error === 'string')
+        await this.deps.rounds.designs.launchFailed(run);
       return await this.tell(
         step,
         step.round.visit,
         `refused:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${started.error}`,
+        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
       );
     }
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
@@ -1320,6 +1330,32 @@ export class RoundRunner {
   /** The lead's own stop (`fy round stop`): every live role is asked to stop and the run ends `stopped`. */
   async stopRun(run: RoundRunRow, reason: string): Promise<void> {
     await this.end(run, 'stopped', reason);
+  }
+
+  /** Money's durable marker fences admissions first. Its service then stops ALL members after this decision. */
+  async stopForMoney(run: RoundRunRow, sentence: string): Promise<void> {
+    const before = await this.deps.rounds.latestRoundMeta(run.task);
+    await this.deps.ledger.decide(
+      run,
+      undefined,
+      { state: 'tripped', reason: `budget-used: ${sentence}`, at: this.deps.nowMs() },
+      [
+        {
+          round: before?.n ?? 0,
+          visit: before?.visit ?? 0,
+          recipient: run.lead,
+          kind: 'trip',
+          terminal: true,
+          message: {
+            type: 'trip',
+            stage: 'stalled',
+            text: sentence,
+            reasons: ['budget-used'],
+            choices: [...OWNER_CHOICES],
+          },
+        },
+      ],
+    );
   }
 
   /** What `start` may say about whether a config can run (the round-start rules that need no I/O). */

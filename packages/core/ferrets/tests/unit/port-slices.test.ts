@@ -183,6 +183,7 @@ const composedIsTheBaseInterface: Equal<
     | 'restoreScratch'
     | 'purgeScratch'
     | 'reading'
+    | 'setLoopRun'
   >
 > = true;
 

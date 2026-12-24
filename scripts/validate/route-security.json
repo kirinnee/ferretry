@@ -2694,6 +2694,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/loop-run/repair",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/mcp",
       "minimum": "operator",
       "caller": "any",
@@ -2958,14 +2974,6 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/ferrets/:id/runtime-models",
-      "minimum": "operator",
-      "caller": "any",
-      "noStore": true,
-      "guard": "none"
-    },
-    {
-      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/sends",
       "minimum": "operator",
       "caller": "any",
@@ -3186,6 +3194,14 @@
         "capability": "fleet",
         "axis": "use"
       }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:id/runtime-models",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
     },
     {
       "table": "route",
@@ -4993,6 +5009,22 @@
       "demand": {
         "capability": "fleet",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/rounds/:task/money",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
       }
     },
     {
@@ -7895,6 +7927,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/loop-run/repair",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/:ferretId/mcp/login",
       "minimum": "operator",
       "caller": "person",
@@ -8200,22 +8248,6 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/ferrets/:id/runtime",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "configure"
-      },
-      "noStore": true,
-      "guard": "none",
-      "demand": {
-        "capability": "fleet",
-        "axis": "configure"
-      }
-    },
-    {
-      "table": "route",
       "key": "POST /v1/ferrets/:ferretId/send",
       "minimum": "operator",
       "caller": "any",
@@ -8440,6 +8472,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:id/runtime",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/hook-event",
       "minimum": "operator",
       "caller": "any",
@@ -8480,7 +8528,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/git-accounts/:provider/device",
+      "key": "POST /v1/git-accounts/:id/keys",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -8496,7 +8544,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/git-accounts/:id/keys",
+      "key": "POST /v1/git-accounts/:provider/device",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -10669,6 +10717,38 @@
       "demand": {
         "capability": "fleet",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/rounds/:task/money/allow",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/rounds/:task/money/detach",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
       }
     },
     {

@@ -1,0 +1,328 @@
+/** Durable facts for money: generations, members, final reads, unknown duration, and stop decisions. */
+import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import type { RoundRunRow } from '../../../contract/round-run.ts';
+import { type LoopsStore, unwrap } from '../store.ts';
+import type { MoneyRun, MoneyScope } from './money.ts';
+import type { MoneyMember } from './money-source.ts';
+
+export interface MoneyRunRow extends MoneyRun {
+  readonly endedAt: number | null;
+  readonly specDigest: string | null;
+  readonly specVersion: number | null;
+  readonly unknownMs: number;
+  readonly stopKey: string | null;
+}
+export interface MoneyMemberRow extends MoneyMember {
+  readonly intent: string | null;
+  readonly detached: number;
+  readonly pending: number;
+  readonly finalPartialFlag: number;
+}
+export interface MoneyStop {
+  readonly key: string;
+  readonly scope: MoneyScope | 'unknown';
+  readonly subject: string;
+  readonly dayStart: number;
+  readonly sentence: string;
+  readonly at: number;
+  readonly runs: readonly { readonly task: string; readonly generation: number; readonly folder: string }[];
+  readonly resetsAtMs: number;
+  readonly timeZone: string;
+}
+
+const RUN_COLUMNS = `task, generation, project, started_at AS startedAt, ended_at AS endedAt,
+  spec_digest AS specDigest, spec_version AS specVersion, unknown_ms AS unknownMs, stop_key AS stopKey`;
+const MEMBER_COLUMNS = `ferret AS id, task, generation, project, started_at AS startedAt, ended_at AS endedAt,
+  start_usd_micros AS startUsdMicros, final_usd_micros AS finalUsdMicros, final_partial AS finalPartialFlag, intent, detached, pending`;
+const STOP_COLUMNS = `key, scope, subject, day_start AS dayStart, sentence, at, details`;
+const PAGE = 500;
+
+export class MoneyStore {
+  constructor(
+    private readonly store: LoopsStore,
+    private readonly db: WorkerDb,
+  ) {}
+
+  private async write(sql: string, params: readonly unknown[]): Promise<void> {
+    await this.store.writeSelf(`money:${crypto.randomUUID()}`, {}, [{ sql, params }], { entity: 'round', id: 'money' });
+  }
+
+  /** Add facts from the previous build; never rewrite its rows. A machine with no runs writes nothing. */
+  async backfill(): Promise<void> {
+    const any = unwrap(await this.db.read<{ task: string }>('SELECT task FROM round_runs LIMIT 1'))[0];
+    if (any === undefined) return;
+    await this.write(
+      `INSERT INTO round_money_runs (task, generation, project, started_at, ended_at, spec_digest)
+      SELECT p.task, p.generation, p.project, p.started_at, p.ended_at,
+        (SELECT spec_digest FROM rounds WHERE task = p.task AND generation = p.generation ORDER BY n LIMIT 1)
+      FROM round_runs p WHERE 1 ON CONFLICT (task, generation) DO NOTHING`,
+      [],
+    );
+    await this.write(
+      `INSERT INTO round_money_runs (task, generation, project, started_at, ended_at, spec_digest)
+      SELECT d.task, d.generation, p.project, min(d.started_at), max(d.ended_at), min(d.spec_digest)
+      FROM rounds d JOIN round_runs p ON p.task = d.task GROUP BY d.task, d.generation
+      ON CONFLICT (task, generation) DO NOTHING`,
+      [],
+    );
+    await this.write(
+      `INSERT INTO round_money_members (ferret, task, generation, project, started_at, ended_at)
+      SELECT r.ferret, r.task, r.generation, p.project, min(r.started_at), max(r.ended_at)
+      FROM round_roles r JOIN round_runs p ON p.task = r.task GROUP BY r.ferret, r.task, r.generation
+      ON CONFLICT (ferret, task, generation) DO NOTHING`,
+      [],
+    );
+  }
+
+  async intentExists(intent: string): Promise<boolean> {
+    return (
+      unwrap(
+        await this.db.read<{ one: number }>(
+          `SELECT 1 AS one FROM round_starts s
+      JOIN rounds r ON r.task = s.task AND r.n = s.round AND r.generation = s.generation
+      JOIN round_runs p ON p.task = s.task AND p.generation = s.generation
+      WHERE s.request_id = ? AND r.state != 'closed' AND p.state = 'active' LIMIT 1`,
+          [intent],
+        ),
+      ).length > 0
+    );
+  }
+
+  async run(task: string, generation: number): Promise<MoneyRunRow | undefined> {
+    return unwrap(
+      await this.db.read<MoneyRunRow>(
+        `SELECT ${RUN_COLUMNS} FROM round_money_runs WHERE task = ? AND generation = ? LIMIT 1`,
+        [task, generation],
+      ),
+    )[0];
+  }
+
+  async hasRunFor(task: string, version: number): Promise<'yes' | 'no' | 'unknown'> {
+    const rows = unwrap(
+      await this.db.read<{ found: number; older: number }>(
+        'SELECT coalesce(max(spec_version = ?), 0) AS found, coalesce(max(spec_version IS NULL), 0) AS older FROM round_money_runs WHERE task = ?',
+        [version, task],
+      ),
+    );
+    return rows[0]?.found === 1 ? 'yes' : rows[0]?.older === 1 ? 'unknown' : 'no';
+  }
+
+  /** All generations that started today OR still have members whose whole cost overlaps today. Keyset, no silent cap. */
+  async runs(dayStart: number): Promise<readonly MoneyRunRow[]> {
+    const result: MoneyRunRow[] = [];
+    let task = '';
+    let generation = 0;
+    for (;;) {
+      const rows = unwrap(
+        await this.db.page<MoneyRunRow>(
+          `SELECT ${RUN_COLUMNS} FROM round_money_runs r
+        WHERE (task > ? OR (task = ? AND generation > ?)) AND
+          (started_at >= ? OR ended_at IS NULL OR ended_at >= ? OR EXISTS
+            (SELECT 1 FROM round_money_members m WHERE m.task = r.task AND m.generation = r.generation AND (m.ended_at IS NULL OR m.ended_at >= ?)))
+        ORDER BY task, generation LIMIT ?`,
+          [task, task, generation, dayStart, dayStart, dayStart, PAGE],
+        ),
+      );
+      result.push(...rows);
+      const last = rows.at(-1);
+      if (last === undefined || rows.length < PAGE) return result;
+      task = last.task;
+      generation = last.generation;
+    }
+  }
+
+  async rememberRun(run: MoneyRun, digest?: string, version?: number): Promise<void> {
+    await this.write(
+      `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (task, generation) DO UPDATE
+      SET spec_digest = coalesce(round_money_runs.spec_digest, excluded.spec_digest)`,
+      [run.task, run.generation, run.project, run.startedAt, digest ?? null, version ?? null],
+    );
+  }
+
+  async member(id: string, run?: Pick<MoneyRun, 'task' | 'generation'>): Promise<MoneyMemberRow | undefined> {
+    const row = unwrap(
+      await this.db.read<Omit<MoneyMemberRow, 'live'> & { finalUsdMicros: number | null }>(
+        `SELECT ${MEMBER_COLUMNS} FROM round_money_members WHERE ferret = ? AND (? IS NULL OR (task = ? AND generation = ?)) ORDER BY started_at DESC LIMIT 1`,
+        [id, run?.task ?? null, run?.task ?? null, run?.generation ?? null],
+      ),
+    )[0];
+    return row === undefined ? undefined : this.memberOf(row);
+  }
+
+  async members(dayStart?: number): Promise<readonly MoneyMemberRow[]> {
+    const result: MoneyMemberRow[] = [];
+    let after = '';
+    let task = '';
+    let generation = 0;
+    for (;;) {
+      const rows = unwrap(
+        await this.db.page<Omit<MoneyMemberRow, 'live'> & { finalUsdMicros: number | null }>(
+          `SELECT ${MEMBER_COLUMNS} FROM round_money_members WHERE (ferret, task, generation) > (?, ?, ?)
+          AND (? IS NULL OR ended_at IS NULL OR ended_at >= ?) ORDER BY ferret, task, generation LIMIT ?`,
+          [after, task, generation, dayStart ?? null, dayStart ?? null, PAGE],
+        ),
+      );
+      result.push(...rows.map(row => this.memberOf(row)));
+      const last = rows.at(-1);
+      if (last === undefined || rows.length < PAGE) return result;
+      after = last.id;
+      task = last.task;
+      generation = last.generation;
+    }
+  }
+
+  private memberOf(
+    row: Omit<MoneyMemberRow, 'live' | 'finalUsdMicros'> & { finalUsdMicros: number | null },
+  ): MoneyMemberRow {
+    const { finalUsdMicros, ...rest } = row;
+    return {
+      ...rest,
+      live: row.endedAt === null && row.detached === 0,
+      closed: row.detached === 1,
+      finalPartial: row.finalPartialFlag === 1,
+      ...(finalUsdMicros === null ? {} : { finalUsdMicros }),
+    };
+  }
+
+  async admit(member: MoneyMember, intent?: string): Promise<void> {
+    await this.write(
+      `INSERT INTO round_money_members (ferret, task, generation, project, started_at, intent, pending, start_usd_micros)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?) ON CONFLICT (ferret, task, generation) DO UPDATE SET ended_at = NULL, final_usd_micros = NULL, final_partial = 0
+        WHERE round_money_members.task = excluded.task AND round_money_members.generation = excluded.generation AND detached = 0`,
+      [
+        member.id,
+        member.task,
+        member.generation,
+        member.project,
+        member.startedAt,
+        intent ?? null,
+        member.startUsdMicros ?? 0,
+      ],
+    );
+  }
+
+  async ended(member: Pick<MoneyMember, 'id' | 'task' | 'generation'>, at: number): Promise<void> {
+    await this.write(
+      'UPDATE round_money_members SET ended_at = ? WHERE ferret = ? AND task = ? AND generation = ? AND ended_at IS NULL',
+      [at, member.id, member.task, member.generation],
+    );
+  }
+
+  /** Only a Usage read made after the stop is final. A resume clears this through admit. */
+  async final(member: MoneyMember, usdMicros: number): Promise<void> {
+    await this.write(
+      'UPDATE round_money_members SET final_usd_micros = ? WHERE ferret = ? AND task = ? AND generation = ? AND ended_at IS NOT NULL AND final_usd_micros IS NULL',
+      [usdMicros, member.id, member.task, member.generation],
+    );
+  }
+
+  async release(id: string): Promise<void> {
+    // A reservation that never became a session carries no spend. Never delete an ended/read member.
+    await this.write(
+      'DELETE FROM round_money_members WHERE ferret = ? AND pending = 1 AND ended_at IS NULL AND final_usd_micros IS NULL',
+      [id],
+    );
+  }
+
+  async observed(member: MoneyMember): Promise<void> {
+    await this.write(
+      'UPDATE round_money_members SET pending = 0 WHERE ferret = ? AND task = ? AND generation = ? AND pending = 1',
+      [member.id, member.task, member.generation],
+    );
+  }
+
+  async closeMembership(member: MoneyMember, rawUsdMicros: number | undefined, partial: boolean): Promise<void> {
+    await this.write(
+      `UPDATE round_money_members SET detached = 1, final_usd_micros = ?, final_partial = ?
+      WHERE ferret = ? AND task = ? AND generation = ?`,
+      [rawUsdMicros ?? null, partial ? 1 : 0, member.id, member.task, member.generation],
+    );
+  }
+
+  async unknown(run: MoneyRun, elapsedMs: number): Promise<void> {
+    await this.write('UPDATE round_money_runs SET unknown_ms = ? WHERE task = ? AND generation = ?', [
+      elapsedMs,
+      run.task,
+      run.generation,
+    ]);
+  }
+
+  async stop(stop: MoneyStop, affected: readonly MoneyRun[]): Promise<void> {
+    await this.store.writeSelf(
+      `money-stop:${stop.key}`,
+      { key: stop.key },
+      [
+        {
+          sql: `INSERT INTO round_money_stops (key, scope, subject, day_start, sentence, at, details) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (key) DO NOTHING`,
+          params: [
+            stop.key,
+            stop.scope,
+            stop.subject,
+            stop.dayStart,
+            stop.sentence,
+            stop.at,
+            JSON.stringify({ runs: stop.runs, resetsAtMs: stop.resetsAtMs, timeZone: stop.timeZone }),
+          ],
+        },
+        ...affected.map(run => ({
+          sql: 'UPDATE round_money_runs SET stop_key = ? WHERE task = ? AND generation = ?',
+          params: [stop.key, run.task, run.generation],
+        })),
+      ],
+      { entity: 'round', id: affected[0]?.task ?? 'money' },
+    );
+  }
+
+  async stops(): Promise<readonly MoneyStop[]> {
+    const out: MoneyStop[] = [];
+    let after = '';
+    for (;;) {
+      const rows = unwrap(
+        await this.db.page<Omit<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone'> & { readonly details: string }>(
+          `SELECT ${STOP_COLUMNS} FROM round_money_stops WHERE cleared_at IS NULL AND key > ? ORDER BY key LIMIT ?`,
+          [after, PAGE],
+        ),
+      );
+      out.push(
+        ...rows.map(({ details, ...row }) => ({
+          ...row,
+          ...(JSON.parse(details) as Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone'>),
+        })),
+      );
+      const last = rows.at(-1);
+      if (last === undefined || rows.length < PAGE) return out;
+      after = last.key;
+    }
+  }
+
+  async clearStop(run: MoneyRun, at: number): Promise<void> {
+    const held = await this.run(run.task, run.generation);
+    if (held?.stopKey === null || held?.stopKey === undefined) return;
+    await this.store.writeSelf(
+      `money-allow:${crypto.randomUUID()}`,
+      {},
+      [
+        {
+          sql: 'UPDATE round_money_runs SET stop_key = NULL WHERE task = ? AND generation = ?',
+          params: [run.task, run.generation],
+        },
+        {
+          sql: `UPDATE round_money_stops SET cleared_at = ? WHERE key = ?
+          AND NOT EXISTS (SELECT 1 FROM round_money_runs WHERE stop_key = ?)`,
+          params: [at, held.stopKey, held.stopKey],
+        },
+      ],
+      { entity: 'round', id: run.task },
+    );
+  }
+
+  async finish(run: RoundRunRow): Promise<void> {
+    if (run.endedAt === null) return;
+    await this.write(
+      'UPDATE round_money_runs SET ended_at = ?, unknown_ms = 0 WHERE task = ? AND generation = ? AND ended_at IS NULL',
+      [run.endedAt, run.task, run.generation],
+    );
+  }
+}

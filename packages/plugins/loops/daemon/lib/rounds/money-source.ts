@@ -1,0 +1,88 @@
+/** The one bridge from loop membership to Usage. No transcript parsing or independent pricing here. */
+import type { SessionSpend, UsageApi } from '@ferretry/plugin-usage/contract';
+import type { MoneySession } from './money.ts';
+
+export interface MoneyMember extends Omit<MoneySession, 'usdMicros' | 'unknown'> {
+  readonly readProblem?: string;
+  readonly startUsdMicros?: number;
+  readonly closed?: boolean;
+  readonly finalPartial?: boolean;
+  /** Only the final whole read of a stopped ferret is retained across archival. Never a running sum. */
+  readonly finalUsdMicros?: number;
+}
+
+export interface MoneySource {
+  read(members: readonly MoneyMember[]): Promise<readonly MoneySession[]>;
+  /** The last Usage snapshot, for immediate owner detach; not a second running total. */
+  latestRaw(ferret: string): number | undefined;
+}
+
+const figures = (spend: SessionSpend | undefined): Pick<MoneySession, 'usdMicros' | 'unknown'> => {
+  if (spend === undefined) return { unknown: 'Usage has not read this ferret’s spend yet.' };
+  if (!('cost' in spend)) return { unknown: spend.note };
+  const unknown =
+    spend.cost.unpricedCalls > 0
+      ? `${spend.cost.why ?? 'A model has no price.'} Set its price in Usage’s price list.`
+      : spend.status === 'partial'
+        ? (spend.note ?? 'Its transcript has only been read in part.')
+        : undefined;
+  return { usdMicros: spend.cost.usdMicros, ...(unknown === undefined ? {} : { unknown }) };
+};
+
+export function moneySource(input: {
+  readonly usage: () => Pick<UsageApi, 'sessionSpend'> | undefined;
+  readonly rememberFinal: (member: MoneyMember, usdMicros: number) => Promise<void>;
+}): MoneySource {
+  const lastKnown = new Map<string, number>();
+  return {
+    latestRaw: ferret => lastKnown.get(ferret),
+    read: async members => {
+      const wanted = members.filter(member => !member.closed && (member.live || member.finalUsdMicros === undefined));
+      let reads: ReadonlyMap<string, SessionSpend> | undefined;
+      try {
+        reads = wanted.length === 0 ? new Map() : await input.usage()?.sessionSpend(wanted.map(member => member.id));
+      } catch {
+        // Unreachable Usage is unknown, never zero.
+      }
+      return await Promise.all(
+        members.map(async member => {
+          const baseline = member.startUsdMicros ?? 0;
+          if (member.closed || (!member.live && member.finalUsdMicros !== undefined))
+            return {
+              ...member,
+              usdMicros:
+                member.finalUsdMicros === undefined ? undefined : Math.max(0, member.finalUsdMicros - baseline),
+              ...(member.finalPartial || member.finalUsdMicros === undefined
+                ? { unknown: 'This membership ended with only a lower bound for spend.' }
+                : {}),
+            };
+          const read = reads?.get(member.id);
+          const cost: Pick<MoneySession, 'usdMicros' | 'unknown'> =
+            reads === undefined ? { unknown: 'Usage could not be reached.' } : figures(read);
+          if (cost.usdMicros !== undefined) lastKnown.set(member.id, cost.usdMicros);
+          // A read from before a stop may miss its final request. Usage's freshness stamp must confirm it.
+          if (
+            !member.live &&
+            read?.status === 'read' &&
+            cost.unknown === undefined &&
+            cost.usdMicros !== undefined &&
+            read.readAtMs !== undefined &&
+            member.endedAt !== null &&
+            read.readAtMs >= member.endedAt
+          )
+            await input.rememberFinal(member, cost.usdMicros);
+          const raw = cost.usdMicros ?? lastKnown.get(member.id);
+          return {
+            ...member,
+            ...cost,
+            usdMicros: raw === undefined ? undefined : Math.max(0, raw - baseline),
+            ...(member.readProblem === undefined ? {} : { unknown: member.readProblem }),
+            ...(raw !== undefined && raw < baseline
+              ? { unknown: 'The spend reading precedes this membership’s starting figure.' }
+              : {}),
+          };
+        }),
+      );
+    },
+  };
+}

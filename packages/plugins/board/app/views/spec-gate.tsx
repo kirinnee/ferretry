@@ -30,6 +30,7 @@ import { ApproveSpec } from './detail/work-sections.tsx';
 import type { BoardRuntime } from './runtime.ts';
 
 interface Gate {
+  readonly money?: import('../../contract/index.ts').RoundMoneyAllowance;
   readonly task: string;
   readonly version: number;
 }
@@ -46,7 +47,7 @@ const gateOf = async (runtime: BoardRuntime, agenda: string, tasks: readonly str
       state.version !== null &&
       state.agenda === agenda
     )
-      return { task, version: state.version };
+      return { task, version: state.version, ...(state.money === undefined ? {} : { money: state.money }) };
   }
   return null;
 };
@@ -73,8 +74,11 @@ export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     const claiming = gate !== null;
     useEffect(() => claim?.(claiming ? [SPEC_APPROVE] : []), [claim, claiming]);
     if (slot === null) return null;
-    const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
-      const answer = await runtime.store.approveSpec(THIS_MACHINE, gate?.task ?? '', version);
+    const approve = async (
+      version: number,
+      maxUsd?: number,
+    ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
+      const answer = await runtime.store.approveSpec(THIS_MACHINE, gate?.task ?? '', version, maxUsd);
       if (answer.ok) slot.onDone();
       else setTurn(value => value + 1);
       return answer;
@@ -87,6 +91,7 @@ export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
               Spec version {gate.version} of {formatTaskRef({ id: gate.task })}
             </p>
             <ApproveSpec
+              money={gate.money}
               onApprove={approve}
               onRefusal={sentence => outcome?.(gate.task, sentence)}
               version={gate.version}
