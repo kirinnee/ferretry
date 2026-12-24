@@ -119,8 +119,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
         checkout(p =>
           edit(
             p('.github/workflows/cd.yaml'),
-            /(\n    if: \$\{\{ !cancelled\(\) && needs\.goreleaser\.result == 'success') && !contains\(github\.ref_name, '-'\) \}\}/u,
-            '$1 }}',
+            /(\n    if: \$\{\{ !cancelled\(\) && needs\.goreleaser\.result == 'success') && !contains\(github\.ref_name, '-'\)( && needs\.goreleaser\.outputs\.held == 'false' \}\})/u,
+            '$1$2',
           ),
         ),
         ['fury (apt/yum) job must skip a pre-release'],
@@ -179,11 +179,11 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
 
     test('a ferretry cask that would commit a pre-release to Casks/ is refused', async () => {
       const result = await refusal(
-        checkout(p => edit(p('.goreleaser.yaml'), '    skip_upload: auto\n', '')),
-        ['skip_upload: auto'],
+        checkout(p => edit(p('.goreleaser.yaml'), /    skip_upload: '\{\{ if eq \.Env\.FY_RELEASE_HELD[^\n]*\n/u, '')),
+        ['skip_upload auto'],
       );
       expect(result.status).toBe(1);
-      expect(result.err).toContain('skip_upload: auto');
+      expect(result.err).toContain('skip_upload auto');
     });
   });
 

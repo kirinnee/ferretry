@@ -190,8 +190,8 @@ if [[ -f ${cd_workflow} ]]; then
   if [[ -f .goreleaser.yaml ]]; then
     json .goreleaser.yaml | jq -e '.release.prerelease == "auto"' >/dev/null ||
       fail '.goreleaser.yaml: release.prerelease must be auto, so a vX.Y.Z-rc.N tag is a GitHub pre-release and never "latest"'
-    json .goreleaser.yaml | jq -e '[.homebrew_casks[] | select(.name == "ferretry")] | length == 1 and all(.[]; .skip_upload == "auto")' >/dev/null ||
-      fail ".goreleaser.yaml: the ferretry cask must have skip_upload: auto, so a pre-release commits nothing to Casks/"
+    json .goreleaser.yaml | jq -e '[.homebrew_casks[] | select(.name == "ferretry")] | length == 1 and all(.[]; .skip_upload == "{{ if eq .Env.FY_RELEASE_HELD \"false\" }}auto{{ else }}true{{ end }}")' >/dev/null ||
+      fail ".goreleaser.yaml: the ferretry cask must keep skip_upload auto (a pre-release commits nothing to Casks/) and also skip a held release (FY_RELEASE_HELD, scripts/release/is-held.sh)"
   fi
 fi
 

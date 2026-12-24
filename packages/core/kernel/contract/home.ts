@@ -65,7 +65,9 @@ export type HomeDecision =
 
 /** What a refused home from an older Ferretry is told: 5.0 reads no older home and converts nothing (owner rule, 2026-12-20). */
 export const OLDER_HOME_REMEDY =
-  "Ferretry 5 does not read an older Ferretry's home: move this folder aside or delete it, or point FY_HOME at another folder, and Ferretry starts empty.";
+  "Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), " +
+  'then restart the computer (that ends its ferrets), then move this folder aside or delete it, then `fy daemon install`, and Ferretry starts empty. ' +
+  'Or point FY_HOME at another folder.';
 
 const NOT_A_HOME_SENTENCE = (home: string): string =>
   `${home} is not empty and has no home.json, so Ferretry will not use or change it.\n` +

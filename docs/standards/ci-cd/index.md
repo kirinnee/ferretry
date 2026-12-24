@@ -1447,7 +1447,7 @@ installer, and the in-repo Homebrew cask. See
 `.deb`/`.rpm` assets of the tag's GitHub release (`gh release download --pattern '*.deb' --pattern '*.rpm'`) to
 Gemfury with `scripts/release/fury.sh`, every package in parallel, failing if any push failed (a 409 stays a
 warning). Gemfury indexes an rpm for ~85 s, so pushed inside `goreleaser` and one by one it held the GitHub
-release's job open for 193 s and `sign` behind it. `fury` alone holds `FURY_PUSH_TOKEN`
+release's job open for 193 s and `sign` behind it. `fury` pushes only a stable release that is not held (`needs.goreleaser.outputs.held == 'false'`, from `scripts/release/is-held.sh`; a missing output pushes nothing). `fury` alone holds `FURY_PUSH_TOKEN`
 (`scripts/validate/macos-policy.sh` pins both), and a red `fury` is re-run by itself: the release and its
 signature are already out.
 
