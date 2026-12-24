@@ -37,6 +37,7 @@ class Socket implements RelayCarrierSocket {
 async function walk(options: {
   readonly script: (open: number) => 'refused' | 'carries' | 'carries-then-full';
   readonly stream?: true;
+  readonly extra?: true;
   readonly random?: () => number;
 }) {
   const clock = new OrderedClock();
@@ -54,6 +55,7 @@ async function walk(options: {
     onBinary: () => undefined,
     onClose: code => void closes.push(code),
     ...(options.stream === true ? { stream: true as const } : {}),
+    ...(options.extra === true ? { extra: true as const } : {}),
   };
   const dial = walkingDial(
     { after: clock.after, now: clock.now, random: options.random ?? (() => 0.5) },
@@ -126,6 +128,17 @@ describe('a link that says it is full is dialled again', () => {
     await w.settle();
     expect(w.opens).toHaveLength(1 + BUSY_RETRIES_MAX);
     expect(w.closes).toEqual([4429]);
+  });
+
+  test('a stream the page can do without is dialled once: each refused dial counts for everybody', async () => {
+    const w = await walk({ script: () => 'refused', stream: true, extra: true });
+    await w.settle();
+    expect(w.opens).toHaveLength(1);
+    expect(w.closes).toEqual([4429]);
+    const later = await walk({ script: () => 'carries-then-full', stream: true, extra: true });
+    await later.settle();
+    expect(later.adapted.onward?.()).toBeUndefined();
+    expect(later.opens).toHaveLength(1);
   });
 
   test('a session refused after its first frame asks for the same leg again, not the next one', async () => {

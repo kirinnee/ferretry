@@ -556,6 +556,11 @@ class WalkingSocket implements ScopedSocket {
     return code === RELAY_CLOSE_CODES.rendezvousBusy;
   }
 
+  /** Whether `leg`, whose link was full, is dialled again. Not for an extra stream: its page asks again when it is its turn. */
+  #retryBusy(leg: WalkLeg): boolean {
+    return this.events.extra !== true && this.walk.retryBusy(leg);
+  }
+
   #streamRefused(code: number): boolean {
     return this.events.stream === true && code === RELAY_CLOSE_CODES.rendezvousBusy;
   }
@@ -714,7 +719,7 @@ class WalkingSocket implements ScopedSocket {
     let retrying = false;
     for (const { leg, failure } of race.busy) {
       if (this.#ended) return;
-      if (!carried && !retrying && this.walk.retryBusy(leg)) {
+      if (!carried && !retrying && this.#retryBusy(leg)) {
         retrying = true;
         continue;
       }
@@ -902,7 +907,7 @@ class WalkingSocket implements ScopedSocket {
           this.#linkFull(code) &&
           stage === 'dialling' &&
           !this.#ended &&
-          this.walk.retryBusy(leg)
+          this.#retryBusy(leg)
         ) {
           stage = 'over';
           cancelDeadline();
@@ -967,7 +972,7 @@ class WalkingSocket implements ScopedSocket {
       return events => new WalkingSocket(this.deps, this.walk, events).adapted;
     }
     // The link was full when this session opened: the same leg is dialled again, after a jittered wait, not passed over.
-    if (this.#linkFull(settled.code) && this.#leg !== undefined && this.walk.retryBusy(this.#leg))
+    if (this.#linkFull(settled.code) && this.#leg !== undefined && this.#retryBusy(this.#leg))
       return events => new WalkingSocket(this.deps, this.walk, events).adapted;
     this.#legFailed(settled, this.#leg);
     if (this.#streamRefused(settled.code)) return undefined;

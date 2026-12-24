@@ -34,6 +34,7 @@ import {
   type PairedDaemon,
   DAEMON_REPLACED_CLOSE_CODE,
   RELAY_CLOSE_CODES,
+  RELAY_PLACES_TAKEN,
 } from '@ferretry/app';
 import {
   PublishedCarrierSchema,
@@ -453,6 +454,10 @@ const replacedProof = (seen: readonly LegFailure[]): boolean =>
       failure.opened &&
       failure.code === RELAY_CLOSE_CODES.daemonAbsent,
   );
+
+/** The relay had no place left for a session of this machine. */
+const placesTaken = (failure: LegFailure): boolean =>
+  failure.code === RELAY_CLOSE_CODES.rendezvousBusy && failure.reason.includes(RELAY_PLACES_TAKEN);
 
 const REPLACED_CLOSE = {
   code: DAEMON_REPLACED_CLOSE_CODE,
@@ -1668,9 +1673,12 @@ export class CarrierRouter {
           const last = failures[failures.length - 1] as LegFailure;
           return { code: last.code, reason: last.reason };
         }
-        // Its own end names all it met, of whatever era.
+        // Its own end names all it met, of whatever era. A relay with no place left answered for the machine: a later
+        // carrier that could not be reached does not hide that behind its own code.
         const own = {
-          code: failures.at(-1)?.code ?? RELAY_CLOSE_CODES.daemonAbsent,
+          code: failures.some(placesTaken)
+            ? RELAY_CLOSE_CODES.rendezvousBusy
+            : (failures.at(-1)?.code ?? RELAY_CLOSE_CODES.daemonAbsent),
           reason: choiceFor(probes, plan).reason,
         };
         const entry = this.#current(daemonId, walked);
@@ -1686,7 +1694,10 @@ export class CarrierRouter {
         // "Tunnel only" with no tunnel known) — that device is cut off, and the way out must be offered.
         this.deps.health?.outage(daemonId, carrierOutage(now));
         if (replacedProof(now)) return REPLACED_CLOSE;
-        plan.turn?.failed({ code: now.at(-1)?.code ?? RELAY_CLOSE_CODES.daemonAbsent, reason: chosen.reason });
+        plan.turn?.failed({
+          code: now.some(placesTaken) ? own.code : (now.at(-1)?.code ?? RELAY_CLOSE_CODES.daemonAbsent),
+          reason: chosen.reason,
+        });
         return own;
       },
       // A request was lost with the carrier under an accepted session: it stopped carrying, so the winner it was is

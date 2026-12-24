@@ -43,6 +43,48 @@ async function dialsUnder(script: ScriptedHost, deadlines: readonly number[] = [
   return dialled;
 }
 
+/** What a request is told when the relay refuses it with `reason` and the other one holds no machine. */
+async function toldUnder(reason: string): Promise<{ readonly code?: number; readonly message: string }> {
+  const [full, empty] = ['wss://full.example.test', 'wss://empty.example.test'] as const;
+  const r = await rig(
+    {
+      [new URL(full).host]: { kind: 'absent', code: 4429, reason },
+      [new URL(empty).host]: { kind: 'absent', code: 4404, reason: 'no daemon holds this rendezvous' },
+    },
+    [
+      { kind: 'relay', url: full },
+      { kind: 'relay', url: empty },
+    ],
+    'relay',
+    null,
+    undefined,
+    noHistory,
+  );
+  const transport = await r.connect();
+  if (transport === undefined) throw new Error('no transport');
+  let told: { code?: number; message: string } | undefined;
+  transport.request(request).catch((error: { code?: number; message: string }) => (told = error));
+  for (let step = 0; step < 40 && told === undefined; step += 1) {
+    await pause();
+    for (const wait of r.timers.pending.splice(0).filter(timer => timer.ms < 4_000)) wait.run();
+  }
+  r.fx.layer.close();
+  if (told === undefined) throw new Error('the request was never answered');
+  return { code: told.code, message: told.message };
+}
+
+describe('a request that found every place taken', () => {
+  test('says so, though a later carrier failed with its own code', async () => {
+    const told = await toldUnder('session limit reached');
+    expect(told.message).toContain('session limit reached (4429)');
+    expect(told.code).toBe(4429);
+  });
+
+  test('a relay that only counted too many dials is one failure among the others', async () => {
+    expect((await toldUnder('too many connections')).code).toBe(4404);
+  });
+});
+
 describe('a refusal is answered once, not asked again with a fresh budget', () => {
   test('a link that stays full is dialled 1 + BUSY_RETRIES_MAX times, never replayed at 15 s', async () => {
     expect(await dialsUnder({ kind: 'absent', code: 4429, reason: 'full' })).toBe(1 + BUSY_RETRIES_MAX);
