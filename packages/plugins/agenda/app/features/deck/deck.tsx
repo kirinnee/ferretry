@@ -49,6 +49,8 @@ const overlayOpen = (): boolean => document.querySelector('[role="menu"], [role=
 
 /** How long a new card is inert. */
 const FRESH_MS = 500;
+/** After Undo the item's card is held for this long at most while the machine's list catches up with the unsnooze. */
+const UNDONE_PIN_MS = 10_000;
 
 export interface DeckProps {
   readonly runtime: AgendaRuntime;
@@ -109,6 +111,8 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const [lock, setLock] = useState<Lock | null>(null);
   /** An item whose answer nobody knows arrived: its card stays until the owner looks and moves on. */
   const [unsure, setUnsure] = useState<string | null>(null);
+  /** An item just brought back by Undo: its card stays until the list holds it again (at most {@link UNDONE_PIN_MS}). */
+  const [undone, setUndone] = useState<string | null>(null);
   const take = useCallback((item: string, act: Lock['act']): boolean => {
     if (lockNow.current !== null) return false;
     lockNow.current = { item, act };
@@ -124,9 +128,18 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const live = keepOpen(
     opened,
     rows,
-    new Set([lock?.item, unsure].filter((id): id is string => id !== undefined && id !== null)),
+    new Set([lock?.item, unsure, undone].filter((id): id is string => id !== undefined && id !== null)),
   );
   const current = live.find(id => !passed.has(id));
+  // The pin ends when the list holds the item again (then the list decides, closed elsewhere included) or after a few seconds.
+  useEffect(() => {
+    if (undone === null) return;
+    if (rows.some(each => each.id === undone)) {
+      setUndone(null);
+      return;
+    }
+    return after(UNDONE_PIN_MS, () => setUndone(null));
+  }, [undone, rows, after]);
   const currentNow = useRef<string | undefined>(undefined);
   currentNow.current = current;
   /** A card is new for half a second: worked out while drawing, never in an effect, so its first paint is already still. */
@@ -272,6 +285,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           () => shown.later(null),
           () => {
             pass(shown.id, false);
+            setUndone(shown.id);
             setBar(null);
           },
           failure => setNotice(failure ?? NOT_SURE),
