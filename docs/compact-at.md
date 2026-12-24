@@ -60,12 +60,9 @@ floor to YAML; the window is checked when a ferret is started or changed, becaus
 
 It is a **launch setting** ([launch-settings.md](launch-settings.md)): it reaches a ferret when its CLI is next
 launched — **Restart CLI**, a revive, a restart after `fy daemon restart` or a migration all build it again from
-the ferret's saved config. A change on a running ferret says so ("takes effect when the ferret restarts"), and keeps saying so — on a read
-and on a repeat of the same change — for as long as the process still runs on the value it launched with (read
-from the launch arguments the daemon recorded). That value is the one the process actually uses, so the
-last word wins: the flags of the owner's own settings come first and the daemon's own after them, on both harnesses, so a size set here wins
-over one written there. A
-ferret that is not running takes it at its next launch.
+the ferret's saved config. A change on a running ferret says so ("takes effect when the ferret restarts"); a ferret that is not
+running takes it at its next launch. The last word wins: the flags of the owner's own settings come first and the daemon's own after
+them, on both harnesses, so a size set here wins over one written there.
 
 It is **not** sent to a running harness. Claude Code's `/autocompact` would do that, but it writes the login's
 _shared_ settings file, so one ferret's choice would change every other ferret on that login. A value given at
