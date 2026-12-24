@@ -51,12 +51,12 @@ export const list = (over: { health?: 'ready' | 'damaged'; diagnosis?: string } 
     ...(over.diagnosis === undefined ? {} : { diagnosis: over.diagnosis }),
     accounts: [
       account('GITHUB', 'GitHub', {
-        username: 'kirinnee',
+        username: 'sam-oss',
         fields: { password: true },
         factors: [sms, app],
         signIns: [SI_GITHUB],
       }),
-      account('GITHUB_WORK', 'GitHub (work)', { username: 'kirin@work.test', signIns: [SI_WORK] }),
+      account('GITHUB_WORK', 'GitHub (work)', { username: 'sam@work.test', signIns: [SI_WORK] }),
       account('VERCEL', 'Vercel', { fields: { password: false }, signIns: [SI_VERCEL] }),
       account('GOOGLE', 'Google'),
     ],
@@ -120,13 +120,13 @@ export const SI_SUDO = 'si_0000000000000004';
 export const withSudoSignIn = (base: AccountList): AccountList =>
   AccountListSchema.parse({
     ...base,
-    accounts: [...base.accounts, account('SUDO_BOX', 'kirin', { username: 'kirin', signIns: [SI_SUDO] })],
+    accounts: [...base.accounts, account('SUDO_BOX', 'sam', { username: 'sam', signIns: [SI_SUDO] })],
     signIns: [
       ...base.signIns,
       {
         id: SI_SUDO,
         account: 'SUDO_BOX',
-        place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+        place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
         method: { kind: 'password' },
         createdAt: AT,
         updatedAt: AT,

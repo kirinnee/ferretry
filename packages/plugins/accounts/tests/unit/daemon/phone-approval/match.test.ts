@@ -21,8 +21,8 @@ const facts = (program: string | undefined, argv: string, canonical = true): Ter
 
 describe('the terminal key an approval matches on', () => {
   it('should key an ssh-family program by the destination host it names, whatever options come first', () => {
-    should(terminalMatchKey(facts('ssh', 'ssh build.example.com'), 'kirin-box.local')).equal('ssh@build.example.com');
-    should(terminalMatchKey(facts('ssh', 'ssh -p 22 -i key kirin@Build.Example.com'), 'kirin-box')).equal(
+    should(terminalMatchKey(facts('ssh', 'ssh build.example.com'), 'studio-box.local')).equal('ssh@build.example.com');
+    should(terminalMatchKey(facts('ssh', 'ssh -p 22 -i key sam@Build.Example.com'), 'studio-box')).equal(
       'ssh@build.example.com',
     );
     should(terminalMatchKey(facts('ssh', 'ssh -o StrictHostKeyChecking=no -- deploy@ci.example.com:22'), 'x')).equal(
@@ -32,17 +32,17 @@ describe('the terminal key an approval matches on', () => {
   });
 
   it('should key any other program by this machine’s short name, in line mode only', () => {
-    should(terminalMatchKey(facts('sudo', 'sudo -v'), 'Kirin-Box.local')).equal('sudo@kirin-box');
-    should(terminalMatchKey(facts('sudo', 'sudo -v', false), 'kirin-box')).be.undefined();
-    should(terminalMatchKey(facts(undefined, ''), 'kirin-box')).be.undefined();
-    should(terminalMatchKey(facts('  ', ''), 'kirin-box')).be.undefined();
+    should(terminalMatchKey(facts('sudo', 'sudo -v'), 'studio-box.local')).equal('sudo@studio-box');
+    should(terminalMatchKey(facts('sudo', 'sudo -v', false), 'studio-box')).be.undefined();
+    should(terminalMatchKey(facts(undefined, ''), 'studio-box')).be.undefined();
+    should(terminalMatchKey(facts('  ', ''), 'studio-box')).be.undefined();
   });
 
   it('should key nothing when the destination or this machine’s name cannot be read', () => {
-    should(terminalMatchKey(facts('ssh', 'ssh'), 'kirin-box')).be.undefined();
-    should(terminalMatchKey(facts('ssh', 'ssh --'), 'kirin-box')).be.undefined();
-    should(terminalMatchKey(facts('ssh', 'ssh -p'), 'kirin-box')).be.undefined();
-    should(terminalMatchKey(facts('ssh', 'ssh @'), 'kirin-box')).be.undefined();
+    should(terminalMatchKey(facts('ssh', 'ssh'), 'studio-box')).be.undefined();
+    should(terminalMatchKey(facts('ssh', 'ssh --'), 'studio-box')).be.undefined();
+    should(terminalMatchKey(facts('ssh', 'ssh -p'), 'studio-box')).be.undefined();
+    should(terminalMatchKey(facts('ssh', 'ssh @'), 'studio-box')).be.undefined();
     should(terminalMatchKey(facts('sudo', 'sudo'), '')).be.undefined();
     should(terminalMatchKey(facts('sudo', 'sudo'), '.local')).be.undefined();
   });
@@ -59,7 +59,7 @@ async function accounts() {
     place: site('app.clickup.com'),
     method: { kind: 'google', via: 'OKTA' },
   });
-  const shell = await w.directory.addSignIn('OKTA', { place: terminal('ssh', 'kirin-box', 'build.example.com') });
+  const shell = await w.directory.addSignIn('OKTA', { place: terminal('ssh', 'studio-box', 'build.example.com') });
   await w.directory.addFactor('OKTA', { kind: 'push', label: 'Okta Verify', app: 'okta-verify' });
   return { ...w, okta, google, clickup, shell, listing: async () => await w.directory.list() };
 }

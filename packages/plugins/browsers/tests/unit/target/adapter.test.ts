@@ -26,7 +26,7 @@ const FACTS: Extract<InputTargetFacts, { readonly kind: 'terminal' }> = {
   foreground: { pid: 4300, pgid: 4300, comm: 'sudo', argv: 'sudo -v' },
   echo: 'off',
   cursorRow: 1,
-  promptLine: '[sudo] password for kirin:',
+  promptLine: '[sudo] password for sam:',
   promptLineDigest: 'a'.repeat(64),
   program: 'sudo',
   canonical: true,
@@ -596,7 +596,7 @@ describe("PageInputTarget: an owner's value Ferretry does not submit (secrev-133
   });
 
   it('should not arm, and say so, when no value goes into a password field', async () => {
-    const { outcome, said, calls } = await typed({}, [{ field: 'email', text: 'kirin@example.test' }]);
+    const { outcome, said, calls } = await typed({}, [{ field: 'email', text: 'sam@example.test' }]);
     should(outcome).equal('typed');
     should(said).eql([false]);
     should(calls.some(call => call.startsWith('arm:'))).be.false();

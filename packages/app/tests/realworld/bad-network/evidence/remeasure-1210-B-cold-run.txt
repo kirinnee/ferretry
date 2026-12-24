@@ -1,4 +1,4 @@
-2026-12-10T04:33:54.224Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/2b2315e6-d1e3-47be-940d-1625f990af7b/scratchpad/bn/cold-b
+2026-12-10T04:33:54.224Z world up: 10 big board items; results go to /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/2b2315e6-d1e3-47be-940d-1625f990af7b/scratchpad/bn/cold-b
 2026-12-10T04:33:54.225Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 50.6)
 2026-12-10T04:34:43.254Z [B] openCurrent run 1: drop log []
 2026-12-10T04:34:43.270Z [B] openCurrent run 1: 22238 ms

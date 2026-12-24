@@ -1,4 +1,4 @@
-2026-12-09T04:19:39.861Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/4c895c79-3807-4eb0-98ba-f8407f5293e8/scratchpad/full
+2026-12-09T04:19:39.861Z world up: 10 big board items; results go to /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/4c895c79-3807-4eb0-98ba-f8407f5293e8/scratchpad/full
 2026-12-09T04:19:39.862Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 18.6)
 2026-12-09T04:19:57.174Z [clean] warm return N=1 run 1: held chat 842 ms, 1/1 new shown at 1145 ms, 82262 B delivered by then, 97064 B when quiet
 2026-12-09T04:20:08.046Z [clean] warm return N=1 run 2: held chat 852 ms, 1/1 new shown at 1241 ms, 82329 B delivered by then, 97131 B when quiet

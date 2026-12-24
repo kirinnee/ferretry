@@ -67,7 +67,7 @@ describe('saved registry copies', () => {
     await copies.remember(publisher.daemonId, next);
     expect(await copies.remember(publisher.daemonId, file.signedManifest)).toMatchObject({
       kind: 'older',
-      notice: olderCopySentence('kirin-box'),
+      notice: olderCopySentence('studio-box'),
     });
     const snapshot = structuredClone(db.value) as { version: number; copies: { signed: SignedRegistryManifest }[] };
     const fresh = await newer(3);

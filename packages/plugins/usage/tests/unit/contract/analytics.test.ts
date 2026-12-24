@@ -90,7 +90,7 @@ const rawSession = {
   turns: 12,
   durationMs: 900_000,
   activeDurationMs: 600_000,
-  machine: 'kirin-box',
+  machine: 'studio-box',
   timeToFirstOutputMs: 1_500,
   contextEndPercent: 74.5,
   stalled: false,

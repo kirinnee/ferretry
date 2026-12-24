@@ -8,7 +8,7 @@
 
 
   >_ OpenAI Codex (v0.170.0)
-     /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/…/rig/work
+     /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/…/rig/work
 
 
 › please add a file
@@ -40,6 +40,6 @@
 
 › Ask Codex to do anything
 
-  fake-model default · /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-
+  fake-model default · /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-
   b66132e1cbaf/scratchpad/rig/work · please add a file
   ← for agents · ? for shortcuts                                                    ⚠ 2 warnings · f2 to view

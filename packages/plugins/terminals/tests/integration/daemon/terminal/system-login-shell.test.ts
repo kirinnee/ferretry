@@ -60,7 +60,7 @@ async function resolver(
   const sources: SystemLoginShellSources = {
     platform: options.platform ?? 'linux',
     uid: 'uid' in options ? options.uid : 1000,
-    username: options.username ?? 'kirin',
+    username: options.username ?? 'sam',
     environmentShell: options.environmentShell,
     passwdFile,
     shellsFile,
@@ -74,7 +74,7 @@ async function resolver(
   return { subject: new SystemLoginShell(sources), reported, ran };
 }
 
-const passwdLine = (shell: string): string => `kirin:x:1000:1000::/home/kirin:${shell}\n`;
+const passwdLine = (shell: string): string => `sam:x:1000:1000::/home/sam:${shell}\n`;
 
 describe('SystemLoginShell', () => {
   it("should open the account's passwd shell when /etc/shells lists it, and say nothing", async () => {
@@ -109,7 +109,7 @@ describe('SystemLoginShell', () => {
 
     // Act + Assert
     should(await subject.shell()).equal(zsh);
-    should(ran).deepEqual([['/usr/bin/dscl', '.', '-read', '/Users/kirin', 'UserShell']]);
+    should(ran).deepEqual([['/usr/bin/dscl', '.', '-read', '/Users/sam', 'UserShell']]);
   });
 
   it('should never put a user name that could leave /Users/ into the directory-service path', async () => {
@@ -203,7 +203,7 @@ describe('SystemLoginShell', () => {
     const failing = new SystemLoginShell({
       platform: 'linux',
       uid: 1000,
-      username: 'kirin',
+      username: 'sam',
       environmentShell: undefined,
       passwdFile: join(dir, 'passwd'),
       shellsFile: join(dir, 'shells'),
@@ -221,7 +221,7 @@ describe('SystemLoginShell', () => {
 
 describe('accountName', () => {
   it('should answer the name, or nothing when the account has no entry', () => {
-    should(accountName(() => 'kirin')).equal('kirin');
+    should(accountName(() => 'sam')).equal('sam');
     should(
       accountName(() => {
         throw new Error('ENOENT');

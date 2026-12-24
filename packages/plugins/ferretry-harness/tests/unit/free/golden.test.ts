@@ -67,10 +67,10 @@ describe('the bash tool schema is the pinned one', () => {
   });
 
   test('description is required, command is required, nothing else is allowed', () => {
-    const spec = bashToolSpec('kirin');
+    const spec = bashToolSpec('sam');
     expect(spec.input.required).toEqual(['command', 'description']);
     expect(spec.input.additionalProperties).toBe(false);
-    expect(spec.description).toContain('as kirin in the workdir');
+    expect(spec.description).toContain('as sam in the workdir');
     expect(spec.kind).toBe('execute');
   });
 });

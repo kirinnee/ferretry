@@ -72,7 +72,7 @@ function setup(
           pressed.count += 1;
           return await act();
         }),
-      targetAccounts: async () => ['GitHub · kirin'],
+      targetAccounts: async () => ['GitHub · sam'],
     },
     options.ask ?? ASK,
   );
@@ -326,7 +326,7 @@ describe('press 2: save', () => {
     );
     await run.send();
     await run.save();
-    expect(run.state).toEqual({ phase: 'unknown', here: { secrets: [], accounts: ['GitHub · kirin'] } });
+    expect(run.state).toEqual({ phase: 'unknown', here: { secrets: [], accounts: ['GitHub · sam'] } });
   });
 
   it('LOST ANSWER whose read-back fails too says that, and is still not a failure or a success', async () => {

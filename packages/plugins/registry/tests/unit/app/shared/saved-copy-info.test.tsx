@@ -28,7 +28,7 @@ describe('saved-copy management', () => {
     const screen = await mount(
       <SavedCopyInfo
         view={view}
-        publisherLabel="kirin-box"
+        publisherLabel="studio-box"
         now={now}
         onRemoved={() => undefined}
         onAgain={() => {
@@ -36,7 +36,7 @@ describe('saved-copy management', () => {
         }}
       />,
     );
-    expect(screen.container.textContent).toContain('kirin-box last answered 3 hours ago.');
+    expect(screen.container.textContent).toContain('studio-box last answered 3 hours ago.');
     expect(screen.container.textContent).toContain('2.0 KB');
     expect(screen.container.textContent).toContain(COPY_PRIVACY);
     expect([...screen.container.querySelectorAll('time')].map(time => time.dateTime)).toEqual([
@@ -54,7 +54,7 @@ describe('saved-copy management', () => {
     const screen = await mount(
       <SavedCopyInfo
         view={await savedView()}
-        publisherLabel="kirin-box"
+        publisherLabel="studio-box"
         now={now}
         remove={async () => {
           removed += 1;
@@ -89,7 +89,7 @@ describe('saved-copy management', () => {
     const screen = await mount(
       <SavedCopyInfo
         view={await savedView()}
-        publisherLabel="kirin-box"
+        publisherLabel="studio-box"
         now={now}
         privacy={false}
         remove={async () => 'This browser refused the removal.'}
@@ -112,7 +112,7 @@ describe('saved-copy management', () => {
     const screen = await mount(
       <SavedCopyInfo
         view={{ ...shared.view, notice: 'This browser could not save the copy.' }}
-        publisherLabel="kirin-box"
+        publisherLabel="studio-box"
         onRemoved={() => undefined}
       />,
     );
@@ -125,7 +125,7 @@ describe('saved-copy management', () => {
       <SavedCopyInfo
         compact
         view={await savedView()}
-        publisherLabel="kirin-box"
+        publisherLabel="studio-box"
         now={now}
         onAgain={() => undefined}
         onRemoved={() => undefined}
@@ -133,7 +133,7 @@ describe('saved-copy management', () => {
       />,
     );
     expect(screen.container.textContent).toContain(
-      'kirin-box last answered 3 hours ago. Showing the copy saved Dec 20.',
+      'studio-box last answered 3 hours ago. Showing the copy saved Dec 20.',
     );
     expect(screen.container.textContent).not.toContain(COPY_PRIVACY);
     expect(screen.container.querySelector('[data-saved-copy-remove]')).toBeNull();
@@ -147,14 +147,14 @@ describe('a publisher that stopped answering', () => {
     const screen = await mount(
       <SavedCopyInfo
         view={await savedView()}
-        publisherLabel="kirin-box"
+        publisherLabel="studio-box"
         now={now}
         copiesKeepWorking
         onRemoved={() => undefined}
       />,
     );
     expect(screen.container.querySelector('[data-saved-copy-status]')?.textContent).toMatch(
-      /^kirin-box has not answered since .+\. Your copies keep working\.$/u,
+      /^studio-box has not answered since .+\. Your copies keep working\.$/u,
     );
     await screen.unmount();
   });
@@ -163,13 +163,13 @@ describe('a publisher that stopped answering', () => {
     const screen = await mount(
       <SavedCopyInfo
         view={await savedView()}
-        publisherLabel="kirin-box"
+        publisherLabel="studio-box"
         now={now}
         compact
         onRemoved={() => undefined}
       />,
     );
-    expect(screen.container.textContent).toContain('kirin-box last answered 3 hours ago.');
+    expect(screen.container.textContent).toContain('studio-box last answered 3 hours ago.');
     await screen.unmount();
   });
 });

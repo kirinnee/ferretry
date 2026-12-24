@@ -60,8 +60,8 @@ const PROBES = {
   PEM_LAST,
 } as const;
 
-const NETRC = `machine github.com login kirin password ${NETRC_PASSWORD}\n`;
-const NETRC_MULTI = `machine github.com\n  login kirin\n  password ${NETRC_MULTI_PASSWORD}\n`;
+const NETRC = `machine github.com login sam password ${NETRC_PASSWORD}\n`;
+const NETRC_MULTI = `machine github.com\n  login sam\n  password ${NETRC_MULTI_PASSWORD}\n`;
 const PASS_ENV = `DB_PASS=${DB_PASS}\nPORT=8080\n`;
 const PEM = `-----BEGIN OPENSSH PRIVATE KEY-----\n${PEM_BODY}\n${PEM_LAST}\n-----END OPENSSH PRIVATE KEY-----\n`;
 // Nearly a mebibyte on one line (a diff side may hold at most one): the worst case for the net (it once held the daemon for ~14 s).
@@ -306,7 +306,7 @@ test('fs/diff shows a multi-line .netrc masked, its machine and login still read
   expect(leaked(answer.whole)).toEqual([]);
   expect(answer.status).toBe(200);
   expect(answer.body).toContain('+machine github.com');
-  expect(answer.body).toContain('login kirin');
+  expect(answer.body).toContain('login sam');
 });
 
 test('the listing and the change list carry names, never a probe value', async () => {

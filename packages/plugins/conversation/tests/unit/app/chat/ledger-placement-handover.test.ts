@@ -564,7 +564,7 @@ describe('a send followed by a note the agent drained from its queue mid-turn', 
   const sentAt = '2026-11-01T00:33:01.019Z';
   const words =
     "what's going on here? also im going out for halloween tonight. block it on the cal thanks. 6pm to 11pm";
-  const note = turnFileInstruction('/home/kirin/.ferretry/state/sessions/s1/turns/turn-169.md');
+  const note = turnFileInstruction('/home/sam/.ferretry/state/sessions/s1/turns/turn-169.md');
   const log = [
     timedRow(1, 'assistant-text', 'The claim card is now closed.', '2026-11-01T00:23:36.000Z'),
     timedRow(2, 'user', words, '2026-11-01T00:33:01.000Z'),

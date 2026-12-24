@@ -85,7 +85,7 @@ describe('EphemeralValues.fragments', () => {
     const values = build();
     values.hold('s1', 'hunter2-UNIQUE', 'A1');
 
-    should(values.fragments('s1', '[sudo] password for kirin:')).be.false();
+    should(values.fragments('s1', '[sudo] password for sam:')).be.false();
     should(values.fragments('s1', 'Password: hu')).be.false();
     should(values.fragments('s1', 'Password: hunter2-UNIQUE')).be.false();
     should(values.fragments('s2', 'Password: hunter2-UN')).be.false();

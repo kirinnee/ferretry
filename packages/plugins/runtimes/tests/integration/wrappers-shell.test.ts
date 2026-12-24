@@ -40,11 +40,11 @@ interface RuntimeFacts {
 const account = (overrides: RuntimeFacts = {}): RuntimeWrapperInput => {
   const harness = overrides.kind ?? 'claude';
   return {
-    name: overrides.wrapper ?? 'claude-auto-kirin',
+    name: overrides.wrapper ?? 'claude-auto-sam',
     id: overrides.id ?? ID_ONE,
     harness,
     kit: REAL_KITS.get(harness),
-    configDirectory: overrides.home ?? '$HOME/.state/fleet/homes/auto-kirin',
+    configDirectory: overrides.home ?? '$HOME/.state/fleet/homes/auto-sam',
     env: overrides.env ?? {},
     args: overrides.flags ?? [],
     autonomous: { args: overrides.flags ?? [], seedFirstRun: harness === 'claude', trustLaunchFolder: false },

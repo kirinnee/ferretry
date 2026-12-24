@@ -29,8 +29,8 @@ describe('who may have a rule at all', () => {
       tappedIdentities(signIn({ observed: [{ ...owner, tapped: { ...owner.tapped, value: false } }] } as never)),
     ).eql([]);
     // A terminal fact counts only with the owner's tap: the proof is the gate, not a page move.
-    const terminalFact = { ...owner, at: 'sudo@kirin-box', surface: 'terminal', navigatedAway: undefined };
-    const place = { kind: 'terminal', tool: 'sudo', host: 'kirin-box' };
+    const terminalFact = { ...owner, at: 'sudo@studio-box', surface: 'terminal', navigatedAway: undefined };
+    const place = { kind: 'terminal', tool: 'sudo', host: 'studio-box' };
     should(tappedIdentities(signIn({ place, observed: [terminalFact] } as never))).have.length(1);
     should(tappedIdentities(signIn({ place, observed: [{ ...terminalFact, tapped: undefined }] } as never))).eql([]);
   });
@@ -47,21 +47,21 @@ describe('who may have a rule at all', () => {
 
   it('should refuse a terminal sign-in for any program but sudo, su or doas, a provider one and one with no password', () => {
     for (const place of [
-      { kind: 'terminal', tool: 'ssh', host: 'kirin-box', dest: 'prod.example.com' },
-      { kind: 'terminal', tool: 'npm', host: 'kirin-box' },
-      { kind: 'terminal', tool: 'passwd', host: 'kirin-box' },
+      { kind: 'terminal', tool: 'ssh', host: 'studio-box', dest: 'prod.example.com' },
+      { kind: 'terminal', tool: 'npm', host: 'studio-box' },
+      { kind: 'terminal', tool: 'passwd', host: 'studio-box' },
     ])
       should(
         ineligibleBecause(
-          signIn({ place, observed: [{ ...tappedFact(`${place.tool}@kirin-box`), surface: 'terminal' }] } as never),
+          signIn({ place, observed: [{ ...tappedFact(`${place.tool}@studio-box`), surface: 'terminal' }] } as never),
         ),
       ).equal('tool-not-covered');
     // sudo with the owner's tapped history can have one: what was refused before ^A197.
     should(
       ineligibleBecause(
         signIn({
-          place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
-          observed: [{ ...tappedFact('sudo@kirin-box'), surface: 'terminal', navigatedAway: undefined }],
+          place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
+          observed: [{ ...tappedFact('sudo@studio-box'), surface: 'terminal', navigatedAway: undefined }],
         } as never),
       ),
     ).be.undefined();

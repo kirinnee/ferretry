@@ -31,11 +31,11 @@ interface RuntimeFacts {
 const account = (overrides: RuntimeFacts = {}): RuntimeWrapperInput => {
   const harness = overrides.kind ?? 'claude';
   return {
-    name: overrides.wrapper ?? 'claude-auto-kirin',
+    name: overrides.wrapper ?? 'claude-auto-sam',
     id: overrides.id ?? ID_ONE,
     harness,
     kit: REAL_KITS.get(harness),
-    configDirectory: overrides.home ?? '$HOME/.state/fleet/homes/auto-kirin',
+    configDirectory: overrides.home ?? '$HOME/.state/fleet/homes/auto-sam',
     env: overrides.env ?? {},
     args: overrides.flags ?? [],
     autonomous: { args: overrides.flags ?? [], seedFirstRun: harness === 'claude', trustLaunchFolder: false },
@@ -50,7 +50,7 @@ const render = (input: RuntimeWrapperInput, options: { readonly secretsFile?: st
 const FIRST_RUN_SEED_TOGGLE = 'FY_SEED_FIRST_RUN';
 
 const command = (overrides: Partial<ResolvedCommand> = {}): ResolvedCommand => ({
-  wrapper: 'crc-claude-auto-kirin',
+  wrapper: 'crc-claude-auto-sam',
   target: ID_ONE,
   flags: ['--chrome', '--rc'],
   alias: 'crc',
@@ -136,8 +136,8 @@ describe('renderRuntimeWrapperScript', () => {
     // Assert
     should(actual.startsWith('#!/bin/sh\n')).be.true();
     should(actual).containEql(MANAGED_MARKER);
-    should(actual).containEql(`# runtime claude-auto-kirin ${ID_ONE} (claude)`);
-    should(actual).containEql('export CLAUDE_CONFIG_DIR="$HOME/.state/fleet/homes/auto-kirin"');
+    should(actual).containEql(`# runtime claude-auto-sam ${ID_ONE} (claude)`);
+    should(actual).containEql('export CLAUDE_CONFIG_DIR="$HOME/.state/fleet/homes/auto-sam"');
     should(actual.trimEnd().endsWith('exec claude "$@"')).be.true();
   });
 
@@ -306,7 +306,7 @@ describe('renderRuntimeWrapperScript', () => {
 
   it('should render an alias-shaped wrapper for a claude account without changing the harness', () => {
     // Arrange — nothing may be inferred from a name, so a codex-looking name still runs claude
-    const subject = account({ wrapper: 'codex-auto-kirin', kind: 'claude' });
+    const subject = account({ wrapper: 'codex-auto-sam', kind: 'claude' });
 
     // Act
     const actual = render(subject);
@@ -320,7 +320,7 @@ describe('renderRuntimeWrapperScript', () => {
 describe('renderCommandScript', () => {
   it('should exec the target wrapper with its flags prepended', () => {
     // Arrange
-    const input = { command: command(), targetWrapper: 'claude-auto-kirin', binDir: '$HOME/.state/fleet/bin' };
+    const input = { command: command(), targetWrapper: 'claude-auto-sam', binDir: '$HOME/.state/fleet/bin' };
 
     // Act
     const actual = renderCommandScript(input);
@@ -329,16 +329,14 @@ describe('renderCommandScript', () => {
     should(actual.startsWith('#!/bin/sh\n')).be.true();
     should(actual).containEql(MANAGED_MARKER);
     should(actual).containEql(`# runs account ${ID_ONE}`);
-    should(
-      actual.trimEnd().endsWith(`exec "$HOME/.state/fleet/bin/claude-auto-kirin" '--chrome' '--rc' "$@"`),
-    ).be.true();
+    should(actual.trimEnd().endsWith(`exec "$HOME/.state/fleet/bin/claude-auto-sam" '--chrome' '--rc' "$@"`)).be.true();
   });
 
   it('should exec the bare target when the command adds no flags', () => {
     // Arrange
     const input = {
       command: command({ flags: [] }),
-      targetWrapper: 'claude-auto-kirin',
+      targetWrapper: 'claude-auto-sam',
       binDir: '/state/fleet/bin',
     };
 
@@ -346,7 +344,7 @@ describe('renderCommandScript', () => {
     const actual = renderCommandScript(input);
 
     // Assert
-    should(actual.trimEnd().endsWith(`exec '/state/fleet/bin/claude-auto-kirin' "$@"`)).be.true();
+    should(actual.trimEnd().endsWith(`exec '/state/fleet/bin/claude-auto-sam' "$@"`)).be.true();
   });
 });
 

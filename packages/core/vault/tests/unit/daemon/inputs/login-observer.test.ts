@@ -129,7 +129,7 @@ describe('the owner says yes to the picture of a form (W1-12c)', () => {
     const { observer, seen } = world({});
 
     await observer.shown(SI_GOOGLE, page(), undefined);
-    await observer.shown(SI_GOOGLE, terminal(), 'sudo@kirin-box');
+    await observer.shown(SI_GOOGLE, terminal(), 'sudo@studio-box');
 
     should(seen).have.length(1);
     should(seen[0]?.observation).eql({
@@ -234,12 +234,12 @@ describe('what is seen after a submit', () => {
       delivery({
         target: { kind: 'terminal', key: 'dev' },
         facts: terminal(),
-        matchKey: 'sudo@kirin-box',
+        matchKey: 'sudo@studio-box',
         domains: [],
       }),
     );
     should(seen).deepEqual([
-      { at: 'sudo@kirin-box', surface: 'terminal', identity: seen[0]?.identity, masked: true, by: 's1' },
+      { at: 'sudo@studio-box', surface: 'terminal', identity: seen[0]?.identity, masked: true, by: 's1' },
     ]);
   });
 
@@ -360,7 +360,7 @@ describe('where a delivery’s facts belong', () => {
     should(placeOf(secretStore, undefined)).be.undefined();
     should(identityOf(secretStore, 'x')).be.undefined();
     should(maskedAt(secretStore, [field('secret')])).be.undefined();
-    should(identityOf(terminal(), 'sudo@kirin-box')).match(/^[0-9a-f]{16}$/u);
+    should(identityOf(terminal(), 'sudo@studio-box')).match(/^[0-9a-f]{16}$/u);
     const w = world({ shows: false });
     await w.observer.delivered(delivery({ facts: { ...page(), origin: 'null' } as InputTargetFacts }));
     should(w.seen).deepEqual([]);
@@ -725,7 +725,7 @@ describe('checked by use: did a code Ferretry made go through?', () => {
   it('should call the same prompt again a code that did not go through, and any other line one that did', async () => {
     const again = checking({ line: () => 'Verification code:  ' });
     should(await again.observer.codeTyped(atPrompt)).be.false();
-    const moved = checking({ line: elapsed => (elapsed >= 10_000 ? 'kirin@bastion:~$' : 'Verification code:') });
+    const moved = checking({ line: elapsed => (elapsed >= 10_000 ? 'sam@bastion:~$' : 'Verification code:') });
     should(await moved.observer.codeTyped(atPrompt)).be.true();
     should([...again.verdicts, ...moved.verdicts]).deepEqual([
       ['GITHUB', FACTOR, false],
@@ -743,7 +743,7 @@ describe('checked by use: did a code Ferretry made go through?', () => {
   it('should keep nothing for a terminal it cannot read, or one the ferret typed into since', async () => {
     const unread = checking({});
     should(await unread.observer.codeTyped(atPrompt)).be.undefined();
-    const typed = checking({ line: () => 'kirin@bastion:~$' });
+    const typed = checking({ line: () => 'sam@bastion:~$' });
     typed.at(1);
     typed.observer.acted('s1', 'terminal');
     should(await typed.observer.codeTyped(atPrompt)).be.undefined();
@@ -781,7 +781,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
       delivery({
         target: { kind: 'terminal', key: 'dev' },
         facts,
-        matchKey: 'sudo@kirin-box',
+        matchKey: 'sudo@studio-box',
         domains: [],
         submitted: false,
         by: 'device',
@@ -809,7 +809,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
       delivery({
         target: { kind: 'terminal', key: 'dev' },
         facts: proved(),
-        matchKey: 'sudo@kirin-box',
+        matchKey: 'sudo@studio-box',
         domains: [],
         submitted: false,
         by: 'device',
@@ -879,7 +879,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
       delivery({
         target: { kind: 'terminal', key: 'dev' },
         facts: proved(),
-        matchKey: 'sudo@kirin-box',
+        matchKey: 'sudo@studio-box',
         domains: [],
         submitted: false,
         by: 'device',

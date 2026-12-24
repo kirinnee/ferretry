@@ -17,7 +17,7 @@ import {
 describe('claudeTaskId', () => {
   it('should name the task from Claude’s `…/tasks/<id>.output` file', () => {
     // Arrange
-    const path = '/tmp/claude-1000/-home-kirin-Workspace/7076bd0c-a891/tasks/bx2k9f1a3.output';
+    const path = '/tmp/claude-1000/-home-sam-Workspace/7076bd0c-a891/tasks/bx2k9f1a3.output';
 
     // Act
     const id = claudeTaskId(path);

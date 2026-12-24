@@ -42,8 +42,8 @@ describe('reading a pasted 2FA key', () => {
     ],
     [
       'a link with every setting',
-      `otpauth://totp/GitHub:kirinnee?secret=${SEED}&issuer=GitHub&algorithm=SHA256&digits=8&period=60`,
-      { seed: SEED, params: { algorithm: 'SHA256', digits: 8, period: 60 }, issuer: 'GitHub', accountName: 'kirinnee' },
+      `otpauth://totp/GitHub:sam-oss?secret=${SEED}&issuer=GitHub&algorithm=SHA256&digits=8&period=60`,
+      { seed: SEED, params: { algorithm: 'SHA256', digits: 8, period: 60 }, issuer: 'GitHub', accountName: 'sam-oss' },
     ],
     [
       'a link whose label is %-escaped, with a space after the colon',
@@ -57,8 +57,8 @@ describe('reading a pasted 2FA key', () => {
     ],
     [
       'a link with the issuer only in its settings, in upper case, and a lower-case secret',
-      `OTPAUTH://TOTP/kirin?SECRET=${SEED.toLowerCase()}&Issuer=Vercel&algorithm=sha512`,
-      { seed: SEED, params: { ...DEFAULTS, algorithm: 'SHA512' }, issuer: 'Vercel', accountName: 'kirin' },
+      `OTPAUTH://TOTP/sam?SECRET=${SEED.toLowerCase()}&Issuer=Vercel&algorithm=sha512`,
+      { seed: SEED, params: { ...DEFAULTS, algorithm: 'SHA512' }, issuer: 'Vercel', accountName: 'sam' },
     ],
     [
       'a link with an image and a setting it does not know, and a `+` for a space',
@@ -67,8 +67,8 @@ describe('reading a pasted 2FA key', () => {
     ],
     [
       'a link whose label issuer differs from its settings only in case',
-      `otpauth://totp/github:kirinnee?secret=${SEED}&issuer=GitHub`,
-      { seed: SEED, params: DEFAULTS, issuer: 'GitHub', accountName: 'kirinnee' },
+      `otpauth://totp/github:sam-oss?secret=${SEED}&issuer=GitHub`,
+      { seed: SEED, params: DEFAULTS, issuer: 'GitHub', accountName: 'sam-oss' },
     ],
     ['a link with an empty label', `otpauth://totp/?secret=${SEED}`, { seed: SEED, params: DEFAULTS }],
   ])('should read %s', (_name, text, expected) => {
@@ -81,12 +81,12 @@ describe('reading a pasted 2FA key', () => {
     ['a key with letters base32 has not', `${SEED.slice(0, 20)}0189`, TOTP_INPUT_PROBLEMS.notAKey],
     ['a web address', `https://example.com/?secret=${SEED}`, TOTP_INPUT_PROBLEMS.notAKey],
     ['a javascript: link', `javascript:alert('${SEED}')`, TOTP_INPUT_PROBLEMS.notAKey],
-    ['a counter-based link', `otpauth://hotp/GitHub:kirin?secret=${SEED}&counter=1`, TOTP_INPUT_PROBLEMS.hotp],
+    ['a counter-based link', `otpauth://hotp/GitHub:sam?secret=${SEED}&counter=1`, TOTP_INPUT_PROBLEMS.hotp],
     ['a link of a type it does not know', `otpauth://steam/x?secret=${SEED}`, TOTP_INPUT_PROBLEMS.notTotp],
     ['an authenticator export', `otpauth-migration://offline?data=${SEED}`, TOTP_INPUT_PROBLEMS.exportLink],
     ['a link with no label part', `otpauth://totp?secret=${SEED}`, TOTP_INPUT_PROBLEMS.shape],
-    ['a link with no secret', 'otpauth://totp/GitHub:kirin?issuer=GitHub', TOTP_INPUT_PROBLEMS.noSecret],
-    ['a link with an empty secret', 'otpauth://totp/GitHub:kirin?secret=', TOTP_INPUT_PROBLEMS.noSecret],
+    ['a link with no secret', 'otpauth://totp/GitHub:sam?issuer=GitHub', TOTP_INPUT_PROBLEMS.noSecret],
+    ['a link with an empty secret', 'otpauth://totp/GitHub:sam?secret=', TOTP_INPUT_PROBLEMS.noSecret],
     [
       'a link with a secret that is not base32',
       'otpauth://totp/x?secret=hunter1hunter1hunter1',
@@ -112,13 +112,13 @@ describe('reading a pasted 2FA key', () => {
     ['a period of a day', `otpauth://totp/x?secret=${SEED}&period=86400`, TOTP_INPUT_PROBLEMS.period],
     ['a negative period', `otpauth://totp/x?secret=${SEED}&period=-30`, TOTP_INPUT_PROBLEMS.period],
     ['a period in hex', `otpauth://totp/x?secret=${SEED}&period=0x1e`, TOTP_INPUT_PROBLEMS.period],
-    ['two issuers', `otpauth://totp/GitHub:kirin?secret=${SEED}&issuer=Okta`, TOTP_INPUT_PROBLEMS.contradicts],
+    ['two issuers', `otpauth://totp/GitHub:sam?secret=${SEED}&issuer=Okta`, TOTP_INPUT_PROBLEMS.contradicts],
     [
       'two issuers with no Latin letters',
-      `otpauth://totp/株式会社:kirin?secret=${SEED}&issuer=有限会社`,
+      `otpauth://totp/株式会社:sam?secret=${SEED}&issuer=有限会社`,
       TOTP_INPUT_PROBLEMS.contradicts,
     ],
-    ['a broken %-escape in the label', `otpauth://totp/Git%ZZHub:kirin?secret=${SEED}`, TOTP_INPUT_PROBLEMS.encoding],
+    ['a broken %-escape in the label', `otpauth://totp/Git%ZZHub:sam?secret=${SEED}`, TOTP_INPUT_PROBLEMS.encoding],
     ['a broken %-escape in a setting', `otpauth://totp/x?secret=${SEED}&issuer=%E0%A4%A`, TOTP_INPUT_PROBLEMS.encoding],
     ['a line break inside', `otpauth://totp/x?secret=${SEED}\n&issuer=GitHub`, TOTP_INPUT_PROBLEMS.hidden],
     ['a %-escaped line break in the label', `otpauth://totp/GitHub%0Akirin?secret=${SEED}`, TOTP_INPUT_PROBLEMS.hidden],
@@ -127,7 +127,7 @@ describe('reading a pasted 2FA key', () => {
       `otpauth://totp/x?secret=${SEED}&issuer=Git%E2%80%AEHub`,
       TOTP_INPUT_PROBLEMS.hidden,
     ],
-    ['a zero-width space in the label', `otpauth://totp/Git​Hub:kirin?secret=${SEED}`, TOTP_INPUT_PROBLEMS.hidden],
+    ['a zero-width space in the label', `otpauth://totp/Git​Hub:sam?secret=${SEED}`, TOTP_INPUT_PROBLEMS.hidden],
     [
       'an issuer past its length',
       `otpauth://totp/x?secret=${SEED}&issuer=${'a'.repeat(81)}`,
@@ -169,16 +169,16 @@ describe('reading a pasted 2FA key', () => {
   });
 });
 
-const GITHUB = { label: 'GitHub (kirinnee)', username: 'kirinnee' };
+const GITHUB = { label: 'GitHub (sam-oss)', username: 'sam-oss' };
 const github: Place = { kind: 'site', domains: ['github.com'], match: [] };
 const okta: Place = { kind: 'site', domains: ['company.okta.com'], match: ['clickup.com'] };
 
 describe('whether a pasted key is for the account it is being saved to', () => {
   it.each([
-    ['the issuer is the site', GITHUB, [github], { issuer: 'GitHub', accountName: 'kirinnee' }],
+    ['the issuer is the site', GITHUB, [github], { issuer: 'GitHub', accountName: 'sam-oss' }],
     [
       'the issuer, punctuated, is part of the label',
-      { label: 'Git-Hub work', username: 'kirinnee' },
+      { label: 'Git-Hub work', username: 'sam-oss' },
       [],
       { issuer: 'git hub' },
     ],
@@ -193,7 +193,7 @@ describe('whether a pasted key is for the account it is being saved to', () => {
       'the account name is an email whose local part is the username',
       GITHUB,
       [github],
-      { accountName: 'kirinnee@example.com' },
+      { accountName: 'sam-oss@example.com' },
     ],
     [
       'the account has no username to compare',
@@ -206,7 +206,7 @@ describe('whether a pasted key is for the account it is being saved to', () => {
     [
       'the issuer is the registrable label of an ssh destination',
       { label: 'Build box' },
-      [{ kind: 'terminal', tool: 'ssh', host: 'kirin-box', dest: 'build.example.com' }],
+      [{ kind: 'terminal', tool: 'ssh', host: 'studio-box', dest: 'build.example.com' }],
       { issuer: 'Example' },
     ],
   ])('should find nothing amiss when %s', (_name, account, places, key) => {
@@ -214,7 +214,7 @@ describe('whether a pasted key is for the account it is being saved to', () => {
   });
 
   it.each([
-    ['the issuer is another site', GITHUB, [github], { issuer: 'Okta', accountName: 'kirinnee' }, { issuer: 'Okta' }],
+    ['the issuer is another site', GITHUB, [github], { issuer: 'Okta', accountName: 'sam-oss' }, { issuer: 'Okta' }],
     [
       'the account name is someone else',
       GITHUB,
@@ -287,15 +287,15 @@ describe('whether a pasted key is for the account it is being saved to', () => {
       'the account name is a username plus more',
       GITHUB,
       [github],
-      { accountName: 'kirinnee2' },
-      { accountName: 'kirinnee2' },
+      { accountName: 'sam-oss2' },
+      { accountName: 'sam-oss2' },
     ],
     [
       'the username is an email and the name is its local part',
-      { label: 'GitHub', username: 'kirin@x.com' },
+      { label: 'GitHub', username: 'sam@x.com' },
       [github],
-      { accountName: 'kirin' },
-      { accountName: 'kirin' },
+      { accountName: 'sam' },
+      { accountName: 'sam' },
     ],
   ])('should name what differs when %s', (_name, account, places, key, expected) => {
     expect(factorMismatch(account, places as Place[], key)).toEqual(expected);
@@ -303,8 +303,8 @@ describe('whether a pasted key is for the account it is being saved to', () => {
 
   it('should word the amber box from what the key says and where it is going', () => {
     expect(
-      factorMismatchWords({ issuer: 'Okta', accountName: 'bob@x.com' }, { label: 'GitHub', username: 'kirinnee' }),
-    ).toBe("This key says it is for Okta · bob@x.com, but you're saving it to GitHub · kirinnee.");
+      factorMismatchWords({ issuer: 'Okta', accountName: 'bob@x.com' }, { label: 'GitHub', username: 'sam-oss' }),
+    ).toBe("This key says it is for Okta · bob@x.com, but you're saving it to GitHub · sam-oss.");
     expect(factorMismatchWords({ issuer: 'Okta' }, { label: 'GitHub' })).toBe(
       "This key says it is for Okta, but you're saving it to GitHub.",
     );
@@ -316,33 +316,33 @@ const key = (extra: object): TwoFactorKeySummary =>
 
 describe('a code card’s title', () => {
   const sms = key({ kind: 'sms', label: 'Phone', endsWith: '42' });
-  const email = key({ kind: 'email', label: 'Work inbox', to: 'kirin@…' });
+  const email = key({ kind: 'email', label: 'Work inbox', to: 'sam@…' });
   const totp = key({ kind: 'totp', label: 'Authenticator app' });
   const push = key({ kind: 'push', label: 'Okta Verify' });
 
   it.each([
     ['an SMS key', [sms], 'Code sent to ••42 (SMS)'],
     ['an SMS key with no digits', [key({ kind: 'sms', label: 'Phone' })], 'Code sent by SMS (Phone)'],
-    ['an email key', [email], 'Code sent to kirin@… (email)'],
+    ['an email key', [email], 'Code sent to sam@… (email)'],
     ['an email key with no address', [key({ kind: 'email', label: 'Work inbox' })], 'Code sent by email (Work inbox)'],
     ['an authenticator', [totp], 'Code from Authenticator app'],
     ['one code key among others', [push, totp], 'Code from Authenticator app'],
-    ['several code keys', [sms, totp, email], 'One-time code: SMS ••42 or Authenticator app or email to kirin@…'],
-    ['no code key', [push], 'One-time code for GitHub · kirinnee'],
-    ['no key at all', [], 'One-time code for GitHub · kirinnee'],
+    ['several code keys', [sms, totp, email], 'One-time code: SMS ••42 or Authenticator app or email to sam@…'],
+    ['no code key', [push], 'One-time code for GitHub · sam-oss'],
+    ['no key at all', [], 'One-time code for GitHub · sam-oss'],
   ])('should name %s', (_name, keys, expected) => {
-    expect(factorAskWords(keys, { label: 'GitHub', username: 'kirinnee' })).toBe(expected);
+    expect(factorAskWords(keys, { label: 'GitHub', username: 'sam-oss' })).toBe(expected);
   });
 
   it('should name the place alone, never the account, where the title reaches the agenda', () => {
     // Agenda text is readable by every ferret (secrev-1261 L4): the daemon passes the place, the app the account.
     expect(factorAskWords([push], { place: 'github.com' })).toBe('One-time code for github.com');
-    expect(factorAskWords([], { place: 'sudo@kirin-box' })).toBe('One-time code for sudo@kirin-box');
+    expect(factorAskWords([], { place: 'sudo@studio-box' })).toBe('One-time code for sudo@studio-box');
     // The keys by kind alone (secrev-1329a L6): no label, no digits, no address, which is often the username.
     expect(factorAskWords([sms], { place: 'github.com' })).toBe('One-time code for github.com, by SMS');
-    const toUsername = key({ kind: 'email', label: 'kirinnee mail', to: 'kirinnee@example.com' });
+    const toUsername = key({ kind: 'email', label: 'sam-oss mail', to: 'sam-oss@example.com' });
     const words = factorAskWords([sms, totp, toUsername, email], { place: 'github.com' });
     expect(words).toBe('One-time code for github.com, by SMS or authenticator app or email');
-    expect(words).not.toContain('kirinnee');
+    expect(words).not.toContain('sam-oss');
   });
 });

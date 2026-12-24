@@ -456,8 +456,7 @@ describe('the file body net inside a diff (fix1 of the live Files masking)', () 
   });
 
   it('masks a .netrc password and a DB_PASS value in a diff', async () => {
-    const raw =
-      '@@ -0,0 +1,2 @@\n+machine github.com login kirin password s3cretPassw0rd99\n+DB_PASS=s3cretPassw0rd98\n';
+    const raw = '@@ -0,0 +1,2 @@\n+machine github.com login sam password s3cretPassw0rd99\n+DB_PASS=s3cretPassw0rd98\n';
     const out = await none(raw);
     should(out.includes('s3cretPassw0rd99')).be.false();
     should(out.includes('s3cretPassw0rd98')).be.false();
@@ -465,11 +464,11 @@ describe('the file body net inside a diff (fix1 of the live Files masking)', () 
 
   it('masks the password of a multi-line .netrc, whose password line holds no machine or login', async () => {
     const raw =
-      '@@ -1,2 +1,5 @@\n region = x\n+machine github.com\n+  login kirin\n+  password s3cretPassw0rd99\n+PORT=1\n';
+      '@@ -1,2 +1,5 @@\n region = x\n+machine github.com\n+  login sam\n+  password s3cretPassw0rd99\n+PORT=1\n';
     const out = await none(raw);
     should(out.includes('s3cretPassw0rd99')).be.false();
     should(out.includes('+machine github.com')).be.true();
-    should(out.includes('login kirin')).be.true();
+    should(out.includes('login sam')).be.true();
     // a context line of a .netrc is masked too
     const context = await none('@@ -1,3 +1,3 @@\n machine github.com\n   password s3cretPassw0rd99\n-x\n+y\n');
     should(context.includes('s3cretPassw0rd99')).be.false();

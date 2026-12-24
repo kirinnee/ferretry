@@ -64,7 +64,7 @@ const world = (): World => ({
   command: 'sudo',
   cursor: 7,
   display: undefined,
-  capture: ok('[sudo] password for kirin:                       \n'),
+  capture: ok('[sudo] password for sam:                       \n'),
   write: ok(''),
   throwOnSend: false,
   ps: PS,
@@ -164,8 +164,8 @@ describe('observing a terminal an input request aims at', () => {
       foreground: { pid: 4300, pgid: 4300, comm: 'sudo', argv: 'sudo -v' },
       echo: 'off',
       cursorRow: 7,
-      promptLine: '[sudo] password for kirin:                       ',
-      promptLineDigest: digestLine('[sudo] password for kirin:                       '),
+      promptLine: '[sudo] password for sam:                       ',
+      promptLineDigest: digestLine('[sudo] password for sam:                       '),
       program: 'sudo',
       recognisedConsumer: true,
       trustedProgram: true,
@@ -1140,7 +1140,7 @@ describe('a standing rule’s terminal write: the value, the reader proved again
   it('should still answer target_changed, writing nothing, when the look before the write differs from the card', async () => {
     const w = lineMode();
     const expected = await observed(w);
-    w.capture = ok('kirin@kirin-box:~$ \n');
+    w.capture = ok('sam@studio-box:~$ \n');
 
     should(await target(w).type('s1', dev, SECRET, true, expected, { reprove: true })).equal('target_changed');
     should(sends(w)).have.length(0);

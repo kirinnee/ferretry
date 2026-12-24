@@ -10,7 +10,7 @@ const CASK = 'kirinnee/ferretry/ferretry@4';
 const NIX = ['nix', '--extra-experimental-features', 'nix-command flakes'];
 const ok = (value: unknown): CommandOutcome => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
 const failed: CommandOutcome = { code: 1, stdout: '', stderr: 'offline' };
-const metadata = () => ok({ locked: { type: 'github', owner: 'kirinnee', repo: 'ferretry', rev: REV } });
+const metadata = () => ok({ locked: { type: 'github', owner: 'sam-oss', repo: 'ferretry', rev: REV } });
 const version = (value = '4.291.10'): CommandOutcome => ({ code: 0, stdout: `${value}\n`, stderr: '' });
 const profile = () =>
   ok({

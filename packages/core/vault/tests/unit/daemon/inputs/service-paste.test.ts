@@ -391,7 +391,7 @@ describe('a sealed paste is protected INSIDE the write turn, before any byte (se
       request.id,
       w.send(request, {
         fields: [
-          { field: 'user', padded: padInputValue('kirin') },
+          { field: 'user', padded: padInputValue('sam') },
           { field: 'pass', padded: padInputValue('a-long-enough-password') },
         ],
       }),
@@ -685,7 +685,7 @@ describe('a paste a rule approved in advance', () => {
   });
 
   it('should name the owner’s profile program when no program was proved, in the write and the log', async () => {
-    const profile = { name: 'vercel', path: '/home/kirin/.nix-profile/bin/vercel' };
+    const profile = { name: 'vercel', path: '/home/sam/.nix-profile/bin/vercel' };
     const w = world({
       withSealed: true,
       withRules: true,

@@ -16,14 +16,14 @@ export const FERRETRY_ID = '0b1f6d1e-6c1b-4f0c-8f4e-2f6f2a3c9a10';
 export const OTHER_ID = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
 
 export const DENISHA = 'sess-denisha-0001';
-export const KIRIN = 'sess-kirin-0002';
+export const SAM = 'sess-sam-0002';
 export const ANON = 'sess-anon-0003';
 
 export const AT = '2026-01-02T03:04:05.000Z';
 
 export const directory: readonly FerretDirectoryEntry[] = [
   { id: DENISHA, name: 'denisha' },
-  { id: KIRIN, name: 'Kirin' },
+  { id: SAM, name: 'Sam' },
   { id: ANON, name: undefined },
 ];
 

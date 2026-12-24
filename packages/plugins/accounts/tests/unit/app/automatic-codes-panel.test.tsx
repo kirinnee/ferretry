@@ -18,7 +18,7 @@ const AT = '2026-10-31T10:00:00.000Z';
 const github: CodesAccount = {
   id: 'GITHUB',
   label: 'GitHub',
-  username: 'kirinnee',
+  username: 'sam-oss',
   places: [{ kind: 'site', domains: ['github.com'], match: [] }],
   seeds: 0,
 };

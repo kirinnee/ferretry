@@ -388,7 +388,7 @@ describe('several places that name secrets, as one source', () => {
     // Act
     const actual = await combinedReferences(
       source({ name: 'RECIPE_KEY', origin: 'config/daemon.json → secretEnvironment.AUTH' }),
-      source({ name: 'WORK_KEY', origin: 'fleet account claude-kirin → ANTHROPIC_API_KEY' }),
+      source({ name: 'WORK_KEY', origin: 'fleet account claude-sam → ANTHROPIC_API_KEY' }),
     ).references();
 
     // Assert
@@ -398,7 +398,7 @@ describe('several places that name secrets, as one source', () => {
   it('should keep one secret named twice as two facts, because deleting it breaks both', async () => {
     // Act
     const actual = await combinedReferences(
-      source({ name: 'WORK_KEY', origin: 'fleet account claude-kirin → ANTHROPIC_API_KEY' }),
+      source({ name: 'WORK_KEY', origin: 'fleet account claude-sam → ANTHROPIC_API_KEY' }),
       source({ name: 'WORK_KEY', origin: 'fleet account claude-hadi → ANTHROPIC_API_KEY' }),
     ).references();
 

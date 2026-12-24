@@ -28,7 +28,7 @@ describe('G95 telling paired machines with one name apart', () => {
   const OCT_9 = Date.parse('2026-10-09T12:00:00.000Z');
   const pairing = (daemonId: string, address: string, pairedAt: number): PairedDaemon => ({
     daemon: `fy_daemon_${daemonId}`,
-    machine: 'kirin-box',
+    machine: 'studio-box',
     deviceId: `device-${daemonId}`,
     address,
     carriers: [],
@@ -38,7 +38,7 @@ describe('G95 telling paired machines with one name apart', () => {
 
   it('G95 should leave a machine with a name of its own alone', () => {
     const only = pairing('8eET_ZaaaaaaAAAAAAA', 'http://10.0.0.5:9000', OCT_3);
-    should(distinctDaemonName(only, [only])).equal('kirin-box');
+    should(distinctDaemonName(only, [only])).equal('studio-box');
   });
 
   it('G95 should call the pairing a reset left behind the old one, and the live one by its name alone', () => {
@@ -48,29 +48,29 @@ describe('G95 telling paired machines with one name apart', () => {
 
     should(replacedPairing(old, paired)).be.true();
     should(replacedPairing(live, paired)).be.false();
-    should(distinctDaemonName(old, paired)).equal('kirin-box (old pairing)');
-    should(distinctDaemonName(live, paired)).equal('kirin-box');
+    should(distinctDaemonName(old, paired)).equal('studio-box (old pairing)');
+    should(distinctDaemonName(live, paired)).equal('studio-box');
   });
 
   it('G95 should tell two live machines apart by address, and never by fingerprint', () => {
     const a = pairing('aaaa', 'http://10.0.0.5:40245', OCT_3);
     const b = pairing('bbbb', 'http://10.0.0.6:40246', OCT_3);
-    should(distinctDaemonName(a, [a, b])).equal('kirin-box (10.0.0.5:40245)');
-    should(distinctDaemonName(b, [a, b])).equal('kirin-box (10.0.0.6:40246)');
+    should(distinctDaemonName(a, [a, b])).equal('studio-box (10.0.0.5:40245)');
+    should(distinctDaemonName(b, [a, b])).equal('studio-box (10.0.0.6:40246)');
   });
 
   it('G95 should never put a loopback address in a name: two daemons on one host are told apart by pairing day', () => {
     const a = pairing('aaaa', 'http://127.0.0.1:7617', OCT_3);
     const b = pairing('bbbb', 'http://127.0.0.1:7618', OCT_9);
-    should(distinctDaemonName(a, [a, b])).equal('kirin-box (paired 3 Oct)');
-    should(distinctDaemonName(b, [a, b])).equal('kirin-box (paired 9 Oct)');
+    should(distinctDaemonName(a, [a, b])).equal('studio-box (paired 3 Oct)');
+    should(distinctDaemonName(b, [a, b])).equal('studio-box (paired 9 Oct)');
   });
 
   it('G95 should fall back to the day each was paired when even the address is shared and neither is newer', () => {
     const a = pairing('aaaa', 'http://10.0.0.5:9000', OCT_3);
     const b = pairing('bbbb', 'http://10.0.0.5:9000', OCT_3);
 
-    should(distinctDaemonName(a, [a, b])).equal('kirin-box (paired 3 Oct)');
+    should(distinctDaemonName(a, [a, b])).equal('studio-box (paired 3 Oct)');
     should(distinctDaemonName(a, [a, b])).not.containEql('fy_daemon');
   });
 

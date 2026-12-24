@@ -54,7 +54,7 @@ describe('fy registry / fy member', () => {
     try {
       const preview = {
         registryId: REGISTRY_ID,
-        namespace: 'io.github.kirin',
+        namespace: 'io.github.sam',
         files: [{ path: 'v0.1/servers', text: '{"servers":[]}\n' }],
         leftOut: [],
         servers: 0,
@@ -66,7 +66,7 @@ describe('fy registry / fy member', () => {
       });
       expect(await run('registry site', [REGISTRY_ID], { out: dir })).toBe(1);
       expect(err.at(-1)).toContain('--namespace');
-      expect(await run('registry site', [REGISTRY_ID], { namespace: 'io.github.kirin', out: dir, yes: true })).toBe(0);
+      expect(await run('registry site', [REGISTRY_ID], { namespace: 'io.github.sam', out: dir, yes: true })).toBe(0);
       expect(sent.map(call => call.route)).toContain('POST /v1/registry-site/preview');
       expect(await readFile(join(dir, 'v0.1', 'servers'), 'utf8')).toBe('{"servers":[]}\n');
       expect(out.join('\n')).toContain('Nothing was uploaded');

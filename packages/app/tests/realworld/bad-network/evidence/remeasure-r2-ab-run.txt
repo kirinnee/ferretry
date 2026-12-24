@@ -1,4 +1,4 @@
-2026-12-04T04:15:17.460Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/0a879f20-0f08-4be2-8c30-0dedfab7e995/scratchpad/out-ab
+2026-12-04T04:15:17.460Z world up: 10 big board items; results go to /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/0a879f20-0f08-4be2-8c30-0dedfab7e995/scratchpad/out-ab
 2026-12-04T04:15:20.126Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 5.5)
 2026-12-04T04:17:41.883Z [A] openCurrent run 1: failed no readable agenda in 142 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
 2026-12-04T04:20:03.682Z [A] openCurrent run 2: failed no readable agenda in 142 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")

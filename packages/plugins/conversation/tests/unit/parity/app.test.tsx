@@ -69,7 +69,7 @@ describe('the app surfaces Conversation owns', () => {
   });
 
   test('S-0111 the hand-off message shows what the person sent, never the turn-file pointer, and says why on request', async () => {
-    const path = '/home/kirin/.ferretry/state/sessions/s1/turns/turn-008.md';
+    const path = '/home/sam/.ferretry/state/sessions/s1/turns/turn-008.md';
     const row: TranscriptEntry = {
       id: 'u1',
       kind: 'user',

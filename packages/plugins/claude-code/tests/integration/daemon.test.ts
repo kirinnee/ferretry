@@ -21,7 +21,7 @@ function machine(frame: string | undefined) {
   const typed: string[][] = [];
   const spawn = async (program: string, args: readonly string[]) => {
     const done = (exitCode: number, stdout = '') => ({ exitCode, signal: null, stdout, stderr: '' });
-    if (program === 'printenv') return done(0, '/home/kirin\n');
+    if (program === 'printenv') return done(0, '/home/sam\n');
     if (program === 'uname') return done(0, 'Linux\n');
     if (program === 'tmux') {
       if (args[0] === 'capture-pane') return done(frame === undefined ? 1 : 0, frame ?? '');

@@ -187,8 +187,8 @@ describe('(b) tick what to copy', () => {
 });
 
 const ROWS = [
-  { id: 'GITHUB', title: 'GitHub · kirin', seed: true },
-  { id: 'GOOGLE', title: 'Google · kirin', seed: false },
+  { id: 'GITHUB', title: 'GitHub · sam', seed: true },
+  { id: 'GOOGLE', title: 'Google · sam', seed: false },
   { id: 'DEPLOY', title: 'Deploy key', seed: false, blocked: 'ssh-key' },
   { id: 'github-octo', title: 'GitHub · octo', seed: false, blocked: 'git-account' },
 ];
@@ -426,11 +426,11 @@ describe('the ends', () => {
     await click(q('[data-copy-press="1"] button'));
     await click(q('[data-copy-press="2"] button'));
     expect(q('[data-copy-accounts]')?.textContent).toContain(
-      'Accounts copied: GitHub · kirin. 2FA codes stayed behind. New accounts on Home Desk ask you before a ferret uses them.',
+      'Accounts copied: GitHub · sam. 2FA codes stayed behind. New accounts on Home Desk ask you before a ferret uses them.',
     );
     // The title as picked; the other handle only in the details.
-    expect(q('[data-copy-skipped]')?.textContent).toContain('Already there, not copied: Google · kirin');
-    expect(q('[data-copy-skipped] details')?.textContent).toContain('Google · kirin is already there as GOOGLE_2.');
+    expect(q('[data-copy-skipped]')?.textContent).toContain('Already there, not copied: Google · sam');
+    expect(q('[data-copy-skipped] details')?.textContent).toContain('Google · sam is already there as GOOGLE_2.');
   });
 
   const PART_WAY = 'This copy stopped part-way: the secret store could not be written. Do not copy the accounts again.';
@@ -528,7 +528,7 @@ describe('the ends', () => {
       secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
     });
     expect(q('[data-copy-heading]')?.textContent).toBe('Only partly copied');
-    expect(factLines()).toEqual(['Copied: GitHub · kirin', 'Already there: Google · kirin', 'Not copied: API_KEY']);
+    expect(factLines()).toEqual(['Copied: GitHub · sam', 'Already there: Google · sam', 'Not copied: API_KEY']);
     expect(text()).not.toContain('This copy stopped part-way');
     expect(text()).not.toMatch(/this machine/iu);
     expect(q('[data-copy-step="partway"] [role="status"]')).not.toBeNull();
@@ -540,7 +540,7 @@ describe('the ends', () => {
       accounts: { filed: [], notConfirmed: ['GITHUB'], skipped: [] },
       secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
     });
-    expect(factLines()).toContain('Not sure: GitHub · kirin');
+    expect(factLines()).toContain('Not sure: GitHub · sam');
     expect(text()).toContain('Look at the accounts list on Home Desk first.');
     expect(buttonByText('Copy the secrets again')).not.toBeNull();
   });
@@ -550,7 +550,7 @@ describe('the ends', () => {
       accounts: { filed: ['GITHUB'], notConfirmed: [], skipped: [] },
       secrets: { held: ['API_KEY'], notHeld: [], notConfirmed: [] },
     });
-    expect(factLines()).toEqual(['Copied: GitHub · kirin, API_KEY']);
+    expect(factLines()).toEqual(['Copied: GitHub · sam, API_KEY']);
     expect(buttonByText('Copy the secrets again')).toBeNull();
   });
 

@@ -6,7 +6,7 @@ import { isJobAttachCommand } from '../../src/harness-process.ts';
 /** The wrapper strings are the REAL ones the two harnesses spawn (Claude Code 2.1.317, Codex `bash -lc`). */
 
 const CLAUDE_WRAPPER = (command: string, suffix = ' < /dev/null'): string =>
-  `/usr/bin/zsh -c source /home/kirin/.claude/shell-snapshots/snapshot-zsh-1761700000-ab12cd.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB 2>/dev/null || true && eval '${command}'${suffix} && pwd -P >| /tmp/claude-d9b0-cwd`;
+  `/usr/bin/zsh -c source /home/sam/.claude/shell-snapshots/snapshot-zsh-1761700000-ab12cd.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB 2>/dev/null || true && eval '${command}'${suffix} && pwd -P >| /tmp/claude-d9b0-cwd`;
 
 describe('commandLabel', () => {
   it('should recover the command from Claude’s real zsh wrapper, un-quoting its single quotes', () => {
@@ -96,7 +96,7 @@ describe('commandLabel', () => {
 
 /** Claude Code 2.1.317's Bash tool shell, character for character; only the snapshot name and payload vary. */
 const REAL_WRAPPER = (payload: string, tail = ' < /dev/null && pwd -P >| /tmp/claude-99ff-cwd'): string =>
-  "/usr/bin/zsh -c source /home/kirin/.ferretry/fleet/homes/h1/shell-snapshots/snapshot-zsh-1763000000-ab12cd.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval '" +
+  "/usr/bin/zsh -c source /home/sam/.ferretry/fleet/homes/h1/shell-snapshots/snapshot-zsh-1763000000-ab12cd.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval '" +
   payload +
   "'" +
   tail;

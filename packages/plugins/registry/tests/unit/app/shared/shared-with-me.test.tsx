@@ -138,7 +138,7 @@ describe('two publishers', () => {
     expect(item?.textContent).not.toContain('version');
     expect(cards[0]?.querySelector('[data-shared-item-version]')?.textContent).toBe('v1');
     expect(item?.textContent).toContain('Split, merge and OCR PDFs');
-    expect(cards[0]?.querySelector('[data-shared-registry]')?.textContent).toContain("Kirin's registry");
+    expect(cards[0]?.querySelector('[data-shared-registry]')?.textContent).toContain("Sam's registry");
     await view.unmount();
   });
 

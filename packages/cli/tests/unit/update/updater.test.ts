@@ -196,7 +196,7 @@ describe('DaemonUpdater — artifact binding', () => {
           elements: { [element]: { originalUrl: original, attrPath: 'packages.x86_64-linux.default', priority } },
         });
       if (command === 'flake metadata')
-        return ok({ locked: { type: 'github', owner: 'kirinnee', repo: 'ferretry', rev: candidate.rev } });
+        return ok({ locked: { type: 'github', owner: 'sam-oss', repo: 'ferretry', rev: candidate.rev } });
       if (argv[3] === 'eval') return { code: 0, stdout: candidate.version, stderr: '' };
       if (command === 'profile install') {
         staged = argv.at(-1)?.split('#')[0] ?? '';
@@ -1289,7 +1289,7 @@ describe('DaemonUpdater — nix shell', () => {
     await h.run();
     should(h.host.trail).be.empty();
     should(h.report().message).match(
-      /temporary nix shell store path[\s\S]*nix profile install github:kirinnee\/ferretry[\s\S]*--switch-to-profile/u,
+      /temporary nix shell store path[\s\S]*nix profile install github:sam-oss\/ferretry[\s\S]*--switch-to-profile/u,
     );
     should(h.out.exitCode).equal(1);
   });

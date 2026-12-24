@@ -35,7 +35,7 @@ const source = { kind: 'skill', skill: SKILL } as const;
 const scope = { label: 'User', title: 'A skill of yours', tone: 'muted' } as const;
 const NAMED = daemonConnection({
   daemonId: 'alpha',
-  daemonName: 'kirin-box',
+  daemonName: 'studio-box',
 });
 const UNNAMED = daemonConnection({ daemonId: 'alpha' });
 const q = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector);
@@ -142,7 +142,7 @@ describe('the Publish item says where it goes', () => {
     await withDefault.view.unmount();
     document.body.replaceChildren();
     const none = await show({ registries: [] });
-    expect(await publishLabel()).toBe('Publish in a new registry, kirin-box’s skills');
+    expect(await publishLabel()).toBe('Publish in a new registry, studio-box’s skills');
     await none.view.unmount();
     document.body.replaceChildren();
     const anonymous = await show({ registries: [], connection: UNNAMED });
@@ -287,7 +287,7 @@ describe('one tap', () => {
 
   it('offers a new registry named for the machine when there is no default, and makes it the default', async () => {
     const { registryId: _drop, ...preview } = itemPreview();
-    const made = ownedRegistry({ name: 'kirin-box’s skills', items: [] });
+    const made = ownedRegistry({ name: 'studio-box’s skills', items: [] });
     const { fake, view } = await show({
       registries: [],
       more: {
@@ -305,11 +305,11 @@ describe('one tap', () => {
       },
     });
     await tapAdd();
-    expect((q('[data-registry-new-name]') as HTMLInputElement).value).toBe('kirin-box’s skills');
+    expect((q('[data-registry-new-name]') as HTMLInputElement).value).toBe('studio-box’s skills');
     expect(q('[data-registry-notice]')?.textContent).toContain('one-line summary');
     await click(q('[data-registry-add]'));
     expect(callsTo(fake, '/v1/registries').filter(call => call.method === 'POST')[0]?.body).toEqual({
-      name: 'kirin-box’s skills',
+      name: 'studio-box’s skills',
     });
     expect(callsTo(fake, `/v1/registries/${REGISTRY}`).find(call => call.method === 'PATCH')?.body).toEqual({
       role: 'default',

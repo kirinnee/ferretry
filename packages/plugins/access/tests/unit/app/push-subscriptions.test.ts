@@ -22,7 +22,7 @@ const DEVICE_ID = 'push-00000000-0000-4000-8000-000000000000';
 
 const device = {
   id: DEVICE_ID,
-  deviceName: 'kirin phone',
+  deviceName: 'sam phone',
   createdAt: InstantSchema.parse('2026-07-31T10:00:00.000Z'),
   updatedAt: InstantSchema.parse('2026-07-31T10:05:00.000Z'),
   expirationTime: null,
@@ -78,13 +78,13 @@ describe('daemon push enrolment', () => {
 
   it('enrols against one daemon, stamping a request id and the subscription body', async () => {
     const { calls, fetcher } = recorder(device);
-    expect(await registerDaemonPushDevice(daemonA, subscription(), 'kirin phone', fetcher)).toEqual(device);
+    expect(await registerDaemonPushDevice(daemonA, subscription(), 'sam phone', fetcher)).toEqual(device);
     const headers = new Headers(calls[0]?.init?.headers);
     expect(calls[0]?.init?.method).toBe('POST');
     expect(headers.get('content-type')).toBe('application/json');
     expect(headers.get(FY_REQUEST_ID_HEADER)).toMatch(/^[0-9a-f-]{36}$/u);
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
-      deviceName: 'kirin phone',
+      deviceName: 'sam phone',
       subscription: {
         endpoint: 'https://fcm.googleapis.com/x',
         expirationTime: null,

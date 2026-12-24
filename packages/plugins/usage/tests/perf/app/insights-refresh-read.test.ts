@@ -37,7 +37,7 @@ const rows = (): readonly AnalyticsRawSession[] => {
       id: `s-${String(index).padStart(4, '0')}-0b6a4d52-91c1-4c1e-8f43-2d6f5e9a7c10`,
       agent: `ferret-${String(index % 37)}`,
       label: `Fix the flaky ${String(index % 53)} test in the usage plugin and write it down`,
-      cwd: `/home/kirin/Workspace/personal/ferretry/.worktrees/task-${String(index % 29)}`,
+      cwd: `/home/sam/Workspace/personal/ferretry/.worktrees/task-${String(index % 29)}`,
       day,
       week: `2026-W${String(48 + Math.floor((index % 30) / 7))}`,
       createdAt: `${day}T${String(index % 24).padStart(2, '0')}:10:00.000Z`,

@@ -43,7 +43,7 @@ export async function linkWorld(changes: Partial<SharedRegistryLink> = {}) {
     format: REGISTRY_LINK_FORMAT,
     version: 1,
     publisher: identity.daemonId,
-    publisherName: 'kirin-box',
+    publisherName: 'studio-box',
     linkId: LINK_ID,
     bundleId: secrets.bundleId,
     kind: 'public',

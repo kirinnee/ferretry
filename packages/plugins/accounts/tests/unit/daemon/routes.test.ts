@@ -106,7 +106,7 @@ describe('the account routes through the kernel', () => {
   it('S78 S134 I126 should list which fields exist and never a value, and say ready', async () => {
     const h = await host();
     should(
-      (await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', username: 'kirin' } })).status,
+      (await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', username: 'sam' } })).status,
     ).equal(200);
     const added = await h.request('POST', '/v1/accounts/GITHUB/sign-ins', {
       body: { place: { kind: 'site', domains: ['github.com'], match: ['github.com'] } },
@@ -192,7 +192,7 @@ describe('the account routes through the kernel', () => {
 
   it('S13 I131 should give a ferret the hint for a site, and never which fields an account holds', async () => {
     const h = await host();
-    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', username: 'kirin' } });
+    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', username: 'sam' } });
     await h.request('POST', '/v1/accounts/GITHUB/sign-ins', {
       body: { place: { kind: 'site', domains: ['github.com'], match: ['github.com'] } },
     });
@@ -220,7 +220,7 @@ describe('the account routes through the kernel', () => {
     let who: 'owner' | FerretId = 'owner';
     const gate = new StandInAdmission(() => (who === 'owner' ? ownerStanding() : ferretStanding(who)));
     const h = await host({ browsers: { state: async () => ({}), pagesOf: async () => [], pageAddressOf } }, gate);
-    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', username: 'kirin' } });
+    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', username: 'sam' } });
     await h.request('POST', '/v1/accounts/GITHUB/sign-ins', {
       body: { place: { kind: 'site', domains: ['github.com'], match: ['github.com'] } },
     });
@@ -254,7 +254,7 @@ describe('the account routes through the kernel', () => {
       },
       gate,
     );
-    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', username: 'kirin' } });
+    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', username: 'sam' } });
     await h.request('POST', '/v1/accounts/GITHUB/sign-ins', {
       body: { place: { kind: 'site', domains: ['github.com'], match: ['github.com'] } },
     });
@@ -443,7 +443,7 @@ async function seedWorld(passkeys = true) {
     cipher: new FakeSecretCipher(),
     clock: { nowMs: () => 0 },
     anyPasskey: async () => passkeys,
-    hostName: 'kirin-box',
+    hostName: 'studio-box',
   });
   const routes = accountRoutes({ accounts: directory, seeds, lookAlike: vault });
   const call = async (

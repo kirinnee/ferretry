@@ -138,7 +138,7 @@ describe('a sealed document that cannot be opened', () => {
 
 describe('what a change to an account refuses', () => {
   it('should refuse a new account with no label, naming the handle', async () => {
-    const refused = await failure(world().directory.putAccount('GITHUB', { username: 'kirinnee' }));
+    const refused = await failure(world().directory.putAccount('GITHUB', { username: 'sam-oss' }));
 
     should(refused.refusal).equal('label_required');
     should(refused.message).equal('a new account needs a label; GITHUB does not exist yet');
@@ -161,7 +161,7 @@ describe('what a change to an account refuses', () => {
     await w.directory.putAccount('GITHUB', { label: 'GitHub' });
     const phone = await w.directory.addFactor('GITHUB', { kind: 'sms', label: 'Phone', endsWith: '42' });
 
-    const refused = await failure(w.directory.patchFactor('GITHUB', phone.id, { to: 'kirin@example.test' }));
+    const refused = await failure(w.directory.patchFactor('GITHUB', phone.id, { to: 'sam@example.test' }));
 
     should(refused.refusal).equal('invalid_change');
     should(refused.message).equal('a sms 2FA key has no to; nothing was changed');
@@ -413,10 +413,10 @@ describe('whether a 2FA key’s last code worked', () => {
 describe('what the use boundary answers when a field is not there', () => {
   it('should type the username as stored, and say when none is saved', async () => {
     const w = world();
-    await w.directory.putAccount('GITHUB', { label: 'GitHub', username: 'kirinnee' });
+    await w.directory.putAccount('GITHUB', { label: 'GitHub', username: 'sam-oss' });
     await w.directory.putAccount('BARE', { label: 'Bare' });
 
-    should(await w.vault.fill('GITHUB', 'username', NOW_MS)).equal('kirinnee');
+    should(await w.vault.fill('GITHUB', 'username', NOW_MS)).equal('sam-oss');
     const none = await failure(w.vault.fill('BARE', 'username', NOW_MS));
     should(none.refusal).equal('no_such_field');
     should(none.message).equal('Bare has no username saved');

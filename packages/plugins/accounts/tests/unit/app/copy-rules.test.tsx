@@ -293,7 +293,7 @@ describe('making a paste rule with a passkey bound to it (^A244)', () => {
     does: 'Paste rules may then paste into programs from your own profile (~/.nix-profile), which any ferret can swap; it widens one paste rule now.',
     rows: [
       { label: 'Widens', value: 'what gh prints → vercel in a terminal' },
-      { label: 'Staged', value: 'On Kirin’s phone, 2026-11-02 09:00 UTC' },
+      { label: 'Staged', value: 'On Sam’s phone, 2026-11-02 09:00 UTC' },
     ],
     runsAnything: false,
     expiresAt: '2026-11-02T09:02:00.000Z',

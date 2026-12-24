@@ -37,7 +37,7 @@ const file = (items: unknown[]) =>
     items,
     signedManifest: { manifest: { publisher: 'daemon-1' } },
   }) as never;
-const NS = 'io.github.kirin';
+const NS = 'io.github.sam';
 
 const listOf = (made: Awaited<ReturnType<typeof makeSite>>) =>
   JSON.parse(made.files.find(f => f.path === SITE_LIST_FILE)?.text ?? '') as {
@@ -54,7 +54,7 @@ describe('making a site from a registry', () => {
     expect(list.metadata).toEqual({ count: 1 });
     expect(list.servers[0]?.server).toMatchObject({
       $schema: SERVER_SCHEMA,
-      name: 'io.github.kirin/weather',
+      name: 'io.github.sam/weather',
       description: 'about weather',
       version: '1.0.0',
       packages: [
@@ -73,7 +73,7 @@ describe('making a site from a registry', () => {
       'README.md',
     ]);
     expect(made).toMatchObject({ namespace: NS, servers: 1, carriedOnlyBySignedFile: 0, leftOut: [] });
-    expect(made.files[2]?.text).toContain('1 MCP server under `io.github.kirin/`');
+    expect(made.files[2]?.text).toContain('1 MCP server under `io.github.sam/`');
   });
   test('every kind of setup reads back as the same setup, through the reader the daemon itself uses', async () => {
     const setups: [string, Setup][] = [

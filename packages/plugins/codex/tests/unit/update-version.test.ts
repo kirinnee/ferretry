@@ -24,7 +24,7 @@ import {
 const facts = (resolvedPath: string, extra: Partial<InstallFacts> = {}): InstallFacts => ({
   launchedPath: resolvedPath,
   resolvedPath,
-  homeDirectory: '/home/kirin',
+  homeDirectory: '/home/sam',
   platform: 'linux',
   ...extra,
 });
@@ -111,15 +111,15 @@ describe('how a Codex install is classified', () => {
   it('knows an npm global, its prefix and the node manager that owns the prefix', () => {
     should(
       classifyCodexInstall(
-        facts('/home/kirin/.nvm/versions/node/v22/lib/node_modules/@openai/codex/bin/codex.js', {
-          launchedPath: '/home/kirin/.nvm/versions/node/v22/bin/codex',
+        facts('/home/sam/.nvm/versions/node/v22/lib/node_modules/@openai/codex/bin/codex.js', {
+          launchedPath: '/home/sam/.nvm/versions/node/v22/bin/codex',
         }),
       ),
     ).eql({
       kind: 'npm-global',
       tool: 'npm',
       package: '@openai/codex',
-      prefix: '/home/kirin/.nvm/versions/node/v22',
+      prefix: '/home/sam/.nvm/versions/node/v22',
       nodeManager: 'nvm',
     });
   });
@@ -128,7 +128,7 @@ describe('how a Codex install is classified', () => {
     should(
       classifyCodexInstall(
         facts('/nix/store/0123456789abcdfghijklmnpqrsvwxyz-codex/bin/codex', {
-          launchedPath: '/home/kirin/.nix-profile/bin/codex',
+          launchedPath: '/home/sam/.nix-profile/bin/codex',
           nixProfileElement: 'codex',
         }),
       ),
@@ -162,7 +162,7 @@ describe('reading the nix profile and the link chain', () => {
   it('follows links one hop at a time and lists the store paths and the home-manager generation it passed', async () => {
     const links = new Map([
       [
-        '/etc/profiles/per-user/kirin/bin/codex',
+        '/etc/profiles/per-user/sam/bin/codex',
         '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-home-manager-path/bin/codex',
       ],
       [
@@ -170,7 +170,7 @@ describe('reading the nix profile and the link chain', () => {
         '/nix/store/abcdfghijklmnpqrsvwxyz0123456789-codex/bin/codex',
       ],
     ]);
-    const hops = await symlinkHops('/etc/profiles/per-user/kirin/bin/codex', async path => links.get(path));
+    const hops = await symlinkHops('/etc/profiles/per-user/sam/bin/codex', async path => links.get(path));
     should(nixPathHops(hops)).eql([
       '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-home-manager-path/bin/codex',
       '/nix/store/abcdfghijklmnpqrsvwxyz0123456789-codex/bin/codex',
@@ -186,18 +186,18 @@ describe('what updating takes', () => {
       kind: 'npm-global',
       tool: 'npm',
       package: '@openai/codex',
-      prefix: '/home/kirin/.nvm/versions/node/v22',
+      prefix: '/home/sam/.nvm/versions/node/v22',
       nodeManager: 'nvm',
     } as const;
     const recipe = codexUpdateRecipe(method, '0.145.0');
     should(recipe.kind).equal('self');
     if (recipe.kind !== 'self') return;
     should(recipe.run.map(harnessCommandLine)).eql([
-      'npm install -g --prefix /home/kirin/.nvm/versions/node/v22 @openai/codex@0.145.0',
+      'npm install -g --prefix /home/sam/.nvm/versions/node/v22 @openai/codex@0.145.0',
     ]);
     should(recipe.pinsVersion).be.true();
     should(recipe.rollback?.('0.140.0').map(harnessCommandLine)).eql([
-      'npm install -g --prefix /home/kirin/.nvm/versions/node/v22 @openai/codex@0.140.0',
+      'npm install -g --prefix /home/sam/.nvm/versions/node/v22 @openai/codex@0.140.0',
     ]);
   });
 
@@ -246,11 +246,11 @@ describe('every way a Nix store file can have been reached', () => {
 
   it('reads a system profile as a module of the system’s own manager, on either platform', () => {
     should(reached('/run/current-system/sw/bin/codex')).eql({ kind: 'nix-module', manager: 'nixos' });
-    should(reached('/etc/profiles/per-user/kirin/bin/codex', { platform: 'darwin' })).eql({
+    should(reached('/etc/profiles/per-user/sam/bin/codex', { platform: 'darwin' })).eql({
       kind: 'nix-module',
       manager: 'nix-darwin',
     });
-    should(reached('/etc/profiles/per-user/kirin/bin/codex', { viaHomeManagerPath: true })).eql({
+    should(reached('/etc/profiles/per-user/sam/bin/codex', { viaHomeManagerPath: true })).eql({
       kind: 'nix-module',
       manager: 'home-manager',
       via: 'nixos',
@@ -258,7 +258,7 @@ describe('every way a Nix store file can have been reached', () => {
   });
 
   it('reads a user profile as its element, as home-manager’s generation, or as nothing it can name', () => {
-    const profile = '/home/kirin/.nix-profile/bin/codex';
+    const profile = '/home/sam/.nix-profile/bin/codex';
     should(reached(profile, { nixProfileElement: 'codex' })).eql({ kind: 'nix-profile', element: 'codex' });
     should(reached(profile, { homeManagerProfile: true })).eql({ kind: 'nix-module', manager: 'home-manager' });
     should(reached(profile, { viaHomeManagerPath: true })).eql({ kind: 'nix-module', manager: 'home-manager' });
@@ -279,21 +279,19 @@ describe('every way a Nix store file can have been reached', () => {
 describe('the install methods that are not covered above', () => {
   it('knows a Volta shim by the path it was launched as, and pnpm and bun globals by where they live', () => {
     should(
-      classifyCodexInstall(
-        facts('/home/kirin/.volta/bin/volta-shim', { launchedPath: '/home/kirin/.volta/bin/codex' }),
-      ),
+      classifyCodexInstall(facts('/home/sam/.volta/bin/volta-shim', { launchedPath: '/home/sam/.volta/bin/codex' })),
     ).eql({
       kind: 'npm-global',
       tool: 'volta',
       package: '@openai/codex',
     });
-    should(classifyCodexInstall(facts('/home/kirin/.bun/install/global/node_modules/@openai/codex/bin/codex.js'))).eql({
+    should(classifyCodexInstall(facts('/home/sam/.bun/install/global/node_modules/@openai/codex/bin/codex.js'))).eql({
       kind: 'npm-global',
       tool: 'bun',
       package: '@openai/codex',
     });
     should(
-      classifyCodexInstall(facts('/home/kirin/.local/share/pnpm/global/5/node_modules/@openai/codex/bin/codex.js')),
+      classifyCodexInstall(facts('/home/sam/.local/share/pnpm/global/5/node_modules/@openai/codex/bin/codex.js')),
     ).eql({ kind: 'npm-global', tool: 'pnpm', package: '@openai/codex' });
   });
 

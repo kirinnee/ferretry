@@ -92,13 +92,13 @@ describe('the sites this machine reads', () => {
     expect(service.site('site:000000000000')).toBeUndefined();
   });
   test('a GitHub repository is kept as the address that was given, so its name survives a restart', async () => {
-    const raw = 'https://raw.githubusercontent.com/kirin/mcp-market/HEAD/v0.1/servers';
+    const raw = 'https://raw.githubusercontent.com/sam/mcp-market/HEAD/v0.1/servers';
     const { service, written } = world({ answers: { [raw]: page([]) } });
-    const added = await service.add('https://github.com/kirin/mcp-market');
-    expect(added.name).toBe('github.com/kirin/mcp-market');
-    expect(written[0]?.sites[0]?.address).toBe('https://github.com/kirin/mcp-market');
+    const added = await service.add('https://github.com/sam/mcp-market');
+    expect(added.name).toBe('github.com/sam/mcp-market');
+    expect(written[0]?.sites[0]?.address).toBe('https://github.com/sam/mcp-market');
     const again = world({ document: written[0] as RegistrySitesDocument, answers: { [raw]: page([]) } });
-    expect((await again.service.list()).sites[0]?.name).toBe('github.com/kirin/mcp-market');
+    expect((await again.service.list()).sites[0]?.name).toBe('github.com/sam/mcp-market');
   });
   test('an address that is not an address or not a marketplace is refused in its own words; one already added or one too many with its code', async () => {
     const { service } = world();

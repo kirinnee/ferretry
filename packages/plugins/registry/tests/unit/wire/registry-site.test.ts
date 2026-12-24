@@ -10,7 +10,7 @@ const registryId = `cat_${'A'.repeat(22)}`;
 
 describe('marketplace site wire', () => {
   test('a namespace is reverse-DNS and never the official registry’s', () => {
-    for (const ok of ['io.github.kirin', 'com.example', 'x', ' io.github.kirin '])
+    for (const ok of ['io.github.sam', 'com.example', 'x', ' io.github.sam '])
       expect(SiteNamespaceSchema.safeParse(ok).success).toBe(true);
     for (const bad of [
       '',
@@ -23,7 +23,7 @@ describe('marketplace site wire', () => {
       'io.modelcontextprotocol.x',
     ])
       expect(SiteNamespaceSchema.safeParse(bad).success).toBe(false);
-    expect(SiteNamespaceSchema.parse(' io.github.kirin ')).toBe('io.github.kirin');
+    expect(SiteNamespaceSchema.parse(' io.github.sam ')).toBe('io.github.sam');
     expect(SiteNamespaceSchema.safeParse('io.modelcontextprotocolx').success).toBe(true);
   });
   test('a list id is site: and twelve hex digits', () => {
@@ -37,7 +37,7 @@ describe('marketplace site wire', () => {
     });
     expect(AddRegistrySiteRequestSchema.safeParse({ address: '' }).success).toBe(false);
     expect(AddRegistrySiteRequestSchema.safeParse({ address: 'x', extra: 1 }).success).toBe(false);
-    expect(MakeSiteRequestSchema.safeParse({ registryId, namespace: 'io.github.kirin' }).success).toBe(true);
-    expect(MakeSiteRequestSchema.safeParse({ registryId: 'nope', namespace: 'io.github.kirin' }).success).toBe(false);
+    expect(MakeSiteRequestSchema.safeParse({ registryId, namespace: 'io.github.sam' }).success).toBe(true);
+    expect(MakeSiteRequestSchema.safeParse({ registryId: 'nope', namespace: 'io.github.sam' }).success).toBe(false);
   });
 });

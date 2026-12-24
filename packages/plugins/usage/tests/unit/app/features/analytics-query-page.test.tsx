@@ -339,7 +339,7 @@ describe('AnalyticsQueryPage', () => {
   it('names the machines a run missed WITH that run, never over a newer one', async () => {
     const resolvers: ((answer: FleetAnswer) => void)[] = [];
     const missed: FleetAnswer['failed'] = [
-      { machine: { connection: daemonB, name: 'kirin-box' }, status: 'failed', error: 'asleep' },
+      { machine: { connection: daemonB, name: 'studio-box' }, status: 'failed', error: 'asleep' },
     ];
     const renderer = mount(
       <AnalyticsQueryPage
@@ -369,7 +369,7 @@ describe('AnalyticsQueryPage', () => {
       await Promise.resolve();
     });
     await settle();
-    expect(text(renderer)).toContain('kirin-box did not answer: asleep. Its sessions are not in this result.');
+    expect(text(renderer)).toContain('studio-box did not answer: asleep. Its sessions are not in this result.');
   });
 
   it('asks the answer on screen again when the reader changes the time zone', async () => {

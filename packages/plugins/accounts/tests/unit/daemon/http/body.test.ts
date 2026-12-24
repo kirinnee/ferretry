@@ -27,7 +27,7 @@ const refusal = async (work: Promise<unknown>) =>
 
 describe('parseBody (the routes’ shared reader)', () => {
   it('should hand back the parsed value of a body that satisfies its schema', async () => {
-    should(await parseBody(bodyRequest('{"name":"kirin"}'), Schema)).eql({ name: 'kirin' });
+    should(await parseBody(bodyRequest('{"name":"sam"}'), Schema)).eql({ name: 'sam' });
   });
 
   it('should read under the bound the caller names, and the transport bound otherwise', async () => {
@@ -99,11 +99,11 @@ describe('parseBody (the accounts’ reader)', () => {
     const value = await parseAccountBody(
       requestOf(async limit => {
         bound = limit;
-        return '{"name":"kirin"}';
+        return '{"name":"sam"}';
       }),
       Schema,
     );
-    should(value).eql({ name: 'kirin' });
+    should(value).eql({ name: 'sam' });
     should(bound).equal(512 * 1024);
   });
 

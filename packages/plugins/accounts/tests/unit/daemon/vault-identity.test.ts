@@ -10,11 +10,13 @@ const SECRET_STORE: InputTargetFacts = { kind: 'secret', name: 'DEPLOY_TOKEN', e
 
 describe('identityOf', () => {
   it('should give a terminal an identity from its place and its program, and no other fact', () => {
-    const sudo = identityOf(FACTS, 'sudo@kirin-box');
+    const sudo = identityOf(FACTS, 'sudo@studio-box');
     should(sudo).match(/^[0-9a-f]{16}$/u);
-    should(identityOf({ ...FACTS, promptLine: 'Password:' }, 'sudo@kirin-box')).equal(sudo);
+    should(identityOf({ ...FACTS, promptLine: 'Password:' }, 'sudo@studio-box')).equal(sudo);
     should(identityOf(FACTS, 'sudo@other-box')).not.equal(sudo);
-    should(identityOf({ ...FACTS, foreground: { ...FACTS.foreground, comm: 'su' } }, 'sudo@kirin-box')).not.equal(sudo);
+    should(identityOf({ ...FACTS, foreground: { ...FACTS.foreground, comm: 'su' } }, 'sudo@studio-box')).not.equal(
+      sudo,
+    );
   });
 
   it('should give a secret-store target none: nothing about it is a field to recognise again', () => {

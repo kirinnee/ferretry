@@ -23,7 +23,7 @@ import {
  * used to erase the entire result set.
  */
 
-const CWD = '/home/kirin/session';
+const CWD = '/home/sam/session';
 
 const viewer = (root: FakeRootOptions = {}, git: SessionGitScript = {}, nowMs?: () => number) => {
   const pinner = new FakeRootPinner(root);

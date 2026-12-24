@@ -25,21 +25,21 @@ const SEED = 'JBSWY3DPEHPK3PXP';
 const github: CodesAccount = {
   id: 'GITHUB',
   label: 'GitHub',
-  username: 'kirinnee',
+  username: 'sam-oss',
   places: [{ kind: 'site', domains: ['github.com'], match: [] }],
   seeds: 0,
 };
 
 describe('how the panel names the account a key is saved to', () => {
   it('uses the label, and the username when the account has one', () => {
-    expect(accountWords(github)).toBe('GitHub · kirinnee');
+    expect(accountWords(github)).toBe('GitHub · sam-oss');
     expect(accountWords({ label: 'Google' })).toBe('Google');
-    expect(addKeyActWords(github)).toBe('save automatic codes to GitHub · kirinnee');
+    expect(addKeyActWords(github)).toBe('save automatic codes to GitHub · sam-oss');
   });
 
   it('names the account in the heading only once one is picked', () => {
     expect(panelHeading(undefined)).toBe('Set up automatic codes');
-    expect(panelHeading(github)).toBe('Set up automatic codes for GitHub · kirinnee');
+    expect(panelHeading(github)).toBe('Set up automatic codes for GitHub · sam-oss');
   });
 });
 
@@ -66,12 +66,11 @@ describe('what reading a paste comes to', () => {
 
   it('reads who an otpauth link says it is for, and takes a key for this account as a match', () => {
     const draft = readSeedDraft(
-      `otpauth://totp/GitHub:kirinnee?secret=${SEED}&issuer=GitHub&digits=8&period=60`,
+      `otpauth://totp/GitHub:sam-oss?secret=${SEED}&issuer=GitHub&digits=8&period=60`,
       github,
     );
     expect(draft.kind).toBe('parsed');
-    if (draft.kind === 'parsed')
-      expect(draft.reads).toBe('8-digit codes, new every 60 seconds · for GitHub · kirinnee');
+    if (draft.kind === 'parsed') expect(draft.reads).toBe('8-digit codes, new every 60 seconds · for GitHub · sam-oss');
   });
 
   it('takes any key as a match while no account is picked yet', () => {
@@ -82,7 +81,7 @@ describe('what reading a paste comes to', () => {
     const draft = readSeedDraft(`otpauth://totp/Okta:bob@x.test?secret=${SEED}&issuer=Okta`, github);
     expect(draft.kind).toBe('mismatch');
     if (draft.kind === 'mismatch') {
-      expect(draft.words).toBe("This key says it is for Okta · bob@x.test, but you're saving it to GitHub · kirinnee.");
+      expect(draft.words).toBe("This key says it is for Okta · bob@x.test, but you're saving it to GitHub · sam-oss.");
       expect(draft.reads).toContain('for Okta · bob@x.test');
     }
   });
@@ -191,7 +190,7 @@ describe('which accounts a code card may save a key to', () => {
     expect(github).toEqual({
       id: 'GITHUB',
       label: 'GitHub',
-      username: 'kirinnee',
+      username: 'sam-oss',
       places: [{ kind: 'site', domains: ['github.com'], match: [] }],
       seeds: 1,
     });

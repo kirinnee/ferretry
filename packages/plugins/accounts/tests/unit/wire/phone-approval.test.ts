@@ -299,7 +299,7 @@ describe('the words of an approve-on-phone card', () => {
       for (const name of ['ClickUp', 'a@gmail.com', 'Okta ']) expect(text).not.toContain(name);
     const card = factorAskWords([], { place: 'github.com' });
     expect(card).toBe('One-time code for github.com');
-    for (const name of ['kirinnee', 'GitHub ·']) expect(card).not.toContain(name);
+    for (const name of ['sam-oss', 'GitHub ·']) expect(card).not.toContain(name);
   });
 
   it('I198 G90 should have no push words to carry an account label or username: the push is one fixed line', () => {

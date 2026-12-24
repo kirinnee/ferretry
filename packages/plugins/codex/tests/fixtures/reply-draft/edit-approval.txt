@@ -8,7 +8,7 @@
 
 
   >_ OpenAI Codex (v0.170.0)
-     /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/…/rig/work
+     /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/…/rig/work
 
 
 › please add a file
@@ -34,7 +34,7 @@
 
   Description: Apply proposed file edits
   Destination:
-  /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/scratchpad/r
+  /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/scratchpad/r
   ig/work/hello.txt
 
 

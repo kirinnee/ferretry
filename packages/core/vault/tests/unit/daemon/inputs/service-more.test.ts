@@ -15,7 +15,7 @@ import { AGENT, OWNER, PAGE_LOGIN, PASSWORD, ruleLine, refusal, SUDO_RAISE, USER
 const github = () => ({ accounts: [account()], signIns: [site()] });
 const SUDO_ACCOUNT = account({ id: 'SUDO' as never, label: 'sudo', username: undefined, signIns: [SIGN_IN] });
 const sudoSignIn = () =>
-  site({ account: 'SUDO' as never, place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } });
+  site({ account: 'SUDO' as never, place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' } });
 const sudo = () => ({ accounts: [SUDO_ACCOUNT], signIns: [sudoSignIn()] });
 const sudoRule = () =>
   grant({
@@ -23,9 +23,9 @@ const sudoRule = () =>
     fields: new Set(['password']),
     accountPins: { id: 'SUDO' as never, username: undefined, factors: grant().accountPins?.factors ?? '' },
     pins: {
-      placeKeys: ['sudo@kirin-box'],
+      placeKeys: ['sudo@studio-box'],
       recipeVersion: undefined,
-      identities: [identityOf(terminal(), 'sudo@kirin-box') as string],
+      identities: [identityOf(terminal(), 'sudo@studio-box') as string],
     },
   });
 const tick = async () => await new Promise(resolve => setTimeout(resolve, 0));
@@ -272,7 +272,7 @@ describe('a saved value that is typed or kept', () => {
       w.service.deliver(
         SESSION,
         request.id,
-        w.send(request, { entry: 'GITHUB', fields: [{ field: 'user', padded: padInputValue('kirin') }], save: keep() }),
+        w.send(request, { entry: 'GITHUB', fields: [{ field: 'user', padded: padInputValue('sam') }], save: keep() }),
         OWNER,
       ),
     );
@@ -280,7 +280,7 @@ describe('a saved value that is typed or kept', () => {
       w.service.deliver(
         SESSION,
         request.id,
-        w.send(request, { fields: bothFields('kirin', 'tiny'), save: keep() }),
+        w.send(request, { fields: bothFields('sam', 'tiny'), save: keep() }),
         OWNER,
       ),
     );
@@ -313,7 +313,7 @@ describe('a saved value that is typed or kept', () => {
       w.service.deliver(
         SESSION,
         request.id,
-        w.send(request, { fields: bothFields('kirin', 'a-long-enough-password'), save: keep({ username: 'x@y.com' }) }),
+        w.send(request, { fields: bothFields('sam', 'a-long-enough-password'), save: keep({ username: 'x@y.com' }) }),
         OWNER,
       ),
     );
@@ -323,7 +323,7 @@ describe('a saved value that is typed or kept', () => {
 
   it('should not let a save into an account that exists pass without the owner’s explicit Update', async () => {
     const { w, request } = await raised();
-    const typed = bothFields('kirinnee', 'a-long-enough-password');
+    const typed = bothFields('sam-oss', 'a-long-enough-password');
 
     const unsaid = await refusal(
       w.service.deliver(
@@ -352,7 +352,7 @@ describe('a saved value that is typed or kept', () => {
     const other = account({ id: 'GITLAB' as never, label: 'GitLab', username: 'someone', signIns: [] });
     const { w, request } = await raised({ accounts: { accounts: [account(), other], signIns: [site()] } });
     const typed = (user: string) => bothFields(user, 'a-long-enough-password');
-    const update = (entry: string, user = 'kirinnee') =>
+    const update = (entry: string, user = 'sam-oss') =>
       w.service.deliver(
         SESSION,
         request.id,
@@ -383,7 +383,7 @@ describe('a saved value that is typed or kept', () => {
         SESSION,
         fresh.id,
         w.send(fresh, {
-          fields: bothFields('kirinnee', 'a-long-enough-password'),
+          fields: bothFields('sam-oss', 'a-long-enough-password'),
           save: keep({ entry: 'GITHUB', mode: 'update' }),
         }),
         OWNER,
@@ -402,7 +402,7 @@ describe('a saved value that is typed or kept', () => {
       w.service.deliver(
         SESSION,
         request.id,
-        w.send(request, { fields: bothFields('kirin', 'a-long-enough-password'), save: keep() }),
+        w.send(request, { fields: bothFields('sam', 'a-long-enough-password'), save: keep() }),
         OWNER,
       ),
     );
@@ -420,7 +420,7 @@ describe('a saved value that is typed or kept', () => {
       each.w.service.deliver(
         SESSION,
         each.request.id,
-        each.w.send(each.request, { fields: bothFields('kirin', 'a-long-enough-password'), save: keep() }),
+        each.w.send(each.request, { fields: bothFields('sam', 'a-long-enough-password'), save: keep() }),
         OWNER,
       );
 
@@ -479,7 +479,7 @@ describe('a saved value that is typed or kept', () => {
     await account.w.service.deliver(
       SESSION,
       account.request.id,
-      account.w.send(account.request, { entry: 'GITHUB', fields: [{ field: 'user', padded: padInputValue('kirin') }] }),
+      account.w.send(account.request, { entry: 'GITHUB', fields: [{ field: 'user', padded: padInputValue('sam') }] }),
       OWNER,
     );
     await tick();
@@ -538,7 +538,7 @@ describe('a saved value that is typed or kept', () => {
       SESSION,
       request.id,
       w.send(request, {
-        fields: bothFields('kirin', 'owner-saved-password'),
+        fields: bothFields('sam', 'owner-saved-password'),
         save: keep(),
       }),
       OWNER,
@@ -696,13 +696,13 @@ describe('a grant that is revoked, a store that fails, and a card that is kept',
       request.id,
       w.send(request, {
         padded: padInputValue('a-long-enough-password'),
-        save: { entry: 'SUDO_KIRIN_BOX', label: 'sudo on kirin-box', username: 'kirin' },
+        save: { entry: 'SUDO_STUDIO_BOX', label: 'sudo on studio-box', username: 'sam' },
       }),
       OWNER,
     );
 
-    should(result.saved).match({ entry: 'SUDO_KIRIN_BOX', ok: true });
-    should((w.saves[0] as unknown[])[3]).match({ username: 'kirin', password: 'a-long-enough-password' });
+    should(result.saved).match({ entry: 'SUDO_STUDIO_BOX', ok: true });
+    should((w.saves[0] as unknown[])[3]).match({ username: 'sam', password: 'a-long-enough-password' });
   });
 
   it('should update the account the card offers to update when the owner chose Update', async () => {
@@ -715,7 +715,7 @@ describe('a grant that is revoked, a store that fails, and a card that is kept',
       request.id,
       w.send(request, {
         fields: [
-          { field: 'user', padded: padInputValue('kirinnee') },
+          { field: 'user', padded: padInputValue('sam-oss') },
           { field: 'pass', padded: padInputValue('a-long-enough-password') },
         ],
         save: { entry: 'GITHUB', label: 'GitHub', mode: 'update' },
@@ -750,7 +750,7 @@ describe('the rows of a saved fill and of a save', () => {
         w.service.deliver(
           SESSION,
           request.id,
-          w.send(request, { fields: bothFields('kirinnee', short), save: choice }),
+          w.send(request, { fields: bothFields('sam-oss', short), save: choice }),
           OWNER,
         ),
       );
@@ -768,7 +768,7 @@ describe('the rows of a saved fill and of a save', () => {
         card.id,
         prompt.send(card, {
           padded: padInputValue(short),
-          save: { entry: 'SUDO_KIRIN_BOX', label: 'sudo on kirin-box', username: 'kirin' },
+          save: { entry: 'SUDO_STUDIO_BOX', label: 'sudo on studio-box', username: 'sam' },
         }),
         OWNER,
       ),
@@ -780,7 +780,7 @@ describe('the rows of a saved fill and of a save', () => {
     const kept = await w.service.deliver(
       SESSION,
       request.id,
-      w.send(request, { fields: bothFields('kirinnee', fine), save: keep() }),
+      w.send(request, { fields: bothFields('sam-oss', fine), save: keep() }),
       OWNER,
     );
     should(kept.saved).match({ ok: true });

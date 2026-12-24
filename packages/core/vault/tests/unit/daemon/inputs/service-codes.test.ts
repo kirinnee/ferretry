@@ -44,7 +44,7 @@ const CODE_RAISE: InputRaise = {
 const codePage = (over: Parameters<typeof pageField>[1] = {}): InputTargetFacts => page({}, [pageField('code', over)]);
 
 const sudoSignIn = () =>
-  site({ place: { kind: 'terminal', tool: 'ssh', host: 'kirin-box', dest: 'bastion' } as never, id: SIGN_IN });
+  site({ place: { kind: 'terminal', tool: 'ssh', host: 'studio-box', dest: 'bastion' } as never, id: SIGN_IN });
 
 const withKey = (over: WorldOptions = {}): WorldOptions => ({
   facts: codePage(),
@@ -746,7 +746,7 @@ describe('a code the site did not accept on a terminal', () => {
     }
 
     should(w.handOvers).have.length(1);
-    should(w.handOvers[0]?.line).containEql('unproved-terminal@kirin-box');
+    should(w.handOvers[0]?.line).containEql('unproved-terminal@studio-box');
     should(w.toldAs).containEql('stopped');
   });
 

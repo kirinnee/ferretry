@@ -13,8 +13,8 @@ const CODEX_URL = 'https://auth.openai.com/codex/device';
 
 const flowShape = {
   flowId: 'flow-one',
-  loginId: 'claude-kirin' as LoginId,
-  identity: 'claude-kirin',
+  loginId: 'claude-sam' as LoginId,
+  identity: 'claude-sam',
   startedAt: INSTANT,
   expiresAt: LATER_INSTANT,
 } as const;
@@ -29,7 +29,7 @@ const claudeAwaiting = {
 const codexAwaiting = {
   harness: 'codex',
   ...flowShape,
-  identity: 'codex:kirin',
+  identity: 'codex:sam',
   state: 'awaiting-approval',
   verificationUrl: CODEX_URL,
   userCode: '0IER-FFQW6',
@@ -61,7 +61,7 @@ const schemaCases: SchemaCase[] = [
   {
     name: 'start request',
     schema: harnessLogin.HarnessLoginStartRequestSchema,
-    value: { loginId: 'claude-kirin' },
+    value: { loginId: 'claude-sam' },
   },
   { name: 'submit request', schema: harnessLogin.HarnessLoginSubmitRequestSchema, value: { code: 'pasted-code' } },
   { name: 'submission', schema: harnessLogin.HarnessLoginSubmissionSchema, value: accepted },
@@ -97,13 +97,13 @@ describe('harness-login schemas', () => {
       {
         name: 'start as a link',
         schema: harnessLogin.HarnessLoginStartRequestSchema,
-        value: { loginId: 'codex-kirin', method: 'link' },
+        value: { loginId: 'codex-sam', method: 'link' },
       },
       { name: 'switch to a link', schema: harnessLogin.HarnessLoginSubmitRequestSchema, value: { method: 'link' } },
       {
         name: 'start over',
         schema: harnessLogin.HarnessLoginStartRequestSchema,
-        value: { loginId: 'codex-kirin', method: 'link', restart: true },
+        value: { loginId: 'codex-sam', method: 'link', restart: true },
       },
       { name: 'picked up', schema: harnessLogin.CodexLoginFlowSchema, value: { ...awaitingCallback, resumed: true } },
     ]);
@@ -137,7 +137,7 @@ describe('harness-login schemas', () => {
       {
         name: 'codex expired',
         schema: harnessLogin.CodexLoginFlowSchema,
-        value: { ...claudeFailed, harness: 'codex', identity: 'codex:kirin', lastCode: 'expired' },
+        value: { ...claudeFailed, harness: 'codex', identity: 'codex:sam', lastCode: 'expired' },
       },
     ]);
     assertRejects([
@@ -166,7 +166,7 @@ describe('harness-login schemas', () => {
       {
         name: 'codex ended with nothing found, can look again',
         schema: harnessLogin.CodexLoginFlowSchema,
-        value: { ...claudeFailed, harness: 'codex', identity: 'codex:kirin', recheck: true },
+        value: { ...claudeFailed, harness: 'codex', identity: 'codex:sam', recheck: true },
       },
       { name: 'look again', schema: harnessLogin.HarnessLoginSubmitRequestSchema, value: { method: 'recheck' } },
     ]);
@@ -346,14 +346,14 @@ describe('harness-login schemas', () => {
     assertRejects([
       rejects('a command', harnessLogin.HarnessLoginStartRequestSchema, { command: 'claude auth login' }),
       rejects('a wrapper path', harnessLogin.HarnessLoginStartRequestSchema, {
-        loginId: 'claude-kirin',
-        wrapper: '/usr/local/bin/claude-kirin',
+        loginId: 'claude-sam',
+        wrapper: '/usr/local/bin/claude-sam',
       }),
       rejects('a retired account id', harnessLogin.HarnessLoginStartRequestSchema, {
         accountId: '00000000-0000-4000-8000-000000000001',
       }),
       rejects('a start-over that is not a plain yes', harnessLogin.HarnessLoginStartRequestSchema, {
-        loginId: 'claude-kirin',
+        loginId: 'claude-sam',
         restart: false,
       }),
       rejects('a flow picked up by anything but a plain yes', harnessLogin.ClaudeLoginFlowSchema, {

@@ -15,7 +15,7 @@ import { FAKE_ROOT, FakeRootPinner, FakeSessionGit, textFile, treeOf, type FakeT
  * A person's SAVE, at the domain: every refusal once, the 409, the repeat, the late look, and the exact bytes written.
  * The kernel's own write (atomic, no link, mode kept) is proved on a real disk in the integration test beside the route.
  */
-const CWD = '/home/kirin/session';
+const CWD = '/home/sam/session';
 const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
 class FakeWriter implements SessionFileWriter {

@@ -29,31 +29,31 @@ describe('AccountController add', () => {
       list: { ...LIST, accounts: [] },
       hidden: [PASSWORD],
     });
-    await controller.add(' SUDO_KIRIN_BOX ', { label: ' sudo on box ', username: ' kirin ' });
-    should(askedHidden).eql(['password for SUDO_KIRIN_BOX (hidden): ']);
+    await controller.add(' SUDO_STUDIO_BOX ', { label: ' sudo on box ', username: ' sam ' });
+    should(askedHidden).eql(['password for SUDO_STUDIO_BOX (hidden): ']);
     should(gateway.calls.at(-1)).eql([
       'putAccount',
-      'SUDO_KIRIN_BOX',
-      { label: 'sudo on box', username: 'kirin', password: PASSWORD },
+      'SUDO_STUDIO_BOX',
+      { label: 'sudo on box', username: 'sam', password: PASSWORD },
     ]);
-    should(said[0]).startWith('Added SUDO_KIRIN_BOX  sudo on box');
-    should(said[1]).containEql('SUDO_KIRIN_BOX has no sign-in yet').and.containEql('account site add SUDO_KIRIN_BOX');
+    should(said[0]).startWith('Added SUDO_STUDIO_BOX  sudo on box');
+    should(said[1]).containEql('SUDO_STUDIO_BOX has no sign-in yet').and.containEql('account site add SUDO_STUDIO_BOX');
     should(said.join('\n')).not.containEql(PASSWORD);
   });
 
   it('should save an account with no password when --no-password is given, and ask nothing', async () => {
     const { controller, gateway, askedHidden } = rig({ list: { ...LIST, accounts: [] } });
-    await controller.add('SUDO_KIRIN_BOX', { label: 'sudo', password: false });
+    await controller.add('SUDO_STUDIO_BOX', { label: 'sudo', password: false });
     should(askedHidden).eql([]);
-    should(gateway.calls.at(-1)).eql(['putAccount', 'SUDO_KIRIN_BOX', { label: 'sudo' }]);
+    should(gateway.calls.at(-1)).eql(['putAccount', 'SUDO_STUDIO_BOX', { label: 'sudo' }]);
   });
 
   it('should add the first sign-in too when a place is named, with the method when one is', async () => {
     const { controller, gateway, said } = rig({ list: { ...LIST, accounts: [] }, hidden: [PASSWORD] });
-    await controller.add('GOOGLE_KIRIN', { label: 'google', domain: ['accounts.google.com'] });
+    await controller.add('GOOGLE_SAM', { label: 'google', domain: ['accounts.google.com'] });
     should(gateway.calls.at(-1)).eql([
       'addSignIn',
-      'GOOGLE_KIRIN',
+      'GOOGLE_SAM',
       { place: { kind: 'site', domains: ['accounts.google.com'], match: [] } },
     ]);
     should(said.at(-1)).startWith('Sign-in si_').and.containEql('site signs in on accounts.google.com');
@@ -78,15 +78,15 @@ describe('AccountController add', () => {
       fail: { addSignIn: new Error('too many') },
     });
     const message = await rejection(() =>
-      refused.controller.add('GOOGLE_KIRIN', { label: 'google', domain: ['accounts.google.com'] }),
+      refused.controller.add('GOOGLE_SAM', { label: 'google', domain: ['accounts.google.com'] }),
     );
-    should(message).startWith('GOOGLE_KIRIN was saved, but its sign-in was not: too many.');
-    should(message).containEql('account site add GOOGLE_KIRIN');
+    should(message).startWith('GOOGLE_SAM was saved, but its sign-in was not: too many.');
+    should(message).containEql('account site add GOOGLE_SAM');
     should(refused.gateway.calls.map(call => call[0])).containEql('putAccount');
 
     const odd = rig({ list: { ...LIST, accounts: [] }, hidden: [PASSWORD], fail: { addSignIn: 'nope' } });
     should(
-      await rejection(() => odd.controller.add('GOOGLE_KIRIN', { label: 'g', domain: ['accounts.google.com'] })),
+      await rejection(() => odd.controller.add('GOOGLE_SAM', { label: 'g', domain: ['accounts.google.com'] })),
     ).containEql('its sign-in was not: the daemon refused it.');
   });
 
@@ -138,8 +138,8 @@ describe('AccountController edit', () => {
 
   it('should send only the fields named: a label, a username, or null for --no-username', async () => {
     const both = rig();
-    await both.controller.edit('GITHUB_WORK', { label: ' renamed ', username: ' kirin ' });
-    should(both.gateway.calls.at(-1)).eql(['putAccount', 'GITHUB_WORK', { label: 'renamed', username: 'kirin' }]);
+    await both.controller.edit('GITHUB_WORK', { label: ' renamed ', username: ' sam ' });
+    should(both.gateway.calls.at(-1)).eql(['putAccount', 'GITHUB_WORK', { label: 'renamed', username: 'sam' }]);
     should(both.said[0]).startWith('Updated GITHUB_WORK');
 
     const none = rig();
@@ -322,11 +322,11 @@ describe('AccountController defaults', () => {
     });
     should(project.said[0]).containEql('(project ferretry)');
     const folder = rig();
-    await folder.controller.defaultSet('sudo@kirin-box', 'SUDO_KIRIN', { folder: '~/scratch' });
+    await folder.controller.defaultSet('sudo@studio-box', 'SUDO_KIRIN', { folder: '~/scratch' });
     should(folder.gateway.calls[0]?.[1]).eql({
       scope: 'folders',
       within: '~/scratch',
-      key: 'sudo@kirin-box',
+      key: 'sudo@studio-box',
       account: 'SUDO_KIRIN',
     });
     should(folder.said[0]).containEql('(folder ~/scratch)');

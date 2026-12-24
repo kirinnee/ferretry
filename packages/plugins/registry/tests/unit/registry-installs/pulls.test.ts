@@ -311,7 +311,7 @@ describe('a publisher withdraws an installed item', () => {
       if (String((receipt.state as { id: string }).id) === 'other') throw new Error('stop failed');
       await hold(receipt, reason);
     };
-    const answer = await subject.items.block({ publisher: identity.daemonId, name: 'kirin-box' });
+    const answer = await subject.items.block({ publisher: identity.daemonId, name: 'studio-box' });
     expect(answer.incomplete).toBe(0);
     expect(answer.blocked[0]?.incomplete).toBeUndefined();
     const blockingOther = await subject.items.block({ publisher: other.daemonId, name: 'other-box' });
@@ -334,7 +334,9 @@ describe('a publisher withdraws an installed item', () => {
       if (writes > 1) throw new Error('disk full');
       await write(state);
     };
-    await expect(subject.items.block({ publisher: identity.daemonId, name: 'kirin-box' })).rejects.toThrow('disk full');
+    await expect(subject.items.block({ publisher: identity.daemonId, name: 'studio-box' })).rejects.toThrow(
+      'disk full',
+    );
     // The first write is the block itself, and it already says one plugin is not confirmed parked.
     const listed = await subject.items.list();
     expect(listed.blocked.map(entry => [entry.publisher, entry.incomplete])).toEqual([[identity.daemonId, 1]]);
@@ -357,11 +359,11 @@ describe('a publisher withdraws an installed item', () => {
     subject.provider.hold = async () => {
       throw new Error('stop failed');
     };
-    const answer = await subject.items.block({ publisher: identity.daemonId, name: 'kirin-box' });
+    const answer = await subject.items.block({ publisher: identity.daemonId, name: 'studio-box' });
     expect(answer.incomplete).toBe(1);
     subject.provider.hold = hold;
     expect((await subject.items.unblock(other.daemonId)).incomplete).toBe(0);
-    expect(subject.holds.get('standup')).toBe('You blocked plugins from kirin-box');
+    expect(subject.holds.get('standup')).toBe('You blocked plugins from studio-box');
   });
 
   test('an older signed list than an accepted install revision changes nothing', async () => {
@@ -442,15 +444,15 @@ describe('a publisher withdraws an installed item', () => {
 });
 
 describe('blocking a publisher', () => {
-  const block = (subject: Fixture) => subject.items.block({ publisher: identity.daemonId, name: 'kirin-box' });
+  const block = (subject: Fixture) => subject.items.block({ publisher: identity.daemonId, name: 'studio-box' });
 
   test('parks its plugins at once and says who is blocked', async () => {
     const subject = fixture();
     await installPlugin(subject);
     const answer = await block(subject);
     expect(answer.changed).toBe(1);
-    expect(answer.blocked.map(entry => entry.name)).toEqual(['kirin-box']);
-    expect(subject.holds.get('standup')).toBe('You blocked plugins from kirin-box');
+    expect(answer.blocked.map(entry => entry.name)).toEqual(['studio-box']);
+    expect(subject.holds.get('standup')).toBe('You blocked plugins from studio-box');
     expect((await subject.items.list()).blocked).toHaveLength(1);
   });
 
@@ -500,7 +502,7 @@ describe('blocking a publisher', () => {
     await installing;
     const answer = await blocking;
     expect(answer.changed).toBe(1);
-    expect(subject.holds.get('standup')).toBe('You blocked plugins from kirin-box');
+    expect(subject.holds.get('standup')).toBe('You blocked plugins from studio-box');
   });
 
   test('refuses a new plugin from that publisher with a plain sentence, but not a skill', async () => {
@@ -510,7 +512,7 @@ describe('blocking a publisher', () => {
       subject.service.preview('machine', await request(identity, pluginItem(), { scope: 'machine' })),
     ).rejects.toMatchObject({
       code: 'registry_publisher_blocked',
-      message: expect.stringContaining('You blocked plugins from kirin-box'),
+      message: expect.stringContaining('You blocked plugins from studio-box'),
     });
     const skill = skillItem(identity.daemonId);
     const preview = await subject.service.preview(

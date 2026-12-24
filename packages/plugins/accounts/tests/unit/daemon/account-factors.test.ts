@@ -18,7 +18,7 @@ async function world() {
   const index = new MemoryLoginIndex();
   const sealed = new CountingSealed();
   const daemon = daemonOver(index, sealed);
-  await daemon.directory.putAccount('GITHUB', { label: 'GitHub', username: 'kirinnee', password: 'pw-UNIQUE-1' });
+  await daemon.directory.putAccount('GITHUB', { label: 'GitHub', username: 'sam-oss', password: 'pw-UNIQUE-1' });
   await daemon.directory.putAccount('GOOGLE', { label: 'Google' });
   const key = (await daemon.directory.seedTarget('GITHUB')).key;
   const first = await daemon.directory.addSeed(key, ONE, { params: PARAMS });

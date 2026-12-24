@@ -25,7 +25,7 @@ import { FACTS } from './support.ts';
 
 const SESSION = 'mvv6b4qw-49d0158d';
 const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };
-const EMAIL = 'kirin@example.com';
+const EMAIL = 'sam@example.com';
 const PASSWORD = 'hunter2-UNIQUE-pw';
 
 type PageFacts = Extract<InputTargetFacts, { readonly kind: 'page' }>;
@@ -202,7 +202,7 @@ const GOOGLE_COM: Pick<AccountList, 'accounts' | 'signIns'> = {
     {
       id: 'GOOGLE_COM',
       label: 'google_com',
-      username: 'kirin',
+      username: 'sam',
       fields: { password: true },
       factors: [],
       signIns: ['si_00000000000000f1'],
@@ -433,11 +433,11 @@ describe('a card of several fields', () => {
       updatedAt: 'a',
     });
     const one = await raisedLogin({
-      listing: { accounts: [account('GOOGLE_COM', 'kirin')], signIns: [signIn('si_00000000000000f1', 'GOOGLE_COM')] },
+      listing: { accounts: [account('GOOGLE_COM', 'sam')], signIns: [signIn('si_00000000000000f1', 'GOOGLE_COM')] },
     });
     const two = await raisedLogin({
       listing: {
-        accounts: [account('GOOGLE_COM', 'kirin'), account('PASSWORD_ONLY', undefined)],
+        accounts: [account('GOOGLE_COM', 'sam'), account('PASSWORD_ONLY', undefined)],
         signIns: [signIn('si_00000000000000f1', 'GOOGLE_COM'), signIn('si_00000000000000f2', 'PASSWORD_ONLY')],
       },
     });

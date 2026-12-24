@@ -176,7 +176,7 @@ describe('saved logins on an input card, through the hook', () => {
       SESSION,
       request.id,
       w.send(request, {
-        fields: typed('kirin', 'a-long-enough-password'),
+        fields: typed('sam', 'a-long-enough-password'),
         save: { entry: 'NEW_ACCOUNT', label: 'GitHub' },
       }),
       OWNER,
@@ -185,7 +185,7 @@ describe('saved logins on an input card, through the hook', () => {
     should(result.state).equal('delivered');
     should(saved).have.length(1);
     should(saved[0]?.slice(0, 2)).eql(['NEW_ACCOUNT', 'GitHub']);
-    should(saved[0]?.[3]).eql({ username: 'kirin', password: 'a-long-enough-password' });
+    should(saved[0]?.[3]).eql({ username: 'sam', password: 'a-long-enough-password' });
   });
 
   it('should offer nothing saved and still deliver a typed value while Accounts provides nothing', async () => {
@@ -195,12 +195,12 @@ describe('saved logins on an input card, through the hook', () => {
     const result = await w.service.deliver(
       SESSION,
       request.id,
-      w.send(request, { fields: typed('kirin', PASSWORD) }),
+      w.send(request, { fields: typed('sam', PASSWORD) }),
       OWNER,
     );
 
     should(result.state).equal('delivered');
-    should(w.writes.map(write => write.values)).eql([['kirin', PASSWORD]]);
+    should(w.writes.map(write => write.values)).eql([['sam', PASSWORD]]);
   });
 
   it('should refuse a saved entry, typing nothing, when Accounts is turned off after the card was drawn', async () => {
@@ -224,7 +224,7 @@ describe('saved logins on an input card, through the hook', () => {
         SESSION,
         request.id,
         w.send(request, {
-          fields: typed('kirin', 'a-long-enough-password'),
+          fields: typed('sam', 'a-long-enough-password'),
           save: { entry: 'NEW_ACCOUNT', label: 'GitHub' },
         }),
         OWNER,
@@ -347,7 +347,7 @@ describe('the hook’s adapter', () => {
           return PASSWORD;
         },
         save: async (...args) => void seen.push(['save', ...args]),
-        choice: async id => ({ folder: `/work/${id}`, home: '/home/kirin' }),
+        choice: async id => ({ folder: `/work/${id}`, home: '/home/sam' }),
         observeSignIn: async (...args) => void seen.push(['observe', ...args]),
         checkedByUse: async (...args) => void seen.push(['checked', ...args]),
         usedPassword: async (...args) => void seen.push(['used', ...args]),
@@ -355,15 +355,15 @@ describe('the hook’s adapter', () => {
     );
 
     should(await hook.fill('GITHUB' as never, 'totp', 7, { factor: 'tf_0123456789ab' as never })).equal(PASSWORD);
-    await hook.save('GITHUB' as never, 'GitHub', 'github.com', { username: 'kirin' }, 'new', 'kirin');
-    should(await hook.of(SESSION)).eql({ folder: `/work/${SESSION}`, home: '/home/kirin' });
+    await hook.save('GITHUB' as never, 'GitHub', 'github.com', { username: 'sam' }, 'new', 'sam');
+    should(await hook.of(SESSION)).eql({ folder: `/work/${SESSION}`, home: '/home/sam' });
     await hook.observeSignIn('si_0123456789abcdef' as never, { at: 'github.com' } as never);
     await hook.checkedByUse('GITHUB' as never, 'tf_0123456789ab' as never, false);
     await hook.usedPassword('GITHUB' as never, { by: 'you', where: 'x.example' });
 
     should(seen).eql([
       ['fill', 'GITHUB', 'totp', 7, { factor: 'tf_0123456789ab' }],
-      ['save', 'GITHUB', 'GitHub', 'github.com', { username: 'kirin' }, 'new', 'kirin'],
+      ['save', 'GITHUB', 'GitHub', 'github.com', { username: 'sam' }, 'new', 'sam'],
       ['observe', 'si_0123456789abcdef', { at: 'github.com' }],
       ['checked', 'GITHUB', 'tf_0123456789ab', false],
       ['used', 'GITHUB', { by: 'you', where: 'x.example' }],

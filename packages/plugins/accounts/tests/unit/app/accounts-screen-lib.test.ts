@@ -123,7 +123,7 @@ describe('how accounts and their sign-ins are named', () => {
   const github: Place = { kind: 'site', domains: ['github.com', 'gist.github.com'], match: [] };
 
   it('titles an account by its label and, when it has one, its username', () => {
-    expect(accountTitle({ label: 'GitHub', username: 'kirinnee' })).toBe('GitHub · kirinnee');
+    expect(accountTitle({ label: 'GitHub', username: 'sam-oss' })).toBe('GitHub · sam-oss');
     expect(accountTitle({ label: 'Google' })).toBe('Google');
   });
 

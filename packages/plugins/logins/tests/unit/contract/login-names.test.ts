@@ -24,9 +24,9 @@ describe('chipNames: how a login is named to the owner', () => {
   });
 
   it('puts the owner’s own label after the name of a sign-in', () => {
-    expect(chipNames([login({ label: 'work' }), login({ harness: 'codex', label: 'kirin' })])).toEqual([
+    expect(chipNames([login({ label: 'work' }), login({ harness: 'codex', label: 'sam' })])).toEqual([
       'Claude · work',
-      'ChatGPT · kirin',
+      'ChatGPT · sam',
     ]);
   });
 

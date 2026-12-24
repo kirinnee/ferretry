@@ -100,7 +100,7 @@ const plan = (overrides: Partial<WardenEscalationInput> = {}) =>
     remedy: { disposition: 'forbidden', why: 'no remedy is permitted here' },
     clientName: 'fy',
     routes: [jevRoute()],
-    machine: 'kirin-box',
+    machine: 'studio-box',
     at: at(0),
     ...overrides,
   });
@@ -188,7 +188,7 @@ describe('a notification the Warden’s own state raises', () => {
       waitingSince: at(-40),
     });
     should(actual?.premise).equal(
-      '- Ferret: :atlas on kirin-box — session `s1`, CLI claude-auto-a, model sample-model-2, status thinking.\n' +
+      '- Ferret: :atlas on studio-box — session `s1`, CLI claude-auto-a, model sample-model-2, status thinking.\n' +
         `- Seen: the transcript has not grown for 40m. Flagged since ${zonedWords(Date.parse(at(-40)), 'America/Los_Angeles', true)}.`,
     );
     should(actual?.context).equal(
@@ -490,7 +490,7 @@ describe('a fault that names several ferrets', () => {
       ping: true,
       reason: 'jev',
     });
-    should(actual.raise[0]?.premise).startWith('- Ferrets on kirin-box: s01, s02, s03, s04, s05, s06 and 9 more.');
+    should(actual.raise[0]?.premise).startWith('- Ferrets on studio-box: s01, s02, s03, s04, s05, s06 and 9 more.');
     should(actual.raise[0]?.howToResolve).containEql('about the machine, not one ferret');
     should(actual.raise[0]?.terms).match([{ term: 'Jev' }]);
     should(actual.standing).deepEqual([fleetRef]);
@@ -589,7 +589,7 @@ describe('a fault that names several ferrets', () => {
       title: '2 ferrets can’t reach anthropic',
       sourceRef: 'warden:ask:fleet:provider_unavailable:anthropic',
     });
-    should(provider.raise[0]?.premise).startWith('- Ferrets on kirin-box: :atlas, s2.');
+    should(provider.raise[0]?.premise).startWith('- Ferrets on studio-box: :atlas, s2.');
     should(generic.raise[0]).match({ title: '1 ferret: Session frozen', sourceRef: 'warden:ask:fleet:agent_frozen:k' });
     should(generic.raise[0]?.context).containEql('on this machine');
   });

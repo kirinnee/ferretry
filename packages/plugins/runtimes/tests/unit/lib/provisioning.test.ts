@@ -22,7 +22,7 @@ describe('FleetApplyFailureError', () => {
     // Act
     const actual = new FleetApplyFailureError({
       kind: 'rollback-incomplete',
-      failedOperation: 'file /fleet/bin/claude-kirin',
+      failedOperation: 'file /fleet/bin/claude-sam',
       reason: 'disk is full',
       unrestored: [
         { path: '/homes/one/memory.md', reason: 'outside configured fleet roots', backup: '/homes/one/.backup' },
@@ -65,7 +65,7 @@ describe('FleetApplyFailureError', () => {
     // Act
     const actual = new FleetApplyFailureError({
       kind: 'rollback-incomplete',
-      failedOperation: 'file /fleet/bin/claude-kirin',
+      failedOperation: 'file /fleet/bin/claude-sam',
       reason: 'disk is full',
       unrestored: [{ path: '/homes/one/memory.md', reason: 'changed after this apply wrote it' }],
       displaced: [

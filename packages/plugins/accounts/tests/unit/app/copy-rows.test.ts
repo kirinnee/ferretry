@@ -32,7 +32,7 @@ describe('the account rows', () => {
   it('lists each account by handle and title, and says whether Ferretry makes its 2FA codes', () => {
     const rows = copyAccountRows(
       list(
-        account('GOOGLE', 'Google', { username: 'kirin' }),
+        account('GOOGLE', 'Google', { username: 'sam' }),
         account('GITHUB', 'GitHub', {
           factors: [
             { kind: 'totp', automatic: true },
@@ -45,7 +45,7 @@ describe('the account rows', () => {
     );
     expect(rows).toEqual([
       { id: 'GITHUB', title: 'GitHub', seed: true },
-      { id: 'GOOGLE', title: 'Google · kirin', seed: false },
+      { id: 'GOOGLE', title: 'Google · sam', seed: false },
       { id: 'NOSEED', title: 'Plain', seed: false },
     ]);
   });

@@ -30,7 +30,7 @@ import {
  * ever handed the pinned working directory.
  */
 
-const CWD = '/home/kirin/session';
+const CWD = '/home/sam/session';
 
 const viewer = (root: FakeRootOptions = {}, git: SessionGitScript = {}) => {
   const pinner = new FakeRootPinner(root);
@@ -1164,7 +1164,7 @@ describe('a session rooted at a home folder', () => {
 });
 
 describe("a session's own .claude/ and .codex/ against the home folder", () => {
-  const HOME = '/home/kirin';
+  const HOME = '/home/sam';
   const at = (rootReal: string, tree: ReturnType<typeof treeOf>) => {
     const pinner = new FakeRootPinner({ rootReal, tree });
     return new SessionFilesystem(pinner, new FakeSessionGit({}), () => 0, HOME);
@@ -1217,7 +1217,7 @@ describe("a session's own .claude/ and .codex/ against the home folder", () => {
 describe('a session rooted AT a key store', () => {
   // The per-request gates judge names relative to the root, so every name beneath a root that is itself `~/.ssh`
   // or `.git` is innocent. The shared secret-name rule is applied to the pinned root's own real path (&F6061 U2).
-  const ROOTS = ['/home/kirin/.ssh', '/home/kirin/repo/.git', '/home/kirin/repo/.env', '/home/kirin/.gnupg/private'];
+  const ROOTS = ['/home/sam/.ssh', '/home/sam/repo/.git', '/home/sam/repo/.env', '/home/sam/.gnupg/private'];
 
   for (const rootReal of ROOTS) {
     it(`should refuse every read of ${rootReal} for a person, and close what it pinned`, async () => {
@@ -1252,7 +1252,7 @@ describe('a session rooted AT a key store', () => {
 
   it('should ask Git nothing for a denied root', async () => {
     // Arrange
-    const { filesystem, git } = viewer({ rootReal: '/home/kirin/.ssh' });
+    const { filesystem, git } = viewer({ rootReal: '/home/sam/.ssh' });
 
     // Act
     await refusalFrom(async () => await filesystem.index(CWD));
@@ -1265,7 +1265,7 @@ describe('a session rooted AT a key store', () => {
   it('should still serve an ordinary root', async () => {
     // Arrange
     const { filesystem } = viewer(
-      { rootReal: '/home/kirin/repo', tree: treeOf(['a.ts', textFile('x')]) },
+      { rootReal: '/home/sam/repo', tree: treeOf(['a.ts', textFile('x')]) },
       {
         listFiles: () => ({ paths: ['a.ts'], truncated: false }),
       },

@@ -40,7 +40,7 @@ export const OWNER: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carr
 export const AGENT: InputCaller = { kind: 'agent', sessionId: SESSION };
 
 export const PASSWORD = 'hunter2-UNIQUE-pw';
-export const USERNAME = 'kirinnee';
+export const USERNAME = 'sam-oss';
 export const COPY_VALUE = 'vcp_PASTE-NEVER-LEAKS-41f2';
 
 /** A page login: a username box and a password box, as the ferret raises them. */
@@ -361,7 +361,7 @@ export function world(options: WorldOptions = {}) {
     },
     values,
     redact: async text => values.scrubAll(text),
-    hostName: 'kirin-box',
+    hostName: 'studio-box',
     ...(options.scripts === undefined ? {} : { scripts: options.scripts }),
     ...((options.withLogins ?? true) ? { logins: options.loginPort ?? logins } : {}),
     ...(options.choicePort === undefined ? {} : { choice: options.choicePort }),

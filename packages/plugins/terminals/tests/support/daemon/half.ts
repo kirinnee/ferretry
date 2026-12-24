@@ -273,7 +273,7 @@ export async function liveTerminalSubject(): Promise<InputTargetSubject> {
     pid: 4242,
     command: 'sudo',
     cursor: 7,
-    prompt: '[sudo] password for kirin:',
+    prompt: '[sudo] password for sam:',
     echo: 'off' as 'off' | 'on',
     ps: ' 4242  4242  4300 bash -bash\n 4300  4300  4300 /usr/bin/sudo sudo -v\n',
     writes: 0,

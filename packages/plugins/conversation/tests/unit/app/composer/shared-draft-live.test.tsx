@@ -289,7 +289,7 @@ describe('useSharedDraft', () => {
   test('what the phone types appears on the laptop, with a hint saying where it is being typed', async () => {
     // Arrange
     const daemonSide = new FakeDaemon();
-    daemonSide.devices = ['Kirin’s iPhone', 'Desktop (Chrome)'];
+    daemonSide.devices = ['Sam’s iPhone', 'Desktop (Chrome)'];
     const devices = mountDevices(daemonSide, { phone: '', laptop: '' });
     await settle();
 
@@ -301,7 +301,7 @@ describe('useSharedDraft', () => {
     expect(devices.texts.laptop).toBe('grab the error screenshot');
     expect(devices.remote.laptop).toEqual([['grab the error screenshot']]);
     expect(devices.hooks.laptop?.live).toBe(true);
-    expect(sharedDraftTypingHint(devices.hooks.laptop?.typing ?? [])).toBe('also typing on Kirin’s iPhone');
+    expect(sharedDraftTypingHint(devices.hooks.laptop?.typing ?? [])).toBe('also typing on Sam’s iPhone');
     expect(devices.hooks.phone?.typing).toEqual([]);
 
     // The hint lets go once the phone has been quiet long enough.
@@ -575,7 +575,7 @@ describe('useSharedDraft', () => {
   test('the laptop sees what the phone is still uploading, and that list follows it to a new stream', async () => {
     // Arrange
     const daemonSide = new FakeDaemon();
-    daemonSide.devices = ['Kirin’s iPhone', 'Desktop (Chrome)'];
+    daemonSide.devices = ['Sam’s iPhone', 'Desktop (Chrome)'];
     const devices = mountDevices(daemonSide, { phone: '', laptop: '' });
     await settle();
 
@@ -585,7 +585,7 @@ describe('useSharedDraft', () => {
     await settle();
 
     // Assert
-    expect(devices.hooks.laptop?.uploads).toEqual([{ device: 'Kirin’s iPhone', name: 'network-trace.png' }]);
+    expect(devices.hooks.laptop?.uploads).toEqual([{ device: 'Sam’s iPhone', name: 'network-trace.png' }]);
     const phoneStream = daemonSide.streams[0] as FakeStream;
     expect(phoneStream.sent.filter(frame => frame.kind === 'presence')).toHaveLength(1);
 
@@ -607,7 +607,7 @@ describe('useSharedDraft', () => {
   test('L3: a burst of upload changes never leaves a stale placeholder: the last word always arrives', async () => {
     // Arrange
     const daemonSide = new FakeDaemon();
-    daemonSide.devices = ['Kirin’s iPhone', 'Desktop (Chrome)'];
+    daemonSide.devices = ['Sam’s iPhone', 'Desktop (Chrome)'];
     const devices = mountDevices(daemonSide, { phone: '', laptop: '' });
     await settle();
 
@@ -645,7 +645,7 @@ describe('switching ferrets (review M1)', () => {
     const daemonB = new FakeDaemon();
     daemonB.text = 'words for B';
     daemonB.history.push({ op: ['words for B'] });
-    daemonB.devices = ['Laptop', 'Kirin’s iPhone'];
+    daemonB.devices = ['Laptop', 'Sam’s iPhone'];
     let answerA: StreamRequest['onData'] | undefined;
     const closedA: number[] = [];
     const client = clientOf(request => {
@@ -676,7 +676,7 @@ describe('switching ferrets (review M1)', () => {
     // Act — the person moves to B; B's stream opens, and another device is typing there.
     run(() => seen.switchTo?.('sess-one'));
     await settle();
-    run(() => daemonB.streams[0]?.deliver({ kind: 'presence', peer: 'p', device: 'Kirin’s iPhone', typing: true }));
+    run(() => daemonB.streams[0]?.deliver({ kind: 'presence', peer: 'p', device: 'Sam’s iPhone', typing: true }));
     await settle();
     expect(seen.text).toBe('words for B');
     expect(seen.hook?.live).toBe(true);
@@ -705,7 +705,7 @@ describe('switching ferrets (review M1)', () => {
     // Assert — B's composer is untouched: its words, its stream, its peers.
     expect(seen.text).toBe('words for B');
     expect(seen.hook?.live).toBe(true);
-    expect(seen.hook?.typing.map(peer => peer.device)).toEqual(['Kirin’s iPhone']);
+    expect(seen.hook?.typing.map(peer => peer.device)).toEqual(['Sam’s iPhone']);
     expect(seen.hook?.conflict).toBeNull();
     expect(daemonB.text).toBe('words for B');
     // And A's stream was closed as left when the person moved on.

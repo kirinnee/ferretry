@@ -26,9 +26,9 @@ const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-ferretry-4.28.0';
 const PROFILE_FACTS: InstallFacts = {
   product: 'ferretry',
   compiled: true,
-  launchedPath: '/home/kirin/.nix-profile/bin/fyd',
+  launchedPath: '/home/sam/.nix-profile/bin/fyd',
   resolvedPath: `${STORE}/bin/fyd`,
-  homeDirectory: '/home/kirin',
+  homeDirectory: '/home/sam',
   platform: 'linux',
   nixProfileElement: 'ferretry',
 };

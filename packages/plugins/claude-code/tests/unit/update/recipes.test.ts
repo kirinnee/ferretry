@@ -16,7 +16,7 @@ import {
   verification,
 } from '../../../daemon/lib/update/recipes.ts';
 
-const HOME = '/home/kirin';
+const HOME = '/home/sam';
 const facts = (launchedPath: string, resolvedPath = launchedPath, more: Partial<InstallFacts> = {}): InstallFacts => ({
   launchedPath,
   resolvedPath,
@@ -72,7 +72,7 @@ describe('classifyInstall', () => {
   it('asks the nix store rule BEFORE the npm layout, because nixpkgs ships an npm layout', () => {
     const store = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-claude-code';
     const method = classifyInstall(
-      facts('/etc/profiles/per-user/kirin/bin/claude', `${store}/lib/node_modules/@anthropic-ai/claude-code/cli.js`, {
+      facts('/etc/profiles/per-user/sam/bin/claude', `${store}/lib/node_modules/@anthropic-ai/claude-code/cli.js`, {
         viaHomeManagerPath: true,
       }),
     );
@@ -98,7 +98,7 @@ describe('classifyInstall', () => {
         kind: 'nix-module',
         manager: 'nixos',
       });
-      should(classifyInstall(facts('/etc/profiles/per-user/kirin/bin/claude', resolved, { platform: 'darwin' }))).eql({
+      should(classifyInstall(facts('/etc/profiles/per-user/sam/bin/claude', resolved, { platform: 'darwin' }))).eql({
         kind: 'nix-module',
         manager: 'nix-darwin',
       });

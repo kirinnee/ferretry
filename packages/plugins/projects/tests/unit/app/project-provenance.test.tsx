@@ -4,8 +4,8 @@ import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts'
 import { ProjectProvenance } from '../../../app/views/project-provenance.tsx';
 import { clickEvent } from './support/client.ts';
 
-const LONG_PATH = '/home/kirin/Workspace/personal/ferretry/.worktrees/vb45';
-const LONG_GIT = '/home/kirin/Workspace/personal/ferretry/.git';
+const LONG_PATH = '/home/sam/Workspace/personal/ferretry/.worktrees/vb45';
+const LONG_GIT = '/home/sam/Workspace/personal/ferretry/.git';
 
 const project = (path: string, git?: string): ProjectInfo =>
   ProjectInfoSchema.parse({
@@ -31,13 +31,13 @@ const revealer = (mounted: Mounted, term: string): HTMLButtonElement =>
 describe('ProjectProvenance long Path / Git folder', () => {
   it('shortens the middle of a long path, keeping the start and the last folder', async () => {
     const mounted = await show(project(LONG_PATH));
-    expect(revealer(mounted, 'Path').textContent).toBe('/home/kirin/…/vb45');
+    expect(revealer(mounted, 'Path').textContent).toBe('/home/sam/…/vb45');
     await mounted.unmount();
   });
 
   it('shortens a long Git folder but keeps the repository name beside .git', async () => {
     const mounted = await show(project('/work/ferretry', LONG_GIT));
-    expect(revealer(mounted, 'Git').textContent).toContain('/home/kirin/…/ferretry/.git');
+    expect(revealer(mounted, 'Git').textContent).toContain('/home/sam/…/ferretry/.git');
     await mounted.unmount();
   });
 
@@ -58,7 +58,7 @@ describe('ProjectProvenance long Path / Git folder', () => {
     expect(revealer(mounted, 'Path').textContent).toBe(LONG_PATH);
     expect(revealer(mounted, 'Path').getAttribute('aria-expanded')).toBe('true');
     await interact(() => revealer(mounted, 'Path').dispatchEvent(clickEvent()));
-    expect(revealer(mounted, 'Path').textContent).toBe('/home/kirin/…/vb45');
+    expect(revealer(mounted, 'Path').textContent).toBe('/home/sam/…/vb45');
     await mounted.unmount();
   });
 
@@ -125,7 +125,7 @@ describe('ProjectProvenance long Path / Git folder', () => {
 
   it('ignores a trailing separator, so the last folder is never the thing that is hidden', async () => {
     const mounted = await show(project(`${LONG_PATH}/`));
-    expect(revealer(mounted, 'Path').textContent).toBe('/home/kirin/…/vb45');
+    expect(revealer(mounted, 'Path').textContent).toBe('/home/sam/…/vb45');
     await mounted.unmount();
   });
 });

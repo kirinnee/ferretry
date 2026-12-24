@@ -46,7 +46,7 @@ const LIST: AccountList = AccountListSchema.parse({
   v: 1,
   health: 'ready',
   accounts: [
-    account('GITHUB', 'GitHub', { username: 'kirin', tags: ['dev', 'work'], favourite: true, signIns: [SI] }),
+    account('GITHUB', 'GitHub', { username: 'sam', tags: ['dev', 'work'], favourite: true, signIns: [SI] }),
     account('OPENAI', 'OpenAI', {
       kind: 'api-key',
       tags: ['ai'],
@@ -178,7 +178,7 @@ describe('the list on screen', () => {
     await typeInto(search(), SECRET);
     expect(s.rowIds()).toEqual([]);
     expect(s.q('[data-accounts-none-match]')?.textContent).toContain('No account matches');
-    await typeInto(search(), 'kirin');
+    await typeInto(search(), 'sam');
     expect(s.rowIds()).toEqual([]);
     expect(s.view.container.innerHTML).not.toContain(SECRET);
   });

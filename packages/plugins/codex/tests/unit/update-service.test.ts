@@ -16,8 +16,8 @@ import {
   type PackageInstallRun,
 } from '../../daemon/lib/index.ts';
 
-const HOME = '/home/kirin';
-const NPM_PREFIX = '/home/kirin/.nvm/versions/node/v22';
+const HOME = '/home/sam';
+const NPM_PREFIX = '/home/sam/.nvm/versions/node/v22';
 const NPM_CODEX = `${NPM_PREFIX}/bin/codex`;
 const BREW_CODEX = '/opt/homebrew/bin/codex';
 const T0 = Date.parse('2026-10-20T09:00:00.000Z');
@@ -38,8 +38,8 @@ const located = (path: string): HarnessLocation => ({
 const RESOLVED: Record<string, string> = {
   [NPM_CODEX]: `${NPM_PREFIX}/lib/node_modules/${NPM_PACKAGE}/bin/codex.js`,
   [BREW_CODEX]: '/opt/homebrew/Caskroom/codex/0.145.0/codex',
-  '/etc/profiles/per-user/kirin/bin/codex': '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-codex/bin/codex',
-  '/home/kirin/.nix-profile/bin/codex': '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-codex/bin/codex',
+  '/etc/profiles/per-user/sam/bin/codex': '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-codex/bin/codex',
+  '/home/sam/.nix-profile/bin/codex': '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-codex/bin/codex',
 };
 
 /** A machine: where Codex is, what the binary says, and what each package manager does. */
@@ -49,8 +49,8 @@ class World {
   versions = new Map<string, HarnessInstalledVersion>([
     [NPM_CODEX, { state: 'ok', version: '0.140.0' }],
     [BREW_CODEX, { state: 'ok', version: '0.140.0' }],
-    ['/etc/profiles/per-user/kirin/bin/codex', { state: 'ok', version: '0.140.0' }],
-    ['/home/kirin/.nix-profile/bin/codex', { state: 'ok', version: '0.140.0' }],
+    ['/etc/profiles/per-user/sam/bin/codex', { state: 'ok', version: '0.140.0' }],
+    ['/home/sam/.nix-profile/bin/codex', { state: 'ok', version: '0.140.0' }],
   ]);
   startups = new Map<string, HarnessStartupCheck>();
   latest: LatestReleaseAnswer = { kind: 'ok', release: RELEASE('0.145.0') };
@@ -77,7 +77,7 @@ class World {
           homeDirectory: HOME,
           platform: 'linux',
           viaHomeManagerPath: launchedPath.startsWith('/etc/profiles/'),
-          ...(launchedPath === '/home/kirin/.nix-profile/bin/codex' ? { nixProfileElement: 'codex' } : {}),
+          ...(launchedPath === '/home/sam/.nix-profile/bin/codex' ? { nixProfileElement: 'codex' } : {}),
         }),
       },
       probe: {
@@ -263,7 +263,7 @@ describe('refusing to start', () => {
 
   it('refuses a method Ferretry cannot update, which shows steps instead', async () => {
     const world = new World();
-    world.location = located('/etc/profiles/per-user/kirin/bin/codex');
+    world.location = located('/etc/profiles/per-user/sam/bin/codex');
     should(await refusal(world.service().start({}))).have.property('code', 'harness_update_not_self_updatable');
   });
 
@@ -371,13 +371,13 @@ describe('updating', () => {
 
   it('upgrades a nix profile element with the nix this daemon can find', async () => {
     const world = new World();
-    world.location = located('/home/kirin/.nix-profile/bin/codex');
-    world.runnable.add('/home/kirin/.nix-profile/bin/nix');
-    world.script = [world.installs('/home/kirin/.nix-profile/bin/codex', '0.145.0')];
+    world.location = located('/home/sam/.nix-profile/bin/codex');
+    world.runnable.add('/home/sam/.nix-profile/bin/nix');
+    world.script = [world.installs('/home/sam/.nix-profile/bin/codex', '0.145.0')];
     const service = world.service();
     await service.start({});
     should(world.runs.map(run => [run.executable, ...run.args])).eql([
-      ['/home/kirin/.nix-profile/bin/nix', 'profile', 'upgrade', '--refresh', 'codex'],
+      ['/home/sam/.nix-profile/bin/nix', 'profile', 'upgrade', '--refresh', 'codex'],
     ]);
     should(await report(service)).containDeep({ outcome: 'succeeded', to: '0.145.0' });
   });
@@ -576,21 +576,21 @@ describe('finding the program an update runs', () => {
     const cases = [
       {
         tool: 'pnpm',
-        launched: '/home/kirin/.pnpm-home/bin/codex',
+        launched: '/home/sam/.pnpm-home/bin/codex',
         resolved: `${HOME}/.local/share/pnpm/global/5/node_modules/${NPM_PACKAGE}/bin/codex.js`,
         fallback: `${HOME}/.local/share/pnpm/pnpm`,
         args: ['add', '-g', `${NPM_PACKAGE}@0.145.0`],
       },
       {
         tool: 'bun',
-        launched: '/home/kirin/.bun/bin/codex',
+        launched: '/home/sam/.bun/bin/codex',
         resolved: `${HOME}/.bun/install/global/node_modules/${NPM_PACKAGE}/bin/codex.js`,
         fallback: `${HOME}/.bun/bin/bun`,
         args: ['add', '-g', `${NPM_PACKAGE}@0.145.0`],
       },
       {
         tool: 'volta',
-        launched: '/home/kirin/.volta/bin/codex',
+        launched: '/home/sam/.volta/bin/codex',
         resolved: undefined,
         fallback: `${HOME}/.volta/bin/volta`,
         args: ['install', `${NPM_PACKAGE}@0.145.0`],
@@ -615,7 +615,7 @@ describe('finding the program an update runs', () => {
   });
 
   it('says it cannot find a program that is nowhere it looks', async () => {
-    const world = codexAt('/home/kirin/.volta/bin/codex');
+    const world = codexAt('/home/sam/.volta/bin/codex');
     const service = world.service();
 
     await service.start({ target: '0.145.0' });
@@ -633,7 +633,7 @@ describe('finding the program an update runs', () => {
     await service.settled();
     should(world.runs.map(run => run.executable)).eql(['/usr/bin/npm']);
 
-    const nix = codexAt('/home/kirin/.nix-profile/bin/codex');
+    const nix = codexAt('/home/sam/.nix-profile/bin/codex');
     nix.runnable.add('/nix/var/nix/profiles/default/bin/nix');
     const profile = nix.service();
     await profile.start({});

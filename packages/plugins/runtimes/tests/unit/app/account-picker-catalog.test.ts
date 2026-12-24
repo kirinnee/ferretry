@@ -130,17 +130,17 @@ describe('two accounts of one kind in the picker (O9-5)', () => {
     });
 
   it('names two runtimes of one kind apart, whichever account each is', async () => {
-    const different = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', 'kirin@two.example']).client);
+    const different = await readAccountPickerCatalog(twoAccounts(['sam@one.example', 'sam@two.example']).client);
     expect(different.accounts.map(row => [row.wrapper, row.displayName])).toEqual([
       ['claude-you', 'Claude'],
       ['claude-you-2', 'Claude 2'],
     ]);
-    const same = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', 'kirin@one.example']).client);
+    const same = await readAccountPickerCatalog(twoAccounts(['sam@one.example', 'sam@one.example']).client);
     expect(same.accounts.map(row => row.displayName)).toEqual(['Claude', 'Claude 2']);
   });
 
   it('never puts anything but what the login view shows into a name', async () => {
-    const catalog = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', undefined]).client);
+    const catalog = await readAccountPickerCatalog(twoAccounts(['sam@one.example', undefined]).client);
     expect(catalog.accounts.map(row => row.displayName).join('\n')).not.toMatch(/token|secret|key/iu);
   });
 });

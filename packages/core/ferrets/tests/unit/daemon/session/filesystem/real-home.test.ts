@@ -5,20 +5,20 @@ import { realHomeOf } from '../../../../../daemon/adapters/session/filesystem/in
 
 const kernelOf = (real: () => Promise<string>): Pick<KernelPorts, 'roots' | 'paths'> =>
   ({
-    paths: { home: () => '/home/kirin' },
+    paths: { home: () => '/home/sam' },
     roots: { root: () => ({ resolve: () => ({ ok: true, value: 'held' }), realPath: real }) },
   }) as unknown as Pick<KernelPorts, 'roots' | 'paths'>;
 
 describe('realHomeOf', () => {
   test('a home reached through a link becomes the real folder, so a pinned root of it matches', async () => {
-    const home = realHomeOf(kernelOf(async () => '/var/home/kirin'));
+    const home = realHomeOf(kernelOf(async () => '/var/home/sam'));
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(home.current()).toBe('/var/home/kirin');
+    expect(home.current()).toBe('/var/home/sam');
     // The unresolved spelling never matched the real root; the resolved one does.
-    expect(isSecretPath('.claude/history.jsonl', { root: '/var/home/kirin', home: '/home/kirin' })).toBe(false);
-    expect(isSecretPath('.claude/history.jsonl', { root: '/var/home/kirin', home: home.current() })).toBe(true);
+    expect(isSecretPath('.claude/history.jsonl', { root: '/var/home/sam', home: '/home/sam' })).toBe(false);
+    expect(isSecretPath('.claude/history.jsonl', { root: '/var/home/sam', home: home.current() })).toBe(true);
   });
 
   test('a home that cannot be resolved stays as reported', async () => {
@@ -30,6 +30,6 @@ describe('realHomeOf', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(home.current()).toBe('/home/kirin');
+    expect(home.current()).toBe('/home/sam');
   });
 });

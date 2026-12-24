@@ -55,7 +55,7 @@ function world() {
       },
     },
     clock,
-    deviceName: async deviceId => (deviceId === 'd1' ? 'Kirin’s phone' : undefined),
+    deviceName: async deviceId => (deviceId === 'd1' ? 'Sam’s phone' : undefined),
     stageId: () => `prs_${(++count).toString(16).padStart(24, '0')}` as PasteRuleStageId,
   });
   return { clock, made, settings, stages };
@@ -104,7 +104,7 @@ describe('PasteRuleStages', () => {
     const atMachine = await stages.stage(HOST, RULE);
     const unnamed = await stages.stage(LAPTOP, RULE);
 
-    should(fromPhone.rows.at(-1)).eql({ label: 'Staged', value: 'On Kirin’s phone, 2026-11-02 09:00 UTC' });
+    should(fromPhone.rows.at(-1)).eql({ label: 'Staged', value: 'On Sam’s phone, 2026-11-02 09:00 UTC' });
     should(atMachine.rows.at(-1)).eql({ label: 'Staged', value: 'At this machine, 2026-11-02 09:00 UTC' });
     should(unnamed.rows.at(-1)?.value).equal('On a paired device (…d2), 2026-11-02 09:00 UTC');
     should(fromPhone).match({ kind: 'rule', runsAnything: false });

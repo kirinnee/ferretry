@@ -143,7 +143,7 @@ describe('isDeniedPath', () => {
     should(isDeniedPath('.SSH/known_hosts')).be.true();
     should(isDeniedPath('.gnupg/pubring.kbx')).be.true();
     should(isDeniedPath('.password-store/mail.gpg')).be.true();
-    should(rootIsDenied('/home/kirin/.ssh')).be.true();
+    should(rootIsDenied('/home/sam/.ssh')).be.true();
   });
 
   it('should leave the folders a project keeps for itself', () => {
@@ -188,7 +188,7 @@ describe('isDeniedPath', () => {
 
   it('should deny the harness homes only directly in the home folder, and a repository keeps its own', () => {
     // Arrange
-    const home = '/home/kirin';
+    const home = '/home/sam';
     const inHome = { root: home, home };
     const inRepo = { root: `${home}/repo`, home };
 
@@ -226,18 +226,18 @@ describe('isDeniedPath', () => {
 describe('rootIsDenied', () => {
   it('should refuse a session root that is itself inside a denied directory', () => {
     // Arrange / Act / Assert
-    should(rootIsDenied('/home/kirin/repo/.git')).be.true();
-    should(rootIsDenied('/home/kirin/repo/node_modules/pkg')).be.true();
+    should(rootIsDenied('/home/sam/repo/.git')).be.true();
+    should(rootIsDenied('/home/sam/repo/node_modules/pkg')).be.true();
   });
 
   it('should refuse a session root whose own basename matches a secret pattern', () => {
     // Arrange / Act / Assert
-    should(rootIsDenied('/home/kirin/repo/.env')).be.true();
+    should(rootIsDenied('/home/sam/repo/.env')).be.true();
   });
 
   it('should accept an ordinary worktree root', () => {
     // Arrange / Act / Assert
-    should(rootIsDenied('/home/kirin/repo')).be.false();
+    should(rootIsDenied('/home/sam/repo')).be.false();
     should(rootIsDenied('/')).be.false();
   });
 });

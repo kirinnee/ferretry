@@ -36,9 +36,9 @@ class FakeFerrets implements Pick<FerretsApi, 'list' | 'stop'> {
 describe('FerretBudgetSessions', () => {
   const NOW = Date.parse('2026-10-30T12:00:00Z');
   const fleet = [
-    ferret({ id: 'a', login: 'liftoff', name: 'hadi' }),
-    ferret({ id: 'b', login: 'liftoff', state: 'stopped', stateAt: at('2026-10-30T10:00:00Z'), name: 'old' }),
-    ferret({ id: 'c', login: 'liftoff', state: 'stopped', stateAt: at('2026-10-20T10:00:00Z'), name: 'ancient' }),
+    ferret({ id: 'a', login: 'office', name: 'hadi' }),
+    ferret({ id: 'b', login: 'office', state: 'stopped', stateAt: at('2026-10-30T10:00:00Z'), name: 'old' }),
+    ferret({ id: 'c', login: 'office', state: 'stopped', stateAt: at('2026-10-20T10:00:00Z'), name: 'ancient' }),
     ferret({ id: 'd', login: 'home', state: 'idle', name: 'marin' }),
     ferret({ id: 'e', name: 'nologin' }),
   ];
@@ -50,8 +50,8 @@ describe('FerretBudgetSessions', () => {
 
     const t = (iso: string) => Date.parse(iso);
     should(actual).eql([
-      { id: 'a', login: 'liftoff', running: true, changedAtMs: t('2026-10-30T08:00:00Z') },
-      { id: 'b', login: 'liftoff', running: false, changedAtMs: t('2026-10-30T10:00:00Z') },
+      { id: 'a', login: 'office', running: true, changedAtMs: t('2026-10-30T08:00:00Z') },
+      { id: 'b', login: 'office', running: false, changedAtMs: t('2026-10-30T10:00:00Z') },
       { id: 'd', login: 'home', running: true, changedAtMs: t('2026-10-30T08:00:00Z') },
       { id: 'e', login: null, running: true, changedAtMs: t('2026-10-30T08:00:00Z') },
     ]);
@@ -60,7 +60,7 @@ describe('FerretBudgetSessions', () => {
   it('should name every login a ferret ever ran on, and say when that cannot be established', async () => {
     const timelines: Record<string, unknown> = {
       moved: {
-        first: 'liftoff',
+        first: 'office',
         changes: [{ at: at('2026-10-30T09:00:00Z'), login: 'home' }],
         transcripts: 1,
         launches: 2,
@@ -72,7 +72,7 @@ describe('FerretBudgetSessions', () => {
     });
     const sessions = new FerretBudgetSessions(ferrets as never);
 
-    should(await sessions.history('moved')).eql(['liftoff', 'home']);
+    should(await sessions.history('moved')).eql(['office', 'home']);
     should(await sessions.history('old')).be.undefined();
     should(await sessions.history('nobody')).be.undefined();
   });
@@ -96,17 +96,17 @@ describe('FerretBudgetSessions', () => {
   it('should list as live only the running ferrets whose login was asked about', async () => {
     const sessions = new FerretBudgetSessions(new FakeFerrets(fleet));
 
-    const actual = await sessions.live(new Set(['liftoff']));
+    const actual = await sessions.live(new Set(['office']));
 
-    should(actual).eql([{ id: 'a', name: 'hadi', agent: 'liftoff' }]);
+    should(actual).eql([{ id: 'a', name: 'hadi', agent: 'office' }]);
   });
 
   it('should find the ferret most recently active on a login, running or not', async () => {
     const sessions = new FerretBudgetSessions(new FakeFerrets(fleet));
 
-    const actual = await sessions.recent(new Set(['liftoff']));
+    const actual = await sessions.recent(new Set(['office']));
 
-    should(actual).eql({ id: 'b', name: 'old', agent: 'liftoff' });
+    should(actual).eql({ id: 'b', name: 'old', agent: 'office' });
     should(await sessions.recent(new Set(['nobody']))).be.undefined();
   });
 
@@ -114,12 +114,12 @@ describe('FerretBudgetSessions', () => {
     const ferrets = new FakeFerrets(fleet);
 
     await new FerretBudgetSessions(ferrets).stop(
-      { id: 'a', name: 'hadi', agent: 'liftoff' },
-      'login spend limit: "liftoff"',
+      { id: 'a', name: 'hadi', agent: 'office' },
+      'login spend limit: "office"',
     );
 
     // The reason reaches Ferrets, so the cause record reads the cap and not "stopped by client".
-    should(ferrets.stopped).eql([['a', 'polite', 'login spend limit: "liftoff"']]);
+    should(ferrets.stopped).eql([['a', 'polite', 'login spend limit: "office"']]);
   });
 });
 
@@ -153,9 +153,9 @@ describe('the pause records', () => {
     const store = new PausesStore(state as unknown as StatePort);
 
     should(await store.read()).eql({});
-    await store.write({ liftoff: HOLD });
+    await store.write({ office: HOLD });
 
-    should(await store.read()).eql({ liftoff: HOLD });
+    should(await store.read()).eql({ office: HOLD });
   });
 
   it('should refuse to read a damaged record of pauses as none', async () => {
@@ -176,8 +176,8 @@ describe('the pause records', () => {
     const told = new ToldStore(state as unknown as StatePort);
 
     should(await told.read()).eql([]);
-    await told.write(['liftoff|daily|2026-10-30T00:00:00.000Z']);
-    should(await told.read()).eql(['liftoff|daily|2026-10-30T00:00:00.000Z']);
+    await told.write(['office|daily|2026-10-30T00:00:00.000Z']);
+    should(await told.read()).eql(['office|daily|2026-10-30T00:00:00.000Z']);
 
     state.damaged = true;
     await told.read().then(

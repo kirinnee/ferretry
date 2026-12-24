@@ -16,7 +16,7 @@ afterEach(async () => {
 
 const SITE = 'https://market.example.org';
 const LIST = `${SITE}/v0.1/servers`;
-const NAMESPACE = 'io.github.kirin';
+const NAMESPACE = 'io.github.sam';
 
 /** A site is a folder of static files; the public web answers the one path, and refuses everything else. */
 function staticSite(files: Map<string, string>): { web: PublicWebPort; asked: string[] } {

@@ -97,7 +97,7 @@ describe('Registries contributes to the skills.row slot Skills offers', () => {
 
   it('names the machine by the paired list when this browser is paired with it', async () => {
     const { Panel } = panelOn(withInstall([]));
-    const paired = { daemon: 'alpha', machine: 'kirin-box', deviceId: 'd', address: 'https://daemon.test' };
+    const paired = { daemon: 'alpha', machine: 'studio-box', deviceId: 'd', address: 'https://daemon.test' };
     const list = { daemons: [paired], selected: null };
     const shell = { runtime: { daemons: { snapshot: () => list, subscribe: () => () => {} } } } as never;
     const view = await mount(
@@ -109,7 +109,7 @@ describe('Registries contributes to the skills.row slot Skills offers', () => {
     );
     await settleUntil(() => q('[data-row-more]') !== null, 'the ⋯', interact);
     await openMenuOf('ocr');
-    expect(menuLabels()[0]).toContain('kirin-box');
+    expect(menuLabels()[0]).toContain('studio-box');
     await view.unmount();
   });
 

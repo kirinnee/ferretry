@@ -436,7 +436,7 @@ const me = (registryId: string) => ({
   label: 'Alice',
   daemonId: publisher.daemonId,
   daemonName: 'Studio',
-  registries: [{ registryId, name: "Kirin's registry", revision: 1 }],
+  registries: [{ registryId, name: "Sam's registry", revision: 1 }],
   carriers: [],
   unlockExpiresAt: '2026-11-30T10:00:00.000Z',
   passkeys: 1,

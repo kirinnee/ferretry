@@ -29,7 +29,7 @@ const FERRETS: readonly FerretSummary[] = [
   }),
   ferretSummary('maryah-1', {
     name: 'maryah',
-    title: 'Diene work',
+    title: 'Meadow work',
     folder: '/work/home-manager',
     mode: 'auto',
     state: 'idle',
@@ -125,12 +125,12 @@ describe('the ferret list as a column', () => {
     });
     const root = await draw(listDaemon([...FERRETS, taskless]));
     const row = (id: string) => must(root.querySelector(`[data-sbar-session="${id}"]`), id);
-    expect(row('maryah-1').querySelector('.fy-sbar__name')?.textContent).toBe('Diene work');
+    expect(row('maryah-1').querySelector('.fy-sbar__name')?.textContent).toBe('Meadow work');
     expect(row('maryah-1').querySelector('[data-sbar-ferret]')).toBeNull();
     expect(row('taskless-1').querySelector('.fy-sbar__name')?.textContent).toBe('ferretry');
     expect(row('taskless-1').querySelector('[data-sbar-ferret]')).toBeNull();
     expect(row('taskless-1').textContent).not.toContain('Pim');
-    expect(row('maryah-1').getAttribute('title')).toContain('Diene work — Maryah');
+    expect(row('maryah-1').getAttribute('title')).toContain('Meadow work — Maryah');
   });
 
   it('S-0405 hides stopped ferrets until "Show stopped" is switched on in the ⋯ menu, and says how many it is hiding', async () => {

@@ -34,7 +34,7 @@ async function world(
   const disk = options.disk ?? {};
   const preview: MakeSitePreview = {
     registryId: REGISTRY_ID,
-    namespace: 'io.github.kirin',
+    namespace: 'io.github.sam',
     files: await withLedger(),
     leftOut: options.leftOut ?? [],
     servers: 1,
@@ -72,7 +72,7 @@ async function world(
   });
   return { controller, calls, out, diagnostics, written, ensured };
 }
-const base = { namespace: 'io.github.kirin', out: '/out', yes: true } as const;
+const base = { namespace: 'io.github.sam', out: '/out', yes: true } as const;
 
 describe('fy registry site', () => {
   test('prints every file in full, writes them into the folder, and says nothing was uploaded', async () => {
@@ -134,7 +134,7 @@ describe('fy registry site', () => {
   test('says what is missing before it asks the daemon anything', async () => {
     const w = await world();
     await expect(w.controller.make(registry().name, { out: '/out' })).rejects.toThrow('--namespace');
-    await expect(w.controller.make(registry().name, { namespace: 'io.github.kirin' })).rejects.toThrow('--out');
+    await expect(w.controller.make(registry().name, { namespace: 'io.github.sam' })).rejects.toThrow('--out');
     await expect(
       w.controller.make(registry().name, { namespace: 'io.modelcontextprotocol.x', out: '/out' }),
     ).rejects.toThrow(/--namespace: /u);
@@ -145,7 +145,7 @@ describe('fy registry site', () => {
     const sent: unknown[] = [];
     const preview = {
       registryId: REGISTRY_ID,
-      namespace: 'io.github.kirin',
+      namespace: 'io.github.sam',
       files: [{ path: 'v0.1/servers', text: '{}' }],
       leftOut: [],
       servers: 0,
@@ -157,10 +157,8 @@ describe('fy registry site', () => {
         return preview as never;
       },
     });
-    expect(await gateway.preview({ registryId: REGISTRY_ID, namespace: 'io.github.kirin' })).toEqual(preview as never);
-    expect(sent).toEqual([
-      ['POST /v1/registry-site/preview', { registryId: REGISTRY_ID, namespace: 'io.github.kirin' }],
-    ]);
-    await expect(gateway.preview({ registryId: 'x', namespace: 'io.github.kirin' })).rejects.toThrow();
+    expect(await gateway.preview({ registryId: REGISTRY_ID, namespace: 'io.github.sam' })).toEqual(preview as never);
+    expect(sent).toEqual([['POST /v1/registry-site/preview', { registryId: REGISTRY_ID, namespace: 'io.github.sam' }]]);
+    await expect(gateway.preview({ registryId: 'x', namespace: 'io.github.sam' })).rejects.toThrow();
   });
 });

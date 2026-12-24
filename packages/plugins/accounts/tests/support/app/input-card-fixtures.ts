@@ -14,7 +14,7 @@ export const savedTwo = (over: Partial<Record<keyof InputSaved, unknown>> = {}):
       {
         id: 'GITHUB',
         label: 'GitHub',
-        username: 'kirinnee',
+        username: 'sam-oss',
         fills: 'totp',
         matched: true,
         signIn: 'si_0000000000000001',
@@ -38,7 +38,7 @@ export const savedPrimary = (id: 'GITHUB' | 'GITHUB_WORK' = 'GITHUB'): InputSave
       {
         id: 'GITHUB',
         label: 'GitHub',
-        username: 'kirinnee',
+        username: 'sam-oss',
         fills: 'totp',
         matched: true,
         signIn: 'si_0000000000000001',

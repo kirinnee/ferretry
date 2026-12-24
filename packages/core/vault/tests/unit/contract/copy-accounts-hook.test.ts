@@ -30,7 +30,7 @@ describe('the hook’s name and narrowing', () => {
 describe('the rows', () => {
   it('accepts a copyable account named by its handle, with or without a seed', () => {
     const rows = CopyAccountRowsSchema.parse([
-      { id: 'GITHUB', title: 'GitHub · kirin', seed: true },
+      { id: 'GITHUB', title: 'GitHub · sam', seed: true },
       { id: 'GOOGLE_2', title: 'Google', seed: false },
     ]);
     expect(rows.map(row => row.id)).toEqual(['GITHUB', 'GOOGLE_2']);

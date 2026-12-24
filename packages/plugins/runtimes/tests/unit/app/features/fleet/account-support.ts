@@ -364,9 +364,9 @@ export const DATA: MachineData = {
 export const APPLIED = { outcome: 'executed', executor: 'setup', summary: 'Done.' };
 
 /** The R3-M1 file, planted where the fleet needs a directory: the apply fails after the runtime's file landed. */
-export const LANDED_FILE = '/home/kirin/.ferretry/config/runtimes/claude-work.yaml';
-export const UNRESTORED_PATH = '/home/kirin/.ferretry/fleet/homes/rt-1/settings.json';
-export const BACKUP_PATH = '/home/kirin/.ferretry/fleet/homes/rt-1/settings.json.bak';
+export const LANDED_FILE = '/home/sam/.ferretry/config/runtimes/claude-work.yaml';
+export const UNRESTORED_PATH = '/home/sam/.ferretry/fleet/homes/rt-1/settings.json';
+export const BACKUP_PATH = '/home/sam/.ferretry/fleet/homes/rt-1/settings.json.bak';
 
 /** A 200 answer: the daemon applied the change, the fleet apply failed and was put back, the file stayed. */
 export const ROLLED_BACK = {
@@ -399,7 +399,7 @@ export const COMMITTED = {
     result: {
       accountCount: 1,
       operationCount: 1,
-      manifestPath: '/home/kirin/.ferretry/fleet/manifest.json',
+      manifestPath: '/home/sam/.ferretry/fleet/manifest.json',
       prunedWrappers: [],
       sharedHistory: [],
     },

@@ -133,7 +133,7 @@ describe('the input routes', () => {
 
 describe('the digests a card carries', () => {
   it('I107 should digest a prompt line under a key held by this process, never as a plain sha-256', () => {
-    const line = '[sudo] password for kirin:';
+    const line = '[sudo] password for sam:';
 
     should(digestLine(line)).equal(digestLine(line));
     should(digestLine(line)).not.equal(createHash('sha256').update(line).digest('hex'));

@@ -186,7 +186,7 @@ export async function phoneWorld(options: WorldOptions = {}) {
         told.push({ ferret, approvalId, message });
       },
     },
-    hostName: 'kirin-box.local',
+    hostName: 'studio-box.local',
   });
   return {
     service,

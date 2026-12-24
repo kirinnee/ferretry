@@ -48,7 +48,7 @@ const arrival = params.get('arrival') ?? 'link';
 // A stand-in daemon that keeps the name typed while pairing, as the real one does (the REAL Access half and host are
 // proved in `tests/integration/daemon/pairing/pair-machine-name.test.ts`; here the screen is what is under test). What it
 // was sent and the passkey it was asked to create are left on `window.__pairScene` for the browser test to read.
-const HOST_NAME = 'kirin-workstation';
+const HOST_NAME = 'sam-workstation';
 const pairScene = { sent: [] as { deviceName: string }[], created: [] as unknown[] };
 (window as unknown as { __pairScene: typeof pairScene }).__pairScene = pairScene;
 const daemonName = HOST_NAME;

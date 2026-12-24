@@ -86,7 +86,7 @@ describe('permissions line', () => {
 });
 
 describe('worktrees', () => {
-  const project = { id: '1aa862ca-0000-4000-8000-000000000000', name: 'Nitroso' };
+  const project = { id: '1aa862ca-0000-4000-8000-000000000000', name: 'Lantern' };
   it('names the project’s folder under the managed root', () => {
     expect(worktreeRootOf('/home/k/.ferretry-worktrees/', project)).toBe(
       '/home/k/.ferretry-worktrees/1aa862ca-0000-4000-8000-000000000000/',

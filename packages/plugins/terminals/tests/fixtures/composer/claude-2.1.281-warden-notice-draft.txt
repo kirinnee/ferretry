@@ -16,7 +16,7 @@
   another ferret (`fy task assign F91 <ferret>`), or drop it (`fy task drop
   F91 --reason "<why>"`).
 ────────────────────────────────────────────────────────────────────────────────
-  👤 kirinnee97 │ 🤖 Opus 5.5 │ 📂 ferretry
+  👤 sam-oss-97 │ 🤖 Opus 5.5 │ 📂 ferretry
   ⏱ 35m │ 📊 51% (510k/1M) │ 💰 $7.67
   ⏳ 5h 18% │ 📅 wk 63%
   ⏵⏵ bypass permissions on (shift+tab to cycle)

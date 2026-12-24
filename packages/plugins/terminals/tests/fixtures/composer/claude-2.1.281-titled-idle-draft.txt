@@ -7,7 +7,7 @@
 ❯ before contiuing, i need to know -- for OCI's warpstream agent -- say they
   need to talk to OOS (OCI's s3), where do i get the permission?
 ──────────────────────────────────────────────────────────────────────────────────
-  👤 kirinnee97 │ 🤖 Opus 5.5 (1M context) │ 📂 exp
+  👤 sam-oss-97 │ 🤖 Opus 5.5 (1M context) │ 📂 exp
   📊 0% (0/1M)
   ⏵⏵ bypass permissions on (shift+tab to cycle)
   tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reat…

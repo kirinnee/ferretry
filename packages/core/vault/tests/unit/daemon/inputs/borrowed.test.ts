@@ -76,9 +76,9 @@ describe('the account a sign-in card offers first', () => {
       },
     };
 
-    const inWork = chosenSignIn('github.com', two, { folder: '/home/kirin/work/api', home: '/home/kirin', defaults });
-    const inOss = chosenSignIn('github.com', two, { folder: '/home/kirin/work/oss/x', home: '/home/kirin', defaults });
-    const elsewhere = chosenSignIn('github.com', two, { folder: '/srv/app', home: '/home/kirin', defaults });
+    const inWork = chosenSignIn('github.com', two, { folder: '/home/sam/work/api', home: '/home/sam', defaults });
+    const inOss = chosenSignIn('github.com', two, { folder: '/home/sam/work/oss/x', home: '/home/sam', defaults });
+    const elsewhere = chosenSignIn('github.com', two, { folder: '/srv/app', home: '/home/sam', defaults });
 
     should(inWork).eql({ signIn: 'si_00000000000000a1', why: 'folder' });
     should(inOss).eql({ signIn: 'si_00000000000000b1', why: 'folder' });
@@ -89,17 +89,17 @@ describe('the account a sign-in card offers first', () => {
     const defaults = {
       folders: {
         '~': { 'github.com': 'WORK' },
-        '/home/kirin/../root': { 'github.com': 'WORK' },
+        '/home/sam/../root': { 'github.com': 'WORK' },
         'relative/path': { 'github.com': 'WORK' },
       },
     };
 
-    should(chosenSignIn('github.com', two, { folder: '/home/kirin/x', defaults })).be.undefined();
-    should(chosenSignIn('github.com', two, { folder: '/home/kirin/x', home: '/home/kirin', defaults })).eql({
+    should(chosenSignIn('github.com', two, { folder: '/home/sam/x', defaults })).be.undefined();
+    should(chosenSignIn('github.com', two, { folder: '/home/sam/x', home: '/home/sam', defaults })).eql({
       signIn: 'si_00000000000000a1',
       why: 'folder',
     });
-    should(chosenSignIn('github.com', two, { folder: '../escape', home: '/home/kirin', defaults })).be.undefined();
+    should(chosenSignIn('github.com', two, { folder: '../escape', home: '/home/sam', defaults })).be.undefined();
     should(chosenSignIn('github.com', two, { folder: '/x', defaults: {} })).be.undefined();
   });
 
@@ -167,7 +167,7 @@ describe('the words a card is given', () => {
   it('should keep a single line of plain text from oneLine: no line break, tab or hidden character', () => {
     const line = oneLine(10);
 
-    should(line.safeParse('  kirin  ').data).equal('kirin');
+    should(line.safeParse('  sam  ').data).equal('sam');
     for (const bad of ['two\nlines', 'a\tb', 'zero​width', '', 'x'.repeat(11)])
       should(line.safeParse(bad).success).be.false();
   });

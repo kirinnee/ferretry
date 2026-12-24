@@ -261,7 +261,7 @@ export function processWorld(options: ProcessWorldOptions = {}) {
     redactor: options.redaction ?? redactor,
     history,
     clock: { nowMs: () => clock.now },
-    refusedOutputRoots: options.refusedOutputRoots ?? ['/home/kirin/.ferretry'],
+    refusedOutputRoots: options.refusedOutputRoots ?? ['/home/sam/.ferretry'],
   });
   return { service, panes, tree, provenance, files, signals, transcript, redactor, history, clock };
 }

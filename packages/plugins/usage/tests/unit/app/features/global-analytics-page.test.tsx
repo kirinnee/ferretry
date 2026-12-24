@@ -92,7 +92,7 @@ const daemonA = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'https://a.exa
 const daemonB = daemonConnection({ daemonId: 'daemon-b', baseUrl: 'https://b.example.test', deviceId: 'token-b' });
 const MACHINES = [
   { connection: daemonA, name: 'studio-mac' },
-  { connection: daemonB, name: 'kirin-box' },
+  { connection: daemonB, name: 'studio-box' },
 ];
 const NOW = () => new Date('2026-10-16T12:00:00Z');
 
@@ -150,7 +150,7 @@ describe('AnalyticsOverviewPage', () => {
     expect(output).toContain('Busiest day');
     expect(output).toContain('Equivalent API cost per day');
     for (const split of ['By model', 'By runtime', 'By machine', 'By project']) expect(output).toContain(split);
-    expect(output).toContain('kirin-box');
+    expect(output).toContain('studio-box');
     const rows = renderer.root.findAll(node => node.type === 'a' && node.props['data-top-session'] !== undefined);
     expect(rows.map(row => row.props['data-top-session'])).toEqual(['root', 'free', 'hadi', 'small-0', 'small-1']);
     expect(rows[0]?.props.href).toBe('/d/daemon-a/ferrets/root/chat');
@@ -318,7 +318,7 @@ describe('AnalyticsOverviewPage', () => {
     });
     await settle();
     expect(text(failing)).toContain(
-      'kirin-box did not answer: Insights index is unavailable while the daemon catches up (503). Its sessions are not included.',
+      'studio-box did not answer: Insights index is unavailable while the daemon catches up (503). Its sessions are not included.',
     );
     expect(text(failing)).toContain('1 of 2 machines');
   });
@@ -457,7 +457,7 @@ describe('one query across every machine', () => {
     const answer = await askEveryMachine(
       [
         { connection: daemonA, name: 'old-build' },
-        { connection: daemonB, name: 'kirin-box' },
+        { connection: daemonB, name: 'studio-box' },
         { connection: daemonC, name: 'studio-mac' },
       ],
       async (daemon, query) =>
@@ -484,7 +484,7 @@ describe('one query across every machine', () => {
       '{}',
     );
     expect(rowsOf(partial.response)).toHaveLength(1);
-    expect(partial.failed.map(outcome => `${outcome.machine.name}: ${outcome.error}`)).toEqual(['kirin-box: gone']);
+    expect(partial.failed.map(outcome => `${outcome.machine.name}: ${outcome.error}`)).toEqual(['studio-box: gone']);
 
     // An older build answering another shape is that machine's failure, not the end of the result.
     const mixed = await askEveryMachine(
@@ -494,7 +494,7 @@ describe('one query across every machine', () => {
       '{}',
     );
     expect(rowsOf(mixed.response).map(row => row.id)).toEqual(['a']);
-    expect(mixed.failed[0]?.machine.name).toBe('kirin-box');
+    expect(mixed.failed[0]?.machine.name).toBe('studio-box');
     expect(mixed.failed[0]?.error).toStartWith('its answer cannot be merged with the others (');
     expect(mixed.daemonOf('a')).toBe(daemonA.daemonId);
 
@@ -509,7 +509,7 @@ describe('one query across every machine', () => {
         },
         'dead',
       ),
-    ).rejects.toThrow('studio-mac: daemon-a down. kirin-box: daemon-b down.');
+    ).rejects.toThrow('studio-mac: daemon-a down. studio-box: daemon-b down.');
     // One machine: its reason alone, as it said it — there is no other machine to tell it apart from.
     await expect(
       askEveryMachine(

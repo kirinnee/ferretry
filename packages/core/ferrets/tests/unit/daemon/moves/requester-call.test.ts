@@ -10,9 +10,9 @@ import { inventoryProcesses, type ProcRow } from '../../../../daemon/lib/moves/p
 import { requesterCall } from '../../../../daemon/lib/moves/requester-call.ts';
 
 const PIPELINE =
-  "fy ferret move gustavo --agent claude-llm3 2>&1 | grep -v direnv | grep -v '\\[safe\\]' | grep -E '✖|refused'";
+  "fy ferret move gustavo --agent claude-team3 2>&1 | grep -v direnv | grep -v '\\[safe\\]' | grep -E '✖|refused'";
 const wrap = (payload: string): string =>
-  "/usr/bin/zsh -c source /home/kirin/.ferretry/fleet/homes/h/shell-snapshots/snapshot-zsh-1-ab.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB 2>/dev/null || true && eval '" +
+  "/usr/bin/zsh -c source /home/sam/.ferretry/fleet/homes/h/shell-snapshots/snapshot-zsh-1-ab.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB 2>/dev/null || true && eval '" +
   payload.replaceAll("'", `'"'"'`) +
   "' < /dev/null && pwd -P >| /tmp/claude-99ff-cwd";
 
@@ -36,7 +36,7 @@ const selfMoveRows: readonly ProcRow[] = [
   row(200, PANE, 'claude --resume x', 5000),
   row(300, 200, wrap(PIPELINE)),
   row(310, 300, wrap(PIPELINE)), // the pipeline's subshell: same argv, a fork of the tool shell
-  row(320, 310, 'fy ferret move gustavo --agent claude-llm3'),
+  row(320, 310, 'fy ferret move gustavo --agent claude-team3'),
   row(321, 310, 'ugrep -v direnv'),
   row(322, 310, 'ugrep -v \\[safe\\]'),
   row(323, 310, 'ugrep -E ✖|refused'),
@@ -147,7 +147,7 @@ describe('what may stand between the `fy` process and its tool shell', () => {
       row(200, PANE, 'claude --resume x', 5000),
       row(300, 200, wrap('bash slot-watch.sh')),
       row(310, 300, 'bash slot-watch.sh', 900),
-      row(320, 310, 'fy ferret move me --agent claude-llm3'),
+      row(320, 310, 'fy ferret move me --agent claude-team3'),
     ];
     const { processes } = observe(rows) as { processes: readonly ProcessInfo[] };
 
@@ -172,7 +172,7 @@ describe('what may stand between the `fy` process and its tool shell', () => {
         row(200, PANE, 'claude --resume x', 5000),
         row(300, 200, wrap('x')),
         row(310, 300, between, 900),
-        row(320, 310, 'fy ferret move me --agent claude-llm3'),
+        row(320, 310, 'fy ferret move me --agent claude-team3'),
       ];
       const { processes } = observe(rows) as { processes: readonly ProcessInfo[] };
       should(requesterCall(processes, 320)).deepEqual([]);
@@ -184,13 +184,13 @@ describe('what may stand between the `fy` process and its tool shell', () => {
       row(200, PANE, 'claude --resume x', 5000),
       row(300, 200, wrap('fy ferret move me | tail')),
       row(310, 300, wrap('fy ferret move me | tail')),
-      row(320, 310, 'fy ferret move me --agent claude-llm3'),
+      row(320, 310, 'fy ferret move me --agent claude-team3'),
     ];
     const dashC = [
       row(200, PANE, 'claude --resume x', 5000),
       row(300, 200, wrap('sh -c "fy ferret move me"')),
       row(310, 300, 'sh -c fy ferret move me'),
-      row(320, 310, 'fy ferret move me --agent claude-llm3'),
+      row(320, 310, 'fy ferret move me --agent claude-team3'),
     ];
     for (const rows of [forked, dashC]) {
       const { processes } = observe(rows) as { processes: readonly ProcessInfo[] };
@@ -224,7 +224,7 @@ describe('the report carries whose turn it is to the gate', () => {
 });
 
 describe('requesterCall — what else the chain shells were doing', () => {
-  const chain = (payload: string, call = 'fy ferret move me --agent claude-llm3'): readonly ProcRow[] => [
+  const chain = (payload: string, call = 'fy ferret move me --agent claude-team3'): readonly ProcRow[] => [
     row(200, PANE, 'claude --resume x', 5000),
     row(300, 200, wrap(payload)),
     row(320, 300, call),

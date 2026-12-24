@@ -31,7 +31,7 @@ function world() {
   const vault = new NamedSealedDocuments();
   const { sealed, cipher } = vaultSealedStore(vault.open(undefined, undefined));
   const values = new AccountVault(index, sealed, cipher);
-  const directory = new AccountDirectory(index, sealed, cipher, CLOCK, { hostName: 'kirin-box', seals: values });
+  const directory = new AccountDirectory(index, sealed, cipher, CLOCK, { hostName: 'studio-box', seals: values });
   return { index, vault, values, directory };
 }
 
@@ -181,7 +181,7 @@ describe('the account store over the Vault', () => {
         throw new Error(`EIO reading ${PASSWORD}`);
       },
     });
-    const directory = new AccountDirectory(new MemoryLoginIndex(), sealed, cipher, CLOCK, { hostName: 'kirin-box' });
+    const directory = new AccountDirectory(new MemoryLoginIndex(), sealed, cipher, CLOCK, { hostName: 'studio-box' });
     const refused = await directory.list().catch((error: unknown) => error as { failure?: string; message: string });
     should(refused).match({ failure: 'unreadable' });
     should(String((refused as { message: string }).message)).not.containEql(PASSWORD);

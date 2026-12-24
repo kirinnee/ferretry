@@ -396,7 +396,7 @@ describe('SharedDraftStreamHandler', () => {
   it("tells each composer where the owner's OTHER devices are typing, never its own, and when one closes", async () => {
     // Arrange
     const { open } = world();
-    const phone = await open({ peer: 'phone', author: 'device:phone', device: 'Kirin’s iPhone' });
+    const phone = await open({ peer: 'phone', author: 'device:phone', device: 'Sam’s iPhone' });
     const laptop = await open({ peer: 'laptop', author: 'device:laptop', device: 'Desktop (Chrome)' });
 
     // Act
@@ -407,7 +407,7 @@ describe('SharedDraftStreamHandler', () => {
 
     // Assert
     should(laptop.downstream.frames.filter(frame => frame.kind !== 'snapshot')).deepEqual([
-      { kind: 'presence', peer: 'phone', device: 'Kirin’s iPhone', typing: true, selection: [3, 3] },
+      { kind: 'presence', peer: 'phone', device: 'Sam’s iPhone', typing: true, selection: [3, 3] },
       { kind: 'left', peer: 'phone' },
     ]);
     should(phone.downstream.frames.filter(frame => frame.kind === 'presence')).deepEqual([

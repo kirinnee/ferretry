@@ -58,7 +58,7 @@ const agreeingPreview = (change: Record<string, unknown> = {}, itemId: string = 
     provenance: {
       ...base.provenance,
       publisher: identity.daemonId,
-      registryName: "Kirin's registry",
+      registryName: "Sam's registry",
       itemId,
       kind: entry.kind,
       name: entry.name,
@@ -298,7 +298,7 @@ describe('the review and the install', () => {
     await pickRuntime();
     await answer('[data-registry-preview]');
     const confirm = q('[data-registry-confirm]')?.textContent ?? '';
-    expect(confirm).toContain("Kirin's registry · kirin-box");
+    expect(confirm).toContain("Sam's registry · studio-box");
     expect(confirm).toContain('Into');
     expect(confirm).toContain('replaces version 2');
     expect(confirm).toContain('This is older than the one you have.');

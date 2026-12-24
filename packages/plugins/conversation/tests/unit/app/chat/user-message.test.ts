@@ -135,14 +135,14 @@ describe('readUserMessage', () => {
   });
 
   test("reads Ferretry's own turn pointer as a hand-off, never as the person's words", () => {
-    const pointer = turnFileInstruction('/home/kirin/.ferretry/state/sessions/s1/turns/turn-008.md');
+    const pointer = turnFileInstruction('/home/sam/.ferretry/state/sessions/s1/turns/turn-008.md');
     expect(readUserMessage(pointer)).toEqual({
       kind: 'handoff',
       pointer: {
         kind: 'turn',
         name: 'turn-008',
         turn: 8,
-        path: '/home/kirin/.ferretry/state/sessions/s1/turns/turn-008.md',
+        path: '/home/sam/.ferretry/state/sessions/s1/turns/turn-008.md',
       },
       text: pointer,
     });

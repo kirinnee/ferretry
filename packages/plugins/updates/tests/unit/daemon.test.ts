@@ -43,9 +43,9 @@ function serviceWith(launched: string[], midTurn = 0, checks = true): DaemonUpda
       facts: async () => ({
         product: 'ferretry',
         compiled: true,
-        launchedPath: '/home/kirin/.local/bin/fyd',
-        resolvedPath: '/home/kirin/.local/bin/fyd',
-        homeDirectory: '/home/kirin',
+        launchedPath: '/home/sam/.local/bin/fyd',
+        resolvedPath: '/home/sam/.local/bin/fyd',
+        homeDirectory: '/home/sam',
         platform: 'linux',
       }),
     },

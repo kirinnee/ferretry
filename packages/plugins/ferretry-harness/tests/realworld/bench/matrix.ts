@@ -17,7 +17,7 @@ export const fullMatrix = (): readonly Cell[] => MODES.flatMap(mode => LOGIN_KIN
 
 /**
  * The real matrix runs only when FY_REALWORLD=1, and each login kind only when the owner NAMED a runtime for it:
- * `FY_BENCH_RUNTIMES="anthropic-api=claude-llm1,deepseek-api=ds-key"` (personal logins only). The value is a runtime
+ * `FY_BENCH_RUNTIMES="anthropic-api=claude-team1,deepseek-api=ds-key"` (personal logins only). The value is a runtime
  * NAME; no credential ever passes through here.
  */
 export function parseRuntimes(raw: string | undefined): ReadonlyMap<LoginKind, string> {

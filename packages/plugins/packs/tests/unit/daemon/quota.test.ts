@@ -133,7 +133,7 @@ describe('quotaReason', () => {
     );
 
     // Act + Assert
-    should(quotaReason('claude-kirin', quota, NOW)).equal('claude-kirin, 91% of the week used, resets 18:00Z');
+    should(quotaReason('claude-sam', quota, NOW)).equal('claude-sam, 91% of the week used, resets 18:00Z');
     should(quotaReason('claude-x', { state: 'unknown', windows: [], summary: 'not measured' })).equal(
       'claude-x, not measured',
     );

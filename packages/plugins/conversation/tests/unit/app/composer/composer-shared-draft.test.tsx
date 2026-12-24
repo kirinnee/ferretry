@@ -106,7 +106,7 @@ describe('the composer, sharing its draft', () => {
     element.selectionEnd = 5;
 
     // Act — the phone types "oh " at the start, and says it is typing.
-    stream.push({ kind: 'presence', peer: 'p', device: 'Kirin’s iPhone', typing: true });
+    stream.push({ kind: 'presence', peer: 'p', device: 'Sam’s iPhone', typing: true });
     stream.push({
       kind: 'edit',
       applied: { generation: 'g', epoch: 0, rev: 2, text: ['oh ', 11], add: [], remove: [] },
@@ -121,7 +121,7 @@ describe('the composer, sharing its draft', () => {
     const hint = byData(view, 'data-composer-presence');
     expect(hint).toHaveLength(1);
     expect(((hint[0]?.props.children ?? []) as unknown[]).filter(child => typeof child === 'string')).toEqual([
-      'also typing on Kirin’s iPhone',
+      'also typing on Sam’s iPhone',
     ]);
     run(() => view.unmount());
   });

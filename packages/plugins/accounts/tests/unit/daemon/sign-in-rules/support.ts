@@ -29,7 +29,7 @@ export const SUDO = 'si_00000000000000a2' as SignInId;
 export const VIA_GOOGLE = 'si_00000000000000a3' as SignInId;
 export const UNTAPPED = 'si_00000000000000a4' as SignInId;
 const IDENTITY = '0123456789abcdef';
-export const USERNAME = 'kirin-UNIQUE-username';
+export const USERNAME = 'sam-UNIQUE-username';
 export const T = '2026-10-01T00:00:00.000Z';
 
 export const HOST_OWNER: PasteRuleCaller = { kind: 'owner', actor: { kind: 'host' } };
@@ -89,7 +89,7 @@ export const signIn = (overrides: Partial<SignInSummary> = {}): SignInSummary =>
     ...overrides,
   }) as unknown as SignInSummary;
 
-/** GitHub (eligible), sudo on kirin-box, a sign-in via Google, and one the owner never tapped in. */
+/** GitHub (eligible), sudo on studio-box, a sign-in via Google, and one the owner never tapped in. */
 export const listing = (): { accounts: AccountSummary[]; signIns: SignInSummary[]; keys: Map<string, string> } => ({
   accounts: [account(), account({ id: 'SUDO' as AccountId, label: 'sudo', username: undefined } as never)],
   signIns: [
@@ -97,8 +97,8 @@ export const listing = (): { accounts: AccountSummary[]; signIns: SignInSummary[
     signIn({
       id: SUDO,
       account: 'SUDO' as AccountId,
-      place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
-      observed: [{ ...tappedFact('sudo@kirin-box'), surface: 'terminal' }],
+      place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
+      observed: [{ ...tappedFact('sudo@studio-box'), surface: 'terminal' }],
     } as never),
     signIn({ id: VIA_GOOGLE, method: { kind: 'google', via: 'GOOGLE' as AccountId } } as never),
     signIn({ id: UNTAPPED, place: { kind: 'site', domains: ['gitlab.com'], match: [] }, observed: [] } as never),

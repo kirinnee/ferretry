@@ -42,11 +42,11 @@ describe('marketplace API boundary', () => {
   it('previews the registry without any save call and rejects an invalid namespace', async () => {
     const preview = await sitePreview();
     const read = recorder(preview);
-    expect(await previewSite(read.client, { registryId: REGISTRY, namespace: ' io.github.kirin ' })).toEqual(preview);
+    expect(await previewSite(read.client, { registryId: REGISTRY, namespace: ' io.github.sam ' })).toEqual(preview);
     expect(read.calls[0]?.path).toBe('/v1/registry-site/preview');
     expect(JSON.parse(String(read.calls[0]?.init?.body))).toEqual({
       registryId: REGISTRY,
-      namespace: 'io.github.kirin',
+      namespace: 'io.github.sam',
     });
     await expect(
       previewSite(read.client, { registryId: REGISTRY, namespace: 'io.modelcontextprotocol.bad' }),

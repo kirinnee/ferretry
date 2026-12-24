@@ -21,7 +21,7 @@ export const rawRow = (overrides: Partial<AnalyticsRawSession> & { readonly id: 
   mode: 'auto',
   status: 'completed',
   label: 'Flaky test fix',
-  cwd: '/home/kirin/Workspace/ferretry',
+  cwd: '/home/sam/Workspace/ferretry',
   parent: null,
   tree: null,
   day: '2026-10-13',

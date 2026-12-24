@@ -9,7 +9,7 @@ import {
 } from '../../../../app/chat/peer-delivery.ts';
 import type { ToolCall, TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 
-const TURN = '/home/kirin/.ferretry/state/sessions/s1/turns/turn-001.md';
+const TURN = '/home/sam/.ferretry/state/sessions/s1/turns/turn-001.md';
 
 const call = (name: string, input: unknown, result?: ToolCall['result'], key = 'k1'): ToolCall => ({
   key,

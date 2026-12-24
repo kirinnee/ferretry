@@ -86,7 +86,7 @@ const runnerPlugin = (runner: FakeRunner) =>
 /** The machine the halves ask about: `codex` is found and starts. */
 const spawnOf = async (name: string, args: readonly string[]) => {
   const done = (exitCode: number, stdout = '') => ({ exitCode, signal: null, stdout, stderr: '' });
-  if (name === 'printenv') return done(0, '/home/kirin\n');
+  if (name === 'printenv') return done(0, '/home/sam\n');
   if (name === 'uname') return done(0, 'Linux\n');
   if (name === 'which') return done(0, '/usr/local/bin/codex\n');
   if (args[0] === '--version') return done(0, 'codex-cli 0.164.0\n');

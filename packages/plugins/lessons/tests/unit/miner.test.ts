@@ -79,7 +79,7 @@ describe('the lesson miner (finding 6)', () => {
 
   // Today: packages/daemon/src/adapters/learning/miner.ts:134 (and lessons.ts:433 for a scan) starts the miner with the
   // configured agent as its runtime, whatever the name; nothing guesses a harness or a login from it.
-  it.each(['claude', 'codex', 'claude-llm2', 'gpt-6.1-sol'])(
+  it.each(['claude', 'codex', 'claude-team2', 'gpt-6.1-sol'])(
     'starts the miner on the runtime the agent names (%s), as today miner.ts:134',
     async agent => {
       const { subject, ferrets } = miner(run => `/fy-home/state/lessons/runs/${run}`);
@@ -92,10 +92,10 @@ describe('the lesson miner (finding 6)', () => {
   );
 
   it('starts a spawning run’s miner on the lessons.yaml agent as its runtime, as today miner.ts:134', async () => {
-    const { subject, ferrets } = miner(run => `/fy-home/state/lessons/runs/${run}`, 'claude-llm1');
+    const { subject, ferrets } = miner(run => `/fy-home/state/lessons/runs/${run}`, 'claude-team1');
     await subject.run(true);
     const [request] = ferrets.starts;
-    expect(request?.runtime).toBe('claude-llm1');
+    expect(request?.runtime).toBe('claude-team1');
     expect(request?.harness).toBeUndefined();
     expect(request?.login).toBeUndefined();
   });

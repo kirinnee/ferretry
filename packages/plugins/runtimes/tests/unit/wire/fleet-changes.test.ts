@@ -9,9 +9,9 @@ const account = (overrides: Record<string, unknown> = {}): Record<string, unknow
   id: ACCOUNT_ID,
   kind: 'claude-code',
   mode: 'interactive',
-  wrapper: 'claude-kirin',
-  home: 'claude-kirin',
-  displayName: 'Kirin',
+  wrapper: 'claude-sam',
+  home: 'claude-sam',
+  displayName: 'Sam',
   defaultModel: 'opus',
   models: [{ id: 'opus', available: true }],
   available: true,
@@ -139,7 +139,7 @@ describe('ApplyOutcomeSchema', () => {
     // Act — they mean different things to an operator and must never be flattened together.
     const actual = ApplyOutcomeSchema.safeParse({
       outcome: 'rollback-incomplete',
-      failedOperation: 'file /bin/claude-kirin',
+      failedOperation: 'file /bin/claude-sam',
       reason: 'disk is full',
       unrestored: [{ path: '/homes/one/memory.md', reason: 'changed', backup: '/homes/one/.backup' }],
       displaced: [{ path: '/homes/one/skills', movedTo: '/homes/one/.fy-fleet-displaced-abc' }],

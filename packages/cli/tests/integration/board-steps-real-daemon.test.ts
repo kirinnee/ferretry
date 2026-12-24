@@ -130,9 +130,9 @@ async function steps(daemon: RealDaemon, loops: boolean): Promise<string[]> {
     '--folder',
     scratch,
     '--builder',
-    'claude-llm1',
+    'claude-team1',
     '--reviewer',
-    'codex-llm1',
+    'codex-team1',
     '--lead',
     'fx-lead',
   ]);

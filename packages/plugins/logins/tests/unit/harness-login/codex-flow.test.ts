@@ -41,8 +41,8 @@ const USER_CODE = '0IER-FFQW6';
 
 const BASE = {
   flowId: 'flow-two',
-  loginId: 'codex-kirin' as LoginId,
-  identity: 'codex:kirin',
+  loginId: 'codex-sam' as LoginId,
+  identity: 'codex:sam',
   startedAt: '2026-08-19T10:00:00.000Z' as Instant,
   expiresAt: '2026-08-19T10:10:00.000Z' as Instant,
 } satisfies HarnessLoginFlowBase;
@@ -53,7 +53,7 @@ const PASTE = { code: 'pasted-TESTONLY' } as const;
 const failed: CodexLoginStage = {
   stage: 'failed',
   reason: 'this host’s codex did not offer a sign-in that can be driven from a browser',
-  remedy: 'run `fy login signin codex-kirin`',
+  remedy: 'run `fy login signin codex-sam`',
 };
 
 describe('Codex’s own login argv', () => {
@@ -301,7 +301,7 @@ describe('codexProjection', () => {
     const actual = codexProjection(BASE, failed);
 
     // Assert
-    should(actual).have.property('remedy', 'run `fy login signin codex-kirin`');
+    should(actual).have.property('remedy', 'run `fy login signin codex-sam`');
   });
 
   it('should have no state in which it awaits a pasted code', () => {

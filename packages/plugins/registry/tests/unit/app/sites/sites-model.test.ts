@@ -28,7 +28,7 @@ describe('the will-install list words', () => {
 
 describe('marketplace choices and words', () => {
   it('uses the contract namespace check, including the official namespace refusal', () => {
-    expect(namespaceProblem(' io.github.kirin ')).toBeNull();
+    expect(namespaceProblem(' io.github.sam ')).toBeNull();
     expect(namespaceProblem('io.modelcontextprotocol.tools')).toBe(
       'io.modelcontextprotocol is the official registry’s',
     );
@@ -37,8 +37,8 @@ describe('marketplace choices and words', () => {
     expect(namespaceProblem('hello world')).toContain('reverse-DNS');
   });
   it('quotes registry names safely and leaves an obvious folder placeholder', () => {
-    expect(siteCommand("Kirin's tools; echo nope", ' io.github.kirin ')).toBe(
-      "fy registry site 'Kirin'\\''s tools; echo nope' --namespace 'io.github.kirin' --out <folder>",
+    expect(siteCommand("Sam's tools; echo nope", ' io.github.sam ')).toBe(
+      "fy registry site 'Sam'\\''s tools; echo nope' --namespace 'io.github.sam' --out <folder>",
     );
     expect(() => siteCommand('Tools', 'io.modelcontextprotocol.bad')).toThrow();
   });

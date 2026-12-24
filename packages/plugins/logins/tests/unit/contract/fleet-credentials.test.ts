@@ -35,7 +35,7 @@ const view = {
   harness: 'claude-code',
   harnesses: ['claude-code', 'codex'],
   store: 'host',
-  email: 'kirin@example.com',
+  email: 'sam@example.com',
   label: 'work',
   needsLabel: false,
   sharedWithTerminal: true,
@@ -46,7 +46,7 @@ const view = {
   checkNow: { available: false, reason: 'A check is running now.' },
   signOut: {
     available: true,
-    sentence: 'Sign out of kirin@example.com (work)? This also signs out claude in your terminal on studio.',
+    sentence: 'Sign out of sam@example.com (work)? This also signs out claude in your terminal on studio.',
     runtimesAffected: 1,
     signsOutTerminal: true,
   },

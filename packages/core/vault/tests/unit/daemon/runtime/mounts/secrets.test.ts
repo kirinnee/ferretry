@@ -1838,7 +1838,7 @@ describe('the secret routes: copying accounts is the owner’s act (copy-account
         source,
         deviceCall(
           { claim: (() => true) as Claim },
-          { offer, names: [], accounts: { ids: ['github-kirin'], seeds: false } },
+          { offer, names: [], accounts: { ids: ['github-sam'], seeds: false } },
           offer.importId,
         ),
       ),

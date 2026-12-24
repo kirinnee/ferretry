@@ -46,7 +46,7 @@ function sighting(over: Partial<GrantSighting> = {}, listing?: Partial<GrantSigh
     sessionId: SESSION,
     facts,
     matchKey:
-      'matchKey' in over ? over.matchKey : facts.kind === 'page' ? new URL(facts.origin).host : 'sudo@kirin-box',
+      'matchKey' in over ? over.matchKey : facts.kind === 'page' ? new URL(facts.origin).host : 'sudo@studio-box',
     fields: LOGIN_FIELDS,
     listing: { accounts: [account()], signIns: [site()], ...listing },
     keys: new Map([['GITHUB' as AccountId, KEY]]),
@@ -274,7 +274,7 @@ describe('matchSignInGrant: every check holds or nothing is typed (one row per c
     const ticked = grant({
       fields: new Set(['username', 'password', 'totp']),
       factor: factor.id as SignInGrant['factor'],
-      accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint([factor]) },
+      accountPins: { id: 'GITHUB' as AccountId, username: 'sam-oss', factors: factorFingerprint([factor]) },
       pins: {
         placeKeys: ['github.com'],
         recipeVersion: undefined,
@@ -322,16 +322,16 @@ describe('matchSignInGrant: terminal rules are sudo, su or doas running setuid r
       surface: 'terminal',
       fields: new Set(['password']),
       pins: {
-        placeKeys: ['sudo@kirin-box'],
+        placeKeys: ['sudo@studio-box'],
         recipeVersion: undefined,
         // A rule pins the prompt the owner's own taps went into.
-        identities: [identityOf(terminal(), 'sudo@kirin-box') as string],
+        identities: [identityOf(terminal(), 'sudo@studio-box') as string],
       },
     });
   const sudoListing = {
-    signIns: [site({ place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } })],
+    signIns: [site({ place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' } })],
   };
-  const sudoSeen = (facts: TerminalFacts, matchKey = 'sudo@kirin-box'): GrantSighting =>
+  const sudoSeen = (facts: TerminalFacts, matchKey = 'sudo@studio-box'): GrantSighting =>
     sighting({ facts, matchKey, fields: [{ id: 'value', label: 'Password', sensitivity: 'secret' }] }, sudoListing);
 
   it('S124 should fill a proved, setuid-root sudo prompt in line mode with echo off', () => {
@@ -356,13 +356,13 @@ describe('matchSignInGrant: terminal rules are sudo, su or doas running setuid r
   ];
   for (const row of rows)
     it(`S124 I229 should not fill ${row.name}: ${row.reason}`, () => {
-      // The match key follows the PROVED program, so a renamed shell and passwd would not even be at sudo@kirin-box;
+      // The match key follows the PROVED program, so a renamed shell and passwd would not even be at sudo@studio-box;
       // the row still proves the checks behind it on their own.
       should(reasonOf(sudoGrant(), sudoSeen(row.facts))).equal(row.reason);
     });
 
   it('should not fill su or doas at a grant pinned to sudo, nor another machine’s sudo', () => {
-    should(reasonOf(sudoGrant(), sudoSeen(terminal({ program: 'su' }), 'su@kirin-box'))).equal('not-here');
+    should(reasonOf(sudoGrant(), sudoSeen(terminal({ program: 'su' }), 'su@studio-box'))).equal('not-here');
     should(reasonOf(sudoGrant(), sudoSeen(terminal(), 'sudo@other-box'))).equal('not-here');
     // An unproved program has no key at all.
     should(
@@ -385,7 +385,7 @@ describe('matchSignInGrant: terminal rules are sudo, su or doas running setuid r
     const seen = sighting(
       {
         facts: terminal(),
-        matchKey: 'sudo@kirin-box',
+        matchKey: 'sudo@studio-box',
         fields: [{ id: 'value', label: 'Username', sensitivity: 'plain' }],
       },
       sudoListing,
@@ -469,7 +469,7 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
     const rule = grant({
       fields: new Set(['username', 'password', 'totp']),
       factor: pinned.id,
-      accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint(factors) },
+      accountPins: { id: 'GITHUB' as AccountId, username: 'sam-oss', factors: factorFingerprint(factors) },
       pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: [codeIdentity] },
     });
     const seen = sighting(
@@ -487,7 +487,7 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
       grant({
         fields: new Set(['username', 'password', 'totp']),
         ...(factor === undefined ? {} : { factor: factor as SignInGrant['factor'] }),
-        accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint(factors) },
+        accountPins: { id: 'GITHUB' as AccountId, username: 'sam-oss', factors: factorFingerprint(factors) },
         pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: [codeIdentity] },
       });
     const seenWith = (factors: AccountSummary['factors']) =>
@@ -577,7 +577,7 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
     const factors = [key('tf_00000000000b', AT)];
     const codeRule = {
       ...withCode,
-      accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint(factors) },
+      accountPins: { id: 'GITHUB' as AccountId, username: 'sam-oss', factors: factorFingerprint(factors) },
     };
     // One code box outside the history: a match the ledger lets through ONLY as a join to this rule's password attempt,
     // and one that pins nothing.
@@ -614,7 +614,7 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
     const codeRule = grant({
       fields: new Set(['username', 'password', 'totp']),
       factor: 'tf_00000000000b' as SignInGrant['factor'],
-      accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint(factors) },
+      accountPins: { id: 'GITHUB' as AccountId, username: 'sam-oss', factors: factorFingerprint(factors) },
       pins: {
         placeKeys: ['github.com'],
         recipeVersion: undefined,

@@ -71,7 +71,7 @@ describe('FerretBoardResolver', () => {
 
   it('should answer none for a folder that stays Unfiled, or a session it does not know', async () => {
     // Arrange
-    const subject = resolverWith({ adhoc: { folder: '/home/kirin' } });
+    const subject = resolverWith({ adhoc: { folder: '/home/sam' } });
 
     // Act / Assert
     should(await subject.resolver.boardOf('adhoc')).be.null();

@@ -4,7 +4,7 @@
 
 
   >_ OpenAI Codex (v0.170.0)
-     /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/a52aee2d-510b-46be-a654-7fb849e2bb90/…/rig/work
+     /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/a52aee2d-510b-46be-a654-7fb849e2bb90/…/rig/work
 
   To get started, describe a task or try one of these commands:
 
@@ -40,6 +40,6 @@
 
 › Ask Codex to do anything
 
-  fake-model default · /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/a52aee2d-510b-46be-a654-
+  fake-model default · /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/a52aee2d-510b-46be-a654-
   7fb849e2bb90/scratchpad/rig/work · please list the files and then summarize
   ← for agents · ? for shortcuts                                                    ⚠ 2 warnings · f2 to view

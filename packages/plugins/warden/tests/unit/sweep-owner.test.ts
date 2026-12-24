@@ -30,7 +30,7 @@ describe('a sweep raises the owner’s card', () => {
       fleet: [triageable('s1')],
       // Parked on its quota, so the one question left is Jev's: did it finish on purpose? 42% sure it did not.
       guard: [{ answers: { finished_on_purpose: no(0.42) } }],
-      settings: { machineName: () => 'kirin-box' },
+      settings: { machineName: () => 'studio-box' },
     });
 
     // Act
@@ -67,7 +67,7 @@ describe('a sweep raises the owner’s card', () => {
     );
     should(JSON.stringify(subject.raises[0]?.request)).containEql('Did it finish on purpose: no (42% sure)');
     should(subject.state().notified).deepEqual({ 's1|warden:ask:quota_reset_passed': at(0) });
-    should(subject.raises[0]?.request.premise).containEql('on kirin-box');
+    should(subject.raises[0]?.request.premise).containEql('on studio-box');
     should(journalTypes(subject).filter(type => type === 'fleet.warden_escalated')).have.length(1);
     should(subject.journal.find(entry => entry.type === 'fleet.warden_escalated')?.data).match({
       reason: 'jev',

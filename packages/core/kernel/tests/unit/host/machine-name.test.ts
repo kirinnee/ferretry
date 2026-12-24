@@ -4,11 +4,11 @@ import { daemonNameFrom, daemonNameOf } from '../../../host/identity.ts';
 
 describe('what a machine is called', () => {
   test('the owner’s name wins over the host name', () => {
-    expect(daemonNameOf('pebox', 'kirin-laptop.local')).toBe('pebox');
+    expect(daemonNameOf('pebox', 'sam-laptop.local')).toBe('pebox');
   });
 
   test('no owner name falls back to the host name by the host-name rule', () => {
-    expect(daemonNameOf(undefined, '  kirin-laptop.local  ')).toBe('kirin-laptop.local');
+    expect(daemonNameOf(undefined, '  sam-laptop.local  ')).toBe('sam-laptop.local');
     expect(daemonNameOf(undefined, '')).toBe('Ferretry daemon');
     expect(daemonNameOf(undefined, 'box\u0007name')).toBe(daemonNameFrom('box\u0007name'));
   });

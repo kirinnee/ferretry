@@ -1,4 +1,4 @@
-2026-12-04T20:09:49.994Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/13b6e3ef-efe2-46e6-b663-d2b604eef27e/scratchpad/rerunA
+2026-12-04T20:09:49.994Z world up: 10 big board items; results go to /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/13b6e3ef-efe2-46e6-b663-d2b604eef27e/scratchpad/rerunA
 2026-12-04T20:09:52.475Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 5.7)
 2026-12-04T20:11:35.884Z [A] openCurrent run 1: 43217 ms
 2026-12-04T20:13:23.708Z [A] openCurrent run 2: 47655 ms

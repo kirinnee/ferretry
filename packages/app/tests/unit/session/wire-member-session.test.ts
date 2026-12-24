@@ -145,7 +145,7 @@ describe('member records', () => {
     keyId: KEY_ID,
     label: 'Alice',
     daemonId: `fy_daemon_${'D'.repeat(43)}`,
-    daemonName: 'kirin-box',
+    daemonName: 'studio-box',
     catalogCount: 3,
     carriers: [],
     passkeyWindowEndsAt: '2026-10-31T09:10:00.000Z',

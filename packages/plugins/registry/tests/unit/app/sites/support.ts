@@ -33,18 +33,18 @@ export async function sitePreview(): Promise<MakeSitePreview> {
   const files: SiteFile[] = [
     {
       path: 'v0.1/servers',
-      text: `${JSON.stringify({ servers: ['weather', 'calendar'].map(name => ({ server: { name: `io.github.kirin/${name}`, description: `${name} tools`, version: '2.3.4', remotes: [{ type: 'streamable-http', url: `https://${name}.example.org/mcp` }] } })), metadata: { count: 2 } }, null, 2)}\n`,
+      text: `${JSON.stringify({ servers: ['weather', 'calendar'].map(name => ({ server: { name: `io.github.sam/${name}`, description: `${name} tools`, version: '2.3.4', remotes: [{ type: 'streamable-http', url: `https://${name}.example.org/mcp` }] } })), metadata: { count: 2 } }, null, 2)}\n`,
     },
     { path: 'ferretry-registry.json', text: '{"fake":"signed export fixture"}\n' },
     {
       path: 'README.md',
-      text: '# MCP servers, in the standard registry format\n\nThis fake folder lists 2 MCP servers under io.github.kirin/.\n\nv0.1/servers is the list.\nferretry-registry.json carries skills too.\nPer-server pages are not here.\n\nPut this folder on a static host, then add its address in Ferretry.\n',
+      text: '# MCP servers, in the standard registry format\n\nThis fake folder lists 2 MCP servers under io.github.sam/.\n\nv0.1/servers is the list.\nferretry-registry.json carries skills too.\nPer-server pages are not here.\n\nPut this folder on a static host, then add its address in Ferretry.\n',
     },
   ];
   files.push({ path: '.ferretry-site.json', text: await siteLedgerText(files) });
   return {
     registryId: REGISTRY,
-    namespace: 'io.github.kirin',
+    namespace: 'io.github.sam',
     files,
     leftOut: [{ name: 'local-tools', kind: 'mcp', reason: 'Local commands need a public package.' }],
     servers: 2,

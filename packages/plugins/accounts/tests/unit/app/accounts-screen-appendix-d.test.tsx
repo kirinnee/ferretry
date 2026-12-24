@@ -94,7 +94,7 @@ describe('Appendix D: the Accounts screen', () => {
     // A checked key says nothing about who may have a rule: a terminal sign-in the owner never tapped in has no history.
     expect(
       ineligibleBecause({
-        place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+        place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
         method: { kind: 'password' },
         via: undefined,
         observed: undefined,

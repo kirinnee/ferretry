@@ -2,21 +2,21 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { commandLabel, pathShape } from '../../../contract/performance-redaction.ts';
 
-const roots = { home: '/home/kirin' };
+const roots = { home: '/home/sam' };
 const STORE_HASH = 'abcdefghijklmnopqrstuvwxyz012345';
 const UUID = '0123abcd-4567-89ab-cdef-0123456789ab';
 
 describe('pathShape', () => {
   it.each([
     ['', '<empty>'],
-    ['/home/kirin', '~'],
-    ['/home/kirin/', '~'],
-    ['/home/kirin/file', '~/file'],
-    ['/home/kirin/.bashrc', '~/.bashrc'],
-    ['/home/kirin/-secret-project', '~/<project>'],
-    ['/home/kirin/work/secret-project/.mcp.json', '~/…/.mcp.json'],
-    ['/home/kirin/work/secret-project/9f8e7d6c5b4a3f2e1d0c/rollout-2026-10-21.jsonl', '~/…/rollout-<date>.jsonl'],
-    ['/home/kirin/work/mvir1r5g-90731a4e', '~/…/<session>'],
+    ['/home/sam', '~'],
+    ['/home/sam/', '~'],
+    ['/home/sam/file', '~/file'],
+    ['/home/sam/.bashrc', '~/.bashrc'],
+    ['/home/sam/-secret-project', '~/<project>'],
+    ['/home/sam/work/secret-project/.mcp.json', '~/…/.mcp.json'],
+    ['/home/sam/work/secret-project/9f8e7d6c5b4a3f2e1d0c/rollout-2026-10-21.jsonl', '~/…/rollout-<date>.jsonl'],
+    ['/home/sam/work/mvir1r5g-90731a4e', '~/…/<session>'],
   ])('should write a path under home from ~ keeping only the file name (%s -> %s)', (input, expected) => {
     // Arrange
     const subject = pathShape;
@@ -30,18 +30,18 @@ describe('pathShape', () => {
 
   it.each([
     [
-      '/home/kirin/.ferretry/state/sessions/mvir1r5g-90731a4e/state.json',
+      '/home/sam/.ferretry/state/sessions/mvir1r5g-90731a4e/state.json',
       '~/.ferretry/state/sessions/<session>/state.json',
     ],
-    ['/home/kirin/.claude/projects/-home-kirin-secret/abc.jsonl', '~/.claude/projects/<project>/abc.jsonl'],
-    [`/home/kirin/.claude/todos/${UUID}.json`, '~/.claude/todos/<uuid>.json'],
+    ['/home/sam/.claude/projects/-home-sam-secret/abc.jsonl', '~/.claude/projects/<project>/abc.jsonl'],
+    [`/home/sam/.claude/todos/${UUID}.json`, '~/.claude/todos/<uuid>.json'],
     [
-      '/home/kirin/.codex/sessions/2026/10/21/rollout-2026-10-21T08-12-44.jsonl',
+      '/home/sam/.codex/sessions/2026/10/21/rollout-2026-10-21T08-12-44.jsonl',
       '~/.codex/sessions/<n>/<n>/<n>/rollout-<date>.jsonl',
     ],
-    ['/home/kirin/.cache/deadbeefcafe1234', '~/.cache/<hex>'],
-    ['/home/kirin/.ferretry/people@example.com', '~/.ferretry/<id>'],
-    ['/home/kirin/.ferretry/MyProject', '~/.ferretry/<name>'],
+    ['/home/sam/.cache/deadbeefcafe1234', '~/.cache/<hex>'],
+    ['/home/sam/.ferretry/people@example.com', '~/.ferretry/<id>'],
+    ['/home/sam/.ferretry/MyProject', '~/.ferretry/<name>'],
   ])('should keep a dot-directory layout and replace identifiers by kind (%s -> %s)', (input, expected) => {
     // Arrange
     const subject = pathShape;
@@ -105,7 +105,7 @@ describe('pathShape', () => {
     (input, expected) => {
       // Arrange
       const subject = pathShape;
-      const stateRoots = { home: '/home/kirin', stateHome: '/data/fy/' };
+      const stateRoots = { home: '/home/sam', stateHome: '/data/fy/' };
 
       // Act
       const actual = subject(input, stateRoots);
@@ -116,13 +116,13 @@ describe('pathShape', () => {
   );
 
   it.each([
-    ['/home/kirin/.ferretry/state/x.json', '~/.ferretry/state/x.json'],
+    ['/home/sam/.ferretry/state/x.json', '~/.ferretry/state/x.json'],
     ['/data/other/file', '/data/…/file'],
     ['/data/fyx/file', '/data/…/file'],
   ])('should ignore a state home that is under home or does not contain the path (%s -> %s)', (input, expected) => {
     // Arrange
     const subject = pathShape;
-    const stateRoots = { home: '/home/kirin', stateHome: '/home/kirin/.ferretry' };
+    const stateRoots = { home: '/home/sam', stateHome: '/home/sam/.ferretry' };
 
     // Act
     const actual = subject(input, stateRoots);
@@ -146,7 +146,7 @@ describe('pathShape', () => {
   });
 
   it.each([
-    ['/home/kirin/file', '/home/…/file'],
+    ['/home/sam/file', '/home/…/file'],
     ['/etc/hosts', '/etc/hosts'],
   ])('should treat nothing as home when no home is given (%s -> %s)', (input, expected) => {
     // Arrange

@@ -73,8 +73,8 @@ describe('rowChips, canAdd, removeLabel', () => {
   it('shows where an installed item came from and its pinned version, and no owned version', () => {
     const chips = rowChips([installRecord()], ownedMatches([ownedRegistry()], skillPath));
     expect(chips.version).toBeNull();
-    expect(chips.from?.text).toMatch(/^from kirin-box · v\d+$/);
-    expect(chips.from?.title).toContain('From Team skills (kirin-box), pinned to version');
+    expect(chips.from?.text).toMatch(/^from studio-box · v\d+$/);
+    expect(chips.from?.title).toContain('From Team skills (studio-box), pinned to version');
   });
 
   it('shows the owned version for what a registry of this machine holds, and nothing otherwise', () => {

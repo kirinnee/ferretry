@@ -37,7 +37,7 @@ function build(updateHost: UpdateHostPort = fakeHost().port) {
   const kernel = {
     updateHost,
     identity: { binaries: { client: 'fy', daemon: 'fyd' } },
-    paths: { home: () => '/home/kirin' },
+    paths: { home: () => '/home/sam' },
     jobs: { add: (job: JobSpec) => void jobs.push(job), kick: () => undefined },
     config: { file: () => undefined, collection: () => new Map(), watch: () => () => undefined },
     state: {

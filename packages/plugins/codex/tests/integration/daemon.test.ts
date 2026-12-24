@@ -10,7 +10,7 @@ function machine(options: { readonly path?: string }) {
   const spawn = async (program: string, args: readonly string[]) => {
     asked.push([program, ...args].join(' '));
     const done = (exitCode: number, stdout = '') => ({ exitCode, signal: null, stdout, stderr: '' });
-    if (program === 'printenv') return done(0, args[0] === 'HOME' ? '/home/kirin\n' : '/usr/bin\n');
+    if (program === 'printenv') return done(0, args[0] === 'HOME' ? '/home/sam\n' : '/usr/bin\n');
     if (program === 'uname') return done(0, 'Linux\n');
     if (program === 'which') return options.path === undefined ? done(1) : done(0, `${options.path}\n`);
     if (program === 'test') return done(options.path === undefined ? 1 : 0);

@@ -13,7 +13,7 @@ import {
 const PASSWD = [
   '# comment',
   'root:x:0:0:root:/root:/bin/bash',
-  'kirin:x:1000:1000:Kirin,,,:/home/kirin:/usr/bin/zsh',
+  'sam:x:1000:1000:Sam,,,:/home/sam:/usr/bin/zsh',
   'svc:x:998:998::/nonexistent:/usr/sbin/nologin',
   'bare:x:997:997::/home/bare:',
 ].join('\n');

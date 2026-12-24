@@ -35,14 +35,14 @@ test('held plugins persist with their reason, are released, and a damaged or unw
     const holds = new StatePluginHolds(state);
     expect(await holds.all()).toEqual({});
     await holds.set('standup', 'Withdrawn by its publisher');
-    await holds.set('notes', 'You blocked plugins from kirin-box');
+    await holds.set('notes', 'You blocked plugins from studio-box');
     expect(await new StatePluginHolds(state).all()).toEqual({
       standup: 'Withdrawn by its publisher',
-      notes: 'You blocked plugins from kirin-box',
+      notes: 'You blocked plugins from studio-box',
     });
     await holds.delete('standup');
     await holds.delete('standup');
-    expect(await holds.all()).toEqual({ notes: 'You blocked plugins from kirin-box' });
+    expect(await holds.all()).toEqual({ notes: 'You blocked plugins from studio-box' });
 
     const refusing = new StatePluginHolds({
       read: async () => ({ ok: false, error: { sentence: 'damaged' } }),

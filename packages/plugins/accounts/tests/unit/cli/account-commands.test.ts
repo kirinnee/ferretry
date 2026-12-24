@@ -73,9 +73,9 @@ describe('fy account verbs', () => {
   it('should reach the account controller with the arguments and flags each verb takes', async () => {
     const { reached, verbs } = rig();
     should(await run(verbs, 'account ls', [], { json: true })).equal(0);
-    await run(verbs, 'account add', ['SUDO_KIRIN_BOX'], {
+    await run(verbs, 'account add', ['SUDO_STUDIO_BOX'], {
       label: 'sudo',
-      username: 'kirin',
+      username: 'sam',
       domain: ['github.com', 'gist.github.com'],
       for: ['npmjs.com'],
       tool: 'sudo',
@@ -83,7 +83,7 @@ describe('fy account verbs', () => {
       dest: 'elsewhere',
       method: 'google',
       'sso-name': 'Okta',
-      via: 'GOOGLE_KIRIN',
+      via: 'GOOGLE_SAM',
       password: false,
     });
     await run(verbs, 'account edit', ['GITHUB_WORK'], { label: 'x', username: false, password: true });
@@ -112,10 +112,10 @@ describe('fy account verbs', () => {
       'accounts.importFile',
     ]);
     should(reached[0]?.[1]).eql({ json: true });
-    should(reached[1]?.[1]).equal('SUDO_KIRIN_BOX');
+    should(reached[1]?.[1]).equal('SUDO_STUDIO_BOX');
     should(reached[1]?.[2]).eql({
       label: 'sudo',
-      username: 'kirin',
+      username: 'sam',
       domain: ['github.com', 'gist.github.com'],
       for: ['npmjs.com'],
       tool: 'sudo',
@@ -123,7 +123,7 @@ describe('fy account verbs', () => {
       dest: 'elsewhere',
       method: 'google',
       ssoName: 'Okta',
-      via: 'GOOGLE_KIRIN',
+      via: 'GOOGLE_SAM',
       password: false,
     });
     should(reached[2]).eql(['accounts.edit', 'GITHUB_WORK', { label: 'x', username: false, password: true }]);

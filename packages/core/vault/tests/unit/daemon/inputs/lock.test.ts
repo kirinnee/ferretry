@@ -388,7 +388,7 @@ describe('a password target (a `code` aimed at one is handled as a secret)', () 
 
     // Act / Assert
     should(passwordTarget(sudo(), 'value')).be.true();
-    should(passwordTarget(sudo({ echo: 'on', promptLine: '[sudo] password for kirin:' }, 'bash'), 'value')).be.true();
+    should(passwordTarget(sudo({ echo: 'on', promptLine: '[sudo] password for sam:' }, 'bash'), 'value')).be.true();
     should(passwordTarget(otp, 'value')).be.false();
   });
 
@@ -410,7 +410,7 @@ describe('a password target (a `code` aimed at one is handled as a secret)', () 
     ])
       should(hidden(line)).be.true();
     // A prompt that asks for a password in other words is one, typing shown or not.
-    for (const line of ['[sudo] passwd for kirin:', 'Passwort:', 'pw:', 'PIN:', 'Kennwort:', 'Enter credentials:'])
+    for (const line of ['[sudo] passwd for sam:', 'Passwort:', 'pw:', 'PIN:', 'Kennwort:', 'Enter credentials:'])
       should(passwordTarget(sudo({ echo: 'on', promptLine: line }, 'bash'), 'value')).be.true();
     // Only a code program the daemon proved from its executable keeps it a code: a name in ps is no proof.
     should(hidden('Verification code:', 'bash', false)).be.true();

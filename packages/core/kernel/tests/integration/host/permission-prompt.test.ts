@@ -210,7 +210,7 @@ const routesOnly = (half: ReturnType<typeof real>) =>
 const spawnOf = (program: string) => {
   const done = (exitCode: number, stdout = '') => ({ exitCode, signal: null, stdout, stderr: '' });
   return async (name: string, args: readonly string[]) => {
-    if (name === 'printenv') return done(0, '/home/kirin\n');
+    if (name === 'printenv') return done(0, '/home/sam\n');
     if (name === 'uname') return done(0, 'Linux\n');
     if (name === 'which') return done(0, `/usr/local/bin/${program}\n`);
     if (args[0] === '--version')

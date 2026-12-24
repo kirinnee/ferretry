@@ -27,8 +27,8 @@ const messageOf = (run: () => unknown): string => {
 
 describe('the handles a verb takes', () => {
   it('should trim an account handle and refuse one that is not uppercase letters, digits and underscores', () => {
-    should(accountHandle('  SUDO_KIRIN_BOX ')).equal('SUDO_KIRIN_BOX');
-    should(messageOf(() => accountHandle('sudo kirin'))).containEql('"sudo kirin" is not a usable account handle');
+    should(accountHandle('  SUDO_STUDIO_BOX ')).equal('SUDO_STUDIO_BOX');
+    should(messageOf(() => accountHandle('sudo sam'))).containEql('"sudo sam" is not a usable account handle');
   });
 
   it('should trim a sign-in id and refuse text that is not si_ and 16 hex digits', () => {
@@ -97,7 +97,7 @@ describe('namesPlace', () => {
 describe('placeOf', () => {
   const site: Place = { kind: 'site', domains: ['accounts.google.com'], match: ['vercel.com'] };
   const ssh: Place = { kind: 'terminal', tool: 'ssh', host: 'laptop', dest: 'build.example.com' };
-  const sudo: Place = { kind: 'terminal', tool: 'sudo', host: 'kirin-box' };
+  const sudo: Place = { kind: 'terminal', tool: 'sudo', host: 'studio-box' };
 
   it('should make a site from login domains and what it is for, normalising each host', () => {
     should(placeOf({ domain: ['https://Accounts.Google.com/login'], for: ['Vercel.com'] })).eql(site);
@@ -111,7 +111,7 @@ describe('placeOf', () => {
   });
 
   it('should make a terminal from the tool and host, lowercased and trimmed, with a destination for ssh', () => {
-    should(placeOf({ tool: ' SUDO ', host: 'Kirin-Box' })).eql(sudo);
+    should(placeOf({ tool: ' SUDO ', host: 'studio-box' })).eql(sudo);
     should(placeOf({ tool: 'ssh', host: 'laptop', dest: ' Build.Example.com ' })).eql(ssh);
   });
 
@@ -167,10 +167,10 @@ describe('methodOf', () => {
   });
 
   it('should send --via only to a provider method, naming the provider by its account handle', () => {
-    should(messageOf(() => methodOf(undefined, { via: 'GOOGLE_KIRIN' }))).containEql('--via is for a provider method');
-    should(methodOf(undefined, { method: 'google', via: ' GOOGLE_KIRIN ' })).eql({
+    should(messageOf(() => methodOf(undefined, { via: 'GOOGLE_SAM' }))).containEql('--via is for a provider method');
+    should(methodOf(undefined, { method: 'google', via: ' GOOGLE_SAM ' })).eql({
       kind: 'google',
-      via: 'GOOGLE_KIRIN',
+      via: 'GOOGLE_SAM',
     });
     should(messageOf(() => methodOf(undefined, { method: 'google', via: 'not a handle' }))).containEql(
       'not a usable account handle',
@@ -178,13 +178,13 @@ describe('methodOf', () => {
   });
 
   it('should keep the current method with --via alone, and the current via with --method alone', () => {
-    const current = { kind: 'google', via: 'GOOGLE_KIRIN' } as const;
+    const current = { kind: 'google', via: 'GOOGLE_SAM' } as const;
     should(methodOf(current, { via: 'GOOGLE_WORK' })).eql({ kind: 'google', via: 'GOOGLE_WORK' });
-    should(methodOf(current, { method: 'github' })).eql({ kind: 'github', via: 'GOOGLE_KIRIN' });
+    should(methodOf(current, { method: 'github' })).eql({ kind: 'github', via: 'GOOGLE_SAM' });
   });
 
   it('should drop the provider with --no-via, and never send one with a password method', () => {
-    const current = { kind: 'google', via: 'GOOGLE_KIRIN' } as const;
+    const current = { kind: 'google', via: 'GOOGLE_SAM' } as const;
     should(methodOf(current, { via: false })).eql({ kind: 'google' });
     should(methodOf(current, { method: 'password' })).eql({ kind: 'password' });
   });

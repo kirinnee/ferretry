@@ -44,7 +44,7 @@ const agreeingPreview = (which: 'skill' | 'mcp' = 'mcp') => {
     provenance: {
       ...base.provenance,
       publisher: shared.identity.daemonId,
-      registryName: "Kirin's registry",
+      registryName: "Sam's registry",
       itemId: entry.itemId,
       kind: entry.kind,
       name: entry.name,

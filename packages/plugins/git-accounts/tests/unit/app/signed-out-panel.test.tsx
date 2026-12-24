@@ -60,13 +60,13 @@ const draw = async (answer: () => Promise<unknown>, provided: Record<string, unk
 
 describe('GitHub accounts on the first page', () => {
   it('is one line for the account GitHub refuses, and none for the others', async () => {
-    const view = await draw(async () => [account('kirin', { signedOut: { at: AT, told: true } }), account('other')]);
-    expect(view.titles).toEqual(['GitHub · kirin is signed out']);
+    const view = await draw(async () => [account('sam', { signedOut: { at: AT, told: true } }), account('other')]);
+    expect(view.titles).toEqual(['GitHub · sam is signed out']);
     expect(view.total).toBe('1|read|');
   });
 
   it('is a sure none when every account works, and when this device may not read them', async () => {
-    expect((await draw(async () => [account('kirin')])).total).toBe('0|read|');
+    expect((await draw(async () => [account('sam')])).total).toBe('0|read|');
     await mounted?.unmount();
     const no = new DaemonCallError(403, 'grant_denied', 'no');
     expect((await draw(async () => await Promise.reject(no))).total).toBe('0|read|');
@@ -143,7 +143,7 @@ describe('a link that was down for a moment, and a change that was heard', () =>
     await page.drop();
     expect(page.waiting).toHaveLength(2);
     expect(page.total()).toBe('0|reading|');
-    await page.answer(1, [account('kirin', { signedOut: { at: AT, told: true } })]);
+    await page.answer(1, [account('sam', { signedOut: { at: AT, told: true } })]);
     expect(page.total()).toBe('1|read|');
   });
 
@@ -151,7 +151,7 @@ describe('a link that was down for a moment, and a change that was heard', () =>
     const page = await opened();
     await page.drop();
     expect(page.waiting).toHaveLength(2);
-    await page.answer(1, [account('kirin', { signedOut: { at: AT, told: true } })]);
+    await page.answer(1, [account('sam', { signedOut: { at: AT, told: true } })]);
     await page.answer(0, []);
     expect(page.total()).toBe('1|read|');
   });

@@ -44,7 +44,7 @@ describe('the machine and the file agree', () => {
       provenance: {
         ...base.provenance,
         publisher: identity.daemonId,
-        registryName: "Kirin's registry",
+        registryName: "Sam's registry",
         itemId: entry.itemId,
         kind: entry.kind,
         name: entry.name,
@@ -86,7 +86,7 @@ describe('opening a file', () => {
     const file = await signedFile(identity, [skill, mcp], [skill]);
     const result = await openRegistryFile(JSON.stringify(file), crypto);
     if (!result.ok) throw new Error(result.sentence);
-    should(fileSummary(result.opened)).equal("Kirin's registry · 2 items");
+    should(fileSummary(result.opened)).equal("Sam's registry · 2 items");
     const rows = fileItemRows(result.opened);
     should(rows.map(row => row.unavailable)).eql([null, 'This file does not carry this item.']);
     should(withdrawnNote(result.opened)).be.null();

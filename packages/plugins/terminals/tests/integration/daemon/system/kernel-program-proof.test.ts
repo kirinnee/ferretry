@@ -387,7 +387,7 @@ describe('replaceableBy on this disk', () => {
   });
 
   it('should name the per-user system profile only for a name that can be one folder', () => {
-    should(perUserProfile('kirin')).eql(['/etc/profiles/per-user/kirin/bin']);
+    should(perUserProfile('sam')).eql(['/etc/profiles/per-user/sam/bin']);
     should(perUserProfile(undefined)).eql([]);
     should(perUserProfile('../etc')).eql([]);
   });

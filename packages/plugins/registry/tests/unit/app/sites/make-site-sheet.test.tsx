@@ -44,7 +44,7 @@ async function open(extra: Partial<MakeSiteSheetProps> = {}) {
   return { view, preview, fake };
 }
 async function review() {
-  await typeInto(q('[data-site-namespace]'), 'io.github.kirin');
+  await typeInto(q('[data-site-namespace]'), 'io.github.sam');
   await click(q('[data-site-review]'));
   await settle();
 }
@@ -122,7 +122,7 @@ describe('Make a site sheet', () => {
     });
     await review();
     expect(fake.calls).toHaveLength(1);
-    expect(fake.calls[0]?.body).toEqual({ registryId: preview.registryId, namespace: 'io.github.kirin' });
+    expect(fake.calls[0]?.body).toEqual({ registryId: preview.registryId, namespace: 'io.github.sam' });
     const files = [...document.querySelectorAll('[data-site-file]')];
     expect(files.map(file => file.getAttribute('data-site-file'))).toEqual(preview.files.map(file => file.path));
     for (const [index, file] of files.entries())
@@ -134,12 +134,12 @@ describe('Make a site sheet', () => {
     expect(q('[data-site-save]')).toBeNull();
     expect(document.querySelectorAll('a[download]')).toHaveLength(0);
     await click(q('[data-site-copy]'));
-    expect(copied[0]).toContain("fy registry site 'Team skills' --namespace 'io.github.kirin' --out <folder>");
+    expect(copied[0]).toContain("fy registry site 'Team skills' --namespace 'io.github.sam' --out <folder>");
     expect(text()).toContain('Command copied.');
     await click(byText(document, 'button', 'Change namespace'));
     expect(q('[data-site-preview]')).toBeNull();
     expect(q('[data-site-result]')).toBeNull();
-    expect((q('[data-site-namespace]') as HTMLInputElement).value).toBe('io.github.kirin');
+    expect((q('[data-site-namespace]') as HTMLInputElement).value).toBe('io.github.sam');
     await view.unmount();
   });
   it('keeps the reviewed bytes through the picker, saves on this device and never calls preview twice', async () => {

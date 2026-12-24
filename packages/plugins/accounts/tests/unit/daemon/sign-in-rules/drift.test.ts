@@ -52,7 +52,7 @@ describe('the pins a rule is approved against', () => {
     should(snap.pins).eql({
       accountKey: KEY,
       account: 'GITHUB_WORK',
-      username: 'kirin-UNIQUE-username',
+      username: 'sam-UNIQUE-username',
       placeKeys: ['github.com'],
       recipeVersion: 3,
       identities: ['0123456789abcdef'],

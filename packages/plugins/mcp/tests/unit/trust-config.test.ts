@@ -6,7 +6,7 @@ import manifest from '../../manifest.ts';
 
 describe('the organization allowlist file', () => {
   test('is a list of GitHub organization names and nothing else: a stray key or a name that is not one is refused', () => {
-    expect(McpTrustConfigSchema.safeParse({ orgs: ['liftoff', 'Kirinnee', 'a-b'] }).success).toBe(true);
+    expect(McpTrustConfigSchema.safeParse({ orgs: ['office', 'Kirinnee', 'a-b'] }).success).toBe(true);
     expect(McpTrustConfigSchema.safeParse({}).success).toBe(true);
     for (const bad of [
       { orgs: ['-bad'] },
@@ -19,11 +19,11 @@ describe('the organization allowlist file', () => {
   });
 
   test('adding an organization is a loosening that waits for the owner; removing one, or changing nothing, is not', () => {
-    expect(mcpTrustLoosens({}, { orgs: ['liftoff'] })).toEqual([
-      'every repository of the GitHub organization liftoff may now run the MCP servers approved in one of them',
+    expect(mcpTrustLoosens({}, { orgs: ['office'] })).toEqual([
+      'every repository of the GitHub organization office may now run the MCP servers approved in one of them',
     ]);
     expect(mcpTrustLoosens({ orgs: ['a'] }, { orgs: ['a', 'B'] })).toHaveLength(1);
-    expect(mcpTrustLoosens({ orgs: ['Liftoff'] }, { orgs: ['liftoff'] })).toEqual([]);
+    expect(mcpTrustLoosens({ orgs: ['Office'] }, { orgs: ['office'] })).toEqual([]);
     expect(mcpTrustLoosens({ orgs: ['a', 'b'] }, { orgs: ['a'] })).toEqual([]);
     expect(mcpTrustLoosens(undefined, {})).toEqual([]);
   });

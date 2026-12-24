@@ -63,7 +63,7 @@ const refusal = async (work: Promise<unknown>) => (await work.catch((error: unkn
 describe('the saved logins Accounts offers the Vault’s input card', () => {
   it('should answer a listing without the recipe hosts the Vault’s strict schema does not know, though the owner’s summary says which hosts a recipe may run on', async () => {
     const w = world();
-    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     const owner = await w.logins.accounts.list();
     // The owner's own summary carries the recipe's hosts (W1-15)...
     should(owner.signIns.some(each => each.recipeHosts !== undefined || each.recipeNeedsApproval === true)).equal(true);
@@ -75,7 +75,7 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
 
   it('should not learn a browser identity from opening a value before delivery', async () => {
     const w = world();
-    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     await w.hook.fill('GITHUB', 'password', 0);
     await w.hook.noticed({
       page: 'work-pg-1',
@@ -91,7 +91,7 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
 
   it('should note a fill and, when Browsers reports the page moved on, record the sign-in in that identity, with no value', async () => {
     const w = world();
-    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     const [signIn] = (await w.hook.listing()).signIns;
     await w.hook.fill('GITHUB', 'password', 0);
 
@@ -117,24 +117,24 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
     const links = w.edges.document().links;
     should(links.map(link => [link.signIn, link.identity, link.how])).eql([[signIn?.id, 'work', 'filled']]);
     should(JSON.stringify(w.edges.document())).not.containEql(PASSWORD);
-    should(JSON.stringify(w.edges.document())).not.containEql('kirinnee');
+    should(JSON.stringify(w.edges.document())).not.containEql('sam-oss');
   });
 
   it('should list what "Save as" kept and answer each field’s value only to fill', async () => {
     const w = world();
 
-    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     const listing = await w.hook.listing();
 
     should(listing.accounts.map(each => each.id)).eql(['GITHUB']);
     should(JSON.stringify(listing)).not.containEql(PASSWORD);
-    should(await w.hook.fill('GITHUB', 'username', 0)).equal('kirinnee');
+    should(await w.hook.fill('GITHUB', 'username', 0)).equal('sam-oss');
     should(await w.hook.fill('GITHUB', 'password', 0)).equal(PASSWORD);
   });
 
   it('should fold what the daemon saw after a submit into the sign-in, and ignore a use of a key that is gone', async () => {
     const w = world();
-    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     const [signIn] = (await w.hook.listing()).signIns;
 
     await w.hook.observeSignIn(signIn?.id ?? '', {
@@ -200,7 +200,7 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
   it('should refuse a value when it keeps none, and an id or role that is not one, naming no value', async () => {
     const none = world({ vault: false });
     const w = world();
-    await w.hook.save('GITHUB', 'GitHub', undefined, { username: 'kirinnee', password: PASSWORD });
+    await w.hook.save('GITHUB', 'GitHub', undefined, { username: 'sam-oss', password: PASSWORD });
 
     const noVault = await refusal(none.hook.fill('GITHUB', 'password', 0));
     const badId = await refusal(w.hook.fill('not an id!', 'password', 0));

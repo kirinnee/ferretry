@@ -6,7 +6,7 @@ import { LOCK } from './support.ts';
 
 const jq: ToolFlake = { ref: 'nixpkgs#jq', lock: LOCK };
 const gh: ToolFlake = { ref: `github:NixOS/nixpkgs/${'a'.repeat(40)}#gh`, lock: `sha256-${'+/'.repeat(21)}B=` };
-const own: ToolFlake = { ref: 'github:kirin/aws-login', lock: `sha256-${'C'.repeat(43)}=` };
+const own: ToolFlake = { ref: 'github:sam/aws-login', lock: `sha256-${'C'.repeat(43)}=` };
 
 function keptWorld(stored: KeptBuildsFile['builds'] = []) {
   let file = stored;
@@ -100,7 +100,7 @@ describe('the built programs Tools keeps', () => {
     expect(buildKey(jq)).toBe(`${'A'.repeat(43)}.jq`);
     expect(buildKey(gh)).toBe(`${'-_'.repeat(21)}B.gh`);
     expect(buildKey(own)).toBe('C'.repeat(43));
-    expect(buildKey({ ...own, ref: 'github:kirin/x#a b' })).toBe(`${'C'.repeat(43)}.a-b`);
+    expect(buildKey({ ...own, ref: 'github:sam/x#a b' })).toBe(`${'C'.repeat(43)}.a-b`);
   });
 
   test('a build is linked, recorded with its version when Nix can say, and named from the record after', async () => {

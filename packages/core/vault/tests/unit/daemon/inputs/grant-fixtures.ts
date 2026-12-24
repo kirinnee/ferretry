@@ -63,7 +63,7 @@ export const terminal = (over: Partial<TerminalFacts> = {}): TerminalFacts => ({
   foreground: { pid: 11, pgid: 11, comm: 'sudo', argv: 'sudo -v' },
   echo: 'off',
   cursorRow: 0,
-  promptLine: '[sudo] password for kirin:',
+  promptLine: '[sudo] password for sam:',
   promptLineDigest: 'b'.repeat(64),
   program: 'sudo',
   canonical: true,
@@ -80,7 +80,7 @@ export const LOGIN_FIELDS: InputRequestField[] = [
 export const account = (over: Partial<AccountSummary> = {}): AccountSummary => ({
   id: 'GITHUB' as AccountId,
   label: 'GitHub',
-  username: 'kirinnee',
+  username: 'sam-oss',
   fields: { password: true },
   factors: [],
   signIns: [SIGN_IN],
@@ -110,7 +110,7 @@ export const grant = (over: Partial<SignInGrant> = {}): SignInGrant => ({
   signIn: SIGN_IN,
   accountKey: KEY,
   fields: new Set(['username', 'password']),
-  accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint([]) },
+  accountPins: { id: 'GITHUB' as AccountId, username: 'sam-oss', factors: factorFingerprint([]) },
   approvedAt: NOW - 3_600_000,
   pins: {
     placeKeys: ['github.com'],

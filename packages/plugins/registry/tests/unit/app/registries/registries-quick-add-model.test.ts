@@ -37,15 +37,15 @@ describe('the default registry', () => {
   });
 
   it('names the registry one tap would make after the machine, and falls back when it has no name', () => {
-    expect(defaultRegistryName('kirin-box')).toBe('kirin-box’s skills');
+    expect(defaultRegistryName('studio-box')).toBe('studio-box’s skills');
     expect(defaultRegistryName('  ')).toBe('My skills');
     expect(defaultRegistryName(undefined)).toBe('My skills');
     expect(defaultRegistryName('x'.repeat(100))).toBe(`${'x'.repeat(71)}’s skills`);
   });
 
   it('says where Add goes, and never claims a registry that is not made yet', () => {
-    expect(publishDestination(ownedRegistry(), 'kirin-box')).toBe('Publish in Team skills');
-    expect(publishDestination(undefined, 'kirin-box')).toBe('Publish in a new registry, kirin-box’s skills');
+    expect(publishDestination(ownedRegistry(), 'studio-box')).toBe('Publish in Team skills');
+    expect(publishDestination(undefined, 'studio-box')).toBe('Publish in a new registry, studio-box’s skills');
   });
 });
 

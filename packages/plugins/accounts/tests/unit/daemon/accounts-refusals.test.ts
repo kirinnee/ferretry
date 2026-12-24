@@ -288,7 +288,7 @@ describe('a part that cannot be sealed is a failure, never a refusal', () => {
         return await cipher.seal(name, plaintext);
       },
     };
-    const directory = new AccountDirectory(index, sealed, failing, CLOCK, { hostName: 'kirin-box.local' });
+    const directory = new AccountDirectory(index, sealed, failing, CLOCK, { hostName: 'studio-box.local' });
 
     const failed = await failure(
       directory.putAccount('GITHUB', { label: 'GitHub', note: { text: 'a private note', private: true } }),

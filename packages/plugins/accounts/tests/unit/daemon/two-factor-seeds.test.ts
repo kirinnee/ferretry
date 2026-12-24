@@ -64,7 +64,7 @@ function world(options: { readonly deleted?: boolean } = {}) {
     cipher: watchingCipher,
     clock: { nowMs: () => 0 },
     anyPasskey: async () => true,
-    hostName: 'kirin-box',
+    hostName: 'studio-box',
   });
   return { stages, masked, release: () => release() };
 }
@@ -161,7 +161,7 @@ describe('use it now: a seed saved from an input card types its first code into 
       cipher: new FakeSecretCipher(),
       clock: { nowMs: () => 0 },
       anyPasskey: async () => true,
-      hostName: 'kirin-box',
+      hostName: 'studio-box',
       cards: {
         cardTarget: () => ({ matchKey: 'github.com', observedDigest: 'd'.repeat(64) }),
         useNow: async (request, use) => {
@@ -253,7 +253,7 @@ describe('use it now needs the card as the owner saw it at the stage', () => {
       cipher: new FakeSecretCipher(),
       clock: { nowMs: () => 0 },
       anyPasskey: async () => true,
-      hostName: 'kirin-box',
+      hostName: 'studio-box',
       cards: {
         cardTarget: () => ({ matchKey: 'github.com' }),
         useNow: async (...args) => {

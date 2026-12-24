@@ -32,15 +32,15 @@ const records = (...values: readonly string[]): string => values.map(value => `$
 describe('parseRevParse', () => {
   it('should read the worktree facts in the order Git prints them', () => {
     // Arrange / Act
-    const facts = parseRevParse('true\n/home/kirin/repo\npackages/cli/\n');
+    const facts = parseRevParse('true\n/home/sam/repo\npackages/cli/\n');
 
     // Assert
-    should(facts).eql({ insideWorkTree: true, root: '/home/kirin/repo', prefix: 'packages/cli/' });
+    should(facts).eql({ insideWorkTree: true, root: '/home/sam/repo', prefix: 'packages/cli/' });
   });
 
   it('should report the repo root prefix as empty', () => {
     // Arrange / Act
-    const facts = parseRevParse('true\n/home/kirin/repo\n\n');
+    const facts = parseRevParse('true\n/home/sam/repo\n\n');
 
     // Assert
     should(facts.prefix).eql('');

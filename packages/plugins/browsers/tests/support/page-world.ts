@@ -360,7 +360,7 @@ export class FakeWorld {
   onInput: (() => void) | undefined;
   readonly listeners = new Set<() => void>();
   listening = true;
-  aria = '- textbox "Email": kirin@example.test';
+  aria = '- textbox "Email": sam@example.test';
   markup: unknown = '<html><body><input title="hello"></body></html>';
   title = 'Sign in';
   viewport: Record<string, number> = { clientWidth: 800, clientHeight: 500, pageX: 0, pageY: 0 };

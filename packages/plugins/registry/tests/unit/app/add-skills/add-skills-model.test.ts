@@ -97,7 +97,7 @@ describe('which registry a skill is from', () => {
   it('keeps the registry on each row, apart from the publisher', () => {
     expect(rowsOf(shared.view)[0]).toMatchObject({
       registryKey: `pub/${shared.view.registryId}`,
-      registryName: "Kirin's registry",
+      registryName: "Sam's registry",
       publisher: 'Studio',
     });
   });
@@ -106,7 +106,7 @@ describe('which registry a skill is from', () => {
     const all = rowsOf(shared.view, otherRegistryView(shared));
     expect(registryChips(all, all).map(chip => [chip.key === ALL_CHIP ? 'all' : chip.label, chip.count])).toEqual([
       ['all', 2],
-      ["Kirin's registry", 1],
+      ["Sam's registry", 1],
       ['Design registry', 1],
     ]);
     expect(registryChips(all, filterRows(all, 'ocr-tools')).map(chip => chip.count)).toEqual([1, 0, 1]);
@@ -116,12 +116,12 @@ describe('which registry a skill is from', () => {
     expect(registryChips(rowsOf(shared.view), rowsOf(shared.view))).toEqual([]);
     const same = [
       ...rowsOf(shared.view),
-      ...skillRows(stateOf(otherRegistryView(shared, "Kirin's registry")), 'other', 'Guild', new Map()),
+      ...skillRows(stateOf(otherRegistryView(shared, "Sam's registry")), 'other', 'Guild', new Map()),
     ];
     expect(registryChips(same, same).map(chip => chip.label)).toEqual([
       'All registries',
-      "Kirin's registry (Studio)",
-      "Kirin's registry (Guild)",
+      "Sam's registry (Studio)",
+      "Sam's registry (Guild)",
     ]);
   });
 });

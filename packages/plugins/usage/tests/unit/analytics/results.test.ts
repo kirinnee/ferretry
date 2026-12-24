@@ -256,14 +256,14 @@ describe('queryAnalyticsRecords v2', () => {
     // Act
     const actual = queryAnalyticsRecords(records, 'sum by (machine, runtime) {project=/work/a, session=a}', {
       index,
-      machine: 'kirin-box',
+      machine: 'studio-box',
     });
     const unnamed = queryAnalyticsRecords(records, '{session=a}', { index, machine: null });
-    const raw = queryAnalyticsRecords(records, '{session=a}', { index, machine: 'kirin-box' });
+    const raw = queryAnalyticsRecords(records, '{session=a}', { index, machine: 'studio-box' });
 
     // Assert
     should(actual.kind === 'aggregate' && actual.results.map(row => row.labels)).deepEqual([
-      { machine: 'kirin-box', runtime: 'codex-auto' },
+      { machine: 'studio-box', runtime: 'codex-auto' },
     ]);
     should(actual.kind === 'aggregate' && actual.results[0]!.activeDurationMs).deepEqual({
       value: 500,
@@ -271,6 +271,6 @@ describe('queryAnalyticsRecords v2', () => {
       total: 1,
     });
     should(unnamed.kind === 'raw' && unnamed.results[0]!.machine).be.null();
-    should(raw.kind === 'raw' && raw.results[0]!.machine).equal('kirin-box');
+    should(raw.kind === 'raw' && raw.results[0]!.machine).equal('studio-box');
   });
 });

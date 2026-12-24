@@ -77,7 +77,7 @@
 ────────────────────────────────────────────────────────────────────────────────
 ❯ Press up to edit queued messages
 ────────────────────────────────────────────────────────────────────────────────
-  👤 kirinnee97 │ 🤖 Opus 5.5 │ 📂 ferretry
+  👤 sam-oss-97 │ 🤖 Opus 5.5 │ 📂 ferretry
   ⏱ 1s │ 📊 62% (615k/1M) │ 💰 $9.25
   ⏳ 5h 18% │ 📅 wk 38%
   ⏵⏵ bypass permissions on · 3 shells, 2 monitors · ← for agents

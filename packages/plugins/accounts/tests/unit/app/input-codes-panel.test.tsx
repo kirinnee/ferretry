@@ -98,9 +98,9 @@ describe('the "Set up automatic codes" panel under a code card', () => {
     expect(options).toHaveLength(3);
     expect(options[0]).toBe('Pick one');
     expect(options[1]).toContain('GitHub (work)');
-    expect(options[2]).toBe('GitHub · kirinnee');
+    expect(options[2]).toBe('GitHub · sam-oss');
     expect(shown.q('[data-codes-heading]')?.textContent).toBe(
-      'Set up automatic codes for GitHub (work) · kirin@work.test',
+      'Set up automatic codes for GitHub (work) · sam@work.test',
     );
   });
 

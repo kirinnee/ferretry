@@ -108,7 +108,7 @@ export function adaptersCases(): void {
     it('reads links and the nix profile only for a file in the Nix store', async () => {
       const scripted = new Scripted((program, args) => {
         if (program === 'realpath') return { stdout: `${args[0]}\n` };
-        if (program === 'printenv') return { stdout: '/home/kirin\n' };
+        if (program === 'printenv') return { stdout: '/home/sam\n' };
         if (program === 'uname') return { stdout: 'Linux\n' };
         return { exitCode: 1 };
       });
@@ -116,7 +116,7 @@ export function adaptersCases(): void {
       should(facts).eql({
         launchedPath: '/opt/bin/codex',
         resolvedPath: '/opt/bin/codex',
-        homeDirectory: '/home/kirin',
+        homeDirectory: '/home/sam',
         platform: 'linux',
       });
       should(scripted.asked.map(question => question.program)).not.containEql('readlink');
@@ -223,52 +223,52 @@ export function adaptersCases(): void {
       should(
         await locateCodex(
           { binary: '~/bin/codex', searchPaths: [] },
-          executables(['/home/kirin/bin/codex']),
-          '/home/kirin',
+          executables(['/home/sam/bin/codex']),
+          '/home/sam',
         ),
       ).eql({
         outcome: 'located',
-        path: '/home/kirin/bin/codex',
+        path: '/home/sam/bin/codex',
         rule: 'explicit override',
         declaredBy: 'harness-codex.yaml binary',
       });
       const missing = await locateCodex(
         { binary: '/nope/codex', searchPaths: [] },
         executables([], '/usr/bin/codex'),
-        '/home/kirin',
+        '/home/sam',
       );
       should(missing).containDeep({ outcome: 'override-absent', path: '/nope/codex' });
     });
 
     it('tries the search directories in order, then what the daemon inherited, then says where it looked', async () => {
       should(
-        await locateCodex({ searchPaths: ['/a', '/b'] }, executables(['/b/codex'], '/usr/bin/codex'), '/home/kirin'),
+        await locateCodex({ searchPaths: ['/a', '/b'] }, executables(['/b/codex'], '/usr/bin/codex'), '/home/sam'),
       ).containDeep({ outcome: 'located', path: '/b/codex', rule: 'extra search path' });
-      should(await locateCodex({ searchPaths: ['/a'] }, executables([], '/usr/bin/codex'), '/home/kirin')).containDeep({
+      should(await locateCodex({ searchPaths: ['/a'] }, executables([], '/usr/bin/codex'), '/home/sam')).containDeep({
         outcome: 'located',
         path: '/usr/bin/codex',
         rule: 'inherited environment',
       });
-      should(await locateCodex({ searchPaths: ['/a'] }, executables([]), '/home/kirin')).eql({
+      should(await locateCodex({ searchPaths: ['/a'] }, executables([]), '/home/sam')).eql({
         outcome: 'absent',
         searched: ['/a'],
       });
     });
 
     it('tries the built-in install folders only after PATH found nothing, and lists them when nothing is found', async () => {
-      const fallbacks = ['/home/kirin/.local/bin', '/usr/local/bin'];
+      const fallbacks = ['/home/sam/.local/bin', '/usr/local/bin'];
       should(
-        await locateCodex({ searchPaths: [] }, executables(['/home/kirin/.local/bin/codex']), '/home/kirin', fallbacks),
-      ).containDeep({ outcome: 'located', path: '/home/kirin/.local/bin/codex', rule: 'extra search path' });
+        await locateCodex({ searchPaths: [] }, executables(['/home/sam/.local/bin/codex']), '/home/sam', fallbacks),
+      ).containDeep({ outcome: 'located', path: '/home/sam/.local/bin/codex', rule: 'extra search path' });
       should(
         await locateCodex(
           { searchPaths: [] },
           executables(['/usr/local/bin/codex'], '/usr/bin/codex'),
-          '/home/kirin',
+          '/home/sam',
           fallbacks,
         ),
       ).containDeep({ outcome: 'located', path: '/usr/bin/codex', rule: 'inherited environment' });
-      should(await locateCodex({ searchPaths: ['/a'] }, executables([]), '/home/kirin', fallbacks)).eql({
+      should(await locateCodex({ searchPaths: ['/a'] }, executables([]), '/home/sam', fallbacks)).eql({
         outcome: 'absent',
         searched: ['/a', ...fallbacks],
       });

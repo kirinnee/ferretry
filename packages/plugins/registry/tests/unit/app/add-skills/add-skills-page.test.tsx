@@ -123,14 +123,14 @@ describe('S-0010 the Add skills page lists the skills of every subscribed regist
     );
     const groups = all('[data-add-skills-registry]');
     expect(groups).toHaveLength(2);
-    expect(groups[0]?.querySelector('h2')?.textContent).toBe("Kirin's registry");
+    expect(groups[0]?.querySelector('h2')?.textContent).toBe("Sam's registry");
     expect(groups[0]?.textContent).toContain('from Studio · 1 skill');
     expect(groups[1]?.textContent).toContain('from Loft · 1 skill');
     // The registry's MCP item is not a skill.
     expect(text()).not.toContain('acme-mcp');
     const chips = all('[data-context-filter-chip], [role="radio"], button[aria-pressed]').map(chip => chip.textContent);
-    expect(chips.join(' ')).toContain("Kirin's registry (Studio)");
-    const chip = all('button').find(button => button.textContent?.includes("Kirin's registry (Loft)"));
+    expect(chips.join(' ')).toContain("Sam's registry (Studio)");
+    const chip = all('button').find(button => button.textContent?.includes("Sam's registry (Loft)"));
     await click(chip ?? null);
     expect(all('[data-add-skills-registry]')).toHaveLength(1);
     expect(q('[data-add-skills-registry]')?.textContent).toContain('from Loft');

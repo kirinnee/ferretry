@@ -11,7 +11,7 @@ import { join } from 'node:path';
 
 /** Claude Code 2.1.317's Bash tool shell, character for character; only the payload and snapshot vary. */
 const wrapper = (payload: string, tail = ' < /dev/null && pwd -P >| /tmp/claude-99ff-cwd'): string =>
-  "/usr/bin/zsh -c source /home/kirin/.ferretry/fleet/homes/6407bee8/shell-snapshots/snapshot-zsh-1763000000-ab12cd.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval '" +
+  "/usr/bin/zsh -c source /home/sam/.ferretry/fleet/homes/6407bee8/shell-snapshots/snapshot-zsh-1763000000-ab12cd.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval '" +
   payload +
   "'" +
   tail;
@@ -110,7 +110,7 @@ describe('fy verbs', () => {
       'fy card show F12',
       'fy card note F12 progress',
       'fy --as-owner status',
-      '/home/kirin/.nix-profile/bin/fy logs ses-1',
+      '/home/sam/.nix-profile/bin/fy logs ses-1',
     ])
       should(classifyCommand(command)).equal('safe_to_kill');
   });
@@ -137,7 +137,7 @@ describe('fy verbs', () => {
 
   it('should leave every other verb, and every other task verb, unclassified', () => {
     for (const command of [
-      'fy migrate wren --agent claude-llm3',
+      'fy migrate wren --agent claude-team3',
       'fy restart wren',
       'fy stop children me',
       'fy task move F12 done',

@@ -49,7 +49,7 @@ export async function world() {
     format: 'ferretry-catalog-manifest',
     version: 1,
     publisher: identity.daemonId,
-    publisherName: 'kirin-box',
+    publisherName: 'studio-box',
     registryId: REGISTRY,
     name: 'Skills',
     description: '',

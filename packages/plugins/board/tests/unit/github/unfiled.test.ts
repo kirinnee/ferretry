@@ -34,7 +34,7 @@ const withPrs = (prs: readonly PrLink[], overrides: Partial<Task> = {}): Task =>
 
 const REMOTES: readonly ProjectRemote[] = [
   { id: PROJECT, name: 'Ferretry', repo: REPO },
-  { id: OTHER_PROJECT, name: 'Docs', repo: 'kirinnee/docs' },
+  { id: OTHER_PROJECT, name: 'Docs', repo: 'sam-oss/docs' },
 ];
 
 describe('archived Unfiled destinations', () => {
@@ -395,7 +395,7 @@ describe('UnfiledRefiler: project placement reads the PRs of the spec that stand
   const now = (number: number, repo: string): PrLink => ({ ...merged(number, repo), specVersion: 2 });
 
   it('should place a revised task by its current PR, never by an older version’s PR in another project', async () => {
-    const subject = rig({ cards: [revised([old(7, 'kirinnee/docs'), now(8, REPO)])] });
+    const subject = rig({ cards: [revised([old(7, 'sam-oss/docs'), now(8, REPO)])] });
 
     await subject.refiler.run(REMOTES);
 
@@ -403,7 +403,7 @@ describe('UnfiledRefiler: project placement reads the PRs of the spec that stand
   });
 
   it('should fall back to the folder placement when only an older version’s PRs are linked', async () => {
-    const subject = rig({ cards: [revised([old(7, 'kirinnee/docs')])], sessions: new Boards({ lead: PROJECT }) });
+    const subject = rig({ cards: [revised([old(7, 'sam-oss/docs')])], sessions: new Boards({ lead: PROJECT }) });
 
     const refiled = await subject.refiler.run(REMOTES);
 

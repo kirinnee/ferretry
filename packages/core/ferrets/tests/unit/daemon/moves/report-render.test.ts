@@ -163,7 +163,7 @@ describe('renderInflightReport', () => {
 
   it('should keep the call that asked for the move in the record, apart from what was running', () => {
     // Arrange
-    const own = { pid: 321, argv: 'fy migrate wren --agent claude-llm3', verdict: 'unknown' } as const;
+    const own = { pid: 321, argv: 'fy migrate wren --agent claude-team3', verdict: 'unknown' } as const;
     const actual = { ...idle(), requesterCall: [own] };
 
     // Act
@@ -171,7 +171,7 @@ describe('renderInflightReport', () => {
 
     // Assert
     should(report).containEql('### The call that asked for this move (not counted)');
-    should(report).containEql('- pid 321: `fy migrate wren --agent claude-llm3`');
+    should(report).containEql('- pid 321: `fy migrate wren --agent claude-team3`');
     should(report).not.containEql('### Mid-turn');
   });
 });

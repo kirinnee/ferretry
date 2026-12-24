@@ -211,11 +211,11 @@ describe('pairing screen', () => {
 
   it('should name the device and its daemon on success, and never its token', () => {
     // Arrange + Act
-    const actual = renderPaired("Kirin's phone", MINT.daemonName, 'box.tailnet-abc.ts.net');
+    const actual = renderPaired("Sam's phone", MINT.daemonName, 'box.tailnet-abc.ts.net');
 
     // Assert — the whole line, so no field of the pairing result can appear in it unnoticed.
     should(actual).equal(
-      "Kirin's phone is paired with workstation (box.tailnet-abc.ts.net) — it holds its own token now.",
+      "Sam's phone is paired with workstation (box.tailnet-abc.ts.net) — it holds its own token now.",
     );
     should(actual).not.containEql(CODE);
     should(actual).not.containEql(MINT.daemonId);

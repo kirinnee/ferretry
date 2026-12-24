@@ -201,7 +201,7 @@ describe('RegistrySurface detail', () => {
     expect(fake.calls.some(call => call.path === DETAIL)).toBe(true);
     const detail = q('[data-registry-detail]')?.textContent ?? '';
     expect(detail).toContain('Shared with the team.');
-    expect(detail).toContain('signed as kirin-box');
+    expect(detail).toContain('signed as studio-box');
     expect(detail).toContain('Source changed');
     expect(detail).toContain('Source not found: The server is not set up here.');
     expect(detail).toContain('Withdrawn');

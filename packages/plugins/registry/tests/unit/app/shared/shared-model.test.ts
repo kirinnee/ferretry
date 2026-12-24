@@ -72,10 +72,10 @@ describe('passkeyWindow', () => {
 describe('publisherLine', () => {
   it('should show the person’s own label, the publisher’s name and the head of the fingerprint', async () => {
     const daemonId = `fy_daemon_${'abcdefghij'.repeat(4)}`;
-    const line = publisherLine(await testSubscription(daemonId, { ownLabel: 'Work box', daemonName: 'kirin-box' }));
+    const line = publisherLine(await testSubscription(daemonId, { ownLabel: 'Work box', daemonName: 'studio-box' }));
     should(line).match({
       label: 'Work box',
-      publisherName: 'kirin-box',
+      publisherName: 'studio-box',
       fingerprint: 'abcdefghijabcdefghij',
       fingerprintFull: daemonId,
       refused: false,

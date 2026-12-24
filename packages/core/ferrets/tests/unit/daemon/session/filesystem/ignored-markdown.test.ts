@@ -24,7 +24,7 @@ import {
  * The domain's half: what Git is asked, what is answered for each kind of name, and that every doubt is closed. Git's own
  * answers are scripted here; a real git folder answers the same questions in the integration test beside the route.
  */
-const CWD = '/home/kirin/session';
+const CWD = '/home/sam/session';
 const TEXT = '# Notes\n\nprivate thoughts\n';
 
 /** Git says these names (and only these) are ignored. */

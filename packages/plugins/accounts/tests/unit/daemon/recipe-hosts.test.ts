@@ -104,7 +104,7 @@ describe('the hosts a recipe is bound to', () => {
   });
 
   it('should NEED APPROVAL, and bind nothing, when the place cannot be written as exact origins', async () => {
-    for (const place of [{ kind: 'terminal', tool: 'sudo', host: 'kirin-box' } as Place, site('app.example:443')]) {
+    for (const place of [{ kind: 'terminal', tool: 'sudo', host: 'studio-box' } as Place, site('app.example:443')]) {
       const { h, signIn } = await build(place);
       const read = await summary(h, signIn.id);
       expect(read.recipeNeedsApproval).toBe(true);
@@ -150,7 +150,7 @@ describe('adding a host to a recipe is a loosening, held for the owner', () => {
   });
 
   it('should hold a proposal for a recipe that needs approval too: every host it names is new', async () => {
-    const { h, signIn } = await build({ kind: 'terminal', tool: 'sudo', host: 'kirin-box' }, true);
+    const { h, signIn } = await build({ kind: 'terminal', tool: 'sudo', host: 'studio-box' }, true);
     await propose(h, signIn.id, 'New steps', [GITHUB]);
     expect((await summary(h, signIn.id)).recipe).toBe('Original steps');
   });

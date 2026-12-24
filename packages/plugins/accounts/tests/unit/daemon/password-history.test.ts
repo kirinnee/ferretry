@@ -322,7 +322,7 @@ describe('merge keeps the source history', () => {
     const sealed = new CountingSealed();
     const bare = daemonOver(index, sealed, {});
     const directory = new AccountDirectory(index, sealed, new FakeSecretCipher(), CLOCK, {
-      hostName: 'kirin-box.local',
+      hostName: 'studio-box.local',
     });
     await bare.directory.putAccount('KEEP', { label: 'Keep', password: same });
     await bare.directory.putAccount('FROM', { label: 'From', password: same });

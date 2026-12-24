@@ -33,13 +33,13 @@ import {
 import { assertCoversEverySchema, assertRejects, assertRoundTrips, type SchemaCase } from './schema-cases.ts';
 
 const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-ferretry-4.28.0';
-const HOME = '/home/kirin';
+const HOME = '/home/sam';
 
 const facts = (overrides: Partial<InstallFacts>): InstallFacts => ({
   product: 'ferretry',
   compiled: true,
-  launchedPath: '/home/kirin/.local/bin/fyd',
-  resolvedPath: '/home/kirin/.local/bin/fyd',
+  launchedPath: '/home/sam/.local/bin/fyd',
+  resolvedPath: '/home/sam/.local/bin/fyd',
   homeDirectory: HOME,
   platform: 'linux',
   ...overrides,
@@ -169,12 +169,12 @@ describe('classifyInstallMethod', () => {
       }),
     ).deepEqual({ kind: 'nix-module', manager: 'nix-darwin' });
     should(
-      classify({ launchedPath: '/etc/profiles/per-user/kirin/bin/fyd', resolvedPath: `${STORE}/bin/fyd` }),
+      classify({ launchedPath: '/etc/profiles/per-user/sam/bin/fyd', resolvedPath: `${STORE}/bin/fyd` }),
     ).deepEqual({ kind: 'nix-module', manager: 'nixos' });
   });
 
   it('calls a per-user system profile home-manager when home-manager built it', () => {
-    const perUser = { launchedPath: '/etc/profiles/per-user/kirin/bin/fyd', resolvedPath: `${STORE}/bin/fyd` };
+    const perUser = { launchedPath: '/etc/profiles/per-user/sam/bin/fyd', resolvedPath: `${STORE}/bin/fyd` };
     should(classify({ ...perUser, platform: 'darwin', viaHomeManagerPath: true })).deepEqual({
       kind: 'nix-module',
       manager: 'home-manager',
@@ -222,7 +222,7 @@ describe('classifyInstallMethod', () => {
   });
 
   it('calls anything else a standalone binary in its directory', () => {
-    should(classify({})).deepEqual({ kind: 'standalone', directory: '/home/kirin/.local/bin' });
+    should(classify({})).deepEqual({ kind: 'standalone', directory: '/home/sam/.local/bin' });
     should(classify({ launchedPath: '/fyd', resolvedPath: '/fyd' })).deepEqual({ kind: 'standalone', directory: '/' });
   });
 });
@@ -539,16 +539,16 @@ describe('parseNixProfileList and the link chain', () => {
 
   it('walks the whole chain: a profile link, a symlink join, an inner derivation', async () => {
     const links: Record<string, string> = {
-      '/home/kirin/.nix-profile': '/home/kirin/.local/state/nix/profiles/profile',
-      '/home/kirin/.local/state/nix/profiles/profile': 'profile-7-link',
-      '/home/kirin/.local/state/nix/profiles/profile-7-link': '/nix/store/00p7zv960i5hnnspql90apvg2f2d7bah-profile',
+      '/home/sam/.nix-profile': '/home/sam/.local/state/nix/profiles/profile',
+      '/home/sam/.local/state/nix/profiles/profile': 'profile-7-link',
+      '/home/sam/.local/state/nix/profiles/profile-7-link': '/nix/store/00p7zv960i5hnnspql90apvg2f2d7bah-profile',
       '/nix/store/00p7zv960i5hnnspql90apvg2f2d7bah-profile/bin/fyd': `${OUTER}/bin/fyd`,
       [`${OUTER}/bin/fyd`]: `${INNER}/bin/fyd`,
     };
-    const hops = await update.symlinkHops('/home/kirin/.nix-profile/bin/fyd', async path => links[path]);
+    const hops = await update.symlinkHops('/home/sam/.nix-profile/bin/fyd', async path => links[path]);
     should(hops).deepEqual([
-      '/home/kirin/.local/state/nix/profiles/profile',
-      '/home/kirin/.local/state/nix/profiles/profile-7-link',
+      '/home/sam/.local/state/nix/profiles/profile',
+      '/home/sam/.local/state/nix/profiles/profile-7-link',
       '/nix/store/00p7zv960i5hnnspql90apvg2f2d7bah-profile',
       `${OUTER}/bin/fyd`,
       `${INNER}/bin/fyd`,
@@ -563,11 +563,11 @@ describe('parseNixProfileList and the link chain', () => {
 
   it('follows relative targets and dot segments, and sees a directory link into home-manager-path', async () => {
     const links: Record<string, string> = {
-      '/home/kirin/.nix-profile': '../../nix/./profile',
+      '/home/sam/.nix-profile': '../../nix/./profile',
       '/nix/profile/bin': `${HM}/bin`,
     };
-    const hops = await update.symlinkHops('/home/kirin/.nix-profile/bin/fyd', async path => links[path]);
-    should(hops).deepEqual(['/home/kirin/../../nix/./profile', `${HM}/bin`]);
+    const hops = await update.symlinkHops('/home/sam/.nix-profile/bin/fyd', async path => links[path]);
+    should(hops).deepEqual(['/home/sam/../../nix/./profile', `${HM}/bin`]);
     should(update.passesThroughHomeManagerPath(hops)).be.true();
     should(update.passesThroughHomeManagerPath([`${HM}`])).be.true();
     should(update.passesThroughHomeManagerPath(['/nix/store/zz-not-home-manager-path-2/bin'])).be.false();

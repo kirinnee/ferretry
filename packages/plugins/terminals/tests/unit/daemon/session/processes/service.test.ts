@@ -305,7 +305,7 @@ describe('SessionProcessService.list', () => {
   it('should offer no output for a command writing under a refused root, and never open that file', async () => {
     // Arrange
     const world = processWorld();
-    const secretPath = '/home/kirin/.ferretry/state/daemon/credentials.json';
+    const secretPath = '/home/sam/.ferretry/state/daemon/credentials.json';
     world.files.put(secretPath, '{"token":"x"}');
     show(
       world,

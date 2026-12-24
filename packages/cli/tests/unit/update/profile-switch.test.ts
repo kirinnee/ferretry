@@ -48,7 +48,7 @@ describe('NixProfileSwitch', () => {
     should(await h.switcher.offer(daemon)).be.undefined();
     should(h.out.text).match(/temporary nix shell store path/u);
     should(h.out.text).match(
-      /run `nix profile install github:kirinnee\/ferretry`, then `fy daemon install` from a new shell/u,
+      /run `nix profile install github:sam-oss\/ferretry`, then `fy daemon install` from a new shell/u,
     );
     should(h.host.trail).be.empty();
   });

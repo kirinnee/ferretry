@@ -107,7 +107,7 @@ describe('a password typed on the form', () => {
 
 describe('the handle offered while a label is typed', () => {
   it('upper-cases, joins runs of other characters with one underscore, and trims them off the ends', () => {
-    expect(handleFromLabel('GitHub (kirinnee)')).toBe('GITHUB_KIRINNEE');
+    expect(handleFromLabel('GitHub (sam-oss)')).toBe('GITHUB_SAM_OSS');
     expect(handleFromLabel('  --work box--  ')).toBe('WORK_BOX');
   });
 

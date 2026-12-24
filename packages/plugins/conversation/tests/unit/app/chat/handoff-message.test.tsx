@@ -13,7 +13,7 @@ import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 
 const daemon = daemonConnection('handoff-daemon');
 
-const POINTER = turnFileInstruction('/home/kirin/.ferretry/state/sessions/s1/turns/turn-008.md');
+const POINTER = turnFileInstruction('/home/sam/.ferretry/state/sessions/s1/turns/turn-008.md');
 
 const entry = (overrides: Partial<TranscriptEntry> = {}): TranscriptEntry => ({
   id: 'u1',
@@ -25,7 +25,7 @@ const entry = (overrides: Partial<TranscriptEntry> = {}): TranscriptEntry => ({
     kind: 'turn',
     name: 'turn-008',
     turn: 8,
-    path: '/home/kirin/.ferretry/state/sessions/s1/turns/turn-008.md',
+    path: '/home/sam/.ferretry/state/sessions/s1/turns/turn-008.md',
   },
   ...overrides,
 });

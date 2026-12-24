@@ -9,7 +9,7 @@
   > keep the queue ordering as v4
   and tell me when the change is in.
 ────────────────────────────────────────────────────────────────────────────────
-  👤 kirinnee97 │ 🤖 Opus 5.5 │ 📂 ferretry
+  👤 sam-oss-97 │ 🤖 Opus 5.5 │ 📂 ferretry
   ⏱ 1h | 📊 4% (40k/1M) │ 💰 $3.10
   ⏵⏵ bypass permissions on (shift+tab to cycle)
 

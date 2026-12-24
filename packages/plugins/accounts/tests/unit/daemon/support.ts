@@ -87,7 +87,7 @@ export function daemonOver(
   const cipher = new FakeSecretCipher();
   const vault = new AccountVault(index, sealed, cipher);
   const directory = new AccountDirectory(index, sealed, cipher, CLOCK, {
-    hostName: 'kirin-box.local',
+    hostName: 'studio-box.local',
     seals: vault,
     ...options,
   });

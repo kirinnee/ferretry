@@ -59,8 +59,8 @@ describe('renderSignInLine', () => {
     should(renderSignInLine(signIn({ place: { kind: 'site', domains: [], match: ['vercel.com'] } }))).equal(
       `${SI(1)}  Password, site for vercel.com`,
     );
-    should(renderSignInLine(signIn({ place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } }))).equal(
-      `${SI(1)}  Password, terminal sudo@kirin-box`,
+    should(renderSignInLine(signIn({ place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' } }))).equal(
+      `${SI(1)}  Password, terminal sudo@studio-box`,
     );
     should(
       renderSignInLine(signIn({ place: { kind: 'terminal', tool: 'ssh', host: 'laptop', dest: 'build.example.com' } })),
@@ -70,11 +70,11 @@ describe('renderSignInLine', () => {
   it('should name the provider account by its label', () => {
     const line = renderSignInLine(
       signIn({
-        method: { kind: 'google', via: 'GOOGLE_KIRIN' },
-        via: { account: { id: 'GOOGLE_KIRIN', label: 'Google (kirin)' } },
+        method: { kind: 'google', via: 'GOOGLE_SAM' },
+        via: { account: { id: 'GOOGLE_SAM', label: 'Google (sam)' } },
       }),
     );
-    should(line).equal(`${SI(1)}  Sign in with Google via 'Google (kirin)', site signs in on github.com`);
+    should(line).equal(`${SI(1)}  Sign in with Google via 'Google (sam)', site signs in on github.com`);
   });
 
   it('should flag a recipe, whose it is, and how many proposals wait', () => {
@@ -157,7 +157,7 @@ describe('renderAccountList', () => {
 
   it('should list each account with its fields, its 2FA keys and its sign-ins, and say a sign-in the listing lacks', () => {
     const full = account({
-      username: 'kirin',
+      username: 'sam',
       factors: [key(1, { kind: 'security-key', label: 'yubikey' })],
       signIns: [SI(1), SI(9)],
     });
@@ -165,7 +165,7 @@ describe('renderAccountList', () => {
     const text = renderAccountList({ v: 1, health: 'ready', accounts: [full, bare], signIns: [signIn()] });
     should(text.split('\n')).eql([
       'work github  [GITHUB_WORK]',
-      '    username: kirin',
+      '    username: sam',
       '    fields: password ✓  2FA codes made here –',
       '    2FA keys:',
       `      ${TF(1)}  yubikey  (security key: you tap it)`,
@@ -226,7 +226,7 @@ describe('renderAccountHint', () => {
         {
           signIn: SI(1),
           account: { id: 'GITHUB_WORK', label: 'work github' },
-          username: 'kirin',
+          username: 'sam',
           role: 'site',
           place: { kind: 'site', domains: ['github.com'], match: [] },
           method: { kind: 'password' },
@@ -236,7 +236,7 @@ describe('renderAccountHint', () => {
     const lines = renderAccountHint(hint).split('\n');
     should(lines[0]).equal('Sign-ins for github.com:');
     should(lines[1])
-      .startWith("  'work github' (GITHUB_WORK) as kirin")
+      .startWith("  'work github' (GITHUB_WORK) as sam")
       .and.containEql(`[${SI(1)}]`);
     should(lines.slice(-2)).eql(['', LOGIN_HINT_PASSKEYS_OFF]);
   });
@@ -251,7 +251,7 @@ describe('renderAccountHint with a browser identity', () => {
       {
         signIn: SI(1),
         account: { id: 'GITHUB_WORK', label: 'work github' },
-        username: 'kirin',
+        username: 'sam',
         role: 'site',
         place: { kind: 'site', domains: ['github.com'], match: [] },
         method: { kind: 'password' },
@@ -284,12 +284,12 @@ describe('renderDefaults', () => {
     const text = renderDefaults({
       sites: { 'github.com': 'GITHUB_WORK' },
       projects: { ferretry: { 'vercel.com': 'VERCEL_WORK' } },
-      folders: { '~/scratch': { 'sudo@kirin-box': 'SUDO_KIRIN' } },
+      folders: { '~/scratch': { 'sudo@studio-box': 'SUDO_KIRIN' } },
     });
     should(text.split('\n')).eql([
       'github.com -> GITHUB_WORK  (every session on this machine)',
       'vercel.com -> VERCEL_WORK  (project ferretry)',
-      'sudo@kirin-box -> SUDO_KIRIN  (folder ~/scratch)',
+      'sudo@studio-box -> SUDO_KIRIN  (folder ~/scratch)',
     ]);
   });
 });

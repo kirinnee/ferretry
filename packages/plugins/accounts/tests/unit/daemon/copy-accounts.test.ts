@@ -55,7 +55,7 @@ async function source() {
   const w = machine();
   await w.directory.putAccount('GITHUB', {
     label: 'GitHub',
-    username: 'kirin',
+    username: 'sam',
     password: PASSWORD,
     tags: ['work'],
     favourite: true,
@@ -67,7 +67,7 @@ async function source() {
     note: { text: 'private note', private: true },
   });
   await w.directory.addSignIn('GITHUB', { place: site('github.com') });
-  await w.directory.addSignIn('GITHUB', { place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } });
+  await w.directory.addSignIn('GITHUB', { place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' } });
   await w.directory.addFactor('GITHUB', { kind: 'sms', label: 'Phone', endsWith: '42' });
   await w.directory.addFactor('GITHUB', { kind: 'email', label: 'Mail', to: 'k***@example.com' });
   await w.directory.addFactor('GITHUB', { kind: 'push', label: 'Okta', app: 'okta-verify' });
@@ -155,7 +155,7 @@ describe('copying accounts to another machine', () => {
   it('skips an account already held at the same site and username, untouched, and lists it', async () => {
     const w = await source();
     const t = machine();
-    await t.directory.putAccount('MY_GH', { label: 'Mine', username: 'KIRIN', password: 'other-password-1' });
+    await t.directory.putAccount('MY_GH', { label: 'Mine', username: 'SAM', password: 'other-password-1' });
     await t.directory.addSignIn('MY_GH', { place: site('github.com') });
     const before = JSON.stringify(await t.directory.listAll());
 
@@ -297,7 +297,7 @@ describe('copying accounts to another machine', () => {
     });
 
     it('copies two picked accounts with the same username at one site: both arrive', async () => {
-      const w = await twoAt({ one: 'kirin', two: 'Kirin' });
+      const w = await twoAt({ one: 'sam', two: 'Sam' });
       const t = machine();
 
       const filed = await t.clone.file(await carried(w, false, ask.ids), ask);
@@ -306,9 +306,9 @@ describe('copying accounts to another machine', () => {
     });
 
     it('still skips an account the target held BEFORE this import at the same site and username', async () => {
-      const w = await twoAt({ one: 'kirin', two: 'someone' });
+      const w = await twoAt({ one: 'sam', two: 'someone' });
       const t = machine();
-      await t.directory.putAccount('MINE', { label: 'Mine', username: 'kirin', password: 'other-password-1' });
+      await t.directory.putAccount('MINE', { label: 'Mine', username: 'sam', password: 'other-password-1' });
       await t.directory.addSignIn('MINE', { place: site('github.com') });
 
       const filed = await t.clone.file(await carried(w, false, ask.ids), ask);
@@ -347,7 +347,7 @@ describe('copying accounts to another machine', () => {
       const world = sshWorld();
       await world.directory.putAccount('DEPLOY', { label: 'Deploy box', kind: 'ssh-key' });
       await world.keys.putKey('DEPLOY', { privateKey: pasteable().privateKey });
-      await world.directory.putAccount('GITHUB', { label: 'GitHub', username: 'kirin', password: PASSWORD });
+      await world.directory.putAccount('GITHUB', { label: 'GitHub', username: 'sam', password: PASSWORD });
       const clone = new AccountsClone({ directory: world.directory, vault: world.vault });
       return { world, clone };
     }

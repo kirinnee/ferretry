@@ -107,13 +107,13 @@ describe('fy pair', () => {
 
   it('should print the name the DEVICE chose, since the host never supplies one', async () => {
     // Arrange
-    const h = harness({}, new ScriptedPairGateway([redeemed("Kirin's phone")]));
+    const h = harness({}, new ScriptedPairGateway([redeemed("Sam's phone")]));
 
     // Act
     await pair(h);
 
     // Assert
-    should(h.progress.ending).containEql("Kirin's phone is paired with");
+    should(h.progress.ending).containEql("Sam's phone is paired with");
   });
 
   it('should draw a full-size QR only when asked', async () => {

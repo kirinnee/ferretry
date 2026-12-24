@@ -22,7 +22,7 @@ import {
   counts,
   DENISHA,
   FERRETRY_ID,
-  KIRIN,
+  SAM,
   mergedPr,
   OTHER_ID,
   otherProject,
@@ -31,7 +31,7 @@ import {
   response,
 } from './fixtures.ts';
 
-const NAMES: Readonly<Record<string, string>> = { [DENISHA]: 'denisha', [KIRIN]: 'kirin' };
+const NAMES: Readonly<Record<string, string>> = { [DENISHA]: 'denisha', [SAM]: 'sam' };
 const names: FerretNames = id => NAMES[id] ?? id;
 
 const ferret = (id: string) => ({ kind: 'ferret' as const, name: id, ferret: id });
@@ -100,7 +100,7 @@ describe('activityLabel', () => {
 describe('whoLabel', () => {
   it('should show owner→assignee when somebody else has the task', () => {
     // Act + Assert
-    should(whoLabel(boardTask({ assignee: KIRIN }), names)).equal('denisha→kirin');
+    should(whoLabel(boardTask({ assignee: SAM }), names)).equal('denisha→sam');
   });
 
   it('should show just the owner when unassigned or assigned to the owner', () => {
@@ -111,7 +111,7 @@ describe('whoLabel', () => {
 
   it('should fall back to the session id for a session the directory does not know', () => {
     // Act + Assert
-    should(whoLabel(boardTask({ owner: ANON, assignee: KIRIN }), names)).equal(`${ANON}→kirin`);
+    should(whoLabel(boardTask({ owner: ANON, assignee: SAM }), names)).equal(`${ANON}→sam`);
   });
 });
 
@@ -131,7 +131,7 @@ describe('renderBoard', () => {
       links: { prs: [pr({ checks: 'failing' })], branch: null, commits: [], docs: [] },
     }),
     boardTask({ id: 'F1', title: 'Rename the widget' }),
-    boardTask({ id: 'F2', title: 'Fix thing', laneId: 'doing', assignee: KIRIN, activity: 'active' }),
+    boardTask({ id: 'F2', title: 'Fix thing', laneId: 'doing', assignee: SAM, activity: 'active' }),
   ];
 
   it('should print the header, then each lane in Kanban order with its tasks', () => {
@@ -147,7 +147,7 @@ describe('renderBoard', () => {
       `  &F1  ${title('Rename the widget')}  denisha  idle  no PR`,
       '',
       'Doing (1)',
-      `  &F2  ${title('Fix thing')}  denisha→kirin  active  no PR`,
+      `  &F2  ${title('Fix thing')}  denisha→sam  active  no PR`,
       '',
       'Built (1)',
       `  &F3  ${title('Ship the release')}  denisha  idle  PR #42 open, CI red`,
@@ -283,7 +283,7 @@ describe('renderBoardMarkdown', () => {
   it('should print a heading per lane and a table of its tasks', () => {
     // Arrange
     const tasks = [
-      boardTask({ id: 'F1', title: 'Rename | widget', assignee: KIRIN }),
+      boardTask({ id: 'F1', title: 'Rename | widget', assignee: SAM }),
       boardTask({
         id: 'F2',
         title: 'Fix',
@@ -303,7 +303,7 @@ describe('renderBoardMarkdown', () => {
       '',
       '| Task | Title | Who | Activity | PR |',
       '| --- | --- | --- | --- | --- |',
-      '| &F1 | Rename \\| widget | denisha→kirin | idle | no PR |',
+      '| &F1 | Rename \\| widget | denisha→sam | idle | no PR |',
       '',
       '## Built (1)',
       '',
@@ -340,7 +340,7 @@ describe('renderBoardMarkdown', () => {
 describe('describeEvent', () => {
   it('should word an event with the lane names', () => {
     // Act + Assert
-    should(describeEvent(event({ type: 'assigned', from: null, to: KIRIN }), names)).equal('assigned nobody → kirin');
+    should(describeEvent(event({ type: 'assigned', from: null, to: SAM }), names)).equal('assigned nobody → sam');
   });
 });
 
@@ -365,7 +365,7 @@ describe('renderCard', () => {
       laneId: 'doing',
       summary: 'make the widget name clearer',
       parent: { id: 'F5' },
-      assignee: KIRIN,
+      assignee: SAM,
       shippedIn: { version: '1.2.3', tag: 'v1.2.3', at: AT },
       blocked: { on: 'external', reason: 'waiting on vendor', since: AT },
       ask: { text: 'rename it please', source: 'chat://1' },
@@ -424,7 +424,7 @@ describe('renderCard', () => {
     should(lines.slice(0, 8)).eql([
       '&F7  Rename the widget  [feature]',
       'lane      Doing  ·  blocked',
-      'who       denisha→kirin',
+      'who       denisha→sam',
       `project   ${FERRETRY_ID}`,
       'summary   make the widget name clearer',
       'parent    &F5',
@@ -634,12 +634,12 @@ describe('renderActed', () => {
       // Act
       const line = renderActed(
         verb,
-        boardTask({ id: 'F1', laneId: 'built', assignee: KIRIN, activity: 'active' }),
+        boardTask({ id: 'F1', laneId: 'built', assignee: SAM, activity: 'active' }),
         names,
       );
 
       // Assert
-      should(line).equal(`&F1 ${past} — Built, denisha→kirin, active`);
+      should(line).equal(`&F1 ${past} — Built, denisha→sam, active`);
     });
   }
 });

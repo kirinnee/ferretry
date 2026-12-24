@@ -33,10 +33,10 @@ describe('the line a conversation says', () => {
 
   it('is the kind of work in plain words when it has said nothing, never the command, the file or the output', () => {
     const rows = [
-      call(2, 'Bash', { command: 'cat /home/kirin/secret/plan.txt && curl http://x' }),
+      call(2, 'Bash', { command: 'cat /home/sam/secret/plan.txt && curl http://x' }),
       done(3, 'c2', 'a very long output'),
-      call(4, 'Edit', { file_path: '/home/kirin/work/a.ts', old_string: 'a', new_string: 'b' }),
-      call(5, 'Edit', { file_path: '/home/kirin/work/b.ts', old_string: 'a', new_string: 'b' }),
+      call(4, 'Edit', { file_path: '/home/sam/work/a.ts', old_string: 'a', new_string: 'b' }),
+      call(5, 'Edit', { file_path: '/home/sam/work/b.ts', old_string: 'a', new_string: 'b' }),
     ];
     const line = doingOfRows(rows);
     expect(line).toBe('Editing files');
@@ -68,10 +68,10 @@ describe('the line a conversation says', () => {
         say(1, 'Checking the build'),
         logRow(2, 'note', 'Context compacted', { at: AT }),
         person(3, '/model opus'),
-        say(4, '/home/kirin/Workspace/ledger/src/export.ts'),
+        say(4, '/home/sam/Workspace/ledger/src/export.ts'),
       ]),
     ).toBe('Checking the build');
-    expect(doingOfRows([say(1, '/home/kirin/Workspace/x')])).toBeUndefined();
+    expect(doingOfRows([say(1, '/home/sam/Workspace/x')])).toBeUndefined();
   });
 });
 

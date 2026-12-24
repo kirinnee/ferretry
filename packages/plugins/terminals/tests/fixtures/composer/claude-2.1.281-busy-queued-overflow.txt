@@ -17,7 +17,7 @@
 ────────────────────────────────────────────────────────────────────────────────
 ❯ Press up to edit queued messages
 ────────────────────────────────────────────────────────────────────────────────
-  👤 kirinnee97 │ 🤖 claude-haiku-5-5 │ 📂 send-probe
+  👤 sam-oss-97 │ 🤖 claude-haiku-5-5 │ 📂 send-probe
   📊 26% (51k/200k) │ 💰 $0.01
   ⏳ 5h 0% │ 📅 wk 16%
   ⏵⏵ bypass permissions on · 1 shell · ← for agents

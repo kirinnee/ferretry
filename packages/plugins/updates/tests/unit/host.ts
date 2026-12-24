@@ -3,7 +3,7 @@ import type { ExecutableFacts, UpdateHostPort } from '@ferretry/kernel/contract'
 import type { InstallHost } from '../../daemon/lib/host.ts';
 
 export const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-ferretry-4.28.0';
-export const HOME = '/home/kirin';
+export const HOME = '/home/sam';
 
 export interface FakeHostOptions extends Partial<ExecutableFacts> {
   readonly compiled?: boolean;

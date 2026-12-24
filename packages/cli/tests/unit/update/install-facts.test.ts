@@ -22,7 +22,7 @@ function facts(options: {
   };
   const subject = new HostInstallFacts({
     product: 'ferretry',
-    homeDirectory: '/home/kirin',
+    homeDirectory: '/home/sam',
     platform: 'linux',
     run,
     readLink: async () => undefined,
@@ -63,7 +63,7 @@ describe('HostInstallFacts', () => {
   it('asks the nix profile which element holds a store path', async () => {
     const list = JSON.stringify({ version: 3, elements: { ferretry: { storePaths: [STORE] } } });
     const { subject, ran } = facts({ answers: { nix: ok(list) }, realPath: () => Promise.resolve(`${STORE}/bin/fyd`) });
-    should(await subject.facts(daemon('/home/kirin/.nix-profile/bin/fyd'))).match({
+    should(await subject.facts(daemon('/home/sam/.nix-profile/bin/fyd'))).match({
       nixProfileElement: 'ferretry',
       homeManagerProfile: false,
     });

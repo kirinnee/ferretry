@@ -6,7 +6,7 @@ import { clientPushService } from '../../../app/lib/push-client-service.ts';
 const ID = 'push-00000000-0000-4000-8000-000000000000';
 const device = {
   id: ID,
-  deviceName: 'kirin phone',
+  deviceName: 'sam phone',
   createdAt: InstantSchema.parse('2026-07-31T10:00:00.000Z'),
   updatedAt: InstantSchema.parse('2026-07-31T10:05:00.000Z'),
   expirationTime: null,
@@ -51,11 +51,11 @@ describe('clientPushService', () => {
           keys: { p256dh: 'B'.repeat(87), auth: 'C'.repeat(22) },
         }),
       },
-      'kirin phone',
+      'sam phone',
     );
     expect(stored).toEqual(device);
     const body = calls[0]?.init?.body as { deviceName: string; subscription: { endpoint: string } };
-    expect(body.deviceName).toBe('kirin phone');
+    expect(body.deviceName).toBe('sam phone');
     expect(Object.keys(body).sort()).toEqual(['deviceName', 'subscription']);
   });
 

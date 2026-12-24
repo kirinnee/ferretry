@@ -138,7 +138,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
       stored({
         format: CONTROLS_FORMAT,
         scopes: {
-          [alpha]: { projectScope: '/home/kirin/work', seq: 1 },
+          [alpha]: { projectScope: '/home/sam/work', seq: 1 },
           // Empty string is not "scoped to a folder called nothing" — it is no
           // scope, so the entry is dropped rather than remembered as blank.
           [beta]: { projectScope: '', seq: 2 },
@@ -147,7 +147,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
       }),
     );
 
-    should(controlsFor(record, alpha).projectScope).equal('/home/kirin/work');
+    should(controlsFor(record, alpha).projectScope).equal('/home/sam/work');
     should(controlsFor(record, beta).projectScope).be.null();
     should(controlsFor(record, daemonId('daemon-gamma')).projectScope).be.null();
   });
@@ -289,7 +289,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
     // No `format: 1`, so this is a clean reset. A top-level projectScope
     // must never leak in without a daemon.
     const record = parseControlsRecord(
-      stored({ query: 'transcript', chatWidth: 'readable', projectScope: '/home/kirin/work' }),
+      stored({ query: 'transcript', chatWidth: 'readable', projectScope: '/home/sam/work' }),
     );
 
     should(record).eql(emptyControlsRecord());

@@ -35,8 +35,8 @@ const URL_LINE = `If the browser didn't open, visit: ${ESC}]8;;${CLAUDE_URL}${BE
 
 const BASE = {
   flowId: 'flow-one',
-  loginId: 'claude-kirin' as LoginId,
-  identity: 'claude:kirin',
+  loginId: 'claude-sam' as LoginId,
+  identity: 'claude:sam',
   startedAt: '2026-08-19T10:00:00.000Z' as Instant,
   expiresAt: '2026-08-19T10:10:00.000Z' as Instant,
 } satisfies HarnessLoginFlowBase;
@@ -46,7 +46,7 @@ const complete: ClaudeLoginStage = { stage: 'complete' };
 const failed: ClaudeLoginStage = {
   stage: 'failed',
   reason: 'the child exited',
-  remedy: 'run `fy login signin claude-kirin`',
+  remedy: 'run `fy login signin claude-sam`',
 };
 
 describe('Claude’s own login argv', () => {
@@ -248,7 +248,7 @@ describe('claudeProjection', () => {
       ...BASE,
       state: 'failed',
       reason: 'the child exited',
-      remedy: 'run `fy login signin claude-kirin`',
+      remedy: 'run `fy login signin claude-sam`',
     });
   });
 

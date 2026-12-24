@@ -5,7 +5,7 @@ const BASE = '/tmp/claude-1000';
 const UUID = '11111111-2222-3333-4444-555555555555';
 
 test('Claude spells a working folder with a dash for every character that is not a letter or a digit', () => {
-  expect(slugOf('/home/kirin/Workspace/personal/ferretry')).toBe('-home-kirin-Workspace-personal-ferretry');
+  expect(slugOf('/home/sam/Workspace/personal/ferretry')).toBe('-home-sam-Workspace-personal-ferretry');
   expect(slugOf('/a.b_c d')).toBe('-a-b-c-d');
   expect(slugOf(`/${'x'.repeat(250)}`)).toBeUndefined();
 });

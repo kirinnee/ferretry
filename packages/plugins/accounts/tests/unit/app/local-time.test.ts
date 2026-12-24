@@ -21,8 +21,8 @@ describe('a time on the viewer’s own clock, the zone named', () => {
 
   it('replaces each UTC stamp in a sentence the daemon wrote, and nothing else', () => {
     const clock = { timeZone: 'America/Los_Angeles', locale: 'en-US' };
-    expect(localizeUtcStamps('On Kirin’s phone, 2026-11-02 09:00 UTC', clock)).toBe(
-      'On Kirin’s phone, Nov 2, 2026, 1:00 AM PST',
+    expect(localizeUtcStamps('On Sam’s phone, 2026-11-02 09:00 UTC', clock)).toBe(
+      'On Sam’s phone, Nov 2, 2026, 1:00 AM PST',
     );
     expect(localizeUtcStamps('At this machine, 3 uses left', clock)).toBe('At this machine, 3 uses left');
   });

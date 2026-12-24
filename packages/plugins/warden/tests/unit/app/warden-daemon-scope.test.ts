@@ -7,8 +7,8 @@ const machine = (id: string, name: string): WardenMachine => ({
   connection: daemonConnection({ daemonId: id }),
   name,
 });
-const ec2 = machine('daemon-ec2', 'Liftoff EC2');
-const mbp = machine('daemon-mbp', 'Liftoff MBP');
+const ec2 = machine('daemon-ec2', 'Office EC2');
+const mbp = machine('daemon-mbp', 'Office MBP');
 
 describe('resolveWardenScope', () => {
   it('shows every paired daemon, with the filter offered, when nothing is remembered', () => {

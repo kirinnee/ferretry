@@ -4,7 +4,7 @@ import { GhSpawnRunner } from '../../../daemon/adapters/github.ts';
 import { parseRepositoryAnswer } from '../../../daemon/lib/github/index.ts';
 import { answer, prNode } from './support.ts';
 
-const BANNER = '🔐 Using GitHub account: kirinnee\n';
+const BANNER = '🔐 Using GitHub account: sam-oss\n';
 const never = { after: () => () => undefined };
 
 describe('GhSpawnRunner: a wrapped gh that prints a banner', () => {

@@ -131,8 +131,8 @@ describe('RegistryItemRow rendering', () => {
 
   it('an installed skill says where it came from and offers only Uninstall', async () => {
     const { view } = await show(baseHandlers([], [installRecord('skill', 'pdf-tools')]));
-    expect(q('[data-row-from]')?.textContent).toMatch(/^from kirin-box · v\d+$/);
-    expect(q('[data-row-from]')?.getAttribute('title')).toContain('From Team skills (kirin-box)');
+    expect(q('[data-row-from]')?.textContent).toMatch(/^from studio-box · v\d+$/);
+    expect(q('[data-row-from]')?.getAttribute('title')).toContain('From Team skills (studio-box)');
     expect(q('[data-row-version]')).toBeNull();
     expect(q('[data-row-share]')).toBeNull();
     expect(q('[data-registry-sheet]')).toBeNull();

@@ -1,4 +1,4 @@
-2026-12-04T03:57:20.719Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/0a879f20-0f08-4be2-8c30-0dedfab7e995/scratchpad/out-clean
+2026-12-04T03:57:20.719Z world up: 10 big board items; results go to /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/0a879f20-0f08-4be2-8c30-0dedfab7e995/scratchpad/out-clean
 2026-12-04T03:57:23.418Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 6.9)
 2026-12-04T03:59:54.435Z [clean] reconnect run 1: session 3993 ms, item never; drop log [[1006,24263],[1006,24165]]
 2026-12-04T04:02:25.561Z [clean] reconnect run 2: session 4174 ms, item never; drop log [[1006,24366],[1006,24286]]

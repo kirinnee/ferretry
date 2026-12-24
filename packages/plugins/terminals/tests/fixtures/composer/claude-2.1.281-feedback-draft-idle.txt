@@ -17,7 +17,7 @@
 ────────────────────────────────────────────────────────────── [Hadi] Ferretry ─
 ❯ yes to all recommendations
 ────────────────────────────────────────────────────────────────────────────────
-  👤 kirinnee97 │ 🤖 Opus 5.5 │ 📂 ferretry                                /rc
+  👤 sam-oss-97 │ 🤖 Opus 5.5 │ 📂 ferretry                                /rc
   📊 36% (357k/1M) │ 💰 $5.46
   ⏳ 5h 1% │ 📅 wk 16%
   ⏵⏵ bypass permissions on · 5 shells · ← for agents · 2 feedback drafts

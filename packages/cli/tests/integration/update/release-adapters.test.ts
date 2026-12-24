@@ -313,7 +313,7 @@ describe('the facts about how the daemon on this host was installed', () => {
     const ran: string[] = [];
     const subject = new HostInstallFacts({
       product: 'ferretry',
-      homeDirectory: '/home/kirin',
+      homeDirectory: '/home/sam',
       platform: 'linux',
       run: async argv => {
         ran.push(argv.join(' '));
@@ -351,7 +351,7 @@ describe('the facts about how the daemon on this host was installed', () => {
       answers: { nix: ok(list) },
       realPath: async () => await Promise.resolve(`${STORE}/bin/fyd`),
     });
-    should(await subject.facts(daemon('/home/kirin/.nix-profile/bin/fyd'))).match({
+    should(await subject.facts(daemon('/home/sam/.nix-profile/bin/fyd'))).match({
       nixProfileElement: 'ferretry',
       homeManagerProfile: false,
     });
@@ -395,7 +395,7 @@ describe('the facts about how the daemon on this host was installed', () => {
     const asked: string[] = [];
     const subject = new HostInstallFacts({
       product: 'ferretry',
-      homeDirectory: '/home/kirin',
+      homeDirectory: '/home/sam',
       platform: 'linux',
       run: async argv => {
         asked.push(argv.join(' '));

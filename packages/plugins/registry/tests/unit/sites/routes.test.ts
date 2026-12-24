@@ -108,7 +108,7 @@ describe('marketplace site routes', () => {
     for (const [method, path, params, body] of [
       ['POST', '/v1/registry-sites', {}, { address: 'https://market.example.org' }],
       ['DELETE', '/v1/registry-sites/:id', { id: siteId }, undefined],
-      ['POST', '/v1/registry-site/preview', {}, { registryId, namespace: 'io.github.kirin' }],
+      ['POST', '/v1/registry-site/preview', {}, { registryId, namespace: 'io.github.sam' }],
     ] as const)
       expect(await code(callRoute(routes, method, path, { ferret: true, params, body }))).toBe('forbidden');
     expect(calls).toEqual([]);
@@ -167,12 +167,12 @@ describe('marketplace site routes', () => {
   test('the preview answers every file and writes nothing; the registry and namespace are checked first', async () => {
     const { routes } = world();
     const answered = await callRoute(routes, 'POST', '/v1/registry-site/preview', {
-      body: { registryId, namespace: 'io.github.kirin' },
+      body: { registryId, namespace: 'io.github.sam' },
     });
     if (answered.error !== undefined) throw answered.error;
     expect(JSON.parse(String(answered.response.body))).toMatchObject({
       registryId,
-      namespace: 'io.github.kirin',
+      namespace: 'io.github.sam',
       files: [{ path: 'v0.1/servers' }],
     });
     expect(
@@ -190,7 +190,7 @@ describe('marketplace site routes', () => {
     expect(
       await status(
         callRoute(gone.routes, 'POST', '/v1/registry-site/preview', {
-          body: { registryId, namespace: 'io.github.kirin' },
+          body: { registryId, namespace: 'io.github.sam' },
         }),
       ),
     ).toBe(404);

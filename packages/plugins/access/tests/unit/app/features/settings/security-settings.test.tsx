@@ -280,13 +280,13 @@ describe('SecuritySurface', () => {
   it('names the machine beside the button when adding starts with a confirmation', async () => {
     // Arrange / Act
     const surface = await mountSurface(machine([view({ passkeys: [PASSKEY], registration: 'confirm-existing' })]), {
-      machineName: 'Kirin box',
+      machineName: 'Sam box',
     });
 
     // Assert
     should(marked(surface, 'data-security-add')).have.length(1);
     expect(text(surface)).toContain(
-      'Adding a passkey for Kirin box asks you to confirm with a passkey this device already holds first.',
+      'Adding a passkey for Sam box asks you to confirm with a passkey this device already holds first.',
     );
     run(() => surface.unmount());
   });

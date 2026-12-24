@@ -20,12 +20,12 @@ import {
 describe('what a pre-approved fill may cover', () => {
   it('should cover a terminal only at sudo, su or doas on a host, and a page only at a web host', () => {
     should([...GRANT_TERMINAL_TOOLS]).eql(['sudo', 'su', 'doas']);
-    should(grantKeysFitLine('terminal-sign-in', ['sudo@kirin-box', 'doas@other'])).be.true();
-    should(grantKeysFitLine('terminal-sign-in', ['ssh@kirin-box'])).be.false();
+    should(grantKeysFitLine('terminal-sign-in', ['sudo@studio-box', 'doas@other'])).be.true();
+    should(grantKeysFitLine('terminal-sign-in', ['ssh@studio-box'])).be.false();
     should(grantKeysFitLine('terminal-sign-in', ['sudo@'])).be.false();
     should(grantKeysFitLine('terminal-sign-in', ['github.com'])).be.false();
     should(grantKeysFitLine('sign-in', ['github.com', 'gist.github.com'])).be.true();
-    should(grantKeysFitLine('sign-in', ['sudo@kirin-box'])).be.false();
+    should(grantKeysFitLine('sign-in', ['sudo@studio-box'])).be.false();
     should(grantKeysFitLine('sign-in', [])).be.false();
   });
 
@@ -61,8 +61,8 @@ describe('what a pre-approved fill may cover', () => {
 
 describe('what the owner reads', () => {
   it('I216 should word a filled card for the owner only, naming the place, never an account or a value', () => {
-    should(grantFilledLineFor({ by: 'rule' }, 'sudo@kirin-box')).equal(
-      'Filled under your standing sign-in rule on sudo@kirin-box.',
+    should(grantFilledLineFor({ by: 'rule' }, 'sudo@studio-box')).equal(
+      'Filled under your standing sign-in rule on sudo@studio-box.',
     );
     should(grantFilledLineFor({ by: 'rule' })).equal('Filled under your standing sign-in rule.');
     // A fill is not a miss: it draws no miss line, so nothing buzzes for it.

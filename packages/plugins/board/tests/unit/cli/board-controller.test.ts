@@ -23,7 +23,7 @@ import {
   DENISHA,
   directory,
   FERRETRY_ID,
-  KIRIN,
+  SAM,
   listing,
   OTHER_ID,
   otherProject,
@@ -177,10 +177,10 @@ describe('ferretNames', () => {
 describe('resolveFerretRef', () => {
   it('should take a session id, a callsign in any case, or @callsign', () => {
     // Act + Assert
-    should(resolveFerretRef(KIRIN, directory)).equal(KIRIN);
+    should(resolveFerretRef(SAM, directory)).equal(SAM);
     should(resolveFerretRef('denisha', directory)).equal(DENISHA);
     should(resolveFerretRef('DENISHA', directory)).equal(DENISHA);
-    should(resolveFerretRef(' @kirin ', directory)).equal(KIRIN);
+    should(resolveFerretRef(' @sam ', directory)).equal(SAM);
   });
 
   it('should refuse a blank name and a name nobody has', async () => {
@@ -314,10 +314,10 @@ describe('fy board', () => {
     const { controller, gateway } = harness();
 
     // Act
-    await controller.board({ ferret: '@Kirin' });
+    await controller.board({ ferret: '@Sam' });
 
     // Assert
-    should(gateway.boardCalls[0]).containEql({ ferret: KIRIN });
+    should(gateway.boardCalls[0]).containEql({ ferret: SAM });
     should(await refusal(() => controller.board({ ferret: 'ghost' }))).match(/no ferret "ghost"/u);
   });
 
@@ -326,7 +326,7 @@ describe('fy board', () => {
     const { controller } = harness(new FakeGateway(), DENISHA);
 
     // Act + Assert
-    should(await refusal(() => controller.board({ mine: true, ferret: 'kirin' }))).match(
+    should(await refusal(() => controller.board({ mine: true, ferret: 'sam' }))).match(
       /pass --mine or --ferret, not both/u,
     );
   });
@@ -360,13 +360,13 @@ describe('fy board', () => {
   it('should show callsigns, not session ids, in the rows', async () => {
     // Arrange
     const { controller, gateway, log } = harness();
-    gateway.boardResponse = response({ cards: [boardTask({ owner: DENISHA, assignee: KIRIN })] });
+    gateway.boardResponse = response({ cards: [boardTask({ owner: DENISHA, assignee: SAM })] });
 
     // Act
     await controller.board({});
 
     // Assert
-    should(log[0]).containEql('denisha→Kirin');
+    should(log[0]).containEql('denisha→Sam');
   });
 });
 
@@ -558,10 +558,10 @@ describe('fy task new', () => {
     const { controller, gateway } = harness();
 
     // Act
-    await controller.create([], { ...base, assignee: '@kirin' });
+    await controller.create([], { ...base, assignee: '@sam' });
 
     // Assert
-    should(gateway.createCalls[0]?.request.assignee).equal(KIRIN);
+    should(gateway.createCalls[0]?.request.assignee).equal(SAM);
     should(await refusal(() => controller.create([], { ...base, assignee: 'ghost' }))).match(/no ferret "ghost"/u);
   });
 
@@ -798,12 +798,12 @@ describe('the action verbs', () => {
     const { controller, gateway } = harness();
 
     // Act
-    await controller.assign('F1', 'kirin', {});
+    await controller.assign('F1', 'sam', {});
     await controller.assign('F1', undefined, { none: true });
 
     // Assert
     should(sent(gateway)).eql([
-      { action: 'assign', assignee: KIRIN },
+      { action: 'assign', assignee: SAM },
       { action: 'assign', assignee: null },
     ]);
   });
@@ -835,7 +835,7 @@ describe('the action verbs', () => {
     const { controller, gateway } = harness();
 
     // Act + Assert
-    should(await refusal(() => controller.assign('F1', 'kirin', { none: true }))).match(
+    should(await refusal(() => controller.assign('F1', 'sam', { none: true }))).match(
       /pass a ferret or --none, not both/u,
     );
     should(await refusal(() => controller.assign('F1', undefined, {}))).match(/assign needs a ferret/u);

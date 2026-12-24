@@ -88,7 +88,7 @@ describe('fy registry install', () => {
     const review = out.reports[0] ?? '';
     for (const part of [
       'pdf-tools',
-      'kirin-box',
+      'studio-box',
       'Warnings:',
       '! first one',
       'Starts: acme-mcp',

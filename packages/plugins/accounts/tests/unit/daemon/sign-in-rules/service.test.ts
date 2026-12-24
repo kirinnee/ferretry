@@ -284,7 +284,7 @@ describe('what can have a rule, and the stage refusals (invariants 23, 24, 15, 3
         observed: [
           {
             ...tappedFact('x'),
-            at: `${(place as { tool: string }).tool}@${(place as { dest?: string }).dest ?? 'kirin-box'}`,
+            at: `${(place as { tool: string }).tool}@${(place as { dest?: string }).dest ?? 'studio-box'}`,
             surface: 'terminal',
           },
         ],
@@ -297,12 +297,12 @@ describe('what can have a rule, and the stage refusals (invariants 23, 24, 15, 3
         ...base,
         signIns: [
           ...base.signIns,
-          tool(SSH, { kind: 'terminal', tool: 'ssh', host: 'kirin-box', dest: 'prod.example.com' }),
-          tool(NPM, { kind: 'terminal', tool: 'npm', host: 'kirin-box' }),
+          tool(SSH, { kind: 'terminal', tool: 'ssh', host: 'studio-box', dest: 'prod.example.com' }),
+          tool(NPM, { kind: 'terminal', tool: 'npm', host: 'studio-box' }),
           signIn({
             id: SUDO_UNTAPPED as never,
             account: 'SUDO' as never,
-            place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+            place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
             observed: [],
           } as never),
         ],
@@ -726,15 +726,15 @@ describe('a terminal rule: sudo, su or doas, the password only, root (invariants
     should(eligible).eql({ signIn: SUDO, eligible: true, history: 2 });
     should(staged).containDeep({
       signIn: SUDO,
-      place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+      place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
       fields: ['password'],
       totp: false,
       root: true,
       expiresAt: new Date(NOW + SIGN_IN_RULE_TERMINAL_DEFAULT_SECONDS * 1_000).toISOString(),
     });
-    should(staged.does).equal('Ferretry types your sudo password for any ferret on kirin-box, without asking.');
+    should(staged.does).equal('Ferretry types your sudo password for any ferret on studio-box, without asking.');
     should(staged.rows.slice(0, 5)).eql([
-      { label: 'Machine', value: 'kirin-box' },
+      { label: 'Machine', value: 'studio-box' },
       { label: 'Types', value: 'the sudo password' },
       { label: 'Who', value: 'Any ferret on this machine' },
       { label: 'Until', value: staged.expiresAt.slice(0, 16).replace('T', ' ') + ' UTC' },
@@ -753,7 +753,7 @@ describe('a terminal rule: sudo, su or doas, the password only, root (invariants
     // Assert
     should(view).containDeep({
       signIn: SUDO,
-      place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+      place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
       fields: ['password'],
       flags: ['root'],
       status: 'active',
@@ -761,7 +761,7 @@ describe('a terminal rule: sudo, su or doas, the password only, root (invariants
     should(record?.body).containDeep({
       surface: 'terminal',
       fields: ['password'],
-      pins: { placeKeys: ['sudo@kirin-box'] },
+      pins: { placeKeys: ['sudo@studio-box'] },
     });
     should(actions(w)).eql(['sign-in-rule-created']);
   });
@@ -800,7 +800,7 @@ describe('a terminal rule: sudo, su or doas, the password only, root (invariants
         ...base,
         signIns: base.signIns.map(each =>
           each.id === SUDO
-            ? { ...each, observed: [{ ...tappedFact('sudo@kirin-box', 1), surface: 'terminal' }] }
+            ? { ...each, observed: [{ ...tappedFact('sudo@studio-box', 1), surface: 'terminal' }] }
             : each,
         ),
       } as never,
@@ -815,7 +815,7 @@ describe('a terminal rule: sudo, su or doas, the password only, root (invariants
 
   it('should suspend it when its tool or host drifts, or it stops being a terminal sign-in, and stay suspended', async () => {
     for (const place of [
-      { kind: 'terminal', tool: 'su', host: 'kirin-box' },
+      { kind: 'terminal', tool: 'su', host: 'studio-box' },
       { kind: 'terminal', tool: 'sudo', host: 'other-box' },
       { kind: 'site', domains: ['sudo.example'], match: [] },
     ]) {
@@ -838,7 +838,7 @@ describe('a terminal rule: sudo, su or doas, the password only, root (invariants
   });
 
   it('should still show where it was approved for once its sign-in is gone or became a site: its signed sudo key', async () => {
-    const pinned = { kind: 'terminal', tool: 'sudo', host: 'kirin-box' };
+    const pinned = { kind: 'terminal', tool: 'sudo', host: 'studio-box' };
     const base = listing();
     for (const after of [
       { ...base, signIns: base.signIns.filter(each => each.id !== SUDO) },
@@ -871,7 +871,7 @@ describe('a terminal rule: sudo, su or doas, the password only, root (invariants
     const { view: page } = await approved(w);
 
     // Act
-    await w.service.scriptedOn('kirin-box');
+    await w.service.scriptedOn('studio-box');
     await w.service.scriptedEverywhere();
 
     // Assert — the page rule is suspended, the terminal one is not
@@ -904,9 +904,9 @@ describe('terminal rules as this build reports them', () => {
         ...base,
         signIns: [
           ...base.signIns,
-          tool(SU, { tool: 'su', host: 'kirin-box' }),
-          tool(DOAS, { tool: 'doas', host: 'kirin-box' }),
-          tool(SSH, { tool: 'ssh', host: 'kirin-box', dest: 'prod.example.com' }),
+          tool(SU, { tool: 'su', host: 'studio-box' }),
+          tool(DOAS, { tool: 'doas', host: 'studio-box' }),
+          tool(SSH, { tool: 'ssh', host: 'studio-box', dest: 'prod.example.com' }),
         ],
       } as never,
     });

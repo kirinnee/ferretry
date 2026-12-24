@@ -278,8 +278,8 @@ describe('the member passkey name', () => {
   const bytes = (text: string) => new TextEncoder().encode(text).length;
 
   it('names the member, the registry and the publisher', () => {
-    expect(memberPasskeyName('Alice', ["Kirin's skills"], 'kirin-box')).toBe("Alice · Kirin's skills · kirin-box");
-    expect(memberPasskeyName('Alice', ['a', 'b', 'c'], 'kirin-box')).toBe('Alice · 3 registries · kirin-box');
+    expect(memberPasskeyName('Alice', ["Sam's skills"], 'studio-box')).toBe("Alice · Sam's skills · studio-box");
+    expect(memberPasskeyName('Alice', ['a', 'b', 'c'], 'studio-box')).toBe('Alice · 3 registries · studio-box');
   });
 
   it('fits 64 BYTES, cutting at a character and keeping the publisher longest', () => {
@@ -304,7 +304,7 @@ describe('the joined response', () => {
       keyId: KEY,
       label: 'Alice',
       daemonId: DAEMON,
-      daemonName: 'kirin-box',
+      daemonName: 'studio-box',
       registryCount: 1,
       passkeyWindowEndsAt: AT,
       memberUnlockDays: 30,

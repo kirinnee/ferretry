@@ -36,7 +36,7 @@ async function show({ installs = [], machines = [laptop], handlers = {} }: Setup
   const view = await mount(
     <PublisherPulls
       publisherId={PUBLISHER}
-      publisherName="kirin-box"
+      publisherName="studio-box"
       label="Studio"
       machines={machines}
       installHost={{ createClient: fake.factory }}
@@ -146,7 +146,7 @@ describe('the scope of a publisher-wide action', () => {
     const view = await mount(
       <PublisherPulls
         publisherId={PUBLISHER}
-        publisherName="kirin-box"
+        publisherName="studio-box"
         label="Studio"
         machines={[laptop, box]}
         installHost={{ createClient: fake.factory }}
@@ -165,7 +165,7 @@ describe('the scope of a publisher-wide action', () => {
 
 describe('Block this publisher', () => {
   it('goes on past a machine that fails, says what happened on each, and finishes without undoing the rest', async () => {
-    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    const blocked = [{ publisher: PUBLISHER, name: 'studio-box', at: '2026-12-21T10:00:00.000Z' }];
     const heldOn = new Set<string>();
     let boxDown = true;
     const clients = new Map<string, ReturnType<typeof fakeClient>>();
@@ -190,7 +190,7 @@ describe('Block this publisher', () => {
     const view = await mount(
       <PublisherPulls
         publisherId={PUBLISHER}
-        publisherName="kirin-box"
+        publisherName="studio-box"
         label="Studio"
         machines={[laptop, box]}
         installHost={{ createClient: async connection => clients.get(connection.daemonId)!.client }}
@@ -219,7 +219,7 @@ describe('Block this publisher', () => {
   });
 
   it('shows a machine that answered with plugins it could not stop as not fully blocked, and keeps it a Finish blocking target', async () => {
-    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    const blocked = [{ publisher: PUBLISHER, name: 'studio-box', at: '2026-12-21T10:00:00.000Z' }];
     let boxIncomplete = 2;
     const held = new Set<string>();
     const clients = new Map<string, ReturnType<typeof fakeClient>>();
@@ -240,7 +240,7 @@ describe('Block this publisher', () => {
     const view = await mount(
       <PublisherPulls
         publisherId={PUBLISHER}
-        publisherName="kirin-box"
+        publisherName="studio-box"
         label="Studio"
         machines={[laptop, box]}
         installHost={{ createClient: async connection => clients.get(connection.daemonId)!.client }}
@@ -268,7 +268,7 @@ describe('Block this publisher', () => {
   });
 
   it('restores a machine’s unfinished parking after a reload, from the machine’s own record of this publisher', async () => {
-    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z', incomplete: 3 }];
+    const blocked = [{ publisher: PUBLISHER, name: 'studio-box', at: '2026-12-21T10:00:00.000Z', incomplete: 3 }];
     const { view } = await show({ handlers: { 'GET /v1/registry-pulls': () => ({ blocked }) } });
     expect(q('[data-publisher-block-incomplete]')?.textContent).toContain('Not fully blocked on Laptop: 3 plugins');
     expect(q('[data-publisher-block-toggle]')?.textContent).toContain('Finish blocking');
@@ -277,7 +277,7 @@ describe('Block this publisher', () => {
   });
 
   it('keeps the warning and Finish blocking when the retry fails, even though the policy read succeeds', async () => {
-    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    const blocked = [{ publisher: PUBLISHER, name: 'studio-box', at: '2026-12-21T10:00:00.000Z' }];
     let held = false;
     let retryUp = false;
     const { view } = await show({
@@ -308,7 +308,7 @@ describe('Block this publisher', () => {
   });
 
   it('says an unblock that could not let every plugin go, as a warning on that machine', async () => {
-    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    const blocked = [{ publisher: PUBLISHER, name: 'studio-box', at: '2026-12-21T10:00:00.000Z' }];
     let isBlocked = true;
     const { view } = await show({
       handlers: {
@@ -334,7 +334,7 @@ describe('Block this publisher', () => {
   });
 
   it('blocks on every machine, says where, and offers to unblock', async () => {
-    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    const blocked = [{ publisher: PUBLISHER, name: 'studio-box', at: '2026-12-21T10:00:00.000Z' }];
     let isBlocked = false;
     const { fake, view } = await show({
       machines: [laptop],
@@ -354,7 +354,7 @@ describe('Block this publisher', () => {
     expect(q('[data-publisher-blocked]')).toBeNull();
     await click(q('[data-publisher-block-toggle]'));
     await settle();
-    expect(fake.calls.find(call => call.method === 'POST')?.body).toEqual({ publisher: PUBLISHER, name: 'kirin-box' });
+    expect(fake.calls.find(call => call.method === 'POST')?.body).toEqual({ publisher: PUBLISHER, name: 'studio-box' });
     expect(q('[data-publisher-blocked]')?.textContent).toBe('Plugins from Studio are blocked on this machine.');
     expect(q('[data-publisher-block-toggle]')).toBeNull();
     expect(q('[data-publisher-unblock]')?.textContent).toContain('Unblock this publisher');

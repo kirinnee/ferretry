@@ -246,7 +246,7 @@ describe('the three signature labels', () => {
       format: 'ferretry-catalog-manifest',
       version: 1,
       publisher: world.identity.daemonId,
-      publisherName: 'kirin-box',
+      publisherName: 'studio-box',
       registryId: `cat_${'c'.repeat(22)}`,
       name: 'Skills',
       description: '',

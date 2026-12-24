@@ -60,7 +60,7 @@ describe('RuleSignInGrants: what a fill reads of a rule', () => {
       signIn: GITHUB,
       accountKey: KEY,
       scope: { kind: 'any' },
-      accountPins: { id: 'GITHUB_WORK', username: 'kirin-UNIQUE-username' },
+      accountPins: { id: 'GITHUB_WORK', username: 'sam-UNIQUE-username' },
       state: 'in-force',
       remaining: Number.POSITIVE_INFINITY,
     });

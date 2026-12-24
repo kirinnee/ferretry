@@ -14,7 +14,7 @@
  *   ?state=app-not-here-yet  the machine is newer (its build stamp), and this site still serves the app this page runs
  *   ?state=ferretry-4    a Ferretry 4 daemon: no plugin list (404 unknown_route) and a health that says 4.x
  *   ?state=not-paired    the address names a machine this browser holds no pairing for
- *   ?state=no-key-other / not-paired-other   the same stops with a SECOND, healthy machine (kirin-laptop) paired and selected
+ *   ?state=no-key-other / not-paired-other   the same stops with a SECOND, healthy machine (sam-laptop) paired and selected
  */
 import { createRoot } from 'react-dom/client';
 import { DaemonReplacedError } from '../../../src/session/session-error.ts';
@@ -77,7 +77,7 @@ const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
 if (state !== 'not-paired' && state !== 'not-paired-other')
   list.add({ daemon: 'ws', machine: 'pebox', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
 if (state === 'refused' || other)
-  list.add({ daemon: 'lap', machine: 'kirin-laptop', deviceId: 'dev2', address: 'http://127.0.0.1:40246' });
+  list.add({ daemon: 'lap', machine: 'sam-laptop', deviceId: 'dev2', address: 'http://127.0.0.1:40246' });
 const runtime = new ShellRuntime({
   appVersion: state === 'needs-update' ? '5.1.0' : '5.0.0',
   surfaces: CORE,

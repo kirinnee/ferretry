@@ -1,4 +1,4 @@
-2026-12-04T14:08:12.619Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/13b6e3ef-efe2-46e6-b663-d2b604eef27e/scratchpad/full
+2026-12-04T14:08:12.619Z world up: 10 big board items; results go to /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/13b6e3ef-efe2-46e6-b663-d2b604eef27e/scratchpad/full
 2026-12-04T14:08:15.323Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 5.3)
 2026-12-04T14:08:36.518Z [clean] openCurrent run 1: 954 ms
 2026-12-04T14:08:57.628Z [clean] openCurrent run 2: 936 ms

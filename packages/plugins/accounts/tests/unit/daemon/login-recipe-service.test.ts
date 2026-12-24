@@ -228,7 +228,7 @@ describe('a ferret proposing steps', () => {
 
   it('should name a terminal sign-in by its program and host, and a bare site by its match host', async () => {
     const terminal = world({
-      signIns: [withRecipe({ id: WORK_SIGN_IN, place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } })],
+      signIns: [withRecipe({ id: WORK_SIGN_IN, place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' } })],
     });
     const matchOnly = world({
       signIns: [withRecipe({ place: { kind: 'site', domains: [], match: ['app.vercel.com'] } })],
@@ -237,7 +237,7 @@ describe('a ferret proposing steps', () => {
     await terminal.service.propose('session-1', { signIn: WORK_SIGN_IN }, 'Type it.', 'why');
     await matchOnly.service.propose('session-1', { signIn: GITHUB_SIGN_IN }, 'Type it.', 'why');
 
-    should(terminal.calls.cards[0]?.howToResolve).containEql(`on the account's sudo@kirin-box › Recipe`);
+    should(terminal.calls.cards[0]?.howToResolve).containEql(`on the account's sudo@studio-box › Recipe`);
     should(matchOnly.calls.cards[0]?.howToResolve).containEql(`on the account's app.vercel.com › Recipe`);
     should(matchOnly.calls.cards[0]?.why).containEql('for app.vercel.com');
   });

@@ -98,7 +98,7 @@ describe('wordsFerretOf', () => {
   it('should read the session an ask source names, in any of the ways it is written', () => {
     should(of('session:mvgt2oz9-04e28935')).equal('mvgt2oz9-04e28935');
     should(of('session mvgt2oz9-04e28935')).equal('mvgt2oz9-04e28935');
-    should(of('/home/kirin/.ferretry/state/sessions/mvgt2oz9-04e28935/turns/turn-001.md')).equal('mvgt2oz9-04e28935');
+    should(of('/home/sam/.ferretry/state/sessions/mvgt2oz9-04e28935/turns/turn-001.md')).equal('mvgt2oz9-04e28935');
     should(of('lead ferret lizzette (mvgt2oz9-04e28935)')).equal('mvgt2oz9-04e28935');
   });
 

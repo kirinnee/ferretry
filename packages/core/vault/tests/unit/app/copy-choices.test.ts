@@ -31,8 +31,8 @@ const list = (...names: string[]): SecretList =>
   }) as unknown as SecretList;
 
 const rows = accountChoices([
-  { id: 'GITHUB', title: 'GitHub · kirin', seed: true },
-  { id: 'GOOGLE', title: 'Google · kirin', seed: false },
+  { id: 'GITHUB', title: 'GitHub · sam', seed: true },
+  { id: 'GOOGLE', title: 'Google · sam', seed: false },
   { id: 'DEPLOY', title: 'Deploy key', seed: false, blocked: 'ssh-key' },
   { id: 'github-octo', title: 'GitHub · octo', seed: false, blocked: 'git-account' },
 ]);

@@ -1,4 +1,4 @@
-2026-12-10T04:36:56.910Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/2b2315e6-d1e3-47be-940d-1625f990af7b/scratchpad/bn/warm-b
+2026-12-10T04:36:56.910Z world up: 10 big board items; results go to /tmp/claude-1000/-home-samir-Workspace-personal-ferretry/2b2315e6-d1e3-47be-940d-1625f990af7b/scratchpad/bn/warm-b
 2026-12-10T04:36:56.911Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 37.7)
 2026-12-10T04:37:33.407Z [B] warm return N=1 run 1: held chat 1229 ms, 1/1 new shown at 22945 ms, 15610 B delivered by then, 15946 B when quiet
 2026-12-10T04:37:33.410Z [B] warm return N=1 run 1: drop log []

@@ -39,7 +39,7 @@ function world(options: { seeds?: number; labels?: readonly string[]; addSeedFai
     cipher: new FakeSecretCipher(),
     clock,
     anyPasskey: async () => true,
-    hostName: 'kirin-box',
+    hostName: 'studio-box',
   });
   return { stages, clock };
 }

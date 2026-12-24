@@ -46,8 +46,8 @@ const later = <T,>() => {
 };
 
 const ROWS = [
-  { id: 'GITHUB', title: 'GitHub · kirin', seed: true },
-  { id: 'GOOGLE', title: 'Google · kirin', seed: false },
+  { id: 'GITHUB', title: 'GitHub · sam', seed: true },
+  { id: 'GOOGLE', title: 'Google · sam', seed: false },
 ];
 const hook = (rows: unknown = ROWS) => ({ [HERE]: { 'vault.copy-accounts': { list: async () => rows } } });
 const tick = async (attr: string) => await click(q(`[data-copy-row="${attr}"] input`));
@@ -133,7 +133,7 @@ describe('2. no Start again while saving, and closing does not lose the result',
     expect(text()).toContain('Saving');
     answer.resolve({ ...FILED, accounts: { imported: ['GITHUB'], skipped: [] } });
     await settle();
-    expect(q('[data-copy-step="done"]')?.textContent).toContain('GitHub · kirin');
+    expect(q('[data-copy-step="done"]')?.textContent).toContain('GitHub · sam');
     expect(world.target.calls.filter(call => call.route === FILE)).toHaveLength(1);
     await click(buttonByText('Done'));
     await click(q('[data-copy-open]'));
@@ -238,9 +238,9 @@ describe('5. the result never looks a target handle up in this machine’s list'
     });
     await press(1);
     await press(2);
-    expect(q('[data-copy-accounts]')?.textContent).toContain('Google · kirin');
+    expect(q('[data-copy-accounts]')?.textContent).toContain('Google · sam');
     expect(q('[data-copy-accounts]')?.textContent).not.toContain('GitHub');
-    expect(q('[data-copy-skipped]')?.textContent).toContain('GitHub · kirin');
+    expect(q('[data-copy-skipped]')?.textContent).toContain('GitHub · sam');
   });
 
   it('says 2FA codes went too only when an account that was filed has one', async () => {
@@ -483,8 +483,8 @@ describe('the ends, in names', () => {
   });
 
   it('a lost answer: the ticked accounts the other machine holds now', async () => {
-    await lost([{ id: 'GITHUB', title: 'GitHub · kirin', seed: false }]);
-    expect(q('[data-copy-readback-accounts]')?.textContent).toBe('Accounts there now: GitHub · kirin.');
+    await lost([{ id: 'GITHUB', title: 'GitHub · sam', seed: false }]);
+    expect(q('[data-copy-readback-accounts]')?.textContent).toBe('Accounts there now: GitHub · sam.');
   });
 
   it('a lost answer: none of the ticked accounts are there yet', async () => {

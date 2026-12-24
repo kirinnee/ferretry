@@ -696,7 +696,7 @@ describe('readInputText', () => {
   it('reads what a ferret could: the visible text, the accessibility snapshot and the markup', async () => {
     const { world } = loginWorld();
     const read = await readInputText(world.subject);
-    for (const part of ['Welcome back', 'kirin@example.test', 'title="hello"']) should(read).containEql(part);
+    for (const part of ['Welcome back', 'sam@example.test', 'title="hello"']) should(read).containEql(part);
   });
 
   it('refuses a page too big to look through whole, rather than say the value is not there', async () => {

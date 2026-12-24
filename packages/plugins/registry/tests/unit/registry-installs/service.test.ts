@@ -238,7 +238,7 @@ describe('registry install preview: the answer', () => {
     const r = rig();
     r.secrets = new Set(['ACME_TOKEN']);
     const preview = await r.service.preview('project', await request(alice, mcpItem(alice.daemonId), projectTarget()));
-    should(preview.publisher).eql({ daemonId: alice.daemonId, name: 'kirin-box', firstSeen: true });
+    should(preview.publisher).eql({ daemonId: alice.daemonId, name: 'studio-box', firstSeen: true });
     should(preview.warnings.map(warning => warning.code)).containEql('first-publisher');
     should(preview.secrets).eql([{ placeholder: 'ACME_TOKEN', held: true }]);
     should(preview.destination).match(/acme-mcp in \/work\/app\/\.mcp\.json/u);

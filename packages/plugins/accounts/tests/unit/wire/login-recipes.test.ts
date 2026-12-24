@@ -64,9 +64,9 @@ describe('a recipe', () => {
   });
 
   it('should name other logins as [[ID]], each once, and follow a rename', () => {
-    const recipe = 'Continue with Google → [[GOOGLE_KIRIN]] → [[GOOGLE_KIRIN]] then [[okta]] [[OKTA]]';
-    expect(recipeReferences(recipe)).toEqual(['GOOGLE_KIRIN', 'OKTA']);
-    expect(recipeRenamed(recipe, 'GOOGLE_KIRIN', 'GOOGLE')).toContain('[[GOOGLE]] → [[GOOGLE]]');
+    const recipe = 'Continue with Google → [[GOOGLE_SAM]] → [[GOOGLE_SAM]] then [[okta]] [[OKTA]]';
+    expect(recipeReferences(recipe)).toEqual(['GOOGLE_SAM', 'OKTA']);
+    expect(recipeRenamed(recipe, 'GOOGLE_SAM', 'GOOGLE')).toContain('[[GOOGLE]] → [[GOOGLE]]');
   });
 
   it('should travel in a change, and null removes it', () => {

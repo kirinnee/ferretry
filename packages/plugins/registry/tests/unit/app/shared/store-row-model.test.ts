@@ -149,7 +149,7 @@ describe('words', () => {
   });
 
   it('says the move and a refusal that came from this app', () => {
-    expect(moveSubtitle(1, 2, 'kirin-box')).toBe('v1 to v2 on kirin-box');
+    expect(moveSubtitle(1, 2, 'studio-box')).toBe('v1 to v2 on studio-box');
     expect(plainRefusal('No.')).toEqual({
       sentence: 'No.',
       previewAgain: false,

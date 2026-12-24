@@ -27,7 +27,7 @@ describe('saving what a login card typed', () => {
     const w = world();
 
     const refused = await refusal(
-      w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee' }, 'update'),
+      w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss' }, 'update'),
     );
 
     should(refused.refusal).equal('unknown_login');
@@ -37,9 +37,9 @@ describe('saving what a login card typed', () => {
 
   it('should add the place it was typed at to the website the account already signs in on', async () => {
     const w = world();
-    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
 
-    await w.logins.saveFields('GITHUB', 'GitHub', 'gist.github.com', { username: 'kirinnee' }, 'update', 'kirinnee');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'gist.github.com', { username: 'sam-oss' }, 'update', 'sam-oss');
 
     const signIns = Object.values(w.index.accounts.signIns);
     should(signIns).have.length(1);
@@ -52,17 +52,17 @@ describe('saving what a login card typed', () => {
 
   it('should not add a place the account already signs in at', async () => {
     const w = world();
-    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     const before = JSON.stringify(w.index.accounts.signIns);
 
-    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee' }, 'update', 'kirinnee');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss' }, 'update', 'sam-oss');
 
     should(JSON.stringify(w.index.accounts.signIns)).equal(before);
   });
 
   it('should refuse an update that would write over someone else', async () => {
     const w = world();
-    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
 
     const otherBox = await refusal(
       w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'someone-else' }, 'update'),
@@ -78,7 +78,7 @@ describe('saving what a login card typed', () => {
 describe('Appendix D: Save as, through the login directory', () => {
   it('S136 should make a new account or an explicit Update of the same username, never one with another username', async () => {
     const w = world();
-    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     // The same username (however it is cased) is the same person: Update replaces the password.
     await w.logins.saveFields(
       'GITHUB',
@@ -86,7 +86,7 @@ describe('Appendix D: Save as, through the login directory', () => {
       'github.com',
       { username: 'KirinNee', password: 'synthetic-card-password-2' },
       'update',
-      'kirinnee',
+      'sam-oss',
     );
     should(Object.keys(w.index.accounts.accounts)).eql(['GITHUB']);
     // Another username is never an Update of this account: not from the box, not from the page.
@@ -102,14 +102,14 @@ describe('Appendix D: Save as, through the login directory', () => {
 
   it('I144 should start on new: a handle an account already has is refused, and only Update overwrites a saved password', async () => {
     const w = world();
-    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     const seal = w.index.accounts.accounts.GITHUB?.seals;
     const clash = await refusal(
       w.logins.saveFields(
         'GITHUB',
         'GitHub',
         'github.com',
-        { username: 'kirinnee', password: 'synthetic-new-password' },
+        { username: 'sam-oss', password: 'synthetic-new-password' },
         'new',
       ),
     );
@@ -121,14 +121,14 @@ describe('Appendix D: Save as, through the login directory', () => {
       'github.com',
       { password: 'synthetic-new-password' },
       'update',
-      'kirinnee',
+      'sam-oss',
     );
     should(w.index.accounts.accounts.GITHUB?.seals).not.eql(seal);
   });
 
   it('I146 should never offer an Update for someone that account is not, and never let a typed username choose the account', async () => {
     const w = world();
-    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     await w.logins.saveFields('NOUSER', 'No user', 'example.com', { password: PASSWORD }, 'new');
     // The page signs in someone else; an account with no username saved cannot be told to be the same person.
     should(
@@ -144,7 +144,7 @@ describe('Appendix D: Save as, through the login directory', () => {
       'GITHUB_WORK',
       'GitHub work',
       'github.com',
-      { username: 'kirinnee', password: PASSWORD },
+      { username: 'sam-oss', password: PASSWORD },
       'new',
     );
     should(Object.keys(w.index.accounts.accounts).sort()).eql(['GITHUB', 'GITHUB_WORK', 'NOUSER']);
@@ -158,7 +158,7 @@ describe('Appendix D: Save as, through the login directory', () => {
     // The app says so before anything is sent, so a short password is never dropped silently.
     should(passwordProblem(short)).equal(`At least ${LOGIN_PASSWORD_MIN_LENGTH} characters.`);
     // What an account keeps from a card is a username and a password: no field a code could be saved in.
-    const fields: Parameters<LoginDirectory['saveFields']>[3] = { username: 'kirinnee', password: PASSWORD };
+    const fields: Parameters<LoginDirectory['saveFields']>[3] = { username: 'sam-oss', password: PASSWORD };
     should(Object.keys(fields)).eql(['username', 'password']);
     should(PutAccountRequestSchema.safeParse({ code: '123456' }).success).be.false();
   });
@@ -171,7 +171,7 @@ describe('the boot sweep, through the login directory', () => {
 
   it('should say how many sealed values nothing points at went, and keep the ones an account holds', async () => {
     const w = world();
-    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.logins.saveFields('GITHUB', 'GitHub', 'github.com', { username: 'sam-oss', password: PASSWORD }, 'new');
     const sealed = await w.sealed.read();
     if (sealed === undefined) throw new Error('nothing was sealed');
     await w.sealed.write({

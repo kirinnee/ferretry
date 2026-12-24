@@ -68,7 +68,7 @@ const LISTED: readonly RuntimeView[] = [
     credential: { id: 'claude-work', store: 'ferretry', label: 'work', status: 'ready' },
   }),
   runtime({
-    name: 'codex-kirin',
+    name: 'codex-sam',
     harness: 'codex',
     credential: { id: 'codex', store: 'host', status: 'ready' },
   }),
@@ -167,7 +167,7 @@ describe('the Runtimes Settings tab the half builds', () => {
     expect([...root.querySelectorAll('[data-runtime-row]')].map(row => row.getAttribute('data-runtime-row'))).toEqual([
       'claude-default',
       'claude-work',
-      'codex-kirin',
+      'codex-sam',
       'claude-plain',
     ]);
     expect(text(root, '[data-add-runtime]')).toBe('Add runtime');
@@ -230,10 +230,10 @@ describe('the Runtimes Settings tab the half builds', () => {
     expect(root.querySelector('[data-default-runtime]')).toBeNull();
 
     // S-0208 and S-0200: Rename opens in place, in the row, with its field, Save and Cancel (no dialog).
-    await click(must(root.querySelector('[data-runtime-card="codex-kirin"] [data-runtime-actions]'), 'the ⋯ button'));
+    await click(must(root.querySelector('[data-runtime-card="codex-sam"] [data-runtime-actions]'), 'the ⋯ button'));
     await click(must(document.querySelector('[role="menu"] [data-menu-key="rename"]'), 'Rename in the menu'));
     expect(document.querySelector('[data-runtime-dialog]')).toBeNull();
-    const form = must(root.querySelector('[data-runtime-rename-form="codex-kirin"]'), 'the rename field');
+    const form = must(root.querySelector('[data-runtime-rename-form="codex-sam"]'), 'the rename field');
     const input = must(form.querySelector<HTMLInputElement>('[data-runtime-rename-input]'), 'the name field');
     expect(input.value).toBe('ChatGPT');
     expect(text(form, '[data-runtime-rename-save]')).toBe('Save');
@@ -242,7 +242,7 @@ describe('the Runtimes Settings tab the half builds', () => {
     expect(root.querySelector('[data-runtime-rename-form]')).toBeNull();
 
     // S-0199: Remove lists the ferrets running on the runtime and offers to move them first.
-    await click(must(root.querySelector('[data-runtime-card="codex-kirin"] [data-runtime-actions]'), 'the ⋯ button'));
+    await click(must(root.querySelector('[data-runtime-card="codex-sam"] [data-runtime-actions]'), 'the ⋯ button'));
     await click(must(document.querySelector('[role="menu"] [data-menu-key="remove"]'), 'Remove in the menu'));
     await settleUntil(
       () => document.querySelector('[data-runtime-remove-impact]') !== null,

@@ -257,16 +257,12 @@ describe('TwoFactorSeedController add refusals', () => {
 
 describe('TwoFactorSeedController a key for another account', () => {
   const mismatch = () =>
-    new FyHttpError(
-      'That key says it is for kirin@example.com, not this account.',
-      409,
-      TWO_FACTOR_ERROR_CODES.mismatch,
-    );
+    new FyHttpError('That key says it is for sam@example.com, not this account.', 409, TWO_FACTOR_ERROR_CODES.mismatch);
 
   it("should show the daemon's warning and, on yes, stage again with the second tick", async () => {
     const { controller, calls, said, asked } = rig({ typed: ['yes', 'YES'], stages: [mismatch(), STAGED] });
     await controller.add('GITHUB_WORK', { totp: true });
-    should(said).containEql('That key says it is for kirin@example.com, not this account.');
+    should(said).containEql('That key says it is for sam@example.com, not this account.');
     should(asked.at(-1)).equal('Save it to this account anyway? Type yes: ');
     const staged = calls.filter(call => call[0] === 'stage');
     should(staged).have.length(2);

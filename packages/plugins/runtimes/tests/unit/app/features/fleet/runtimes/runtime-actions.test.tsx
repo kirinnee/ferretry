@@ -904,7 +904,7 @@ describe('Runtime actions: two accounts of one kind (O9-5)', () => {
   });
 
   it('names each runtime of two accounts of one kind apart in Rename and in Remove, so the two cannot be mixed up', async () => {
-    const view = await open({ routes: two(['kirin@one.example', 'kirin@two.example']) });
+    const view = await open({ routes: two(['sam@one.example', 'sam@two.example']) });
 
     await chooseRuntimeAction(view.container, 'claude-you', 'rename');
     const first = renameInput(view.container).value;
@@ -921,7 +921,7 @@ describe('Runtime actions: two accounts of one kind (O9-5)', () => {
   });
 
   it('tells two runtimes of the same account apart by a number', async () => {
-    const view = await open({ routes: two(['kirin@one.example', 'kirin@one.example']) });
+    const view = await open({ routes: two(['sam@one.example', 'sam@one.example']) });
 
     await chooseRuntimeAction(view.container, 'claude-you-2', 'remove');
     expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe('Remove Claude 2?');

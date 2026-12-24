@@ -70,22 +70,22 @@ describe('a sign-in id', () => {
     ])
       expect(SignInIdSchema.safeParse(bad).success).toBe(false);
     expect(namesSignIn('si_0123456789abcdef')).toBe(true);
-    expect(namesSignIn('GITHUB_KIRINNEE')).toBe(false);
+    expect(namesSignIn('GITHUB_SAM_OSS')).toBe(false);
   });
 });
 
 describe('a place and the keys it is matched on (invariant 9)', () => {
   it('should give the keys the daemon derives for a target: the page host, program@host, ssh@destination', () => {
     expect(placeKeys(site(['github.com', 'localhost:8443'], ['github.com']))).toEqual(['github.com', 'localhost:8443']);
-    expect(placeKeys(terminal('sudo', 'kirin-box'))).toEqual(['sudo@kirin-box']);
-    expect(placeKeys(terminal('ssh', 'kirin-box', 'build.example.com'))).toEqual(['ssh@build.example.com']);
+    expect(placeKeys(terminal('sudo', 'studio-box'))).toEqual(['sudo@studio-box']);
+    expect(placeKeys(terminal('ssh', 'studio-box', 'build.example.com'))).toEqual(['ssh@build.example.com']);
   });
 
   it('I129 should match exactly: no look-alike, no parent or child domain, no other program, no other destination', () => {
     // Arrange
     const github = site(['github.com']);
-    const sudo = terminal('sudo', 'kirin-box');
-    const ssh = terminal('ssh', 'kirin-box', 'build.example.com');
+    const sudo = terminal('sudo', 'studio-box');
+    const ssh = terminal('ssh', 'studio-box', 'build.example.com');
 
     // Act / Assert
     expect(signInMatches(github, 'github.com')).toBe(true);
@@ -98,11 +98,11 @@ describe('a place and the keys it is matched on (invariant 9)', () => {
       'github.com:443',
     ])
       expect(signInMatches(github, key)).toBe(false);
-    expect(signInMatches(sudo, 'sudo@kirin-box')).toBe(true);
-    for (const key of ['su@kirin-box', 'sudo@other-box', 'sudo@kirin-box.local', 'kirin-box'])
+    expect(signInMatches(sudo, 'sudo@studio-box')).toBe(true);
+    for (const key of ['su@studio-box', 'sudo@other-box', 'sudo@studio-box.local', 'studio-box'])
       expect(signInMatches(sudo, key)).toBe(false);
     expect(signInMatches(ssh, 'ssh@build.example.com')).toBe(true);
-    for (const key of ['ssh@build.example.org', 'ssh@kirin-box', 'scp@build.example.com'])
+    for (const key of ['ssh@build.example.org', 'ssh@studio-box', 'scp@build.example.com'])
       expect(signInMatches(ssh, key)).toBe(false);
     expect(signInMatches(github, undefined)).toBe(false);
   });
@@ -116,13 +116,13 @@ describe('a place and the keys it is matched on (invariant 9)', () => {
   it('should refuse a place that is not one', () => {
     expect(PlaceSchema.safeParse(site([])).success).toBe(false);
     expect(PlaceSchema.safeParse(site(['GitHub.com'])).success).toBe(false);
-    expect(PlaceSchema.safeParse(terminal('sudo', 'kirin-box', 'elsewhere')).success).toBe(false);
-    expect(PlaceSchema.safeParse(terminal('Sudo', 'kirin-box')).success).toBe(false);
+    expect(PlaceSchema.safeParse(terminal('sudo', 'studio-box', 'elsewhere')).success).toBe(false);
+    expect(PlaceSchema.safeParse(terminal('Sudo', 'studio-box')).success).toBe(false);
     expect(PlaceSchema.safeParse({ kind: 'site', domains: ['a.example'], match: [], extra: 1 }).success).toBe(false);
-    expect(PlaceSchema.safeParse(terminal('scp', 'kirin-box', 'files.example.com')).success).toBe(true);
+    expect(PlaceSchema.safeParse(terminal('scp', 'studio-box', 'files.example.com')).success).toBe(true);
     // ssh, scp and sftp name where they go: without it, this machine's name would be read as the destination (L2).
     for (const tool of ['ssh', 'scp', 'sftp'])
-      expect(PlaceSchema.safeParse(terminal(tool, 'kirin-box')).success).toBe(false);
+      expect(PlaceSchema.safeParse(terminal(tool, 'studio-box')).success).toBe(false);
   });
 });
 
@@ -172,7 +172,7 @@ describe('the account index (format 1) and the store’s rules', () => {
     {
       [SI(1)]: signIn(1, site(['accounts.google.com'])),
       [SI(2)]: signIn(2, site(['vercel.com']), { method: { kind: 'google', viaKey: KEY(1) } }),
-      [SI(3)]: signIn(2, terminal('vercel', 'kirin-box')),
+      [SI(3)]: signIn(2, terminal('vercel', 'studio-box')),
       // A second account on the same site is two sign-ins there, which is allowed.
       [SI(4)]: signIn(3, site(['vercel.com'])),
     },
@@ -194,7 +194,7 @@ describe('the account index (format 1) and the store’s rules', () => {
     );
     const terminalTwice = index(
       { A: account(1) },
-      { [SI(1)]: signIn(1, terminal('sudo', 'kirin-box')), [SI(2)]: signIn(1, terminal('sudo', 'kirin-box')) },
+      { [SI(1)]: signIn(1, terminal('sudo', 'studio-box')), [SI(2)]: signIn(1, terminal('sudo', 'studio-box')) },
     );
 
     // Act / Assert
@@ -220,7 +220,7 @@ describe('the account index (format 1) and the store’s rules', () => {
       index({ A: account(1) }, { [SI(1)]: signIn(1, site(['a.example']), via(KEY(9))) }),
       index(
         { A: account(1), B: account(2) },
-        { [SI(1)]: signIn(1, site(['a.example']), via(KEY(2))), [SI(2)]: signIn(2, terminal('sudo', 'kirin-box')) },
+        { [SI(1)]: signIn(1, site(['a.example']), via(KEY(2))), [SI(2)]: signIn(2, terminal('sudo', 'studio-box')) },
       ),
       index(
         { A: account(1), B: account(2) },
@@ -370,7 +370,7 @@ describe('the account index (format 1) and the store’s rules', () => {
     // Arrange
     const many = Object.fromEntries(Array.from({ length: 257 }, (_, n) => [`A${String(n)}`, account(n)]));
     const spread = Object.fromEntries(
-      Array.from({ length: 513 }, (_, n) => [SI(n), signIn(n % 33, terminal(`tool${String(n)}`, 'kirin-box'))]),
+      Array.from({ length: 513 }, (_, n) => [SI(n), signIn(n % 33, terminal(`tool${String(n)}`, 'studio-box'))]),
     );
     const owners = Object.fromEntries(Array.from({ length: 33 }, (_, n) => [`A${String(n)}`, account(n)]));
 
@@ -387,7 +387,7 @@ describe('the account index (format 1) and the store’s rules', () => {
     const signIns = Object.fromEntries(
       Array.from({ length: MAX_SIGN_INS_PER_ACCOUNT + 1 }, (_, n) => [
         SI(n),
-        signIn(1, terminal(`tool${String(n)}`, 'kirin-box')),
+        signIn(1, terminal(`tool${String(n)}`, 'studio-box')),
       ]),
     );
     expect(AccountIndexDocumentSchema.safeParse(index({ A: account(1) }, signIns)).success).toBe(false);
@@ -516,9 +516,9 @@ describe('which sign-in a card offers first (invariants 10 and 11)', () => {
 
   it('should use no folder line or folder with a . or .. segment', () => {
     const defaults = {
-      folders: { '/work/../home/kirin': { [KEY_HERE]: 'CLICKUP_A' }, '/srv': { [KEY_HERE]: 'CLICKUP_B' } },
+      folders: { '/work/../home/sam': { [KEY_HERE]: 'CLICKUP_A' }, '/srv': { [KEY_HERE]: 'CLICKUP_B' } },
     };
-    expect(chosenSignIn(KEY_HERE, ALL, { defaults, folder: '/home/kirin/x' })).toBeUndefined();
+    expect(chosenSignIn(KEY_HERE, ALL, { defaults, folder: '/home/sam/x' })).toBeUndefined();
     expect(chosenSignIn(KEY_HERE, ALL, { defaults, folder: '/srv/./app' })).toBeUndefined();
     expect(chosenSignIn(KEY_HERE, ALL, { defaults, folder: '/srv/app' })).toEqual({ signIn: SI(2), why: 'folder' });
   });
@@ -531,23 +531,23 @@ describe('which sign-in a card offers first (invariants 10 and 11)', () => {
         '~/Workspace/personal/': { [KEY_HERE]: 'CLICKUP_B' },
       },
     };
-    const home = '/home/kirin';
+    const home = '/home/sam';
 
     // Act / Assert
-    expect(chosenSignIn(KEY_HERE, ALL, { defaults, home, folder: '/home/kirin/Workspace/personal/scratch' })).toEqual({
+    expect(chosenSignIn(KEY_HERE, ALL, { defaults, home, folder: '/home/sam/Workspace/personal/scratch' })).toEqual({
       signIn: SI(2),
       why: 'folder',
     });
-    expect(chosenSignIn(KEY_HERE, ALL, { defaults, home, folder: '/home/kirin/Workspace/personal-x' })).toEqual({
+    expect(chosenSignIn(KEY_HERE, ALL, { defaults, home, folder: '/home/sam/Workspace/personal-x' })).toEqual({
       signIn: SI(1),
       why: 'folder',
     });
-    expect(chosenSignIn(KEY_HERE, ALL, { defaults, home, folder: '/home/kirin/Workspaces' })).toBeUndefined();
+    expect(chosenSignIn(KEY_HERE, ALL, { defaults, home, folder: '/home/sam/Workspaces' })).toBeUndefined();
     expect(
-      chosenSignIn(KEY_HERE, ALL, { defaults, home, folder: '/home/kirin/Workspace/personal', project: FERRETRY }),
+      chosenSignIn(KEY_HERE, ALL, { defaults, home, folder: '/home/sam/Workspace/personal', project: FERRETRY }),
     ).toBeUndefined();
     // Without a home to expand against, a ~ line is no line.
-    expect(chosenSignIn(KEY_HERE, ALL, { defaults, folder: '/home/kirin/Workspace' })).toBeUndefined();
+    expect(chosenSignIn(KEY_HERE, ALL, { defaults, folder: '/home/sam/Workspace' })).toBeUndefined();
   });
 
   it('should choose nothing for a target with no key', () => {
@@ -570,7 +570,7 @@ const summary = (id: string, label: string, signIns: string[], fields = { passwo
   kind: 'login',
   id,
   label,
-  username: 'kirin@example.com',
+  username: 'sam@example.com',
   fields,
   factors: [],
   signIns,
@@ -591,8 +591,8 @@ const LIST: AccountList = AccountListSchema.parse({
   v: 1,
   health: 'ready',
   accounts: [
-    summary('GOOGLE', 'Google (kirin)', [SI(1)]),
-    summary('VERCEL', 'Vercel (kirin)', [SI(2)]),
+    summary('GOOGLE', 'Google (sam)', [SI(1)]),
+    summary('VERCEL', 'Vercel (sam)', [SI(2)]),
     summary('VERCEL_WORK', 'Vercel (work)', [SI(3)]),
     summary('UNRELATED', 'Unrelated', [SI(4)]),
   ],
@@ -600,7 +600,7 @@ const LIST: AccountList = AccountListSchema.parse({
     signInSummary(1, 'GOOGLE', site(['accounts.google.com'])),
     signInSummary(2, 'VERCEL', site(['accounts.google.com'], ['vercel.com']), {
       method: { kind: 'google', via: 'GOOGLE' },
-      via: { account: { id: 'GOOGLE', label: 'Google (kirin)' }, signIn: SI(1) },
+      via: { account: { id: 'GOOGLE', label: 'Google (sam)' }, signIn: SI(1) },
       recipe: 'Continue with Google, then [[GOOGLE]].',
       recipeVersion: 2,
       autoApplyRecipe: true,
@@ -750,7 +750,7 @@ describe('what a ferret may learn about signing in (account.hint)', () => {
     expect(hints.find(hint => hint.signIn === SI(3))?.default).toEqual({ by: 'site' });
     expect(hints.filter(hint => hint.default !== undefined)).toHaveLength(1);
     expect(accountHintSummary('vercel.com', hints)).toContain(
-      `'Vercel (work)' (VERCEL_WORK) as kirin@example.com [${SI(3)}]: password on vercel.com. Default for vercel.com.`,
+      `'Vercel (work)' (VERCEL_WORK) as sam@example.com [${SI(3)}]: password on vercel.com. Default for vercel.com.`,
     );
   });
 
@@ -792,7 +792,7 @@ describe('what a ferret may learn about signing in (account.hint)', () => {
 
   it('should fence the recipe and name the method, the provider and the sign-in to propose against', () => {
     const summaryText = accountHintSummary('vercel.com', accountHintsFor('vercel.com', LIST));
-    expect(summaryText).toContain(`[${SI(2)}]: Sign in with Google via 'Google (kirin)'`);
+    expect(summaryText).toContain(`[${SI(2)}]: Sign in with Google via 'Google (sam)'`);
     expect(summaryText).toContain('for vercel.com');
     expect(summaryText).toContain('<<<recipe\nContinue with Google, then [[GOOGLE]].\nrecipe>>>');
     expect(summaryText).not.toContain('account_propose');
@@ -858,7 +858,7 @@ describe('what a ferret may learn about signing in (account.hint)', () => {
         addedAt: AT,
         addedBy: 'owner',
         automatic: false,
-        to: 'kirin@example.com',
+        to: 'sam@example.com',
       },
       {
         id: TF(4),
@@ -869,7 +869,7 @@ describe('what a ferret may learn about signing in (account.hint)', () => {
         automatic: true,
         params: PARAMS,
         issuer: 'Vercel',
-        accountName: 'kirin',
+        accountName: 'sam',
       },
     ];
     const list = AccountListSchema.parse({
@@ -888,7 +888,7 @@ describe('what a ferret may learn about signing in (account.hint)', () => {
     expect(line).toContain(
       `2FA: 'Okta Verify on Pixel' (push) [${TF(1)}], 'Phone ••42' (sms) [${TF(2)}], 'Work inbox' (email) [${TF(3)}], 'Authy' (totp) [${TF(4)}].`,
     );
-    for (const secretish of ['okta-verify', 'kirin@example.com', 'Vercel', 'SHA1', 'automatic'])
+    for (const secretish of ['okta-verify', 'sam@example.com', 'Vercel', 'SHA1', 'automatic'])
       expect(JSON.stringify(hint?.factors)).not.toContain(secretish);
     // How to use a key is not said until the request tools take `factor` and `push`.
     expect(line).not.toContain(ACCOUNT_HINT_FACTOR_NEXT);
@@ -941,7 +941,7 @@ function propertyNames(schema: z.ZodType, text = false): string[] {
 
 describe('2FA keys as the owner reads them', () => {
   const record = TwoFactorKeyRecordSchema.parse(
-    totpKey(TF(1), { seal: `${KEY(1)}_TOTP_00000001`, params: PARAMS, issuer: 'GitHub', accountName: 'kirinnee' }),
+    totpKey(TF(1), { seal: `${KEY(1)}_TOTP_00000001`, params: PARAMS, issuer: 'GitHub', accountName: 'sam-oss' }),
   );
 
   it('should drop the seal and say only whether Ferretry makes the codes', () => {
@@ -961,7 +961,7 @@ describe('2FA keys as the owner reads them', () => {
       addedBy: 'owner',
       params: PARAMS,
       issuer: 'GitHub',
-      accountName: 'kirinnee',
+      accountName: 'sam-oss',
       automatic: true,
     });
     expect(JSON.stringify(summary)).not.toContain('_TOTP_');
@@ -1063,7 +1063,7 @@ describe('2FA keys as the owner reads them', () => {
   it('should list, and check, every field of an account that holds a seal: one walk cannot miss what the other sees (L5)', () => {
     // Arrange — an account with every kind of key and every field filled, its seals found by shape, not by name
     const full = account(1, {
-      username: 'kirin',
+      username: 'sam',
       seals: { password: `${KEY(1)}_PASSWORD_00000001` },
       factors: [
         totpKey(TF(1), {
@@ -1071,13 +1071,13 @@ describe('2FA keys as the owner reads them', () => {
           seal: `${KEY(1)}_TOTP_00000001`,
           params: PARAMS,
           issuer: 'GitHub',
-          accountName: 'kirin',
+          accountName: 'sam',
           verified: { worked: true, at: AT },
         }),
         totpKey(TF(2), { label: 'Backup', seal: `${KEY(1)}_TOTP_00000002`, params: PARAMS }),
         totpKey(TF(3), { label: 'Typed' }),
         otherKey(TF(4), 'sms', 'Phone', { endsWith: '42' }),
-        otherKey(TF(5), 'email', 'Inbox', { to: 'kirin@example.com' }),
+        otherKey(TF(5), 'email', 'Inbox', { to: 'sam@example.com' }),
         otherKey(TF(6), 'push', 'Okta', { app: 'okta-verify' }),
         otherKey(TF(7), 'security-key', 'YubiKey'),
       ],
@@ -1132,7 +1132,7 @@ describe('the account wire shapes (invariant 1, the protocol half)', () => {
 describe('config/account-defaults.yaml', () => {
   it('should accept the owner’s sites, projects and folders', () => {
     const file = {
-      sites: { 'app.clickup.com': 'CLICKUP_A', 'sudo@kirin-box': 'KIRIN' },
+      sites: { 'app.clickup.com': 'CLICKUP_A', 'sudo@studio-box': 'SAM' },
       projects: { ferretry: { 'app.clickup.com': 'CLICKUP_B' } },
       folders: {
         '~/Workspace/personal/scratch': { 'github.com': 'GITHUB_WORK' },
