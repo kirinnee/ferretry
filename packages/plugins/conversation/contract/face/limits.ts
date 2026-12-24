@@ -16,6 +16,10 @@ export const FACE_LIMITS = {
   worldsPerSecond: 4,
   /** Ferrets in a world; a person with more sees the first this many. */
   ferrets: 200,
+  /** Elements in one another. */
+  drawingDepth: 100,
+  /** Pixels of all built-in pictures of one drawing together: a small file can unpack to a giant picture. */
+  picturePixels: 8_000_000,
   /** Holes (`fy-part`) in one drawing that the app lays a real part over. */
   parts: 8,
   /** The smallest a real chat may be drawn; smaller opens over the whole face, with Back. */
@@ -27,4 +31,26 @@ export const FACE_LIMITS = {
   nameCharacters: 80,
   /** A face's title in its file. */
   titleCharacters: 80,
+  /**
+   * WHAT A DRAWING MAY COST. In Safari and Firefox a face's frame shares its process with the app, so a drawing alone can hold the
+   * app, and nothing ends a picture while it is painted. The drawer counts first and refuses over these
+   * (`app/scripts/face-shell/weight.ts`, measured by `app/tests/face-proof/cost.ts`).
+   */
+  cost: {
+    /** Milliseconds of painting in Safari on a Mac. A phone is taken to be four times slower: A GUESS, until a real one was tried. */
+    weight: 250,
+    animations: 300,
+    /** Elements times the steps of their animations. */
+    readings: 20_000,
+    /** In one another: grids and tables, flex boxes, CSS rules. */
+    gridsInGrids: 5,
+    flexInFlex: 20,
+    rulesInRules: 3,
+    /** In one `repeat()`. */
+    tracks: 200,
+    /** CSS rules times elements. */
+    questions: 1_000_000,
+    /** Characters that CSS (`content`), not the HTML, puts into the drawing. */
+    cssWords: 1_000_000,
+  },
 } as const;

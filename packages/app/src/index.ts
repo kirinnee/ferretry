@@ -614,6 +614,10 @@ export {
   RELAY_MEMBER_DEADLINE_MS,
 } from './connect/member.ts';
 
+// ─── a face (docs/fy-face.md): the one part that draws a ferret's face, in its sealed frame; Conversation's preview and the app's own layer use it ───
+export { FaceFrame, type FaceFrameProps, facePaint } from './face/frame/face-frame.tsx';
+export type { FacePaint } from './face/frame/port.ts';
+
 // ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
 export { PluginsSettings } from './loading/plugins-settings.tsx';
 
