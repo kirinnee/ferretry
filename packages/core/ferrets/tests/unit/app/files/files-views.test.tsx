@@ -407,7 +407,7 @@ describe('the file body', () => {
     const text = view.container.textContent;
     const coloured = (part: string) => view.container.querySelectorAll(`${part} .hljs-keyword`).length;
     await settleUntil(
-      () => coloured('.kt-fs-code') === 1 && coloured('.kt-fs-diff-line') === 2,
+      () => coloured('.kt-fs-pre') === 1 && coloured('.kt-fs-diff-line') === 2,
       () => `the colours of both: ${view.container.innerHTML}`,
       interact,
     );
