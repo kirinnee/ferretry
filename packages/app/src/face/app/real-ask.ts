@@ -3,11 +3,11 @@
  * not dimmed: that is how a person tells a real question from a face that paints one ("a real question never stands on top of a
  * game"). The app below shows it, and the face returns when it is answered.
  *
- * Two sources, either one is enough:
- *  - any open modal of the app (`role="dialog"` with `aria-modal`, `role="alertdialog"`, `<dialog open>`, or a node that marks itself
+ * One source: any open modal of the app (`role="dialog"` with `aria-modal`, `role="alertdialog"`, `<dialog open>`, or a node that marks itself
  *    `data-fy-real-ask`): the passkey prompt, the Requests modal, an MCP sheet, the command bar. A modal that opens from the
- *    chat itself hides the face for as long as it is open as well: failing safe costs a flicker and never a fake "Allow";
- *  - a plugin that says so through the feed (`FaceFeed.realAsk`).
+ *    chat itself hides the face for as long as it is open as well: failing safe costs a flicker and never a fake "Allow".
+ *    (An ask of the chat that is open IN the look is not read here: the app reads it from the Ferrets feed and from the cards its
+ *    own chat box draws, and keeps OUR chat over the whole window.)
  *
  * The check is `modalIsOpen(root)`: a function over the document, read at most every 50 ms while the page changes.
  */

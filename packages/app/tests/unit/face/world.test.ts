@@ -22,7 +22,6 @@ const snapshot = (ferrets: readonly FaceFeedFerret[], over: Partial<FaceFeedSnap
   needsYou: 0,
   needsKnown: true,
   asks: new Map(),
-  realAsk: false,
   ...over,
 });
 
@@ -150,10 +149,8 @@ describe('the feed hub', () => {
     hub.needsYou(2);
     hub.needsYou(-4);
     hub.asks(new Map([['a', 1]]));
-    hub.realAsk(true);
-    hub.realAsk(true);
-    expect(told).toBe(5);
-    expect(hub.snapshot()).toMatchObject({ needsYou: 0, realAsk: true });
+    expect(told).toBe(4);
+    expect(hub.snapshot()).toMatchObject({ needsYou: 0 });
     expect(hub.snapshot().ferrets).toHaveLength(1);
   });
 

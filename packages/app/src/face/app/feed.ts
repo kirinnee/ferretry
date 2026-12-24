@@ -31,8 +31,6 @@ export interface FaceFeedSnapshot {
   readonly needsKnown: boolean;
   /** Open asks per ferret key. */
   readonly asks: ReadonlyMap<string, number>;
-  /** A plugin says something real waits (an approval, a sign-in, a code): the face is hidden until it is answered. */
-  readonly realAsk: boolean;
 }
 
 /** What a panel in `face.feed` is handed, as the one prop `feed`. */
@@ -41,10 +39,9 @@ export interface FaceFeed {
   /** `undefined` = not known (reading, failed, no answer yet). */
   needsYou(count: number | undefined): void;
   asks(perFerret: ReadonlyMap<string, number>): void;
-  realAsk(waiting: boolean): void;
 }
 
-const NOTHING: FaceFeedSnapshot = { ferrets: [], needsYou: 0, needsKnown: false, asks: new Map(), realAsk: false };
+const NOTHING: FaceFeedSnapshot = { ferrets: [], needsYou: 0, needsKnown: false, asks: new Map() };
 
 export class FaceFeedHub implements FaceFeed {
   private current: FaceFeedSnapshot = NOTHING;
@@ -76,11 +73,6 @@ export class FaceFeedHub implements FaceFeed {
     this.set({ ...this.current, asks: perFerret });
   }
 
-  realAsk(waiting: boolean): void {
-    if (waiting === this.current.realAsk) return;
-    this.set({ ...this.current, realAsk: waiting });
-  }
-
   private set(next: FaceFeedSnapshot): void {
     this.current = next;
     for (const listener of [...this.listeners]) listener();
@@ -94,7 +86,6 @@ export function isFaceFeed(value: unknown): value is FaceFeed {
   return (
     typeof candidate.ferrets === 'function' &&
     typeof candidate.needsYou === 'function' &&
-    typeof candidate.asks === 'function' &&
-    typeof candidate.realAsk === 'function'
+    typeof candidate.asks === 'function'
   );
 }

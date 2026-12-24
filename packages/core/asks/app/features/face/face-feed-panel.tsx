@@ -14,21 +14,18 @@ export function FaceFeedPanel({ daemon, props }: { readonly daemon: string | und
   const ready = count.status === 'ready';
   const failed = count.status === 'failed';
   const total = ready ? count.questions + count.others + count.oneOffs : 0;
-  const real = ready ? count.others : 0;
   // Only an ANSWER changes what the app says. While the summary is being read again the last answer stands; when it failed the count is
   // "not known" (never "nothing"), and the last "something real asks" stays until there is an answer.
   useEffect(() => {
     if (!isFaceFeed(feed)) return;
     if (ready) {
       feed.needsYou(total);
-      feed.realAsk(real > 0);
     } else if (failed) feed.needsYou(undefined);
-  }, [feed, ready, failed, total, real]);
+  }, [feed, ready, failed, total]);
   useEffect(
     () => () => {
       if (!isFaceFeed(feed)) return;
       feed.needsYou(undefined);
-      feed.realAsk(false);
     },
     [feed],
   );

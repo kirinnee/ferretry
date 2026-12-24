@@ -25,6 +25,7 @@ import {
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useRouter } from '../../router/router.tsx';
+import { harnessPromptCardsOf, useHarnessPromptCards } from '../../shell/harness-prompt-cards.ts';
 import { routeDaemon, useNavTargets } from '../../shell/nav-targets.ts';
 import { useShell } from '../../shell/context.tsx';
 import { PanelSlot, useSlotHasUsablePanels } from '../../shell/views.tsx';
@@ -287,8 +288,9 @@ function FaceStage({
   const [away, setAway] = useState(() => awayAtStart && !OPENS_IN_FACE.has(router.route.kind));
   const [modal, setModal] = useState(false);
   const [shown, setShown] = useState<ChatShown>(undefined);
-  // The look is hidden ONLY (1) while a window of the app asks on this device (approval, sign-in, passkey, a held change), or (2) while the
-  // chat open in the look has an open ask. Agenda items and asks of other ferrets never hide it: they count in the corner button.
+  // The look goes ONLY (1) while a window of the app asks on this device (approval, sign-in, passkey, a held change), or (2) while the chat
+  // open in the look has an open ask: then only the FACE goes and OUR chat stays over the whole window, with our name line and Back, so the
+  // question is on the screen. Agenda items and asks of other ferrets never hide it: they count in the corner button.
   // A card with a real decision INSIDE our chat box hides it at once (seen in the page, not waited for from the feed); and a chat whose ferret
   // the feed does not know yet takes no press, and after one dead time hides the look as well.
   const [cardInChat, setCardInChat] = useState(false);
@@ -304,15 +306,27 @@ function FaceStage({
     const timer = setTimeout(() => setUnknownLong(true), ARM_MS);
     return () => clearTimeout(timer);
   }, [stateUnknown]);
-  const asking = modal || cardInChat || chatAsks || unknownLong;
-  const hiddenBy = modal ? 'Ferretry' : shown === undefined ? '' : nameOf(snapshot.ferrets, shown, maker);
+  // The shell says at once which harness card is drawn for which ferret (a permission, a dialog): beside the feed, and without waiting for it.
+  useHarnessPromptCards(shown?.key);
+  const promptCard = shown !== undefined && harnessPromptCardsOf(shown.key).length > 0;
+  const chatAsk = cardInChat || chatAsks || unknownLong || promptCard;
+  const asking = modal || chatAsk;
+  // The face does not come back under words that are being typed (the chat stays whole until they are sent or cleared).
+  const [typingNow, setTypingNow] = useState(false);
+  const [wholeHold, setWholeHold] = useState(false);
+  useEffect(() => {
+    if (chatAsk && shown !== undefined) setWholeHold(true);
+    else if (!typingNow) setWholeHold(false);
+  }, [chatAsk, shown, typingNow]);
   // Settings are always in the Normal look; and a step the person took in the app below (a link, a notification, Find) is a step away from the face.
   const onSettings = router.route.kind === 'device-settings' || router.route.kind === 'daemon-settings';
   const firstEntry = useRef(router.entryKey);
   useEffect(() => {
     if (router.entryKey !== firstEntry.current) setAway(true);
   }, [router.entryKey]);
-  const visible = !asking && !away && !onSettings;
+  const visible = !asking && !away && !onSettings && !(wholeHold && typingNow);
+  // Only the face is hidden; our chat stays, over the whole window, with Back.
+  const chatHeld = !visible && !modal && !away && !onSettings && shown !== undefined;
 
   // "Minutes in this state" moves once a minute even when nothing else does.
   const [minute, setMinute] = useState(0);
@@ -354,6 +368,7 @@ function FaceStage({
   const wantedChat: ChatShown = followed !== undefined && followed.key === dismissed ? undefined : followed;
   const settleNow = useCallback(() => {
     typing.current = isTyping(chat.current);
+    setTypingNow(typing.current);
     setShown(current => {
       const next = settle(current, wantedChat, typing.current);
       return same(current, next) ? current : next;
@@ -540,7 +555,7 @@ function FaceStage({
       data-asking={asking ? '' : undefined}
       data-visible={visible ? '' : undefined}
     >
-      <FaceInert layer={layer} on={visible} />
+      <FaceInert layer={layer} on={visible || chatHeld} />
       {dead === 'window' ? <DeadCover scope="window" onPress={again} /> : null}
       <CornerMenu
         title={file.title}
@@ -572,8 +587,11 @@ function FaceStage({
           <PanelSlot key={daemon} daemon={daemon} slot="face.feed" props={{ feed: hub }} />
         </div>
       )}
-      {asking && !away && !onSettings ? <HiddenLine by={hiddenBy} /> : null}
-      <div className="fy-face__stage" data-shown={visible ? '' : undefined}>
+      <div
+        className="fy-face__stage"
+        data-shown={visible ? '' : undefined}
+        data-chat-held={chatHeld ? '' : undefined}
+      >
         {world === undefined ? null : (
           <FaceFrame
             file={file}
@@ -591,12 +609,12 @@ function FaceStage({
         )}
         <ChatHole
           boxRef={chat}
-          place={shown}
-          name={held ? `${nameOf(snapshot.ferrets, shown, maker)} · Not sent yet: send or clear it first.` : nameOf(snapshot.ferrets, shown, maker)}
+          place={chatHeld && shown !== undefined ? { kind: 'whole', key: shown.key } : shown}
+          name={chatLine(nameOf(snapshot.ferrets, shown, maker), chatHeld, held)}
           bounds={view}
           daemon={daemon}
           armed={armed}
-          visible={visible}
+          visible={visible || chatHeld}
           onBack={() => {
             if (shown !== undefined) setDismissed(shown.key);
             setShown(undefined);
@@ -648,14 +666,10 @@ function DeadCover({ scope, onPress }: { readonly scope: 'stage' | 'window'; rea
   return scope === 'window' ? createPortal(cover, document.body) : cover;
 }
 
-/** The one line of ours while the look is hidden for a real ask: in the document body, left of the corner, above every cover. */
-function HiddenLine({ by }: { readonly by: string }) {
-  return createPortal(
-    <p className="fy-face__hidden-line" role="status" data-fy-face-hidden="">
-      {`Your look is hidden while ${by === '' ? 'something' : by} asks you something. Answer it and it comes back.`}
-    </p>,
-    document.body,
-  );
+/** The line of ours at the top of the chat: the real name; when the chat asks (the look is gone), who asks; and why a tap did nothing. */
+function chatLine(name: string, asking: boolean, held: boolean): string {
+  const base = asking ? `The ferret “${name}” asks you something` : name;
+  return held ? `${base} · Not sent yet: send or clear it first.` : base;
 }
 
 /** OUR line over the real chat: the ferret's real name from the feed, one clean line. It is ours and outside the frame; it never reaches the world. */

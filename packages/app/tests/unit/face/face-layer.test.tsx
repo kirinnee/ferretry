@@ -62,7 +62,6 @@ function FrameDouble(props: FaceFrameProps) {
   return <div data-testid="frame" data-shown={props.shown ? '' : undefined} />;
 }
 
-const feedSays = { realAsk: false };
 let feedNow: unknown;
 const feedPanel = ({ feed }: PanelProps & { readonly feed?: unknown }) => {
   useEffect(() => {
@@ -70,7 +69,6 @@ const feedPanel = ({ feed }: PanelProps & { readonly feed?: unknown }) => {
     feedNow = feed;
     feed.ferrets(FERRETS);
     feed.needsYou(2);
-    feed.realAsk(feedSays.realAsk);
   }, [feed]);
   return null;
 };
@@ -113,7 +111,6 @@ beforeEach(() => {
   seen.markAtMount.length = 0;
   seen.mounts = 0;
   pressed.length = 0;
-  feedSays.realAsk = false;
 });
 afterEach(async () => {
   await view?.unmount();
@@ -691,7 +688,6 @@ describe('something real asks', () => {
 
   test('ten open things elsewhere (the Asks of the computer, another ferret that needs you) do not hide the look', async () => {
     lookStore.choose(FACE);
-    feedSays.realAsk = true;
     const page = await open();
     await interact(() => frame().onParts?.(parts(1)));
     await pass(FOLLOW);
@@ -700,23 +696,68 @@ describe('something real asks', () => {
     expect(document.querySelector('[data-fy-face-hidden]')).toBeNull();
   });
 
-  test('the chat open in the look asks: the look goes with one line; answered, it comes back', async () => {
+  test('the chat open in the look asks: only the FACE goes, OUR chat stays over the whole window with its name line and Back', async () => {
     lookStore.choose(FACE);
     const page = await open();
     await interact(() => frame().onParts?.(parts(2)));
     await pass(FOLLOW);
-    expect(layer(page)?.hasAttribute('data-asking')).toBe(true);
     expect(frame().shown).toBe(false);
-    expect(document.querySelector('[data-fy-face-hidden]')?.textContent).toBe(
-      'Your look is hidden while second asks you something. Answer it and it comes back.',
-    );
-    // Answered: that ferret is working again.
+    expect(layer(page)?.hasAttribute('data-asking')).toBe(true);
+    expect(chatBox(page).getAttribute('data-place')).toBe('whole');
+    expect(chatBox(page).querySelector('.fy-face__name')?.textContent).toBe('The ferret “second” asks you something');
+    // It takes a press after one quiet 750 ms, and the app below stays out of reach.
+    expect(chatBox(page).inert).toBe(true);
+    await pass(ARM_MS + 100);
+    expect(chatBox(page).inert).toBe(false);
+    expect(document.querySelector('.fy-body')?.closest('[inert]') ?? document.querySelector('[inert] .fy-body')).not.toBeNull();
+    // Answered: the face comes back with the wait.
     await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
     await pass(200);
     expect(frame().shown).toBe(true);
-    expect(document.querySelector('[data-fy-face-hidden]')).toBeNull();
-    // The wait holds when it comes back.
+    expect(chatBox(page).getAttribute('data-place')).toBe('hole');
     expect(cover()?.getAttribute('data-scope')).toBe('window');
+  });
+
+  test('Back while the ask is still open: the look comes with NO chat and does not open it again by itself', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(FOLLOW);
+    await pass(ARM_MS + 100);
+    await interact(() => must(chatBox(page).querySelector<HTMLButtonElement>('.fy-face__back'), 'Back').click());
+    await pass(100);
+    expect(frame().shown).toBe(true);
+    for (let step = 0; step < 6; step += 1) {
+      await pass(500);
+      expect(chatBox(page).getAttribute('data-place')).toBe('none');
+    }
+    // A new tap on that ferret opens it again, and the look goes again.
+    await interact(() => frame().onOpen(2));
+    await pass(FOLLOW);
+    expect(frame().shown).toBe(false);
+  });
+
+  test('answered while a person still types: nothing moves until that is done', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(FOLLOW);
+    await pass(ARM_MS + 100);
+    const box = must(page.querySelector<HTMLTextAreaElement>('[data-testid="box"]'), 'the message box');
+    await interact(() => {
+      box.value = 'my answer';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await pass(300);
+    expect(frame().shown).toBe(false);
+    expect(chatBox(page).getAttribute('data-place')).toBe('whole');
+    await interact(() => {
+      box.value = '';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await pass(300);
+    expect(frame().shown).toBe(true);
   });
 
   test('a card with a real decision INSIDE our chat box hides the look at once, before the feed says so', async () => {
@@ -732,7 +773,7 @@ describe('something real asks', () => {
     inside.appendChild(card);
     await new Promise(resolve => setImmediate(resolve));
     expect(frame().shown).toBe(false);
-    expect(document.querySelector('[data-fy-face-hidden]')).not.toBeNull();
+    expect(chatBox(page).getAttribute('data-place')).toBe('whole');
     card.remove();
     await new Promise(resolve => setImmediate(resolve));
     expect(frame().shown).toBe(true);
@@ -756,7 +797,7 @@ describe('something real asks', () => {
     expect(pressed).toEqual([]);
   });
 
-  test('a window of the app that asks hides it with the line naming Ferretry', async () => {
+  test('a window of the app that asks hides everything and has no line of ours (the window speaks for itself)', async () => {
     lookStore.choose(FACE);
     await open();
     await interact(() => frame().onParts?.(parts(1)));
@@ -766,12 +807,12 @@ describe('something real asks', () => {
     sheet.setAttribute('aria-modal', 'true');
     await interact(() => document.body.appendChild(sheet));
     await pass(200);
-    expect(document.querySelector('[data-fy-face-hidden]')?.textContent).toBe(
-      'Your look is hidden while Ferretry asks you something. Answer it and it comes back.',
-    );
+    expect(frame().shown).toBe(false);
+    expect(document.querySelector('[data-fy-face-hidden]')).toBeNull();
+    expect(document.querySelector('.fy-face__stage[data-chat-held]')).toBeNull();
     await interact(() => sheet.remove());
     await pass(200);
-    expect(document.querySelector('[data-fy-face-hidden]')).toBeNull();
+    expect(frame().shown).toBe(true);
   });
 });
 
