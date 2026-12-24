@@ -425,11 +425,19 @@ export class MoneyService implements RoundMoney {
       const allowed = JSON.parse(saved.allowedLimits) as MoneyRunLimits;
       limits = { ...limits, runUsd: allowed.runUsd, loopUsdPerDay: allowed.loopUsdPerDay };
     } else if (saved !== undefined && !changed && facts !== undefined && run.state === 'active') {
-      if (saved.allowedLimits === null)
-        await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
-      // Every good read of the SAME approved spec refreshes the two stored amounts, so a confirmed raise and a cut both survive a Board fault.
-      else if (facts.specApproved && saved.allowedLimits !== JSON.stringify(runMoneyLimits(limits)))
-        await this.deps.store.setAllowedLimits(run, limits);
+      // A refresh that cannot be written never ends the check: the amounts already saved judge this look (money-blind.ts).
+      try {
+        if (saved.allowedLimits === null)
+          await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
+        // Every good read of the SAME approved spec refreshes the two stored amounts, so a confirmed raise and a cut both survive a Board fault.
+        else if (facts.specApproved && saved.allowedLimits !== JSON.stringify(runMoneyLimits(limits)))
+          await this.deps.store.setAllowedLimits(run, limits);
+      } catch (error) {
+        this.#blind.warnOnce('refresh', 'the saved limits of a run could not be refreshed; the saved ones judge', {
+          task: run.task,
+          error: String(error),
+        });
+      }
     }
     const now = this.deps.nowMs();
     const reading =
