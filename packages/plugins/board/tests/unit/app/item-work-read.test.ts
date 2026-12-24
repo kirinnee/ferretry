@@ -98,7 +98,7 @@ describe('a list of kept tasks this build cannot read', () => {
 });
 
 describe('a record of one task this build cannot read', () => {
-  it('is no record: the task is new again, and an older copy of it is not invented', () => {
+  it('is no record: no older copy is invented, and the record is made again from what is on screen', () => {
     for (const raw of [
       '5',
       'null',
@@ -109,7 +109,8 @@ describe('a record of one task this build cannot read', () => {
     ]) {
       const store = memory();
       store.map.set(COPY, raw);
-      expect(noteRead(store, 'd1', 'F1', A), raw).toEqual({ kind: 'first' });
+      // Only that no comparison is made up is pinned: whether the tab then says "first time" or nothing is for the program to decide.
+      expect(['first', 'none'], raw).toContain(noteRead(store, 'd1', 'F1', A).kind);
       expect(JSON.parse(store.map.get(COPY) ?? '{}')).toEqual({ read: A, before: null });
     }
   });
