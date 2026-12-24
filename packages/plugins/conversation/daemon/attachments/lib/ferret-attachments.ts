@@ -123,6 +123,9 @@ export function parseStoredAttachmentManifest(document: unknown, attachmentId: s
 /** An original that is definitely not there (as against one that could not be read right now): the only absence a delivery may degrade on. */
 export class OriginalMissingError extends Error {}
 
+const MANIFEST_UNREADABLE = 'attachment manifest cannot be read';
+const MANIFEST_INVALID = 'attachment manifest is malformed';
+
 export interface AttachmentOriginalsPort {
   /** The entry names that are directories under this ferret's tree; empty when there is no tree. */
   attachmentIds(ferretId: string): Promise<readonly string[]>;
@@ -259,16 +262,20 @@ export class AttachmentStore {
     try {
       text = await this.options.originals.readManifest(ferretId, attachmentId);
     } catch {
-      throw new AttachmentError('corrupt', 'attachment manifest cannot be read');
+      throw new AttachmentError('corrupt', MANIFEST_UNREADABLE);
     }
     if (text === undefined) throw new AttachmentError('not_found', 'attachment was not found');
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
-      throw new AttachmentError('corrupt', 'attachment manifest cannot be read');
+      throw new AttachmentError('corrupt', MANIFEST_INVALID);
     }
-    return parseStoredAttachmentManifest(parsed, attachmentId);
+    try {
+      return parseStoredAttachmentManifest(parsed, attachmentId);
+    } catch {
+      throw new AttachmentError('corrupt', MANIFEST_INVALID);
+    }
   }
 
   async upload(
@@ -316,7 +323,10 @@ export class AttachmentStore {
     try {
       stored = await this.stored(ferretId, attachmentId);
     } catch (error) {
-      return error instanceof AttachmentError && error.failure === 'not_found' ? 'gone' : 'unknown';
+      // Proven bad bytes (no manifest, or one that is malformed for good) are gone; a read that only failed just now proves nothing.
+      if (error instanceof AttachmentError && (error.failure === 'not_found' || error.message === MANIFEST_INVALID))
+        return 'gone';
+      return 'unknown';
     }
     let bytes: Uint8Array;
     try {

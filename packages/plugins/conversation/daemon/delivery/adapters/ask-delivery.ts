@@ -1,4 +1,5 @@
 import { type AskDelivery, type AskFile, AskNotTypedError, type AskReceipt } from '@ferretry/core-asks/contract/v2';
+import { ATTACHMENT_HAND_OFF_CODE } from '../../../contract/index.ts';
 import type { ConversationApi } from '../../../contract/port.ts';
 
 /** The refusals that mean "nothing was typed; try again": a draft is in the way, or the ferret is still starting. */
@@ -58,15 +59,16 @@ export function askDeliveryOf(
       if (sent.ok) return;
       // A file that is gone by delivery time never holds the answer back: the SAME send id goes again without it, and the words say which
       // file is missing. The refusal came before anything was typed, so nothing was recorded under that id and no second message can exist.
-      if (ids !== undefined && ids.length > 0) {
-        // The CLASSIFIER is the store's own proof, never the refusal's wording: only a file proven gone (absent, or its digest no longer holds)
-        // is replaced by the sentence. A file that reads fine, or could not be read right now, is never dropped: with no proven loss the
-        // refusal stands and the effect is retried unchanged (a transient write failure must not cost the owner's files).
+      // It opens ONLY on the typed refusal of the step that turns ids into files (its own code, never its words), and then only on the store's
+      // own proof: a file proven gone (absent, malformed manifest, or a digest that no longer holds) is replaced by the sentence. While ANY file
+      // could not be proven either way (a passing read error), or none is proven gone, the refusal stands and the effect is retried unchanged:
+      // a transient failure must never cost the owner's files.
+      if (ids !== undefined && ids.length > 0 && sent.error.code === ATTACHMENT_HAND_OFF_CODE) {
         const proofs = await Promise.all(
           (files ?? []).map(async file => (await probe?.(ferret, file.id)) ?? 'unknown'),
         );
         const missing = (files ?? []).filter((_file, at) => proofs[at] === 'gone');
-        if (missing.length === 0) {
+        if (missing.length === 0 || proofs.includes('unknown')) {
           if (NOT_TYPED_CODES.has(sent.error.code)) throw new AskNotTypedError(sent.error.message);
           throw new Error(sent.error.message);
         }

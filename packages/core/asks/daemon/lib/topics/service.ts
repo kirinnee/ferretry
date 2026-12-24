@@ -540,13 +540,14 @@ export class TopicsService {
     // A Request whose default already ran offers no yes: the owner's late allow is recorded as "ask again" for the raiser (never a second
     // act after the default). The expiry cannot be undone, so a Request seen expired here is expired in the queue too (checked there).
     const late = await this.#lateYes(ref, parsed.reply);
+    // A late allow goes to the raiser as a new ask, not as an answer: it carries no files, and the box keeps them. Refused HERE, before the
+    // replay of any earlier receipt under the same request id (a replay skips the checks below, so it could not see the ids).
+    if (late !== undefined && parsed.attachmentIds !== undefined)
+      throw new AskRefusedError('this allow came too late to carry files: they stay in the box', 'invalid');
     // Run inside the ask's queue, on the row as it stands: a retry of a reply already recorded never gets here (its request id answers
     // from the stamp), so every reply that does is to the CURRENT round of an agenda that is still open, at the version it was read at.
     const check = async (row: AskDb): Promise<void> => {
       if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
-      // A late allow goes to the raiser as a new ask, not as an answer: it carries no files, and the box keeps them.
-      if (late !== undefined && parsed.attachmentIds !== undefined)
-        throw new AskRefusedError('this allow came too late to carry files: they stay in the box', 'invalid');
       // A held change is opened, never answered: only a Later (it stays open) is taken.
       if (parsed.reply.type !== 'later' && isHeldChangeRow(row))
         throw new AskRefusedError(HELD_ANSWER_REFUSED, 'invalid');

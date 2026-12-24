@@ -230,6 +230,13 @@ describe('AttachmentStore', () => {
     should(await store.probe('session-a', uploaded.id)).equal('gone');
     originals.tree('session-a').delete(uploaded.id);
     should(await store.probe('session-a', uploaded.id)).equal('gone');
+    // a manifest that is malformed for good is proven bad; one that merely could not be read right now is not
+    originals.tree('session-a').set(uploaded.id, { ...entry, manifest: '{not json' });
+    should(await store.probe('session-a', uploaded.id)).equal('gone');
+    originals.tree('session-a').set(uploaded.id, entry ?? {});
+    originals.failManifest = true;
+    should(await store.probe('session-a', uploaded.id)).equal('unknown');
+    originals.failManifest = false;
     should(await store.probe('session-b', uploaded.id)).equal('gone');
   });
 

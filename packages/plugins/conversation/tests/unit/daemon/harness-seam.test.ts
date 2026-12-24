@@ -1701,7 +1701,7 @@ describe('a send carrying files or an fyi label types, and a file reaches the ag
 
     const sent = await api().send(F1, { kind: 'owner' }, { message: 'hello', sendId: 's-1', attachmentIds: [id] });
 
-    expect(sent).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    expect(sent).toMatchObject({ ok: false, error: { code: 'attachment_hand_off' } });
     expect(JSON.stringify(sent)).not.toContain('FIXTURE_SECRET');
     expect(deliveredWithHold(ferrets)).toEqual([]);
     expect((await api().sends(F1)).sends).toEqual([]);
@@ -1717,7 +1717,7 @@ describe('a send carrying files or an fyi label types, and a file reaches the ag
     const refused = await api().send(F1, { kind: 'owner' }, { message: 'hello', sendId: 's-1', attachmentIds: [id] });
     const plain = await api().send(F1, { kind: 'owner' }, { message: 'hello', sendId: 's-2' });
 
-    expect(refused).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    expect(refused).toMatchObject({ ok: false, error: { code: 'attachment_hand_off' } });
     expect(plain).toMatchObject({ ok: true });
     expect(deliveredWithHold(ferrets)).toEqual([{ text: 'hello' }]);
     await host.stop();

@@ -55,6 +55,7 @@ import {
   type InterruptOptions,
   SessionSendService,
 } from './lib/delivery/index.ts';
+import { AttachmentHandOffError } from '../contract/index.ts';
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { sendRefusal } from './lib/send-refusals.ts';
 import {
@@ -552,7 +553,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const wanted = [...new Set(ids ?? [])];
     if (wanted.length === 0) return [];
     const refuse = (why: string): never => {
-      throw new SessionSendError('invalid', `an attached file could not be handed to the agent: ${why}`);
+      throw new AttachmentHandOffError(`an attached file could not be handed to the agent: ${why}`);
     };
     const source = deps.attachments;
     if (source === undefined) return refuse(NO_ATTACHMENTS);

@@ -44,7 +44,7 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
       ) => {
         sent.push(request);
         return sent.length === 1
-          ? err({ code: 'invalid', message: gone })
+          ? err({ code: 'attachment_hand_off', message: gone })
           : ok({ ferret: FERRET, disposition: 'queued', sendId: request.sendId });
       },
       sendRecord: async () => undefined,
@@ -65,7 +65,7 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
     const api = {
       send: async (_f: unknown, _c: unknown, request: { sendId: string }) => {
         sent.push(request);
-        return err({ code: 'invalid', message: 'this ferret’s files cannot be written from here' });
+        return err({ code: 'attachment_hand_off', message: 'this ferret’s files cannot be written from here' });
       },
       sendRecord: async () => undefined,
     };
@@ -74,7 +74,21 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
     expect(sent).toHaveLength(1);
   });
 
-  test('one file proven gone and one that could not be read right now: only the gone one is named; the other goes again, attached', async () => {
+  test('a gone file whose refusal is NOT the typed hand-off refusal never opens the fallback', async () => {
+    const sent: unknown[] = [];
+    const api = {
+      send: async (_f: unknown, _c: unknown, request: unknown) => {
+        sent.push(request);
+        return err({ code: 'invalid', message: 'an attached file could not be handed to the agent: looks like it' });
+      },
+      sendRecord: async () => undefined,
+    };
+    const delivery = askDeliveryOf(api as never, undefined, async () => 'gone');
+    await expect(delivery.send(FERRET, 'words', 'send-1', [{ id: 'att_x', name: 'x.png' }])).rejects.toThrow();
+    expect(sent).toHaveLength(1);
+  });
+
+  test('one file proven gone and one that could not be read right now: the answer WAITS unchanged (no second send)', async () => {
     const sent: { message: string; attachmentIds?: string[] }[] = [];
     const api = {
       send: async (_f: unknown, _c: unknown, request: { message: string; attachmentIds?: string[] }) => {
@@ -88,12 +102,13 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
     const delivery = askDeliveryOf(api as never, undefined, async (_ferret, id) =>
       id === 'att_gone' ? 'gone' : 'unknown',
     );
-    await delivery.send(FERRET, 'words', 'send-1', [
-      { id: 'att_gone', name: 'gone.pdf' },
-      { id: 'att_busy', name: 'busy.png' },
-    ]);
-    expect(sent[1]?.attachmentIds).toEqual(['att_busy']);
-    expect(sent[1]?.message).toBe('words\n\n(a file could not be attached: gone.pdf)');
+    await expect(
+      delivery.send(FERRET, 'words', 'send-1', [
+        { id: 'att_gone', name: 'gone.pdf' },
+        { id: 'att_busy', name: 'busy.png' },
+      ]),
+    ).rejects.toThrow();
+    expect(sent).toHaveLength(1);
   });
 
   test('held means the bytes are there: a manifest alone, or a file that could not be checked, is not held', async () => {

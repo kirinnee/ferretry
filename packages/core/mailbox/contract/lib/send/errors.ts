@@ -33,3 +33,16 @@ export class SessionSendError extends Error {
     this.name = 'SessionSendError';
   }
 }
+
+/**
+ * The refusal of the step that turns attachment ids into files for the agent (read each original back, write it into the ferret's folder), raised
+ * BEFORE the send is accepted or anything is typed. It is an `invalid` refusal like any other, but a caller that must tell THIS refusal from every
+ * other (an answer that degrades only here) reads it by its own code, {@link ATTACHMENT_HAND_OFF_CODE}, never by its words.
+ */
+export const ATTACHMENT_HAND_OFF_CODE = 'attachment_hand_off';
+export class AttachmentHandOffError extends SessionSendError {
+  constructor(message: string) {
+    super('invalid', message);
+    this.name = 'AttachmentHandOffError';
+  }
+}

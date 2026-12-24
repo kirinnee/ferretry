@@ -1,5 +1,6 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import { type MailboxRefusal, SendDraftRefused, SendPending, SendRefused } from '../../contract/index.ts';
+import { ATTACHMENT_HAND_OFF_CODE, AttachmentHandOffError } from '../../contract/index.ts';
 import { SessionSendError } from './delivery/mounts/session-send.ts';
 
 /**
@@ -9,6 +10,7 @@ import { SessionSendError } from './delivery/mounts/session-send.ts';
 export const refusalCode = (error: unknown): string => {
   if (error instanceof ApiError) return error.code ?? 'send_refused';
   if (!(error instanceof SessionSendError)) return 'send_refused';
+  if (error instanceof AttachmentHandOffError) return ATTACHMENT_HAND_OFF_CODE;
   if (error.failure === 'refused' && error.draft !== undefined) return 'composer_occupied';
   return (
     (

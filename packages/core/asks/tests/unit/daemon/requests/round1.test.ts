@@ -277,6 +277,14 @@ describe('an expired Request (class: its default ran once; nothing raises it aga
     expect((await feed(made.id)).map(act => act.answer.effect)).toEqual(['reject']);
     expect((await answer(made.id, expired.etag, { type: 'choice', choice: 'allow' })).status).toBe(200);
     expect((await feed(made.id)).map(act => act.answer.effect)).toEqual(['reject', 'ask-again']);
+    // the SAME etag again with files (a replay of the recorded late allow) is refused before the replay, never answered yes without them
+    const replay = await r.send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: expired.etag,
+      reply: { type: 'choice', choice: 'allow' },
+      attachmentIds: [att],
+    });
+    expect(replay.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(replay.body)).toContain('came too late to carry files');
     r.at -= minutes(11);
   });
 
