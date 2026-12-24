@@ -14,6 +14,13 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   // and Board and Agenda have both said what keeps a ferret live. Nothing moves, only a write revives, and the list below
   // reads and writes nothing. The same runner deletes an archived one (`remove`): in its own lane, tombstoned first.
   const isFerretSession = (id: string) => tryParseSessionId(id);
+  // Set the moment the archive is built (below): the purge asks it, and until then a ferret is held, never deleted.
+  let purgeKeeps: ((id: string) => Promise<string | undefined>) | undefined;
+  const unfinished = purgeUses({
+    sources: () => hooks.contributions(ArchiveKeeps).flatMap(({ item }) => (item.kind === 'unfinished' ? [item] : [])),
+    after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+    answerWaitMs: ARCHIVE_ANSWER_TIMEOUT_MS,
+  });
   sessionStore.setPurgedCheck(id => registry.lineage.isPurged(String(id) as FerretId));
   const archive = buildArchive({
     storage: sessionStore,
@@ -42,12 +49,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         roots: kernel.roots,
         state: kernel.state,
         receipts: async caller => await kernel.retention.unsettled(caller),
-        uses: purgeUses({
-          sources: () =>
-            hooks.contributions(ArchiveKeeps).flatMap(({ item }) => (item.kind === 'unfinished' ? [item] : [])),
-          after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
-          answerWaitMs: ARCHIVE_ANSWER_TIMEOUT_MS,
-        }),
+        // At the moment of the purge: an open agenda item or an open task first (they can come after the archive), then every
+        // owner of unfinished work (the Mailbox's ledger of sends not yet handed, the effects and receipts of Ferrets itself).
+        uses: async id =>
+          (await (purgeKeeps?.(id) ?? 'its agenda and task holds could not be checked yet')) ?? (await unfinished(id)),
       }),
       removeFiles: ferretFileRemover({
         state: kernel.state,
@@ -72,6 +77,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     log,
   });
   // The archive and the purge are driven by the kernel's retention job: this plugin offers a kind and owns no timer.
+  purgeKeeps = archive.purgeKeeps;
   kernel.retention.offer(archive.archivable);
   const archived = sessionArchiveRoutes(archive.subsystem);
 

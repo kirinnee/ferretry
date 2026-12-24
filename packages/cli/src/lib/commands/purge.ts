@@ -25,9 +25,16 @@ const text = (ctx: ShellContext, name: string): string | undefined => {
 
 const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 const day = (iso: string): string => iso.slice(0, 10);
+const DAY_MS = 86_400_000;
+/** How long ago a due time was, as a person says it. */
+export function ageText(iso: string, nowMs: number): string {
+  const days = Math.floor((nowMs - Date.parse(iso)) / DAY_MS);
+  if (Number.isNaN(days) || days < 1) return 'today';
+  return days === 1 ? '1 day ago' : `${String(days)} days ago`;
+}
 
 /** The dry run, as a person reads it: counts first, then the oldest few, then the one command that deletes. */
-function renderDue(view: RetentionDueView, command: string): string {
+function renderDue(view: RetentionDueView, command: string, nowMs: number): string {
   const lines: string[] = [];
   const total = view.kinds.reduce((sum, entry) => sum + entry.items.length, 0);
   if (total === 0) return 'Nothing is archived and old enough to delete. Nothing changed.';
@@ -37,7 +44,8 @@ function renderDue(view: RetentionDueView, command: string): string {
     lines.push(
       `Would delete ${count} archived ${entry.kind} item${entry.items.length === 1 && !entry.more ? '' : 's'}.`,
     );
-    for (const item of entry.items.slice(0, LISTED)) lines.push(`  ${item.id}  from ${day(item.due)}`);
+    for (const item of entry.items.slice(0, LISTED))
+      lines.push(`  ${item.id}  from ${day(item.due)} (${ageText(item.due, nowMs)})`);
     if (entry.items.length > LISTED)
       lines.push(`  … ${String(entry.items.length - LISTED)} more${entry.more ? ' (and more beyond the list)' : ''}`);
   }
@@ -72,7 +80,7 @@ export const purgeVerb: ShellVerb = async ctx => {
     if (kind !== undefined) query.kind = kind;
     if (olderThan !== undefined) query.olderThan = olderThan;
     const view = RetentionDueViewSchema.parse(await client.call('GET /v1/retention/due', { query }));
-    world.io.out(`${json ? JSON.stringify(view) : renderDue(view, command)}\n`);
+    world.io.out(`${json ? JSON.stringify(view) : renderDue(view, command, world.host.clock.nowMs())}\n`);
     return EXIT.ok;
   }
   const body = { ...(kind === undefined ? {} : { kind }), ...(olderThan === undefined ? {} : { olderThan }) };

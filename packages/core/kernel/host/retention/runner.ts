@@ -130,7 +130,7 @@ export class RetentionRunner {
       const reports: PurgeReport[] = [];
       const deadline = this.deps.nowMs() + PURGE_DEADLINE_MS;
       for (const offer of this.select(kind))
-        reports.push(await this.removePass(offer.archivable, olderThanMs, PURGE_MAX_ITEMS, signal, deadline));
+        reports.push(await this.removePass(offer.archivable, olderThanMs, PURGE_MAX_ITEMS, signal, deadline, true));
       return reports;
     } finally {
       this.busy = false;
@@ -215,6 +215,7 @@ export class RetentionRunner {
     max: number,
     signal?: AbortSignal,
     deadlineMs?: number,
+    manual = false,
   ): Promise<PurgeReport> {
     const skipped: { id: string; why: string; sentence: string }[] = [];
     let deleted = 0;
@@ -230,7 +231,9 @@ export class RetentionRunner {
       );
       const due = await archivable.due('delete', this.cutoff(ageMs), limit);
       const fresh = due.filter(
-        candidate => !refused.has(candidate.id) && !this.isDeferred(archivable.kind, candidate.id),
+        // A purge a person asked for asks about every due item again: an item put aside for the hour by an earlier pass or purge
+        // must still be asked, or the second `fy purge --yes` says "Deleted 0" and never says why.
+        candidate => !refused.has(candidate.id) && (manual || !this.isDeferred(archivable.kind, candidate.id)),
       );
       if (fresh.length === 0) {
         more = false;

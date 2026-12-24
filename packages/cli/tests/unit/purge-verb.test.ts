@@ -9,6 +9,7 @@ import { registry } from '../../src/generated/commands.ts';
 import { createPluginHost } from '../../src/adapters/plugin-host.ts';
 import type { DaemonReply, SendOptions } from '../../src/lib/client.ts';
 import type { DaemonRequest } from '../../src/lib/request.ts';
+import { ageText } from '../../src/lib/commands/purge.ts';
 import { runFy } from '../../src/lib/run.ts';
 import { fakeWorld, RecordingTransport } from './fakes.ts';
 
@@ -134,5 +135,23 @@ describe('fy purge', () => {
     should(io.stdout()).containEql('Would delete 13+ archived ferret items.');
     should(io.stdout()).containEql('… 3 more (and more beyond the list)');
     should(io.stdout()).not.containEql('mxg4k010-11');
+  });
+});
+
+describe('fy purge says how old each item is', () => {
+  it('should read an age as a person says it', () => {
+    const now = Date.parse('2026-10-11T12:00:00.000Z');
+    should(ageText('2026-10-11T00:00:00.000Z', now)).equal('today');
+    should(ageText('2026-10-10T00:00:00.000Z', now)).equal('1 day ago');
+    should(ageText('2026-10-01T00:00:00.000Z', now)).equal('10 days ago');
+    should(ageText('not a time', now)).equal('today');
+  });
+
+  it('should print count, each id and how long ago it was due in the dry run', async () => {
+    const { world: w, io } = world({ 'GET /v1/retention/due': DUE });
+    should(await runFy(['purge'], w)).equal(0);
+    should(io.stdout()).containEql('Would delete 2 archived ferret items');
+    should(io.stdout()).match(/mxg4k0aa-11 {2}from 2026-10-01 \(\d+ days ago\)/);
+    should(io.stdout()).match(/mxg4k0ab-22 {2}from 2026-10-02 \(\d+ days ago\)/);
   });
 });

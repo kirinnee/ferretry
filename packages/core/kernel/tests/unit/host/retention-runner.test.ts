@@ -223,3 +223,26 @@ describe('cost is the due items, never the history (M6)', () => {
     expect(calls.remove).toEqual([]);
   });
 });
+
+describe('a purge a person asked for asks about every due item again', () => {
+  test('an item an earlier purge was refused is asked again by the next one, so the sentence comes back instead of "Deleted 0"', async () => {
+    const item: Item = { ...old('a', 48, true), inUse: true };
+    const p = plugin('thing', [item]);
+    const r = runner([p.archivable], rules({ thing: { archiveAfter: '1h' } }));
+    const first = await r.purge('thing', 0);
+    const second = await r.purge('thing', 0);
+    expect(first[0]?.skipped.map(row => row.id)).toEqual(['a']);
+    expect(second[0]?.skipped.map(row => [row.id, row.sentence])).toEqual([['a', 'a has a send in flight']]);
+    expect(p.calls.remove).toEqual(['a', 'a']);
+  });
+
+  test('once the cause is gone the next purge deletes it at once, not an hour later', async () => {
+    const item: Item = { ...old('a', 48, true), inUse: true };
+    const p = plugin('thing', [item]);
+    const r = runner([p.archivable], rules({ thing: { archiveAfter: '1h' } }));
+    await r.purge('thing', 0);
+    item.inUse = false;
+    const again = await r.purge('thing', 0);
+    expect(again[0]?.deleted).toBe(1);
+  });
+});

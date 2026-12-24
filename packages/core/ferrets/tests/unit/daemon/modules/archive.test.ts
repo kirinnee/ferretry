@@ -566,3 +566,66 @@ describe('the ferret kind the retention runner drives', () => {
     expect(await kind.archive('old-1')).toEqual({ done: true });
   });
 });
+
+describe('at the moment of a PURGE the ferret is held by what opened after the archive, and by anything unreadable', () => {
+  const standing = (owner: string, more: { assignee?: string | null; dropped?: boolean; category?: string } = {}) => ({
+    owner: owner as FerretId,
+    assignee: (more.assignee ?? null) as FerretId | null,
+    dropped: more.dropped ?? false,
+    category: more.category,
+  });
+  const task = (standings: ReturnType<typeof standing>[]): ArchiveKeepSource => ({
+    kind: 'board',
+    cards: async () => standings,
+  });
+  /** What the purge asks of the archive about `aa-1`, with these keep sources wired. */
+  async function held(kept: ArchiveKeepSource[], timers = new Timers()) {
+    const w = await world(['aa-1']);
+    return { asked: mount(w, { now: T0 }, { keeps: kept, timers }).purgeKeeps('aa-1'), timers };
+  }
+
+  test('an open agenda item holds it, a task it owns or is assigned holds it, a closed, shipped or dropped one does not', async () => {
+    expect(await (await held([board, agenda])).asked).toBeUndefined();
+    expect(await (await held([board, { kind: 'agenda', hasOpenItem: async id => id === 'aa-1' }])).asked).toBe(
+      'it has an open agenda item',
+    );
+    const open = 'it is on a task that is still open';
+    expect(await (await held([task([standing('aa-1', { category: 'active' })]), agenda])).asked).toBe(open);
+    expect(await (await held([task([standing('zz-9', { assignee: 'aa-1', category: 'review' })]), agenda])).asked).toBe(
+      open,
+    );
+    // a lane that could not be read counts as in flight: when unsure, keep it
+    expect(await (await held([task([standing('aa-1')]), agenda])).asked).toBe(open);
+    for (const done of [
+      standing('aa-1', { category: 'closed' }),
+      standing('aa-1', { category: 'shipped' }),
+      standing('aa-1', { category: 'active', dropped: true }),
+      standing('other-1', { category: 'active' }),
+    ])
+      expect(await (await held([task([done]), agenda])).asked).toBeUndefined();
+  });
+
+  test('no agenda or no board wired, a throwing source, a wrong-shaped answer and a late answer all hold it, with the reason', async () => {
+    expect(await (await held([board])).asked).toBe('no agenda is wired to say whether it has an open item');
+    expect(await (await held([agenda])).asked).toBe('no board is wired to say whether it is on an open task');
+    const unreadable = 'whether it has an open agenda item or a task could not be checked';
+    const throwing: ArchiveKeepSource = {
+      kind: 'agenda',
+      hasOpenItem: async () => {
+        throw new Error('the agenda is down');
+      },
+    };
+    expect(await (await held([board, throwing])).asked).toBe(unreadable);
+    expect(await (await held([board, { kind: 'agenda', hasOpenItem: async () => 'yes' as never }])).asked).toBe(
+      unreadable,
+    );
+    expect(await (await held([{ kind: 'board', cards: async () => [{ owner: 5 } as never] }, agenda])).asked).toBe(
+      unreadable,
+    );
+    const silent: ArchiveKeepSource = { kind: 'agenda', hasOpenItem: () => new Promise<boolean>(() => {}) };
+    const { asked, timers } = await held([board, silent]);
+    await Promise.resolve();
+    timers.fireAll();
+    expect(await asked).toBe(unreadable);
+  });
+});

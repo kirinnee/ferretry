@@ -40,6 +40,7 @@ import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 import type { SessionArchiveSubsystem } from '../lib/runtime/mounts/session-archive.ts';
 import { ARCHIVE_PASS_LIMIT_DEFAULT } from '../lib/session/archive/index.ts';
+import { sessionsOnOpenTasks } from '../lib/session/archive/open-tasks.ts';
 import type { LaneCategory, OpenTaskStanding } from '../lib/session/peers/board.ts';
 import type { SessionId } from '../lib/session-id.ts';
 
@@ -106,6 +107,12 @@ export interface MountedArchive {
   readonly subsystem: SessionArchiveSubsystem;
   /** The `ferret` kind the kernel's retention runner drives (CORE-20): due from the lineage index, archive and remove one by id. */
   readonly archivable: Archivable;
+  /**
+   * Whether an archived ferret is held at the moment of a PURGE, as a sentence (or none): an open agenda item, or an open task
+   * it owns or holds. Asked afresh, because an item can be opened and a task can be taken after the archive. FAIL SAFE: no agenda or
+   * no board wired, a late answer, or an answer of the wrong shape all read as "held", with the reason.
+   */
+  readonly purgeKeeps: (id: string) => Promise<string | undefined>;
 }
 
 /**
@@ -199,7 +206,18 @@ export function buildArchive(deps: ArchiveDeps): MountedArchive {
       return (await archiving.archiveOne?.(id)) === true;
     },
   });
-  return { subsystem: reading, archivable };
+  const purgeKeeps = async (id: string): Promise<string | undefined> => {
+    try {
+      if (agendas().length === 0) return 'no agenda is wired to say whether it has an open item';
+      if (boards().length === 0) return 'no board is wired to say whether it is on an open task';
+      if (await sources.hasOpenAgendaItem(id)) return 'it has an open agenda item';
+      if (sessionsOnOpenTasks(await sources.board()).has(id)) return 'it is on a task that is still open';
+      return undefined;
+    } catch {
+      return 'whether it has an open agenda item or a task could not be checked';
+    }
+  };
+  return { subsystem: reading, archivable, purgeKeeps };
 }
 
 /**
