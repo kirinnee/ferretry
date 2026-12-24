@@ -158,3 +158,14 @@ test('the help in the item says what the database said', () => {
   expect(newer).not.toContain('Free some space');
   expect(blindHelp(new Error('the file is locked'))).not.toContain('Free some space');
 });
+
+test('DEBUG what is said', async () => {
+  const w = await moneyWorld();
+  const { items, said } = listen(w);
+  await w.add('builder', 3.1);
+  w.store.rememberRun = async () => {
+    throw new Error('database or disk is full');
+  };
+  await w.money.tick();
+  console.log('DEBUG said', JSON.stringify(said), 'stopped', JSON.stringify(w.stopped), 'items', items.length, 'told', w.told.length);
+});

@@ -145,7 +145,11 @@ export class MoneyService implements RoundMoney {
     this.#blind = new BlindWatch({
       nowMs: () => deps.nowMs(),
       ferrets: deps.ferrets,
-      ...(given.raise === undefined ? {} : { raise: item => given.raise?.(item) ?? Promise.resolve() }),
+      // Read at the time of the call: what a host or a test sets on the deps later is still seen.
+      raise: async item => {
+        if (given.raise === undefined) throw new Error('no way to raise an item is wired');
+        await given.raise(item);
+      },
       warn: (what, detail) => deps.warn(what, detail),
     });
     this.#source = moneySource({
