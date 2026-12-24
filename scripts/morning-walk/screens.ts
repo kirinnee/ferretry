@@ -10131,6 +10131,152 @@ async function s96(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S97 THE CHAT'S PERMISSION CARD AT TWO PANE WIDTHS (dominik's order: ~45 and 100 columns, real Claude Code, Warden off) ──────────────
+async function s97(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S97',
+    'LOOKED AT: the chat card of a permission question with the ferret pane 45 and 100 columns wide (real Claude Code, 390)',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const p = w.desk;
+      const ph = w.phone;
+      const real = (process.env.MW_REAL_CLAUDE ?? '') !== '';
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const modelLog = (): string[] => {
+        try {
+          return readFileSync('/tmp/mw-real-model.log', 'utf8')
+            .split('\n')
+            .filter(l => l !== '');
+        } catch {
+          return [];
+        }
+      };
+      const waitFor = async (what: string, test: () => boolean | Promise<boolean>, ms = 60_000): Promise<boolean> => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          if (await Promise.resolve(test()).catch(() => false)) return true;
+          await sleep(700);
+        }
+        api.seen(`waited ${String(Math.round(ms / 1000))} s for ${what}: not seen`);
+        return false;
+      };
+      // the Warden off, the harness asking
+      await go(p, m, 'settings/warden/warden', 4500);
+      const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+      if (await sw.isChecked().catch(() => false)) {
+        await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(600);
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3500);
+      }
+      if (real) {
+        const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+        const etag = (() => {
+          try {
+            return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+          } catch {
+            return '';
+          }
+        })();
+        await rig.api(m, 'PUT', '/v1/config/file', {
+          path: 'harness-claude-code.yaml',
+          text: 'permissionMode: auto\n',
+          etag,
+        });
+        await rig.api(m, 'POST', '/v1/config/confirm', {});
+        mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+        writeFileSync(
+          join(PROJECT, '.claude', 'settings.json'),
+          JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }),
+        );
+      }
+      const paneOfFerret = (id: string): { sock: string; target: string } | undefined => {
+        const socks = spawnSync('find', [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], {
+          encoding: 'utf8',
+        })
+          .stdout.split('\n')
+          .filter(l => l !== '');
+        for (const sock of socks) {
+          const listed = spawnSync(
+            'tmux',
+            ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+            { encoding: 'utf8' },
+          ).stdout.split('\n');
+          for (const line of listed) {
+            const [target, pid] = line.split(' ');
+            if (target === undefined || pid === undefined) continue;
+            try {
+              if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+                return { sock, target };
+            } catch {
+              // gone
+            }
+          }
+        }
+        return undefined;
+      };
+      for (const cols of [100, 45]) {
+        const cmd = `echo C${String(cols)} >> permit-cols.txt`;
+        const id = await newFerret(rig, m, `Cols ${String(cols)}`, 'Wait for my next message.');
+        await sleep(8000);
+        const pane = paneOfFerret(id);
+        if (pane === undefined) row(`W${String(cols)}`, 'NOT SEEN: the ferret pane was not found');
+        else {
+          const before = spawnSync(
+            'tmux',
+            ['-S', pane.sock, 'display-message', '-p', '-t', pane.target, '#{pane_width}x#{pane_height}'],
+            { encoding: 'utf8' },
+          ).stdout.trim();
+          spawnSync('tmux', ['-S', pane.sock, 'resize-window', '-t', pane.target, '-x', String(cols), '-y', '40']);
+          await sleep(1500);
+          const after = spawnSync(
+            'tmux',
+            ['-S', pane.sock, 'display-message', '-p', '-t', pane.target, '#{pane_width}x#{pane_height}'],
+            { encoding: 'utf8' },
+          ).stdout.trim();
+          row(`W${String(cols)}`, `pane size before ${before}, after resize-window to ${String(cols)}: ${after}`);
+        }
+        await rig.sayAs(m, id, `PERMIT: ${cmd}`, 'owner');
+        await waitFor('the model to ask', () => modelLog().some(l => l.includes(`command=${cmd}`)), 60_000);
+        await go(ph, m, chatPath(id), 6000);
+        const cardUp = async (): Promise<boolean> =>
+          (await ph.page.getByRole('button', { name: /^allow once$/i }).count()) > 0;
+        await waitFor('the card', cardUp, 45_000);
+        const paneText =
+          pane === undefined
+            ? ''
+            : spawnSync('tmux', ['-S', pane.sock, 'capture-pane', '-p', '-t', pane.target], { encoding: 'utf8' })
+                .stdout;
+        row(`P${String(cols)}`, `the pane's own screen text: ${flat(paneText).slice(-700)}`);
+        const head = flat(
+          await ph.page
+            .locator('main, [role="main"], body')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const at = head.indexOf('wants to run');
+        row(
+          `C${String(cols)}`,
+          `the card at 390 (pane ${String(cols)} columns): ${at >= 0 ? head.slice(Math.max(0, at - 30), at + 330) : head.slice(-400)}`,
+        );
+        api.picture(await rig.shot(ph, `S97-card-pane-${String(cols)}-w390`));
+        await ph.page
+          .getByRole('button', { name: /^deny$/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(4000);
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -10194,6 +10340,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S94')) await s94(rig, w);
     if (only?.includes('S95')) await s95(rig, w);
     if (only?.includes('S96')) await s96(rig, w);
+    if (only?.includes('S97')) await s97(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -10258,6 +10405,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S94')) await s94(rig, w);
     if (only?.includes('S95')) await s95(rig, w);
     if (only?.includes('S96')) await s96(rig, w);
+    if (only?.includes('S97')) await s97(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
