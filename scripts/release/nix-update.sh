@@ -195,7 +195,7 @@ update() {
     # So it is after a run that was cut off (power, a closed window) between the upgrade and the start.
     is_running || off=yes
     # GitHub answers a computer only so often in an hour. Nix then takes what it knew before, and says so in passing.
-    if nix flake metadata --refresh "${flake%%#*}" 2>&1 >/dev/null | grep 'using cached version' >/dev/null; then
+    if nix flake metadata --refresh "${flake%%#*}" 2>&1 >/dev/null | grep -E 'using cached version|continuing with the most recent version' >/dev/null; then
       fail "GitHub did not answer just now, so nobody knows whether there is a newer version. Try again in an hour"
     fi
     said="You already have the newest version of ${flake}. Nothing was changed."
@@ -275,7 +275,9 @@ back() {
   echo "📝 1. It ends the ferrets that run now (${ferrets}) and closes the terminals open in the app. Not all ferrets start again by themselves."
   echo "📝 2. What you did since that copy is not in Ferretry any more. It is kept in ${aside}."
   echo "📝 3. A login you renewed since then may ask you to sign in again, and programs you installed with nix since then leave your profile."
-  echo "📝 4. It deletes nothing."
+  echo "📝 4. The app in your browser stays new. If it then asks for an update, it cannot use this older version: only fy in the terminal works until you update again."
+  echo "📝 5. A browser or phone you removed since that copy can get in again. Look with fy device ls, and remove it again with fy device revoke <name>."
+  echo "📝 6. It deletes nothing."
   echo "📝 Press Enter to go back, or Ctrl-C to leave everything as it is."
   read -r _ || fail "nobody answered: run it in a terminal"
   need_space "${copy}"

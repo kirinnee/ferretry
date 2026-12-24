@@ -275,18 +275,20 @@ describe('update', () => {
     );
   });
 
-  test('nothing new, but GitHub did not answer nix: it does not say that this is the newest version', () => {
-    const it = machine({
-      newest: 'old',
-      before: { 'nix flake metadata': 'echo "warning: unable to download: HTTP error 403; using cached version" >&2' },
+  // The first is nix's word for an entry installed from github:…, the second for one from git+https://….
+  for (const word of ['using cached version', 'continuing with the most recent version'])
+    test(`nothing new, but GitHub did not answer nix (${word}): it does not say that this is the newest version`, () => {
+      const it = machine({
+        newest: 'old',
+        before: { 'nix flake metadata': `echo "warning: unable to download: HTTP error 403; ${word}" >&2` },
+      });
+      const ran = it.run(['update']);
+      expect(ran.code).toBe(1);
+      expect(ran.err).toContain('GitHub did not answer just now');
+      expect(ran.err).toContain('❌ NOT done.');
+      expect(ran.out + ran.err).not.toContain('You already have the newest version');
+      expect(touched(it.calls()).filter(call => !call.startsWith('nix build'))).toEqual([]);
     });
-    const ran = it.run(['update']);
-    expect(ran.code).toBe(1);
-    expect(ran.err).toContain('GitHub did not answer just now');
-    expect(ran.err).toContain('❌ NOT done.');
-    expect(ran.out + ran.err).not.toContain('You already have the newest version');
-    expect(touched(it.calls()).filter(call => !call.startsWith('nix build'))).toEqual([]);
-  });
 
   const untouched: readonly (readonly [string, Machine])[] = [
     ['the build fails', { before: { 'nix build': 'exit 1' } }],
@@ -569,6 +571,7 @@ describe('back', () => {
     expect(it.data()).toBe('old data');
   });
 
+  // Each run looks through every process of the computer: seconds on a busy server.
   test('a process an ended ferret left behind is found by its terminal, also by a later run', () => {
     const it = updated();
     const left = Bun.spawn([Bun.which('sleep') ?? 'sleep', '60'], {
@@ -582,7 +585,7 @@ describe('back', () => {
     expect(ran.err).toContain(`(kill ${String(left.pid)})`);
     expect(again.err).toContain(`(kill ${String(left.pid)})`);
     expect(it.data()).toBe('new data');
-  });
+  }, 60_000);
 
   test('the folder is a link: a process that carries the name of the link is found too', () => {
     const it = updated();
@@ -595,7 +598,7 @@ describe('back', () => {
     left.kill();
     expect(ran.err).toContain(`${String(left.pid)} (`);
     expect(it.data()).toBe('new data');
-  });
+  }, 60_000);
 
   test('a shell that was started from a terminal of the app: refused, because back would wait for itself', () => {
     const it = updated();
@@ -633,6 +636,17 @@ describe('back', () => {
     renameSync(it.home, join(user, '.ferretry-newer-20990101-000000'));
     const ran = it.run(['back'], '\n', { FY_HOME: join(user, 'linked') });
     expect(ran.err).toContain(`Run mv -T '${user}/.ferretry-newer-20990101-000000' '${user}/.ferretry', then`);
+  });
+
+  test('says before it asks: the app may not work with the older version, and a removed device gets in again', () => {
+    const ran = updated().run(['back'], '\n');
+    const said = ran.out.split('\n');
+    const asked = said.findIndex(line => line.includes('Press Enter to go back'));
+    for (const word of ['The app in your browser stays new', 'fy device revoke']) {
+      const at = said.findIndex(line => line.includes(word));
+      expect(at).toBeGreaterThan(-1);
+      expect(at).toBeLessThan(asked);
+    }
   });
 
   test('without tmux the ferrets could not be ended: refused before the question', () => {
