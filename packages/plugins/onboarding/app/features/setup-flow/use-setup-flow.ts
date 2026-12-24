@@ -213,7 +213,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   });
   const targetRow = rows.find(row => row.daemon === target);
   // Back after it was away: the answers it did not take are sent again (use-answers.ts), so the closing page goes on by itself.
-  const { away, returns } = useAway(targetRow?.online ?? false, targetRow?.locked ?? false);
+  const { away, returns, open } = useAway(targetRow?.online ?? false, targetRow?.locked ?? false);
   const {
     failed,
     outcomes,
@@ -228,7 +228,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     tookOver,
     retrySave,
     reset,
-  } = useAnswers(client, target, env, returns);
+  } = useAnswers(client, target, env, { returns, open });
   /** The run as the last render saw it (for guards that must not wait for the next render). */
   const runNow = useRef<RunState | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);

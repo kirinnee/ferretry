@@ -1115,6 +1115,28 @@ describe('answers the machine did not take', () => {
     expect(unsavedSteps()).toEqual([]);
   });
 
+  it('locked again after a return: an answer that fails is not sent by itself, so a refused passkey prompt does not come back', async () => {
+    const failSteps = new Set<string>();
+    const run = setup({ failSteps });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    await interact(() => run.reach(true));
+    await later(20);
+    await interact(() => run.reach(true, true, true));
+    failSteps.add('name');
+    await next(); // name: the person's own send
+    await later(5_000);
+    const names = (): number => run.arrived.filter(answer => answer.step === 'name').length;
+    expect(names()).toBe(1);
+    failSteps.clear();
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(names()).toBe(2);
+    expect(view.container.querySelector('[data-flow-unsaved]')).toBeNull();
+  });
+
   it('a "later" that waited here never goes over what another device finished meanwhile', async () => {
     for (const elsewhere of [true, false]) {
       const machine = fakeDaemon(A, 'Studio');
