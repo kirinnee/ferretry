@@ -48,7 +48,7 @@ const call = (body: Record<string, unknown>): AgentConfigCall => AgentConfigCall
 /** Who the scripted judge says is calling, for the one question Gate answers: is the ambient call a person? */
 type Caller = 'person' | 'ferret' | 'job' | 'throws';
 
-function world(caller: Caller = 'person') {
+function world(caller: Caller = 'person', ordinary = false) {
   const fs = createMemoryHostFs();
   const clock = manualClock();
   const asked: { readonly agentCall?: true; readonly sentences: readonly string[] }[] = [];
@@ -63,7 +63,8 @@ function world(caller: Caller = 'person') {
       defs: DECLARED,
       judge: input => {
         asked.push({ ...(input.agentCall === true ? { agentCall: true } : {}), sentences: input.sentences });
-        if (input.agentCall !== true) return false;
+        // The ORDINARY judge (a plugin's own loosening question): `ordinary` says yes to it, as Gate does for an owner at the machine.
+        if (input.agentCall !== true) return ordinary;
         if (caller === 'throws') throw new Error('the judge failed');
         return caller === 'person';
       },
@@ -88,7 +89,10 @@ const inEffect = (files: ReturnType<typeof world>['files'], declared: Declared, 
 
 /** The OWNER's confirmed write: in effect, as the app's or `fy`'s own route puts it. */
 async function ownerPuts(files: ReturnType<typeof world>['files'], declared: Declared, path: string, text: string) {
-  const result = await files.write(declared.plugin, declared.def, nameOf(path), text, { confirmedLoosening: true });
+  const result = await files.write(declared.plugin, declared.def, nameOf(path), text, {
+    confirmedLoosening: true,
+    byPerson: true,
+  });
   expect(result.kind).toBe('applied');
   await files.reload();
 }
