@@ -111,7 +111,11 @@ describe('packageRunner over real processes', () => {
     const run = runner();
 
     // Act: the manager starts a grandchild, tells us its pid, then waits for it.
-    const result = await run(sh('sleep 60 & echo $!; wait', 400));
+    // A shell that starts later than the 400 ms deadline (a box under heavy load) is killed before it printed anything: that run says
+    // nothing about the group. Run it again, bounded, until one prints its pid before the deadline; the checks below stay the same.
+    let result = await run(sh('sleep 60 & echo $!; wait', 400));
+    for (let again = 0; again < 5 && result.kind === 'timed-out' && (result.tail[0] ?? '').trim() === ''; again += 1)
+      result = await run(sh('sleep 60 & echo $!; wait', 400));
 
     // Assert
     should(result.kind).equal('timed-out');
