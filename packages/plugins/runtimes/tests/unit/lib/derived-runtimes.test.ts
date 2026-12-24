@@ -13,9 +13,9 @@ import {
   loginOfPinKey,
   pinGoneSentence,
   pinKey,
-  stableSuffix,
   withDerived,
 } from '../../../daemon/lib/account/derived-runtimes.ts';
+import { stableSuffix } from '../../../contract/derived-name.ts';
 import { isRuntimeName, resolveDefaultRuntime } from '../../../daemon/lib/account/schema.ts';
 import {
   assembleRuntimesModel,

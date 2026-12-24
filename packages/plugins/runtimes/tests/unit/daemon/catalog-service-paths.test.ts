@@ -637,10 +637,68 @@ describe('what a change asks the person to confirm', () => {
     should(await asked(['profiles/Default.yaml', 'instructions/my-words.yaml'])).deepEqual([[REMOVE.kind, true]]);
   });
 
-  it('should ask nothing for a change that writes no instructions item', async () => {
-    for (const paths of [[], ['profiles/instructions.yaml'], ['model-sets/my-models.yaml', 'runtimes/second.yaml']])
-      should(await asked(paths)).deepEqual([[REMOVE.kind, false]]);
+  it('should ask nothing for a documents-only change that takes no runtime off its login', async () => {
+    // A profile edit writes files but moves no runtime: no question (the runtime rules are in the table below).
+    const first = world();
+    const { service } = world({
+      overrides: {
+        document: async () => ({
+          ...(await first.deps.document()),
+          documents: () => [{ path: '/fy/config/model-sets/my-models.yaml', content: 'text: words\n', mode: 0o600 }],
+        }),
+      },
+    });
+    const staged = await service.propose({ kind: 'runtime.channel', name: 'second', channel: 'typed' });
+    const opened: unknown[] = [];
+    await service.apply(staged.id, OWNER, undefined, {
+      open: (kind, needsOwnConfirmation) => {
+        opened.push([kind, needsOwnConfirmation]);
+        return undefined;
+      },
+    });
+    should(opened).deepEqual([['runtime.channel', false]]);
   });
+
+  // lizzette's table: EVERY change of a runtime, on what the page is told to ask for. Asking = one passkey, bound to this change.
+  const TABLE: readonly (readonly [string, AccountChange, boolean])[] = [
+    ['remove', { kind: 'runtime.remove', name: 'second' }, true],
+    [
+      'another login',
+      {
+        kind: 'runtime.put',
+        name: 'claude-default',
+        credential: 'claude-two',
+        profile: 'default',
+        create: false,
+        addAnother: true,
+      },
+      true,
+    ],
+    [
+      'the same login and profile saved again (nothing moves)',
+      { kind: 'runtime.put', name: 'claude-default', credential: 'claude-you', profile: 'default', create: false },
+      false,
+    ],
+    // It writes the new file and removes the old one, and the config layer holds that removal: unasked, a paired device got a 409.
+    ['rename', { kind: 'runtime.rename', name: 'second', to: 'third' }, true],
+    ['off', { kind: 'runtime.disable', name: 'claude-default' }, false],
+    ['on', { kind: 'runtime.enable', name: 'second' }, false],
+    ['replies channel', { kind: 'runtime.channel', name: 'second', channel: 'typed' }, false],
+  ];
+
+  for (const [word, change, asks] of TABLE)
+    it(`runtime change "${word}": ${asks ? 'asks for the one passkey first' : 'asks nothing, it must just work'}`, async () => {
+      const { service } = world();
+      const staged = await service.propose(change);
+      const opened: unknown[] = [];
+      await service.apply(staged.id, OWNER, undefined, {
+        open: (kind, needsOwnConfirmation) => {
+          opened.push([kind, needsOwnConfirmation]);
+          return undefined;
+        },
+      });
+      should(opened).deepEqual([[change.kind, asks]]);
+    });
 });
 
 describe('how an apply ends', () => {
