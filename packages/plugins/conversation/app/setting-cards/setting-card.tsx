@@ -41,6 +41,7 @@ import {
 } from './card-lines.ts';
 import { ComputerSettingCards } from './computer-card.tsx';
 import { saysAChange } from './computer-lines.ts';
+import { mayWriteFiles } from './file-writes.ts';
 import { keptChanges, type KeptChanges } from './kept-changes.ts';
 import { isSuperseded, noteCard, subscribeToCards } from './newest-card.ts';
 
@@ -57,7 +58,8 @@ export function RowSettingCard({ entry }: { readonly entry: TranscriptEntry }) {
   const place = useRowSlotPlace();
   const commands = useMemo(() => rowFyCommands(entry).filter(command => command.words[0] === 'setting'), [entry]);
   // A command nobody can read (`fy setting set … "$(cat new.txt)"`) changed the computer all the same: its printed line says so.
-  const told = useMemo(() => saysAChange(entry), [entry]);
+  // So may a call that wrote a file, which only the list of settings can tell.
+  const told = useMemo(() => saysAChange(entry) || mayWriteFiles(entry), [entry]);
   if (place === null || (commands.length === 0 && !told)) return null;
   return <SettingRequestCard commands={commands} entry={entry} saidAt={entry.at} {...place} />;
 }
@@ -82,7 +84,7 @@ function SettingRequestCard({
     settings.filter(here => here.decl.where === 'device'),
     ferret,
   );
-  const computer = <ComputerSettingCards entry={entry} settings={settings} />;
+  const computer = <ComputerSettingCards entry={entry} ferret={ferret} settings={settings} />;
   if (asked.length === 0) return computer;
   const began = commands.map(command => Date.parse(command.ts ?? '')).find(Number.isFinite);
   return (

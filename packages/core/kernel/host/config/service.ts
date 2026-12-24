@@ -53,6 +53,7 @@ import { StoreDamagedError } from '../state/errors.ts';
 import type { HostFs } from '../state/host-fs.ts';
 import { createStatePort } from '../state/state-port.ts';
 import { acceptedConfigFile, acceptedName, pathOfAcceptedName } from './accepted.ts';
+import { type ConfigChanger, configBeforeFile, configBefores } from './before.ts';
 import {
   type AnyConfigDef as ConfigDef,
   assertNoSharedPaths,
@@ -146,6 +147,8 @@ export interface ConfigWriteOptions {
    * is held for the owner and nothing confirms it (NN2). The owner's writer never sets it.
    */
   readonly byAgent?: true;
+  /** Which agent, for the version kept before its write (`./before.ts`); it decides nothing. */
+  readonly ferret?: string;
   /** A removal, or a write of `ConfigFilesWriter`: one that would be held is refused `would_hold`, with the file untouched and nothing held. */
   readonly refuseIfHeld?: true;
 }
@@ -221,6 +224,8 @@ export interface ConfigFilesOptions {
   readonly etagKey?: Uint8Array;
   /** The kernel's state port, which must declare {@link acceptedConfigFile}; absent, one is made over `fs`. */
   readonly state?: StatePort;
+  /** The files that hold a declared setting: of these the version before is kept too (`./before.ts`). Absent: of none. */
+  readonly settingFiles?: ReadonlySet<string>;
   /** Where the checks the loads make are kept; absent, a fresh one. A test hands one in to see what is kept. */
   readonly checks?: ConfigCheckMemo;
   /**
@@ -397,6 +402,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const digest = configEtagger(options.etagKey ?? ephemeralConfigEtagKey());
   /** The write-set intent record's own port (the kernel's state folder): only this service reads or writes it. */
   const journalState: StatePort = createStatePort({ home, pluginId: 'kernel', files: [configWriteSetFile], fs });
+  /** The version before the one in effect, for the chat's Undo: a record of its own that nothing is decided by. */
+  const befores = configBefores({
+    state: createStatePort({ home, pluginId: 'kernel', files: [configBeforeFile], fs }),
+    files: options.settingFiles ?? new Set(),
+    nowMs: options.clock.nowMs,
+    log,
+  });
   /** Said once per damaged record, not on every load. */
   let journalDamageSaid = false;
 
@@ -430,7 +442,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
    * load does not parse them again. Only texts that passed their check, at most two (the owner's patch of a held file
    * writes the version in effect and the held one), and emptied by that load whatever happens.
    */
-  let landing: readonly { readonly path: string; readonly digest: string; readonly checked: Checked }[] = [];
+  let landing: readonly {
+    readonly path: string;
+    readonly digest: string;
+    readonly checked: Checked;
+    /** The agent whose write it is. */
+    readonly ferret?: string;
+  }[] = [];
   /** A check outside a load: one the last load kept answers, and nothing new is kept. */
   const check = (def: ConfigDef, path: string, text: string): Checked =>
     checks.get(path, digest(text)) ?? checkConfigText(def, path, text, binary);
@@ -513,7 +531,32 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const acceptedFor = (plugin: string, stored: Awaited<ReturnType<typeof readStored>>): AcceptedConfig | undefined =>
     stored?.plugin === plugin ? { etag: stored.etag, text: stored.text } : undefined;
 
-  const writeAccepted = async (plugin: string, path: string, accepted: AcceptedConfig | undefined): Promise<void> => {
+  const writeAccepted = async (
+    plugin: string,
+    path: string,
+    accepted: AcceptedConfig | undefined,
+    changer: ConfigChanger = {},
+  ): Promise<void> => {
+    const was = settled.get(path)?.evaluated.inEffect?.text;
+    await recordAccepted(plugin, path, accepted);
+    await keepBefore(path, accepted, was, changer);
+  };
+
+  /** The version that just stopped counting, for the chat's Undo; the same text again replaced nothing. */
+  const keepBefore = async (
+    path: string,
+    accepted: AcceptedConfig | undefined,
+    was: string | undefined,
+    changer: ConfigChanger,
+  ): Promise<void> => {
+    if (accepted?.text !== was) await befores.keep(path, accepted?.etag ?? ABSENT_CONFIG_ETAG, was ?? null, changer);
+  };
+
+  const recordAccepted = async (
+    plugin: string,
+    path: string,
+    accepted: AcceptedConfig | undefined,
+  ): Promise<void> => {
     const name = acceptedName(path);
     if (accepted === undefined) return await state.remove(acceptedConfigFile, name);
     const record = { etag: accepted.etag, text: accepted.text, plugin };
@@ -699,11 +742,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       const stored = await readStored(slot.path);
       const mine = acceptedFor(plugin, stored);
       let accepted = mine;
+      let acknowledgedHere = false;
       const ack = acknowledged.get(slot.path);
       if (ack !== undefined) {
         if (disk.kind === 'text' && digest(disk.text) === ack.etag) {
           accepted = { etag: ack.etag, text: ack.text };
           acknowledged.delete(slot.path);
+          acknowledgedHere = true;
         } else if (now - ack.at > ACKNOWLEDGEMENT_TTL_MS) acknowledged.delete(slot.path);
       }
       const removalAt = acknowledgedRemovals.get(slot.path);
@@ -711,6 +756,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         if (disk.kind === 'absent') {
           accepted = undefined;
           acknowledgedRemovals.delete(slot.path);
+          acknowledgedHere = true;
         } else if (now - removalAt > ACKNOWLEDGEMENT_TTL_MS) acknowledgedRemovals.delete(slot.path);
       }
       const evaluated = evaluateConfig({
@@ -723,8 +769,20 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         check: text => checkInLoad(slot.declaration.def, slot.path, text),
       });
       // Compared with this plugin's own record, so another plugin's record is never removed by a load that accepts nothing.
-      if (JSON.stringify(evaluated.accepted) !== JSON.stringify(mine))
-        await writeAccepted(plugin, slot.path, evaluated.accepted);
+      if (JSON.stringify(evaluated.accepted) !== JSON.stringify(mine)) {
+        await recordAccepted(plugin, slot.path, evaluated.accepted);
+        // A file met at the first load with nothing accepted is not a change of anything.
+        if (loaded || mine !== undefined) {
+          const landed = landing.find(item => item.path === slot.path && item.digest === evaluated.accepted?.etag);
+          const changer: ConfigChanger =
+            landed?.ferret !== undefined
+              ? { ferret: landed.ferret }
+              : landed === undefined && !acknowledgedHere
+                ? { found: true }
+                : {};
+          await keepBefore(slot.path, evaluated.accepted, mine?.text, changer);
+        }
+      }
       const diskText = disk.kind === 'text' ? disk.text : undefined;
       next.set(slot.path, {
         slot,
@@ -1123,7 +1181,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     if (!(loosens.length === 0 || confirmed) && writeOptions.refuseIfHeld === true)
       return { kind: 'refused', reason: 'would_hold', issues: [], sentences: loosens };
     if (loosens.length === 0 || confirmed) acknowledge(slot.path, text);
-    landing = [{ path: slot.path, digest: etag, checked }];
+    landing = [
+      {
+        path: slot.path,
+        digest: etag,
+        checked,
+        ...(writeOptions.ferret === undefined ? {} : { ferret: writeOptions.ferret }),
+      },
+    ];
     try {
       await fs.writeAtomic(absolute, text, PRIVATE_FILE_MODE);
     } catch (error) {
@@ -1757,6 +1822,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         const inEffect = settled.get(slot.path)?.evaluated.inEffect;
         // The load the read made has just checked the text in effect, so this is the check it kept, not a parse.
         const checked = inEffect === undefined ? undefined : check(declaration.def, slot.path, inEffect.text);
+        const before = await befores.read(slot.path, view.etag);
         return {
           path: view.path,
           exists: view.exists,
@@ -1765,6 +1831,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           status: statusOf(settled.get(slot.path)?.evaluated),
           ...(view.issues.length === 0 ? {} : { issues: view.issues }),
           ...(checked?.ok === true ? { written: checked.written } : {}),
+          ...(before === undefined ? {} : { before }),
         };
       },
       write: async (target, edit, writeOptions = {}) =>
