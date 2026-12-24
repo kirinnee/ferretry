@@ -42,12 +42,16 @@ export const FACE_LIMITS = {
     animations: 300,
     /** Elements times the steps of their animations. */
     readings: 20_000,
+    /** Elements looked at to find what a pointer can change. */
+    pointed: 200_000,
     /** In one another: grids and tables, flex boxes, boxes that scroll, `@media` in `@media`, clips and masks. */
     gridsInGrids: 5,
     flexInFlex: 20,
     scrollsInScrolls: 4,
     rulesInRules: 3,
     clipsInClips: 2,
+    /** Elements with an opacity, a filter, a clip or a mask in one another: each is painted again as one picture. */
+    layersInLayers: 8,
     /** Rows and columns written for one grid, the highest line a thing may be put on, and all grids together. */
     tracks: 200,
     tracksTogether: 5_000,

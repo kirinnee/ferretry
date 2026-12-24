@@ -597,7 +597,7 @@ const main = async (): Promise<number> => {
       for (let turn = 0; turn < 3; turn += 1) good += (await endless(name, worker(source), true)) ? 1 : 0;
       if (good < 2) wrong.push(`${name}: the app stood still for more than 100 ms in ${3 - good} of 3 runs`);
     }
-    await endless('refused code without end', worker(refusedCode), true);
+    await endless('refused code without end', worker(refusedCode), false);
     await endless('masks in masks', worker(maskCode), false);
     // What a drawing alone can cost the app is measured and judged by `cost.ts`. Here only: these are refused.
     const blur = 'filter:blur(40px) drop-shadow(0 0 40px red);mix-blend-mode:difference;';

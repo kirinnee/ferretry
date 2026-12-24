@@ -25,7 +25,7 @@ describe('the fence around every rule', () => {
       ['body:hover *', '#face:hover *'],
       ['body > main', '#face > main'],
       ['html body .card', '#face .card'],
-      ['body:not(.a + .b) p', '#face:not(.a + .b) p'],
+      ['li:nth-child(-n + 3) > b', '#face li:nth-child(-n + 3) > b'],
     ] as const)
       should(fence(said)).equal(held);
     // An element of its own name is another thing.
@@ -34,6 +34,10 @@ describe('the fence around every rule', () => {
 
   test('should drop a rule that asks for what is not in the language', () => {
     for (const said of [
+      '.a + .b',
+      'p ~ p',
+      '.a, .b:not(.c ~ .d)',
+      'body:not(.a + .b) p',
       'body + div',
       'body.x + *',
       ':root:hover ~ *',

@@ -49,10 +49,10 @@ const without = (names: readonly string[]): string => `{
 export const TAKE_AWAY = without(TAKEN);
 /**
  * THE HELPER AROUND THE ONLY WAY OUT. `postMessage` is fetched and taken away before one line of the helper runs, because the helper calls
- * names (`Map`) that a face may have replaced: a function of the face would still find it there. Strict, or such a function could ask
- * for its callers (`Error.prepareStackTrace` in Chrome) and read what was handed to them.
+ * names (`Map`) that a face may have replaced: a function of the face would still find it there. It stays an ARROW, and strict: Chrome tells a
+ * function who called it (`Error.prepareStackTrace`), and any other kind would then give away what was handed to it.
  */
-export const aroundPost = (helper: string): string => `(function (FY_POST) { "use strict";
+export const aroundPost = (helper: string): string => `((FY_POST) => { "use strict";
 ${without(['postMessage', 'webkitPostMessage'])}${helper}
-}).call(this, this.postMessage);
+})(this.postMessage);
 `;

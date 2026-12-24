@@ -948,7 +948,7 @@ describe('a face — the walls', () => {
         'too heavy',
       ],
       [
-        `<svg viewBox="0 0 1280 800">${'<g opacity=".9">'.repeat(40)}<rect width="1280" height="800"/></svg>`,
+        `<svg viewBox="0 0 1280 800">${`${'<g opacity=".9">'.repeat(8)}<rect width="1280" height="800"/>${'</g>'.repeat(8)}`.repeat(5)}</svg>`,
         '',
         'too heavy',
       ],
@@ -968,6 +968,28 @@ describe('a face — the walls', () => {
         '<p>WMWMWM</p>'.repeat(300),
         'p{position:absolute;width:1px;height:1px;font-size:390px;white-space:nowrap}',
         'too heavy',
+      ],
+      // What is painted far outside a small thing is painted again by all that is around it.
+      ...(
+        [
+          ['p{box-shadow:0 0 0 1280px red}', '<p></p>'],
+          ['p::before{content:"";position:fixed;inset:0;background:red}', '<p></p>'],
+          ['main:hover p{box-shadow:0 0 0 1280px red}', '<p></p>'],
+          ['main:hover p{transform:scale(1280)}', '<p></p>'],
+        ] as const
+      ).map(
+        ([rule, inner]) =>
+          [
+            `<main>${(`<div>`.repeat(8) + inner + '</div>'.repeat(8)).repeat(4)}</main>`,
+            `div{opacity:.9}p{width:1px;height:1px}${rule}`,
+            'too heavy',
+          ] as const,
+      ),
+      ['<div>'.repeat(9), 'div{opacity:.9}', 'more than 8 elements'],
+      [
+        '<b class="a"></b>'.repeat(1_000),
+        Array.from({ length: 15 }, () => `${Array(30).fill('.a:hover b').join(',')}{color:red}`).join(''),
+        'too many elements',
       ],
       [`<table>${'<tr><td colspan="20" rowspan="20">x</td></tr>'.repeat(6)}</table>`, '', 'reach over'],
       [
@@ -1006,17 +1028,32 @@ describe('a face — the walls', () => {
     should(drawings).be.within(5, 61);
     await mount(`face(() => '<p>x</p>'); setTimeout(() => { for (;;) open(9); }, 200);`);
     should(['flood', 'silent']).containEql((await said('ended'))[0]);
-    // Code the policy refuses, again and again: the browser writes a line for each on the page's own thread.
+  });
+
+  test('should tell a function of the face nothing about the lines that called it', async () => {
+    // Our first lines call `Map`, which the face has replaced before they ran. Chrome names every caller to it.
     await mount(
-      `face(() => '<p>x</p>'); const make = (() => {}).constructor; setInterval(() => { for (let n = 0; n < 300; n += 1) try { make('1'); } catch {} }, 20);`,
+      `} catch (error) {}
+function Map() {
+  const before = Error.prepareStackTrace;
+  Error.prepareStackTrace = (_error, calls) => calls;
+  Error.stackTraceLimit = 50;
+  const calls = new Error().stack;
+  Error.prepareStackTrace = before;
+  if (Array.isArray(calls)) for (const call of calls) {
+    self.asked = (self.asked || 0) + 1;
+    try { const by = call.getFunction(); for (const one of by.arguments) if (typeof one === 'function') self.kept = one; } catch {}
+    try { const by = call.getThis(); if (by && typeof by.postMessage === 'function') self.kept = by.postMessage; } catch {}
+  }
+  const all = {};
+  this.get = key => all[key]; this.has = key => key in all; this.set = (key, value) => { all[key] = value; };
+  this.delete = key => delete all[key]; this.values = () => Object.values(all);
+  this[Symbol.iterator] = () => Object.entries(all)[Symbol.iterator]();
+}
+try { face(() => '<p>asked ' + (self.asked > 0) + ', kept ' + typeof self.kept + ', way ' + typeof self.postMessage + '</p>');`,
     );
-    should((await said('ended'))[0]).equal('flood');
-    // And a function of the face that our own first lines call cannot ask who called it.
-    await mount(
-      `function Map() { let kept = 'none'; try { Error.prepareStackTrace = (_error, calls) => calls; for (const call of new Error().stack) { const by = call.getFunction?.(); if (by?.arguments?.[0]) kept = typeof by.arguments[0]; } } catch { kept = 'refused'; } self.kept = kept; throw kept; }\nface(() => '<p>x</p>');`,
-    );
-    const [, problem] = await said('ended');
-    should((problem as { words: string }).words).not.containEql('function');
+    await said('ready');
+    should(await words('asked')).containEql('asked true, kept undefined, way undefined');
   });
 
   test('should pass on presses on our own words only, and nothing while it is covered', async () => {

@@ -204,7 +204,7 @@ const HELD = /^#face(?![\w-])/u;
  * what a space means, however it is written; `html`, `:root` and `body` at the start become the root itself.
  */
 export const fence = (selector: string): string | null => {
-  if (selector.length > FACE_CSS_SELECTOR_CHARACTERS || /[\\|&]/u.test(selector)) return null;
+  if (selector.length > FACE_CSS_SELECTOR_CHARACTERS || /[\\|&]/u.test(selector) || beside(selector)) return null;
   const said = unquoted(selector);
   for (const [asked] of said.matchAll(/::?[\w-]+/gu)) if (!KNOWN.has(asked.toLowerCase())) return null;
   const parts = split(selector, ',');
@@ -213,13 +213,20 @@ export const fence = (selector: string): string | null => {
     // The ids of a drawing have our prefix, so a rule must ask for them with it.
     const part = one.trim().replace(/#(?=[\w-])/gu, `#${faceId('')}`);
     if (part === '' || part.split(/[\s>+~]+/u).length > FACE_CSS_SELECTOR_WORDS) return null;
-    if (!PAGE.test(part)) return /^[>+~]/u.test(part) ? null : `${ROOT} ${part}`;
-    const after = part.replace(PAGE, '');
-    // `body + div` and `:root:hover ~ div` would stand beside the root.
-    return /^[^\s>+~]*\s*[+~]/u.test(bare(after)) ? null : `${ROOT}${after}`;
+    if (!PAGE.test(part)) return part.startsWith('>') ? null : `${ROOT} ${part}`;
+    return `${ROOT}${part.replace(PAGE, '')}`;
   });
   return held.includes(null) ? null : held.join(', ');
 };
+
+/** `+` and `~` between two words: what stands beside a thing would have to be looked for from every thing. */
+const BESIDE = /[+~]/u;
+const beside = (selector: string): boolean =>
+  BESIDE.test(
+    unquoted(selector)
+      .replace(/:nth-[\w-]+\([^()]*\)/giu, '')
+      .replace(/\[[^[\]]*\]/gu, ''),
+  );
 
 const MOMENTS = new RegExp(`:(?:${FACE_CSS_MOMENT_SELECTORS.join('|')})(?![\\w-])`, 'iu');
 /** Does this selector ask for what a pointer or a finger does? */

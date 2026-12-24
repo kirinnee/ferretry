@@ -440,6 +440,22 @@ const WAYS_ROUND: typeof KINDS = {
     layers(n, ''),
     '.a{position:absolute;left:640px;top:400px;width:0;height:0;outline:8px solid #f001;transform:scale(150)}',
   ],
+  'layers around a wide shadow': n => [
+    ('<div>'.repeat(8) + '<p></p>' + '</div>'.repeat(8)).repeat(Math.ceil(n / 10)),
+    'div{opacity:.9}p{width:1px;height:1px;box-shadow:0 0 0 1280px #f001}',
+  ],
+  'layers around a part over the window': n => [
+    ('<div>'.repeat(8) + '<p></p>' + '</div>'.repeat(8)).repeat(Math.ceil(n / 10)),
+    'div{opacity:.9}p{width:1px;height:1px}p::before{content:"";position:fixed;inset:0;background:#f001}',
+  ],
+  'very many rules for the pointer': n => [
+    '<b class="a"></b><b class="b"></b>'.repeat(1_000),
+    Array.from({ length: Math.ceil(n / 320) }, () => `${Array(26).fill('.a:hover + .b').join(',')}{color:red;translate:1px}`).join(''),
+  ],
+  'very many rules for what is in it': n => [
+    '<b class="a"></b><b class="b"></b>'.repeat(1_000),
+    Array.from({ length: Math.ceil(n / 320) }, () => `${Array(30).fill('.a:hover .b').join(',')}{color:red;translate:1px}`).join(''),
+  ],
   'numbers before list items': n => [
     `<ul>${'<li></li>'.repeat(n)}</ul>`,
     'li{position:absolute;left:640px;width:1px;height:1px;list-style:decimal;font-size:390px;text-shadow:0 0 1px red,0 0 1px red,0 0 1px red,0 0 1px red}',
