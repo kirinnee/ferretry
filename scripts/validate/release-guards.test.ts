@@ -573,6 +573,8 @@ describe.concurrent('the preview gate compares the pushed commit with what the L
         AFTER: spec.after,
         REPOSITORY: 'example/repo',
         RUN_ID: '99',
+        MODE: 'preview',
+        TAG: 'rebuild/preview',
       },
     });
     return { status: result.exitCode, err: result.stderr.toString(), deploy: readFileSync(output, 'utf8').trim() };

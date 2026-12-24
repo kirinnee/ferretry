@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gate, refusal, repository } from './release-guards-kit.ts';
@@ -214,5 +214,102 @@ describe.concurrent('the hosted app has two ways in, and only two', () => {
     const result = await refusal(checkout(mutate), [message]);
     expect(result.status).toBe(1);
     expect(result.err).toContain(message);
+  });
+});
+
+// The two last looks in the deploy job are RUN here, not only read: the step's own script, with a fake curl (the Pages API) and a fake git
+// (git ls-remote --tags), so what a red or a green run does is shown, not assumed.
+describe('the last looks right before the upload', () => {
+  type Step = { name?: string; run?: string };
+  const stepRun = (name: string): string => {
+    const parsed = Bun.YAML.parse(readFileSync(join(repository, workflowPath), 'utf8')) as {
+      jobs: { deploy: { steps: Step[] } };
+    };
+    const step = parsed.jobs.deploy.steps.find(candidate => candidate.name?.startsWith(name));
+    if (step?.run === undefined) throw new Error('no such step: ' + name);
+    return step.run;
+  };
+
+  const sandbox = (files: Record<string, string>): string => {
+    const directory = mkdtempSync(join(tmpdir(), 'last-look-'));
+    scratch.push(directory);
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(directory, name), text);
+    // curl: the --output file gets the body, --write-out gets the status.
+    writeFileSync(
+      join(directory, 'curl'),
+      '#!/usr/bin/env bash\nd="$(dirname "$0")"\nwhile (($#)); do [[ $1 == --output ]] && out=$2; shift; done\n[[ -f $d/curl.fail ]] && exit 7\ncat "$d/body.json" > "$out"\ncat "$d/status"\n',
+    );
+    writeFileSync(
+      join(directory, 'git'),
+      '#!/usr/bin/env bash\nd="$(dirname "$0")"\n[[ -f $d/git.fail ]] && exit 128\ncat "$d/tags.txt"\n',
+    );
+    chmodSync(join(directory, 'curl'), 0o755);
+    chmodSync(join(directory, 'git'), 0o755);
+    return directory;
+  };
+
+  const exec = (script: string, directory: string, env: Record<string, string>) => {
+    const result = Bun.spawnSync(['bash', '-c', script], {
+      env: { PATH: directory + ':' + (process.env.PATH ?? ''), RUNNER_TEMP: directory, HOME: directory, ...env },
+    });
+    return { status: result.exitCode, text: result.stdout.toString() + result.stderr.toString() };
+  };
+
+  const project = (deployment: unknown) =>
+    JSON.stringify({ success: true, result: { name: 'ferretry-v5', canonical_deployment: deployment } });
+  const look = stepRun('Last look, the live app is still the one that was checked');
+  const env = (approved: string) => ({ CLOUDFLARE_API_TOKEN: 'x', CLOUDFLARE_ACCOUNT_ID: 'a', APPROVED: approved });
+  const ID = 'abcd1234-0000-4000-8000-000000000000';
+
+  test.each([
+    ['the same deployment is still live', project({ id: ID }), '200', ID, 0, 'uploading'],
+    ['nothing was live and nothing is live now ("none" is a value)', project(null), '200', 'none', 0, 'uploading'],
+    [
+      'ANOTHER deployment went live since verify',
+      project({ id: 'ffff1234-0000-4000-8000-000000000000' }),
+      '200',
+      ID,
+      1,
+      're-run ALL jobs',
+    ],
+    ['something went live where nothing was approved', project({ id: ID }), '200', 'none', 1, 're-run ALL jobs'],
+    ['the live deployment vanished', project(null), '200', ID, 1, 're-run ALL jobs'],
+    ['verify handed on no id at all', project({ id: ID }), '200', '', 1, 're-run ALL jobs'],
+    ['the Pages API answers 500', project({ id: ID }), '500', ID, 1, 'answered HTTP 500'],
+    ['the answer is not a project', '{"success":false}', '200', ID, 1, 'not a project'],
+  ])('%s', (_name, body, status, approved, code, words) => {
+    const directory = sandbox({ 'body.json': body, status });
+    const result = exec(look, directory, env(approved));
+    expect(result.status).toBe(code);
+    expect(result.text).toContain(words);
+  });
+
+  test('an unreachable Pages API is red, nothing is uploaded', () => {
+    const directory = sandbox({ 'body.json': project(null), status: '200', 'curl.fail': '' });
+    const result = exec(look, directory, env('none'));
+    expect(result.status).toBe(1);
+    expect(result.text).toContain('could not read the Pages project');
+  });
+
+  const tagLook = stepRun("Last look, no stable tag of the app's major yet");
+  const tagEnv = { REPOSITORY: 'o/r', MAJOR: '5' };
+  const listing = (...names: string[]) => names.map(name => 'a'.repeat(40) + '\trefs/tags/' + name + '\n').join('');
+
+  test.each([
+    ['no tag of the major yet', listing('v4.298.0', 'v5.0.0-rc.1', 'v5-preview'), 0],
+    ['a stable tag of the major appeared', listing('v4.298.0', 'v5.0.0'), 1],
+    ['a stable tag of a higher major', listing('v6.0.0'), 1],
+  ])('the preview, %s', (_name, tags, code) => {
+    const directory = sandbox({ 'tags.txt': tags });
+    const result = exec(tagLook, directory, tagEnv);
+    expect(result.status).toBe(code);
+    if (code === 1) expect(result.text).toContain('the preview deploys nothing any more');
+  });
+
+  test('the preview: tags that cannot be read are red', () => {
+    const directory = sandbox({ 'tags.txt': '', 'git.fail': '' });
+    const result = exec(tagLook, directory, tagEnv);
+    expect(result.status).toBe(1);
+    expect(result.text).toContain('could not read the tags');
   });
 });
