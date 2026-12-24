@@ -136,3 +136,73 @@ describe('nix run by the path the locator found', () => {
     expect(calls).toEqual(['nix', found, found]);
   });
 });
+
+describe('the default nixpkgs of a package list', () => {
+  const REV = 'c'.repeat(40);
+  const TARBALL_HASH = `sha256-${'T'.repeat(43)}=`;
+  const GITHUB_HASH = `sha256-${'G'.repeat(43)}=`;
+  const github = `github:NixOS/nixpkgs/${REV}`;
+  // Made-up, with no real names: the channel tarball names its revision only in `locked.rev`, never in its address.
+  const tarball = JSON.stringify({
+    url: 'https://example.invalid/channels/nixexprs.tar.xz?lastModified=1&narHash=sha256-TTTT',
+    locked: { rev: REV, narHash: TARBALL_HASH },
+  });
+  const githubAnswer = (rev = REV, withHash = true) =>
+    JSON.stringify({
+      url: `${github.replace(REV, rev)}?narHash=${encodeURIComponent(GITHUB_HASH)}`,
+      locked: { rev, ...(withHash ? { narHash: GITHUB_HASH } : {}) },
+    });
+  const answers = (second: SpawnResult) => (args: readonly string[]) =>
+    args.at(-1) === github ? second : out(tarball);
+
+  test('the tarball answer names a revision only in locked.rev: a second ask for the github tree is made and ITS hash is locked', async () => {
+    const { tool, calls } = spawnWith(answers(out(githubAnswer())));
+    const result = await tool.defaultNixpkgs();
+    expect(result.ok && result.value.rev).toBe(REV);
+    expect(result.ok && result.value.narHash).toBe(GITHUB_HASH);
+    expect(result.ok && result.value.narHash).not.toBe(TARBALL_HASH);
+    expect(calls.map(call => call.args.at(-1))).toEqual(['nixpkgs', github]);
+  });
+
+  test('a second answer that names another revision, fails, or has no hash is a plain refusal', async () => {
+    const other = spawnWith(answers(out(githubAnswer('d'.repeat(40)))));
+    const wrong = await other.tool.defaultNixpkgs();
+    expect(!wrong.ok && wrong.error).toContain('another revision');
+    const failed = spawnWith(answers(out('', 1, 'error: unable to download')));
+    expect((await failed.tool.defaultNixpkgs()).ok).toBe(false);
+    const noHash = spawnWith(args => (args.at(-1) === github ? out(githubAnswer(REV, false)) : out(tarball)));
+    // The hash is prefetched when metadata omits it; a prefetch with no hash is refused too.
+    const prefetchedNothing = await noHash.tool.defaultNixpkgs();
+    expect(prefetchedNothing.ok).toBe(false);
+    const broken = spawnWith(() => new Error('gone'));
+    expect((await broken.tool.defaultNixpkgs()).ok).toBe(false);
+  });
+
+  test('the first ask failing, or naming no revision at all, ends there: nothing is asked twice', async () => {
+    const failing = spawnWith(() => out('', 1, 'error: offline'));
+    expect((await failing.tool.defaultNixpkgs()).ok).toBe(false);
+    expect(failing.calls).toHaveLength(1);
+    const none = spawnWith(() => out(JSON.stringify({ url: 'https://example.invalid/x.tar.xz', locked: {} })));
+    const refused = await none.tool.defaultNixpkgs();
+    expect(!refused.ok && refused.error).toContain('no revision');
+    expect(none.calls).toHaveLength(1);
+    const text = spawnWith(() => out('not json'));
+    expect((await text.tool.defaultNixpkgs()).ok).toBe(false);
+  });
+
+  test('the old answer (an address pinned by its revision) is asked ONCE, as today', async () => {
+    const facts = flakeFacts(REV, GITHUB_HASH, 'github:NixOS/nixpkgs');
+    const { tool, calls } = spawnWith(() =>
+      out(JSON.stringify({ url: facts.url, locked: { rev: facts.rev, narHash: facts.narHash } })),
+    );
+    expect(await tool.defaultNixpkgs()).toEqual({ ok: true, value: facts });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a flake somebody names by hand, even one that answers like the tarball, stays refused and is asked once', async () => {
+    const { tool, calls } = spawnWith(() => out(tarball));
+    const result = await tool.flakeMetadata('nixpkgs');
+    expect(!result.ok && result.error).toContain('no revision');
+    expect(calls).toHaveLength(1);
+  });
+});

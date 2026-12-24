@@ -1823,7 +1823,6 @@ const WARDEN_CONFIG = {
   revive: {
     enabled: true,
     windowMinutes: 15,
-    cooldownMinutes: 30,
     waveSize: 3,
     waveGapSeconds: 10,
     breakerMinutes: 30,

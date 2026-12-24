@@ -1,0 +1,42 @@
+
+  >_ OpenAI Codex (v0.170.0)
+     /work/project
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try
+  it on complex work for near-Astra
+  performance at a lower cost.
+
+› Read the file <turn file> now, then
+  carefully follow every instruction inside
+  it. This is your complete task for this
+  turn.
+
+• Running echo
+  │ aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-
+  │ aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-
+  │ … +2 lines
+
+  Would you like to run the following
+  command?
+
+  Environment: local
+
+  Reason: List the made-up demo folder so
+  the next step can name its files
+
+  $ echo
+  aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-a
+  aaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aa
+  aa-aaaa-aaaa-aaaa-aaaa-aaaa >> notes.txt
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands
+     that start with `echo aaaa-aaaa-aaaa-
+     aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-
+     aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-
+     aaaa-aaaa-aaaa >> notes.txt` (p)
+  3. No, and tell Codex what to do
+     differently (esc)
+
+  Press enter to confirm or esc to cancel
+

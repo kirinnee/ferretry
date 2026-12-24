@@ -15,7 +15,7 @@
  *     itself, so this presses Enter once. One tap, because the daemon refuses unless the composer holds
  *     exactly this message.
  *   * COPY TEXT — always, so cancelling never costs the words.
- *   * DISMISS — every message that is not delivered can be put away, on this device, with no question
+ *   * DISMISS — a message that will not go any more can be put away, on this device, with no question
  *     asked; and a settled one the reader opened can be hidden back to its one-line note.
  *   * RETRY, and every retry re-sends under the ORIGINAL id, so the daemon's ledger can never turn it
  *     into a second copy the agent reads without the reader being told:

@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 export const FRESH_FERRET_MS = 20_000;
 
 /**
- * Whether this ferret was started moments ago. The start is the machine's clock and "now" this device's, so a device whose
- * clock is off by more than {@link FRESH_FERRET_MS} never says it; none says it for longer than that after it read the ferret.
+ * Whether this ferret was started moments ago. The start is the machine's clock and "now" this device's: where the two differ
+ * it is said too late or for an older ferret, but never for longer than {@link FRESH_FERRET_MS} after the chat read the ferret.
  */
 export function useFreshFerret(createdAt: string | undefined): boolean {
   const [grown, setGrown] = useState<string>();

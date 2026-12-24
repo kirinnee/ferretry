@@ -110,7 +110,8 @@ describe('the routing prompt card', () => {
     await byHand(root);
     expect(textOf(root)).toContain('Routing prompt');
     expect(textOf(root)).toContain('Ferrets use this to pick which model runs each sub-task');
-    expect(textOf(root)).toContain('Jev reads it when Jev decides');
+    expect(textOf(root)).toContain('Jev reads it once Jev is connected');
+    expect(textOf(root)).not.toContain('Models are tried in the order');
     expect(field(root).value).toBe(PACK_VIEW.routing.text);
     expect(textOf(sourceOf(root))).toBe('Default — built from the model catalogs');
     await shown?.unmount();

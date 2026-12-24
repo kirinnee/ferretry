@@ -13,9 +13,9 @@ import type { ClipboardWriter } from '@ferretry/app/ui';
 import { CommandBlock } from '../../components/command-block.tsx';
 import {
   DAEMON_START_COMMAND,
-  INSTALL_CHANNELS,
   type InstallChannelId,
   installChannel,
+  installChannels,
   PAIR_COMMAND,
   VERIFY_COMMAND,
 } from '../../lib/install-facts.ts';
@@ -31,11 +31,15 @@ export interface InstallDisclosureProps {
   readonly write: ClipboardWriter;
   /** The route to show first, guessed from the browser; every other stays one tap away. */
   readonly channel: InstallChannelId;
+  /** The install tag: which routes exist for this build (see `install-facts.ts`). */
+  readonly tag?: string | undefined;
 }
 
-export function InstallDisclosure({ write, channel }: InstallDisclosureProps) {
+export function InstallDisclosure({ write, channel, tag }: InstallDisclosureProps) {
   const [selected, setSelected] = useState<InstallChannelId>(channel);
-  const chosen = installChannel(selected);
+  const options = installChannels(tag);
+  const chosen = installChannel(selected, tag) ?? options[0];
+  if (chosen === undefined) return null;
   return (
     <details className="min-w-0 rounded-control border border-border bg-surface-2 px-3 py-1" data-pair-install="">
       <summary className="min-h-[44px] cursor-pointer py-2 text-ui text-fg focus-visible:outline-focus focus-visible:outline-offset-focus">
@@ -44,14 +48,14 @@ export function InstallDisclosure({ write, channel }: InstallDisclosureProps) {
       <div className="flex min-w-0 flex-col gap-3 pb-3">
         <p className="m-0 text-meta font-semibold text-fg">1. Install it there</p>
         <div role="toolbar" aria-label="Install method" className="grid grid-cols-2 gap-1 sm:grid-cols-4">
-          {INSTALL_CHANNELS.map(option => (
+          {options.map(option => (
             <button
               key={option.id}
               type="button"
-              className={`${CHOICE} ${option.id === selected ? CHOICE_TONE.on : CHOICE_TONE.off} ${
+              className={`${CHOICE} ${option.id === chosen.id ? CHOICE_TONE.on : CHOICE_TONE.off} ${
                 option.fallback === undefined ? '' : 'col-span-2 sm:col-span-4'
               }`}
-              aria-pressed={option.id === selected}
+              aria-pressed={option.id === chosen.id}
               onClick={() => setSelected(option.id)}
               data-pair-install-channel={option.id}
             >

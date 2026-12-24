@@ -8,20 +8,23 @@ import { join } from 'node:path';
 import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
 import { deadlineIn } from '@ferretry/std';
+import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
 import { TaskSearch, taskSearchPlans } from '../../../daemon/adapters/store/task-search.ts';
 import { boardDbRig, type BoardDbRig } from '../../support/board-db-rig.ts';
 import { boardTask } from '../../support/board.ts';
 
 /**
  * THE TASK SEARCH BENCH (Work wiring E22): 5,000 tasks in the REAL `board.sqlite` on its REAL
- * worker thread, searched through the REAL `TaskSearch`. The gate is a p99 of 50 ms per query, and every plan names the
- * full-text index and scans no table.
+ * worker thread, searched through the REAL `TaskSearch`.
+ * The gate is the shared verdict on timed calls (`@ferretry/std/testing/gaps`): a p90 within 50 ms and no call at 10x it,
+ * for EACH kind of query by itself (a kind that is slow every time must not hide among the others), and no answer is `partial`:
+ * a search gives up at 400 ms, so its time alone would never show a stall; every plan names the full-text index and scans no table.
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/plugins/board/tests/perf/work/task-search.perf.test.ts
  */
 const TASKS = 5_000;
-const P99_MS = 50;
-/** A loaded runner reports the p99 it measured: bun's own 5 s per-test default would end a test before its 230 timed queries do. */
+const BUDGET_MS = 50;
+/** A loaded runner reports what it measured: bun's own 5 s per-test default would end a test before its 230 timed queries do. */
 setDefaultTimeout(120_000);
 const CALLS = 200;
 const WARMUP = 30;
@@ -68,11 +71,8 @@ const vault = {
   version: async () => 'v0:',
 };
 
-const p99Of = (samples: readonly number[]): number =>
-  [...samples].sort((a, b) => a - b)[Math.min(samples.length - 1, Math.floor(samples.length * 0.99))] as number;
-
 describe('the task search at 5,000 tasks', () => {
-  test('answers a word, two words, a prefix and filtered searches at p99 <= 50 ms', async () => {
+  test('answers a word, two words, a prefix and filtered searches at p90 <= 50 ms', async () => {
     const search = new TaskSearch(rig.db, { clock: systemClock(), mask: vault as never });
     // The index is made before a search is timed: the job masks and writes in the background, a search never waits for it.
     search.kick();
@@ -84,21 +84,28 @@ describe('the task search at 5,000 tasks', () => {
       { q: 'brief word5', state: 'open' as const },
       { q: 'summary', closedSince: '2000-01-01T00:00:00.000Z' },
     ];
-    const samples: number[] = [];
+    const samples = queries.map((): number[] => []);
+    let partial = 0;
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
       const started = performance.now();
       // The answer's own cost: the window of candidates WITH their rows and indexed text, as the search reads them.
-      await search.find({
+      const answer = await search.find({
         state: 'all',
         limit: 300,
         deadline: deadlineIn(400),
         ...(queries[n % queries.length] as { q: string }),
       });
-      if (n >= WARMUP) samples.push(performance.now() - started);
+      if (n >= WARMUP) samples[n % queries.length]?.push(performance.now() - started);
+      if (answer.partial) partial += 1;
     }
-    const p99 = p99Of(samples);
-    console.log(`GATE task search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);
-    expect(p99).toBeLessThanOrEqual(P99_MS);
+    for (const [at, kind] of samples.entries())
+      console.log(
+        `GATE task search p90, ${JSON.stringify(queries[at])}: ${describeCalls(kind, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`,
+      );
+    expect(
+      samples.flatMap((kind, at) => callProblems(kind, BUDGET_MS).map(why => `${JSON.stringify(queries[at])}: ${why}`)),
+    ).toEqual([]);
+    expect(partial).toBe(0);
   });
 
   test('plans every statement through the full-text index, never a scan of the tasks', async () => {

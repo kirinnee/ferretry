@@ -4,6 +4,7 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { closeOldNotices, type OldNoticePorts, type OldNoticeRule } from '../../daemon/lib/old-notices.ts';
+import { hooksTrustAsk, hooksTrustRef } from '../../daemon/lib/hooks-trust.ts';
 import { type OldNoticeFacts, oldNoticeRules } from '../../daemon/lib/old-notice-rules.ts';
 import { proposalWords } from '../../daemon/lib/move-proposal.ts';
 import type { ListedNoticesStore } from '../../daemon/lib/machine-notices.ts';
@@ -248,6 +249,37 @@ describe('old piles by day close themselves', () => {
     should(after).containEql('Warden’s day: 2026-12-23');
     should(after).containEql('Codex asks you one question (home)');
     should(after).containEql('Codex asks you one question (work)');
+  });
+});
+
+describe('an older build’s question about Ferretry’s own Codex hooks', () => {
+  it('should close: it would ask for a yes to somebody else’s hooks in Ferretry’s name; this build’s own notice stays', async () => {
+    // Arrange
+    const { asks, store } = wardenAsks();
+    // Words an older build raised, which the stub refuses from this one.
+    store.anyWords = true;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    const episodes = agenda.machineNotices(new Listed());
+    for (const [login, title] of [
+      ['a', "Trust Ferretry's hooks in Codex? (login a)"],
+      ['b', 'Codex asks you one question before it starts'],
+      ['c', undefined],
+    ] as const) {
+      const ask = hooksTrustAsk(login);
+      await episodes.raiseOnce(
+        hooksTrustRef(login),
+        title === undefined ? ask : { ...ask, title, subject: title },
+        '2026-12-23',
+      );
+    }
+    should(await openTitles(asks)).have.length(3);
+
+    // Act
+    const closed = await closeOldNotices(portsOf(agenda, { rules: oldNoticeRules(factsOf()) }));
+
+    // Assert
+    should(closed).equal(2);
+    should(await openTitles(asks)).eql([hooksTrustAsk('c').title]);
   });
 });
 

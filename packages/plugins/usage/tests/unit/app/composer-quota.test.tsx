@@ -45,7 +45,7 @@ describe('the composer quota', () => {
     expect(weekOnly.root.findAllByProps({ className: 'fy-quota-divider' })).toHaveLength(0);
 
     const auth = render(<ComposerQuota quota={{ authOk: false }} />);
-    expect(findText(auth.root, 'quota auth!')).toHaveLength(1);
+    expect(findText(auth.root, 'login needs you')).toHaveLength(1);
 
     const warning = render(<ComposerQuota quota={{ fiveHourPercent: 75, weeklyPercent: 10 }} />);
     expect(warning.root.findAllByProps({ className: ' fy-quota-warning' })).toHaveLength(1);
