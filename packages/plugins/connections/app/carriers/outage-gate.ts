@@ -69,7 +69,7 @@ export interface GateTurn {
   asks(): boolean;
   /** This walk found nothing. */
   failed(close: GateClose): void;
-  /** This walk's look at the tunnel found nobody; `opened`: the machine has counted it. */
+  /** This walk's look at the tunnel opened, so the machine has counted it; or (`false`) it found nobody. */
   looked(opened: boolean): void;
   /** This walk's session ended. If it goes on with another one, {@link back} says so. */
   left(): void;

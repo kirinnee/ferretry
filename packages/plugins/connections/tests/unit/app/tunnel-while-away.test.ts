@@ -15,19 +15,30 @@ const RELAY_HOST = 'relay.example';
 const TUNNEL = { kind: 'tunnel', url: 'https://k3x9.tunnels.example.com' };
 const TUNNEL_HOST = 'k3x9.tunnels.example.com';
 
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 25; i += 1) await new Promise<void>(resolve => setTimeout(resolve, 0));
-};
-
 /** A page with three streams whose machine is away; every wait of the loop is the longest there is. */
 async function away(options: { chosen?: CarrierPreference; carriers?: readonly unknown[] } = {}) {
   let now = 0;
   let due: { readonly at: number; readonly run: () => void }[] = [];
-  const after = (ms: number, run: () => void): void => void due.push({ at: now + ms, run });
+  /** Counts what moves the page: a timer that moved nothing needs no time to settle. */
+  let stirred = 0;
+  const after = (ms: number, run: () => void): void => {
+    stirred += 1;
+    due.push({ at: now + ms, run });
+  };
   const hosts: Record<string, ScriptedHost> = {
     'laptop.example.test': { kind: 'dead' },
     [RELAY_HOST]: { kind: 'absent', code: 4404 },
     [TUNNEL_HOST]: { kind: 'dead' },
+  };
+  const settle = async (): Promise<void> => {
+    const turn = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+    // A machine that answers does so with real cryptography, which nothing here can see the end of.
+    if (Object.values(hosts).some(host => host.kind === 'carries')) for (let i = 0; i < 25; i += 1) await turn();
+    for (let quiet = 0, seen = stirred; quiet < 6; quiet += 1) {
+      await turn();
+      if (stirred !== seen) quiet = 0;
+      seen = stirred;
+    }
   };
   const dials: { readonly at: number; readonly host: string }[] = [];
   const page: { read?: () => Promise<unknown>; health?: DaemonConnectionHealth } = {};
@@ -37,6 +48,7 @@ async function away(options: { chosen?: CarrierPreference; carriers?: readonly u
     options.chosen ?? 'relay',
     null,
     network => url => {
+      stirred += 1;
       dials.push({ at: now, host: new URL(url).host });
       return network.openSocket(url);
     },
@@ -75,15 +87,18 @@ async function away(options: { chosen?: CarrierPreference; carriers?: readonly u
   if (transport === undefined || health === undefined) throw new Error('no transport');
   page.read = async () => (await transport.request({ method: 'GET', path: '/v1/carriers' })).status === 200;
   await transport.request({ method: 'GET', path: '/v1/projects' }).catch(() => undefined);
-  const streams = ['/v1/events', '/v1/bus', '/v1/draft'].map(path => {
+  const closes: (() => void)[] = [];
+  const streams = ['/v1/events', '/v1/bus', '/v1/draft'].map((path, at) => {
     const seen: string[] = [];
     // A stream that asked and found nobody is asked for again, as every caller does.
-    const begin = (): void =>
-      void transport.socket(path, {
+    const begin = (): void => {
+      const socket = transport.socket(path, {
         onOpen: () => seen.push('open'),
         onFrame: () => undefined,
         onClose: () => after(1_000, begin),
       });
+      closes[at] = () => socket.close();
+    };
     begin();
     return seen;
   });
@@ -94,8 +109,10 @@ async function away(options: { chosen?: CarrierPreference; carriers?: readonly u
       if (next === undefined) break;
       due = due.filter(timer => timer !== next);
       now = Math.max(now, next.at);
+      const before = stirred;
       next.run();
-      await settle();
+      for (let turn = 0; turn < 2; turn += 1) await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (stirred !== before) await settle();
     }
     now = at;
   };
@@ -104,7 +121,15 @@ async function away(options: { chosen?: CarrierPreference; carriers?: readonly u
     return state.kind === 'reconnecting' ? state.attempt : 0;
   };
   const dialsTo = (host: string): number[] => dials.filter(dial => dial.host === host).map(dial => dial.at);
-  return { r, hosts, until, streams, retries, dialsTo, health };
+  /** The streams, once every handshake that is under way had its time: the clock stands still for them. */
+  const opened = async (): Promise<readonly string[][]> => {
+    for (let i = 0; i < 500 && streams.some(seen => seen.length === 0); i += 1)
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+    return streams;
+  };
+  /** The looks alone: no retry of this rig falls on a full three seconds. */
+  const looks = (): number[] => dialsTo(TUNNEL_HOST).filter(at => at > 0 && at % TUNNEL_TRY_EVERY_MS === 0);
+  return { r, hosts, until, streams, opened, closes, retries, dialsTo, looks, health };
 }
 
 describe('a machine with a tunnel is away', () => {
@@ -122,7 +147,7 @@ describe('a machine with a tunnel is away', () => {
         await w.until(back + TUNNEL_TRY_EVERY_MS);
 
         expect(w.dialsTo(TUNNEL_HOST).some(at => at >= back)).toBe(true);
-        expect(w.streams).toEqual([['open'], ['open'], ['open']]);
+        expect(await w.opened()).toEqual([['open'], ['open'], ['open']]);
         expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
         w.r.fx.layer.close();
       });
@@ -144,7 +169,7 @@ describe('a machine with a tunnel is away', () => {
     expect(w.dialsTo(RELAY_HOST).length).toBeLessThanOrEqual(w.retries() + 1);
     w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
     await w.until(40_000 + TUNNEL_TRY_EVERY_MS);
-    expect(w.streams).toEqual([['open'], ['open'], ['open']]);
+    expect(await w.opened()).toEqual([['open'], ['open'], ['open']]);
     w.r.fx.layer.close();
   });
 
@@ -162,6 +187,28 @@ describe('a machine with a tunnel is away', () => {
       expect(retried).toBeLessThanOrEqual(w.dialsTo(RELAY_HOST).length + 1);
       w.r.fx.layer.close();
     });
+
+  test('a look that opened is the last one, also when the stream that looked is closed while it hangs', async () => {
+    const w = await away();
+    w.hosts[TUNNEL_HOST] = { kind: 'opens' };
+    await w.until(TUNNEL_TRY_EVERY_MS + 500);
+    expect(w.looks()).toEqual([TUNNEL_TRY_EVERY_MS]);
+    w.closes[0]?.();
+    await w.until(30_000);
+    expect(w.looks()).toEqual([TUNNEL_TRY_EVERY_MS]);
+    w.r.fx.layer.close();
+  });
+
+  test('a look refused while another session is opening there is not asked again before its time', async () => {
+    const w = await away();
+    // The first retry holds the tunnel open; the look beside it is refused, which for any other dial would mean "busy".
+    w.hosts[TUNNEL_HOST] = { kind: 'opens' };
+    await w.until(2_000);
+    w.hosts[TUNNEL_HOST] = { kind: 'dead' };
+    await w.until(2 * TUNNEL_TRY_EVERY_MS);
+    expect(w.dialsTo(TUNNEL_HOST).filter(at => at > 2_000)).toEqual([TUNNEL_TRY_EVERY_MS, 2 * TUNNEL_TRY_EVERY_MS]);
+    w.r.fx.layer.close();
+  });
 
   test('without a tunnel, or with “Relay only” chosen, nothing is tried in between', async () => {
     for (const options of [{ carriers: [RELAY] }, { chosen: 'relay' as const }]) {

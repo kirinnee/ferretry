@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { DAEMON_REPLACED_CLOSE_CODE, RELAY_CLOSE_CODES, type PairedDaemon } from '@ferretry/app';
 import { jsonResponse } from '@ferretry/kernel/contract';
-import { RELAY_SESSION_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
+import { LIVENESS_CHECK_DEADLINE_MS, RELAY_SESSION_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
 import { STREAM_LEADS_AFTER_MS, TURN_KEPT_MS, TURN_LASTS_MS } from '../../../app/carriers/outage-gate.ts';
 import { raceHeadStartMs } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
@@ -551,6 +551,39 @@ describe('while the machine is away', () => {
       w.r.fx.layer.close();
     });
 
+  test('a session to another machine says nothing about this one', async () => {
+    const w = await away({
+      unknown: true,
+      read: false,
+      carriers: ['first', 'second'].map(host => ({ kind: 'relay', url: `wss://${host}.example` })),
+    });
+    w.hosts['first.example'] = { kind: 'absent', code: 4404 };
+    w.hosts['second.example'] = { kind: 'silent' };
+    const seen = w.stream('/v1/events').seen;
+    await settle();
+    const second = w.sockets.at(-1);
+    // Another machine on the same page gets in.
+    w.hosts['other.example'] = { kind: 'impostor', answer: () => new Promise<never>(() => undefined) };
+    const carriers = [{ kind: 'relay', url: 'wss://other.example' }];
+    const other = w.r.router.dial({ ...w.r.daemon, daemon: `fy_daemon_${'A'.repeat(43)}`, carriers })({
+      onText: () => undefined,
+      onBinary: () => undefined,
+      onClose: () => undefined,
+    });
+    await settle();
+    expect(w.dialled).toEqual(['first.example', 'second.example', 'other.example']);
+    // The first frame opens it.
+    other.send(new Uint8Array(1));
+    await settle();
+    other.accepted?.();
+    second?.close(1006, '');
+    await settle();
+
+    expect(seen).toHaveLength(1);
+    expect(w.health.state(w.r.fx.daemonId)).toMatchObject({ kind: 'reconnecting', cause: 'daemon-unreachable' });
+    w.r.fx.layer.close();
+  });
+
   test('a request lost with its session does not make the page reconnect while another of its sessions is alive', async () => {
     const w = await away({ unknown: true, read: false });
     back(w);
@@ -570,6 +603,8 @@ describe('while the machine is away', () => {
     expect(await pressed).not.toBe('200');
     expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
     expect(w.r.router.choice(w.r.fx.daemonId)?.ok).toBe(true);
+    // Asked for a sign of life, it has the time it always has.
+    await w.passes(LIVENESS_CHECK_DEADLINE_MS);
     expect(chat.seen).toEqual(['open']);
     // Alone it is what tells the page.
     w.sockets[1]?.close(1006, '');

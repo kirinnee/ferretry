@@ -470,6 +470,11 @@ class Generation {
     for (const socket of [...this.#sockets]) socket.checkLiveness();
   }
 
+  /** Every session is asked for a sign of life now, and given the time its own link always has. */
+  askForLife(): void {
+    for (const socket of [...this.#sockets]) socket.askForLife();
+  }
+
   /** A republish: close every session dialling or bound to a carrier `kept` refuses, saying why (today's `#refreshed`). */
   withdraw(kept: (method: ConnectionMethod) => boolean, reason: string): void {
     for (const socket of [...this.#sockets]) {
@@ -540,6 +545,8 @@ export class CarrierRouter {
   readonly #away = new Set<string>();
   /** Counts accepted sessions: {@link LiveSession.order}. */
   #accepted = 0;
+  /** Per machine: the newest one's count. */
+  readonly #newest = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
   /** Each machine's record as it was stored at its last rewalk: a transport keeps the one it was made with. */
   readonly #records = new Map<string, PairedDaemon>();
@@ -724,7 +731,7 @@ export class CarrierRouter {
     plan.turn = this.#gate?.enter(daemon.daemon, purpose, entry.live.size > 0, tunnel !== undefined);
     let said = await plan.turn?.admitted();
     while (said === 'try' && tunnel !== undefined) {
-      const look = this.#leg(daemon, tunnel, plan);
+      const look = this.#leg(daemon, tunnel, plan, true);
       plan.entered = true;
       plan.raceable = races;
       if (look.kind === 'leg')
@@ -933,8 +940,8 @@ export class CarrierRouter {
     return at !== undefined && this.deps.now() - at < ABSENT_BELIEVED_MS;
   }
 
-  /** `plan`: the walk it is dialled for; absent on the carrier-control lane, which decides nothing. */
-  #leg(daemon: PairedDaemon, method: ConnectionMethod, plan?: WalkPlan): WalkStep {
+  /** `plan`: the walk it is dialled for; absent on the carrier-control lane, which decides nothing. `look`: refused, it is not asked again. */
+  #leg(daemon: PairedDaemon, method: ConnectionMethod, plan?: WalkPlan, look = false): WalkStep {
     let era: number | undefined;
     const dialling = (): void => {
       era = this.#dialling(daemon.daemon, plan);
@@ -964,11 +971,12 @@ export class CarrierRouter {
       open: () => {
         if (this.#saidAbsent(daemon.daemon, url)) return knownAbsent();
         if (method.kind === 'relay') return this.#dial(url);
-        return this.#places.dial(url, () => {
+        const dial = (): RelayCarrierSocket => {
           // One that waited for its place is dialled now, whatever era it began to wait in.
           dialling();
           return this.#dial(url);
-        });
+        };
+        return this.#places.dial(url, dial, !look);
       },
       // A tunnel is a remote carrier like the relay, not a LAN address: it gets the direct cap, never the 4 s direct floor.
       deadlineMs:
@@ -1297,10 +1305,11 @@ export class CarrierRouter {
     /** THE ONE CHECK of {@link CarrierRouter.#era}: what the page and other walks hear is told from these alone. */
     const speaks = (era: number | undefined): boolean => this.#speaks(daemonId, era);
     const met = new Map<ConnectionProbe, LegFailure>();
-    /** How many sessions had got in when a failure was heard. */
-    const heard = new Map<LegFailure, number>();
+    /** The newest session of this machine when a failure was heard. */
+    const heard = new Map<LegFailure, number | undefined>();
     /** And that the machine is away, or not ours, is told only by what was heard since the newest session got in. */
-    const counts = (failure: LegFailure): boolean => speaks(failure.era) && heard.get(failure) === this.#accepted;
+    const counts = (failure: LegFailure): boolean =>
+      speaks(failure.era) && heard.get(failure) === this.#newest.get(daemonId);
     const told = (by: (failure: LegFailure) => boolean): ConnectionProbe[] =>
       probes.filter(probe => {
         const failure = met.get(probe);
@@ -1358,7 +1367,7 @@ export class CarrierRouter {
           ...(failure.opened ? { connected: true as const } : {}),
         });
         met.set(probe, failure);
-        heard.set(failure, this.#accepted);
+        heard.set(failure, this.#newest.get(daemonId));
         probes.push(probe);
         if (failure.code === RELAY_CLOSE_CODES.rendezvousBusy) full(failure.code);
       },
@@ -1415,6 +1424,7 @@ export class CarrierRouter {
             : answered;
         plan.leads?.settle();
         this.#accepted += 1;
+        this.#newest.set(daemonId, this.#accepted);
         const session: LiveSession = {
           standsIn: standsIn && chosen.ok,
           line,
@@ -1503,8 +1513,8 @@ export class CarrierRouter {
         if (!proven) forget(entry, method);
         if (entry === undefined || !decides) return;
         // The machine is there for the page's other sessions. They are asked for a sign of life now, for if it is not, they
-        // would notice only at their next ping.
-        if (others.length > 0) entry.generation.checkLiveness();
+        // would notice only at their next ping; a slow link keeps the time it always has.
+        if (others.length > 0) entry.generation.askForLife();
         else
           this.deps.health?.outage(
             daemonId,

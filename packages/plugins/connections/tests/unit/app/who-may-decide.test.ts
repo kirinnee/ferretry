@@ -8,6 +8,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
+import { PLACE_WAIT_MAX_MS, REDIALS_END_MS } from '../../../app/carriers/proving-places.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { DaemonConnectionHealth } from '../../../app/lib/connection-health.ts';
 import { FRAME_KINDS, HEARTBEAT_REQUEST, HEARTBEAT_RESPONSE } from '../../../worker/src/lib/index.ts';
@@ -66,6 +67,8 @@ async function live(seed: number): Promise<void> {
   let now = 0;
   let stirred = 0;
   const sockets: Socket[] = [];
+  /** A session that answers every sign of life in time, and was closed for want of one. */
+  let cut: Socket | undefined;
   let due: { readonly at: number; readonly run: () => void }[] = [];
   const after = (ms: number, run: () => void): void => {
     stirred += 1;
@@ -128,6 +131,8 @@ async function live(seed: number): Promise<void> {
       };
       sockets.push(socket);
       story.push(`${String(now)} dial ${kind}, ${fate}`);
+      let pongAt = 0;
+      let unanswered = false;
       const outer: BrowserSocket = {
         binaryType: 'arraybuffer',
         onopen: null,
@@ -137,11 +142,20 @@ async function live(seed: number): Promise<void> {
         send: data => {
           stirred += 1;
           if (data !== HEARTBEAT_REQUEST) inner.send(data);
-          else if (socket.in > 0) queueMicrotask(() => outer.onmessage?.({ data: HEARTBEAT_RESPONSE } as never));
+          else if (socket.in === 0) unanswered = true;
+          else {
+            // Now and then a sign of life is late, but never too late for its link.
+            pongAt = Math.max(pongAt, random() < 0.1 ? now + 1_000 + Math.floor(random() * 3_800) : now);
+            const pong = (): void =>
+              socket.over ? undefined : outer.onmessage?.({ data: HEARTBEAT_RESPONSE } as never);
+            if (pongAt === now) queueMicrotask(pong);
+            else after(pongAt - now, pong);
+          }
         },
         close: (code, reason) => {
           if (!socket.over) story.push(`${String(now)} ${kind} of ${String(socket.at)} closed here: ${reason ?? ''}`);
           if (!socket.over && socket.in === 0 && reason !== 'another carrier answered first') failed(socket);
+          if (socket.in > 0 && !socket.over && !unanswered && reason === 'no heartbeat') cut = socket;
           ended(socket);
           socket.over = true;
           inner.close(code, reason);
@@ -235,6 +249,11 @@ async function live(seed: number): Promise<void> {
   const may = { drop: false, reconnect: false, replaced: false, absent: false };
   /** Its last session closed and no request was lost: the page names that carrier until the next session is in. */
   let emptied: Kind | undefined;
+  /**
+   * Until when a dial may still wait for a place on the tunnel, or for its redial there, and then give up: that is a dial that
+   * failed, though no socket of it is seen here.
+   */
+  let waits = 0;
   let justOver = false;
   let named: Kind | undefined;
   let accepted = 0;
@@ -268,6 +287,8 @@ async function live(seed: number): Promise<void> {
       may.drop = true;
   }
   function failed(socket: Socket): void {
+    if (socket.kind === 'tunnel' && sockets.some(other => other !== socket && other.kind === 'tunnel' && !other.over))
+      waits = Math.max(waits, now + REDIALS_END_MS);
     if (sockets.indexOf(socket) < since) return;
     if (socket.kind === named || named === undefined) may.drop = true;
     may.reconnect = true;
@@ -286,6 +307,8 @@ async function live(seed: number): Promise<void> {
     sockets.filter(socket => socket.kind === 'tunnel' && socket.in === 0 && !socket.over).length >= 2;
   const outside = (): number => streams.filter(stream => stream.asked && !stream.open).length + (asking > 0 ? 1 : 0);
   const check = (): void => {
+    if (noPlace()) waits = Math.max(waits, now + PLACE_WAIT_MAX_MS);
+    if (cut !== undefined) throw told(story, `${String(now)}: the healthy ${cut.kind} of ${String(cut.at)} was cut`);
     const living = new Set(alive().map(socket => socket.kind));
     const unheard = sockets.slice(0, since).filter(socket => !socket.heard && !socket.over);
     if (unheard.length > 0)
@@ -297,17 +320,18 @@ async function live(seed: number): Promise<void> {
       named = undefined;
       return;
     }
+    const waited = now <= waits;
     const choice = r.router.choice(id);
     const says = choice?.ok === true ? (choice.method.kind as Kind) : undefined;
     const state = health.state(id);
     const wrong =
-      says !== undefined && !living.has(says) && says !== emptied && !may.drop
+      says !== undefined && !living.has(says) && says !== emptied && !may.drop && !waited
         ? 'names a carrier nobody is on'
-        : says === undefined && !may.drop
+        : says === undefined && !may.drop && !waited
           ? 'names no carrier'
-          : named !== undefined && living.has(named) && says !== named && !may.drop
+          : named !== undefined && living.has(named) && says !== named && !may.drop && !waited
             ? `left ${named}, which is alive`
-            : state.kind === 'reconnecting' && !may.reconnect
+            : state.kind === 'reconnecting' && !may.reconnect && !waited
               ? 'is reconnecting'
               : state.kind === 'reconnecting' && state.cause === 'daemon-unreachable' && !may.absent
                 ? 'says the machine is away'
@@ -460,8 +484,8 @@ async function live(seed: number): Promise<void> {
 }
 
 describe('after an absence', () => {
-  for (let first = 0; first < LIVES; first += 4)
-    test(`random lives ${String(first)} to ${String(first + 3)}: the page names a carrier that is alive, no old walk changes it, and everybody gets in`, async () => {
-      for (let seed = first; seed < first + 4; seed += 1) await live(seed);
+  for (let first = 0; first < LIVES; first += 2)
+    test(`random lives ${String(first)} and ${String(first + 1)}: the page names a carrier that is alive, no old walk changes it, and everybody gets in`, async () => {
+      for (let seed = first; seed < first + 2; seed += 1) await live(seed);
     });
 });

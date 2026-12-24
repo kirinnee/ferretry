@@ -72,8 +72,8 @@ export interface WalkLeg {
   /** It is given up after this long without a word; once it has heard one, only {@link deadlineMs} counts. */
   readonly silentMs?: number;
   /**
-   * A look at a machine that is away: it can carry the session, but when it fails only this hears of it, and whether the
-   * socket had opened (which the machine counts).
+   * A look at a machine that is away: it can carry the session, but only this hears of it: when its socket opens (which the
+   * machine counts, whoever closes it afterwards), and when it fails.
    */
   readonly quiet?: (opened: boolean) => void;
   /** The era it was last dialled in (`CarrierRouter.#era`). */
@@ -254,6 +254,8 @@ export interface ScopedSocket {
   follow(leg: WalkLeg): void;
   /** Prove the carrier is alive within {@link LIVENESS_CHECK_DEADLINE_MS}, or end; a session the daemon has not accepted says nothing. */
   checkLiveness(): void;
+  /** Ping now rather than at the next beat, with the time every ping of this session has: a slow link is not a dead one. */
+  askForLife(): void;
 }
 
 const UNSCOPED: WalkScope = { stale: () => undefined, pairingEnded: () => undefined, track: () => () => undefined };
@@ -486,6 +488,11 @@ class WalkingSocket implements ScopedSocket {
   checkLiveness(): void {
     if (this.#ended || this.#phase !== 'accepted') return;
     this.#ping(LIVENESS_CHECK_DEADLINE_MS);
+  }
+
+  askForLife(): void {
+    if (this.#ended || this.#phase !== 'accepted') return;
+    this.#ping(this.#keepaliveDeadline());
   }
 
   /** The router closes this session (an unpair, a re-pair, a new preference, a withdrawn carrier), saying why. */
@@ -853,6 +860,7 @@ class WalkingSocket implements ScopedSocket {
       };
       socket.onOpen = () => {
         opened = true;
+        leg.quiet?.(true);
       };
       socket.onText = text => {
         if (!inbound()) return;
