@@ -58,3 +58,19 @@ export const machineCeilingNotes = (written: unknown) =>
 
 export const projectSettingsNotes = (written: unknown) =>
   notInEffectYet(standingAway(PROJECT_DEAD_KEYS, written, DEFAULT_PROJECT_LOOP_SETTINGS), INSTEAD_PROJECT);
+
+/**
+ * `config/loops/<slug>.yaml`: a loop file moves its ROW between off and on (and a person pauses or halts it), and that is all.
+ * Nothing starts a run from a loop file, so a loop that says "on" runs nothing, and its trigger, time zone, budget, stop rule
+ * and report are read by nobody. One warning, for a file that says `enabled: true`.
+ */
+export const loopFileNotes = (written: unknown) =>
+  (written as { readonly enabled?: unknown } | undefined)?.enabled === true
+    ? notInEffectYet(
+        [
+          'a loop that is on starting its runs (a loop file only shows as on; nothing starts a run from it)',
+          'its trigger (on), time zone (tz), budget, stop rule and report',
+        ],
+        'What a loop file does today: its row shows on or off, and a person can pause or halt it.',
+      )
+    : [];

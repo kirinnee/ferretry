@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { limitsAdapter } from '../../daemon/lib/rounds/adapters.ts';
-import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG } from '../../contract/config.ts';
+import { Reconciler } from '../../daemon/lib/reconcile.ts';
+import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG } from '../../contract/config.ts';
 import { type DeadKey, MACHINE_DEAD_KEYS, PROJECT_DEAD_KEYS } from '../../contract/not-in-effect.ts';
 import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS } from '../../contract/limits.ts';
 
@@ -102,5 +103,51 @@ describe('loop limits that nothing acts on', () => {
     expect(changed.limits.roleMs('p')).toBe(base.limits.roleMs('p'));
     expect(await changed.limits.gate('p')).toEqual(await base.limits.gate('p'));
     expect(changed.gates).toEqual(base.gates);
+  });
+});
+
+describe('a loop file that is on', () => {
+  const file = (extra: Record<string, unknown>) => ({ enabled: true, ...extra });
+
+  it('should say once that nothing starts a run from it, only for a file that is on', () => {
+    const on = messageOf(LOOPS_CONFIG.notes?.(file({})) ?? []);
+    expect(on).toHaveLength(1);
+    expect(on[0]).toContain('nothing starts a run');
+    expect(LOOPS_CONFIG.notes?.({ enabled: false })).toEqual([]);
+    expect(LOOPS_CONFIG.notes?.({})).toEqual([]);
+  });
+
+  it('should change nothing in the daemon when its trigger, budget or stop rule changes (the proof)', async () => {
+    // The Reconciler is the only reader of a loop file: it writes the row's state and etag, whatever else the file says.
+    const written = async (loop: Record<string, unknown>) => {
+      const statements: unknown[] = [];
+      const reconciler = new Reconciler(
+        {
+          bySlug: async () => undefined,
+          page: async () => [],
+          writeSelf: async (_id: string, _payload: unknown, sql: unknown[]) => {
+            statements.push(sql);
+          },
+        } as never,
+        {
+          collection: () => ({ get: () => loop, keys: () => ['nightly'].values(), has: () => true }),
+          etag: async () => 'e1',
+          fileState: () => ({ state: 'valid', inEffect: true }),
+        } as never,
+        () => 0,
+      );
+      await reconciler.slug('nightly');
+      return statements;
+    };
+    const plain = { project: 'unfiled', enabled: true };
+    const busy = {
+      ...plain,
+      on: { every: '*/5 * * * *' },
+      tz: 'Europe/Paris',
+      budget: { minutes: 1, runsPerDay: 1, usdPerDay: 1, usdPerRun: 1, concurrent: 1 },
+      stop: { maxRuns: 1, haltAfter: 1, until: 'outcome.done' },
+      report: { card: 'none', ask: 'never' },
+    };
+    expect(await written(busy)).toEqual(await written(plain));
   });
 });
