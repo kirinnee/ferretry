@@ -80,7 +80,7 @@ describe('a value after a credential word is hidden, and only a plain key is hid
   const UUID = ['123e4567', 'e89b', '12d3', 'a456', '426614174000'].join('-');
   const KEBAB = ['made', 'up', 'key', 'with', 'many', 'words', 'here'].join('-');
   const values = [keyOf(8), keyOf(20), keyOf(40), HEX, UUID, KEBAB];
-  const rows: readonly (readonly [string, (value: string) => string])[] = [
+  const rows: readonly (readonly [string, (value: string) => string, boolean?])[] = [
     ['Authorization Bearer', value => `curl -H "Authorization: Bearer ${value}" https://x.example/`],
     ['Authorization Basic', value => `curl -H "Authorization: Basic ${value}" https://x.example/`],
     ['Authorization alone', value => `curl -H "Authorization: ${value}" https://x.example/`],
@@ -92,14 +92,33 @@ describe('a value after a credential word is hidden, and only a plain key is hid
     ['_KEY= before a command', value => `MY_SERVICE_KEY=${value} run-it`],
     ['_SECRET= and _PASSWORD=', value => `A_SECRET=${value} B_PASSWORD=${value} run-it`],
     ['--token=', value => `tool --token=${value}`],
-    ['--token and a space', value => `tool --token ${value}`],
-    ['--api-key and a space', value => `tool --api-key ${value}`],
+    ['--token and a space', value => `tool --token ${value}`, true],
+    ['--api-key and a space', value => `tool --api-key ${value}`, true],
     ['password: in a text', value => `tool password: ${value}`],
-    ['quoted value', value => `tool --token "${value}"`],
-    ['MCP args', value => `npx -y notes-helper --token ${value} --port 4000`],
+    ['quoted value', value => `tool --token "${value}"`, true],
+    ['MCP args', value => `npx -y notes-helper --token ${value} --port 4000`, true],
   ];
-  for (const [name, make] of rows) {
+  for (const [name, make, flag] of rows) {
     for (const value of values) {
+      // A flag with its value in the next word: that word may be a package, so a short or all-small-letters word is not hidden
+      // as a key and the command cannot be allowed (dominik).
+      const mayBeProgram = flag === true && (value.length < 16 || /^[a-z-]+$/u.test(value));
+      if (mayBeProgram) {
+        test(`${name}: ${String(value.length)} characters could be a package, so it cannot be allowed`, () => {
+          const [sentence] = heldForAgentsSentences(
+            defSaying(
+              `a new MCP server will start “${make(value)}” in ferrets that use it`,
+              'a new MCP server that starts a program',
+            ),
+            'mcp/x.yaml',
+            undefined,
+            {},
+          );
+          expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+          expect(sentence).not.toContain('••••');
+        });
+        continue;
+      }
       test(`${name}: ${String(value.length)} characters are hidden, the program and the rest stay`, () => {
         const [sentence] = heldForAgentsSentences(
           defSaying(
@@ -214,9 +233,14 @@ describe('a value after a credential word is hidden, and only a plain key is hid
     [`MYSQL_PWD=${SHORT} mysql`, true],
     [`tool --passphrase=${SHORT}`, true],
     [`tool passphrase=${SHORT}`, true],
-    [`tool --access-token ${SHORT}`, true],
+    [`tool --access-token ${keyOf(20)}`, true],
     [`MY_API_KEY=${SHORT} run`, true],
     [`x.password=${SHORT}`, true],
+    // The safe way to write a credential: only the NAME of a secret stands there, shown as written.
+    ['npx -y github-mcp --token ${secret:GITHUB}', false],
+    ['curl --header "Authorization: Bearer ${secret:X}" https://x.example/', false],
+    ['tool --token $GITHUB_TOKEN', false],
+    ['A_KEY=${SECRET_VALUE} run-it', false],
     ['GIT_ASKPASS=evil-helper git fetch', false],
     ['SSH_ASKPASS=evil-helper ssh host', false],
     ['SUDO_ASKPASS=evil-helper sudo -A ls', false],
@@ -277,6 +301,44 @@ describe('a value after a credential word is hidden, and only a plain key is hid
     expect(sentence).toContain('the command uses the shell, so the hidden value may be run');
   });
 
+  // dominik: a blank or a line break after = sets nothing and RUNS the next word; a flag's next word may be a package; a character a card cannot show.
+  const SHELL_TRICKS = [
+    'TOKEN= poweroff',
+    'API_KEY= poweroff now',
+    'TOKEN=\npoweroff',
+    'npx -y --token evil-package',
+    'npx -y --token short',
+    'tool --token ${secret:X}extra',
+    'tool --token ${X:-evil}',
+    'tool --token $(cat /etc/x)',
+    ['tool --token ', '\u202e', 'abcdefghijklmnopqrstu'].join(''),
+    ['run', '\u200b', ' poweroff'].join(''),
+    ['run ', '\u202e', 'fed'].join(''),
+  ];
+  for (const trick of SHELL_TRICKS) {
+    test(`not hidden as a key and cannot be allowed (or shown as written, never ••••): ${JSON.stringify(trick).slice(0, 60)}`, () => {
+      const hiding = hideCredentialValues(trick);
+      if (hiding !== undefined) {
+        expect(hiding.hidden).toBe(false);
+        expect(hiding.text).toBe(trick);
+      }
+      if (/[\u202e\u200b]/u.test(trick) || /evil|short|extra|X:-|\$\(/u.test(trick)) expect(hiding).toBeUndefined();
+    });
+  }
+
+  test('a hidden character in a command with NO credential word still cannot be allowed', () => {
+    const [sentence] = heldForAgentsSentences(
+      defSaying(
+        `a new MCP server will start “run${String.fromCharCode(0x202e)} fed” in ferrets that use it`,
+        'a new MCP server that starts a program',
+      ),
+      'mcp/x.yaml',
+      undefined,
+      {},
+    );
+    expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+  });
+
   const TRICKS = [
     'TOKEN=$(rm${IFS}-rf${IFS}x) run-it',
     'tool --token \`id\`',
@@ -284,7 +346,6 @@ describe('a value after a credential word is hidden, and only a plain key is hid
     'tool --token abc|sh',
     'tool --token abc&& sh',
     'curl -H "Authorization: Bearer $(cat /etc/x)"',
-    'A_KEY=${SECRET_VALUE} run-it',
   ];
   for (const trick of TRICKS) {
     test(`a command in the place of a key is NOT passed off as one: ${trick}`, () => {

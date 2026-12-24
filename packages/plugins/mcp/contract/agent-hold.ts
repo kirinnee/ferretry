@@ -31,7 +31,9 @@ const commandShown = (raw: string, limit: number): string => {
 function addressHost(address: string): string {
   try {
     const parsed = new URL(address);
-    return `${parsed.protocol}//${parsed.host.slice(0, MAX_NAME)}`;
+    // The END of a host says whose it is: a long one keeps its last letters, with a sign in front that the start is cut.
+    const host = parsed.host.length > MAX_NAME ? `…${parsed.host.slice(-MAX_NAME)}` : parsed.host;
+    return `${parsed.protocol}//${host}`;
   } catch {
     return 'an address that does not parse';
   }

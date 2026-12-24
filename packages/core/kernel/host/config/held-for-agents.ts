@@ -54,11 +54,28 @@ const SHORT_WORDS = 'api[-_]?key|x-api-key|key|auth(?:orization)?|pass|credentia
 const LONG_WORDS = 'password|passwd|passphrase|token|secret|apikey';
 const CREDENTIAL_NAME = `(?:(?<![A-Za-z0-9])(?:${SHORT_WORDS})|(?:${LONG_WORDS}))`;
 const MAX_JUDGED = 2000;
+/**
+ * A character a card cannot show: a control (but not a tab or a line break), an invisible or direction-changing format
+ * character (U+200B, U+202E…), a line or paragraph separator. A command that holds one reads differently from what it runs, so it is
+ * shown as its program and the file and has no Allow. (`hasHidden` of the bash dialog says the same of a shell command.)
+ */
+const HIDDEN_CHARACTER = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/**
+ * The word after a flag that stands apart from its value (`--token word`) may be a package or a program, not a key: it is
+ * hidden only when it is at least this long and is not only small letters and dashes. Anything else is not passed off as a key.
+ */
+const MIN_FLAG_KEY = 16;
+const SMALL_WORD = /^[a-z-]+$/u;
+/**
+ * A value that is only the NAME of a secret (`${secret:NAME}`, `${NAME}`, `$NAME`) is the safe way to write a credential:
+ * nothing to hide, shown as written. Anything glued to it, a substitution `$(…)`, a default `${X:-…}` or a backtick is not.
+ */
+const SECRET_NAME = /^\$(?:\{(?:secret:)?[\w.-]+\}|\w+)$/u;
 /** Each rule: the text that stays (group 1) and the value that goes (groups 2 to 4). Order matters: a scheme word first. */
 const CREDENTIAL_RULES: readonly RegExp[] = [
   new RegExp(`((?<![-\\w])(?:Bearer|Basic)\\s+)${VALUE}`, 'giu'),
   new RegExp(`(--?[\\w.-]{0,64}?${CREDENTIAL_NAME}\\s+)${VALUE}`, 'giu'),
-  new RegExp(`(${CREDENTIAL_NAME}\\s{0,3}[=:]\\s{0,3})(?!(?:Bearer|Basic|Token)\\b|••••)${VALUE}`, 'giu'),
+  new RegExp(`((?<!\\$\\{)${CREDENTIAL_NAME}(?:=|\\s{0,3}:\\s{0,3}))(?!(?:Bearer|Basic|Token)\\b|••••)${VALUE}`, 'giu'),
   new RegExp(`(\\s-u\\s+[^\\s:"'“”]+:)${VALUE}`, 'gu'),
 ];
 
@@ -69,16 +86,19 @@ const CREDENTIAL_RULES: readonly RegExp[] = [
 export function hideCredentialValues(
   text: string,
 ): { readonly text: string; readonly hidden: boolean; readonly values: readonly string[] } | undefined {
-  if (text.length > MAX_JUDGED) return undefined;
+  if (text.length > MAX_JUDGED || HIDDEN_CHARACTER.test(text)) return undefined;
   let unsafe = false;
   let hidden = false;
   const values: string[] = [];
   let out = text;
-  for (const rule of CREDENTIAL_RULES) {
+  for (const [index, rule] of CREDENTIAL_RULES.entries()) {
     out = out.replace(rule, (whole: string, keep: string, dq?: string, sq?: string, bare?: string) => {
       const value = dq ?? sq ?? bare ?? '';
       if (value === HIDDEN) return whole;
-      if (!plainKey(value)) {
+      // The second rule is the flag with its value in the next word: that word may as well be a package or a program.
+      if (SECRET_NAME.test(value)) return whole;
+      const mayBeProgram = index === 1 && (value.length < MIN_FLAG_KEY || SMALL_WORD.test(value));
+      if (mayBeProgram || !plainKey(value)) {
         unsafe = true;
         return whole;
       }

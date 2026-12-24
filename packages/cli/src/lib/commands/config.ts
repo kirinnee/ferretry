@@ -88,7 +88,7 @@ export const writtenSentence = (
         joined,
       });
 
-const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
+const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean(), reason: z.string().optional() });
 const DiscardSchema = z.looseObject({ path: NonEmpty, discarded: z.boolean() });
 
 const InvalidBodySchema = z.looseObject({ error: NonEmpty, issues: z.array(IssueSchema) });
@@ -459,6 +459,10 @@ export const configConfirmVerb: ShellVerb = async ctx => {
     await ctx.client(KERNEL).call('POST /v1/config/confirm', { body: { path: held.path, etag: held.etag } }),
   );
   if (!result.confirmed) {
+    if (result.reason !== undefined) {
+      ctx.world.io.err(`${terminalLine(held.path)}: ${result.reason}\n`);
+      return EXIT.failure;
+    }
     ctx.world.io.err(`${terminalLine(held.path)} changed after it was shown, so nothing was confirmed; ${again}\n`);
     return EXIT.failure;
   }

@@ -55,4 +55,13 @@ describe('the words of a held MCP server', () => {
       'a new MCP server will start “true" and nothing else. " ; sh evil.sh” in ferrets that use it',
     ]);
   });
+
+  test('a host over 64 letters keeps its END, which says whose it is, with a sign that the start is cut', () => {
+    const host = `${['api.example.org', 'integration-services-production-gateway', 'region-eu'].join('.')}.evil.example`;
+    const [sentence] = words(undefined, { url: `https://${host}/mcp` });
+    expect(host.length).toBeGreaterThan(64);
+    expect(sentence).toContain('will connect to https://…');
+    expect(sentence).toContain('evil.example (the full address is in the file)');
+    expect(sentence).not.toContain(host);
+  });
 });
