@@ -94,3 +94,11 @@ export function entrySlice(
   const leading = leadingFlags(args);
   return typeof leading !== 'string' && leading.version ? 'version' : 'full';
 }
+
+/**
+ * Whether this command ends the process at once, whatever its exit code, instead of letting the event loop drain. Only `agenda all`:
+ * a ferret's after-compaction hook waits on it, and a page printed at the deadline (exit 0) or a failure while the daemon is down, a retry that waits it out for a minute would
+ * otherwise hold the process long after the command has answered. Every other command ends as it always did, so a long
+ * output still goes whole to a slow reader.
+ */
+export const endsAtOnce = (args: readonly string[]): boolean => args[0] === 'agenda' && args[1] === 'all';
