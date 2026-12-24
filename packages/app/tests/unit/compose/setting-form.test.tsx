@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import {
   SettingField,
   SettingFieldset,
@@ -94,6 +95,43 @@ describe('SettingSaveBar', () => {
     expect(must(mounted.container.querySelector('[role=alert]'), 'the alert').textContent).toBe(
       'The machine refused it.',
     );
+  });
+});
+
+describe('SettingSaveBar: a refusal with nothing unsaved can still be cleared', () => {
+  it('failed and not dirty: the Discard button is on, reads Clear, and its press hands the page the clear', async () => {
+    let discards = 0;
+    const Page = () => {
+      const [error, setError] = useState<string | null>('The machine refused it.');
+      return (
+        <SettingSaveBar
+          dirty={false}
+          error={error}
+          onSave={noop}
+          onDiscard={() => {
+            discards += 1;
+            setError(null);
+          }}
+        />
+      );
+    };
+    mounted = await mount(<Page />);
+    expect(bar(mounted.container).getAttribute('data-state')).toBe('failed');
+    expect(button(mounted.container, 'Clear').disabled).toBe(false);
+    expect(button(mounted.container, 'Save').disabled, 'there is nothing to save').toBe(true);
+    await interact(() => button(mounted?.container as HTMLElement, 'Clear').click());
+    expect(discards).toBe(1);
+    expect(bar(mounted.container).getAttribute('data-state')).toBe('clean');
+    expect(button(mounted.container, 'Discard changes').disabled).toBe(true);
+  });
+
+  it('failed AND dirty keeps the page’s own Discard words; saving keeps it off even with a refusal shown', async () => {
+    mounted = await mount(<SettingSaveBar dirty error="Refused." discardLabel="Undo" onSave={noop} onDiscard={noop} />);
+    expect(button(mounted.container, 'Undo').disabled).toBe(false);
+    await mounted.unmount();
+    mounted = await mount(<SettingSaveBar dirty={false} saving error="Refused." onSave={noop} onDiscard={noop} />);
+    expect(bar(mounted.container).getAttribute('data-state')).toBe('saving');
+    expect(button(mounted.container, 'Discard changes').disabled).toBe(true);
   });
 });
 
