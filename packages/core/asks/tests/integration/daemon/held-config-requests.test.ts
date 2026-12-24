@@ -136,5 +136,42 @@ test('the Request for a held edit reads well with the worst input: a long path, 
     expect(input.title.length).toBeLessThanOrEqual(50);
     checkNoticeWords({ title: input.title, why: input.premise, context: input.context });
   }
+  // A spend change says what it allows ABOVE the button: its first changes, then that nothing changes until it is allowed.
+  const spend = ['trigger', 'hard'].flatMap(level =>
+    ['alpha', 'beta'].map(login =>
+      level === 'trigger'
+        ? `Login ${login}: no new ferrets start once $50.00 a day is spent (was $5.00)`
+        : `Login ${login}: everything on it stops once $100.00 a week is spent (was $10.00)`,
+    ),
+  );
+  const budget = config.heldRequestOf({ ...held('e4'), path: 'usage.yaml', sentences: spend }, { ferret: 'wren' });
+  expect(RequestRaiseSchema.parse(budget).premise).toBe(budget.premise);
+  expect(budget.premise.split('\n')).toEqual([
+    'Login alpha: no new ferrets start once $50.00 a day is spent (was $5.00).',
+    'Login beta: no new ferrets start once $50.00 a day is spent (was $5.00).',
+    'Login alpha: everything on it stops once $100.00 a week is spent (was $10.00).',
+    'and 1 more, listed below.',
+    'Nothing changes until you allow it.',
+  ]);
+  expect(budget.round.action.why).toBe('Allow it only if you meant it.');
+  checkNoticeWords({ title: budget.title, why: budget.premise, context: budget.context });
+  // Three changes of the greatest length (a long login id, the widest amounts): none fits a line, so none is cut: they are counted.
+  const widest = ['a', 'b', 'c'].map(
+    letter =>
+      `Login ${letter.repeat(60)}-long-login-name: everything on it stops once $99999999999.99 a week is spent (was $88888888888.88)`,
+  );
+  const longest = config.heldRequestOf({ ...held('e5'), path: 'usage.yaml', sentences: widest }, { ferret: 'wren' });
+  expect(RequestRaiseSchema.parse(longest).premise).toBe(longest.premise);
+  expect(longest.premise).toBe('3 changes, listed below.\nNothing changes until you allow it.');
+  expect(longest.context).toContain(widest[0] as string);
+  checkNoticeWords({ title: longest.title, why: longest.premise, context: longest.context });
+  // Three that fit are shown whole, amounts included, however wide the amounts.
+  const wide = ['a', 'b', 'c'].map(
+    letter => `Login ${letter}: everything on it stops once $99999999999.99 a week is spent (was $88888888888.88)`,
+  );
+  const fitting = config.heldRequestOf({ ...held('e6'), path: 'usage.yaml', sentences: wide }, { ferret: 'wren' });
+  expect(RequestRaiseSchema.parse(fitting).premise).toBe(fitting.premise);
+  expect(fitting.premise.split('\n').slice(0, 3)).toEqual(wide.map(line => `${line}.`));
+  checkNoticeWords({ title: fitting.title, why: fitting.premise, context: fitting.context });
   expect(config.heldRequestOf({ ...held('e1'), path: longPath }).title).toBe('Allow a change to a settings file?');
 });
