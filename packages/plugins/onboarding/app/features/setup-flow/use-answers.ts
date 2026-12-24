@@ -139,8 +139,9 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
         if (step.key === PROJECT_SETUP_STEP) forgetProjectDraft(env.current.storage(), target);
       } else if (how === 'done' || how === 'found') {
         recordClientStep(env.current.storage(), step.plugin, step.id, daemon, env.current.now());
-        nowSaved(target, step.key);
       }
+      // Answered, or not needed on this device: nothing is left to say of it.
+      if (how !== 'later') nowSaved(target, step.key);
       // This device's own answers reach the closing summary from here (a machine step's come back from the machine).
       setOutcomes(known => ({ ...known, [step.key]: how }));
     },
@@ -158,19 +159,14 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
     },
     [record],
   );
-  const retryStep = useCallback(
-    (key: string): void => {
-      const unsaved = failed[key];
-      if (unsaved !== undefined) record(unsaved.step, unsaved.state);
-    },
-    [failed, record],
-  );
   const retrySave = useCallback((): void => {
     for (const unsaved of Object.values(failed)) record(unsaved.step, unsaved.state);
   }, [failed, record]);
   const settled = useCallback(
     (step: FlowStep, how: Settled, wrote: boolean): void => {
-      const first = !answeredNow.current.has(step.key);
+      // Left for later and landed after all counts as the first: it was this run's save.
+      const before = answeredNow.current.get(step.key);
+      const first = before === undefined || before === 'later';
       answer(step, how);
       if (first && how === 'done' && wrote) setApplied(known => new Set(known).add(step.key));
     },
@@ -198,7 +194,6 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
     answer,
     settled,
     tookOver,
-    retryStep,
     retrySave,
     reset,
   };

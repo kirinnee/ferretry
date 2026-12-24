@@ -636,9 +636,11 @@ describe('a setup that went to the ferret with steps not saved', () => {
     const { went } = await open([A], `/d/${A}/ferrets/f1/chat`);
     expect(line()).toBeNull();
     await interact(() => left('Lessons', 'Shells'));
-    expect(line()?.querySelector('p')?.textContent).toMatch(/^Not saved on .+: Lessons, Shells\.$/);
+    expect(line()?.querySelector('p')?.textContent).toMatch(
+      /^Setup steps not saved on .+: Lessons, Shells\. They keep their current settings\.$/,
+    );
     await interact(() => nowSaved(A, 'shells'));
-    expect(line()?.querySelector('p')?.textContent).toMatch(/: Lessons\.$/);
+    expect(line()?.querySelector('p')?.textContent).toMatch(/: Lessons\. It keeps its current setting\.$/);
     pass(1_000);
     await interact(() => line()?.querySelector<HTMLButtonElement>('[data-setup-unread-open]')?.click());
     expect(went).toEqual([`/d/${A}/onboarding/setup?phase=daemon&journey=add-daemon`]);

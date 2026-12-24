@@ -19,9 +19,14 @@ export type RuntimesRead = 'reading' | 'made' | 'none' | 'unread';
 
 const RuntimeListSchema = z.object({ runtimes: z.array(z.object({ launch: z.object({ available: z.boolean() }) })) });
 
-/** Reads the machine's runtimes once `active` (the run reached its end); asked again for a new run. */
-export function useRuntimesRead(client: Pick<PluginClient, 'call'> | undefined, active: boolean): RuntimesRead {
+/** Reads the machine's runtimes once `active` (the run reached its end); asked again for a new run, and when `returns` goes up (the machine is back). */
+export function useRuntimesRead(
+  client: Pick<PluginClient, 'call'> | undefined,
+  active: boolean,
+  returns: number,
+): RuntimesRead {
   const [read, setRead] = useState<RuntimesRead>('reading');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `returns` asks again; its value is not read.
   useEffect(() => {
     if (!active || client === undefined) {
       setRead('reading');
@@ -45,7 +50,7 @@ export function useRuntimesRead(client: Pick<PluginClient, 'call'> | undefined, 
     return () => {
       live = false;
     };
-  }, [client, active]);
+  }, [client, active, returns]);
   return read;
 }
 
