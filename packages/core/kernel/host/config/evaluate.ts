@@ -80,13 +80,6 @@ export interface EvaluateInput {
   /** The etag of a text: the service's keyed digest of its UTF-8 bytes (`./etag.ts`); a caller with no key may use a plain sha256. */
   digest(text: string): string;
   readonly binary: string;
-  /**
-   * The FIRST start with the hold on programs for this kind of file (`heldForAgents`): what is on the disk now is taken as in
-   * effect, once, because files written before the update (by the app, by hand, by a ferret) have no baseline to be judged
-   * against and must not stop or ask. The loosening and secret-reference judgements are unchanged. The service sets it only
-   * until it has recorded that the first start happened for this kind (see `adoptedForAgents` in `./service.ts`).
-   */
-  readonly adoptHeldForAgents?: boolean;
   /** How a text of this file is checked, when the caller keeps checks it already made; else {@link checkConfigText}. */
   check?(text: string): ReturnType<typeof checkConfigText>;
 }
@@ -172,7 +165,7 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // What a def holds for an agent is asked of a deletion nobody acknowledged too: a removed guard (a hook, a rule) is a loosening.
     const sentences = [
       ...judgeLoosening(def, previous.value, defaults),
-      ...(input.adoptHeldForAgents === true ? [] : heldForAgentsSentences(def, path, previous.value, undefined)),
+      ...heldForAgentsSentences(def, path, previous.value, undefined),
     ];
     if (sentences.length > 0)
       return kept('pending', previous, [], {
@@ -193,7 +186,7 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // and a plugin's own are acknowledged, so a text that reaches here unacknowledged is a hand edit, a copy, or an agent's.
     const sentences = [
       ...judgeLoosening(def, previous?.value, checked.value),
-      ...(input.adoptHeldForAgents === true ? [] : heldForAgentsSentences(def, path, previous?.value, checked.value)),
+      ...heldForAgentsSentences(def, path, previous?.value, checked.value),
       ...addedSecretReferenceSentences(previous?.value, checked.value),
     ];
     if (sentences.length > 0) {

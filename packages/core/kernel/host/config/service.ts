@@ -92,7 +92,6 @@ import {
   NOT_UTF8_ISSUE,
   UNREADABLE_ISSUE,
 } from './write-all.ts';
-import { programHoldFile } from './program-hold-record.ts';
 import { configWriteSetFile, type WriteSetJournal } from './write-set-journal.ts';
 import { type ConfigFileMove, configFileMoves, type StampedConfigFile } from './state-change.ts';
 import { announceEffectiveChanges, ConfigPreparations, type PreparationRun } from './prepare.ts';
@@ -417,7 +416,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const journalState: StatePort = createStatePort({
     home,
     pluginId: 'kernel',
-    files: [configWriteSetFile, programHoldFile],
+    files: [configWriteSetFile],
     fs,
   });
   /** Said once per damaged record, not on every load. */
@@ -551,52 +550,12 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   };
 
   /**
-   * The first start with the hold on programs, per kind of file. A kind that holds something for agents (`heldForAgents`) is
-   * adopted ONCE: the files already there when this build first loads that kind are taken as in effect, whoever wrote them, and
-   * the kind is recorded in `state/kernel/program-hold.json` ({@link programHoldFile}), a record of its own and NOT of the
-   * accepted store. So an update never stops or asks for what was already in use, with or without its accepted record. The
-   * three states of that record differ on purpose: absent = a build that never adopted (an update, a new home): adopt once;
-   * naming the kind = adopted, so an accepted record lost since (the store deleted or damaged) adopts NOTHING and every program
-   * with no record waits for the owner, said in a line with the names; unreadable = nothing is adopted. A file that is new
-   * after the first start is judged as new, as before. Cost: a file a ferret wrote into the folder in the window before the
-   * first start of this build is adopted too (the line names it); and a program that deletes this record AND the accepted store
-   * is adopted at the next start, as a program that edits the owner's files on the same account always could.
+   * The hold on programs has NO first-start rule: the build before wrote an accepted record for every file it had in effect
+   * (at every load, whoever wrote the file), so after an update every program in use still has a record with its own etag and
+   * stays in effect with no press. A file with NO record (written while no daemon ran, or the records are gone) is judged as
+   * new and waits, with its sentence, whoever wrote it. The names are said once in the log, as a record of what waited.
    */
-  let holdDamageSaid = false;
   const lostRecordSaid = new Set<string>();
-  const readAdopted = async (): Promise<{ readonly marked: ReadonlySet<string>; readonly readable: boolean }> => {
-    const read = await journalState.read(programHoldFile);
-    // A damaged file reads as absent (its policy is the narrower reading), which must NOT look like "never adopted": a file
-    // that is there on the disk but gave no value is what tells them apart.
-    const unreadable =
-      read.ok && read.value === undefined && (await fs.info(`${home}/state/kernel/program-hold.json`)) !== undefined;
-    if (!read.ok || unreadable) {
-      if (!holdDamageSaid)
-        log.warn(
-          `config: the record of the first start with the hold on programs cannot be read (${read.ok ? 'damaged' : read.error.reason}), so nothing is taken as already in use and every program with no accepted record waits for the owner`,
-        );
-      holdDamageSaid = true;
-      return { marked: new Set(), readable: false };
-    }
-    holdDamageSaid = false;
-    return { marked: new Set(read.value?.adopted ?? []), readable: true };
-  };
-  const claimsToAdopt = async (): Promise<{
-    readonly adopt: ReadonlySet<string>;
-    readonly marked: ReadonlySet<string>;
-    readonly readable: boolean;
-  }> => {
-    const { marked, readable } = await readAdopted();
-    const adopt = new Set<string>();
-    if (readable)
-      for (const { def } of declarations) {
-        if ((def as { heldForAgents?: unknown }).heldForAgents === undefined) continue;
-        const claim = claimOf(def);
-        if (!marked.has(claim)) adopt.add(claim);
-      }
-    return { adopt, marked, readable };
-  };
-
   const readDisk = async (path: string): Promise<DiskState> => await readConfigDisk(fs, `${root}/${path}`);
 
   /** Every slot there is: each declared file, each collection item on disk, and each accepted item whose file is gone. */
@@ -761,8 +720,6 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     await recoverWriteSet();
     const extra: ConfigIssue[] = [];
     const slots = await gatherSlots(extra);
-    const { adopt: adopting, marked } = await claimsToAdopt();
-    const adopted = new Map<string, string[]>();
     const unrecorded = new Map<string, string[]>();
     const now = options.clock.nowMs();
     const next = new Map<string, Settled>();
@@ -793,21 +750,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         accepted,
         digest,
         binary,
-        ...(adopting.has(claimOf(slot.declaration.def)) ? { adoptHeldForAgents: true } : {}),
         check: text => checkInLoad(slot.declaration.def, slot.path, text),
       });
       if (
-        adopting.has(claimOf(slot.declaration.def)) &&
-        disk.kind === 'text' &&
-        evaluated.state === 'ok' &&
-        (mine === undefined || mine.etag !== digest(disk.text))
-      )
-        adopted.set(claimOf(slot.declaration.def), [...(adopted.get(claimOf(slot.declaration.def)) ?? []), slot.path]);
-      else if (
-        marked.has(claimOf(slot.declaration.def)) &&
         mine === undefined &&
         disk.kind === 'text' &&
-        evaluated.state === 'pending'
+        evaluated.state === 'pending' &&
+        (slot.declaration.def as { heldForAgents?: unknown }).heldForAgents !== undefined
       )
         unrecorded.set(claimOf(slot.declaration.def), [
           ...(unrecorded.get(claimOf(slot.declaration.def)) ?? []),
@@ -824,22 +773,12 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         diskEtag: diskText === undefined ? ABSENT_CONFIG_ETAG : digest(diskText),
       });
     }
-    if (adopting.size > 0) {
-      await journalState.write(programHoldFile, { adopted: [...new Set([...marked, ...adopting])].sort() });
-      for (const claim of adopting) {
-        const names = adopted.get(claim) ?? [];
-        if (names.length > 0)
-          log.warn(
-            `config: first start with the hold on programs for ${claim}: ${String(names.length)} file(s) already there were taken as in effect, once: ${names.join(', ')}`,
-          );
-      }
-    }
     for (const [claim, names] of unrecorded) {
       const said = `${claim}:${names.join(',')}`;
       if (lostRecordSaid.has(said)) continue;
       lostRecordSaid.add(said);
       log.warn(
-        `config: ${String(names.length)} file(s) for ${claim} have no accepted record (the record store was lost or cleared), so they wait for the owner: ${names.join(', ')}`,
+        `config: ${String(names.length)} file(s) for ${claim} have no accepted record (new since the daemon last accepted anything, or the record store was lost or cleared), so they wait for the owner: ${names.join(', ')}`,
       );
     }
     const previous = settled;
