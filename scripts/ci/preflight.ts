@@ -265,7 +265,10 @@ export const plan = (
     packages,
     repoWide,
     notes,
-    scriptTests: [...new Set(scriptTests)].sort(),
+    // The test that keeps the list true runs with them (0.3 s): a NEW sweep nobody listed is red here, not only in the full check (daven, PR 4678).
+    scriptTests: [
+      ...new Set([...scriptTests, ...(repoWide.length > 0 ? ['scripts/ci/repo-wide-unit.test.ts'] : [])]),
+    ].sort(),
     unjudged: [...new Set(unjudged)].sort(),
     gaps,
   };

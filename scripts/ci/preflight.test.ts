@@ -558,3 +558,9 @@ test('plan: the list file is judged by its own test, so a change to it is not "n
   const p = plan(['config/repo-wide-unit-tests.txt'], [], finder([]), groups);
   expect(p.unjudged).toEqual([]);
 });
+
+test('plan: the test that keeps the repository-wide list true runs on every diff beside the list (a new, unlisted sweep is red in the preflight)', () => {
+  const withList = plan(['docs/x.md'], [], finder([]), groups, ['packages/core/asks/tests/unit/a.test.ts']);
+  expect(withList.scriptTests).toEqual(['scripts/ci/repo-wide-unit.test.ts']);
+  expect(plan(['docs/x.md'], [], finder([]), groups).scriptTests).toEqual([]);
+});

@@ -9,6 +9,7 @@
  * longer sweeps is red until it is taken off.
  */
 import { readFileSync } from 'node:fs';
+import { dirname, join, normalize } from 'node:path';
 
 export const REPO_WIDE_LIST = 'config/repo-wide-unit-tests.txt';
 
@@ -20,6 +21,48 @@ const CLIMBS = /\.\.(?:\/\.\.){3,}/u;
 /** Whether a unit test's text reads the whole repository: it names `packages/**`, or it walks directories from four or more folders up. */
 export const readsEveryFile = (text: string): boolean =>
   text.includes('packages/**') || (WALKS.test(text) && CLIMBS.test(text));
+
+/** A relative import (`from './x.ts'`, `import('../x.ts')`, `require('./x')`): its specifier. */
+const RELATIVE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/gu;
+/** A helper a test leans on lives in a folder of tests, testing code or repository scripts. */
+const HELPER_FOLDER = /(?:^|\/)(?:tests|testing|scripts)\//u;
+/**
+ * Helpers that read every package of the workspace by NAME, whatever their text looks like: `scripts/gen/lib/workspace.ts` is the one view of the workspace
+ * (every package.json and manifest, through a `Bun.Glob` of the root's workspaces), and about 55 unit tests lean on it (all of packages/core/gate/tests/unit, and more).
+ */
+export const SWEEP_HELPERS: ReadonlySet<string> = new Set(['scripts/gen/lib/workspace.ts']);
+
+/** How many imports deep a sweep is looked for in helpers (the test, its helper, the helper's helper). */
+export const HELPER_DEPTH = 2;
+
+/**
+ * Whether a unit test reads every file of the repository, by itself OR through a helper it imports (a `tests/support/` file, a `testing/` kit, a
+ * `scripts/` library, one or two steps away): a sweep that sits in a helper turns every test that uses it red by a change anywhere (daven, PR 4678:
+ * `notice-raisers.test.ts` walks through `tests/support/notice-raisers.ts`; about 50 gate tests read every manifest through `scripts/gen/lib/workspace.ts`).
+ * `read` returns a file's text, or undefined when it is not there.
+ */
+export const reachesEveryFile = (
+  file: string,
+  read: (path: string) => string | undefined,
+  depth: number = HELPER_DEPTH,
+): boolean => {
+  const seen = new Set<string>();
+  const visit = (path: string, left: number): boolean => {
+    if (seen.has(path)) return false;
+    seen.add(path);
+    if (SWEEP_HELPERS.has(path)) return true;
+    const text = read(path);
+    if (text === undefined) return false;
+    if (readsEveryFile(text)) return true;
+    if (left === 0) return false;
+    for (const match of text.matchAll(RELATIVE_IMPORT)) {
+      const next = normalize(join(dirname(path), match[1] ?? ''));
+      if (HELPER_FOLDER.test(next) && visit(next, left - 1)) return true;
+    }
+    return false;
+  };
+  return visit(file, depth);
+};
 
 /** The paths of a list file: blank lines and `#` comments dropped, the rest trimmed and sorted. */
 export const parseList = (text: string): string[] =>
