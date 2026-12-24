@@ -8208,7 +8208,7 @@ async function s73(rig: Rig, w: World): Promise<void> {
         return;
       }
       // the item with the task's spec and cards as TABS: the item's own document gets two from-work tabs (a ferret writes them)
-      const listed = await run(['agenda', 'list', '--session', helper]);
+      const listed = await run(['agenda', 'ls', '--session', helper]);
       const itemId = [...listed.text.matchAll(/\bA(\d+)\b[^\n]*Build the stop button\?/gu)].at(-1)?.[1];
       const itemRef = itemId === undefined ? undefined : `A${itemId}`;
       if (itemRef === undefined) api.notSeen('the item id could not be read from the agenda list');
