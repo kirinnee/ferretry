@@ -81,12 +81,34 @@ describe('the compaction hooks in the fixed layer', () => {
 
   it('names only verbs the 5.0 manifests declare, and exactly the ones it should', async () => {
     const declared = await declaredVerbs();
-    for (const real of ['task show', 'board status', 'agenda ls', 'agenda show', 'logs', 'transcript', 'reply'])
+    for (const real of [
+      'task show',
+      'board status',
+      'agenda all',
+      'agenda ls',
+      'agenda show',
+      'topic ls',
+      'topic show',
+      'topic agenda show',
+      'logs',
+      'transcript',
+      'reply',
+    ])
       should(declared.has(real)).equal(true);
     should(declared.has('task zap')).equal(false);
     const { found, unknown } = namedVerbs(CLAUDE_REABSORB_LINES, declared);
     should(unknown).eql([]);
-    should(found).eql(['agenda ls', 'agenda show', 'logs', 'reply', 'transcript']);
+    should(found).eql([
+      'agenda all',
+      'agenda ls',
+      'agenda show',
+      'logs',
+      'reply',
+      'topic agenda show',
+      'topic ls',
+      'topic show',
+      'transcript',
+    ]);
     should(namedVerbs(['run fy task zap now'], declared).unknown).eql(['task zap now']);
     should(namedVerbs(CLAUDE_KEEP_LINES, declared).found).eql([]);
   });

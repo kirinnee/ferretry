@@ -72,17 +72,33 @@ describe('fy shell', () => {
     expect(out.at(-1)).toContain('--yes');
   });
 
+  test('add --yes: a normal add says it is pinned and exits 0', async () => {
+    const { run, out } = harness({
+      'POST /v1/shells/preview': { name: 'web', lock },
+      'POST /v1/shells': { name: 'web', lock },
+    });
+    expect(await run('shell add', ['web'], { flake: `github:me/shells/${REV_A}#web`, yes: true })).toBe(0);
+    expect(out[0]).toBe('web is pinned:');
+    expect(out.join('\n')).toContain(HASH_A);
+    expect(out.join('\n')).not.toContain('waiting');
+  });
+
   test('add --yes pins it, and a held shell says it waits for confirmation', async () => {
     const { run, sent, out } = harness({
       'POST /v1/shells/preview': { name: 'tools', lock },
       'POST /v1/shells': { name: 'tools', lock, held: ['a new shell will build git'] },
     });
-    await run('shell add', ['tools'], { packages: 'git, jq', yes: true, floating: true });
+    const code = await run('shell add', ['tools'], { packages: 'git, jq', yes: true, floating: true });
+    // A held add stored no lock: it is not pinned, the exit code says so, and the way on is relock after the confirmation.
+    expect(code).toBe(1);
+    expect(out[0]).toBe('tools is waiting for owner confirmation:');
+    expect(out.join('\n')).not.toContain('is pinned');
+    expect(out.at(-1)).toContain('fy shell relock tools');
+    expect(out.at(-1)).toContain('not pinned yet');
     expect(sent[1]).toEqual({
       route: 'POST /v1/shells',
       body: { name: 'tools', item: { packages: ['git', 'jq'], floating: true } },
     });
-    expect(out.join('\n')).toContain('waiting for your confirmation');
     expect(out.join('\n')).toContain('a new shell will build git');
   });
 
@@ -160,8 +176,24 @@ test('relock reports a held candidate as waiting for owner confirmation', async 
     'POST /v1/shells/preview': { name: 'web', lock },
     'POST /v1/shells/:name/relock': { name: 'web', lock, held: ['approve these bytes'] },
   });
-  await h.run('shell relock', ['web'], { yes: true });
+  expect(await h.run('shell relock', ['web'], { yes: true })).toBe(1);
   expect(h.out[0]).toContain('waiting for owner confirmation');
-  expect(h.out.join(' ')).toContain('run relock again');
+  // A shell that already has a lock: the second run needs --yes, so the way on says so.
+  expect(h.out.at(-1)).toContain('confirm the held config edit, then run `fy shell relock web --yes`');
   expect(h.sent.at(-1)?.body).toEqual({ expectedHash: HASH_A });
+});
+
+test('relock: a locked (not held) answer exits 0, and --json of a held add or relock is the answer as it was', async () => {
+  const done = harness({
+    'GET /v1/shells/:name': { item: { flake: 'github:me/shells#web', floating: true } },
+    'POST /v1/shells/preview': { name: 'web', lock },
+    'POST /v1/shells/:name/relock': { name: 'web', lock },
+  });
+  expect(await done.run('shell relock', ['web'], { yes: true })).toBe(0);
+  expect(done.out[0]).toBe('web is locked:');
+
+  const answer = { name: 'tools', lock, held: ['a new shell will build git'] };
+  const added = harness({ 'POST /v1/shells/preview': { name: 'tools', lock }, 'POST /v1/shells': answer });
+  expect(await added.run('shell add', ['tools'], { packages: 'git', yes: true, json: true })).toBe(1);
+  expect(JSON.parse(added.out.join(''))).toEqual(answer);
 });

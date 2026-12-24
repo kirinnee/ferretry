@@ -91,7 +91,10 @@ async function service(
     ferrets: {
       get: async () => undefined,
       status: async () => undefined,
-      resume: async id => void resumed.push(id) === undefined,
+      resume: async id => {
+        resumed.push(id);
+        return 'started';
+      },
     },
     redact: async text => text,
     now: () => '2026-12-18T00:00:00.000Z',

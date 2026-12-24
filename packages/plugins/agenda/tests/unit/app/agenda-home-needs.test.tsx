@@ -91,6 +91,19 @@ const settle = async (): Promise<void> => {
 const name = (ferret: string): string => ({ 'ferret-1': 'Ms-98', 'ferret-2': 'Zoe' })[ferret] ?? ferret;
 
 describe('the lines Agenda draws', () => {
+  it('puts the machine’s questions before its notices, though a notice is newer', () => {
+    const own = (n: number, over = {}) => row(n, { from: undefined, ...over });
+    const lines = homeNeedLines(
+      [
+        own(1, { type: 'notice', title: 'Nothing to do here', at: '2026-12-09T12:00:00.000Z' }),
+        own(2, { type: 'choice', title: 'Pick a disk', at: '2026-12-09T09:00:00.000Z' }),
+        own(3, { type: 'choice', title: 'Pick a disk too', at: '2026-12-09T09:00:00.000Z' }),
+      ],
+      name,
+    );
+    expect(lines.map(line => line.title)).toEqual(['Pick a disk', 'Pick a disk too', 'Nothing to do here']);
+  });
+
   it('is one line per ferret, naming its oldest ask and how many more', () => {
     const lines = homeNeedLines(
       [
@@ -112,6 +125,16 @@ describe('the lines Agenda draws', () => {
     const lines = homeNeedLines(rows, ferret => ferret);
     expect(lines).toHaveLength(HOME_NEEDS_CAP + 1);
     expect(lines.at(-1)).toMatchObject({ title: '2 more ferrets ask you', act: 'Open Agenda', to: { kind: 'agenda' } });
+  });
+
+  it('says "1 more ferret asks you" for a single one over the cap', () => {
+    const rows = Array.from({ length: 5 }, (_, at) => row(at + 1, { from: `ferret-${String(at + 1)}` }));
+    expect(homeNeedLines(rows, ferret => ferret).at(-1)?.title).toBe('1 more ferret asks you');
+  });
+
+  it('says "1 more notice waits for you" for a single one over the cap', () => {
+    const own = (n: number) => row(n, { from: undefined, type: 'notice' });
+    expect(homeNeedLines([1, 2, 3, 4, 5].map(own), name).at(-1)?.title).toBe('1 more notice waits for you');
   });
 
   it('draws the machine’s own notices, never Warden’s, cut on the same cap', () => {
@@ -387,6 +410,20 @@ describe('what Warden draws and what it does not (round 4)', () => {
       name,
     );
     expect(lines.map(line => [line.title, line.to])).toEqual([['Close this card?', { kind: 'agenda' }]]);
+  });
+
+  it('says "1 more approval waits for you" for a single one over the cap', () => {
+    const lines = homeNeedLines(
+      Array.from({ length: 5 }, (_, at) =>
+        warden(at + 1, {
+          title: `Move ${String(at)}?`,
+          type: 'permission',
+          about: { kind: 'ferret', ref: 'ferret-1' },
+        }),
+      ),
+      name,
+    );
+    expect(lines.at(-1)?.title).toBe('1 more approval waits for you');
   });
 
   it('cuts the approvals at four and says how many more wait', () => {
