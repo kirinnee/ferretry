@@ -1048,3 +1048,50 @@ describe('what is kept on the device is one entry, written once he answered some
     expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').not.toContain('d/old/item/1');
   });
 });
+
+describe('an answer being applied keeps the draft (read 5)', () => {
+  const photos = (state: string, answering?: true) => {
+    const read = roundOf(
+      {
+        type: 'long-form',
+        need: 'Answer if you wish.',
+        leftOut: [],
+        tabs: [],
+        sections: [{ id: 'photos', title: 'Old photos', body: '' }],
+        ticks: { round: 1, done: {} },
+      },
+      { type: 'form', fields: [{ id: 'photos', type: 'yesno', label: 'Delete them all?' }] },
+    ) as AgendaRound & { answering?: boolean };
+    (read as { state: string }).state = state;
+    if (answering !== undefined) read.answering = answering;
+    return read;
+  };
+  const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const parts = (read: AgendaRound, owner: object) => (
+    <ItemParts
+      daemon={DAEMON}
+      disabled={false}
+      onAnswer={() => {}}
+      onTick={async () => {}}
+      owner={owner}
+      pressed={null}
+      read={read}
+      renderTopicTab={() => null}
+    />
+  );
+
+  it('answering, then open again (the raiser refused): the answers are still there', async () => {
+    const owner = {};
+    const { root } = await draw(photos('open'), { owner });
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
+      each.textContent?.includes('Yes'),
+    );
+    await interact(() => yes?.click());
+    await spin();
+    await rerender(parts(photos('open', true), owner));
+    flushKept();
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').toContain('photos');
+    await rerender(parts(photos('open'), owner));
+    expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+  });
+});

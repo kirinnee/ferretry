@@ -68,6 +68,12 @@ export const summaryOf = (why: string): string => {
     : clipAtWord(why, NOTICE_LINE_LENGTH);
 };
 
+/**
+ * A summary as a LIST shows it: plain text, so the backticks around code are left out and the code stays. Only for what is read as a
+ * list line, after masking; the stored summary keeps its marks, because an old ask's "where we are" is drawn with them.
+ */
+export const plainLine = (summary: string): string => summary.replaceAll('`', '').trim();
+
 const aboutOf = (kind: AskAbout['kind'], ref: string | null): AskAbout =>
   (kind === 'machine' ? { kind } : { kind, ref: ref ?? '' }) as AskAbout;
 
@@ -83,6 +89,7 @@ export const waitingOf = (
 
 export function toRow(row: AskListDb, now: string): AskRow {
   const waiting = waitingOf(row, now);
+  const summary = plainLine(row.summary);
   const id = idText(row.id);
   return fitRow({
     id,
@@ -98,7 +105,7 @@ export function toRow(row: AskListDb, now: string): AskRow {
     raisedBy: row.raised_by,
     raiser: row.raiser,
     at: row.raised_at,
-    ...(row.summary === '' ? {} : { summary: row.summary }),
+    ...(summary === '' ? {} : { summary }),
     ...harnessPromptFlag(row.raised_by, row.raise_key),
   });
 }

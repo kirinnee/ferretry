@@ -49,9 +49,10 @@ export interface FinishedTurn {
 
 /**
  * A tool call that raises, edits, answers or notifies: a shell command running `agenda add` / `edit` / `answer` /
- * `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
+ * `topic agenda new` / `put` / `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
  */
-const RAISING_COMMAND = /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|notify)\b/u;
+const RAISING_COMMAND =
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|notify)\b/u;
 const RAISING_TOOL = /(?:^|_)ask_owner$|^AskUserQuestion$/u;
 
 export const raisesAgendaItem = (event: TranscriptEvent): boolean => {
@@ -61,11 +62,11 @@ export const raisesAgendaItem = (event: TranscriptEvent): boolean => {
   return RAISING_COMMAND.test(JSON.stringify(event.call.input));
 };
 
-/** A command that answers, rests, edits, closes or surfaces the item: `agenda answer|rest|edit|done|dismiss|surface` naming it. */
+/** A command that answers, rests, edits, closes or surfaces the item: `agenda answer|rest|edit|done|dismiss|surface` or `topic agenda put` naming it. */
 const handles = (event: TranscriptEvent, id: string): boolean =>
   event.kind === 'tool-call' &&
   new RegExp(
-    `\\b(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)\\b.{0,400}?\\b!?${id}\\b`,
+    `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
     'u',
   ).test(JSON.stringify(event.call.input));
 

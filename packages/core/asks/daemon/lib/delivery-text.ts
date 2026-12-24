@@ -28,7 +28,8 @@ export function deliveryText(
   const body = [
     answer.choice,
     answer.text,
-    ...(fields !== undefined && answer.values !== undefined
+    // a to-do is told by its steps (done / still open), so neither the form words nor the `steps` pick are said twice
+    ...(fields !== undefined && answer.values !== undefined && steps === undefined
       ? [
           formWords(
             fields,
@@ -38,9 +39,9 @@ export function deliveryText(
               .map(([id, picked]) => ({ id, picked: typeof picked === 'string' ? picked : [...picked] })),
           ),
         ]
-      : Object.entries(answer.values ?? {}).map(
-          ([key, value]) => `${key}: ${typeof value === 'string' ? value : value.join(', ')}`,
-        )),
+      : Object.entries(answer.values ?? {})
+          .filter(([key]) => steps === undefined || key !== 'steps')
+          .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : value.join(', ')}`)),
   ]
     .filter((part): part is string => part !== undefined && part !== '')
     .join('\n');

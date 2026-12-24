@@ -659,3 +659,140 @@ describe('the checks a ferret meets (checks on)', () => {
     expect((jsonBody(await send('GET', '/v1/topics', human)) as { rows: unknown[] }).rows.length).toBe(before);
   });
 });
+
+describe('what his answer itself says counts as done: the message and the next round (read 3)', () => {
+  const deliveredFor = async (id: string): Promise<string | undefined> => {
+    const queued = await rig.db().read<{ payload: string }>('SELECT payload FROM outbox ORDER BY effect_id LIMIT 50');
+    return (queued.ok ? queued.value.map(row => (JSON.parse(row.payload) as { text?: string }).text ?? '') : []).find(
+      text => text.includes(`^${id}`),
+    );
+  };
+
+  test('a one-step to-do answered with Got it is done, in the message and in the next round; the same list again is "already answered"', async () => {
+    const topic = await makeTopic('One step shed');
+    const one = todo(topic.id, { steps: [{ id: 'restart', text: 'Restart the laptop' }] });
+    const made = await makeItem(topic.id, one);
+    const current = await read(made.id);
+    const answered = await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: current.etag,
+      reply: { type: 'got-it' },
+    });
+    expect(answered.status).toBe(200);
+    const told = await deliveredFor(made.id);
+    expect(told).toContain('done: «Restart the laptop»');
+    expect(told).toContain('still open: none');
+    expect(told).not.toContain('not everything is done');
+    const after = await read(made.id);
+    const again = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: after.etag, item: one });
+    expect(again.status).toBe(400);
+    expect(jsonBody(again).error).toContain('already answered');
+  });
+
+  test('steps picked inside the answer (no ticks) are done in the message and go along into the next round', async () => {
+    const topic = await makeTopic('Picked shed');
+    const made = await makeItem(topic.id);
+    const current = await read(made.id);
+    const answered = await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: current.etag,
+      reply: { type: 'form', values: { steps: ['Check the base', 'Fit the braces'] } },
+    });
+    expect(answered.status).toBe(200);
+    const told = await deliveredFor(made.id);
+    expect(told).toContain('done: «Check the base», «Fit the braces»');
+    expect(told).toContain('still open: «Paint the boards»');
+    expect(told).not.toMatch(/still open:.*Check the base/u);
+    const after = await read(made.id);
+    const same = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+      etag: after.etag,
+      item: todo(topic.id, { where: 'The paint is left.' }),
+    });
+    expect(same.status).toBe(200);
+    expect(jsonBody(same).hadTicked).toBeUndefined();
+    expect(Object.keys((await read(made.id)).page.ticks.done).sort()).toEqual(['brace', 'level']);
+  });
+});
+
+describe('the sentences follow the door that was used (read 3)', () => {
+  test('an item near an open one of the same ferret is told to add the item file again, never "topic new"', async () => {
+    const topic = await makeTopic('Door words shed');
+    await makeItem(topic.id);
+    const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: todo(topic.id) }, { strict: true });
+    expect(near.status).toBe(400);
+    expect(jsonBody(near).error).toContain('add the item file again');
+    expect(jsonBody(near).error).not.toContain('topic new');
+    expect(jsonBody(near).error).not.toContain('topic agenda new');
+  });
+});
+
+describe('read 3, the two parts meeting', () => {
+  const yesNo = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
+    topic,
+    title,
+    type: 'choice',
+    about: `${title} is on the list.`,
+    where: 'Nothing is done.',
+    need: 'Pick one.',
+    tabs: 'not-needed',
+    options: [{ label: 'Yes' }, { label: 'No' }],
+    recommended: 'Yes',
+    why: 'It is the plan.',
+    after: 'Then the next job.',
+    ...over,
+  });
+
+  test('another question with the same Yes / No after an answer is a new question; the same question is not', async () => {
+    const topic = await makeTopic('Paint questions');
+    const made = await makeItem(topic.id, yesNo(topic.id, 'Paint the door?'));
+    const current = await read(made.id);
+    const answered = await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: current.etag,
+      reply: { type: 'choice', choice: 'yes' },
+    });
+    expect(answered.status).toBe(200);
+    const after = await read(made.id);
+    const sameAgain = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+      etag: after.etag,
+      item: yesNo(topic.id, 'Paint the door?', { where: 'Still nothing.' }),
+    });
+    expect(sameAgain.status).toBe(400);
+    expect(jsonBody(sameAgain).error).toContain('already answered');
+    const other = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+      etag: after.etag,
+      item: yesNo(topic.id, 'Paint the window?', {
+        about: 'The window frame is bare.',
+        need: 'Pick one for the window.',
+      }),
+    });
+    expect([other.status, other.status === 200 ? '' : other.body]).toEqual([200, '']);
+  });
+
+  test('the same question under a NEW topic title is refused; --new with its reason passes', async () => {
+    const fence = await makeTopic('Fence topic');
+    await makeItem(
+      fence.id,
+      todo(fence.id, { title: 'Order the fence boards', about: 'The fence boards are needed.' }),
+    );
+    const again = (over: Record<string, unknown> = {}) => ({
+      item: todo('A1', {
+        topic: undefined,
+        newTopic: 'Quarry gates',
+        title: 'Order the fence boards',
+        about: 'The fence boards are needed.',
+      }),
+      ...over,
+    });
+    const refused = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
+    expect(refused.status).toBe(400);
+    expect(jsonBody(refused).error).toContain('This looks like');
+    const topics = jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] };
+    expect(topics.rows.filter(row => row.title === 'Quarry gates')).toHaveLength(0);
+    const passed = await send(
+      'POST',
+      '/v1/agendas',
+      agentIn(LEAD),
+      again({ newItem: { reason: 'a different fence entirely' } }),
+      { strict: true },
+    );
+    expect(passed.status).toBe(200);
+  });
+});

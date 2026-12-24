@@ -149,14 +149,24 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
       'agenda',
       'add',
       '--file',
-      await write('again.yaml', FILE.replace('Garden shed', 'Again shed')),
+      await write(
+        'again.yaml',
+        FILE.replace('Garden shed', 'Again shed')
+          .replace('Three jobs on the frame', 'Weld the gate hinges')
+          .replace('The frame needs three jobs.', 'The gate needs new hinges.'),
+      ),
     ]);
     expect(first.code, first.err).toBe(0);
     const second = await daemon.fy('g1', [
       'agenda',
       'add',
       '--file',
-      await write('again2.yaml', FILE.replace('Garden shed', 'Again shed')),
+      await write(
+        'again2.yaml',
+        FILE.replace('Garden shed', 'Again shed')
+          .replace('Three jobs on the frame', 'Weld the gate hinges')
+          .replace('The frame needs three jobs.', 'The gate needs new hinges.'),
+      ),
     ]);
     expect(second.code).toBe(1);
     expect(second.err).toContain('This looks like');

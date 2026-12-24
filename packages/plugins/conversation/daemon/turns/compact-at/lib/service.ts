@@ -33,6 +33,8 @@ export interface CompactAtFacts {
    * told (nothing recorded), in which case a change is compared with what was in force before it.
    */
   readonly launched?: CompactAt | undefined;
+  /** Its last launch did not carry the ferret's own size: the sentence that launch left, saying so. */
+  readonly unused?: string;
 }
 
 export interface SessionCompactAtPorts {
@@ -83,6 +85,13 @@ export class SessionCompactAtService {
 
   async get(sessionId: string, caller?: string): Promise<CompactAtReading> {
     const facts = await this.require(sessionId, caller);
+    if (facts.unused !== undefined)
+      return {
+        effective: 'auto',
+        ...(facts.own === undefined ? {} : { own: facts.own }),
+        restartRequired: false,
+        note: facts.unused,
+      };
     const { effective, ignored } = resolveCompactAt(facts, facts.window);
     const source =
       facts.own === undefined && facts.accountDefault !== undefined && ignored === undefined
@@ -108,8 +117,14 @@ export class SessionCompactAtService {
     const value = wanted === 'inherit' ? undefined : wanted;
     const refusal = this.refusal(facts, value);
     if (refusal !== undefined) throw new SessionCompactAtError('invalid', refusal);
-    const before = resolveCompactAt(facts, facts.window).effective;
+    // It runs on Auto when its size was left out. An `inherit` is not compared with that: the login's default, which nobody knows
+    // here, may well be another size, so it is always a change that a restart brings.
+    const before =
+      facts.unused === undefined || value === undefined ? resolveCompactAt(facts, facts.window).effective : 'auto';
     await this.ports.write(sessionId, value, this.ports.now(), caller);
+    // The same size again changes nothing about why the last launch left it out.
+    if (facts.unused !== undefined && value === facts.own)
+      return { effective: 'auto', restartRequired: false, note: facts.unused };
     // A request that passed `refusal` resolves to a value the model honours, so nothing is dropped here.
     const { effective } = resolveCompactAt({ own: value, accountDefault: facts.accountDefault }, facts.window);
     const restartRequired = pending(facts, effective, before);

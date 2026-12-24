@@ -129,14 +129,26 @@ export function nearSentence(
   ref: string,
   binary = 'fy',
   noun: 'item' | 'topic' | 'agenda' = 'item',
+  /** The door the writer used: an item file is added again and never through `topic new`; an old-shape topic or agenda keeps its own verb. */
+  door: 'item' | 'old' = 'old',
 ): string {
   const id = ref.replace(/^\^/u, '');
   const what = `${ref} «${verdict.item.title}», which is open`;
   const read = noun === 'topic' ? 'topic show' : noun === 'agenda' ? 'topic agenda show' : 'agenda show';
   const write = noun === 'topic' ? 'topic put' : noun === 'agenda' ? 'topic agenda put' : 'agenda put';
   const again =
-    noun === 'topic' ? 'run topic new again' : noun === 'agenda' ? 'run topic agenda new again' : 'add it again';
+    door === 'item'
+      ? 'add the item file again'
+      : noun === 'topic'
+        ? 'run topic new again'
+        : noun === 'agenda'
+          ? 'run topic agenda new again'
+          : 'add it again';
+  const ontoIt =
+    door === 'item' && noun === 'topic' && verdict.own
+      ? ` (or put the item on that topic: \`topic: ${id}\` instead of \`newTopic:\`)`
+      : '';
   if (verdict.own)
-    return `This looks like ${what}: rewrite it instead (${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>".`;
+    return `This looks like ${what}: rewrite it instead (${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
   return `This looks like ${what}, and it is ${verdict.item.from ?? 'another ferret'}'s: you cannot rewrite it. Tell them (${binary} send ${verdict.item.from ?? '<ferret>'} "…"). If yours is different: ${again} with --new --reason "<why>".`;
 }

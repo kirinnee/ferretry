@@ -281,6 +281,52 @@ snapshot reads the words through `instructionText`, and `fyd` answers it from `p
 words. A declaration without that map reaches no ferret, and a file the map cannot read is left out rather than guessed.
 `scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
 
+### Ferretry's own rules
+
+The words Ferretry itself tells every ferret stand as `instruction` launch parts, written into every harness home like a plugin's
+rule (Claude's `CLAUDE.md`, Codex's `AGENTS.md`). They once stood only in a runtime's wrapper file, which a 5.0 launch never runs
+(the harness program is started directly), so no ferret held them. The words stay where they were, in
+`packages/plugins/runtimes/daemon/lib/account/fixed-layer.ts`: the wrapper and the launch read the same constants, so a rule is
+changed in one place. Runtimes' source (`lib/own-rules.ts`) answers in an `after` step, once every other source has said its
+switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did: the last `env` part wins, a switch nobody set is off.
+
+| Section (part id)                                                        | Said to                                                        | Switch                                        |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------- | --------------------------------------------- |
+| Ferretry tools (`ferretry-tools`)                                        | every ferret                                                   | always                                        |
+| Ferretry settings files (`ferretry-settings`)                            | every ferret                                                   | always                                        |
+| Sub-ferret: report to your lead, never the owner (`ferretry-sub-ferret`) | a helper (role `helper`, or any ferret with a parent)          | the record                                    |
+| Browser (`ferretry-browser`)                                             | every ferret; the words follow the stealth switch              | `FY_BROWSER_STEALTH` (`1`: the stealth words) |
+| Hypermedia (`ferretry-hypermedia`)                                       | a ferret whose switch is `1`; an interactive ferret by default | `FY_HYPERMEDIA`                               |
+| Pack mode (`ferretry-pack`), with the routing line                       | a ferret whose switch is `1`                                   | `FY_PACK`, `FY_PACK_ROUTING`                  |
+
+- **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` is not a
+  permission and withholds no instruction: the chat draws the ferret's agenda line, and the reminder at the end of a turn says to raise
+  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`asks.md`, `notify.md`), which reach a lead
+  whatever the switch says. `fy instructions` says this on the Agenda line, and tells a helper (`FY_SUB_FERRET=1`): "not for a helper;
+  report to your lead". A new section added to the wrapper's lists must be said here or named in
+  `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.
+- **Order**: every plugin's instruction files first (they are in the launch's own list), then Ferretry's own sections (contribution order 20),
+  then the other plugins' parts (the default, 50), and the person's profile rules LAST (90). Only the last place is a promise: a
+  plugin's rule file may stand before Ferretry's own sections, because all of them are Ferretry's words. Nothing is said twice: the
+  wrapper's copy of these words is not on any launch.
+- **By file only, never by command line.** No rule text of Ferretry's or the person's stands in a harness's argv (Claude's
+  `CLAUDE.md`, Codex's `AGENTS.md`); everybody on the machine can read an argv. A launch test over a real daemon (Claude Code) and the
+  real-Codex test read the whole command line of every launch through a shim and find no sentence of any section in it. The one
+  value that is text and stays an environment variable is the Pack routing line (`FY_PACK_ROUTING`, readable by the same user only); its
+  words are also in the home file.
+- **Never silent when a rule is missing.** If Ferretry's own rules cannot be worked out (or take longer than 5 s), the ferret still starts,
+  its home holds a part `ferretry-rules-missing` that says so and tells it to tell the person (Restart CLI tries again), and the
+  daemon log says it. If only Pack mode's routing line cannot be worked out, Pack mode stays on, the routing line is left out, the
+  part `ferretry-pack-routing-missing` says so, and the log says it (Packs sets `FY_PACK_ROUTING_FAILED=1`).
+- **The switches are read as the pane reads them**: `env` and `shell` launch parts, the last one winning, EXCEPT that a plugin's `env` part
+  wins over a person's shell export of a `FY_*` name (the pane and this source fold the same way); a switch nobody set is off
+  (hypermedia: on for an interactive ferret).
+- **Words a Codex ferret replays after a resume** (its earlier turns hold the rules it was started with) may differ from today's files
+  until its next Restart CLI: the launch rewrites `AGENTS.md`, never the conversation already held.
+- **When a running ferret gets them**: at its next launch (a Restart CLI, a resume after a stop, a move, a revive). A ferret that is
+  running now holds what it started with.
+- The launch record names each part by id and size, never the words.
+
 ### Profile instructions: the person's own rules
 
 A profile's `contents:` may name `instructions/<name>` items (`config/instructions/<name>.yaml`). Runtimes hands every
@@ -546,10 +592,10 @@ A compaction keeps a summary and drops the rest, so a ferret can lose its assign
 items and the messages it still owes a reply to. The **fixed layer** puts two more hooks into the `--settings` overlay
 (`daemon/lib/harness/compaction.ts` in the Claude Code plugin), and never in a settings entry:
 
-- `PreCompact` (manual and auto) prints what the summary must keep — assignment, agenda item ids, owed
+- `PreCompact` (manual and auto) prints what the summary must keep — assignment, topic ids, agenda item ids, owed
   messages, PR links;
 - `SessionStart` with the matcher `compact` prints, once the compaction is done, what to read again:
-  `fy logs <session> --turn 1`, `fy agenda ls` and
+  `fy logs <session> --turn 1`, `fy topic ls`, `fy topic show <id>`, `fy topic agenda show <id>`, `fy agenda ls` and
   `fy agenda show <id>`, `fy transcript <session> --tail` and `fy reply <id> <text>`. The only value it reads is
   `FY_SESSION_ID`; it prints no credential and always exits 0. Core's own words name no Board verb: the work switch (`work:` in `config/plugins.yaml`) can turn Board off. While Board is on it hands every launch (a lead's and a sub-ferret's) a `compaction` launch part in its own words (`plugins/board/daemon/lib/compaction.ts`), and the payloads then carry the task lines too: the task id and status to keep, the re-read step (`fy task show <task id>`, the editable form, `fy board status`) numbered after the assignment, and the word "task" in the re-read sentence. With Board on the payload is word for word the one before the switch; with Board off it is core's alone. The task is also in Board's own instruction (`board.md`, and `board-helper.md` for a sub-ferret) in the system prompt.
 
