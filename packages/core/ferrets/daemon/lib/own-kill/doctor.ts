@@ -3,6 +3,8 @@ import type { DoctorRun } from '@ferretry/kernel/manifest';
 
 /** What the check needs to judge: nothing is launched, and no start file is read or parsed. */
 export interface OwnKillDoctorPorts {
+  /** Whether this computer is Linux: only there does a ferret have a group of its own. */
+  readonly onLinux: () => boolean;
   /** Whether ferret limits are on (a ferret has a slice of its own only then); `undefined` when it cannot be told. */
   readonly limitsOn: () => Promise<boolean | undefined>;
   /** The folder after both files are there, or `undefined` when it is not private or a file cannot be written. */
@@ -10,15 +12,21 @@ export interface OwnKillDoctorPorts {
 }
 
 const OK_DETAIL =
-  "Every ferret finds Ferretry's own pkill and killall first. A start file that sets PATH from nothing, direnv or nix develop can put the real ones first again in a new shell.";
+  "Every ferret finds Ferretry's own pkill and killall first. A start file that sets PATH from nothing, direnv or nix develop can put the real ones first again in a terminal or a new shell.";
 
 /**
- * THE `own-kill` DOCTOR ROW (docs/ferret-limits.md, "pkill and killall"): not applicable without a slice of its own (limits off),
+ * THE `own-kill` DOCTOR ROW (docs/ferret-limits.md, "pkill and killall"): not applicable without a slice of its own (not Linux, limits off),
  * a warning when the folder is not private or a file cannot be written (a ferret then has the real tools, as before), otherwise ok
  * with what stays true. It launches nothing.
  */
 export function ownKillDoctor(ports: OwnKillDoctorPorts): DoctorRun {
   return async (): Promise<DoctorFinding> => {
+    if (!ports.onLinux())
+      return {
+        state: 'ok',
+        notApplicable: true,
+        detail: 'only on Linux: a ferret has no group of its own here, so they send nothing',
+      };
     if ((await ports.limitsOn()) === false)
       return {
         state: 'ok',

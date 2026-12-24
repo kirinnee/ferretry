@@ -348,7 +348,7 @@ and the Warden's, the board's and loops' starts are **never** put in line either
 ## pkill and killall
 
 A ferret that cleans up with `pkill -f nothing` used to end other ferrets' processes: the real `pkill` judges the whole
-computer. Every ferret now finds Ferretry's own `pkill` and `killall` first. They ask the real `pgrep` which processes match,
+computer. Every ferret now finds Ferretry's own `pkill` and `killall` first, with the gaps below. They ask the real `pgrep` which processes match,
 look at **each match's own cgroup**, and send the signal only to those in **this ferret's own slice**
 (`ferretry_fleet-<escaped id>.slice`, compared as one whole path step, so ferret `a1` is not `a10`). Who the ferret is comes from
 the script's own cgroup, never from an environment variable. What it leaves, it says:
@@ -394,7 +394,7 @@ not be found, so nothing was sent" and stops. Codex in auto mode (workspace-writ
 `cgroup.procs` there lists `0` for what it cannot see (measured: `0 0 0 1 2 3 10 0 39 40 41`, the zeros being Codex itself), so the
 harness cannot be hit, a dev server the command started ends, and another ferret's process with the same word is not even visible.
 Codex's sandbox needs bubblewrap: without it Codex 0.170.0 refuses every command (exit 101, "bubblewrap is unavailable"), so there is
-no run without a namespace in that mode. With sandboxing off (`danger-full-access`, our machines' default) the harness is visible as
+no run without a namespace in that mode. With sandboxing off (`danger-full-access`, the skip mode) the harness is visible as
 `codex` under the tmux server, a tool command is `sh` below a `bash` below it, and the dev server ends.
 
 **Options.** An exact list, everything else (a shortened long option included) is refused by name and nothing is sent: for
@@ -418,7 +418,7 @@ profile that builds `PATH` from nothing (Debian's `/etc/profile` is known to, fo
 first again. There is no cure for that today; it is stated here and in the pull request, and a terminal opened before the daemon had
 the folder keeps what it has.
 
-**Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as above (a start file that sets `PATH` from nothing, `direnv` or `nix develop` can put the real ones first again in a new shell); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a file cannot be written; and is not applicable when ferret limits are off (no slice of its own, so nothing is sent).
+**Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as above (a start file that sets `PATH` from nothing, `direnv` or `nix develop` can put the real ones first again in a terminal or a new shell); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a file cannot be written; and is not applicable when ferret limits are off, or on a computer that is not Linux ("only on Linux: a ferret has no group of its own here, so they send nothing").
 
 **Measured, and not.** Run on test servers with real systemd scopes named as Ferretry names them, a stand-in `tmux: server` as the
 harness's parent (a real ferret's was read: parent `tmux: server`, harness `.claude-unwrapp` under Nix, `claude` from npm), a real

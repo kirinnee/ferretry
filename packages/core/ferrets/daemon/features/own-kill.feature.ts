@@ -50,6 +50,7 @@ export default {
     });
     f.late.ownKill = source;
     f.late.ownKillDoctor = ownKillDoctor({
+      onLinux: () => f.kernel.hostFacts.platform === 'linux',
       limitsOn: async () => {
         try {
           return (await f.service.effectiveLimits()).enabled !== false;
