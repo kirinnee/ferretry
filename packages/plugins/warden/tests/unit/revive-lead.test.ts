@@ -304,6 +304,32 @@ describe('a ferret that died and was NOT revived: the lead hears the real reason
     should(h.told[0]?.causeKey).equal('a@stopped@' + ago(60));
   });
 
+  it('should keep a ferret a person left (stopped) off the owner list: the lead may hear it, nobody else', async () => {
+    // Arrange
+    const h = harness({ a: [{ type: 'session.stopped', time: ago(60), data: {} }] });
+
+    // Act
+    await h.run([view('a')]);
+
+    // Assert
+    should(h.told).have.length(1);
+    should(h.told[0]?.leadOnly).equal(true);
+  });
+
+  it('should still put a held conversation on the owner list: it needs somebody', async () => {
+    // Arrange
+    const h = harness({
+      a: [{ type: 'session.exited', time: ago(60), data: { status: 'failed', exitCode: 75 } }],
+    });
+
+    // Act
+    await h.run([view('a')]);
+
+    // Assert
+    should(h.told).have.length(1);
+    should(h.told[0]?.leadOnly).equal(undefined);
+  });
+
   it('should say another writer holds its conversation (the wrapper exited 75)', async () => {
     // Arrange
     const h = harness({
