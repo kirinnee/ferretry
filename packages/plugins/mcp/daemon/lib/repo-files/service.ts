@@ -36,7 +36,8 @@ import {
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
 import { coversOf } from '../catalog/trust.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../inventory/service.ts';
-import { anchorRulePaths, RulePathRefusal } from './rule-paths.ts';
+import { leftOutSentences, settled, type PinLeftOut } from './pin-settle.ts';
+import { anchorRulePaths, RulePathRefusal, sentenceAbout } from './rule-paths.ts';
 import {
   baselineOf,
   CLAUDE_SETTINGS_SOURCES,
@@ -122,12 +123,16 @@ export interface RepoFilesDeps {
   /** Masks what the Vault holds: a command may carry a key the person stored. */
   readonly redact: (text: string) => Promise<string>;
   readonly now: () => string;
+  /** One line for the daemon's log (a start's pin left something out). */
+  readonly log?: (line: string) => void;
 }
 
 /** What a Claude launch is pinned to: the approved settings documents (lowest precedence first) and the folders whose memory files load. */
 export interface RepoFilesPin {
   readonly documents: readonly Record<string, unknown>[];
   readonly directories: readonly string[];
+  /** Set only when exception rules or invalid values were left out of the documents (pin-settle.ts): files, fields and numbers, never a rule or a value. */
+  readonly leftOut?: PinLeftOut;
 }
 
 /** A pin as {@link RepoFiles.gate} hands it on: with whether the repository is TRUSTED, so its own skills, agents and commands load. */
@@ -158,7 +163,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** The one line a ferret's panel and its refusal start from: what is off, in which files. */
 function offLine(entries: readonly RepoFileEntry[], changed: boolean): string {
   const allFiles = filesOf(entries).join(', ');
-  const files = allFiles.length > 600 ? allFiles.slice(0, 600) + '… (review lists every file)' : allFiles;
+  const files = allFiles.length > 600 ? `${allFiles.slice(0, 600)}… (review lists every file)` : allFiles;
   const kinds = [
     entries.some(entry => entry.kind === 'hook') ? 'hooks' : undefined,
     entries.some(entry => entry.kind === 'env') ? 'environment variables' : undefined,
@@ -231,7 +236,8 @@ export class RepoFiles {
           entries: [],
           line:
             error instanceof RulePathRefusal
-              ? `${await this.deps.redact(error.message)} This ferret did not start.`
+              ? // The rule is masked first and cut after, so a stored secret cannot show its first part.
+                `${sentenceAbout(error.kind, await this.deps.redact(error.rule))} This ferret did not start.`
               : `${await this.deps.redact(error.message)} The harness would read it and Ferretry cannot tell what it runs, so this ferret did not start: make it a plain file Ferretry can read, or remove it.`,
         },
         raw: [],
@@ -300,8 +306,14 @@ export class RepoFiles {
    */
   async gate(subject: RepoFilesSubject): Promise<RepoFilesGatePin | undefined> {
     const first = await this.#judge(subject);
-    if (this.deps.family(subject.harness) !== 'codex')
-      return first.pin === undefined ? undefined : { ...first.pin, content: await this.#trusted(subject) };
+    if (this.deps.family(subject.harness) !== 'codex') {
+      if (first.pin === undefined) return undefined;
+      if (first.pin.leftOut !== undefined)
+        this.deps.log?.(
+          `Pinned repository settings of ferret ${subject.id}: ${leftOutSentences(first.pin.leftOut).join(' ')}`,
+        );
+      return { ...first.pin, content: await this.#trusted(subject) };
+    }
     // The last act before the harness is started: what Codex will read is read again and must be the same bytes' digest.
     const second = await this.#judge(subject);
     if (second.read.digest !== first.read.digest || second.read.state !== first.read.state)
@@ -466,14 +478,19 @@ export class RepoFiles {
     }
     const settings = documents.flatMap(({ file, document }) => claudeEntries(file, document));
     const scripts = await this.#scripts(subject, settings);
+    // The entries above are of the files as they are; the PIN carries their path rules anchored to the working folder (rule-paths.ts),
+    // and made safe to join into one file (pin-settle.ts).
+    const pinned = settled(
+      documents.flatMap(({ file, document }) =>
+        isRecord(document) ? [{ file, document: anchorRulePaths(document, subject.folder) }] : [],
+      ),
+    );
     return {
       entries: await this.#scrubbed([...settings, ...scripts]),
       pin: {
-        // The entries above are of the files as they are; the PIN carries their path rules anchored to the working folder (rule-paths.ts).
-        documents: documents.flatMap(({ document }) =>
-          isRecord(document) ? [anchorRulePaths(document, subject.folder)] : [],
-        ),
+        documents: pinned.documents,
         directories: [subject.folder],
+        ...(pinned.leftOut === undefined ? {} : { leftOut: pinned.leftOut }),
       },
     };
   }

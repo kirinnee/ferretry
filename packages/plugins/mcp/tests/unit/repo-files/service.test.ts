@@ -51,7 +51,9 @@ function world(
   const resumed: string[] = [];
   const facts: string[] = [];
   const reads: string[] = [];
+  const logged: string[] = [];
   const world = {
+    logged,
     files,
     scripts,
     set state(next: McpCatalogStateFile) {
@@ -139,6 +141,7 @@ function world(
     },
     redact: async text => world.secrets.reduce((masked, secret) => masked.split(secret).join('••••'), text),
     now: () => '2026-12-18T00:00:00.000Z',
+    log: line => logged.push(line),
   };
   return { w: world, files: new RepoFiles(deps), deps };
 }
@@ -1000,6 +1003,18 @@ describe('a deny or ask path rule with one leading slash in the pin', () => {
     }
   });
 
+  test('the refusal masks the rule BEFORE it is cut: a stored secret crossing the cut shows no first part', async () => {
+    const secret = 'SECRETVALUE';
+    const long = `Read(/${'a'.repeat(110)}${secret}${'b'.repeat(40)})`;
+    const { files, w } = world({ settings: { '.claude/settings.json': { permissions: { deny: [long] } } } });
+    w.secrets.push(secret);
+    const { read } = await files.read(subject({ folder: '/work/a\nb' }));
+    expect(read.state).toBe('unreadable');
+    expect(read.line).not.toContain('SECR');
+    expect(read.line).toContain('••••');
+    expect(read.line).toContain('…');
+  });
+
   test('the same rule in two documents ends as one identical rule; allow stays as written', async () => {
     const rule = { permissions: { deny: ['Read(/p/**)'], allow: ['Read(/p/**)'] } };
     const { files } = world({ settings: { '.claude/settings.json': rule, '.claude/settings.local.json': rule } });
@@ -1038,5 +1053,122 @@ describe('a deny or ask path rule with one leading slash in the pin', () => {
     });
     const { pin } = await files.read(subject());
     expect(pin?.documents[0]).toEqual({ ...HOOK, permissions: { deny: ['Read(//abs/x)', 'Read(~/y)'] } });
+  });
+});
+
+describe('exception rules and odd values in the pin (pin-settle.ts)', () => {
+  const D = 'Read(private/*.txt)';
+  const E = 'Read(!private/open.txt)';
+
+  test('two files that deny, one with an exception: the pin has no exception, the shown entries and the digest are of the files as they are', async () => {
+    const both = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: [E] } },
+      },
+    });
+    const plain = world({ settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } } } });
+    const { pin, read } = await both.files.read(subject());
+    expect(pin?.documents.map(document => document.permissions)).toEqual([{ deny: [D] }, { deny: [] }]);
+    expect(pin?.leftOut).toEqual({ exceptions: { count: 1, files: ['.claude/settings.local.json'] }, invalid: [] });
+    // What is shown and approved: the same as a repository that only has the hook (the rules are no entry).
+    expect(read.entries).toEqual((await plain.files.read(subject())).read.entries);
+    expect(read.digest).toBe((await plain.files.read(subject())).read.digest);
+    expect(JSON.stringify(read)).not.toContain('open.txt');
+  });
+
+  test('one file that denies and opens part of it keeps its exception: the pin is what live is', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': { permissions: { deny: [D, E] } } } });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents[0]?.permissions).toEqual({ deny: [D, E] });
+    expect(pin?.leftOut).toBeUndefined();
+  });
+
+  test('an odd value in the local file is left out, and the other file keeps its deny and its hook', async () => {
+    const { files } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: null }, model: 3, hooks: 'x' },
+      },
+    });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents).toEqual([{ ...HOOK, permissions: { deny: [D] } }, { permissions: {} }]);
+  });
+
+  test('the start says what was left out in the log, with file names and a number and never a rule', async () => {
+    const { files, w } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: [E] } },
+      },
+    });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    const pin = await files.gate(subject());
+    expect(pin?.leftOut?.exceptions.count).toBe(1);
+    expect(w.logged).toHaveLength(1);
+    expect(w.logged[0]).toContain(
+      '1 rule starting with ! (an exception to a deny or ask) in .claude/settings.local.json was left out',
+    );
+    expect(w.logged[0]).not.toContain('open.txt');
+  });
+
+  test('a broken value that was left out is said too, by file and field, even when no exception was', async () => {
+    const { files, w } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { hooks: 'x', permissions: { allow: ['Read(ok)'] } },
+      },
+    });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    const pin = await files.gate(subject());
+    expect(pin?.leftOut?.invalid).toEqual([{ file: '.claude/settings.local.json', field: 'hooks' }]);
+    expect(w.logged).toHaveLength(1);
+    expect(w.logged[0]).toContain('The value of hooks in .claude/settings.local.json is not valid and was left out.');
+    expect(w.logged[0]).not.toContain('"x"');
+  });
+
+  test('nothing left out: nothing logged', async () => {
+    const { files, w } = world({ settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } } } });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    await files.gate(subject());
+    expect(w.logged).toEqual([]);
+  });
+});
+
+describe('the launch part that says exceptions were left out', () => {
+  const pin = { documents: [], directories: ['/work/app'], content: false };
+
+  test('an instruction part follows the settings part: names and a number, never a rule; silent when nothing was left out', async () => {
+    const quiet = await new RepoFilesGate({ gate: async () => pin }).parts(sampleLaunchSpec('claude-code'));
+    expect(quiet.map(part => part.kind)).toEqual(['project-settings']);
+    const loud = await new RepoFilesGate({
+      gate: async () => ({
+        ...pin,
+        leftOut: { exceptions: { count: 2, files: ['.claude/settings.local.json'] }, invalid: [] },
+      }),
+    }).parts(sampleLaunchSpec('claude-code'));
+    expect(loud.map(part => part.kind)).toEqual(['project-settings', 'instruction']);
+    const text = (loud[1] as { text: string }).text;
+    expect(text).toContain('2 rules starting with !');
+    expect(text).toContain('.claude/settings.local.json');
+    expect(text).toContain('Everything those files deny or ask about stays denied or asked');
+  });
+
+  test('a value left out for its shape is said without the line about exceptions', async () => {
+    const loud = await new RepoFilesGate({
+      gate: async () => ({
+        ...pin,
+        leftOut: {
+          exceptions: { count: 0, files: [] },
+          invalid: [{ file: '.claude/settings.local.json', field: 'hooks' }],
+        },
+      }),
+    }).parts(sampleLaunchSpec('claude-code'));
+    const text = (loud[1] as { text: string }).text;
+    expect(text).toContain('The value of hooks in .claude/settings.local.json is not valid and was left out.');
+    expect(text).not.toContain('Everything those files deny');
   });
 });
