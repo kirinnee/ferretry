@@ -170,7 +170,7 @@ describe('the stamped page', () => {
     // A release build keeps main and its own note.
     const release = [...page.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
     expect(release).toContain('https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md');
-    expect(page).toContain('Updates with fy update, no config to edit.');
+    expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
   });
 
   /** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens. */
@@ -214,9 +214,12 @@ describe('the stamped page', () => {
     expect(note).toContain('copy your Ferretry folder');
     expect(note).toContain('an older build can refuse a database that a newer one has changed');
     expect(note).not.toContain('cannot read files');
-    expect(note.indexOf('stop the daemon (fy daemon stop)')).toBeGreaterThan(-1); // the stop is named
+    expect(note.indexOf('stop the daemon (<code>fy daemon stop</code>)')).toBeGreaterThan(-1); // the stop is named, as a command
     expect(note.indexOf('stop the daemon')).toBeLessThan(note.indexOf('copy your Ferretry folder')); // before the copy
-    expect(note).toContain('nix profile upgrade --refresh v5, then fy daemon restart');
+    expect(note).toContain('<code>nix profile upgrade --refresh v5</code>, then <code>fy daemon restart</code>');
+    // Every command is set in <code>, none of them marked to copy.
+    expect(note.match(/<code>/gu)?.length).toBe(3);
+    expect(note).not.toContain('data-command');
     expect(note).not.toMatch(/rollback/iu);
     expect(note).not.toMatch(/go back, run/iu);
     expect(note).not.toContain('install line again');
@@ -225,7 +228,7 @@ describe('the stamped page', () => {
     // The entry name in the note is the attribute of the install line.
     const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
     expect(entry).not.toBe('');
-    expect(note).toContain(`--refresh ${entry},`);
+    expect(note).toContain(`--refresh ${entry}</code>,`);
     // The link goes to the preview branch and its anchor stands as a heading in docs/updating.md.
     const link = /<a href="([^"]+)">Going back to an older build<\/a>/u.exec(note)?.[1] ?? '';
     expect(link).toStartWith('https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#');
@@ -238,7 +241,7 @@ describe('the stamped page', () => {
   });
 
   it('keeps the release note as it was', () => {
-    expect(page).toContain('Updates with fy update, no config to edit.');
+    expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
     expect(page).not.toContain('copy your Ferretry folder');
   });
 
