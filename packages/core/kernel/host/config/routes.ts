@@ -322,10 +322,10 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       // against the disk inside its write queue, so an edit nobody saw is never put into effect.
       const held = writer.held().find(item => item.path === request.path && item.etag === request.etag);
       const confirmed = held !== undefined && (await writer.confirm(held.id));
-      // A hold that says it cannot be allowed from here is not confirmed, and says why instead of a bare false.
+      // A hold that says you cannot allow it here is not confirmed, and says why instead of a bare false.
       const reason =
         held !== undefined && !confirmed && held.sentences.some(cannotBeAllowed)
-          ? 'This cannot be allowed from here: read the file; to use it, discard this and add it yourself in the app or with fy.'
+          ? 'You cannot allow this here. Open the file and add it yourself, or discard this and add it in the app or with fy.'
           : undefined;
       return jsonResponse({ path: request.path, confirmed, ...(reason === undefined ? {} : { reason }) });
     },
