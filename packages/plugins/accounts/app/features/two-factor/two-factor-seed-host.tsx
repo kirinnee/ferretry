@@ -54,7 +54,7 @@ const FINISHED: Readonly<Record<Exclude<TwoFactorSeedStageView['state'], 'waitin
   expired: { kind: 'done', ok: false, words: SEED_GONE_WORDS },
 };
 
-/** "The key says it is for GitHub · kirinnee.", from the stage read (a route that reads the accounts), or nothing. */
+/** "The key says it is for GitHub · sam-oss.", from the stage read (a route that reads the accounts), or nothing. */
 const keySaysLine = (stage: TwoFactorSeedStageView): string | undefined => {
   const says = [stage.issuer, stage.accountName].filter(part => part !== undefined).join(' · ');
   return says === '' ? undefined : `The key says it is for ${says}.`;
