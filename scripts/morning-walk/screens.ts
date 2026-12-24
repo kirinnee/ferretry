@@ -7175,14 +7175,9 @@ async function s65(rig: Rig, w: World): Promise<void> {
         rig.log(`agenda add "${title.slice(0, 40)}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 140)}`);
       };
       const LONG =
-        'Should the made up walk team move the weekly planning meeting from Tuesday morning to Thursday afternoon because two people are away on Tuesday';
+        'Should the walk team move the weekly planning meeting from Tuesday morning to Thursday afternoon because two people are away';
       api.seen(`the long title has ${String(LONG.length)} characters`);
-      await add(LONG, 'choice', 'Which day is better for everyone?', [
-        '-o',
-        'Move it to Thursday',
-        '-o',
-        'Keep Tuesday',
-      ]);
+      await add('Walk long title', 'choice', LONG, ['-o', 'Move it to Thursday', '-o', 'Keep Tuesday']);
       await sleep(6000);
       await go(p, m, 'agenda', 4500);
       await dismissNotNow(p);
@@ -7193,7 +7188,7 @@ async function s65(rig: Rig, w: World): Promise<void> {
         .catch(() => undefined);
       await sleep(900);
       // the row, then the item page
-      const row = p.page.getByText(/Should the made up walk team/u).first();
+      const row = p.page.getByText(/Should the walk team move/u).first();
       api.seen(`[390] the list row says: ${flat(await row.innerText().catch(() => '(no row)')).slice(0, 200)}`);
       await shotAs('long-title-list');
       await row.click({ timeout: 5000 }).catch(() => undefined);
@@ -7205,7 +7200,7 @@ async function s65(rig: Rig, w: World): Promise<void> {
           .innerText()
           .catch(() => '(no h1)'),
       );
-      const whole = h.includes('are away on Tuesday');
+      const whole = h.includes('two people are away');
       const betweenWords = / [A-Za-z]+…$|[a-z]…$/u.test(h) ? 'ends with an ellipsis' : 'no ellipsis';
       api.seen(
         `[390] item page title: "${h}" (${String(h.length)} chars): ${whole ? 'WHOLE' : 'cut'}; ${betweenWords}`,
@@ -7221,16 +7216,21 @@ async function s65(rig: Rig, w: World): Promise<void> {
         await sleep(2500);
         const card = flat(await bodyText(p)).slice(0, 500);
         api.seen(
-          `[390] the Sort quickly card: ${card}; title ${card.includes('are away on Tuesday') ? 'WHOLE' : card.includes('Should the made up walk team') ? 'cut or ends earlier' : 'a different card first'}`,
+          `[390] the Sort quickly card: ${card}; title ${card.includes('two people are away') ? 'WHOLE' : card.includes('Should the walk team move') ? 'cut or ends earlier' : 'a different card first'}`,
         );
         await shotAs('long-title-sort-card');
         await p.page.keyboard.press('Escape').catch(() => undefined);
         await sleep(700);
       }
       // the notice AFTER two questions
-      await add('Walk first question', 'question', 'What colour should the first walk badge be?');
+      await add('Walk first question', 'choice', 'What colour should the first walk badge be?', [
+        '-o',
+        'Blue',
+        '-o',
+        'Green',
+      ]);
       await sleep(2500);
-      await add('Walk second question', 'question', 'What size should the second walk badge be?');
+      await add('Walk second question', 'reply', 'What size should the second walk badge be?');
       await sleep(2500);
       await add('Walk late notice', 'info', 'Nothing to do: a made-up notice that only says things went well.');
       await sleep(6000);
