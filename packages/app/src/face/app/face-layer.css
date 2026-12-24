@@ -193,3 +193,14 @@
     animation: none;
   }
 }
+
+/* Dead time: a cover of ours over the whole window (in the document body, above the app's own sheets) that takes every press while a
+   press must wait. Clear, so nothing flickers; each press that lands on it starts the wait again. */
+.fy-face__cover {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+}

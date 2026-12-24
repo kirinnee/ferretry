@@ -18,6 +18,13 @@ const ENDED: Readonly<Record<string, string>> = {
   slow: 'made the app slow',
 };
 
+/** A face's own title is a ferret's free words: in our sentences it is a quotation, cut short, so "Sign in again to continue" cannot read as ours. */
+const TITLE_MAX = 24;
+export function quotedTitle(title: string): string {
+  const cut = title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1)}…` : title;
+  return `“${cut}”`;
+}
+
 /** The sentence for a notice. Plain words; `name` is the face's title from its file, shown as text. */
 function noticeWords(notice: LookNotice, name: string): string {
   if (notice.kind === 'ended') {
@@ -34,7 +41,7 @@ export function LookNoticeBar() {
   const kept = useKeptFace();
   if (notice === undefined) return null;
   const parsed = kept === undefined ? undefined : readFaceFile(kept);
-  const name = parsed?.ok === true ? parsed.title : 'The look';
+  const name = parsed?.ok === true ? quotedTitle(parsed.title) : 'The look';
   const quote = notice.kind === 'ended' && notice.words !== undefined ? notice.words.slice(0, QUOTE_MAX) : undefined;
   return (
     <div className="fy-face__notice" role="status">

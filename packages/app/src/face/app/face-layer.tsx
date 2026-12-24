@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from '../../router/router.tsx';
 import { routeDaemon, useNavTargets } from '../../shell/nav-targets.ts';
 import { useShell } from '../../shell/context.tsx';
@@ -250,19 +251,29 @@ function FaceStage({
     };
   }, [settleNow]);
 
-  // 750 ms: a chat that appeared, moved or changed ferret takes no press until the time is up.
-  const [armed, setArmed] = useState(false);
+  // DEAD TIME: after the chat appears, moves or changes ferret, and after the face goes away or comes back (a real ask, Settings, Back),
+  // nothing takes a press until 750 ms have passed WITHOUT one: each press that lands meanwhile starts the time again. A cover of ours
+  // (`DeadCover`) over the whole window swallows them, so a finger tapping on one spot presses nothing, below or in the face.
+  const [dead, setDead] = useState(false);
+  const deadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const quiet = useCallback(() => {
+    clearTimeout(deadTimer.current);
+    setDead(true);
+    deadTimer.current = setTimeout(() => setDead(false), ARM_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(deadTimer.current), []);
+  const armed = !dead;
   const before = useRef<ChatShown>(undefined);
   useLayoutEffect(() => {
-    if (!movesChat(before.current, shown)) {
-      before.current = shown;
-      return;
-    }
+    const moved = movesChat(before.current, shown);
     before.current = shown;
-    setArmed(false);
-    const timer = setTimeout(() => setArmed(true), ARM_MS);
-    return () => clearTimeout(timer);
-  }, [shown]);
+    if (moved) quiet();
+  }, [shown, quiet]);
+  const wasVisible = useRef(visible);
+  useLayoutEffect(() => {
+    if (wasVisible.current !== visible) quiet();
+    wasVisible.current = visible;
+  }, [visible, quiet]);
 
   // Something real asks.
   useEffect(() => watchRealAsk(document.body, layer.current, setModal), []);
@@ -336,6 +347,7 @@ function FaceStage({
       data-visible={visible ? '' : undefined}
     >
       <FaceInert layer={layer} on={visible} />
+      {dead ? <DeadCover onPress={quiet} /> : null}
       <CornerMenu
         title={file.title}
         away={away}
@@ -398,6 +410,38 @@ function FaceStage({
       </div>
     </div>
   );
+}
+
+/**
+ * A transparent cover of ours over the whole window (in the document body, above the app's own sheets) while a press must wait. It swallows
+ * every press and every Enter or Space, and each one starts the wait again.
+ */
+function DeadCover({ onPress }: { readonly onPress: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const keys = (event: KeyboardEvent): void => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onPress();
+    };
+    const swallow = (event: Event): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      onPress();
+    };
+    window.addEventListener('keydown', keys, true);
+    window.addEventListener('keyup', keys, true);
+    const cover = box.current;
+    const presses = ['pointerdown', 'mousedown', 'touchstart', 'click', 'contextmenu'];
+    for (const name of presses) cover?.addEventListener(name, swallow);
+    return () => {
+      window.removeEventListener('keydown', keys, true);
+      window.removeEventListener('keyup', keys, true);
+      for (const name of presses) cover?.removeEventListener(name, swallow);
+    };
+  }, [onPress]);
+  return createPortal(<div ref={box} className="fy-face__cover" data-fy-face-cover="" />, document.body);
 }
 
 /** Keeps the app below out of reach (no Tab, no screen reader) while the face is the screen. */

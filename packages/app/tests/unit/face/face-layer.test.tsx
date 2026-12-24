@@ -6,6 +6,7 @@ import { provideToShell } from '../../../src/connect/provides.ts';
 import { isFaceFeed, type FaceFeedFerret } from '../../../src/face/app/feed.ts';
 import { ARM_MS } from '../../../src/face/app/hole.ts';
 import { lookStore, resetStartOfPage, setNotice } from '../../../src/face/app/look.ts';
+import { quotedTitle } from '../../../src/face/app/look-notice.tsx';
 import { LIFE_MS, LOOK_KEY, STARTING_KEY } from '../../../src/face/app/look-store.ts';
 import type { FaceWorld } from '../../../src/fy-render/bounds.ts';
 import { interact, type Mounted, must } from '../../support/dom.ts';
@@ -334,6 +335,75 @@ describe('something real asks', () => {
     await interact(() => allow.click());
     expect(chatBox(page).inert).toBe(true);
     expect(pressed).toEqual([]);
+  });
+
+  const cover = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-fy-face-cover]');
+  const tap = async (): Promise<void> => {
+    const target = must(cover(), 'the cover');
+    await interact(() => target.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true })));
+  };
+
+  test('a tap every 200 ms on one spot, through the change, presses nothing and keeps the wait going', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(ARM_MS + 200);
+    expect(cover()).toBeNull();
+    await interact(() => frame().onParts?.(parts(1, { x: 90 })));
+    for (let tapped = 0; tapped < 8; tapped += 1) {
+      await pass(200);
+      expect(cover()).not.toBeNull();
+      expect(chatBox(page).inert).toBe(true);
+      await tap();
+    }
+    expect(pressed).toEqual([]);
+    // Only a quiet 750 ms ends it.
+    await pass(ARM_MS + 50);
+    expect(cover()).toBeNull();
+    expect(chatBox(page).inert).toBe(false);
+  });
+
+  test('when the face goes away for a real ask, the app below takes no press until 750 ms pass without one', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(ARM_MS + 200);
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    sheet.textContent = 'Allow this?';
+    await interact(() => document.body.appendChild(sheet));
+    await pass(200);
+    expect(frame().shown).toBe(false);
+    for (let tapped = 0; tapped < 6; tapped += 1) {
+      expect(cover()).not.toBeNull();
+      await tap();
+      await pass(200);
+    }
+    await pass(ARM_MS + 50);
+    expect(cover()).toBeNull();
+    await interact(() => sheet.remove());
+  });
+
+  test('Enter and Space land on nothing while the wait is on', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(100);
+    expect(cover()).not.toBeNull();
+    const press = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await interact(() => window.dispatchEvent(press));
+    expect(press.defaultPrevented).toBe(true);
+    await pass(ARM_MS + 50);
+    expect(cover()).toBeNull();
+  });
+
+  test("a face's title is a quotation, cut short, in our own words", () => {
+    expect(quotedTitle('Garden')).toBe('“Garden”');
+    const long = quotedTitle('Sign in again to continue with your account');
+    expect(long.startsWith('“Sign in again to conti')).toBe(true);
+    expect(long.endsWith('…”')).toBe(true);
+    expect(long.length).toBeLessThanOrEqual(26);
   });
 
   test('a plugin that says something real waits hides it too (the feed)', async () => {

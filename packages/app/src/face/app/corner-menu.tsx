@@ -5,6 +5,7 @@
  * While the person is somewhere else in the app (Settings, a place the face sent them to) the first row says "Back to <face>".
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { quotedTitle } from './look-notice.tsx';
 
 export interface CornerMenuProps {
   readonly title: string;
@@ -75,7 +76,7 @@ export function CornerMenu(props: CornerMenuProps) {
         <div ref={menu} id={id} className="fy-face__menu" role="menu" aria-label="Look">
           {props.away ? (
             <button type="button" role="menuitem" onClick={choose(props.onBack)}>
-              {`Back to ${props.title}`}
+              {`Back to ${quotedTitle(props.title)}`}
             </button>
           ) : null}
           <button type="button" role="menuitem" onClick={choose(props.onNormal)}>
