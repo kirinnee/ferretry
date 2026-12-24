@@ -128,7 +128,7 @@ describe('fy config check (V-0190)', () => {
     });
     should(await runFy(['config', 'check'], w)).equal(0);
     should(io.stdout()).containEql(
-      'logins/walk-2.yaml warning: This limit is not in effect. Limits live in config/usage.yaml:\nbudgets:\n  walk-2:\n    daily: { hard: 10.50 }[31m\n  fix: move it',
+      'logins/walk-2.yaml warning: This limit is not in effect. Limits live in config/usage.yaml:\nbudgets:\n  walk-2:\n    daily: { hard: 10.50 } [31m\n  fix: move it',
     );
   });
 

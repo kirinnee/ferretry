@@ -35,17 +35,18 @@ const def = defineConfig({
 
 const make = () => {
   const fs = createMemoryHostFs();
+  const log = captureLog();
   const build = () =>
     createConfigFiles({
       home: HOME,
       fs,
       clock: manualClock(),
-      log: captureLog(),
+      log,
       binary: 'fy',
       etagKey: TEST_ETAG_KEY,
       defs: [{ plugin: 'things', def }],
     });
-  return { fs, files: build(), path: (relative: string) => `${HOME}/config/${relative}` };
+  return { fs, log, files: build(), path: (relative: string) => `${HOME}/config/${relative}` };
 };
 
 describe('config files: a def that refuses a save', () => {
@@ -81,9 +82,10 @@ describe('config files: a def that refuses a save', () => {
     expect((await h.files.write('things', def, 'walk', 'model: y\n')).kind).toBe('applied');
   });
 
-  test('a judgement that throws refuses nothing', async () => {
+  test('a judgement that throws refuses nothing, and says so in the log', async () => {
     const h = make();
     expect((await h.files.write('things', def, 'explodes', 'cap: 5\n')).kind).toBe('applied');
+    expect(h.log.lines.join('\n')).toContain('the def\'s `refuses` threw (boom); this save was not judged by it');
   });
 
   test('a patch is judged against the file it patches', async () => {
