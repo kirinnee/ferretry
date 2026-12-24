@@ -35,6 +35,7 @@ import {
   wardenAccountLabel,
   wardenInvestigationHead,
   wardenLoginProblem,
+  wardenCapBackAt,
   wardenPacedUntil,
 } from './warden-status-model.ts';
 import { jevBeforeLine } from './warden-jev-line.ts';
@@ -129,7 +130,7 @@ const guardWarning = (status: WardenStatusView, now: number, clock: ViewerClock)
   if (llm.reason === 'investigation_cap')
     return status.spend === undefined
       ? 'Full checks paused — new flags wait for you'
-      : 'LLM cap hit — flags wait for you until midnight UTC';
+      : `Full checks paused until ${wardenCapBackAt(status.spend, clock)} (today’s cap is reached) — new flags wait for you`;
   if (llm.reason === 'no_login')
     return `${wardenLoginProblem(status.login, status.failover?.accounts ?? []) ?? 'No investigation login'} — investigations are off until you choose one in Settings › Warden`;
   const jevPaced = wardenPacedUntil(status, 'jev', clock);
@@ -138,7 +139,7 @@ const guardWarning = (status: WardenStatusView, now: number, clock: ViewerClock)
   if (jev.reason === 'jev_cap')
     return status.spend === undefined
       ? `Jev paused — every flag ${passedTo(status)}`
-      : `Jev paused: daily cap reached — every flag ${passedTo(status)} until midnight UTC`;
+      : `Jev paused: daily cap reached — every flag ${passedTo(status)} until ${wardenCapBackAt(status.spend, clock)}`;
   if (!jev.configured) return undefined;
   if (status.triage.guardFailure?.code === 'not_set') return `No Jev key — every flag ${passedTo(status)}`;
   const backoff = Date.parse(status.triage.guardBackoffUntil ?? '');

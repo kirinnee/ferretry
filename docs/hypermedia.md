@@ -84,19 +84,19 @@ points etc"_). Change it there and here together.
 
 The last line below says where a block draws, and it agrees with the surface table in
 [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a chat message and that ferret's Queue panel
-(closed, top-level fences). The agenda lends no `fy-render` door, a task's own text has no fence reading, and the
+(closed, top-level fences). The agenda and a task's own text draw the other parts but lend no `fy-render` door (the block stays code there), and the
 Board, PR text and the standalone All-queues page show a block as code.
 
 ````text
 Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.
 Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point. Make it interactive: a visual the reader changes (sliders, toggles) that redraws live, no steppers; gentle motion (prefers-reduced-motion).
-Write Markdown. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid, ```animation (`3d` after it: 3D); `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); :::tabs and :::accordion; `:::human` is for people, `:::llm` after a part for another agent.
+Write Markdown. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid; `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); `:::human` is for people, `:::llm` after a part for another agent.
 - mermaid: flowchart TB, sequenceDiagram, …: top-down, short labels; auto-themed: no %%{init}%% or colours.
 - Charts, svg, interactive html, maps, media, live tasks: a fence whose info string is exactly fy-render: `type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`, `alt: <one line>`, `---`, then the payload.
 - chart (fy-render only; a part named chart is shown as code): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.
 References are plain text, never links: `:agent @file &F12 ^A3 +project /skill $skill %terminal:dev %browser:app`.
 Every spec: `fy render guide <part>`. Before sending, run `fy render check <file|->`: prints `line N: …` per problem; exit 1 on error.
-Draws in chat and the ferret's Queue panel; agenda, tasks, Board, PRs, All queues show code; never in files, docs, commits.
+fy-render draws in chat and the ferret's Queue panel only; agenda and tasks draw the other parts and show fy-render as code; never in files, docs, commits.
 ````
 
 ## Guide for agents

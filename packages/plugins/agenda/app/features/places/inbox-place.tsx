@@ -20,12 +20,13 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
-  opensForReview,
+  opensInstead,
   requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { InboxRow } from './inbox-row.tsx';
 import { PlaceStatus } from './place-status.tsx';
+import { SortButton } from './sort-button.tsx';
 
 const EMPTY: Readonly<Record<InboxFilter, string>> = {
   needs: 'All done. Nothing needs an answer.',
@@ -45,6 +46,7 @@ export function InboxPlace({
   onOpen,
   onOpenTopic,
   onStale,
+  onSort,
 }: {
   readonly runtime: AgendaRuntime;
   readonly open: ShownAskList;
@@ -59,6 +61,8 @@ export function InboxPlace({
   readonly onOpenTopic: (topic: AskRow) => void;
   /** An answer was refused because the round changed: the row's button no longer stands for anything. */
   readonly onStale: (id: string) => void;
+  /** Opens the card deck over these rows (Needs an answer and Updates only; Later and Done are not waiting). */
+  readonly onSort: (rows: readonly AskRow[]) => void;
 }) {
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.
   const closed = useAskList(runtime, CLOSED_QUERY, { names: false, enabled: filter === 'done' });
@@ -72,11 +76,14 @@ export function InboxPlace({
 
   /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
-    if (opensForReview(row)) return { key: 'review', label: 'Review' };
     const ask = inPlaceAnswer(row);
     if (ask !== undefined) return { key: ask.key, label: ask.label };
-    const agenda = agendaInPlace(row, topics.shown.get(row.id));
-    return agenda === undefined ? undefined : { key: 'agenda', label: agenda.label };
+    const shown = topics.shown.get(row.id);
+    const agenda = agendaInPlace(row, shown);
+    if (agenda !== undefined) return { key: 'agenda', label: agenda.label };
+    // A raiser that does not act on the answer: the row opens the item instead of giving a button that changes nothing.
+    const opens = opensInstead(row, shown !== undefined);
+    return opens === undefined ? undefined : { key: 'open', label: opens };
   };
 
   const answer = useCallback(
@@ -132,6 +139,9 @@ export function InboxPlace({
           </button>
         ))}
       </fieldset>
+      {filter === 'needs' || filter === 'updates' ? (
+        <SortButton onSort={() => onSort(rows)} rows={rows.length} />
+      ) : null}
       <PlaceStatus
         empty={EMPTY[filter]}
         list={showing.list}
@@ -146,7 +156,7 @@ export function InboxPlace({
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}
-            onAnswer={opensForReview(row) ? onOpen : answer}
+            onAnswer={opensInstead(row, topics.shown.has(row.id)) === undefined ? answer : onOpen}
             reserve={filter !== 'done' && row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner'}
             onOpen={onOpen}
             onOpenTopic={onOpenTopic}

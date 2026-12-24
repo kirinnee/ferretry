@@ -126,3 +126,14 @@ export const wardenPacedUntil = (
     ? 'the next hour'
     : zonedWords(Date.parse(spend.pacedUntil), viewerZoneName(clock));
 };
+
+const DAY_MS = 86_400_000;
+
+/**
+ * When a cap reached for the DAY is back — the next 00:00 UTC after the spend's own day — in the DEVICE's zone with the
+ * weekday (`Thu, Dec 24, 4:00 PM PST`). A day that cannot be read is "tomorrow".
+ */
+export const wardenCapBackAt = (spend: { readonly day: string }, clock: ViewerClock = {}): string => {
+  const start = Date.parse(`${spend.day}T00:00:00Z`);
+  return Number.isFinite(start) ? zonedWords(start + DAY_MS, viewerZoneName(clock), true) : 'tomorrow';
+};

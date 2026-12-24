@@ -118,6 +118,15 @@ describe('SettingCard', () => {
     expect(voice.value).toBe('Samantha');
   });
 
+  test('a long name stands in the box, not in the button: that would be wider than a phone', async () => {
+    const name = 'com.apple.voice.premium.en-GB.Serena';
+    const voice = held(VOICE, 'best', { ready: () => true, resolve: each => each });
+    const { text, press } = await draw(`voice.voice ${name}`, [voice]);
+    expect(text()).toContain(name);
+    await press('Use it');
+    expect(voice.value).toBe(name);
+  });
+
   test('a name the device does not have after it looked is said to be none', async () => {
     const { text } = await draw('voice.voice Nobody', [
       held(VOICE, 'best', { ready: () => true, resolve: () => undefined }),

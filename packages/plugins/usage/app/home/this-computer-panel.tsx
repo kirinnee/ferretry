@@ -34,12 +34,15 @@ const factOf = (tile: Tile | undefined, label: string, say: (value: string) => s
   return { label, value: say(tile.value), ...(tile.problem ? { tone: 'warn' as const } : {}) };
 };
 
+/** Work waiting for a processor pushes the load over 100%: here that is just "full", the exact load stands on System. */
+const processorWords = (value: string): string => (Number.parseInt(value, 10) >= 100 ? 'full' : `${value} busy`);
+
 /** "38% busy", "25 GB free", "412 GB free": the three facts, in the words the page uses. */
 export function computerFacts(view: SystemView | undefined): readonly Fact[] {
   const tiles = view === undefined ? [] : tilesOf(view);
   const tile = (id: Tile['id']): Tile | undefined => tiles.find(entry => entry.id === id);
   return [
-    factOf(tile('load'), 'Processor', value => `${value} busy`),
+    factOf(tile('load'), 'Processor', processorWords),
     factOf(tile('memory'), 'Memory', value => value),
     factOf(tile('disk'), 'Disk', value => value),
   ];

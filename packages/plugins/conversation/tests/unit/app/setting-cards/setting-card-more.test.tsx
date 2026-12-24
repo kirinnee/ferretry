@@ -104,6 +104,17 @@ describe('On all my devices', () => {
     expect(machine.writes).toEqual([]);
   });
 
+  test('a long value says "Use it here" (4669: over 24 characters), and the second button stays', async () => {
+    const { setting } = menu(
+      'side',
+      {},
+      { label: value => (value === 'bottom' ? 'A bar at the very bottom of the screen' : value) },
+    );
+    const { labels } = await draw('layout.menu bottom', [setting]);
+    expect(labels()).toContain('Use it here');
+    expect(labels()).toContain('On all my devices');
+  });
+
   test('"here" is this device alone: nothing goes to the machine', async () => {
     const { setting, machine } = menu('side');
     const { press, text, card } = await draw('layout.menu bottom', [setting]);

@@ -725,6 +725,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     ...(launchGuard === undefined ? {} : { launchGuard }),
     log,
     spawn: kernel.spawn,
+    locate: async name => await kernel.paths.which(name),
     socketPath,
     instantOf: seconds => instantFromEpochMs(seconds * 1_000),
     now: () => kernel.clock.now(),
