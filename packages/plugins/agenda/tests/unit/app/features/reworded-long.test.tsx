@@ -291,3 +291,65 @@ describe('a page that closed shows what was left by a reworded question, and an 
     expect(allStored()).toContain('a long text that left');
   });
 });
+
+describe('the third piece: an answered item speaks in the past, earlier rounds show on a closed page, the title line is not said twice', () => {
+  it('a closed item with a page says what it NEEDED, and no "After you reply"; the open one says both', async () => {
+    const withAfter = (state: 'open' | 'answered') => {
+      const round = longRound(state, FIELDS(), SECTIONS());
+      (round.agenda.rounds[0] as { after?: string }).after = 'The ferret starts on the gate.';
+      return round;
+    };
+    const openRoot = await open(withAfter('open'));
+    expect(openRoot.textContent).toContain('What I need from you');
+    expect(openRoot.textContent).toContain('After you reply: The ferret starts on the gate.');
+    await mounted?.unmount();
+    const closedRoot = await open(withAfter('answered'), 'answered');
+    expect(closedRoot.textContent).toContain('What I needed from you');
+    expect(closedRoot.textContent).not.toContain('What I need from you');
+    expect(closedRoot.textContent).not.toContain('After you reply');
+  });
+
+  it('the words typed for an EARLIER round show on a CLOSED page too, with one Remove for that round', async () => {
+    const day = await daemonKey();
+    const fields: readonly FormField[] = [{ id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] }];
+    keep(`${day}/A9/form/1`, keepForm(fields, { region: 'EU' }));
+    const root = await open(longRound('answered', FIELDS(), SECTIONS(), 2), 'answered');
+    const round = root.querySelector('[data-earlier-round]');
+    expect(round?.textContent).toContain('EU');
+    await click(round as HTMLElement, '[data-left-remove]');
+    await spin();
+    flushKept();
+    expect(root.querySelector('[data-earlier-round]')).toBeNull();
+    expect(allStored()).not.toContain('Which region?');
+  });
+
+  it('an input item shows no earlier words, even if something sits under its keys', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/form/1`, keepForm(FIELDS(), { colour: 'Red' }));
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'input', state: 'answered', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+    world.daemon.agendas.A9 = longRound('answered', FIELDS(), SECTIONS(), 2);
+    const table = tableOf(world);
+    mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+    await spin(20);
+    expect(mounted.container.querySelector('[data-earlier-words]')).toBeNull();
+  });
+
+  it('left words under a section whose title is the old question say "earlier wording" once, not "old question" + the same title', async () => {
+    const day = await daemonKey();
+    keep(
+      `${day}/A9/item/1`,
+      JSON.stringify({
+        form: keepForm(FIELDS(), {}, [{ id: 'colour', question: 'The colour', answer: 'Red' }]),
+        sig: Object.fromEntries(SECTIONS().map(each => [each.id, wordsOf(each)])),
+        titles: { colour: 'The colour', note: 'A note' },
+        wrote: {},
+      }),
+    );
+    const root = await open(longRound('open', FIELDS(), SECTIONS()));
+    const block = root.querySelector('[data-section="colour"] [data-left-words]')?.textContent ?? '';
+    expect(block).toContain('Typed for an earlier wording of “The colour”:');
+    expect(block).toContain('Red');
+    expect(block).not.toContain('You had typed for the old question');
+  });
+});
