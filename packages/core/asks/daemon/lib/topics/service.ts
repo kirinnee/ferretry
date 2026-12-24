@@ -24,6 +24,7 @@ import {
   MAX_CONTEXT,
   NOT_NEEDED,
   mergeTicks,
+  withAnswerDone,
   pageOf,
   projectItem,
   requireOwner,
@@ -827,12 +828,24 @@ export class TopicsService {
       // The new topic compared with the ferret's own open topics (a repeat of this request finds its own topic and is never refused here).
       if (near && parsed.newItem === undefined && !(await this.madeItsTopic(by, requestId))) {
         const verdict = nearItem({ title: item.newTopic, ask, from: by, card: undefined }, await this.nearTopics(by));
+        if (verdict === undefined) {
+          // The same question under a NEW topic title is still the same question: felipe's rule compares the ferret's open agendas of every topic.
+          const same = nearItem(
+            { title: item.title, ask, from: by, card: undefined },
+            await this.nearOpen(by, 'agenda', undefined),
+          );
+          if (same !== undefined)
+            throw new AskRefusedError(
+              nearSentence(same, `^${same.item.id}`, 'fy', same.item.page === true ? 'item' : 'agenda', 'item'),
+              'invalid',
+            );
+        }
         if (verdict !== undefined) {
           const empty = verdict.own && !(await this.hasAgendas(verdict.item.id));
           throw new AskRefusedError(
             empty
               ? `^${verdict.item.id} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${verdict.item.id}\` in your file instead of \`newTopic:\`.`
-              : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic'),
+              : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic', 'item'),
             'invalid',
           );
         }
@@ -896,7 +909,7 @@ export class TopicsService {
                 );
                 return verdict === undefined
                   ? undefined
-                  : nearSentence(verdict, `^${verdict.item.id}`, 'fy', verdict.item.page === true ? 'item' : 'agenda');
+                  : nearSentence(verdict, `^${verdict.item.id}`, 'fy', verdict.item.page === true ? 'item' : 'agenda', 'item');
               },
             },
           }
@@ -966,17 +979,37 @@ export class TopicsService {
         const current = projection.rounds[0];
         const last = stored.rounds.at(-1) as AgendaRound;
         const written0 = answered ? stored.rounds.length + 1 : stored.rounds.length;
-        const merged = mergeTicks(stored.page?.ticks, stored.page?.steps, written0, projection.page.steps, sameJob);
+        // The status of the list stays across rewrites: his ticks AND what his answer finished (steps picked inside it, a one-step Got it).
+        const answeredTicks =
+          answered && row.answer_json !== null && stored.page !== undefined
+            ? withAnswerDone(
+                stored.page.steps,
+                stored.page.ticks,
+                JSON.parse(row.answer_json) as never,
+                (row.closed_at ?? stored.page.ticks.at ?? new Date().toISOString()) as never,
+              )
+            : stored.page?.ticks;
+        const merged = mergeTicks(answeredTicks, stored.page?.steps, written0, projection.page.steps, sameJob);
         if (merged.problems.length > 0) throw new AskRefusedError(merged.problems.join('; '), 'invalid');
         // His order: the status of the list stays across rewrites. The same list may come back while a step of it is still open; all ticked and sent, it is asked again.
         const stepsOpen = (projection.page.steps ?? []).some(step => !Object.hasOwn(merged.ticks.done, step.id));
+        // The question is its title and its need: "Paint the door?" and then "Paint the window?" with the same Yes / No are two questions.
+        const questionOf = (title: string, need: string | undefined): string => `${title}\n${need ?? ''}`;
+        const wasQuestion = questionOf(row.title, stored.page?.need);
+        const nowQuestion = questionOf(item.title, item.need === NOT_NEEDED ? undefined : item.need);
+        const finishedOne =
+          (projection.page.steps?.length ?? 0) === 1 &&
+          last.action.type === 'got-it' &&
+          current.action.type === 'got-it' &&
+          wasQuestion.replace(/\s+/gu, ' ').trim().toLowerCase() === nowQuestion.replace(/\s+/gu, ' ').trim().toLowerCase();
         if (
           answered &&
           !stepsOpen &&
-          askedAgain(
-            { type: last.action.type, options: optionsOf(last.action) },
-            { type: current.action.type, options: optionsOf(current.action) },
-          )
+          (finishedOne ||
+            askedAgain(
+              { type: last.action.type, question: wasQuestion, options: optionsOf(last.action) },
+              { type: current.action.type, question: nowQuestion, options: optionsOf(current.action) },
+            ))
         )
           throw new AskRefusedError(
             'the owner already answered this: write the next question, or close the item',

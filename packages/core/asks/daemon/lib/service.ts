@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
 import {
+  doneStepsOf,
   type ChangeMark,
   type MutationAnswer,
   SELF_CALLER,
@@ -1220,7 +1221,7 @@ export class AsksService {
         talk,
         options.durable,
         await this.#formFields(row, answer),
-        await this.#stepsNote(row),
+        await this.#stepsNote(row, answer),
       );
     }
     if (answer.effect === 'needs-info')
@@ -1241,7 +1242,7 @@ export class AsksService {
         talk,
         options.durable,
         await this.#formFields(row, answer),
-        await this.#stepsNote(row),
+        await this.#stepsNote(row, answer),
       );
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
@@ -1290,7 +1291,7 @@ export class AsksService {
       talk,
       options.durable,
       await this.#formFields(row, answer),
-      await this.#stepsNote(row),
+      await this.#stepsNote(row, answer),
     );
   }
 
@@ -1298,7 +1299,7 @@ export class AsksService {
    * The steps of an item's to-do and which of them he had ticked when he answered: the ferret is told 'done: …' and 'still open: …' from what the
    * daemon holds, so an empty send with two of three ticked is never read as finished. Only an item with steps has one.
    */
-  async #stepsNote(row: AskDb): Promise<StepsNote | undefined> {
+  async #stepsNote(row: AskDb, answer: AnswerInput): Promise<StepsNote | undefined> {
     if (row.kind !== 'agenda') return undefined;
     const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
     if (object === undefined) return undefined;
@@ -1308,10 +1309,11 @@ export class AsksService {
       }
     ).page;
     if (page?.steps === undefined || page.steps.length === 0) return undefined;
-    const ticked = page.ticks?.done ?? {};
+    // his ticks, the steps the answer itself picked, and the only step of a one-step list answered with its Got it
+    const done = doneStepsOf(page.steps as never, page.ticks as never, answer);
     return {
-      done: page.steps.filter(step => Object.hasOwn(ticked, step.id)).map(step => step.text),
-      open: page.steps.filter(step => !Object.hasOwn(ticked, step.id)).map(step => step.text),
+      done: page.steps.filter(step => done.has(step.id)).map(step => step.text),
+      open: page.steps.filter(step => !done.has(step.id)).map(step => step.text),
     };
   }
 
@@ -1571,7 +1573,7 @@ export class AsksService {
       talk,
       true,
       await this.#formFields(row, pending.answer),
-      await this.#stepsNote(row),
+      await this.#stepsNote(row, pending.answer),
     );
     const done = unwrap(
       await this.#deps.store.commit({
