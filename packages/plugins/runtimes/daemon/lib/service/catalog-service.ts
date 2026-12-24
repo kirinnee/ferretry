@@ -31,7 +31,7 @@
  * live passkey step-up. The order is: read the change, consume synchronously, check it is still current,
  * then act — restoring it only while it is certain nothing was attempted.
  */
-import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
+import { keyRefused, type LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import type { AccountModel } from '../account/schema.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
@@ -84,6 +84,7 @@ import {
   assertRequestLive,
   assertRequestLiveBetweenWrites,
   partlyAppliedOf,
+  takesRuntimeOffItsLogin,
   writesInstructions,
 } from './apply-bracket.ts';
 import {
@@ -414,6 +415,8 @@ const assetPath = (layout: FleetLayout, file: string): string =>
 type ChangePayload =
   | {
       readonly kind: 'apply';
+      /** The set takes a runtime off its login or into a shell it was not in (`takesRuntimeOffItsLogin`): a held write, so it asks for the passkey first. */
+      readonly takesRuntimeOffLogin: boolean;
       readonly plan: FleetModelApplyPlan;
       /** What stood in for an unread part in the reading this plan was made from: the plan answers for itself. */
       readonly unreadable: readonly string[];
@@ -765,8 +768,8 @@ export class FleetCatalogService {
       const { payload } = record;
       const needsOwnConfirmation =
         payload.kind === 'login'
-          ? payload.addsSecretReferences
-          : payload.kind === 'apply' && writesInstructions(payload.documents);
+          ? payload.addsSecretReferences || payload.before?.takesRuntimeOffLogin === true
+          : payload.kind === 'apply' && (writesInstructions(payload.documents) || payload.takesRuntimeOffLogin);
       act = bracket?.open?.(kind, needsOwnConfirmation);
       await this.#assertCurrent(record);
       assertRequestLive(bracket);
@@ -1067,6 +1070,7 @@ export class FleetCatalogService {
       model: edit.model,
       payload: {
         kind: 'apply',
+        takesRuntimeOffLogin: takesRuntimeOffItsLogin(reading.model, edit.model, rename),
         plan,
         unreadable: reading.unreadable,
         holds: holdsKey(held.budgetHolds),
@@ -1199,9 +1203,58 @@ export class FleetCatalogService {
       Object.keys(change.switchRuntimes ?? {}).length > 0 ||
       (change.removeRuntimes?.length ?? 0) > 0 ||
       change.defaultRuntime !== undefined;
-    if (moves) return await this.#stagePlan(reading, change);
+    if (moves) {
+      await this.#refuseUnusableTargets(change);
+      return await this.#stagePlan(reading, change);
+    }
     await this.#derive(reading, change);
     return undefined;
+  }
+
+  /**
+   * A runtime moved to a login that is switched off or needs a sign-in would launch with nothing to run on, so the
+   * move is refused, in a sentence, before anything is written. A login this list cannot show is left to the plan.
+   */
+  async #refuseUnusableTargets(change: LoginRemoval): Promise<void> {
+    const targets = [...new Set(Object.values(change.switchRuntimes ?? {}))];
+    if (targets.length === 0) return;
+    const logins = (await this.deps.credentials.list()).logins;
+    const from = logins.find(candidate => candidate.id === change.id);
+    for (const to of targets) {
+      const login = logins.find(candidate => candidate.id === to);
+      if (login === undefined) continue;
+      // The same kind: both sign-ins, or both keys made from the same preset. Another company's list of models can differ.
+      const keys = [from, login].filter(each => each?.store === 'environment');
+      const presets = keys.map(each => each?.environment?.preset?.id);
+      const sameKind =
+        from === undefined ||
+        keys.length === 0 ||
+        (keys.length === 2 && presets[0] !== undefined && presets[0] === presets[1]);
+      if (!sameKind) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} is from another company, so its models can differ. Pick a login of the same kind, or remove the runtime with this one.`,
+        );
+      }
+      if (login.disabled !== undefined) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} is switched off. Pick a login that is on, or switch it on first.`,
+        );
+      }
+      if (keyRefused(login)) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `the company refused the key of login ${to}. Give it a new key first, or pick another login.`,
+        );
+      }
+      if (login.status.word === 'needs_sign_in') {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} needs a sign-in. Sign it in first, or pick a login that is ready.`,
+        );
+      }
+    }
   }
 
   /** The catalogue rows of the runtimes on the login, read from the model as the change leaves it (a switch-off shows as blocked). */
