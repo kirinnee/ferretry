@@ -53,9 +53,9 @@ const server = Bun.serve({
     const compaction = /detailed summary of the conversation|create a detailed summary/i.test(lastMsgText) && !nested;
     let kind = 'plain'; let command = ''; let reply = `REPLY(${/MK-\w+/.exec(prompt)?.[0] ?? 'none'})`;
     if (!stream) { reqs.push({ at: Date.now(), nested, k, kind: 'side', n: msgs.length, first: firstText.slice(0, 30), prompt: '', stream }); return Response.json({ ...message, content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' }); }
-    if (nested) { kind = 'nested'; reply = 'NESTED-HI'; }
+    if (nested) { kind = 'nested'; reply = 'NESTED-HI'; if (process.env.UT_NESTLONG === '1' && k < 2) command = k === 0 ? 'echo NL-STEP1-START; sleep 35; echo NL-STEP1-END' : 'echo NL-STEP2-START; sleep 35; echo NL-STEP2-END'; }
     else if (compaction) { kind = 'compact'; reply = '<analysis>none</analysis><summary>SYNTHETIC-SUMMARY</summary>'; }
-    else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
+    else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" ' + (process.env.UT_NESTLONG === '1' ? '--permission-mode bypassPermissions ' : '') + '< /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
     else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
     else if (/SHELLCHK/.test(prompt)) { kind = 'SHELLCHK'; if (k === 0) command = 'echo "PATHFULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; echo "SHELLCHK program=$(command -v hello || echo MISSING) fy=$(command -v fy || echo MISSING) PATH-FULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; timeout 30 fy signal done "shell check ok" >> ' + process.env.UT_ROOT + '/marker-shell 2>&1; echo "SIGNAL-EXIT=$?" >> ' + process.env.UT_ROOT + '/marker-shell'; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
@@ -196,7 +196,7 @@ if (ROWS.includes('r10')) {
   const samples: { t: number; state: string; nestedSeen: boolean; k: number }[] = [];
   const nestedAt = (): number[] => reqs.filter(r => r.nested).map(r => r.at);
   let announced = false;
-  for (let i = 0; i < 75; i++) {
+  for (let i = 0; i < 110; i++) {
     const r = await record(id);
     const outer = reqs.filter(q => !q.nested && q.kind === 'NEST' && q.at >= t0);
     const lastOuter = outer[outer.length - 1];
