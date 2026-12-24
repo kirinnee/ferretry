@@ -507,25 +507,12 @@ const WIDE_SAY =
   'a fixed width over 360 px scrolls sideways on a phone. Use a percentage, `max-width`, or `min(100%, 360px)`';
 
 const FUNCTION_INSTEAD: Readonly<Record<string, string>> = {
-  translate3d: 'use `translate(x, y)`',
-  translatez: 'use `translate(x, y)`',
-  rotatex: 'use `rotate(deg)`',
-  rotatey: 'use `rotate(deg)`',
-  rotatez: 'use `rotate(deg)`',
-  rotate3d: 'use `rotate(deg)`',
-  scale3d: 'use `scale(n)`',
-  scalez: 'use `scale(n)`',
-  perspective: 'use `scale(n)` and `translate(x, y)`',
-  matrix: 'use `translate`, `rotate` and `scale`',
-  matrix3d: 'use `translate`, `rotate` and `scale`',
-  env: 'use a plain length',
   attr: 'use a plain value',
   counter: 'write the number into the HTML',
   'image-set': 'there are no pictures from an address: use a gradient or SVG shapes',
   src: 'there are no pictures from an address: use a gradient or SVG shapes',
   element: 'use a gradient or SVG shapes',
   paint: 'use a gradient or SVG shapes',
-  linear: 'use `cubic-bezier(...)` or `steps(...)`',
 };
 
 const BODY = /\{([^{}]*)\}/gu;

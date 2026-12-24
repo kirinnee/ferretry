@@ -35,7 +35,7 @@ const CASES: Readonly<Record<FaceCheckRule, string>> = {
     'face(() => \'<svg><circle fill="url(https://example.test/a)"/><button data-open="1">needs-you</button></svg>\')',
   ),
   'css-at-rule': face(GOOD, '@import "x.css";'),
-  'css-function': face(GOOD, 'main { transform: translate3d(0, 0, 0) }'),
+  'css-function': face(GOOD, 'main { content: attr(data-x) }'),
   'css-url': face(GOOD, 'main { background: url(#sky) }'),
   'no-needs-you': face('face(() => \'<main><button data-open="1">x</button></main>\')'),
   'no-press': face("face(() => '<main>needs-you</main>')"),
