@@ -87,7 +87,7 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
 
 /** What the holder of a task that could not start reads: why it waits, and how it starts later (nothing retries by itself). */
 export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
-  `${formatTaskRef(task)} stays in New: ${why}. Start it (the Start button, or \`fy new --task ${formatTaskRef(task)} …\`) once what it waits for is finished.`;
+  `${formatTaskRef(task)} stays in New: ${why}. Start it with \`fy new --task ${formatTaskRef(task)} …\` once what it waits for is finished.`;
 
 /** Why a start or claim on an UNTRIAGED `task` is held (his ask nobody triaged, above it or itself), else `undefined`. */
 export const holdSentence = (task: Task, chain: readonly Task[]): string | undefined => {

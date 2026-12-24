@@ -370,7 +370,7 @@ describe('the tasks a helper holds under his ask start after every triage of it'
     expect(told).toHaveLength(1);
     expect(told[0]).toContain('helper|F2|&F2 stays in New');
     expect(told[0]).toContain('cannot start work while it waits on &F3');
-    expect(told[0]).toContain('Start it (the Start button');
+    expect(told[0]).toContain('Start it with `fy new --task &F2 …`');
     const all = new Map([stored(world, F1), child].map(each => [each.id, each] as const));
     expect(
       heldInNew(
