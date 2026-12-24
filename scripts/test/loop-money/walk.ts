@@ -369,8 +369,18 @@ async function main() {
       ]) {
         // Keep this proof below the usual amount; tightening the temporary day setting comes after its approved start.
         if (phase.version === 3) await projectLimit(4);
-        const held = await taskView(task);
-        assert(held.work.ownerHold?.ask, 'the stopped task must have its owner hold');
+        // The Board's hold follows the stop through its outbox (a look every 15 s): wait for it, and say how long it took.
+        const holdSince = Date.now();
+        const held = await until(
+          async () => {
+            const view = await taskView(task);
+            return view.work.ownerHold?.ask === undefined ? undefined : view;
+          },
+          `the stopped task's owner hold (generation ${phase.version - 1})`,
+        );
+        console.log(
+          `   The owner hold of generation ${phase.version - 1} stood ${((Date.now() - holdSince) / 1000).toFixed(1)} s after it was first looked for.`,
+        );
         await ok('POST', `/v1/board/tasks/${task}/hold`, { ask: held.work.ownerHold.ask, choice: 'new-spec' });
         await ok('POST', `/v1/board/tasks/${task}/supersede`, {
           words: 'Allow another invented generation while preserving day spend.',
@@ -495,6 +505,12 @@ async function main() {
             `SELECT state FROM round_runs WHERE task = '${id}' AND generation = ${generation}`,
           )
         )[0]?.state;
+      // Every earlier builder's spend is read before another task starts: a start the money door cannot yet price is refused for good.
+      await priced(
+        (await w.sql<{ ferret: string }>("SELECT DISTINCT ferret FROM round_roles WHERE role = 'builder'")).map(
+          row => row.ferret,
+        ),
+      );
       const held = await extraTask('Held Raise Witness', 1);
       const heldStart = await startExtra(held);
       const dayBefore = (await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay as number;
@@ -506,7 +522,24 @@ async function main() {
       });
       assert.equal((await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay, 4);
       assert((await heldStart.send()).status < 300, 'after the confirm the raised day limit lets the run start');
-      const liveBuilder = await builderOf(held);
+      const liveBuilder = await builderOf(held).catch(async error => {
+        for (const table of ['round_runs', 'round_roles', 'round_money_runs', 'round_money_members'])
+          console.error(table, JSON.stringify(await w.sql(`SELECT * FROM ${table} WHERE task = '${held}'`)));
+        console.error(
+          'ferrets',
+          JSON.stringify(
+            (await ok('GET', '/v1/ferrets')).ferrets?.map((row: { id: string; state: string; loopRun?: unknown }) => [
+              row.id,
+              row.state,
+              row.loopRun,
+            ]),
+          ),
+        );
+        const page = (await w.call('GET', `/v1/ferrets/${WITNESS_LEAD}/sends`)).text;
+        const at = page.indexOf(`round:${held}:g1:1:v0:refused`);
+        console.error('refusal', at < 0 ? 'not in the ledger page' : page.slice(Math.max(0, at - 200), at + 1200));
+        throw error;
+      });
       await w.appendSpend(liveBuilder, 0);
       await priced([liveBuilder]);
       await w.appendSpend(liveBuilder, 300_000);
@@ -558,8 +591,10 @@ async function main() {
         async () => ((await ferret(answeredBuilder)).state === 'stopped' ? true : undefined),
         'the money stop of the builder',
       );
-      const answeredHold = (await taskView(answered)).work.ownerHold?.ask as string | undefined;
-      assert(answeredHold, 'the stopped task must have its owner hold');
+      const answeredHold = await until(
+        async () => ((await taskView(answered)).work.ownerHold?.ask as string | undefined) ?? undefined,
+        'the stopped task to have its owner hold',
+      );
       await ok('POST', `/v1/board/tasks/${answered}/hold`, {
         ask: answeredHold,
         choice: 'more-rounds',
@@ -584,6 +619,50 @@ async function main() {
       assert(directStart.status >= 400 && /money|\$/u.test(directStart.text), directStart.text);
       console.log(
         `11. Board More rounds answered before any money: item A${answeredItem.id} stays open, the run is still money-held (${stillHeld?.sentence ?? 'no sentence'}), and a direct start is refused: ${directStart.text.slice(0, 120)}`,
+      );
+      // 12 (T1): the owner's Go on on a stalled task: the lead must be told to start the rounds again.
+      const goOn = await extraTask('Go On Witness', 3);
+      await priced([answeredBuilder]); // its spend is read before another task may start
+      const goOnFirst = await (await startExtra(goOn)).send();
+      assert(
+        goOnFirst.status < 300,
+        `the Go on witness starts under the raised day limit: ${goOnFirst.status} ${goOnFirst.text}`,
+      );
+      const goOnBuilder = await builderOf(goOn);
+      await w.appendSpend(goOnBuilder, 0);
+      await priced([goOnBuilder]);
+      await projectLimit(0.01); // tightening is at once: today's spend is already above it, so the day limit stops the run
+      await until(
+        async () => ((await ferret(goOnBuilder)).state === 'stopped' ? true : undefined),
+        'the day stop of the Go on witness',
+      );
+      await until(
+        async () => ((await taskView(goOn)).work.ownerHold?.ask === undefined ? undefined : true),
+        'the stopped Go on witness to have its owner hold',
+      );
+      await projectLimit(40);
+      const goOnKey = (
+        await w.sql<{ stop_key: string }>(
+          `SELECT stop_key FROM round_money_runs WHERE task = '${goOn}' AND generation = 1`,
+        )
+      )[0]?.stop_key;
+      assert(goOnKey, 'the Go on witness keeps its durable money stop');
+      const goOnChoice = await until(async () => {
+        const recovery = MoneyRecoverySchema.parse(
+          await person('GET', `/v1/rounds/money-stops/${encodeURIComponent(goOnKey)}`),
+        );
+        const current = recovery.runs.find(run => run.task === goOn);
+        return current?.money?.allowAvailable === true && current.continuation?.kind === 'hold' ? current : undefined;
+      }, 'the Go on witness to offer its held-task continuation');
+      await continueMoneyRun(cardClient, moneyPress(goOnChoice, 'Go on with the invented work.'));
+      const goOnSend = `loops.money-ended:${goOn}:g1:work:${WITNESS_LEAD}`;
+      const goOnSent = await until(async () => {
+        const page = await w.call('GET', `/v1/ferrets/${WITNESS_LEAD}/sends`);
+        return page.text.includes(goOnSend) ? page.text : undefined;
+      }, `the lead's conversation to hold ${goOnSend}`);
+      assert.equal(await runStateOf(goOn, 2), undefined, 'the lead starts the rounds again, not the app');
+      console.log(
+        `12. Go on on the stalled ${goOn}: the money was allowed and the Board moved the task back to work, then the lead was told to start again (send ${goOnSend}); no run was started by anything else. The ledger page ${goOnSent.includes(`round start ${goOn}`) ? 'carries' : 'does not carry'} the words.`,
       );
       const outsideMade = await ok('POST', '/v1/ferrets', { folder: w.work(), runtime: 'claude-default' });
       const outside = outsideMade.id as string;

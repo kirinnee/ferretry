@@ -39,6 +39,7 @@ import type { RoundMoneySource } from '@ferretry/plugin-board/contract';
 import { MoneyStore } from './money-store.ts';
 import { MoneyService } from './money-service.ts';
 import { moneyViews } from './money-view.ts';
+import { moneyContinuation } from '../items/money-continuation.ts';
 import { moneyItems } from '../items/money-items.ts';
 import { moneyRecovery } from './money-recovery.ts';
 
@@ -101,11 +102,14 @@ export function buildRounds(input: {
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
     project: project => kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project),
   });
+  const wake = wakeAdapter(input.conversation, warn);
   let recovery: ReturnType<typeof moneyRecovery>;
+  let continuation: ReturnType<typeof moneyContinuation>;
   const items = moneyItems({
     asks: input.asks,
     displayZone: () => input.usage?.()?.reportedTimeZone(),
     recoveryPending: key => recovery.pending(key),
+    continuation: key => continuation(key),
   });
   let runner: RoundRunner;
   const moneyStore = new MoneyStore(input.store, input.db);
@@ -125,6 +129,13 @@ export function buildRounds(input: {
     warn,
   });
   recovery = moneyRecovery({ money, store: moneyStore, runs, board, ferrets: input.ferrets });
+  continuation = moneyContinuation({
+    store: moneyStore,
+    runs,
+    board,
+    tell: wake.send,
+    leadStanding: ferret => ferrets.leadStanding(ferret),
+  });
   runner = new RoundRunner({
     money,
     rounds: input.rounds,
@@ -135,7 +146,7 @@ export function buildRounds(input: {
     git,
     ci,
     commands,
-    wake: wakeAdapter(input.conversation, warn),
+    wake,
     limits,
     nowMs: () => kernel.clock.nowMs(),
     warn,

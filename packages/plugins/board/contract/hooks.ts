@@ -59,8 +59,6 @@ export interface RoundRolesSource {
 
 /** Every live round ferret, by task: contributed by the round runner and read afresh by each planning tick. */
 export const RoundRoles = defineHook('board.round-roles', { mode: 'contribute', item: z.custom<RoundRolesSource>() });
-/** What Board DECLARES for a make task's rounds, and Loops contributes: the live ferrets of its roles and the money its plan may allow. */
-export const ROUND_OFFERS = [{ hook: RoundRoles }, { hook: RoundMoney }] as const;
 
 /**
  * WHAT THE SCHEDULER ASKS OF THE ONE WHO RUNS A TASK'S WORK, when no single ferret does (a make task runs rounds, a watch task a
@@ -101,3 +99,5 @@ export const WorkDispatch = defineHook('board.work-dispatch', {
   mode: 'contribute',
   item: z.custom<WorkDispatchTaker>(),
 });
+/** What Board DECLARES for a make task's rounds, and Loops contributes: its live ferrets, the scheduler's orders and the money its plan may allow. */
+export const ROUND_OFFERS = [{ hook: RoundRoles }, { hook: WorkDispatch }, { hook: RoundMoney }] as const;

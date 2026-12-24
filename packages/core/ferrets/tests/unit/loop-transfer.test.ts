@@ -67,3 +67,38 @@ test('carried and restored stamps choose active over ended, and ended over none'
   for (const changed of [{ task: 'F13' }, { generation: 2 }, { home: 'home-b' }])
     expect(() => stricterLoopStamp(active, { ...active, ...changed })).toThrow('different runs');
 });
+
+test('a moved ferret with no stamp file carries its record’s run as the one whole file, home included', async () => {
+  const bare = { id, folder: '/work', loopRun: { task: 'F12', generation: 2 } } as unknown as FerretRecord;
+  const bytes = await loopTransferBytes(
+    { read: async () => ({ ok: true, value: undefined }) } as never,
+    bare,
+    () => 'here',
+  );
+  const read = readTransferredLoopStamp(bytes as Uint8Array);
+  expect(read).toMatchObject({ task: 'F12', generation: 2, home: 'here', state: 'active' });
+  expect(() => readTransferredLoopStamp(new Uint8Array(2048))).toThrow('too large');
+});
+
+test('a moved ferret’s stamp file is carried whole when it is active, nothing when it ended, and a damaged one is refused', async () => {
+  const bare = { id, folder: '/work' } as unknown as FerretRecord;
+  const stateOf = (value: unknown) =>
+    ({
+      version: async () => 'v1',
+      read: async () => (value === undefined ? { ok: false } : { ok: true, value }),
+    }) as never;
+  const active = await loopTransferBytes(
+    stateOf({ state: 'active', task: 'F12', generation: 1, home: 'h' }),
+    bare,
+    () => 'x',
+  );
+  expect(readTransferredLoopStamp(active as Uint8Array)).toMatchObject({ task: 'F12', home: 'h', state: 'active' });
+  expect(await loopTransferBytes(stateOf({ state: 'ended', home: 'h' }), bare, () => 'x')).toBeUndefined();
+  await expect(loopTransferBytes(stateOf(undefined), bare, () => 'x')).rejects.toThrow('run mark is damaged');
+  await expect(loopTransferBytes(stateOf(undefined), { ...bare, loopRunUnreadable: true }, () => 'x')).rejects.toThrow(
+    'run mark is damaged',
+  );
+  expect(
+    await loopTransferBytes({ read: async () => ({ ok: true, value: undefined }) } as never, bare, () => 'x'),
+  ).toBeUndefined();
+});

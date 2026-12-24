@@ -8,6 +8,8 @@ export function moneyItems(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;
   readonly displayZone: () => string | undefined;
   readonly recoveryPending?: (key: string) => Promise<boolean>;
+  /** After the owner answered: tells the ferrets of the stop's tasks what follows; `false` while somebody could not be told yet (the item stays open). */
+  readonly continuation?: (key: string) => Promise<boolean>;
 }): { reconcile(stops: readonly MoneyStop[]): Promise<void> } {
   return {
     reconcile: async stops => {
@@ -63,6 +65,11 @@ export function moneyItems(input: {
       const open = await asks.find({ keyPrefix: 'loops.money:', state: ['open'], limit: 100 });
       for (const item of open.rows) {
         const full = await asks.show(item.id);
+        if (
+          full?.raiseKey !== undefined &&
+          !(await (input.continuation?.(full.raiseKey.slice('loops.money:'.length)) ?? true))
+        )
+          continue;
         if (
           full?.raiseKey !== undefined &&
           !(input.recoveryPending === undefined
