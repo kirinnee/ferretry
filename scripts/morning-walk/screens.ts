@@ -7641,6 +7641,84 @@ async function s68(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S69 TRAIN F F5 (4676): Insights 'Running now': new spend within about 6 s (also with 10 ferrets); an idle page asks no more than before ──
+async function s69(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S69',
+    'TRAIN F F5 4676: Insights Running now follows new spend within about 6 s (with N ferrets); how many requests an idle Insights page makes in a minute',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const n = Math.max(1, Number(process.env.MW_S69_N ?? '3'));
+      const ids: string[] = [];
+      for (let i = 0; i < n; i += 1) {
+        try {
+          ids.push(await newFerret(rig, m, `Spender${String(i + 1)}`, 'Say hello.'));
+        } catch (error) {
+          api.notSeen(`ferret ${String(i + 1)} did not start: ${String(error).slice(0, 160)}`);
+        }
+      }
+      api.seen(`${String(ids.length)} of ${String(n)} ferrets started`);
+      await sleep(15_000);
+      const p = w.desk;
+      const hits: { at: number; url: string }[] = [];
+      p.page.on('request', req => {
+        const u = req.url();
+        if (u.includes('/v1/'))
+          hits.push({ at: Date.now(), url: u.replace(/^https?:\/\/[^/]+/u, '').replace(/\?.*$/u, '') });
+      });
+      await go(p, m, 'insights', 4000);
+      const run = p.page.getByText(/Running now/u).first();
+      if ((await run.count().catch(() => 0)) === 0) {
+        api.notSeen(`[${p.tag}] no 'Running now' line on the Insights page: ${flat(await bodyText(p)).slice(0, 260)}`);
+        return;
+      }
+      const line = async (): Promise<string> =>
+        flat(
+          await run
+            .locator('xpath=ancestor::*[self::div or self::section][1]')
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, 260);
+      api.seen(`[${p.tag}] Running now at the start: ${await line()}`);
+      // IDLE: nothing moves; how many daemon requests does the open page make in 60 s?
+      const idleFrom = Date.now();
+      await sleep(60_000);
+      const idle = hits.filter(h => h.at >= idleFrom);
+      const groups = new Map<string, number>();
+      for (const h of idle) groups.set(h.url, (groups.get(h.url) ?? 0) + 1);
+      api.seen(
+        `[${p.tag}] IDLE 60 s with ${String(ids.length)} ferret(s) idle: ${String(idle.length)} daemon requests; by path: ${JSON.stringify([...groups.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8))}`,
+      );
+      // BUSY: every ferret works for ~45 s: how soon does the line follow, and how often?
+      const t0 = Date.now();
+      for (const id of ids) await rig.sayAs(m, id, 'WORK: 45');
+      const seenLines: { at: number; text: string }[] = [{ at: Date.now() - t0, text: await line() }];
+      while (Date.now() - t0 < 50_000) {
+        await sleep(500);
+        const text = await line();
+        if (text !== seenLines[seenLines.length - 1]?.text) seenLines.push({ at: Date.now() - t0, text });
+      }
+      const changes = seenLines.slice(1).map(x => x.at);
+      const gaps = changes.map((at, i) => at - (i === 0 ? 0 : (changes[i - 1] ?? 0)));
+      api.seen(
+        `[${p.tag}] BUSY 50 s with ${String(ids.length)} ferret(s): the line changed ${String(changes.length)} times; first change after ${String(changes[0] ?? -1)} ms; longest wait between changes ${String(Math.max(0, ...gaps))} ms; changes at (ms): ${changes.join(', ')}`,
+      );
+      api.seen(`[${p.tag}] first and last line: ${seenLines[0]?.text} => ${seenLines[seenLines.length - 1]?.text}`);
+      const busy = hits.filter(h => h.at >= t0 && h.url.includes('/v1/usage'));
+      api.seen(`[${p.tag}] usage requests while busy (50 s): ${String(busy.length)}`);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const file = join(
+        dir,
+        `${(process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10)}-F5-running-now-${String(ids.length)}-1280.jpg`,
+      );
+      await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+      api.picture(file);
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -7689,6 +7767,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S66')) await s66(rig, w);
     if (only?.includes('S67')) await s67(rig, w);
     if (only?.includes('S68')) await s68(rig, w);
+    if (only?.includes('S69')) await s69(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7738,6 +7817,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S66')) await s66(rig, w);
     if (only?.includes('S67')) await s67(rig, w);
     if (only?.includes('S68')) await s68(rig, w);
+    if (only?.includes('S69')) await s69(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
