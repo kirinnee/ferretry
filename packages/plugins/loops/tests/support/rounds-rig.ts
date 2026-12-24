@@ -30,7 +30,7 @@ export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
   /** The owner's words the Board says the task comes from. */
-  words: OwnerWords = { wish: undefined, part: undefined };
+  words: OwnerWords = { wish: undefined, part: undefined, unread: undefined };
   head: Result<string, string> = ok(HEAD_0);
   moved: { task: string; sha: string }[] = [];
   moveResult: { moved: true } | { moved: false; reason: string } = { moved: true };
