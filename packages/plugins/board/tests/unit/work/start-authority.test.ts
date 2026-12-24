@@ -95,9 +95,42 @@ describe('a plan approved by a limited device stays unstarted when the lead move
     expect(startAuthorityRefusal(historyAt(1, move(OWNER), yes))).toBe(NOT_STARTED_BY_ITSELF);
   });
 
-  test('the sentence says what really helps: the owner starts it from a device that may start ferrets', () => {
-    expect(NOT_STARTED_BY_ITSELF).toContain('Start a ferret on the task');
-    expect(NOT_STARTED_BY_ITSELF).toContain('moving it into work again');
+  test('the sentence says what really helps: the owner moves it into work from a device that may start ferrets', () => {
+    expect(NOT_STARTED_BY_ITSELF).toContain('fy task stage <task> work');
+    expect(NOT_STARTED_BY_ITSELF).toContain('`parked` first');
+    expect(NOT_STARTED_BY_ITSELF).toStartWith('approved or moved from a device');
+  });
+
+  test('a plan whose yes is not among the events read reads as held, never as full; only a later move by the owner lifts it', () => {
+    const approvedBy = { via: 'owner', at: NOW, by: 'owner' };
+    const stands = (...events: Parameters<typeof history>): ReturnType<typeof history> =>
+      ({
+        ...history(...events),
+        work: { kind: 'make', stage: 'work', spec: { version: 3, approved: approvedBy } },
+      }) as never;
+    const move = (actor: unknown) => ({ actor, type: 'staged', to: 'work' });
+    // The newest events read are only moves and notes: the yes itself fell off.
+    expect(yesIsFromLimitedDevice(stands(move(FERRET)))).toBe(true);
+    expect(startAuthorityRefusal(stands(move(FERRET)))).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(stands(move(FERRET), move(OWNER)))).toBeUndefined();
+    // A plan the lead approved, or one that needed no yes, is not held.
+    for (const via of ['lead', 'none']) {
+      const other = {
+        ...stands(move(FERRET)),
+        work: { kind: 'make', stage: 'work', spec: { version: 3, approved: { via, at: NOW } } },
+      };
+      expect(yesIsFromLimitedDevice(other as never)).toBe(false);
+    }
+  });
+
+  test('the order of the events decides, by their number and not by who moved: a move before the yes does not lift it, one after does', () => {
+    const yes = { actor: LIMITED, type: 'spec-approved', version: 1 };
+    const move = (actor: unknown) => ({ actor, type: 'staged', to: 'work' });
+    expect(yesIsFromLimitedDevice(historyAt(1, move(OWNER), yes))).toBe(true);
+    expect(yesIsFromLimitedDevice(historyAt(1, move(OWNER), yes, move(FERRET)))).toBe(true);
+    expect(yesIsFromLimitedDevice(historyAt(1, move(OWNER), yes, move(OWNER)))).toBe(false);
+    // "More rounds" on a stopped task is the owner's move into work again, so it counts like any other.
+    expect(yesIsFromLimitedDevice(historyAt(1, yes, move(DAEMON), move(OWNER)))).toBe(false);
   });
 
   test('the check the lead’s words use says the same: true for the limited yes of the version that stands, false for the others', () => {

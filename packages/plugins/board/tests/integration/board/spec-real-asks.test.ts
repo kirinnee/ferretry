@@ -629,7 +629,9 @@ describe('a yes from a device: the plan is approved, and the start follows only 
     await change.drain();
     const changed = change.world.store.cards.get(id(94));
     expect(changed?.work?.stage).toBe('spec');
-    expect(changed?.history.filter(event => event.type === 'note')).toHaveLength(1);
+    const notes = changed?.history.filter(event => event.type === 'note') ?? [];
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.actor).toEqual({ kind: 'owner', via: 'limited-device' });
     expect(changed?.history.some(event => event.type === 'spec-approved')).toBe(false);
 
     const later = await rigged([{ id: id(95), askedBy: 'person' }]);
@@ -638,6 +640,10 @@ describe('a yes from a device: the plan is approved, and the start follows only 
     await later.drain();
     const parked = later.world.store.cards.get(id(95));
     expect(parked?.work?.stage).toBe('parked');
+    expect(parked?.history.find(event => event.type === 'staged' && event.to === 'parked')?.actor).toEqual({
+      kind: 'owner',
+      via: 'limited-device',
+    });
     expect(parked?.history.some(event => event.type === 'spec-approved')).toBe(false);
   });
 });

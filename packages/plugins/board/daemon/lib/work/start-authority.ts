@@ -16,7 +16,7 @@ import type { Task } from '../../../contract/index.ts';
  * the owner reads it (the agenda and the task page).
  */
 export const NOT_STARTED_BY_ITSELF =
-  'approved from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself. The owner starts it from a device that may start ferrets (Start a ferret on the task) or by moving it into work again from one';
+  'approved or moved from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself. The owner starts it by moving it into work from a device that may start ferrets (`fy task stage <task> work`; if it already stands there, `parked` first)';
 
 /** What the start rule reads of a task: its history and the version of the plan that stands. */
 export type StartAuthorityTask = Pick<Task, 'history' | 'id'> & { readonly work?: Task['work'] };
@@ -30,20 +30,24 @@ export type StartAuthorityTask = Pick<Task, 'history' | 'id'> & { readonly work?
 export function yesIsFromLimitedDevice(task: StartAuthorityTask): boolean {
   const version = task.work?.spec?.version;
   if (version === undefined) return false;
-  const history = [...task.history];
-  const at = history.map(event => event.type === 'spec-approved' && event.version === version).lastIndexOf(true);
-  const approved = history[at];
-  if (approved === undefined || approved.actor.kind !== 'owner' || approved.actor.via !== 'limited-device')
-    return false;
-  return !history
-    .slice(at + 1)
-    .some(
-      event =>
-        event.type === 'staged' &&
-        event.to === 'work' &&
-        event.actor.kind === 'owner' &&
-        event.actor.via !== 'limited-device',
-    );
+  const approved = [...task.history]
+    .reverse()
+    .find(event => event.type === 'spec-approved' && event.version === version);
+  // The yes of the version that stands is not among the events read (a task is read with its newest events of the kinds that count, so an
+  // old one can fall off): a plan with the owner's yes whose event is not found reads as held, never as a full device's yes. Only a later
+  // move by the owner can lift it, as below.
+  const heldWhenNotFound = approved === undefined && task.work?.spec?.approved?.via === 'owner';
+  const limited = approved !== undefined && approved.actor.kind === 'owner' && approved.actor.via === 'limited-device';
+  if (!limited && !heldWhenNotFound) return false;
+  const after = approved?.seq ?? 0;
+  return !task.history.some(
+    event =>
+      event.seq > after &&
+      event.type === 'staged' &&
+      event.to === 'work' &&
+      event.actor.kind === 'owner' &&
+      event.actor.via !== 'limited-device',
+  );
 }
 
 /**
