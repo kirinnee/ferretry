@@ -57,6 +57,8 @@ export interface StartOnTaskPorts {
    * stacked on with where its PR goes once that one merged. Absent, or an unreadable section, tells the ferret nothing.
    */
   mergeTargetOf?(id: TaskId): Promise<{ readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] }>;
+  /** Why the task stays in New once a ferret holds it (the one sentence of the Work rules), else `undefined`. */
+  heldIn?(id: TaskId): Promise<string | undefined>;
   /** The folder the task's project is registered at; `undefined` for a project with none (Unfiled). */
   folderOf(task: TaskView): Promise<string | undefined>;
   /** Every ferret that is alive on this machine, with the task it is working on (`null`: none). */
@@ -156,6 +158,7 @@ export function startOnTaskBrief(
   task: TaskView,
   bin: string,
   target: { readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] } = { repos: [], stacked: [] },
+  held?: string,
 ): string {
   const ref = formatTaskRef(task);
   return [
@@ -174,7 +177,9 @@ export function startOnTaskBrief(
     focusTaskBrief(task),
     ...mergeTargetBrief(target.repos, target.stacked),
     '',
-    `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
+    held !== undefined
+      ? `The daemon assigned ${ref} to you; it stays in New and nothing moves it yet. ${held} \`${bin} task note\` adds progress.`
+      : `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
   ].join('\n');
 }
 
@@ -217,7 +222,7 @@ export async function startOnTask(
         card: task,
         folder,
         name: task.title,
-        prompt: startOnTaskBrief(task, ports.bin, await ports.mergeTargetOf?.(id)),
+        prompt: startOnTaskBrief(task, ports.bin, await ports.mergeTargetOf?.(id), await ports.heldIn?.(id)),
       });
     } catch (error) {
       if (error instanceof TaskStartRefused)
