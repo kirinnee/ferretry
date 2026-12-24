@@ -89,6 +89,35 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       if (request.method === 'GET') return Response.json({ data: [], has_more: false });
       const text = await request.text();
       if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
+      // MW_LIMIT=1: this login is "at its limit": every message the program sends is refused the way Anthropic refuses a subscription at its limit
+      // (429 + the unified rate-limit headers; the reset is MW_LIMIT_RESET_S seconds from now, one hour by default). Made-up words only.
+      if (process.env.MW_LIMIT === '1' && url.pathname.endsWith('/messages')) {
+        const reset = Math.floor(Date.now() / 1000) + Number(process.env.MW_LIMIT_RESET_S ?? '3600');
+        return new Response(
+          JSON.stringify({
+            type: 'error',
+            error: {
+              type: 'rate_limit_error',
+              message: 'Number of request tokens has exceeded your per-minute rate limit',
+            },
+          }),
+          {
+            status: 429,
+            headers: {
+              'content-type': 'application/json',
+              'anthropic-ratelimit-unified-status': 'rejected',
+              'anthropic-ratelimit-unified-reset': String(reset),
+              'anthropic-ratelimit-unified-representative-claim': 'five_hour',
+              'anthropic-ratelimit-unified-5h-status': 'rejected',
+              'anthropic-ratelimit-unified-5h-reset': String(reset),
+              'anthropic-ratelimit-unified-5h-utilization': '1',
+              'anthropic-ratelimit-unified-overage-status': 'rejected',
+              'anthropic-ratelimit-unified-overage-disabled-reason': 'org_level_disabled',
+              'retry-after': '3600',
+            },
+          },
+        );
+      }
       const body = (() => {
         try {
           return JSON.parse(text) as {
@@ -226,7 +255,10 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
     env: {
       ...process.env,
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${String(modelServer.port)}`,
-      ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN ?? 'made-up-key',
+      // a login that is a subscription (a made-up OAuth token) is drawn by the program as a subscriber: no API key beside it
+      ...(process.env.CLAUDE_CODE_OAUTH_TOKEN === undefined
+        ? { ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN ?? 'made-up-key' }
+        : {}),
     },
   });
   realChild.on('close', code => process.exit(code ?? 0));
