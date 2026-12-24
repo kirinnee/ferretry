@@ -238,9 +238,21 @@ describe('the stamped page', () => {
     // The doc shows the SAME line.
     expect(docLines).toContain(nixUpdateWithCopy(entry));
     expect(docLines).toContain(nixBackToCopy(entry));
-    expect(docLines).toContain(
-      'The last line the script prints is "done" with what is true, or "NOT done". If you see neither, nothing was done.',
-    );
+    for (const sentence of [
+      'It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.',
+      'It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.',
+      'The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.',
+      '- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.',
+      '- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.',
+      'Your folder is somewhere else: run `export FY_HOME=<that folder>` first.',
+      'Linux only. On a Mac the script refuses.',
+    ])
+      expect(docLines).toContain(sentence);
+    // No marker, no stand-in sentence left in the public document.
+    const doc = docLines.join('\n');
+    expect(doc).not.toContain('going-back-lines');
+    expect(doc).not.toContain('Tested commands for this do not stand here yet');
+    expect(doc).not.toContain('"NOT done"');
   });
 
   it('accepts only a safe profile entry name in the update line', () => {
