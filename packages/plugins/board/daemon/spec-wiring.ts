@@ -59,8 +59,18 @@ export interface SpecWiringPorts {
 }
 
 const OWNER = { kind: 'owner' } as const;
-/** The computer's own key proves nobody: a ferret that leaves its credential out answers as `host` too. The board's routes record it the same way. */
-const ownerOf = (by: string): BoardCaller => (by === 'host' ? { kind: 'owner', via: 'admin-token' } : OWNER);
+const LIMITED_OWNER = { kind: 'owner', via: 'limited-device' } as const;
+
+/**
+ * The actor a committed owner answer writes as. A paired device is the owner only when Asks recorded that it held `fleet.configure` as it answered
+ * (`mayStartFerrets`). A device that did not, or whose right Asks did not know (an answer from before the mark), is the owner via a limited device:
+ * the yes still approves the plan, but nothing starts by itself on it. The computer's own key proves nobody (a ferret that leaves its credential out
+ * answers as `host` too), so it is recorded as the board's routes record it.
+ */
+const ownerOf = (answer: Pick<ApplyingAnswer, 'by' | 'mayStartFerrets'>): Extract<BoardCaller, { kind: 'owner' }> => {
+  if (answer.by === 'host') return { kind: 'owner', via: 'admin-token' };
+  return answer.mayStartFerrets === true ? OWNER : LIMITED_OWNER;
+};
 const SPEC_CHOICES: readonly string[] = [SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW];
 const AUTONOMY_CHOICES: readonly string[] = [AUTONOMY_OWN, AUTONOMY_ASK];
 
@@ -189,15 +199,15 @@ export function specWiring(wiring: SpecWiringPorts) {
     try {
       const choice = answer.answer.choice;
       if (choice === SPEC_APPROVE)
-        await service.approve(id, { version: spec.version }, ownerOf(answer.by), `board.spec-approve.${at}`);
+        await service.approve(id, { version: spec.version }, ownerOf(answer), `board.spec-approve.${at}`);
       else if (choice === SPEC_CHANGE)
         await service.change(
           id,
           { version: spec.version, text: answer.answer.text },
-          ownerOf(answer.by),
+          ownerOf(answer),
           `board.spec-change.${at}`,
         );
-      else await service.park(id, { version: spec.version }, ownerOf(answer.by), `board.spec-park.${at}`);
+      else await service.park(id, { version: spec.version }, ownerOf(answer), `board.spec-park.${at}`);
       return 'applied';
     } catch (error) {
       return failed(error);

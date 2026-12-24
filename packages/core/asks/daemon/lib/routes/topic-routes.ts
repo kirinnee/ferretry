@@ -29,7 +29,7 @@ import {
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
-import { actorId, refusal, requestIdOf } from './ask-routes.ts';
+import { actorId, answerMarkOf, refusal, requestIdOf } from './ask-routes.ts';
 
 type Call = CallContext;
 
@@ -209,6 +209,7 @@ export function topicRoutes(
       const { until } = await service.answerAgenda('asks', pathId(call) as never, body, {
         requestId: requestIdOf(call),
         by: actorId(call),
+        ...answerMarkOf(call),
       });
       return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
     }),

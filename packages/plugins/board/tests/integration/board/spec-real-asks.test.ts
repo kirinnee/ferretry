@@ -18,6 +18,8 @@ import {
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { entryOfKey } from '../../../daemon/adapters/asks.ts';
+import { actorOf } from '../../../daemon/lib/board/service.ts';
+import { startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, PROJECT } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
@@ -133,7 +135,8 @@ const rigged = async (
       machineId: world.ports.machineId,
       serial: world.ports.serial,
       valid: (task: never) => task,
-      actorOf: async () => ({ kind: 'owner' }) as never,
+      // The board's own rule for who a caller is recorded as, so an owner via a limited device keeps its mark in the history.
+      actorOf: async (caller: never) => (await actorOf(caller, world.ports.names)) as never,
     } as never,
     host: world.board,
     asks: view,
@@ -172,14 +175,20 @@ const rigged = async (
   );
   const drain = async (): Promise<number> => await feed.drain();
   /** The owner's reply to an agenda, as the app sends it: by the etag it read, and once per request id. */
-  const reply = async (agenda: string, choice: string, text?: string, requestId = crypto.randomUUID()) => {
+  const reply = async (
+    agenda: string,
+    choice: string,
+    text?: string,
+    requestId = crypto.randomUUID(),
+    who: { readonly by: string; readonly mayStartFerrets?: boolean } = { by: 'host' },
+  ) => {
     const read = await topics.readAgenda(agenda as never, { existing: false });
     if (read === undefined) throw new Error('no agenda');
     await topics.answerAgenda(
       'asks',
       agenda as never,
       { etag: read.etag, reply: { type: 'choice', choice, ...(text === undefined ? {} : { text }) } },
-      { requestId, by: 'host' },
+      { requestId, ...who },
     );
   };
   const agendas = async () => {
@@ -559,6 +568,54 @@ describe('Approve in place, over the real board and the real Asks', () => {
     expect(refusal).toContain('has no spec waiting for a yes');
     expect(world.store.cards.get(id(23))?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
   });
+});
+
+// Its own Asks database: a ferret may hold only so many open asks, and every other case here reads the whole answers feed from the start.
+describe('a yes from a device: the plan is approved, and the start follows only when the device may start ferrets', () => {
+  const outer = {
+    rig: undefined as unknown as AsksRig,
+    topics: undefined as unknown as TopicsService,
+    fields: undefined as unknown as TopicFieldsService,
+  };
+  beforeAll(async () => {
+    Object.assign(outer, { rig, topics, fields });
+    rig = await asksRig();
+    const deps = { store: rig.store(), asks: rig.service(), clock: { now: () => NOW }, publish: { changed: () => {} } };
+    topics = new TopicsService({ ...deps, activity: () => 'unavailable' });
+    fields = new TopicFieldsService({ ...deps, topics });
+  });
+  afterAll(async () => {
+    await rig.dispose();
+    ({ rig, topics, fields } = outer);
+  });
+
+  const cases = [
+    { name: 'the host', who: { by: 'host' }, starts: true },
+    { name: 'a device that holds fleet.configure', who: { by: 'device:phone', mayStartFerrets: true }, starts: true },
+    { name: 'a --limited device (fleet.use only)', who: { by: 'device:phone', mayStartFerrets: false }, starts: false },
+    {
+      name: 'a device whose right was not known (an answer from before the mark)',
+      who: { by: 'device:phone' },
+      starts: false,
+    },
+  ] as const;
+  for (const [index, each] of cases.entries()) {
+    test(each.name, async () => {
+      const task = id(90 + index);
+      const { world, wiring, drain, reply, agendaOf } = await rigged([{ id: task, askedBy: 'person' }]);
+      await wiring.service.write(task, { markdown: spec() }, OWNER);
+      await reply(await agendaOf(`board.spec:${task}:v1`), 'approve', undefined, undefined, each.who);
+      await drain();
+
+      const card = world.store.cards.get(task);
+      // The approval is valid either way: the plan is approved and the task moved on.
+      expect(card?.work?.stage).toBe('work');
+      expect(card?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
+      const refusal = startAuthorityRefusal(card as never);
+      if (each.starts) expect(refusal).toBeUndefined();
+      else expect(refusal).toContain('may not start ferrets');
+    });
+  }
 });
 
 describe('what the owner decided about a plan is told to the task’s lead, through real Asks', () => {

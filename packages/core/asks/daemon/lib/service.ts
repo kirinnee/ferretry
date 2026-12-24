@@ -476,11 +476,12 @@ export class AsksService {
 
   async answer(caller: string, ref: AskRef, input: AnswerInput, meta: RequestMeta): Promise<void> {
     const answer = AnswerInputSchema.parse(input);
-    const { requestId } = RequestMetaSchema.parse(meta);
+    const { requestId, mayStartFerrets } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     await this.#act(by, requestId, 'answer', ref, answer, {
       authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering'),
-      decide: async row => await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false }),
+      decide: async row =>
+        await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false, mayStartFerrets }),
     });
   }
 
@@ -498,7 +499,7 @@ export class AsksService {
     check: (row: AskDb) => void | Promise<void>,
   ): Promise<void> {
     const answer = AnswerInputSchema.parse(input);
-    const { requestId } = RequestMetaSchema.parse(meta);
+    const { requestId, mayStartFerrets } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     let round: RoundGate = { kind: 'fresh', answerId: agendaAnswerId(ref, 0) };
     await this.#act(by, requestId, 'answer', ref, replyPayload(answer, etag), {
@@ -518,6 +519,7 @@ export class AsksService {
               etag,
               durable: true,
               answerId: round.answerId,
+              mayStartFerrets,
             }),
     });
   }
@@ -1179,6 +1181,7 @@ export class AsksService {
     row: AskDb,
     answer: AnswerInput,
     at: string,
+    mayStartFerrets?: boolean,
   ): NewAct & { readonly answerId: AnswerId } {
     return {
       answerId: answerIdOf(by, requestId),
@@ -1188,6 +1191,7 @@ export class AsksService {
       by,
       answer,
       at,
+      ...(mayStartFerrets === undefined ? {} : { mayStartFerrets }),
     };
   }
 
@@ -1225,6 +1229,8 @@ export class AsksService {
       readonly answerId?: AnswerId;
       /** The whole etag an agenda's reply was read at. */
       readonly etag?: string;
+      /** Whether the answering device could start ferrets (absent = not known): stored with the answer and handed to the raiser. */
+      readonly mayStartFerrets?: boolean | undefined;
     },
   ): Promise<Decision> {
     if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
@@ -1239,9 +1245,10 @@ export class AsksService {
       requestId,
       answer,
       etag: options.etag ?? `${options.ref}.v${row.version}`,
+      ...(options.mayStartFerrets === undefined ? {} : { mayStartFerrets: options.mayStartFerrets }),
     };
     const at = given.at;
-    const act = { ...this.#act0(by, requestId, row, answer, at), answerId: given.answerId };
+    const act = { ...this.#act0(by, requestId, row, answer, at, options.mayStartFerrets), answerId: given.answerId };
     const message = answer.text ?? answer.choice;
     const talk = message === undefined ? [] : [insertMessage(row.id, by, message, at)];
     if (answer.effect === 'dismiss')
@@ -1301,6 +1308,7 @@ export class AsksService {
       answer,
       at: at as Instant,
       ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+      ...(given.mayStartFerrets === undefined ? {} : { mayStartFerrets: given.mayStartFerrets }),
     };
     // The raiser's world moves first (#1552); a refusal leaves the ask open with the sentence. `apply` may run twice for one
     // request (a crash between it and the commit): the answer id is the same both times, which is what makes it safe to repeat.
@@ -1471,6 +1479,7 @@ export class AsksService {
       answer: pending.answer,
       at: pending.at as Instant,
       ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+      ...(pending.mayStartFerrets === undefined ? {} : { mayStartFerrets: pending.mayStartFerrets }),
     });
     if (outcome === 'silent') return false;
     await this.#single(row.id, async () => {
@@ -1552,6 +1561,7 @@ export class AsksService {
       answer: pending.answer,
       at: pending.at as Instant,
       ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+      ...(pending.mayStartFerrets === undefined ? {} : { mayStartFerrets: pending.mayStartFerrets }),
     };
     let outcome: 'applied' | 'refused';
     try {
@@ -1610,7 +1620,7 @@ export class AsksService {
     if ((await this.#pendingAnswer(row.id))?.attempt !== pending.attempt) return;
     if (outcome === 'refused') return await this.#unmark(row.id, pending.attempt);
     const act = {
-      ...this.#act0(pending.by, pending.requestId, row, pending.answer, pending.at),
+      ...this.#act0(pending.by, pending.requestId, row, pending.answer, pending.at, pending.mayStartFerrets),
       answerId: pending.answerId,
     };
     const message = pending.answer.text ?? pending.answer.choice;
@@ -1727,6 +1737,7 @@ export class AsksService {
         answer_json: string;
         at: string;
         raise_key: string | null;
+        may_start: number | null;
       }>(planFeed(caller, position?.sequence ?? 0, feedScope, limit + 1)),
       store.version(),
     ]);
@@ -1739,6 +1750,7 @@ export class AsksService {
         answer: JSON.parse(row.answer_json) as AnswerInput,
         at: row.at as AskAnswerV2['at'],
         ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+        ...(row.may_start === null ? {} : { mayStartFerrets: row.may_start === 1 }),
       }),
     );
     const last = page.at(-1);

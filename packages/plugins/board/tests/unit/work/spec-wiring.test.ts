@@ -57,7 +57,10 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
     } as never,
     host: world.board,
     asks: {
-      raiseAgenda: async input => (raised.push(input), 'A9') as never,
+      raiseAgenda: async input => {
+        raised.push(input);
+        return 'A9' as never;
+      },
       find: async () => ({ rows: [] }) as never,
       close: async () => undefined,
       topicFields: async () => undefined,
@@ -110,14 +113,24 @@ describe('specWiring.apply: a spec’s yes, from the committed answer (the feed)
   const key = 'board.spec:F1:v1';
 
   it('should record which key an owner’s yes came with: a device, or the computer’s own', async () => {
-    for (const [by, caller] of [
-      ['host', { kind: 'owner', via: 'admin-token' }],
-      ['device:d1', { kind: 'owner' }],
+    for (const [who, caller] of [
+      [{ by: 'host' }, { kind: 'owner', via: 'admin-token' }],
+      [
+        { by: 'host', mayStartFerrets: true },
+        { kind: 'owner', via: 'admin-token' },
+      ],
+      [{ by: 'device:d1', mayStartFerrets: true }, { kind: 'owner' }],
+      [
+        { by: 'device:d1', mayStartFerrets: false },
+        { kind: 'owner', via: 'limited-device' },
+      ],
+      // not known is never taken as a yes
+      [{ by: 'device:d1' }, { kind: 'owner', via: 'limited-device' }],
     ] as const) {
       const { wiring, record, actors } = rig();
       await wiring.service.write(F1, { markdown: spec(record) }, OWNER);
       actors.length = 0;
-      should(await wiring.apply('spec:F1:v1', answer(key, 'approve', { by }), true)).equal('applied');
+      should(await wiring.apply('spec:F1:v1', answer(key, 'approve', { ...who }), true)).equal('applied');
       should(actors.length).be.above(0);
       for (const actor of actors) should(actor).eql(caller);
     }

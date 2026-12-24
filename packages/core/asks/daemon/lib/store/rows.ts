@@ -1,6 +1,12 @@
 import type { AskAbout, AskFull, AskId, AskRow } from '../../../contract/v2/index.ts';
 import { clipAtWord, fitRow, harnessPromptFlag, NOTICE_LINE_LENGTH } from '../../../contract/v2/index.ts';
 
+/**
+ * The name of the `counters` row that holds an answer's "may start ferrets" mark: `may-start:<answerId>` = 1 or 0. A row of an EXISTING table, so the
+ * file's schema (and its hash) is unchanged and a build from before this mark opens the file and reads every answer as it always did.
+ */
+export const MAY_START_PREFIX = 'may-start:';
+
 /** One row of `asks`, as SQLite hands it back (snake_case, `null` for absent). */
 export interface AskDb {
   readonly id: number;

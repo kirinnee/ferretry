@@ -1,4 +1,5 @@
 import type { AskFindParsed } from '../../../contract/v2/index.ts';
+import { MAY_START_PREFIX } from './rows.ts';
 
 /** A read: its SQL and parameters. The shape is chosen by the query, never by the caller's words. */
 export interface Plan {
@@ -50,8 +51,8 @@ export function planFeed(raiser: string, afterSeq: number, scope: FeedScope, lim
     params.push(scope.about.kind, scope.about.ref);
   }
   return {
-    sql: `SELECT a.answer_id, a.seq, a.ask_id, a.by, a.answer_json, a.at, a.raise_key FROM ask_acts a${join} WHERE ${where.join(' AND ')} ORDER BY a.seq LIMIT ?`,
-    params: [...params, limit],
+    sql: `SELECT a.answer_id, a.seq, a.ask_id, a.by, a.answer_json, a.at, a.raise_key, m.value AS may_start FROM ask_acts a LEFT JOIN counters m ON m.name = ? || a.answer_id${join} WHERE ${where.join(' AND ')} ORDER BY a.seq LIMIT ?`,
+    params: [MAY_START_PREFIX, ...params, limit],
   };
 }
 
