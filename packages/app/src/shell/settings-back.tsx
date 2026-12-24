@@ -1,6 +1,6 @@
-import { type SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, type SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { type PairedDaemon, daemonTitle } from '../daemons/daemon-list.ts';
-import { SettingsOfflineLine } from './settings-offline-line.tsx';
+import { MACHINE_AWAY_MS, SettingsOfflineLine } from './settings-offline-line.tsx';
 import { ShellLine } from './views.tsx';
 
 /** What the line says when the machine is back but the page was opened while it was away and something was done in it. */
@@ -18,19 +18,35 @@ const OPENS = 'summary,[role=tab],[aria-expanded],select,input,textarea,label,[c
  *
  * `touch` goes on the page's section and notes a doing inside the page; the shell's own lines do not count, nor does a Tab key.
  */
-export function useReopenedPage(pageKey: string, online: boolean) {
-  const state = useRef<{ page: string; openedAway: boolean; touched: boolean } | null>(null);
-  if (state.current === null || state.current.page !== pageKey) {
-    state.current = { page: pageKey, openedAway: !online, touched: false };
-  }
+export function useReopenedPage(pageKey: string, online: boolean, away: boolean) {
+  const state = useRef<{ page: string; openedAway: boolean; shown: boolean; touched: boolean } | null>(null);
   const [round, setRound] = useState(0);
   const [asked, setAsked] = useState<string | undefined>(undefined);
+  if (state.current === null || state.current.page !== pageKey) {
+    // Another page (or this one again after another): nothing of the last one is asked, and what happened there is not this page's.
+    state.current = { page: pageKey, openedAway: !online, shown: false, touched: false };
+    if (asked !== undefined) setAsked(undefined);
+  }
+  useEffect(() => {
+    // The away line was REALLY shown for this page (the held 3 s): a healthy start, still dialling, is never "opened while away".
+    if (away && state.current !== null) state.current.shown = true;
+  }, [away]);
   useEffect(() => {
     const now = state.current;
-    if (!online || now === null || !now.openedAway) return;
-    now.openedAway = false;
-    if (now.touched) setAsked(now.page);
-    else setRound(count => count + 1);
+    if (!online || now === null || now.page === '') return;
+    // Opened away AND the line was shown: every return of the machine mounts the page anew (or asks, if something was done in it),
+    // until the machine has been there for a whole MACHINE_AWAY_MS without a break; a return that fails again again heals the next time.
+    if (now.openedAway && now.shown) {
+      if (now.touched) setAsked(now.page);
+      else setRound(count => count + 1);
+    }
+    const stable = setTimeout(() => {
+      if (state.current === now) {
+        now.openedAway = false;
+        now.shown = false;
+      }
+    }, MACHINE_AWAY_MS);
+    return () => clearTimeout(stable);
   }, [online]);
   const readAgain = useCallback(() => {
     if (state.current !== null) state.current.touched = false;
@@ -42,7 +58,7 @@ export function useReopenedPage(pageKey: string, online: boolean) {
     if (target?.closest?.('[data-settings-offline],[data-settings-back]') != null) return;
     if (event.type === 'keydown' && (event as unknown as { key?: string }).key === 'Tab') return;
     if (event.type === 'click' && target?.closest?.(OPENS) == null) return;
-    if (state.current !== null) state.current.touched = true;
+    if (state.current !== null && state.current.page !== '') state.current.touched = true;
   }, []);
   return {
     round,
@@ -54,10 +70,15 @@ export function useReopenedPage(pageKey: string, online: boolean) {
 
 /** The line over a page that was opened while the machine was away, was touched, and whose machine is back: one button. */
 function SettingsBackLine({ machine, onRead }: { readonly machine: string; readonly onRead: () => void }) {
+  // The button leaves with the line: the focus goes to the page's section, not to the body.
+  const press = (event: MouseEvent<HTMLButtonElement>) => {
+    event.currentTarget.closest<HTMLElement>('.fy-settings-page')?.focus({ preventScroll: true });
+    onRead();
+  };
   return (
     <div className="fy-settings-offline" data-settings-back="">
       <ShellLine tone="warn">{settingsBackWords(machine)}</ShellLine>
-      <button type="button" className="kt-btn" data-settings-read-again="" onClick={onRead}>
+      <button type="button" className="kt-btn" data-settings-read-again="" onClick={press}>
         Read again
       </button>
     </div>
@@ -81,7 +102,7 @@ export function SettingsLines({
   return (
     <>
       {away ? <SettingsOfflineLine machine={machine} onLookAgain={retry} /> : null}
-      {back.ask ? <SettingsBackLine machine={machine} onRead={back.readAgain} /> : null}
+      {back.ask && !away ? <SettingsBackLine machine={machine} onRead={back.readAgain} /> : null}
     </>
   );
 }
