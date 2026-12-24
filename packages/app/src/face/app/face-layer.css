@@ -80,8 +80,9 @@
 
 /* The corner button: 44 px, always above the stage, also while the face is hidden. */
 .fy-face__corner {
-  position: absolute;
-  z-index: 40;
+  position: fixed;
+  /* Above every cover of ours (in the document body): the corner and Normal look are always reachable. */
+  z-index: 2147483001;
   top: calc(var(--inset-top, 0px) + 8px);
   right: 8px;
   pointer-events: auto;
@@ -89,6 +90,7 @@
 
 .fy-face__corner-button {
   min-width: 44px;
+  padding: 0 var(--pad-control-x, 16px);
   min-height: 44px;
   border: 1px solid var(--border-strong, var(--border));
   border-radius: var(--radius-round, 22px);
@@ -194,8 +196,8 @@
   }
 }
 
-/* Dead time: a cover of ours over the whole window (in the document body, above the app's own sheets) that takes every press while a
-   press must wait. Clear, so nothing flickers; each press that lands on it starts the wait again. */
+/* Dead time: a cover of ours while a press must wait (clear, so nothing flickers). 'window' = in the document body above the app's sheets;
+   'stage' = over the stage only. The corner (z-index above both) is never covered. Each press that lands on it starts the wait again. */
 .fy-face__cover {
   position: fixed;
   inset: 0;
@@ -203,6 +205,11 @@
   background: transparent;
   pointer-events: auto;
   touch-action: none;
+}
+
+.fy-face__cover[data-scope='stage'] {
+  position: absolute;
+  z-index: 3;
 }
 
 /* Our line with the ferret's name, at the top of the real chat, always in view: a face can write another name above this chat, never in it. */

@@ -40,9 +40,9 @@ import {
   readFaceFile,
 } from '../../fy-render/bounds.ts';
 import { CornerMenu } from './corner-menu.tsx';
-import { FaceFeedHub } from './feed.ts';
+import { type FaceFeedFerret, FaceFeedHub } from './feed.ts';
 import { FaceFrame, type FacePaint, facePaint } from './frame-link.tsx';
-import { ARM_MS, type ChatShown, chooseChat, movesChat, settle } from './hole.ts';
+import { ARM_MS, type ChatShown, chooseChat, clampRect, movesChat, settle } from './hole.ts';
 import {
   dropIfComputerGone,
   lookStore,
@@ -52,13 +52,16 @@ import {
   useActiveFace,
   useLookNotice,
 } from './look.ts';
-import { LookNoticeBar } from './look-notice.tsx';
+import { LookNoticeBar, oneLine, quotedTitle } from './look-notice.tsx';
 import { watchRealAsk } from './real-ask.ts';
 import { isTyping } from './typing.ts';
 import { type FaceView, WorldMaker } from './world.ts';
 import './face-layer.css';
 
 /** The most worlds a second the app hands the frame (the frame caps again). */
+/** The app follows a moving hole at most this often. */
+const CHAT_FOLLOW_MS = 2_000;
+
 const WORLD_GAP_MS = 250;
 /** Under this width the face is told it is on a phone. */
 const PHONE_WIDTH = 640;
@@ -134,6 +137,11 @@ function useCoalesced<T>(value: T, gap: number): T {
   useEffect(() => {
     if (same(out, value)) return;
     const wait = Math.max(0, lastAt.current + gap - Date.now());
+    if (wait === 0) {
+      lastAt.current = Date.now();
+      setOut(value);
+      return;
+    }
     const timer = setTimeout(() => {
       lastAt.current = Date.now();
       setOut(value);
@@ -256,13 +264,18 @@ function FaceStage({
   const [parts, setParts] = useState<readonly FacePart[]>([]);
   const typing = useRef(false);
   const [shown, setShown] = useState<ChatShown>(undefined);
-  // Back on a chat the face still has a hole for: it stays away until the face draws something else or opens a ferret again.
+  // Back on a chat the face still has a hole for: that FERRET stays away until the face has no hole for it any more or opens it again.
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
-  const partsSig = useMemo(() => JSON.stringify(parts), [parts]);
-  const wantedChat = useMemo((): ChatShown => {
-    const chat = chooseChat(parts, openKey, id => maker.keyOf(id), view);
-    return chat !== undefined && dismissed === `${chat.key}|${partsSig}` ? undefined : chat;
-  }, [parts, openKey, maker, dismissed, partsSig, view]);
+  const rawChat = useMemo(
+    (): ChatShown => chooseChat(parts, openKey, id => maker.keyOf(id), view),
+    [parts, openKey, maker, view],
+  );
+  useEffect(() => {
+    if (dismissed !== undefined && (rawChat === undefined || rawChat.key !== dismissed)) setDismissed(undefined);
+  }, [rawChat, dismissed]);
+  // A hole that moves is followed at most once in 2 s: in between the chat stays where it is (a face cannot keep it moving).
+  const followed = useCoalesced<ChatShown>(rawChat, CHAT_FOLLOW_MS);
+  const wantedChat: ChatShown = followed !== undefined && followed.key === dismissed ? undefined : followed;
   const settleNow = useCallback(() => {
     typing.current = isTyping(chat.current);
     setShown(current => {
@@ -287,24 +300,32 @@ function FaceStage({
   // DEAD TIME: after the chat appears, moves or changes ferret, and after the face goes away or comes back (a real ask, Settings, Back),
   // nothing takes a press until 750 ms have passed WITHOUT one: each press that lands meanwhile starts the time again. A cover of ours
   // (`DeadCover`) over the whole window swallows them, so a finger tapping on one spot presses nothing, below or in the face.
-  const [dead, setDead] = useState(false);
+  // The cover lies over the STAGE when only the chat moved, and over the whole WINDOW only when the face went away or came back. The corner
+  // and **Normal look** are above both and always take presses and keys.
+  const [dead, setDead] = useState<'stage' | 'window' | undefined>(undefined);
+  const deadScope = useRef<'stage' | 'window' | undefined>(undefined);
   const deadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const quiet = useCallback(() => {
+  const quiet = useCallback((scope: 'stage' | 'window') => {
     clearTimeout(deadTimer.current);
-    setDead(true);
-    deadTimer.current = setTimeout(() => setDead(false), ARM_MS);
+    deadScope.current = deadScope.current === 'window' || scope === 'window' ? 'window' : 'stage';
+    setDead(deadScope.current);
+    deadTimer.current = setTimeout(() => {
+      deadScope.current = undefined;
+      setDead(undefined);
+    }, ARM_MS);
   }, []);
+  const again = useCallback(() => quiet(deadScope.current ?? 'stage'), [quiet]);
   useEffect(() => () => clearTimeout(deadTimer.current), []);
-  const armed = !dead;
+  const armed = dead === undefined;
   const before = useRef<ChatShown>(undefined);
   useLayoutEffect(() => {
     const moved = movesChat(before.current, shown);
     before.current = shown;
-    if (moved) quiet();
+    if (moved) quiet('stage');
   }, [shown, quiet]);
   const wasVisible = useRef(visible);
   useLayoutEffect(() => {
-    if (wasVisible.current !== visible) quiet();
+    if (wasVisible.current !== visible) quiet('window');
     wasVisible.current = visible;
   }, [visible, quiet]);
 
@@ -377,7 +398,8 @@ function FaceStage({
     lookStore.turnOff();
     setNotice(undefined);
   }, []);
-  const needsYou = snapshot.needsYou;
+  // Not known is said as not known: never "nothing needs you" without an answer from Asks.
+  const needsYou = snapshot.needsKnown ? snapshot.needsYou : undefined;
 
   return (
     <div
@@ -388,7 +410,7 @@ function FaceStage({
       data-visible={visible ? '' : undefined}
     >
       <FaceInert layer={layer} on={visible} />
-      {dead ? <DeadCover onPress={quiet} /> : null}
+      {dead === 'window' ? <DeadCover scope="window" onPress={again} /> : null}
       <CornerMenu
         title={file.title}
         away={away}
@@ -425,7 +447,7 @@ function FaceStage({
             file={file}
             world={world}
             paint={paint}
-            title={file.title}
+            title={quotedTitle(file.title)}
             shown={visible}
             onParts={onParts}
             onOpen={onOpen}
@@ -438,30 +460,34 @@ function FaceStage({
         <ChatHole
           boxRef={chat}
           place={shown}
-          name={shown === undefined ? '' : `Ferret ${maker.numberOf(shown.key) ?? ''}`.trim()}
+          name={nameOf(snapshot.ferrets, shown, maker)}
+          bounds={view}
           daemon={daemon}
           armed={armed}
           visible={visible}
           onBack={() => {
-            if (shown !== undefined) setDismissed(`${shown.key}|${partsSig}`);
+            if (shown !== undefined) setDismissed(shown.key);
             setShown(undefined);
             setOpenKey(undefined);
           }}
         />
+        {dead === 'stage' ? <DeadCover scope="stage" onPress={again} /> : null}
       </div>
     </div>
   );
 }
 
 /**
- * A transparent cover of ours over the whole window (in the document body, above the app's own sheets) while a press must wait. It swallows
- * every press and every Enter or Space, and each one starts the wait again.
+ * A transparent cover of ours while a press must wait. `window`: in the document body above the app's own sheets, for when the face went
+ * away or came back; it also swallows Enter and Space. `stage`: over the stage only, for when just the chat moved. Each press that lands
+ * on it starts the wait again. The corner and **Normal look** are above both and are never covered (nothing in them approves anything).
  */
-function DeadCover({ onPress }: { readonly onPress: () => void }) {
+function DeadCover({ scope, onPress }: { readonly scope: 'stage' | 'window'; readonly onPress: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const keys = (event: KeyboardEvent): void => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.target instanceof Element && event.target.closest('.fy-face__corner') !== null) return;
       event.preventDefault();
       event.stopPropagation();
       onPress();
@@ -471,8 +497,10 @@ function DeadCover({ onPress }: { readonly onPress: () => void }) {
       event.stopPropagation();
       onPress();
     };
-    window.addEventListener('keydown', keys, true);
-    window.addEventListener('keyup', keys, true);
+    if (scope === 'window') {
+      window.addEventListener('keydown', keys, true);
+      window.addEventListener('keyup', keys, true);
+    }
     const cover = box.current;
     const presses = ['pointerdown', 'mousedown', 'touchstart', 'click', 'contextmenu'];
     for (const name of presses) cover?.addEventListener(name, swallow);
@@ -481,8 +509,17 @@ function DeadCover({ onPress }: { readonly onPress: () => void }) {
       window.removeEventListener('keyup', keys, true);
       for (const name of presses) cover?.removeEventListener(name, swallow);
     };
-  }, [onPress]);
-  return createPortal(<div ref={box} className="fy-face__cover" data-fy-face-cover="" />, document.body);
+  }, [scope, onPress]);
+  const cover = <div ref={box} className="fy-face__cover" data-scope={scope} data-fy-face-cover="" />;
+  return scope === 'window' ? createPortal(cover, document.body) : cover;
+}
+
+/** OUR line over the real chat: the ferret's real name from the feed, one clean line. It is ours and outside the frame; it never reaches the world. */
+function nameOf(ferrets: readonly FaceFeedFerret[], shown: ChatShown, maker: WorldMaker): string {
+  if (shown === undefined) return '';
+  const real = ferrets.find(ferret => ferret.key === shown.key)?.name;
+  const line = real === undefined ? '' : oneLine(real, 40);
+  return line === '' ? `Ferret ${maker.numberOf(shown.key) ?? ''}`.trim() : line;
 }
 
 /** Keeps the app below out of reach (no Tab, no screen reader) while the face is the screen. */
@@ -509,6 +546,7 @@ function ChatHole({
   daemon,
   armed,
   name,
+  bounds,
   visible,
   onBack,
 }: {
@@ -517,6 +555,8 @@ function ChatHole({
   readonly daemon: string | undefined;
   readonly armed: boolean;
   readonly name: string;
+  /** The window: a place held while a person types is still kept inside it (a phone turned, the keyboard up). */
+  readonly bounds: FaceView;
   readonly visible: boolean;
   readonly onBack: () => void;
 }) {
@@ -531,7 +571,10 @@ function ChatHole({
   const style =
     place === undefined || place.kind === 'whole'
       ? undefined
-      : { left: place.rect.x, top: place.rect.y, width: place.rect.w, height: place.rect.h };
+      : (() => {
+          const inside = clampRect(place.rect, bounds.width, bounds.height) ?? place.rect;
+          return { left: inside.x, top: inside.y, width: inside.w, height: inside.h };
+        })();
   return (
     <div
       ref={boxRef}

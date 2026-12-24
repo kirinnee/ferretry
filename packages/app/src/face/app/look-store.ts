@@ -114,6 +114,9 @@ export class LookStore {
     const before = this.look();
     // The look before is the face in use, or none when Normal look was showing: Undo goes back to exactly that.
     const previous = before === undefined || before.off ? undefined : before.file;
+    // The computer of each file goes with it: the one in use becomes the one before, the new one is set by `keepComputer`.
+    const computers = this.computers();
+    this.putComputers(previous === undefined ? {} : { ...(computers.file === undefined ? {} : { previous: computers.file }) });
     this.write({ file, off: false, ...(previous === undefined ? {} : { previous }) });
     return true;
   }
@@ -122,8 +125,11 @@ export class LookStore {
   undo(): void {
     const look = this.look();
     if (look === undefined) return;
-    if (look.previous !== undefined) this.write({ file: look.previous, off: false });
-    else this.write({ file: look.file, off: true });
+    if (look.previous !== undefined) {
+      const computers = this.computers();
+      this.putComputers(computers.previous === undefined ? {} : { file: computers.previous });
+      this.write({ file: look.previous, off: false });
+    } else this.write({ file: look.file, off: true });
   }
 
   /** The corner's **Normal look**, and every automatic way back: the face stays kept, only off. */
@@ -150,24 +156,59 @@ export class LookStore {
 
   // The computer the look came from ─────────────────────────────────────────────────────────────────────────────────
 
+  /** The computers (ids of this device's own list) the kept look and the one before it were chosen on, when they were known. */
+  computers(): { readonly file?: string; readonly previous?: string } {
+    const raw = this.get(COMPUTER_KEY);
+    if (raw === null) return {};
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (!isRecord(value)) return {};
+      const id = (word: unknown): string | undefined =>
+        typeof word === 'string' && word !== '' && word.length <= 128 ? word : undefined;
+      const file = id(value.file);
+      const previous = id(value.previous);
+      return { ...(file === undefined ? {} : { file }), ...(previous === undefined ? {} : { previous }) };
+    } catch {
+      return {};
+    }
+  }
+
   /** The id of the computer the kept look was chosen on, when it was known. */
   computer(): string | undefined {
-    const value = this.get(COMPUTER_KEY);
-    return value === null || value === '' || value.length > 128 ? undefined : value;
+    return this.computers().file;
+  }
+
+  private putComputers(next: { readonly file?: string; readonly previous?: string }): void {
+    if (next.file === undefined && next.previous === undefined) this.drop(COMPUTER_KEY);
+    else this.put(COMPUTER_KEY, JSON.stringify(next));
   }
 
   /** Kept beside the look when it is chosen (nothing when no computer was in front). */
   keepComputer(id: string | undefined): void {
-    if (id === undefined || id === '') this.drop(COMPUTER_KEY);
-    else this.put(COMPUTER_KEY, id.slice(0, 128));
+    const { previous } = this.computers();
+    this.putComputers({
+      ...(id === undefined || id === '' ? {} : { file: id.slice(0, 128) }),
+      ...(previous === undefined ? {} : { previous }),
+    });
   }
 
-  /** The look goes when its computer is not in `paired` any more; says whether it went. A look with no known computer stays. */
+  /**
+   * The look goes when its computer is not in `paired` any more; says whether it went. The look before it (Undo) goes alone when ITS
+   * computer is gone. A look with no known computer stays.
+   */
   forgetIfGone(paired: readonly string[]): boolean {
-    const computer = this.computer();
-    if (computer === undefined || this.look() === undefined || paired.includes(computer)) return false;
-    this.clear();
-    return true;
+    const look = this.look();
+    if (look === undefined) return false;
+    const computers = this.computers();
+    if (computers.file !== undefined && !paired.includes(computers.file)) {
+      this.clear();
+      return true;
+    }
+    if (look.previous !== undefined && computers.previous !== undefined && !paired.includes(computers.previous)) {
+      this.write({ file: look.file, off: look.off });
+      this.putComputers(computers.file === undefined ? {} : { file: computers.file });
+    }
+    return false;
   }
 
   // The mark "a face is starting" ────────────────────────────────────────────────────────────────────────────────────

@@ -19,6 +19,9 @@ import { bootApp, entryOf, manifestOf, pass } from '../shell/frame-fixtures.tsx'
  * a chat that just moved takes no press for 750 ms, the mark at the start, the corner button, the sentences, Conversation off.
  */
 
+/** The app follows a moving hole at most once in 2 s. */
+const FOLLOW = 2_100;
+
 const FACE = `<!-- fy face 1 -->\n<title>Garden</title>\n<script type="fy/face">\nface(() => '<main></main>')\n</script>\n`;
 const FERRETS: readonly FaceFeedFerret[] = [
   {
@@ -117,6 +120,10 @@ afterEach(async () => {
   lookStore.clear();
   resetStartOfPage();
   resetFaceFrame();
+  // Leave nothing behind for a suite that runs after this one in the same process: a theme or a mode on the page, a visibility we faked.
+  Reflect.deleteProperty(document, 'visibilityState');
+  for (const name of ['data-theme', 'data-mode', 'style', 'class']) document.documentElement.removeAttribute(name);
+  window.localStorage.clear();
 });
 
 const open = async (options: { readonly chat?: boolean; readonly path?: string } = {}) => {
@@ -150,7 +157,7 @@ describe('a face the person chose', () => {
     const page = await open();
     expect(layer(page)).not.toBeNull();
     expect(page.querySelector('.fy-body')).not.toBeNull();
-    const corner = must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner button');
+    const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner button');
     expect(corner.getAttribute('aria-haspopup')).toBe('menu');
     // First stop for Tab: everything else of the frame is out of reach while the face is shown.
     const others = [...must(layer(page)?.parentElement, 'the frame').children].filter(child => child !== layer(page));
@@ -197,8 +204,8 @@ describe('a face the person chose', () => {
   test('the Normal look takes the mark away', async () => {
     lookStore.choose(FACE);
     const page = await open();
-    await interact(() => must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
-    const normal = [...page.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
+    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
+    const normal = [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
       item => item.textContent === 'Normal look',
     );
     await interact(() => must(normal, 'Normal look').click());
@@ -222,7 +229,7 @@ describe('our real chat in the hole', () => {
     expect(box.querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
     // OUR line with the ferret's name stands at the top of the chat, before anything the chat draws.
     expect(box.firstElementChild?.className).toBe('fy-face__name');
-    expect(box.firstElementChild?.textContent).toBe('Ferret 2');
+    expect(box.firstElementChild?.textContent).toBe('second');
     expect(page.querySelector('[data-testid="frame"]')?.contains(box)).toBe(false);
   });
 
@@ -241,7 +248,7 @@ describe('our real chat in the hole', () => {
     lookStore.choose(FACE);
     const page = await open();
     await interact(() => frame().onParts?.(parts(1)));
-    await pass(ARM_MS + 200);
+    await pass(FOLLOW);
     expect(chatBox(page).inert).toBe(false);
     await interact(() => frame().onParts?.(parts(1, { x: 120 })));
     expect(chatBox(page).inert).toBe(true);
@@ -284,6 +291,7 @@ describe('our real chat in the hole', () => {
     });
     await interact(() => frame().onParts?.(parts(1, { x: 200 })));
     expect(chatBox(page).style.left).toBe('40px');
+    await pass(FOLLOW);
     await interact(() => {
       box.value = '';
       box.dispatchEvent(new Event('input', { bubbles: true }));
@@ -360,7 +368,7 @@ describe('something real asks', () => {
     lookStore.choose(FACE);
     const page = await open();
     await interact(() => frame().onParts?.(parts(1)));
-    await pass(ARM_MS + 200);
+    await pass(FOLLOW);
     await interact(() => frame().onParts?.(parts(1, { x: 90 })));
     await pass(300);
     const allow = must(page.querySelector<HTMLButtonElement>('[data-testid="allow"]'), 'Allow');
@@ -379,7 +387,7 @@ describe('something real asks', () => {
     lookStore.choose(FACE);
     const page = await open();
     await interact(() => frame().onParts?.(parts(1)));
-    await pass(ARM_MS + 200);
+    await pass(FOLLOW);
     expect(cover()).toBeNull();
     await interact(() => frame().onParts?.(parts(1, { x: 90 })));
     for (let tapped = 0; tapped < 8; tapped += 1) {
@@ -446,14 +454,87 @@ describe('something real asks', () => {
     expect(oneLine('a\r\nb\tc', 40)).toBe('a b c');
   });
 
+  test('a hole that sways every 100 ms for 5 s never locks the corner or Normal look out', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    for (let step = 0; step < 50; step += 1) {
+      await interact(() => frame().onParts?.(parts(1, { x: 40 + (step % 2 === 0 ? 0 : 30) })));
+      await pass(100);
+    }
+    // The wait may be on, over the stage; the corner is above it and works.
+    const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner');
+    await interact(() => corner.click());
+    const normal = [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
+      item => item.textContent === 'Normal look',
+    );
+    await interact(() => must(normal, 'Normal look').click());
+    await pass(100);
+    expect(layer(page)).toBeNull();
+  });
+
+  test('a hole that moves by a pixel or two does not start the wait again', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    expect(cover()).toBeNull();
+    await interact(() => frame().onParts?.(parts(1, { x: 41, y: 21 })));
+    await pass(FOLLOW);
+    expect(cover()).toBeNull();
+  });
+
+  test('the app follows a moving hole at most once in 2 s', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    await interact(() => frame().onParts?.(parts(1, { x: 100 })));
+    expect(chatBox(page).style.left).toBe('100px');
+    await interact(() => frame().onParts?.(parts(1, { x: 200 })));
+    await pass(500);
+    expect(chatBox(page).style.left).toBe('100px');
+    await pass(FOLLOW);
+    expect(chatBox(page).style.left).toBe('200px');
+  });
+
+  test('over the stage only when just the chat moved; Enter on the corner is never swallowed', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(100);
+    expect(cover()?.getAttribute('data-scope')).toBe('stage');
+    const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner');
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    await interact(() => document.body.appendChild(sheet));
+    await pass(200);
+    expect(cover()?.getAttribute('data-scope')).toBe('window');
+    const onCorner = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await interact(() => corner.dispatchEvent(onCorner));
+    expect(onCorner.defaultPrevented).toBe(false);
+    const elsewhere = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await interact(() => document.body.dispatchEvent(elsewhere));
+    expect(elsewhere.defaultPrevented).toBe(true);
+    await interact(() => sheet.remove());
+  });
+
+  test('a face that hides the chat name by writing a name of its own changes nothing in OUR line', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(2)));
+    expect(chatBox(page).firstElementChild?.textContent).toBe('second');
+  });
+
   test('the corner menu names the look in quotation marks, and the number is the true one', async () => {
     lookStore.choose(FACE);
     const page = await open();
     await pass(300);
-    const corner = must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner');
-    expect(corner.textContent).toBe('2');
+    const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner');
+    expect(corner.textContent).toBe('Look 2');
     await interact(() => corner.click());
-    expect(page.querySelector('.fy-face__menu')?.textContent).toContain('Look: “Garden”');
+    expect(document.querySelector('.fy-face__menu')?.textContent).toContain('Look: “Garden”');
   });
 
   test('focus is taken out of the frame when the face is hidden', async () => {
@@ -490,10 +571,10 @@ describe('the corner button', () => {
     lookStore.choose(FACE);
     const page = await open();
     await pass(300);
-    const corner = must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner button');
+    const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner button');
     expect(corner.getAttribute('aria-label')).toContain('2 need you');
     await interact(() => corner.click());
-    const labels = [...page.querySelectorAll('.fy-face__menu [role="menuitem"]')].map(item => item.textContent);
+    const labels = [...document.querySelectorAll('.fy-face__menu [role="menuitem"]')].map(item => item.textContent);
     expect(labels).toContain('Normal look');
     expect(labels).toContain('Settings');
     expect(labels).toContain('Find');
@@ -503,8 +584,8 @@ describe('the corner button', () => {
     lookStore.choose(FACE);
     const page = await open();
     await pass(300);
-    await interact(() => must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
-    const normal = [...page.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
+    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
+    const normal = [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
       item => item.textContent === 'Normal look',
     );
     await interact(() => must(normal, 'Normal look').click());
@@ -525,8 +606,8 @@ describe('what this device keeps', () => {
     const page = await open();
     await pass(300);
     expect(window.localStorage.getItem(LOOK_KEY)).not.toBeNull();
-    await interact(() => must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
-    const remove = [...page.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
+    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
+    const remove = [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
       item => item.textContent === 'Remove this look',
     );
     await interact(() => must(remove, 'Remove this look').click());
@@ -628,7 +709,7 @@ describe('the look goes with the computer it came from', () => {
     const page = await open();
     await pass(300);
     expect(layer(page)).not.toBeNull();
-    expect(window.localStorage.getItem(COMPUTER_KEY)).toBe('d1');
+    expect(window.localStorage.getItem(COMPUTER_KEY)).toBe('{"file":"d1"}');
   });
 
   test('pressing Use this look keeps the computer in front beside the look', async () => {
@@ -636,6 +717,6 @@ describe('the look goes with the computer it came from', () => {
     await pass(300);
     expect(layer(page)).toBeNull();
     await interact(() => chooseFace(FACE));
-    expect(window.localStorage.getItem(COMPUTER_KEY)).toBe('d1');
+    expect(window.localStorage.getItem(COMPUTER_KEY)).toBe('{"file":"d1"}');
   });
 });

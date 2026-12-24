@@ -27,6 +27,8 @@ export interface FaceFeedFerret {
 export interface FaceFeedSnapshot {
   readonly ferrets: readonly FaceFeedFerret[];
   readonly needsYou: number;
+  /** Whether Asks has answered. Until it has, "nothing needs you" is NOT said: the count is not known. */
+  readonly needsKnown: boolean;
   /** Open asks per ferret key. */
   readonly asks: ReadonlyMap<string, number>;
   /** A plugin says something real waits (an approval, a sign-in, a code): the face is hidden until it is answered. */
@@ -36,12 +38,13 @@ export interface FaceFeedSnapshot {
 /** What a panel in `face.feed` is handed, as the one prop `feed`. */
 export interface FaceFeed {
   ferrets(rows: readonly FaceFeedFerret[]): void;
-  needsYou(count: number): void;
+  /** `undefined` = not known (reading, failed, no answer yet). */
+  needsYou(count: number | undefined): void;
   asks(perFerret: ReadonlyMap<string, number>): void;
   realAsk(waiting: boolean): void;
 }
 
-const NOTHING: FaceFeedSnapshot = { ferrets: [], needsYou: 0, asks: new Map(), realAsk: false };
+const NOTHING: FaceFeedSnapshot = { ferrets: [], needsYou: 0, needsKnown: false, asks: new Map(), realAsk: false };
 
 export class FaceFeedHub implements FaceFeed {
   private current: FaceFeedSnapshot = NOTHING;
@@ -58,10 +61,15 @@ export class FaceFeedHub implements FaceFeed {
     this.set({ ...this.current, ferrets: rows });
   }
 
-  needsYou(count: number): void {
+  needsYou(count: number | undefined): void {
+    if (count === undefined) {
+      if (!this.current.needsKnown) return;
+      this.set({ ...this.current, needsYou: 0, needsKnown: false });
+      return;
+    }
     const safe = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
-    if (safe === this.current.needsYou) return;
-    this.set({ ...this.current, needsYou: safe });
+    if (safe === this.current.needsYou && this.current.needsKnown) return;
+    this.set({ ...this.current, needsYou: safe, needsKnown: true });
   }
 
   asks(perFerret: ReadonlyMap<string, number>): void {

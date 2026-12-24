@@ -16,6 +16,16 @@ const REAL_ASK_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialo
 /** The most often the document is read while it changes (the chat streams all the time): a modal shows within this. */
 const READ_GAP_MS = 50;
 
+/** Whether a change of the document is, or holds, something that asks (or stopped asking). */
+function touchesAsk(record: MutationRecord): boolean {
+  if (record.type === 'attributes') return record.target instanceof Element;
+  for (const node of [...record.addedNodes, ...record.removedNodes]) {
+    if (!(node instanceof Element)) continue;
+    if (node.matches(REAL_ASK_SELECTOR) || node.querySelector(REAL_ASK_SELECTOR) !== null) return true;
+  }
+  return false;
+}
+
 /** Whether a modal of the app is open anywhere under `root`, ignoring `ignore` (our own parts). */
 export function modalIsOpen(root: ParentNode, ignore?: Element | null): boolean {
   for (const node of root.querySelectorAll(REAL_ASK_SELECTOR)) {
@@ -47,7 +57,14 @@ export function watchRealAsk(root: HTMLElement, ignore: Element | null, changed:
     timer = setTimeout(read, READ_GAP_MS);
   };
   read();
-  const observer = new MutationObserver(schedule);
+  // A change that is, or holds, a window of the app is read AT ONCE, inside the observer (it runs before the next press): a finger that taps
+  // five times a second must not find the window pressable for the 50 ms the timer takes. The rest waits for the timer.
+  const observer = new MutationObserver(records => {
+    if (records.some(record => touchesAsk(record))) {
+      if (timer !== undefined) clearTimeout(timer);
+      read();
+    } else schedule();
+  });
   observer.observe(root, {
     childList: true,
     subtree: true,

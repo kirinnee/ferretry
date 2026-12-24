@@ -249,3 +249,35 @@ describe('the computer a look came from', () => {
     expect(storage.getItem(COMPUTER_KEY)).toBeNull();
   });
 });
+
+describe('the computer of each file', () => {
+  test('goes with its file: Undo brings back the look before with ITS computer, and a gone computer takes only its own look', () => {
+    const storage = new FakeStorage();
+    const store = storeAt(storage, { now: 1 });
+    store.choose(GARDEN);
+    store.keepComputer('d1');
+    const other = FACE('Other');
+    store.choose(other);
+    store.keepComputer('d2');
+    expect(store.computers()).toEqual({ file: 'd2', previous: 'd1' });
+    // d1 goes: the look before goes alone, the look in use stays.
+    expect(store.forgetIfGone(['d2'])).toBe(false);
+    expect(store.look()).toEqual({ file: other, off: false });
+    expect(store.computers()).toEqual({ file: 'd2' });
+    // d2 goes: the look in use goes.
+    expect(store.forgetIfGone(['d1'])).toBe(true);
+    expect(store.look()).toBeUndefined();
+  });
+
+  test('Undo moves the computer back with the file', () => {
+    const storage = new FakeStorage();
+    const store = storeAt(storage, { now: 1 });
+    store.choose(GARDEN);
+    store.keepComputer('d1');
+    store.choose(FACE('Other'));
+    store.keepComputer('d2');
+    store.undo();
+    expect(store.look()?.file).toBe(GARDEN);
+    expect(store.computers()).toEqual({ file: 'd1' });
+  });
+});

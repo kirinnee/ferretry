@@ -37,7 +37,7 @@ export function roundedRect(part: Pick<FacePart, 'x' | 'y' | 'w' | 'h'>): Rect |
 }
 
 /** A hole kept wholly inside the window (left, top, width and height clamped): a hole at y = -200 would cut the ferret's name off the real chat. */
-function clampRect(rect: Rect, width: number, height: number): Rect | undefined {
+export function clampRect(rect: Rect, width: number, height: number): Rect | undefined {
   if (!finite(width) || !finite(height) || width <= 0 || height <= 0) return rect;
   const x = Math.min(Math.max(rect.x, 0), Math.max(width - 1, 0));
   const y = Math.min(Math.max(rect.y, 0), Math.max(height - 1, 0));
@@ -70,15 +70,19 @@ export function chooseChat(
   return open === undefined ? undefined : { kind: 'whole', key: open };
 }
 
+/** A hole that moves by no more than this many pixels has not moved (a garden that breathes). */
+export const SWAY_PX = 2;
+
 export const samePlace = (left: ChatShown, right: ChatShown): boolean => {
   if (left === undefined || right === undefined) return left === right;
   if (left.kind !== right.kind || left.key !== right.key) return false;
   if (left.kind === 'whole' || right.kind === 'whole') return true;
+  const near = (one: number, other: number): boolean => Math.abs(one - other) <= SWAY_PX;
   return (
-    left.rect.x === right.rect.x &&
-    left.rect.y === right.rect.y &&
-    left.rect.w === right.rect.w &&
-    left.rect.h === right.rect.h
+    near(left.rect.x, right.rect.x) &&
+    near(left.rect.y, right.rect.y) &&
+    near(left.rect.w, right.rect.w) &&
+    near(left.rect.h, right.rect.h)
   );
 };
 

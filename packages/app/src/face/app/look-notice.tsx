@@ -34,22 +34,17 @@ const OWN_NAMES = new Set([
   'approve',
 ]);
 
-/** Characters that are not words: controls, zero-width and direction marks (they can reorder or hide what is shown). */
-const isMark = (code: number): boolean =>
-  code < 0x20 ||
-  (code >= 0x7f && code <= 0x9f) ||
-  (code >= 0x200b && code <= 0x200f) ||
-  code === 0x2028 ||
-  code === 0x2029 ||
-  (code >= 0x202a && code <= 0x202e) ||
-  (code >= 0x2066 && code <= 0x2069) ||
-  code === 0xfeff;
-
-/** One line of a face's words: line breaks, control characters and direction marks gone, blanks joined, cut short. */
+/**
+ * One line of a face's words: every control, format, direction, private and unassigned character (`\p{C}`) and line break becomes a
+ * blank, blanks are joined, and a curved or low quotation mark becomes a plain one, so the words can never close OUR quotation and go
+ * on in our voice. Cut short.
+ */
 export function oneLine(words: string, max: number): string {
-  let spaced = '';
-  for (const char of words) spaced += isMark(char.codePointAt(0) ?? 0) ? ' ' : char;
-  const clean = spaced.replace(/\s+/gu, ' ').trim();
+  const clean = words
+    .replace(/[\p{C}\u2028\u2029]/gu, ' ')
+    .replace(/[\u201c\u201d\u201e\u201f\u00ab\u00bb\u2033]/gu, '"')
+    .replace(/\s+/gu, ' ')
+    .trim();
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 

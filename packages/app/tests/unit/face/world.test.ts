@@ -20,6 +20,7 @@ const row = (key: string, over: Partial<FaceFeedFerret> = {}): FaceFeedFerret =>
 const snapshot = (ferrets: readonly FaceFeedFerret[], over: Partial<FaceFeedSnapshot> = {}): FaceFeedSnapshot => ({
   ferrets,
   needsYou: 0,
+  needsKnown: true,
   asks: new Map(),
   realAsk: false,
   ...over,
@@ -161,5 +162,17 @@ describe('the feed hub', () => {
     expect(isFaceFeed({})).toBe(false);
     expect(isFaceFeed(null)).toBe(false);
     expect(isFaceFeed({ ferrets: () => 1, needsYou: () => 1, asks: () => 1 })).toBe(false);
+  });
+});
+
+describe('a count that is not known', () => {
+  test('is not "nothing": needsKnown is false until Asks answers, and goes false again when it cannot say', () => {
+    const hub = new FaceFeedHub();
+    expect(hub.snapshot()).toMatchObject({ needsYou: 0, needsKnown: false });
+    hub.needsYou(0);
+    expect(hub.snapshot()).toMatchObject({ needsYou: 0, needsKnown: true });
+    hub.needsYou(3);
+    hub.needsYou(undefined);
+    expect(hub.snapshot()).toMatchObject({ needsYou: 0, needsKnown: false });
   });
 });

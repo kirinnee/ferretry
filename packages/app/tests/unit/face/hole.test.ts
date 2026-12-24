@@ -125,3 +125,13 @@ describe('a hole stays wholly inside the window', () => {
     });
   });
 });
+
+describe('a hole that sways', () => {
+  test('a move of two pixels or less is no move', () => {
+    const one = chooseChat([part()], undefined, keyOf);
+    const swayed = chooseChat([part({ x: 12, y: 18, w: 501, h: 399 })], undefined, keyOf);
+    const moved = chooseChat([part({ x: 40 })], undefined, keyOf);
+    expect(movesChat(one, swayed)).toBe(false);
+    expect(movesChat(one, moved)).toBe(true);
+  });
+});

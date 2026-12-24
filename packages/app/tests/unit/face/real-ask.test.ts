@@ -84,3 +84,15 @@ describe('watchRealAsk', () => {
     expect(said).toEqual([false]);
   });
 });
+
+describe('a window that opens is seen before the next press', () => {
+  test('read inside the observer, with no timer moved', async () => {
+    const said: boolean[] = [];
+    const stop = watchRealAsk(document.body, null, open => said.push(open));
+    add('<div role="dialog" aria-modal="true">Allow?</div>');
+    // One turn of the event loop lets the observer run; the page clock is NOT moved, so no 50 ms timer fired.
+    await new Promise(resolve => setImmediate(resolve));
+    stop();
+    expect(said).toEqual([false, true]);
+  });
+});

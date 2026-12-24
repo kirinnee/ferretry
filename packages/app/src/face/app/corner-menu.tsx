@@ -5,12 +5,14 @@
  * While the person is somewhere else in the app (Settings, a place the face sent them to) the first row says "Back to <face>".
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { quotedTitle } from './look-notice.tsx';
 
 export interface CornerMenuProps {
   readonly title: string;
   readonly away: boolean;
-  readonly needsYou: number;
+  /** How many things wait on the person on the computer in front; `undefined` = not known yet (never "nothing"). */
+  readonly needsYou: number | undefined;
   readonly onBack: () => void;
   readonly onNormal: () => void;
   /** Deletes everything this device keeps of the face. */
@@ -20,7 +22,8 @@ export interface CornerMenuProps {
   readonly onNeeds: (() => void) | undefined;
 }
 
-function needsWords(count: number): string {
+function needsWords(count: number | undefined): string {
+  if (count === undefined) return 'Not known yet';
   if (count <= 0) return 'Nothing needs you';
   return count === 1 ? '1 needs you' : `${count} need you`;
 }
@@ -58,7 +61,10 @@ export function CornerMenu(props: CornerMenuProps) {
     setOpen(false);
     run?.();
   };
-  return (
+  const waiting = props.needsYou !== undefined && props.needsYou > 0;
+  // In the document body, above every cover of ours: the corner and **Normal look** take every press and key, always, whatever the face
+  // does. Nothing in it approves anything.
+  return createPortal(
     <div className="fy-face__corner" data-open={open ? '' : undefined}>
       <button
         ref={button}
@@ -67,10 +73,12 @@ export function CornerMenu(props: CornerMenuProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-label={props.needsYou > 0 ? `Look menu, ${needsWords(props.needsYou)}` : 'Look menu'}
+        aria-label={`Look menu, ${needsWords(props.needsYou)}`}
         onClick={() => setOpen(current => !current)}
       >
-        <span aria-hidden="true">{props.needsYou > 99 ? '99+' : props.needsYou > 0 ? props.needsYou : '⋯'}</span>
+        <span aria-hidden="true">
+          {props.needsYou === undefined ? 'Look ?' : waiting ? `Look ${props.needsYou > 99 ? '99+' : props.needsYou}` : 'Look'}
+        </span>
       </button>
       {open ? (
         <div ref={menu} id={id} className="fy-face__menu" role="menu" aria-label="Look">
@@ -98,17 +106,18 @@ export function CornerMenu(props: CornerMenuProps) {
               Find
             </button>
           )}
-          {props.needsYou > 0 && props.onNeeds !== undefined ? (
+          {waiting && props.onNeeds !== undefined ? (
             <button type="button" role="menuitem" onClick={choose(props.onNeeds)}>
-              {needsWords(props.needsYou)}
+              {`${needsWords(props.needsYou)} on this computer`}
             </button>
           ) : (
             <p role="none" className="fy-face__menu-line">
-              {needsWords(props.needsYou)}
+              {`${needsWords(props.needsYou)} on this computer`}
             </p>
           )}
         </div>
       ) : null}
-    </div>
+    </div>,
+    document.body,
   );
 }
