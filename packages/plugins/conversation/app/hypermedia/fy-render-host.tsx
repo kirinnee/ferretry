@@ -58,6 +58,9 @@ function PlainFence({ body }: { readonly body: string }) {
   return <HypermediaCode lang={FY_RENDER_BLOCK_NAME} meta="" text={body} />;
 }
 
+/** What a look says on a slow line, where its preview waits for a tap: a person cannot know a look is there otherwise. */
+const FACE_WAITS = 'A look for the app. Tap to load its preview.';
+
 /** What the author wrote for an LLM after this block, or null when they wrote nothing (Durian's own generated text is not theirs). */
 const authorText = (block: HostBlock, data: FyRenderHostData): string | null => authorTextBeside(block, data.generated);
 
@@ -82,7 +85,11 @@ function FyRenderPart({ block, data }: { readonly block: HostBlock; readonly dat
   const text = authorText(block, data);
   return (
     <>
-      <TapToLoad what="illustration">
+      <TapToLoad
+        memory={data.body}
+        says={data.face === true ? FACE_WAITS : undefined}
+        what="illustration"
+      >
         <FyRenderBody data={data} />
       </TapToLoad>
       {text === null ? null : <LlmOnlyText text={text} />}
