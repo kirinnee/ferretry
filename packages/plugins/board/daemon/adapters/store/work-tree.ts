@@ -135,7 +135,7 @@ export class WorkTree {
 
   private async read(sql: string, id: string): Promise<readonly Record<string, unknown>[]> {
     const rows = await this.db.read<Record<string, unknown>>(sql, [id]);
-    if (!rows.ok) throw new BoardUnavailableError(`the task tree could not be read (${rows.error.kind})`);
+    if (!rows.ok) throw BoardUnavailableError.fromFailure(rows.error, 'the task tree could not be read');
     return rows.value;
   }
 }

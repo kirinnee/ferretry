@@ -2509,6 +2509,7 @@ unit	0.0	packages/plugins/board/tests/unit/app/board-detail-sections.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/app/board-detail.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-human.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-model.test.ts
+unit	0.1	packages/plugins/board/tests/unit/app/board-page-newer-file.test.tsx
 unit	0.1	packages/plugins/board/tests/unit/app/board-page-pinned.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/app/board-phone.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-present.test.ts
@@ -7210,6 +7211,7 @@ int	0.0	packages/plugins/board/tests/integration/daemon/conversation-adapters.te
 int	0.7	packages/plugins/board/tests/integration/daemon/daemon.test.ts
 int	0.5	packages/plugins/board/tests/integration/daemon/ferret-done.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/home-link.test.ts
+int	0.0	packages/plugins/board/tests/integration/daemon/newer-file-words.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/planning-skill-home.test.ts
 int	0.3	packages/plugins/board/tests/integration/daemon/project-needs-route.test.ts
 int	0.9	packages/plugins/board/tests/integration/daemon/project-needs.test.ts
