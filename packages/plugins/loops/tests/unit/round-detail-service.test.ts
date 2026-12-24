@@ -7,7 +7,7 @@ import type { DesignRecord } from '../../daemon/lib/rounds/design-store.ts';
 import { RoundDetailService, type DetailDeps } from '../../daemon/lib/rounds/detail-service.ts';
 import type { PendingEntry, StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { Fakes } from '../support/rounds-rig.ts';
-import { ROUND, ROLE, RUN, VERDICT, WATCH, TRIP, finding } from '../support/detail-facts.ts';
+import { ROUND, ROLE, RUN, VERDICT, WATCH, TRIP, STALLED_TRIP, finding } from '../support/detail-facts.ts';
 import { HEAD_A, HEAD_B, facts } from '../support/rounds-facts.ts';
 import { world } from '../support/world.ts';
 
@@ -167,14 +167,19 @@ describe('the read-only detail service', () => {
     const r = fixture();
     expect((await outcome(r))?.outcome).toBe('waiting');
     r.state.run = { ...RUN, state: 'tripped', reason: 'The deadline has passed.' };
-    r.state.outbox = [TRIP];
+    r.state.outbox = [STALLED_TRIP];
     r.fakes.task = facts({ deadlineMs: 5 });
     const picture = await r.service.show('F12');
     expect(picture.judge?.outcome).toBe('stop');
-    expect(picture.breaker?.choices).toHaveLength(4);
+    expect(picture.breaker?.choices).toHaveLength(3);
     expect(picture.breaker?.askId).toBe('^A12');
+    // the same picture for a deadline trip (the task failed, nothing held): no breaker, the judge still says why
+    r.state.outbox = [TRIP];
+    const failed = await r.service.show('F12');
+    expect(failed.judge?.outcome).toBe('stop');
+    expect(failed.breaker).toBeNull();
     expect(r.fakes.started).toEqual([]);
-    expect(r.fakes.asked.size).toBe(0);
+    expect(r.fakes.staged).toEqual([]);
     expect(r.fakes.ran).toEqual([]);
   });
 
@@ -285,7 +290,7 @@ describe('the read-only detail service', () => {
   });
 });
 
-test('the composed detail resolves the actual breaker Inbox reference, missing item, or unavailable Inbox', async () => {
+test('the composed detail resolves the actual breaker agenda reference, missing item, or unavailable asks', async () => {
   for (const kind of ['found', 'missing', 'off'] as const) {
     const keys: string[] = [];
     const w = await world(undefined, {
@@ -307,13 +312,13 @@ test('the composed detail resolves the actual breaker Inbox reference, missing i
         [JSON.stringify(RUN.config)],
       );
       w.db.exec(
-        "INSERT INTO round_outbox (task, generation, round, visit, kind, terminal, recipient, message, created_at, done) VALUES ('F12', 1, 7, 0, 'trip', 1, 'fy-lead', ?, 1, 1)",
-        [JSON.stringify(TRIP.message)],
+        "INSERT INTO round_outbox (task, generation, round, visit, kind, terminal, recipient, message, built, created_at, done) VALUES ('F12', 1, 7, 0, 'trip', 1, 'fy-lead', ?, '{\"moved\":true}', 1, 1)",
+        [JSON.stringify(STALLED_TRIP.message)],
       );
       const answer = await w.call('GET', '/v1/rounds/F12/detail');
       expect(answer).toMatchObject({ status: 200 });
       expect(answer.json).toMatchObject({ breaker: { askId: kind === 'found' ? '^A71' : null } });
-      if (kind !== 'off') expect(keys).toEqual(['loops.trip:F12:g1:7']);
+      if (kind !== 'off') expect(keys).toEqual(['loops.held:F12:g1:7']);
     } finally {
       await w.host.stop();
     }

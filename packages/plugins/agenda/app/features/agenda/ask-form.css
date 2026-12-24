@@ -95,3 +95,8 @@
   flex-wrap: wrap;
   justify-content: center;
 }
+/* Yes and No grow with the tag that wrapped under the word: a fixed-height button let the tag hang over its bottom edge. */
+.fy-ask-form__yn.kt-btn {
+  height: auto;
+  padding-block: var(--gap-sm);
+}
