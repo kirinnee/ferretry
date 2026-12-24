@@ -274,7 +274,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
             pass(shown.id, false);
             setBar(null);
           },
-          failure => setNotice(failure ?? NOT_SURE),
+          failure => setNotice(failure === undefined ? NOT_SURE : `Could not undo: ${failure}`),
         );
 
   /** Change is exactly one new snooze (the item is already put off): the old time stands until the machine takes the new one. */
@@ -366,7 +366,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
             <span>Back at {backAt(bar.at, new Date())}</span>
             <Button
               data-deck-change=""
-              disabled={busy}
+              disabled={busy || fresh}
               onClick={() => setBar({ ...bar, changing: !bar.changing })}
               size="sm"
               type="button"
@@ -376,7 +376,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
             </Button>
             <Button
               data-deck-undo-button=""
-              disabled={busy}
+              disabled={busy || fresh}
               onClick={() => undo(bar)}
               size="sm"
               type="button"
