@@ -6,6 +6,7 @@ import {
   PLACE_WAIT_MS,
   Places,
   READS_PAUSE_MS,
+  REFUSAL_STANDS_MS,
 } from '../../../src/session/places.ts';
 
 /** The order of one page's sessions when the relay has too few places, on a clock the test turns. */
@@ -157,12 +158,17 @@ describe('the places of one page', () => {
     expect(places.crowded).toBe(true);
     // Its owner keeps asking: the word stays.
     places.want('rows');
-    pass(15_000);
+    pass(PLACE_WAIT_MS + 5_000);
+    expect(places.crowded).toBe(true);
     places.refused('rows');
     expect(places.crowded).toBe(true);
     places.settled('rows');
     expect(places.crowded).toBe(false);
     expect(told).toBe(2);
+    // One nobody asks for again does not stand for ever.
+    places.refused('rows');
+    pass(REFUSAL_STANDS_MS + 1_000);
+    expect(places.crowded).toBe(false);
   });
 
   test('a read is not asked again for 10 s after the requests found no place', () => {
