@@ -19,13 +19,19 @@ const awayFor = async (r: Rig, n: number, text = 'ERROR boom') => {
   expect(owedCount(r)).toBe(n);
 };
 
+/** The lead is reachable again and the next check finds nothing: only what was owed can be sent. */
+const back = async (r: Rig) => {
+  r.restoreWake();
+  r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+  await r.fire();
+};
+
 describe('a lead that was away is told once', () => {
   test('one owed wake is sent as it is, with no count', async () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 60 }), true);
     await awayFor(r, 1);
-    r.restoreWake();
-    await r.fire();
+    await back(r);
     expect(r.woke).toHaveLength(1);
     expect(r.woke[0]?.message).not.toContain('earlier');
     expect(owedCount(r)).toBe(0);
@@ -38,8 +44,7 @@ describe('a lead that was away is told once', () => {
     const newest = (
       r.db.rows('SELECT send_id AS id FROM unsent_wakes ORDER BY tick_at DESC LIMIT 1')[0] as { id: string }
     ).id;
-    r.restoreWake();
-    await r.fire();
+    await back(r);
     expect(r.woke).toHaveLength(1);
     expect(r.woke[0]?.sendId).toBe(newest);
     expect(r.woke[0]?.message).toContain('6 earlier checks found the same while you were away.');
@@ -54,8 +59,7 @@ describe('a lead that was away is told once', () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 60 }), true);
     await awayFor(r, 2);
-    r.restoreWake();
-    await r.fire();
+    await back(r);
     expect(r.woke).toHaveLength(1);
     expect(r.woke[0]?.message).toContain('1 earlier check found the same while you were away.');
   });
@@ -67,8 +71,7 @@ describe('a lead that was away is told once', () => {
     r.time.advance(15_000);
     await r.fire();
     expect(owedCount(r)).toBe(3);
-    r.restoreWake();
-    await r.fire();
+    await back(r);
     expect(r.woke).toHaveLength(1);
     expect(owedCount(r)).toBe(0);
   });
@@ -86,8 +89,7 @@ describe('a lead that was away is told once', () => {
     await r.fire();
     r.time.advance(MIN);
     expect(owedCount(r)).toBe(3);
-    r.restoreWake();
-    await r.fire();
+    await back(r);
     expect(r.woke.length).toBe(2);
     expect(owedCount(r)).toBe(0);
   });
@@ -104,8 +106,7 @@ describe('a lead that was away is told once', () => {
       send_id: string;
       message: string;
     };
-    r.restoreWake();
-    await r.fire();
+    await back(r);
     expect(r.woke).toHaveLength(1);
     // the daemon ended before it marked the newest: that one row is owed again
     r.db.exec(
@@ -123,8 +124,7 @@ describe('a lead that was away is told once', () => {
     await r.start('F1', spec({ everySec: 60 }), true);
     await awayFor(r, 3);
     r.endTask('F1', 'dropped');
-    r.restoreWake();
-    await r.fire();
+    await back(r);
     expect(r.woke).toEqual([]);
     expect(owedCount(r)).toBe(0);
   });
