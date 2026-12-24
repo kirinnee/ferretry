@@ -4,7 +4,7 @@
  * Each block has its own Copy (Copied; a browser that refuses leaves the words selectable and the page says so) and Remove.
  */
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { forgetKept, peekKept, putKept } from '../../hooks/use-kept.ts';
 import { type LeftWords, wordsOfKept } from '../../lib/form-values.ts';
 import { itemDraftKey } from '../../lib/item-page.ts';
@@ -15,13 +15,24 @@ import './left-words.css';
  * UNDO OF A REMOVE: the last thing taken away can be brought back until this page is closed. It lives only in the memory of the page (a
  * closure that writes the words back); nothing about it is stored, so a reload or a closed page makes the Remove final, as it was.
  */
-export function useUndo(): { readonly hold: (restore: () => void) => void; readonly line: ReactNode } {
+export function useUndo(): {
+  readonly hold: (restore: () => void) => void;
+  /** The way back is gone (the round was answered, the page's words are another's now). */
+  readonly clear: () => void;
+  readonly line: ReactNode;
+} {
   const [restore, setRestore] = useState<(() => void) | null>(null);
+  const place = useRef<HTMLParagraphElement>(null);
+  // At 390 the line may be below the screen after the press: it is brought into view once, never again while he types.
+  useEffect(() => {
+    if (restore !== null) place.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [restore]);
   return {
     hold: next => setRestore(() => next),
+    clear: () => setRestore(null),
     line:
       restore === null ? null : (
-        <p className="fy-left__undo" data-left-undo="" role="status">
+        <p className="fy-left__undo" data-left-undo="" ref={place} role="status">
           Removed.{' '}
           <Button
             data-left-undo-button=""

@@ -158,7 +158,7 @@ describe('who answered, on a closed short form', () => {
 });
 
 describe('which answer counts, never for a plugin card', () => {
-  it('a card the plugin draws itself (Loops) shows no "You answered", even if the agenda behind it holds a round value', async () => {
+  it('a card that stays the plugin’s own when closed (MCP’s evening list) shows no "You answered", even if the agenda behind it holds a round value', async () => {
     const world = askWorld();
     world.daemon.asks.A9 = full(9, {
       state: 'answered',
