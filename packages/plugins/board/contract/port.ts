@@ -12,6 +12,7 @@ import type {
   TaskView,
   Progress,
 } from './wire.ts';
+import type { LoopRunRequest, LoopRunTask } from './work-loop-run.ts';
 import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
@@ -107,6 +108,12 @@ export interface BoardApi {
      * clears (a free slot or a new round start does not). Same answer and throw rules as {@link roundPassed}.
      */
     roundTripped(task: TaskId, trip: RoundTrip): Promise<Result<RoundMoved, BoardRefusal>>;
+    /**
+     * The task of a loop's run, made by the Board from the plan the owner approved in exactly the version its lasting task holds now.
+     * The caller names the run and claims nothing. Only the Loops plugin is handed this operation: for every other plugin it is
+     * absent. The same run asked twice is one task. Same answer and throw rules as {@link roundPassed}.
+     */
+    loopRun?(asked: LoopRunRequest): Promise<Result<LoopRunTask, BoardRefusal>>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');

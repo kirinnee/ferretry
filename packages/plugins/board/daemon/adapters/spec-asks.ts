@@ -48,7 +48,7 @@ export class AsksSpecAsks implements SpecAsks {
       agenda: {
         title: `Approve the spec of ${clipAtWord(draft.task.title, APPROVAL_TITLE_TASK)}`,
         topic: AskIdSchema.parse(draft.topic.id),
-        premise: `${name} has a spec that needs your yes before it moves on.`,
+        premise: `${name} has a spec that needs your yes before it moves on.${draft.repeats === undefined ? '' : ` ${draft.repeats}`}`,
         context: [
           `Task: ${ref}`,
           draft.intent === '' ? `The spec of ${ref}, version ${String(draft.version)}.` : `Intent: ${draft.intent}`,

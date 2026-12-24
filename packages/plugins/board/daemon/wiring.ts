@@ -85,6 +85,7 @@ import { ownNoteLine } from './lib/board/own-note-line.ts';
 import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
+import { LoopRunService } from './lib/work/loop-run-service.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
@@ -139,6 +140,8 @@ export interface BoardWorld {
   readonly spec: ReturnType<typeof specWiring>['service'];
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
+  /** The tasks of a loop's runs, made from the plan the owner approved. */
+  readonly loopRuns: LoopRunService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -364,6 +367,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   );
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const outcomes = new WorkOutcomes(workPorts, service);
+  const loopRuns = new LoopRunService(workPorts, service, {
+    zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ask: async task => await specs.service.askYes(task),
+  });
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
   const stack = new StackKeeper({
@@ -692,6 +699,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     work,
     spec: specs.service,
     outcomes,
+    loopRuns,
     find,
     counts,
     projectHistory: new ProjectHistoryReader({

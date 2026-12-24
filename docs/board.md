@@ -1308,6 +1308,36 @@ merged by the owner. Git accounts reads the topic's word from here
 (the merge gate and the task's effective topic) and stores nothing: [secrets.md](secrets.md), "A ferret merges only with
 consent".
 
+### A plan that repeats (a loop's runs)
+
+A loop holds one **lasting task**. Its approved spec IS the loop's plan, so the yes to it is the ordinary yes to one version of one text. The
+plan says that it repeats, in a strict form (`contract/work/repeats.ts`); a spec whose `## Repeats` does not read is not written:
+
+```
+## Repeats
+Loop: L12
+When: Every Monday at 3:00 AM Pacific
+At most: 1 a day
+
+## Limits
+- money: $25
+```
+
+Such a spec is always the owner's to approve, and the question says before the yes how often it runs and the most it may cost a run and a day.
+
+**Each run gets a task of its own** under the lasting task, made by the Board (`LoopRunService`, `BoardApi.work.loopRun`). Only the Loops plugin
+is handed the operation: the kernel names the plugin that asks for the port. Loops hands over names (task, loop, run) and claims nothing. Inside
+the one write that makes the task the Board reads, from its own record: the version the task holds NOW was approved by the owner (never a
+lead, never "needed none", never a device that may not start ferrets); the text names this loop; nothing in it is hard to undo; no
+earlier run is open; and the day's number is not used up (counted on the lasting task, so a dropped run still counts). The text, the triage
+record and the lead come from the Board. The same run asked twice is one task.
+
+`RUN_NEEDS_OWN_YES` is the one place that says whether every run waits at Spec for its own yes (`every-run`, what stands) or takes the yes the
+plan has (`once-per-loop`). Nothing calls the operation yet.
+
+**Declared gap:** a ferret that uses the owner's admin token, or writes the database file, passes for the owner here as in every other yes on
+the board.
+
 ## Block kinds (Work wiring E4)
 
 A block is `{ kind, on, freedBy, since }`. The **kind** is an open set (any lowercase word with dashes, so `legal-review`

@@ -31,6 +31,7 @@ import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
 import { WorkUnitsRead } from './lib/work/units-read.ts';
+import { boardPortFor } from './lib/work/loop-run-port.ts';
 import { workTrainsRoutes } from './routes/work-trains.ts';
 import { WorkTrainsRead } from './lib/work/trains-read.ts';
 import { workJoinRead } from './work-join-wiring.ts';
@@ -296,7 +297,7 @@ export default implementDaemon(manifest, {
       tools: {
         task_progress: writeProgress,
       },
-      provides: { board: api },
+      provides: { board: boardPortFor(api, world.loopRuns, settle) },
       hooks: {
         'start.decide': async input => await world.startDecide(input),
         'agenda.context:board': boardAgendaContext({ focusOf: async ferret => await world.focus.focusOf(ferret) }),

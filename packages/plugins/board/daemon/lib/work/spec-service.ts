@@ -38,6 +38,9 @@ import {
   approvalInputOf,
   boundMoved,
   formatTaskRef,
+  readRepeats,
+  repeatsSentence,
+  saysRepeats,
   specIntent,
   specPhaseFacts,
   supersede as planSupersede,
@@ -86,6 +89,8 @@ export interface SpecApprovalDraft {
   readonly version: number;
   readonly intent: string;
   readonly reasons: readonly string[];
+  /** A plan that repeats says so before the yes: when, how often a day at most, and for how much money. */
+  readonly repeats?: string;
 }
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
@@ -562,6 +567,13 @@ export class SpecService {
         'invalid',
         `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
       );
+    // A plan that says it repeats is one the owner can judge, or it is not written: how often and how much stand in it, readable.
+    if (!saysRepeats(markdown)) return;
+    if (work.kind !== 'make')
+      throw new BoardError('invalid', `a ${work.kind} spec cannot repeat: take out \`## Repeats\``);
+    const repeats = readRepeats(markdown);
+    if (!repeats.ok)
+      throw new BoardError('invalid', `the spec says it repeats, but not readably: ${repeats.error.join('; ')}`);
   }
 
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */
@@ -584,7 +596,8 @@ export class SpecService {
         {
           kind: work.kind,
           subject: 'spec',
-          idea: ideaOf(task, markdown, fields),
+          // To let something repeat, or run once more, is the owner's word, whoever had the idea and however the topic runs.
+          idea: work.loopRun !== undefined || saysRepeats(markdown) ? 'owner' : ideaOf(task, markdown, fields),
           autonomy: fields?.autonomy ?? 'ask',
           riskTags: work.triage?.risk.tags ?? [],
           // A bound is crossed when its discovery ended at it, or a replacement moved it: both are recorded with the work.
@@ -679,6 +692,11 @@ export class SpecService {
     return current;
   }
 
+  /** Asks for the yes the stored spec still waits for: a task the Board made at `spec` itself (a loop's run). Idempotent. */
+  async askYes(task: Task): Promise<void> {
+    await this.ensureAsks(task, { kind: 'daemon' });
+  }
+
   /**
    * The owner's yes is asked on his agenda ON THE TASK'S TOPIC, and the topic's own word once. Both are idempotent by their entry.
    * A task with no topic has no agenda to ask on: its decision block stands and `fy task approve` as the owner says the yes. A
@@ -709,11 +727,13 @@ export class SpecService {
       return;
     }
     try {
+      const repeats = task.work.loopRun === undefined ? readRepeats(spec.markdown ?? '') : undefined;
       if (decided.approver === 'owner')
         await this.asks.approval({
           task,
           topic: decided.topic,
           version: spec.version,
+          ...(repeats?.ok === true ? { repeats: repeatsSentence(repeats.value) } : {}),
           intent: specIntent(spec.markdown ?? ''),
           reasons: decided.reasons.map(reason => reason.text),
         });
