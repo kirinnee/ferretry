@@ -377,7 +377,7 @@ function blockingOf(frame: string): 'permission' | 'dialog' | undefined {
  * child of that server ends — waiting alone never brings it (longest seen 107 s), one small child does (the code was there 0.3 s
  * later). So the runner reads again, steps of {@link EXIT_STATUS_STEP_MS} for at most {@link EXIT_STATUS_STEPS} steps (5 s), and
  * starts ONE small child on that same server (`run-shell true`, never into a pane) at the first look and again at step
- * {@link EXIT_STATUS_POKE_AGAIN_STEP}. Still empty after that: "not recorded", which is never started again by itself.
+ * {@link EXIT_STATUS_POKE_AGAIN_STEP}. Still empty after that: "not recorded" (the Warden still takes that for a crash until its own outcome exists).
  */
 const EXIT_STATUS_STEP_MS = 250;
 const EXIT_STATUS_STEPS = 20;

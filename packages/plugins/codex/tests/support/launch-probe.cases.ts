@@ -90,14 +90,15 @@ function world(manualDeadlines = false) {
     },
   } as unknown as Runner;
   const lifecycle = lifecyclePart({
-    kernel: { clock, state: { write: async () => {} } },
+    kernel: { clock, state: { write: async () => {} }, log: { warn: () => undefined } },
     say: () => undefined,
     probe,
     locate: async () => ({ outcome: 'located', path: executable }),
     permissionModeNow: () => 'auto',
     settingsNow: async () => new Map(),
     hooksNow: async () => [],
-    ensureHome: async () => {},
+    // A home with nothing in it: every launch now looks for old shell snapshots in it.
+    ensureHome: async () => ({ resolve: () => ({ ok: false }) }),
     poolHistory: async () => undefined,
     rollouts: { launched: async () => true, committedLength: async () => undefined },
     uncommitted: new Set<string>(),
