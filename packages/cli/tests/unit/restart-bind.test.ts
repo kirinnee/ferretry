@@ -81,6 +81,10 @@ describe('where a restarted daemon binds', () => {
     expect(restartBindOf(facts, 10).port?.value).toBe(7873);
     expect(restartBindOf(facts, 11).port).toBeUndefined();
     expect(restartBindOf(facts, undefined).port).toBeUndefined();
+    // With no daemon to replace, the port that was once in effect is not named: the file may have dropped it since, and fyd reads it.
+    expect(restartBindOf({ ...facts, homePort: 9100 }, undefined).argv).toEqual([]);
+    expect(restartBindOf({ ...facts, homePort: 9100 }, 10).argv).toEqual(['--port', '9100']);
+    expect(restartBindOf({ ...facts, homePort: 9100, shellPort: '9000' }, undefined).argv).toEqual(['--port', '9000']);
     expect(incumbentBindOf(facts, 10)).toEqual(old(7873));
     expect(incumbentBindOf(facts, 11)).toBeUndefined();
     expect(incumbentBindOf(facts, undefined)).toBeUndefined();

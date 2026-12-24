@@ -294,7 +294,9 @@ record before it is stopped. Without this the new daemon fell back to 7457: a da
 back on 7457 and, when another daemon held it, died with the home left empty.
 
 **The port**, in this order: `FY_PORT` in the shell that runs the restart (blank counts as not set), the port
-`config/connections.yaml` `direct.port` has in effect (only when that file exists), the old daemon's port. When one of
+`config/connections.yaml` `direct.port` has in effect (only when that file exists), the old daemon's port. With no daemon
+running there is no port to keep: only the shell's `FY_PORT` is handed on, and `fyd` reads the file itself. An update that
+finishes the recovery of ANOTHER home never gives that home this shell's `FY_PORT`. When one of
 them is known it is ALWAYS handed on as `--port`, the default 7457 included: the CLI does not guess what `fyd` would have
 chosen alone, because `fyd` judges that from the file on disk first. It is never put in the new daemon's environment, so
 nothing the daemon starts can inherit it, and every `fyd` a rollback can reach (v4.99 on) knows the flag. The one

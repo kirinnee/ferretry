@@ -104,10 +104,12 @@ export function decideRestartBind(facts: RestartFacts): RestartBind {
 /**
  * {@link decideRestartBind} for a daemon that answers now as `answeringPid`. The recorded bind counts only when it is
  * that daemon's own (same pid): a record left by a daemon that crashed says nothing about the one being restarted.
+ * With no such daemon there is no port to keep, so the configured one is not named either: the record of what is in effect
+ * can be older than the file, and `fyd` reads the file itself.
  */
 export function restartBindOf(facts: RestartFacts, answeringPid: number | undefined): RestartBind {
   const recorded = answeringPid !== undefined && facts.recorded?.pid === answeringPid ? facts.recorded : undefined;
-  return decideRestartBind({ ...facts, recorded });
+  return decideRestartBind({ ...facts, recorded, homePort: recorded === undefined ? undefined : facts.homePort });
 }
 
 /** The bind of the daemon an update found running, or none when it cannot be proved to be that daemon's own. */

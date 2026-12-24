@@ -175,9 +175,13 @@ export function buildUpdateMachine(
   return {
     deps: {
       home: inputs.home,
-      lifecycleForHome: home =>
-        buildUpdateMachine({ ...inputs, home, environment: { ...environment, FY_HOME: home } }, updateView).deps
-          .lifecycle,
+      lifecycleForHome: home => {
+        // This shell's FY_PORT is meant for the home this command runs in, never for another one that recovery starts again.
+        const { FY_PORT: port, ...rest } = environment;
+        const own = home === inputs.home && port !== undefined ? { FY_PORT: port } : {};
+        return buildUpdateMachine({ ...inputs, home, environment: { ...rest, ...own, FY_HOME: home } }, updateView).deps
+          .lifecycle;
+      },
       facts,
       latest: new GitHubLatestRelease(product),
       packages,

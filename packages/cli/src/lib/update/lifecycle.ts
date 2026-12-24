@@ -122,7 +122,8 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
         // (`returnTo`) goes to the address read before the first stop, because by then nothing answers any more.
         // The address of the very process about to be stopped, read INSIDE the claim and handed out before anything is
         // stopped, so it reaches the way back even when the start after it fails.
-        if (this.deps.restartFacts !== undefined)
+        // A manager's daemon has none: the manager decides where it returns, so its way back is asked where it really serves.
+        if (owner === this.deps.direct && this.deps.restartFacts !== undefined)
           options.onIncumbent?.(incumbentBindOf(await this.deps.restartFacts(), health?.pid));
         const bind = await this.#bindOf(owner, health, options.returnTo);
         if (bind?.refusal !== undefined) throw new Error(bind.refusal);

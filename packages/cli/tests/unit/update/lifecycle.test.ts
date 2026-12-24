@@ -585,6 +585,15 @@ test('a service-managed daemon that runs but answers nothing is stopped by its m
   expect(h.ran.at(-1)).toEqual(['launchctl', 'bootstrap', 'gui/1234', h.layout.launchAgentFile]);
 });
 
+test('a daemon its manager owns hands out no address for the way back: the manager decides where it returns', async () => {
+  const h = harness('darwin', { facts: { ...FACTS, recorded: { host: '127.0.0.1', port: 7457, pid: 4321 } } });
+  await h.service.install('/fake/bin/old-fyd');
+  const seen: unknown[] = [];
+  await h.lifecycle.restart({ onIncumbent: bind => seen.push(bind) });
+  expect(seen).toEqual([]);
+  expect(h.launches).toEqual([]);
+});
+
 test('a service-managed restart is untouched by what a direct one keeps', async () => {
   const h = harness('linux', {
     portTaken: true,
