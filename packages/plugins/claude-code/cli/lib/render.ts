@@ -8,7 +8,7 @@ function verificationWords(view: HarnessCliView): string {
     case 'verified':
       return `${view.installed?.state === 'ok' ? view.installed.version : ''} is the version Ferretry verified`.trim();
     case 'older':
-      return `older than ${view.verified.version}, the version Ferretry verified`;
+      return `${installedText(view) ?? 'this version'} is older than ${view.verified.version}, the version Ferretry is tested with - update it as the Update line below says`;
     case 'unverified':
       return `not yet verified by Ferretry (verified: ${view.verified.version}) - ${view.verified.url}`;
     case 'unknown':

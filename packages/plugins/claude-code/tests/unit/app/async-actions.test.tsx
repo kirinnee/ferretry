@@ -120,6 +120,19 @@ const DIALOG: HarnessDialog = {
   escape: 'cancel',
 };
 
+describe('a Claude Code older than the one Ferretry is tested with says so, and never blocks', () => {
+  it('names the version there, the version tested and what to press', async () => {
+    const client = scripted({ 'GET /v1/claude-code/update': VIEW }, []);
+    const Settings = createSettings(client as PluginClient) as ComponentType;
+    const view = await open(<Settings />);
+    await settle();
+    expect(view.container.textContent).toContain(
+      'This machine has Claude Code 2.0.0; Ferretry is tested with 2.1.0. Press Update Claude Code below to use it.',
+    );
+    expect(named(view.container, 'Update Claude Code').disabled).toBe(false);
+  });
+});
+
 describe('Claude Code actions show the wait (B5-24)', () => {
   for (const fails of [false, true]) {
     const outcome = fails ? 'failure' : 'success';
