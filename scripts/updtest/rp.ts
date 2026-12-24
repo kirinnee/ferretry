@@ -590,7 +590,7 @@ if (ROWS.includes('r6')) {
   const mk = join(process.env.UT_ROOT ?? '.', 'fyprobe-six.txt');
   const text = existsSync(mk) ? readFileSync(mk, 'utf8') : '(no probe file: the command did not run)';
   out(`  probe output (names only): ${text.replace(/\s+/g, ' ').slice(0, 700)}`);
-  out(`  the probe saw my ferret R6-mine: ${/R6-mine/.test(text)}; saw the foreign FOREIGN6: ${/FOREIGN6/.test(text)}; FY_HOME in the pane: ${homeInPane(id)}`);
+  out(`  the probe saw my ferret R6-mine: ${/R6-mine/i.test(text)}; saw the foreign FOREIGN6: ${/FOREIGN6/i.test(text)}; FY_HOME in the pane: ${homeInPane(id)}`);
   out(`  daemon requests my look-through saw from that pane's fy (other than reports): ${proxyStats.nonHook}`);
   proxyOff();
 }
