@@ -150,14 +150,16 @@ const ferrets: Record<string, string> = {};
 const j = (s: string, n = 220): string => s.replace(/\s+/g, ' ').slice(0, n);
 const h6 = (s: string | Uint8Array): string => createHash('sha256').update(s).digest('hex').slice(0, 6);
 type Item = { id: string; hash: string; title: string; kind: string; text: string };
+const raised: { id: string; who: string; title: string }[] = [];
 const readItems = (): Item[] => {
   const open = fy(TREE, ['agenda', 'open']);
-  const ids = [...new Set((open.out.match(/\^[A-Z]+\d+/g) ?? []).map(x => x.slice(1)))];
+  const ids = [...new Set([...raised.map(r => r.id), ...(open.out.match(/\^[A-Z]+\d+/g) ?? []).map(x => x.slice(1))])];
   const items: Item[] = [];
   for (const id of ids) {
-    const sh = fy(TREE, ['agenda', 'show', id, '--yaml']);
+    const owner = raised.find(r => r.id === id)?.who;
+    const sh = fy(TREE, ['agenda', 'show', id, '--yaml', ...(owner !== undefined ? ['--session', ferrets[owner] as string] : ['--session', ferrets.m1 as string])]);
     const t = sh.out;
-    items.push({ id, hash: h6(t), title: (/^title:\s*(.*)$/m.exec(t)?.[1] ?? /^subject:\s*(.*)$/m.exec(t)?.[1] ?? '?').slice(0, 40), kind: /^(?:kind|type):\s*(\S+)/m.exec(t)?.[1] ?? '?', text: t });
+    items.push({ id, hash: h6(t), title: (raised.find(r => r.id === id)?.title ?? /^title:\s*(.*)$/m.exec(t)?.[1] ?? /^subject:\s*(.*)$/m.exec(t)?.[1] ?? '?').slice(0, 40), kind: /^(?:kind|type):\s*(\S+)/m.exec(t)?.[1] ?? '?', text: t });
   }
   return items;
 };
@@ -287,6 +289,7 @@ const snap = async (label: string): Promise<void> => {
 // ---- raise an item of EVERY old kind on the OLD build (as the ferrets would: fy agenda add with flags), a task and a loop
 const addItem = (who: string, title: string, kindArgs: string[]): void => {
   const r = fy(TREE, ['agenda', 'add', 'Please decide: ' + title, '--title', title, '--premise', 'The Marlowe & Finch jam shop needs this', '--context', 'made-up context for the walk', '--session', ferrets[who] as string, ...kindArgs]);
+  const idm = /\^([A-Z]+\d+)/.exec(r.out + r.err)?.[1]; if (idm !== undefined) raised.push({ id: idm, who, title });
   out('  raise "' + title + '" (' + who + ') -> exit ' + r.code + ' ' + j(r.out + r.err, 110));
 };
 out('\n=== RAISING on the OLD build (d1ecc3b9c8)');
@@ -297,10 +300,10 @@ addItem('c1', 'Pack the boxes', ['--todo', '--step', 'Open the shop page', '--st
 addItem('c2', 'Prices changed', ['-k', 'info']);
 addItem('c3', 'Which jam first', ['-k', 'reply']);
 addItem('c1', 'Jar order form', ['-k', 'form', '--field', 'size|one|Which jar size?|small|large', '--field', 'word|text|A word for the label?', '--field', 'gift|yesno|Gift wrap?']);
-const tk = fy(TREE, ['task', 'new', '--kind', 'feature', '--public', '--new', '--title', 'Jam label refresh', '--ask', 'Please refresh the jar label', '--ask-source', 'https://example.com/made-up', '--summary', 'made-up', '--how-to-test', '1. look']);
+const tk = fy(TREE, ['task', 'new', '--assignee', ferrets.c1 as string, '--kind', 'feature', '--public', '--new', '--title', 'Jam label refresh', '--ask', 'Please refresh the jar label', '--ask-source', 'https://example.com/made-up', '--summary', 'made-up', '--how-to-test', '1. look']);
 out('  task -> exit ' + tk.code + ' ' + j(tk.out + tk.err, 160));
 const lh = fy(TREE, ['loop', 'new', '--help']); out('  loop new --help: ' + j(lh.out + lh.err, 700));
-const lp = fy(TREE, ['loop', 'new', 'MK-loop check the jam stock', '--every', '1h']); out('  loop new -> exit ' + lp.code + ' ' + j(lp.out + lp.err, 200));
+const lp = fy(TREE, ['loop', 'new', '--project', 'unfiled', '--title', 'Jam stock check', '--goal', 'know the jam stock', '--brief', 'MK-loop look at the jam stock', '--every', '0 9 * * *', '--tz', 'America/Los_Angeles']); out('  loop new -> exit ' + lp.code + ' ' + j(lp.out + lp.err, 200));
 await sleep(15_000);
 let items = agendaState('P0 OLD (d1ecc3b9c8), before the swap');
 await snap('P0 old, mid-turn ferrets working');
@@ -318,7 +321,7 @@ await dumpState('P1 NEW');
 for (const it of items.slice(0, 2)) { const old = prev; void old; }
 // answer one of each answerable kind ON THE NEW BUILD
 await answer(idOf(items, 'Pick a label'), ferrets.c1 as string, ['--choice', 'MK-optA'], 'MK-optA', 'choice (new build)');
-await answer(idOf(items, 'Ship the order'), ferrets.c2 as string, ['--choice', 'Yes'], 'Yes', 'yes/no (new build)');
+await answer(idOf(items, 'Ship the order'), ferrets.c2 as string, ['--approve', '--note', 'MK-perm go ahead'], 'MK-perm', 'permission (new build)');
 items = agendaState('P1b NEW, after two answers');
 await snap('P1 new');
 
@@ -331,7 +334,7 @@ await sleep(15_000);
 items = agendaState('P2 BACK on the OLD build (reads what the new build wrote)');
 await dumpState('P2 BACK');
 await answer(idOf(items, 'Which jam first'), ferrets.c3 as string, ['--answer', 'MK-reply raspberry'], 'MK-reply', 'reply (old build, after the way back)');
-await answer(idOf(items, 'Pack the boxes'), ferrets.c1 as string, [], 'Pack the boxes', 'to-do (old build, after the way back)');
+await answer(idOf(items, 'Pack the boxes'), ferrets.c1 as string, ['--note', 'MK-todo done'], 'MK-todo', 'to-do (old build, after the way back)');
 items = agendaState('P2b BACK, after two answers');
 
 // ---- P3: FORWARD again
@@ -342,12 +345,15 @@ out('\n=== P3 FORWARD old -> new again: ready=' + up.ready);
 await sleep(20_000);
 items = agendaState('P3 FORWARD on the NEW build');
 await dumpState('P3 FORWARD');
-await answer(idOf(items, 'Review the jar page'), ferrets.c3 as string, ['--choice', 'Approve'], 'Approve', 'review (new build, forward)');
+await answer(idOf(items, 'Review the jar page'), ferrets.c3 as string, ['--good', '--note', 'MK-review looks good'], 'MK-review', 'review (new build, forward)');
+await answer(idOf(items, 'Jar order form'), ferrets.c1 as string, ['--answer', 'MK-form size=small'], 'MK-form', 'form (new build, forward)');
+await answer(idOf(items, 'Prices changed'), ferrets.c2 as string, ['--note', 'MK-info seen'], 'MK-info', 'info (new build, forward)');
+items = agendaState('P3a after form+info');
 // what an OLD-rules ferret reads on the new build (no restart): the old commands
-const someId = idOf(items, 'Jar order form') || (items[0]?.id ?? '');
+const someId = items[0]?.id ?? '';
 for (const args of [['agenda', 'patch', someId], ['agenda', 'answer', someId, 'MK-oldrule text']]) { const r = fy(TREE, [...args, '--session', ferrets.c1 as string]); out('  OLD COMMAND ' + args.slice(0, 2).join(' ') + ' -> exit ' + r.code + ' ' + j(r.out + r.err, 400)); }
-const sh = fy(TREE, ['agenda', 'show', someId, '--yaml']); const f = join(process.env.UT_ROOT as string, 'form.yaml'); writeFileSync(f, sh.out);
-const pt = fy(TREE, ['agenda', 'put', someId, '--file', f, '--session', ferrets.c1 as string]); out('  put the item back unchanged -> exit ' + pt.code + ' ' + j(pt.out + pt.err, 300));
+const sh = fy(TREE, ['agenda', 'show', someId, '--yaml', '--session', ferrets.m1 as string]); const f = join(process.env.UT_ROOT as string, 'form.yaml'); writeFileSync(f, sh.out);
+const pt = fy(TREE, ['agenda', 'put', someId, '--file', f, '--session', ferrets.m1 as string]); out('  put the item back unchanged -> exit ' + pt.code + ' ' + j(pt.out + pt.err, 300));
 await sleep(5000);
 items = agendaState('P3b after the put');
 for (const who of ['c1', 'x1', 'm1']) { const rr = fy(TREE, ['restart', ferrets[who] as string]); out('  Restart CLI ' + who + ' -> ' + rr.code + ' ' + j(rr.out + rr.err, 100)); }
