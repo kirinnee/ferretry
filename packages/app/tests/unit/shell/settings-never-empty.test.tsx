@@ -231,7 +231,7 @@ describe('what a page has read stays through a short drop of the machine', () =>
       const line = (): Element | null => app.view.container.querySelector('.fy-settings-page [data-settings-offline]');
       const reads = (): number => machine.transport.requests.filter(r => r.path === '/v1/cgroups/config').length;
       await interact(async () => machine.transport.openFeed());
-      await pass(500);
+      await pass(MACHINE_AWAY_MS + 500);
       const card = badge();
       expect(card).not.toBeNull();
       const before = reads();
