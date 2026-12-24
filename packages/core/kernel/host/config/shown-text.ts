@@ -23,6 +23,7 @@ import { checkReadConfigText, type ConfigIssue, MAX_CONFIG_ISSUES, moreIssues } 
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
 import {
   findFlagSecrets,
+  findKeysBesideWords,
   hiddenValue,
   HIDDEN_VALUE_TEXT,
   looksSecretShown,
@@ -276,7 +277,12 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
   // What the write rule calls a raw flag secret is never shown (every W finding is under the read mask): a text whose
   // mask leaves one is withheld whole, the safe answer, until the cutter learns that name. `‹hidden›` is 8 characters of
   // no entropy, so a cut word never trips it.
-  if (findFlagSecrets(value).length > 0 || findFlagSecrets(cutterTree).length > 0)
+  if (
+    findFlagSecrets(value).length > 0 ||
+    findFlagSecrets(cutterTree).length > 0 ||
+    findKeysBesideWords(value).length > 0 ||
+    findKeysBesideWords(cutterTree).length > 0
+  )
     return { kind: 'withheld', reason: 'unmaskable' };
   if (cuts.length === 0) return { kind: 'shown', text, hidden: [] };
   if (!isPlainObject(value)) return { kind: 'withheld', reason: 'unmaskable' };

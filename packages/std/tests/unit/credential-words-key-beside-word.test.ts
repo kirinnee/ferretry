@@ -7,7 +7,13 @@
  * Fake only: every key is made up here, from pieces, and is none (the repository is public).
  */
 import { describe, expect, test } from 'bun:test';
-import { findFlagSecrets, findRawSecrets, HIDDEN_VALUE_TEXT, shownWords } from '../../src/credential-words/index.ts';
+import {
+  findFlagSecrets,
+  findKeysBesideWords,
+  findRawSecrets,
+  HIDDEN_VALUE_TEXT,
+  shownWords,
+} from '../../src/credential-words/index.ts';
 
 /** 16 to 28 mixed characters, joined at run time so no scanner reads a key in this file. */
 const KEYS: readonly string[] = [
@@ -77,7 +83,9 @@ const PLACES: readonly (readonly [name: string, document: (name: string, text: s
 
 /** Whether the write rule refuses a document: what the kernel's check runs, `findRawSecrets` and `findFlagSecrets`. */
 const refuses = (document: unknown): boolean =>
-  findFlagSecrets(document).length > 0 || findRawSecrets(document).length > 0;
+  findFlagSecrets(document).length > 0 ||
+  findRawSecrets(document).length > 0 ||
+  findKeysBesideWords(document).length > 0;
 
 describe('a key beside its word is refused as a new write', () => {
   for (const [form, around] of FORMS) {
@@ -101,7 +109,13 @@ describe('a key beside its word is masked when shown', () => {
   for (const [form, around] of FORMS) {
     for (const key of KEYS) {
       test(`${form}, ${key.length} characters`, () => {
-        const words = ['curl', ...around(key).split(' ')];
+        // A command line as an argument list: each form is ONE word, the way an MCP definition or a hook holds it.
+        const words =
+          form === '-u name:'
+            ? ['curl', '-u', around(key)]
+            : form === '?token=' || form === 'NAME_TOKEN='
+              ? ['curl', around(key)]
+              : ['curl', '-H', around(key)];
         const text = shownWords(words)
           .map(word => word.text)
           .join(' ');
@@ -133,4 +147,94 @@ describe('what stays', () => {
       for (const [, document] of PLACES) expect(refuses(document('NAME_TOKEN=', text))).toBe(false);
     });
   }
+});
+
+describe('quotes, code and the -u guards', () => {
+  const KEY = KEYS[1] as string;
+
+  test('a quote around a key is not code: refused and masked, the quote stays', () => {
+    const quoted = [`Authorization: "Bearer ${KEY}"`, `-H 'X-Api-Key: ${KEY}'`, `ACME_SERVICE_TOKEN="${KEY}"`];
+    for (const text of quoted) {
+      expect(refuses({ command: `curl ${text}` })).toBe(true);
+      const shown = shownWords([text]).map(word => word.text)[0] as string;
+      expect(shown).not.toContain(KEY);
+      expect(shown).toContain(HIDDEN_VALUE_TEXT);
+    }
+  });
+
+  test('code in the place of the value is never hidden as a key and never refused as one', () => {
+    for (const text of ['Authorization: Bearer $(cat /etc/acme/token)', 'ACME_SERVICE_TOKEN=`cat /etc/acme/token`']) {
+      expect(refuses({ command: `curl -H '${text}'` })).toBe(false);
+      expect(shownWords([text]).map(word => word.text)).toEqual([text]);
+    }
+  });
+
+  test('short prose passes', () => {
+    for (const text of ['X-Api-Key: optional', 'token=none', 'ACME_SERVICE_TOKEN=disabled', 'api_key=required']) {
+      expect(refuses({ command: `curl -H '${text}'` })).toBe(false);
+    }
+  });
+
+  /** A command with a basic-auth user and what follows the colon: built here so no scanner reads a login in this file. */
+  const curlUser = (rest: string | undefined): string =>
+    ['curl', '-u', rest === undefined ? 'acme' : ['acme', rest].join(':'), 'https://api.acme.example.test/'].join(' ');
+
+  test('a basic-auth user with a prompt, a pointer or an empty password is fine', () => {
+    for (const rest of [undefined, '', '$ACME_PASSWORD', '$' + '{secret:ACME_PASSWORD}'])
+      expect(refuses({ command: curlUser(rest) })).toBe(false);
+  });
+
+  test('docker -u is a user and a group, never a password', () => {
+    for (const command of ['docker run -u 1000:1000 acme/app', 'docker run -u appuser:Appgroup2024x acme/app'])
+      expect(refuses({ command })).toBe(false);
+    expect(refuses({ args: ['docker', 'run', '-u', 'appuser:Appgroup2024x', 'acme/app'] })).toBe(false);
+    expect(refuses({ args: ['-u', '1000:1000'] })).toBe(false);
+  });
+
+  test('a basic-auth user with a key is refused, in a command and in an argument list', () => {
+    expect(refuses({ command: `sudo ${curlUser(KEY)}` })).toBe(true);
+    expect(refuses({ args: ['-u', `acme:${KEY}`] })).toBe(true);
+  });
+});
+
+/**
+ * THE NUMBER: how many values the rule calls a key at each length floor over a corpus of values that are NOT keys (prose
+ * and settings people really write beside these words). Printed for the owner's lead; the floor stays at 12 only while
+ * its count is 0.
+ */
+describe('false refusals by length floor', () => {
+  const NOT_KEYS: readonly string[] = [
+    'optional',
+    'disabled',
+    'required',
+    'none',
+    'generated-on-first-start',
+    'interactive-browser-login',
+    'device-code',
+    'oauth2',
+    'v2-beta',
+    '2024-05-01',
+    '1.2.3-rc.1',
+    'file-based',
+    'from-keychain',
+    'prompt',
+    'ask-every-time',
+    'session',
+    'inherit',
+    'default',
+    'AcmeDefaultProfile',
+    'getAccessToken',
+    'YOUR_API_KEY_HERE',
+  ];
+  test('each floor, counted', () => {
+    const counts = [8, 10, 12, 16].map(
+      min =>
+        [
+          min,
+          NOT_KEYS.filter(value => findKeysBesideWords({ text: `ACME_SERVICE_TOKEN=${value}` }, min).length > 0).length,
+        ] as const,
+    );
+    console.log(`false refusals by floor (8/10/12/16): ${counts.map(([min, count]) => `${min}:${count}`).join(' ')}`);
+    expect(counts.find(([min]) => min === 12)?.[1]).toBe(0);
+  });
 });
