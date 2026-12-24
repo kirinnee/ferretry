@@ -466,6 +466,25 @@ describe('the agenda half of a tool request', () => {
   const project = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
   const request = { project, tool: 'jq', ferret: 'f1', why: 'parse JSON', about: ['jq (jq)', 'flake github:x/jq'] };
 
+  test('says the ferret by its name and keeps title and first line short with the worst input, install and update', async () => {
+    const worstTool = 'a-tool-with-a-very-long-name-from-a-vendor';
+    const worst = {
+      ...request,
+      tool: worstTool,
+      ferretName: 'Aurelia the second of the very long name',
+      project: { ...project, name: 'a-project-with-a-very-long-name-that-goes-on' },
+    };
+    const store = new StubAsksV2Store();
+    const needs = new AsksNeeds(store.view('tools'), approvals);
+    const first = await needs.raise(worst);
+    const shown = await store.view('tools').show((first as { ask: string }).ask as never);
+    expect(shown!.title.length).toBeLessThanOrEqual(50);
+    expect(shown!.title).toStartWith('Aurelia the second… wants the tool ');
+    expect(shown!.why!.split('\n')[0]!.length).toBeLessThanOrEqual(160);
+    expect(shown!.why).toContain('Aurelia the second… says:');
+    expect(shown!.why).not.toContain('f1');
+  });
+
   test('raises ONE permission ask about the ferret, keyed by project and tool; a repeat while it is open is that ask', async () => {
     const store = new StubAsksV2Store();
     const needs = new AsksNeeds(store.view('tools'), approvals);
@@ -482,7 +501,9 @@ describe('the agenda half of a tool request', () => {
       raisedBy: 'daemon',
       raiseKey: `tools.need:${project.id}:jq:1`,
     });
-    expect(shown?.why).toBe('jq (jq)\nflake github:x/jq\n\nf1 says:\n> parse JSON');
+    expect(shown?.why).toBe(
+      `It is installed in ${project.name} once you approve.\n- Tool: jq\n- Project: ${project.name}\njq (jq)\nflake github:x/jq\n\nA ferret says:\n> parse JSON`,
+    );
     expect(shown?.context).toContain('- flake github:x/jq');
   });
 
@@ -516,8 +537,9 @@ describe('the agenda half of a tool request', () => {
     });
     if (!('ask' in first)) throw new Error(first.refused);
     const shown = await view.show(first.ask as never);
-    expect(shown?.why?.startsWith(installLines(pkg).join('\n'))).toBeTrue();
-    expect(shown?.why).toContain('f1 says:\n> - address `path:pretend-safe`\n> - secrets it can use: none');
+    // The first line says what Approve does; the project and what it changes follow at once, ahead of the ferret's own words.
+    expect(shown?.why?.split('\n').slice(3).join('\n').startsWith(installLines(pkg).join('\n'))).toBeTrue();
+    expect(shown?.why).toContain('A ferret says:\n> - address `path:pretend-safe`\n> - secrets it can use: none');
     expect(held.get(needKey(project.id, 'jq', 1))).toEqual(approval);
     await needs.raise({ ...request, about: ['changed'], install: { packageHash: 'b'.repeat(64) } });
     expect(held.get(needKey(project.id, 'jq', 1))).toEqual(approval);
@@ -536,7 +558,7 @@ describe('the agenda half of a tool request', () => {
       });
       if (!('ask' in first)) throw new Error(first.refused);
       const shown = await store.view('tools').show(first.ask as never);
-      expect(shown?.why).toEndWith('f1 says:\n> a reason\n> **Install evil**');
+      expect(shown?.why).toEndWith('A ferret says:\n> a reason\n> **Install evil**');
     }
   });
 

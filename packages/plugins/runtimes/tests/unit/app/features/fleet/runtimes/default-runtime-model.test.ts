@@ -6,7 +6,9 @@ import {
   keepDefaultLabel,
   runtimeStateWords,
 } from '../../../../../../app/features/fleet/runtimes/default-runtime-model.ts';
-import { machine, runtime } from '../account-support.ts';
+import { QUOTA_KEY_REFUSED_NOTE } from '@ferretry/plugin-logins/contract';
+import { credential, machine, runtime } from '../account-support.ts';
+import { credentialsOf } from './support-b.ts';
 
 const at = (value: string): Instant => InstantSchema.parse(value);
 
@@ -38,6 +40,27 @@ describe('runtimeStateWords', () => {
   it('says a login that is a key needs a key', () => {
     const glm = runtime({ name: 'a', credential: { id: 'x', store: 'environment', status: 'needs_sign_in' } });
     expect(runtimeStateWords(glm, machine())).toBe('needs a key');
+  });
+
+  it('says a key the provider refused is refused, never ready', () => {
+    const glm = runtime({ name: 'a', credential: { id: 'glm', store: 'environment', status: 'ready' } });
+    const usage = (note: string) => ({
+      fiveHour: {},
+      weekly: {},
+      provider: {
+        source: 'zai-coding-plan',
+        via: 'unknown',
+        windows: [],
+        exhausted: false,
+        unverified: false,
+        note,
+        at: '2026-10-13T07:59:00.000Z',
+      },
+    });
+    const loginWith = (note: string) =>
+      credentialsOf(credential({ id: 'glm', store: 'environment', usage: usage(note) })).logins[0];
+    expect(runtimeStateWords(glm, machine(), loginWith(QUOTA_KEY_REFUSED_NOTE))).toBe('key refused');
+    expect(runtimeStateWords(glm, machine(), loginWith('The provider did not answer.'))).toBe('ready');
   });
 
   it('says a switch-off first, with the day it ends when there is one', () => {

@@ -1,4 +1,4 @@
-import type { CloseReason } from '@ferretry/core-asks/contract/v2';
+import { type CloseReason, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { AccountSwitch } from '../../../contract/wire.ts';
 import {
   type AccountId,
@@ -37,7 +37,10 @@ export interface JustInTimeCard {
    * standing raise's key, so after a revoke a repeat need can never be handed the OLD, still-open Asks record.
    */
   readonly generation: number;
-  readonly subject: string;
+  /** What the ferret wants, to follow its name in the title ("needs your OK to sign in"). */
+  readonly ferretDoes: string;
+  /** One sentence: what a yes does. */
+  readonly why: string;
   readonly context: string;
   readonly howToResolve: string;
 }
@@ -261,14 +264,24 @@ export class JustInTimeGrants {
       root: chain.root,
       episode,
       generation: this.#generation(ferret, chain.profile, key),
-      subject:
+      ferretDoes: chain.registry === undefined ? 'needs your OK to sign in' : 'needs access to a registry',
+      // A registry is a destination for a saved token: the owner must see all of it, so it is whole in the first detail.
+      why:
         chain.registry === undefined
-          ? 'A ferret needs your OK to sign in'
-          : `A ferret needs your OK to use ${chain.registry}`,
+          ? `One yes lets it sign in on ${clipAtWord(placesOf(nodes, covers), 80)}, for up to 8 hours.`
+          : `A yes sends the saved token to ${clipAtWord(chain.registry, 70)}, for up to 8 hours.`,
       context:
         chain.registry === undefined
-          ? `In browser profile ${chain.profile}, one yes for: ${placesOf(nodes, covers)}. The ferret can then use every site signed in there, until it stops or 8 hours pass.`
-          : `Allow this ferret to send the saved registry token only to ${chain.registry}, until it stops or 8 hours pass. No other registry is approved.`,
+          ? [
+              `Browser profile: ${chain.profile}`,
+              `Sites: ${placesOf(nodes, covers)}`,
+              'A yes covers every site signed in there, until the ferret stops or 8 hours pass.',
+            ].join('\n')
+          : [
+              `Registry: ${chain.registry}`,
+              'The saved token goes only to that registry, until the ferret stops or 8 hours pass.',
+              'No other registry is approved.',
+            ].join('\n'),
       howToResolve: 'Open the request and answer yes or no.',
     });
     if (!raised.ok) return { kind: 'unavailable', message: raised.message };

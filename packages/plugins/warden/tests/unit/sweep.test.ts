@@ -1334,6 +1334,65 @@ describe('escalating to a human, and clearing it again', () => {
     should(journalTypes(subject)).containEql('fleet.warden_escalation_blind_node');
   });
 
+  it("should read the fleet's boards a few at a time, never all at once", async () => {
+    // Arrange — 40 ferrets, every board read held open for a moment, so reads that overlap are counted.
+    let inFlight = 0;
+    let widest = 0;
+    const subject = escalating({
+      fleet: Array.from({ length: 40 }, (_, index) => session({ id: `s${String(index)}`, status: 'running' })),
+      boardRead: async () => {
+        inFlight += 1;
+        widest = Math.max(widest, inFlight);
+        await new Promise(resolve => setTimeout(resolve, 2));
+        inFlight -= 1;
+      },
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(widest).be.above(1).and.be.belowOrEqual(8);
+  });
+
+  it("should read the live ferrets' boards before the finished ones, whatever order the fleet comes in", async () => {
+    // Arrange — the long-ended ferrets come first in the fleet, the two live ones last.
+    const order: string[] = [];
+    const ended = Array.from({ length: 20 }, (_, index) => session({ id: `e${String(index)}`, status: 'stopped' }));
+    const subject = escalating({
+      fleet: [...ended, session({ id: 'live1', status: 'running' }), session({ id: 'live2', status: 'running' })],
+      boardRead: async sessionId => {
+        order.push(sessionId);
+      },
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert — the first reads of the sweep are the live ones.
+    should(order.slice(0, 2).toSorted()).eql(['live1', 'live2']);
+  });
+
+  it('should say nothing about a finished ferret whose board cannot be read, and still say it for a live one', async () => {
+    // Arrange — one live and one long-ended ferret, neither board readable.
+    const subject = escalating({
+      fleet: [unattended('live'), session({ id: 'ended', status: 'stopped' })],
+      unreadableBoards: ['live', 'ended'],
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert — the ended one is still never raised for or cleared, but it is not worth a line every sweep.
+    should(
+      subject.journal
+        .filter(entry => entry.type === 'fleet.warden_escalation_blind_node')
+        .map(entry => entry.data.sessionId),
+    ).eql(['live']);
+    should(subject.raises).be.empty();
+    should(subject.resolved).be.empty();
+  });
+
   it('should not clear as recovered a sub-ferret’s escalation that stands on its agenda home', async () => {
     // Arrange — s1 is a sub-ferret whose notifications sit on the lead's board, named for it.
     const subject = escalating({

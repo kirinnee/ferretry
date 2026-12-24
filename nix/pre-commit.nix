@@ -203,6 +203,19 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # The devshell is built from a small folder of the files it depends on (scripts/local/devshell-source.sh, the
+    # list's one owner), so a new worktree does not copy the whole repository into /nix/store. This evaluates the
+    # shell from that folder and from the repository and fails when they differ: a nix file that starts reading
+    # anything outside the list is red here, never a silently stale shell. Needs `nix` (bun-script keeps the PATH).
+    a-devshell-inputs = {
+      enable = true;
+      name = "Devshell input list";
+      entry = bun-script "scripts/validate/devshell-inputs.sh";
+      files = "^(flake\\.(nix|lock)|nix/.*|\\.envrc|scripts/local/devshell-source\\.sh|scripts/validate/devshell-inputs\\.sh)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # The hosted relay is the one subsystem whose configuration meets its code only in production:
     # no test reads a wrangler config or a workflow's shell. Includes the adapter sources because
     # the gate cross-checks the routes and Durable Object classes they declare against the two.
@@ -489,6 +502,42 @@ pre-commit-lib.run {
       enable = true;
       name = "Pushed branch contains its base";
       entry = validator "scripts/validate/pre-push-fresh.sh";
+      stages = [ "pre-push" ];
+      always_run = true;
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # The repo is public, so nothing of a person's own files may reach it: an ADDED line that equals a line of their agent
+    # instructions, settings, hooks or shell start files is refused. Two hooks, one script: the staged change at commit time, and
+    # every commit about to leave at push time (a commit made by plumbing or with hooks off is caught there). No-op on a computer
+    # without those files (CI, a server). See scripts/validate/no-home-content.sh; FY_HOME_CONTENT_OK=<path>:<line> lets one line pass.
+    a-no-home-content = {
+      enable = true;
+      name = "No line of a person's own files in the repo";
+      entry = validator "scripts/validate/no-home-content.sh --staged";
+      verbose = true; # a warning (a login or runtime name) is shown even when the hook passes
+      always_run = true;
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # The message of a commit is public too: its lines must not equal a line of a person's own files either (commit-msg stage).
+    a-no-home-content-msg = {
+      enable = true;
+      name = "No line of a person's own files in a commit message";
+      entry = validator "scripts/validate/no-home-content.sh --message-file";
+      verbose = true;
+      stages = [ "commit-msg" ];
+      pass_filenames = true;
+      language = "system";
+    };
+
+    a-no-home-content-push = {
+      enable = true;
+      name = "No line of a person's own files in a pushed commit";
+      entry = validator "scripts/validate/no-home-content.sh --pre-push-env";
+      verbose = true;
       stages = [ "pre-push" ];
       always_run = true;
       pass_filenames = false;

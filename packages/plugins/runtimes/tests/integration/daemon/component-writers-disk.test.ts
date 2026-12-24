@@ -162,3 +162,31 @@ describe('componentWriters over an owner that writes real files', () => {
     ).eql({ outcome: 'refused', reason: 'no part of Ferretry owns these components' });
   });
 });
+
+describe('the folder of an installed skill, asked of the owner of skills', () => {
+  const FOLDER = { files: [{ path: 'SKILL.md', content: 'Tidy.' }], skipped: [] };
+  const skills = (folder?: ProfileComponentSource['folder']): ProfileComponentSource => ({
+    list: async () => [],
+    read: async () => undefined,
+    ...(folder === undefined ? {} : { folder }),
+  });
+
+  it('should hand on what the owner gives, and nothing when the owner is off or has no folders', async () => {
+    should(await componentWriters(() => skills(async () => FOLDER), real).skillFolder?.('tidy')).eql(FOLDER);
+    should(await componentWriters(() => skills(), real).skillFolder?.('tidy')).be.undefined();
+    should(await componentWriters(() => 'unavailable', real).skillFolder?.('tidy')).be.undefined();
+  });
+
+  it('should say so when the owner does not answer in time', async () => {
+    const soon = withinMs((_delay, fn) => {
+      const timer = setTimeout(fn, 5);
+      return () => clearTimeout(timer);
+    }, 5_000);
+    const never = skills(async () => await new Promise<undefined>(() => undefined));
+
+    should(await componentWriters(() => never, soon).skillFolder?.('tidy')).eql({
+      files: [],
+      skipped: [{ path: '', reason: 'Skills did not hand it over in time' }],
+    });
+  });
+});

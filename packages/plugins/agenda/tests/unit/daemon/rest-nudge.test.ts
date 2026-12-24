@@ -98,7 +98,10 @@ describe('which items are due', () => {
     const gateFollowup = resting('A6', { raisedBy: 'daemon', about: { kind: 'task', ref: 'F12' }, at: at(5) });
     const cardAgenda = resting('A7', { raisedBy: 'daemon', about: { kind: 'task', ref: 'F12' }, at: at(7) });
     const notice = resting('A5', { type: 'notice' });
+    // A topic a ferret made is a record nobody replies on: never nudged for a reply that cannot exist.
+    const topic = resting('A8', { type: 'topic' });
     const items = [
+      topic,
       resting('A2', { at: at(10) }),
       resting('A1'),
       daemonOther,

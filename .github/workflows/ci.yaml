@@ -199,6 +199,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     env:
       FY_SCOPE_EVENT: ${{ github.event_name }}
       FY_SCOPE_BASE_REF: ${{ github.event.pull_request.base.ref }}
@@ -230,6 +231,13 @@ jobs:
           # The tests ran in the shards; nothing here runs a part.
           FY_CI_STATIC_JOB: '1'
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --judge
+      - name: Predicted against real (quick)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/in-devshell.sh bun scripts/ci/segment-budget.ts report quick
       - name: Upload unit coverage
         if: always()
         continue-on-error: true
@@ -314,7 +322,7 @@ jobs:
         run: ./scripts/ci/check-base.sh
       - name: Run the static parts
         env:
-          # Leg a (typecheck, build) runs one part at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137)
+          # Leg a (typecheck, build, guards) runs one part at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137)
           # on this 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12; tsc never runs beside another heavy
           # part. Leg b has no tsc: its format (light) and gates run as a pool of 2 (the guards moved to leg a). Gates stay one
           # at a time inside the gates part.
@@ -737,7 +745,9 @@ jobs:
   # when a part was. It also carries THE STRICT APPENDIX D COUNT as its last step (it was a job of its own, "Strict Guarantees", which
   # paid a runner start, a checkout and a Nix install of ~48 s after this one): a kept row may be proved by a unit, scripts or
   # integration test, so only the three reports together can say how many rows still have no id-named test that PASSED. The unit and
-  # scripts reports come from Quick, so this job needs `quick` too (Quick ends before the last integration shard, so it waits for nothing).
+  # scripts reports are the two quick PARTS' own uploads (`coverage-quick-a`, `coverage-quick-b`: the same junit files Quick Checks merges), so this job
+  # needs `quick-shards`, not `quick`: Quick Checks is the unit ledger's judge, and since the shards got shorter it ends AFTER the last integration shard,
+  # so waiting for it cost this job 36 s of idle runner (15:25:58 to 15:26:34 on run 51367196416). `full` still needs both.
   # While FY_STRICT_GUARANTEES_BLOCKING is 'true' (it is) a red count turns THIS judge red, as the old job's red turned its own job red: `gh run
   # rerun --failed` then runs the judge again (the only way to heal a dropped download), merge-18 and redjobs see the job, and the train report lists
   # it. (The nightly guard reads int-after.yaml's own "Integration Tests" job, which has no count, so it does not care.) The step's OUTCOME is also the
@@ -745,11 +755,12 @@ jobs:
   # that never reached the step: red, with a sentence of its own).
   int:
     name: Integration Tests
-    needs: [proof, int-shards, quick]
+    needs: [proof, int-shards, quick-shards]
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     outputs:
       strict: ${{ steps.strict.outcome }}
     runs-on: >-
@@ -771,6 +782,13 @@ jobs:
           path: coverage/int
       - name: Judge every group (ledger, guarantees, parity ticks)
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh ledger
+      - name: Predicted against real (int)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/in-devshell.sh bun scripts/ci/segment-budget.ts report int
       - name: Upload the merged integration coverage
         if: always()
         continue-on-error: true
@@ -779,23 +797,19 @@ jobs:
           name: coverage-int
           path: coverage/int/
           if-no-files-found: warn
-      # A report Quick failed to upload is a missing artifact here, not a reason to stop: the count then says "no JUnit report found"
-      # rather than guessing. Both downloads run after a red ledger too (`!cancelled()`): GitHub skips a step with no `if:` once an earlier step
-      # failed, and the count would then list every kept row proved by a unit or scripts test as missing, a false second fault.
-      - name: Download the unit report
+      # A report a quick part failed to upload is a missing artifact here, not a reason to stop: the count then says "no JUnit report found"
+      # rather than guessing. The download runs after a red ledger too (`!cancelled()`): GitHub skips a step with no `if:` once an earlier step
+      # failed, and the count would then list every kept row proved by a unit or scripts test as missing, a false second fault. Both parts
+      # upload with `if: always()`, so a RED part still leaves its reports; a part that never uploaded leaves its groups missing, which the count
+      # names (never fewer rows quietly). The layout is Quick Checks' own: `coverage/unit/` and `coverage/scripts/` under `coverage/`.
+      - name: Download both quick parts' unit and scripts reports
         if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: coverage-unit
-          path: coverage/unit
-      - name: Download the scripts report
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: coverage-scripts
-          path: coverage/scripts
+          pattern: coverage-quick-*
+          merge-multiple: true
+          path: coverage
       # After a red test job too: the count is the point then. Blocking while the one switch says so (see the comment above `int`).
       - name: Count the kept rows without a passing id-named test
         id: strict
@@ -883,7 +897,7 @@ jobs:
         run: ./scripts/ci/binaries-manifest.sh check dist/bin
 
   # SIT IN TWO HALVES (scripts/ci/sit-halves.ts deals the files by GitHub's own seconds, config/sit-seconds.tsv): the black-box tests of the
-  # SHIPPED bytes, one bun process per half, on the very files `compile` uploaded (downloaded and held to the manifest, never a rebuild).
+  # SHIPPED bytes, one bun process per half and then each isolated file of the half in a process of its own (sit-halves.ts ISOLATED), on the very files `compile` uploaded (downloaded and held to the manifest, never a rebuild).
   # It used to be the last step of `compile`, ~230 s after the upload on a 2x4, with the smokes waiting behind it. Two 2x4 legs beside each
   # other: the root's t=0 budget stays 62 of 64 (`compile` holds 2), and from the moment `compile` ends (~110 s) it is 64 of 64
   # (docs/standards/ci-cd, "Where the 64 Namespace cores go"). `needs.sit.result` is the aggregate of both legs and `full-status.sh` takes

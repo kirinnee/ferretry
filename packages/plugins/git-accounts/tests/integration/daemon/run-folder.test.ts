@@ -13,6 +13,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -140,6 +141,24 @@ describe('the GitHub client’s shim folder over the agent-homes root', () => {
     await expect(folder.emptyDirectory('somewhere', 0o700)).rejects.toThrow('unexpected config folder');
     await expect(folder.remove('shims/gh')).rejects.toThrow('shim removal is not supported');
     expect(readdirSync(w.agentHomes)).toEqual(['gh']);
+  });
+
+  test('an emptying that fails is not kept: with the link taken away the next one works and leaves the folder empty at its mode', async () => {
+    const w = world();
+    const folder = rootGhShimFolder(w.roots);
+    await folder.isPrivate();
+    const sibling = join(folder.path, 'sibling');
+    mkdirSync(sibling);
+    writeFileSync(join(sibling, 'keep'), 'keep');
+    const config = join(folder.path, 'pane-gh-config');
+    symlinkSync(sibling, config);
+    await expect(folder.emptyDirectory('pane-gh-config', 0o500)).rejects.toThrow();
+    expect(readdirSync(sibling)).toEqual(['keep']);
+    rmSync(config);
+    await folder.emptyDirectory('pane-gh-config', 0o500);
+    expect(readdirSync(config)).toEqual([]);
+    expect(mode(config)).toBe(0o500);
+    expect(readdirSync(sibling)).toEqual(['keep']);
   });
 
   test('a roots port that cannot name a scope says the GitHub client is unavailable', () => {

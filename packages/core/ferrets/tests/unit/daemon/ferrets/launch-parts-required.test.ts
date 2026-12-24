@@ -133,6 +133,85 @@ describe('a required launch-part source', () => {
     expect(f.harness.launched[0]?.parts).toEqual([{ kind: 'instruction', id: 'i', text: 'hello' }]);
   });
 
+  test('one copy of an instruction text two sources hold: the LAST stands, the order of the rest is kept', async () => {
+    const f = fixture([
+      answering([
+        { kind: 'instruction', id: 'lessons-global', text: 'Never skip the tests.\n' },
+        { kind: 'instruction', id: 'other', text: 'Other words.' },
+      ]),
+      answering([
+        { kind: 'compact', at: 1 },
+        { kind: 'instruction', id: 'profile-tests', text: 'Never skip the tests.' },
+      ]),
+    ]);
+
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started.ok).toBe(true);
+    expect(f.harness.launched[0]?.parts).toEqual([
+      { kind: 'instruction', id: 'other', text: 'Other words.' },
+      { kind: 'compact', at: 1 },
+      { kind: 'instruction', id: 'profile-tests', text: 'Never skip the tests.' },
+    ]);
+  });
+
+  test('a source with an after step sees what every source said, and its words stand in its own place', async () => {
+    let seen: readonly LaunchPart[] = [];
+    const f = fixture([
+      answering([{ kind: 'instruction', id: 'first', text: 'First.' }]),
+      {
+        parts: async () => [{ kind: 'instruction', id: 'own', text: 'Own.' }],
+        after: async (_spec, answered) => {
+          seen = answered;
+          return [{ kind: 'instruction', id: 'late', text: 'Late.' }];
+        },
+      },
+      answering([{ kind: 'env', env: { FY_SWITCH: '1' } }]),
+    ]);
+
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started.ok).toBe(true);
+    expect(seen).toEqual([
+      { kind: 'instruction', id: 'first', text: 'First.' },
+      { kind: 'instruction', id: 'own', text: 'Own.' },
+      { kind: 'env', env: { FY_SWITCH: '1' } },
+    ]);
+    expect(f.harness.launched[0]?.parts).toEqual([
+      { kind: 'instruction', id: 'first', text: 'First.' },
+      { kind: 'instruction', id: 'own', text: 'Own.' },
+      { kind: 'instruction', id: 'late', text: 'Late.' },
+      { kind: 'env', env: { FY_SWITCH: '1' } },
+    ]);
+  });
+
+  test('an after step that fails is skipped, and a source whose first answer failed gets none', async () => {
+    let asked = 0;
+    const f = fixture([
+      {
+        parts: async () => [{ kind: 'instruction', id: 'ok', text: 'Ok.' }],
+        after: async () => {
+          throw new Error('late failure');
+        },
+      },
+      {
+        parts: async () => {
+          throw new Error('first failure');
+        },
+        after: async () => {
+          asked += 1;
+          return [];
+        },
+      },
+    ]);
+
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started.ok).toBe(true);
+    expect(asked).toBe(0);
+    expect(f.harness.launched[0]?.parts).toEqual([{ kind: 'instruction', id: 'ok', text: 'Ok.' }]);
+  });
+
   test('a required source that answers is used like any other', async () => {
     const f = fixture([{ required: true, parts: async () => [{ kind: 'compact', at: 200_000 }] }]);
 

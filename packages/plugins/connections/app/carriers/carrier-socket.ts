@@ -584,8 +584,14 @@ class WalkingSocket implements ScopedSocket {
         running += 1;
         dialFollower().then(ended, () => ended(false));
       };
-      cancelHeadStart = once(this.deps, headStartMs, startFollower);
-      this.#tryLeg(lead, race).then(ended, () => ended(false));
+      // From the lead's own first dial: a lead that waits for its place is not a slow one, and a redial gets no second one.
+      let led = false;
+      const headStart = (): void => {
+        if (led || started) return;
+        led = true;
+        cancelHeadStart = once(this.deps, headStartMs, startFollower);
+      };
+      this.#tryLeg(lead, race, headStart).then(ended, () => ended(false));
     });
     this.#race = undefined;
     if (!carried) this.#carryLeg = undefined;
@@ -617,9 +623,10 @@ class WalkingSocket implements ScopedSocket {
 
   /**
    * Dials one leg; resolves `true` once it carried the first frame (the session is bound to it), `false` before. In a
-   * `race` the session is bound only if this leg's frame is the first of the race's legs.
+   * `race` the session is bound only if this leg's frame is the first of the race's legs. `onDial` is told each time the leg
+   * is really dialled: at once, or when a leg that waited gets its place.
    */
-  #tryLeg(leg: WalkLeg, race?: Race): Promise<boolean> {
+  #tryLeg(leg: WalkLeg, race?: Race, onDial?: () => void): Promise<boolean> {
     return new Promise<boolean>(resolve => {
       let socket: RelayCarrierSocket;
       if (race === undefined) this.#method = leg.method;
@@ -635,7 +642,8 @@ class WalkingSocket implements ScopedSocket {
         resolve(false);
         return;
       }
-      const dialledAt = this.#mono();
+      let dialledAt = this.#mono();
+      if (socket.waiting?.() !== true) onDial?.();
       if (race === undefined) {
         this.#socket = socket;
         this.#leg = leg;
@@ -668,7 +676,7 @@ class WalkingSocket implements ScopedSocket {
       };
       // THE ACCEPTANCE DEADLINE (today's `driveRelaySession` `deadline`): it covers getting the session ACCEPTED, not
       // just a first frame — a carrier that only ever answers heartbeats has not opened a session.
-      const cancelDeadline = once(this.deps, leg.deadlineMs, () => {
+      const missed = (): void => {
         if (stage === 'dialling') {
           socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
           passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time', true);
@@ -679,7 +687,20 @@ class WalkingSocket implements ScopedSocket {
           close: 'no session',
           acceptanceDeadline: true,
         });
-      });
+      };
+      // One that waits for its place is timed from its dial: the wait is neither a silent carrier nor a slow link.
+      let cancelDeadline = socket.waiting?.() === true ? () => undefined : once(this.deps, leg.deadlineMs, missed);
+      socket.onWait = () => cancelDeadline();
+      // Its walk may have gone stale while it waited (a republish that no longer names the address): then nothing is dialled.
+      socket.wanted = () => !this.#ended && this.walk.scope.stale() === undefined;
+      socket.onDial = () => {
+        if (stage !== 'dialling') return;
+        cancelDeadline();
+        cancelDeadline = once(this.deps, leg.deadlineMs, missed);
+        dialledAt = this.#mono();
+        if (this.#socket === socket) this.#dialledAt = dialledAt;
+        onDial?.();
+      };
       /** Only the leg the session is bound to speaks to it; a leg the walk moved past is closed and ignored. */
       const current = (): boolean => this.#socket === socket;
       const carry = (): void => {
@@ -700,7 +721,10 @@ class WalkingSocket implements ScopedSocket {
       };
       const contender: Contender = {
         leg,
-        dialledAt,
+        // Read when asked: a leg that waited for its place is dialled after this is made.
+        get dialledAt() {
+          return dialledAt;
+        },
         abort: () => {
           if (stage !== 'dialling') return;
           stage = 'over';
@@ -791,6 +815,7 @@ class WalkingSocket implements ScopedSocket {
     this.#cancelAcceptance?.();
     this.#cancelAcceptance = undefined;
     this.#phase = 'accepted';
+    this.#socket?.proved?.();
     this.#acceptedAt = this.#mono();
     this.#servingSince = this.deps.now();
     // The walk of an ended pairing publishes nothing, nor does a session being closed under it. A walk whose entry a

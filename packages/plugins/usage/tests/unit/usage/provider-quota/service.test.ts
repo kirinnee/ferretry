@@ -6,6 +6,7 @@ import should from 'should';
 import type { ProviderQuotaLogin } from '../../../../daemon/lib/usage/provider-quota/plan.ts';
 import {
   monthStartMs,
+  PROVIDER_QUOTA_KEY_CHANGED_MS,
   PROVIDER_QUOTA_MIN_INTERVAL_MS,
   PROVIDER_QUOTA_NOTES,
   ProviderQuotaService,
@@ -202,6 +203,53 @@ describe('ProviderQuotaService — when it reads', () => {
   });
 });
 
+describe('ProviderQuotaService — a read nobody asked for', () => {
+  const asked = (authorizer: ScriptedAuthorizer): readonly string[] => authorizer.calls.map(call => call.loginId);
+
+  it('should read a login that was just added, and no other', async () => {
+    const { service, authorizer } = harness([GLM, DEEPSEEK]);
+    await service.readAdded('glm');
+    should(asked(authorizer)).eql(['glm']);
+    should(service.peek('glm')?.via).equal('endpoint');
+    should(service.peek('ds')).be.undefined();
+  });
+
+  it('should not read a login that is added switched off', async () => {
+    const { service, authorizer } = harness([{ ...GLM, disabled: true }]);
+    await service.readAdded('glm');
+    should(asked(authorizer)).be.empty();
+  });
+
+  it('should ask again at a changed secret only the login whose key was refused', async () => {
+    let refuses = true;
+    const { service, authorizer } = harness(
+      [GLM, DEEPSEEK],
+      new ScriptedAuthorizer(url =>
+        refuses && url.includes('z.ai') ? { kind: 'status', status: 401 } : { kind: 'completion', payload: ZAI_QUOTA },
+      ),
+    );
+    await service.watch();
+    refuses = false;
+    authorizer.calls.length = 0;
+    await service.readNewKeys();
+    should(asked(authorizer)).eql(['glm']);
+    should(service.peek('glm')?.via).equal('endpoint');
+  });
+
+  it('should never reject when the logins cannot be listed', async () => {
+    const service = new ProviderQuotaService({
+      logins: async () => {
+        throw new Error('config unreadable');
+      },
+      authorizer: new ScriptedAuthorizer(),
+      clock: { nowMs: () => NOW_MS },
+    });
+    await service.readAdded('glm');
+    await service.readNewKeys();
+    should(service.peek('glm')).be.undefined();
+  });
+});
+
 describe('ProviderQuotaService — in which order', () => {
   it('should stamp a balance reading as verified when its provider documents the endpoint', async () => {
     // Arrange
@@ -287,19 +335,175 @@ describe('ProviderQuotaService — in which order', () => {
     should(unreadable.service.peek('glm')).containDeep({ via: 'unknown', note: PROVIDER_QUOTA_NOTES.unreadable });
   });
 
-  it('should replace an endpoint reading once the provider refuses the key', async () => {
+  it('should replace an endpoint reading once the provider refuses the key (401), or does not let it read usage (403)', async () => {
+    for (const [status, note] of [
+      [401, PROVIDER_QUOTA_NOTES.rejected],
+      [403, PROVIDER_QUOTA_NOTES.forbidden],
+    ] as const) {
+      // Arrange
+      let outcome: AuthorizedOutcome = { kind: 'completion', payload: ZAI_QUOTA };
+      const { service, clock } = harness([GLM], new ScriptedAuthorizer(() => outcome));
+      await service.watch();
+      should(service.peek('glm')?.via).equal('endpoint');
+      outcome = { kind: 'status', status };
+      clock.now += PROVIDER_QUOTA_MIN_INTERVAL_MS;
+
+      // Act
+      await service.watch();
+
+      // Assert
+      should(service.peek('glm')).containDeep({ via: 'unknown', note });
+    }
+  });
+
+  it('should ask again at once when a secret changed after the provider refused the key or its usage', async () => {
+    for (const [status, note] of [
+      [401, PROVIDER_QUOTA_NOTES.rejected],
+      [403, PROVIDER_QUOTA_NOTES.forbidden],
+    ] as const) {
+      // Arrange
+      let outcome: AuthorizedOutcome = { kind: 'status', status };
+      const { service } = harness([GLM], new ScriptedAuthorizer(() => outcome));
+      await service.watch();
+      outcome = { kind: 'completion', payload: ZAI_QUOTA };
+      await service.watch();
+      should(service.peek('glm')?.note).equal(note);
+
+      // Act
+      service.keysChanged();
+      await service.watch();
+
+      // Assert
+      should(service.peek('glm')?.via).equal('endpoint');
+    }
+  });
+
+  it('should not keep a refusal of the old key when the secret changed while it was asked', async () => {
     // Arrange
-    let outcome: AuthorizedOutcome = { kind: 'completion', payload: ZAI_QUOTA };
-    const { service, clock } = harness([GLM], new ScriptedAuthorizer(() => outcome));
-    await service.watch();
-    outcome = { kind: 'status', status: 403 };
-    clock.now += PROVIDER_QUOTA_MIN_INTERVAL_MS;
+    let refuseOldKey = (): void => undefined;
+    const oldKey = new Promise<AuthorizedOutcome>(resolve => {
+      refuseOldKey = () => resolve({ kind: 'status', status: 401 });
+    });
+    let asked = 0;
+    const { service } = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => {
+        asked += 1;
+        return asked === 1 ? oldKey : { kind: 'completion', payload: ZAI_QUOTA };
+      }),
+    );
+    const watching = service.watch();
+    for (let step = 0; step < 50 && asked === 0; step++) await Promise.resolve();
+    should(asked).equal(1);
 
     // Act
+    service.keysChanged();
+    refuseOldKey();
+    await watching;
+
+    // Assert
+    should(asked).equal(2);
+    should(service.peek('glm')?.via).equal('endpoint');
+  });
+
+  it('should ask at most twice, then once in ten seconds, however often secrets change', async () => {
+    // Arrange — every request meets another change, and the key stays bad.
+    let asked = 0;
+    let changed = (): void => undefined;
+    const { service, clock } = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => {
+        asked += 1;
+        changed();
+        return { kind: 'status', status: 401 };
+      }),
+    );
+    changed = () => service.keysChanged();
+
+    // Act & Assert
+    await service.watch();
+    should(asked).equal(2);
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.changed);
+    await service.watch();
+    should(asked).equal(2);
+    clock.now += PROVIDER_QUOTA_KEY_CHANGED_MS;
+    await service.watch();
+    should(asked).equal(3);
+  });
+
+  it('should not call a key refused once it changed, until the provider refuses the new one', async () => {
+    // Arrange — the early ask is spent on a second bad key.
+    let outcome: AuthorizedOutcome = { kind: 'status', status: 401 };
+    let asked = 0;
+    const { service, clock } = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => {
+        asked += 1;
+        return outcome;
+      }),
+    );
+    await service.watch();
+    service.keysChanged();
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.changed);
+    await service.watch();
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.rejected);
+
+    // Act — a good key is stored inside the ten seconds, so nobody asks yet.
+    service.keysChanged();
+    outcome = { kind: 'completion', payload: ZAI_QUOTA };
     await service.watch();
 
     // Assert
-    should(service.peek('glm')).containDeep({ via: 'unknown', note: PROVIDER_QUOTA_NOTES.rejected });
+    should(asked).equal(2);
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.changed);
+    clock.now += PROVIDER_QUOTA_KEY_CHANGED_MS;
+    await service.watch();
+    should(service.peek('glm')?.via).equal('endpoint');
+  });
+
+  it('should not trust a refusal saved before a restart, and ask at the first look', async () => {
+    // Arrange
+    const { service: first, clock } = harness([GLM], new ScriptedAuthorizer(() => ({ kind: 'status', status: 401 })));
+    await first.watch();
+    const reading = ProviderQuotaReadingSchema.parse(first.peek('glm'));
+    should(reading.note).equal(PROVIDER_QUOTA_NOTES.rejected);
+    const authorizer = new ScriptedAuthorizer();
+    const service = new ProviderQuotaService({
+      logins: async () => [GLM],
+      authorizer,
+      clock: { nowMs: () => clock.now },
+      saved: { read: async () => ({ readAt: instantFromEpochMs(clock.now), reading }), write: async () => undefined },
+    });
+
+    // Act
+    await service.lastAttempt('glm');
+    const restored = service.peek('glm')?.note;
+    await service.watch();
+
+    // Assert
+    should(restored).equal(PROVIDER_QUOTA_NOTES.changed);
+    should(authorizer.calls).have.length(1);
+    should(service.peek('glm')?.via).equal('endpoint');
+  });
+
+  it('should not ask again early for a changed secret when nothing was refused', async () => {
+    // Arrange
+    let asked = 0;
+    const { service } = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => {
+        asked += 1;
+        return { kind: 'status', status: 503 };
+      }),
+    );
+    await service.watch();
+
+    // Act
+    service.keysChanged();
+    await service.watch();
+
+    // Assert
+    should(asked).equal(1);
   });
 
   it('should treat an authorizer that throws as a provider that did not answer', async () => {

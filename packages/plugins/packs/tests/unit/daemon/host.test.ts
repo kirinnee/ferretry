@@ -19,7 +19,7 @@ import daemon from '../../../daemon/index.ts';
 import { LEARNING_MINER_LABEL, WARDEN_LABEL } from '../../../daemon/lib/admission.ts';
 import { NO_CLEAN_UP_FOLDER, REWRITE_UNCHECKED } from '../../../daemon/lib/cleanup/service.ts';
 import { RESULT_UNCHECKED } from '../../../daemon/lib/result.ts';
-import { launchEnvironment, limitedParent, startDecision } from '../../../daemon/lib/hooks.ts';
+import { launchEnvironment, limitedParent, startDecision, withinTime } from '../../../daemon/lib/hooks.ts';
 import manifest from '../../../manifest.ts';
 
 let who: CallStanding = ownerStanding();
@@ -118,7 +118,7 @@ describe('the start.decide and launch.parts decisions', () => {
       { eligible: true, ownSwitch: undefined, depth: 0 },
       async () => 'line',
     );
-    expect(on).toEqual({ FY_PACK: '1', FY_PACK_ROUTING: 'line' });
+    expect(on).toEqual({ FY_PACK: '1', FY_PACK_ROUTING: 'line', FY_PACK_ROUTING_FAILED: '0' });
     const off = await launchEnvironment(
       { ...DEFAULT_PACK_CONFIG, enabled: true },
       { eligible: true, ownSwitch: false, depth: 0 },
@@ -127,6 +127,41 @@ describe('the start.decide and launch.parts decisions', () => {
       },
     );
     expect(off).toEqual({ FY_PACK: '0' });
+  });
+  test('routing that takes too long fails after the limit, and one that answers in time passes', async () => {
+    let fire: () => void = () => undefined;
+    let cancelled = 0;
+    const after = (_ms: number, fn: () => void) => {
+      fire = fn;
+      return () => {
+        cancelled += 1;
+      };
+    };
+
+    const hung = withinTime(new Promise<string>(() => undefined), 5000, after);
+    fire();
+    await expect(hung).rejects.toThrow('too slow');
+    const fine = await withinTime(Promise.resolve('line'), 5000, after);
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fine).toBe('line');
+    expect(cancelled).toBeGreaterThan(0);
+  });
+  test('a routing line that cannot be worked out drops only the line: Pack mode stays on, and the log says so', async () => {
+    const said: string[] = [];
+
+    const env = await launchEnvironment(
+      { ...DEFAULT_PACK_CONFIG, enabled: true },
+      { eligible: true, ownSwitch: undefined, depth: 0 },
+      async () => {
+        throw new Error('no catalog');
+      },
+      message => said.push(message),
+    );
+
+    expect(env).toEqual({ FY_PACK: '1', FY_PACK_ROUTING: '', FY_PACK_ROUTING_FAILED: '1' });
+    expect(said).toHaveLength(1);
   });
 });
 
@@ -407,7 +442,7 @@ function builtHalf(ferrets: FakeFerrets, files = new Map<string, string>(), reda
         },
         remove: async (file: { path: string }, name?: string) => void files.delete(at(file, name)),
       },
-      clock: { now: () => now, nowMs: () => Date.parse(now) },
+      clock: { now: () => now, nowMs: () => Date.parse(now), after: () => () => undefined },
       ids: { mint: () => 'run-1' },
       redaction,
     } as unknown as DaemonContext<typeof manifest>['kernel'],
@@ -431,7 +466,7 @@ describe('packs launch.parts: the daemon’s own workers are never told about Pa
 
   test('an ordinary ferret is told: FY_PACK=1 and the routing line', async () => {
     const [part] = await launch({});
-    expect(part).toMatchObject({ kind: 'env', env: { FY_PACK: '1' } });
+    expect(part).toMatchObject({ kind: 'env', env: { FY_PACK: '1', FY_PACK_ROUTING_FAILED: '0' } });
     expect((part as { env: Record<string, string> }).env.FY_PACK_ROUTING).toBeString();
   });
 
