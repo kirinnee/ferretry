@@ -65,7 +65,7 @@ const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
 
 /**
  * What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview").
- * A newer build may change the files in the Ferretry folder and an older build cannot read them, so the note promises
+ * A newer build may change the files in the Ferretry folder and an older build can refuse a database that a newer one has changed, so the note promises
  * no way back by rolling the programs back: it asks for a copy of the folder first and links the section.
  */
 const nixNote = (tag: string | undefined): string =>

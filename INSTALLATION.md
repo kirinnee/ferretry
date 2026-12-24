@@ -208,7 +208,7 @@ home-manager, nix-darwin, NixOS and apt/dnf installs are shown the exact steps i
 is pinned by your own configuration, or needs `sudo`.
 
 A rollback puts back the programs only. Homebrew keeps no previous version, so nothing is put back there.
-**Before an update, keep a copy:** stop the daemon (`fy daemon stop`), copy your Ferretry folder, then update. With the daemon stopped the update does not try the new version on your folder, so start it yourself afterwards: `fy daemon start`. Why a copy: an older build can refuse a database that a newer one has changed, see [Going back to an older build](docs/updating.md#going-back-to-an-older-build).
+**Before an update, keep a copy:** stop the daemon (`fy daemon stop`), copy your Ferretry folder (run no other `fy` command while you copy: it starts the daemon again), then update. With the daemon stopped the update does not try the new version on your folder, so start it yourself afterwards with `fy daemon restart`: it starts a stopped daemon too, under its service. Why a copy: an older build can refuse a database that a newer one has changed, see [Going back to an older build](docs/updating.md#going-back-to-an-older-build).
 
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
 
@@ -230,9 +230,9 @@ the standalone signing setup, is [docs/updating.md](docs/updating.md).
 
 Ferretry runs the `fyd` this host has installed. `fy daemon install`, `start` and `restart` resolve it
 — `FY_DAEMON_BIN` first, then `PATH` — and record that absolute path in the systemd unit or launchd
-agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Rolling back
-is the same operation in reverse: install the version you want and restart. `fy daemon update` does
-both for you where the install method allows it (see [Updating](#updating)).
+agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Going back
+needs more than the older programs: see [Going back to an older build](docs/updating.md#going-back-to-an-older-build). `fy daemon update` upgrades
+and restarts for you where the install method allows it (see [Updating](#updating)).
 
 ```bash
 fy daemon which           # installed and running identities, and whether they agree
