@@ -42,6 +42,24 @@ describe('warden wire schemas', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['budget_exceeded'] } })).toEqual([]);
     expect(wardenNotes(named)).toEqual([expect.stringContaining('"budget_exceeded", which is not active yet')]);
     expect(wardenNotes({ autoMove: { when: ['rate_limited'] } })).toEqual([]);
+    // autoMove.waitMinutes: no reader (proved in auto-move-service.test.ts), so a changed value is named, once, in the same warning.
+    expect(wardenNotes({ autoMove: { waitMinutes: 30 } })).toEqual([
+      expect.stringContaining(
+        'does nothing: how long the Warden waits for background jobs (autoMove.waitMinutes). The Warden',
+      ),
+    ]);
+    expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
+    expect(wardenNotes({ autoMove: { waitMinutes: 10 } })).toEqual([]);
+    // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts); both keys together are still ONE warning.
+    expect(wardenNotes({ autoMove: { forceStopBackground: true } })).toEqual([
+      expect.stringContaining('does nothing: stopping background jobs (autoMove.forceStopBackground). The Warden'),
+    ]);
+    expect(wardenNotes({ autoMove: { forceStopBackground: false } })).toEqual([]);
+    expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([
+      expect.stringContaining(
+        'waits for background jobs (autoMove.waitMinutes); stopping background jobs (autoMove.forceStopBackground). The Warden',
+      ),
+    ]);
     expect(wardenNotes({})).toEqual([]);
     expect(wardenNotes(undefined)).toEqual([]);
   });

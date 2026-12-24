@@ -12,6 +12,8 @@ import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
+import { leadStandingOf } from '../lead-standing.ts';
+import type { ApprovedWatch } from './approval.ts';
 import { WatchFilters } from './filters.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
@@ -35,11 +37,13 @@ export interface WatchWiring {
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as `loops.v1.watch-started`). */
   readonly started: (task: string) => void;
+  /** A watch was started, approved or stopped by a request: the owner's items are looked at now. */
+  readonly changed: (task: string) => void;
   readonly decisions: () => WatchDecisionApi | undefined;
   /** The Board (E14): told how a window ended, it finishes the watch task and may prove its parent. */
   readonly board: () => BoardApi | undefined;
@@ -56,7 +60,10 @@ export function buildWatches(input: {
       return sent.ok;
     },
   };
+  // The probe runner asks the timer (built below) before every launch: a late reference, set once the timer exists.
+  let stillApproved: (approved: ApprovedWatch, folder: string) => Promise<boolean> = async () => false;
   const runner = new ProbeRunner({
+    confirm: (approved, folder) => stillApproved(approved, folder),
     spawn: kernel.spawn,
     clock: kernel.clock,
     // Without Terminals there is no limits slice to offer: the command runs as given (still sealed, still bounded).
@@ -64,6 +71,10 @@ export function buildWatches(input: {
     work: ferret => kernel.roots.root('work', { ferret }),
     github: undefined,
   });
+  const folderOf = (lead: FerretId): string | undefined => {
+    const folder = kernel.roots.root('work', { ferret: lead }).resolve('');
+    return folder.ok ? folder.value : undefined;
+  };
   const ends = new WindowEnds({
     store: new WindowEndStore(input.db),
     board: windowBoard(input.board),
@@ -77,18 +88,22 @@ export function buildWatches(input: {
     clock: kernel.clock,
     wake,
     ends,
-    leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
+    folderOf,
+    leadStanding: lead => leadStandingOf(ferrets, lead),
     settings,
     filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
   });
+  stillApproved = (approved, folder) => timer.stillApproved(approved, folder);
   const service = new WatchService({
     store,
     clock: kernel.clock,
     github: undefined,
     resolveFerret: reference => ferrets.resolve(reference),
+    folderOf,
     abort: task => timer.abort(task),
     started: input.started,
+    changed: input.changed,
   });
   kernel.jobs.add({
     id: 'loops-watch',

@@ -39,6 +39,7 @@ import {
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import { type QuickChange, quickStart, quickStartRefusal } from '../work/quick-path.ts';
+import { triageFirstHold } from '../work/triage-first.ts';
 import { stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
 import {
   type BoardCaller,
@@ -104,10 +105,15 @@ export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext
  * nobody triaged and that waits on a dependency is refused with the stage rules' own `blocked-by` sentence and nothing is written;
  * otherwise the quick start it takes (`null` when it is not untriaged). It reads the same index every stage rule reads.
  */
-export const admitQuickStart = (task: Task, context: Pick<TaskContext, 'now' | 'index'>): QuickChange | null => {
+export const admitQuickStart = (
+  task: Task,
+  context: Pick<TaskContext, 'now' | 'index' | 'actor'>,
+): QuickChange | null => {
   const waiting = blockedBy(task, context.index).map(ref => ({ ref }));
   const refused = quickStartRefusal(task, context.now, waiting);
   if (refused !== null) throw new BoardError(refused.code, refused.message);
+  // The dependency first, then the hold: his own untriaged ask is triaged first (a ferret is refused, the owner's start waits).
+  if (triageFirstHold(task, context)) return null;
   return quickStart(task, context.now, waiting);
 };
 

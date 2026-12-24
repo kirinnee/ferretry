@@ -54,7 +54,7 @@ export const inMachine = (path: string): string => {
   return match === null ? path : `/d/${match[1]}${path}`;
 };
 
-/** The breaker's Inbox item on THIS machine: a tap goes through the shell's router (a plain `RouteLink` with no router is inert). */
+/** The breaker's agenda item on THIS machine: a tap goes through the shell's router (a plain `RouteLink` with no router is inert). */
 function InboxLink({ askId }: { readonly askId: string }): ReactNode {
   const router = useOptionalRouter();
   return (
@@ -169,10 +169,10 @@ export function RoundDetailSections({
               <h4 className="fy-round-detail__subheading">The breaker needs a choice</h4>
               <p>
                 {breaker.askId === null ? (
-                  'The Inbox decision is being prepared.'
+                  'The item for your choice is being raised.'
                 ) : (
                   <>
-                    Choose in Inbox <InboxLink askId={breaker.askId} />.
+                    Choose on the item on your agenda <InboxLink askId={breaker.askId} />.
                   </>
                 )}
               </p>
