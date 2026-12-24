@@ -582,7 +582,11 @@ jobs:
           expect eof
           puts "\n>>> QUESTIONS SEEN: $asked <<<"
           EXPECT_EOF
-            T=1500 run 'expect "$HOME/paste.exp" 2>&1 | cat -v | sed -E "s/\^\[\[[0-9;?]*[A-Za-z]//g" | tail -150'
+            rm -f "$HOME/pty-raw.log"
+            T=1500 run 'expect "$HOME/paste.exp" >"$HOME/pty-stdout.log" 2>&1; echo "expect exit $?"'
+            echo "=== WHOLE PTY LOG (control characters shown as ^X; only the Homebrew new-formulae and new-casks lists are left out, marked) ==="
+            cat -v "$HOME/pty-raw.log" | LC_ALL=C sed -e "/==> New Formulae/,/^You have/{/^You have/!d;}" ; echo "=== END PTY LOG ==="
+            run 'cat -v "$HOME/pty-stdout.log" | grep -E ">>>" '
             run 'fy --version; command -v tmux'
           }
            case_a() {
