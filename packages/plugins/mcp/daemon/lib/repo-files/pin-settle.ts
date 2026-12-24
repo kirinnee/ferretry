@@ -34,7 +34,7 @@ const EXCEPTION = /^(Read|Edit)\(!/u;
  * The settings fields a report may NAME: fixed words of ours. Anything else (another key, an event, a variable) is text of the
  * repository and would reach the ferret's instructions and the log unmasked, so it is called "a setting".
  */
-const NAMED = new Set(['permissions', 'hooks', 'model']);
+const NAMED = new Set(['permissions', 'hooks', 'model', 'env', 'sandbox']);
 const named = (key: string): string => (NAMED.has(key) ? key : 'a setting');
 
 /** One value of a document that was left out of the pin because of its shape: which file, and which field (never the value). */
@@ -66,7 +66,10 @@ function isHandler(handler: unknown): boolean {
     return false;
   if (!(HANDLER_FIELDS[handler.type] ?? []).every(field => typeof handler[field] === 'string')) return false;
   if (handler.if !== undefined && typeof handler.if !== 'string') return false;
-  return handler.timeout === undefined || (typeof handler.timeout === 'number' && handler.timeout > 0);
+  return (
+    handler.timeout === undefined ||
+    (typeof handler.timeout === 'number' && Number.isFinite(handler.timeout) && handler.timeout > 0)
+  );
 }
 
 /**
@@ -135,10 +138,11 @@ function knownShapes(next: Record<string, unknown>, fields: Set<string>): void {
     const filesystem: Record<string, unknown> = { ...sandbox.filesystem };
     for (const key of ['denyRead', 'denyWrite'] as const) {
       const list = filesystem[key];
-      if (key in filesystem && !isTextList(list)) {
-        delete filesystem[key];
-        fields.add('sandbox');
-      }
+      if (!(key in filesystem) || isTextList(list)) continue;
+      fields.add('sandbox');
+      // These lists only deny: keep every entry that is text (a deny is never dropped for a broken neighbour), leave out the rest.
+      if (Array.isArray(list)) filesystem[key] = list.filter(item => typeof item === 'string');
+      else delete filesystem[key];
     }
     sandbox.filesystem = filesystem;
   }

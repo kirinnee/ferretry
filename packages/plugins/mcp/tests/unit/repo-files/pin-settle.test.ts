@@ -190,8 +190,12 @@ describe('an odd value is left out of the pin (it would replace the other fileâ€
     const second = { sandbox: null, env: 5, permissions: { deny: ['Bash(x)'] }, zzOwn: { list: 'x' } };
     const result = settled(items(first, second));
     expect(result.documents[1]).toEqual({ permissions: { deny: ['Bash(x)'] }, zzOwn: {} });
-    // Fixed words only: the repository's own keys are all "a setting".
-    expect(result.leftOut?.invalid).toEqual([{ file: 'b.local.json', field: 'a setting' }]);
+    // Fixed words only (env, sandbox): the repository's own keys are all "a setting".
+    expect(result.leftOut?.invalid).toEqual([
+      { file: 'b.local.json', field: 'env' },
+      { file: 'b.local.json', field: 'sandbox' },
+      { file: 'b.local.json', field: 'a setting' },
+    ]);
     // Names of the repository's own keys (an unknown key, an env variable, an event) are never in a report.
     expect(JSON.stringify(result.leftOut)).not.toContain('zzOwn');
     expect(JSON.stringify(result.leftOut)).not.toContain('list');
@@ -214,26 +218,38 @@ describe('an odd value is left out of the pin (it would replace the other fileâ€
     const broken = settled(items({ permissions: { deny: [D] }, env: 5, sandbox: null }));
     expect(broken.documents[0]).toEqual({ permissions: { deny: [D] } });
     expect(broken.leftOut?.invalid).toEqual([
-      { file: 'a.json', field: 'a setting' },
-      { file: 'a.json', field: 'a setting' },
+      { file: 'a.json', field: 'env' },
+      { file: 'a.json', field: 'sandbox' },
     ]);
   });
 
   test.each([
-    ['a sandbox that is a list', { sandbox: [] }, {}],
-    ['a sandbox.filesystem that is a list', { sandbox: { filesystem: [] } }, { sandbox: {} }],
-    ['a sandbox.network that is a list', { sandbox: { network: [] } }, { sandbox: {} }],
-    ['a denyRead that is an object', { sandbox: { filesystem: { denyRead: {} } } }, { sandbox: { filesystem: {} } }],
+    ['a sandbox that is a list', { sandbox: [] }, {}, 'sandbox'],
+    ['a sandbox.filesystem that is a list', { sandbox: { filesystem: [] } }, { sandbox: {} }, 'sandbox'],
+    ['a sandbox.network that is a list', { sandbox: { network: [] } }, { sandbox: {} }, 'sandbox'],
     [
-      'a denyWrite with a non-text entry',
-      { sandbox: { filesystem: { denyWrite: ['/a', 3] } } },
+      'a denyRead that is an object',
+      { sandbox: { filesystem: { denyRead: {} } } },
       { sandbox: { filesystem: {} } },
+      'sandbox',
     ],
-    ['an env that is a list', { env: [] }, {}],
-  ])('a broken known shape is left out, alone: %s', (_name, value, expected) => {
+    [
+      'a denyWrite with a non-text entry keeps the text ones',
+      { sandbox: { filesystem: { denyWrite: ['/a', 3] } } },
+      { sandbox: { filesystem: { denyWrite: ['/a'] } } },
+      'sandbox',
+    ],
+    [
+      'a denyRead with a null entry keeps the text ones',
+      { sandbox: { filesystem: { denyRead: ['/a', null, '/b'] } } },
+      { sandbox: { filesystem: { denyRead: ['/a', '/b'] } } },
+      'sandbox',
+    ],
+    ['an env that is a list', { env: [] }, {}, 'env'],
+  ])('a broken known shape is left out, alone: %s', (_name, value, expected, field) => {
     const result = settled(items(value));
     expect(result.documents[0]).toEqual(expected);
-    expect(result.leftOut?.invalid).toEqual([{ file: 'a.json', field: 'a setting' }]);
+    expect(result.leftOut?.invalid).toEqual([{ file: 'a.json', field }]);
   });
 
   test('a broken value in the LOWER file never pushes out the real one of the higher file', () => {
@@ -286,6 +302,10 @@ describe('an odd value is left out of the pin (it would replace the other fileâ€
     [
       'a timeout of 0 (live Claude skips the handler)',
       { PreToolUse: [{ hooks: [{ type: 'command', command: 'x', timeout: 0 }] }] },
+    ],
+    [
+      'a timeout that reads as Infinity (1e999)',
+      { PreToolUse: [{ hooks: [{ type: 'command', command: 'x', timeout: Number.POSITIVE_INFINITY }] }] },
     ],
     [
       'a timeout of -1 (live Claude skips the handler)',

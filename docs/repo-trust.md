@@ -101,12 +101,12 @@ number, a handler of a type that is none of command, http, mcp_tool, prompt and 
 object and one that is no list never replaces a list (only a file's own keys count: a key named `__proto__` is an ordinary key), and the fields
 whose shape is known are checked on their own, also when no other file holds them: `env`, `sandbox`, `sandbox.filesystem` and `sandbox.network` are
 objects, `sandbox.filesystem.denyRead` and `denyWrite` and `permissions.additionalDirectories` are lists of text, so a broken one — alone, or in a lower
-file — neither stops the launch nor pushes out the real one of a higher file. The fields Claude checks are checked as it checks them. Where live skips a hook of the
+file — neither stops the launch nor pushes out the real one of a higher file. Only the fields named here are checked; any other field is still open (a later row). Where live skips a hook of the
 wrong shape the pin leaves exactly it out (measured); a good handler of each of the five types stays as it is, and so does
 a rule text Claude skips by itself (measured on 2.1.327 and 2.1.353: a malformed or lower-case rule, `Bash(:*)`, `(x)`, an escaped or plain bracket
 changes nothing). A document that lost anything for its shape does not carry its `allow` either. What a person is shown and approves is of the
 files as they are. Whatever is left out is said to the ferret (the start instruction) and in one log line, by file name, a number and a fixed
-field word (`permissions`, `hooks`, `model`, or "a setting"), never a rule or a value or a name from the repository.
+field word (`permissions`, `hooks`, `model`, `env`, `sandbox`, or "a setting"), never a rule or a value or a name from the repository.
 
 A repository with nothing to approve is pinned too (to its documents as read). A launch whose files cannot be read, or are not
 approved, is **refused**: it is never started on the live files. The documents live in the launch's memory and in the ferret's home
