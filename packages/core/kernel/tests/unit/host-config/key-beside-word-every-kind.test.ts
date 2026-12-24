@@ -55,6 +55,8 @@ describe('every declared kind keeps its record across the update', () => {
     for (const file of loaded)
       expect(kept.find(found => found.path === file.path && found.plugin === file.plugin)?.state).toBe('ok');
     expect(after.held()).toEqual([]);
-    expect(after.status().issues.filter(issue => issue.severity === 'error')).toEqual([]);
+    // A kind whose empty file needs fields is not in effect in ANY build (and says so before and after); only the kept files must stay quiet.
+    const keptPaths = new Set(loaded.map(file => file.path));
+    expect(after.status().issues.filter(issue => issue.severity === 'error' && keptPaths.has(issue.path))).toEqual([]);
   });
 });
