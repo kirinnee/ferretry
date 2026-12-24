@@ -7,6 +7,7 @@ import {
   deal,
   HALVES,
   HEAVY_TABLE,
+  heavyTableProblems,
   ISOLATED,
   missingRows,
   parseHeavy,
@@ -14,6 +15,7 @@ import {
   problems,
   sitFiles,
   TABLE,
+  unlistedStarters,
 } from './sit-halves.ts';
 
 // SIT runs as two halves (the jobs `SIT (a)` and `SIT (b)`). A file in NO half is a SIT test that runs nowhere and still reads green,
@@ -199,7 +201,7 @@ test('the files that run in a process of their own are in exactly one half, and 
 
 const heavy = parseHeavy(readFileSync(join(ROOT, HEAVY_TABLE), 'utf8'));
 
-test('the memory-heavy files are dealt 3 and 3 (never more than half of them in one half), whatever their seconds', () => {
+test('the in-process daemon starters are dealt apart (never more than half of them in one half), whatever their seconds', () => {
   expect(heavy.length, 'the heavy table names files').toBeGreaterThan(1);
   const halves = deal(whole, seconds, heavy);
   expect(problems(halves, whole, heavy)).toEqual([]);
@@ -225,4 +227,92 @@ test('every SIT file has a row in the seconds table, and every heavy row names a
   expect(stale).toHaveLength(1);
   expect(stale[0]).toContain(`${HEAVY_TABLE} names packages/gone/tests/sit/gone.sit.test.ts, which is not a SIT file`);
   expect(stale[0]).toContain('WHAT TO DO');
+});
+
+test('every SIT file that boots the daemon in the test process (two-release) is in the heavy table or isolated; a new one in neither is red and says what to do', () => {
+  const read = (file: string) => readFileSync(join(ROOT, file), 'utf8');
+  expect(unlistedStarters(whole, heavy, read)).toEqual([]);
+  // the real starters are exactly the ones named: a listed or isolated file is accepted, an unlisted one is red
+  const starters = whole.filter(file => read(file).includes('two-release'));
+  expect(starters.length).toBeGreaterThan(0);
+  for (const file of starters) expect([...heavy, ...ISOLATED], `${file} is listed`).toContain(file);
+  const lines = unlistedStarters([...whole, 'packages/x/tests/sit/new.sit.test.ts'], heavy, file =>
+    file === 'packages/x/tests/sit/new.sit.test.ts'
+      ? "import { startDaemon } from 'scripts/test/two-release';"
+      : read(file),
+  );
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain('packages/x/tests/sit/new.sit.test.ts boots the daemon inside the test process');
+  expect(lines[0]).toContain('WHAT TO DO');
+});
+
+test('an empty or missing heavy table is red, never a deal with the memory rule switched off', () => {
+  expect(heavyTableProblems(true, heavy)).toEqual([]);
+  expect(heavyTableProblems(false, [])[0]).toContain(`${HEAVY_TABLE} is missing`);
+  expect(heavyTableProblems(true, [])[0]).toContain(`${HEAVY_TABLE} names no file`);
+});
+
+/** A tiny project with two SIT files, the tables, and the one real starter, so the CLI can be run against a table that is wrong. */
+const project = (files: { seconds: string; heavy: string | null; starterText?: string }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sit-halves-cli-'));
+  for (const name of ['one', 'two']) {
+    const folder = join(dir, 'packages', 'p', 'tests', 'sit');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `${name}.sit.test.ts`), name === 'two' ? (files.starterText ?? '// plain') : '// plain');
+  }
+  mkdirSync(join(dir, 'config'), { recursive: true });
+  writeFileSync(join(dir, TABLE), files.seconds);
+  if (files.heavy !== null) writeFileSync(join(dir, HEAVY_TABLE), files.heavy);
+  return dir;
+};
+const cli = (dir: string, command: string) => {
+  const result = spawnSync('bun', [join(ROOT, 'scripts/ci/sit-halves.ts'), command], { cwd: dir, encoding: 'utf8' });
+  return { status: result.status, err: result.stderr };
+};
+const ONE = 'packages/p/tests/sit/one.sit.test.ts';
+const TWO = 'packages/p/tests/sit/two.sit.test.ts';
+
+test('the CLI: a table with no row for a SIT file makes check, a, b, a-tail and b-tail all exit 1 and say what to do', () => {
+  const dir = project({ seconds: `5\t${ONE}\n`, heavy: `${ONE}\tx\n` });
+  try {
+    for (const command of ['check', 'a', 'b', 'a-tail', 'b-tail']) {
+      const result = cli(dir, command);
+      expect(result.status, command).toBe(1);
+      expect(result.err, command).toContain('WHAT TO DO');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the CLI: a missing or empty heavy table, and a starter in neither table, make every command exit 1', () => {
+  const rows = `5\t${ONE}\n5\t${TWO}\n`;
+  const cases = [
+    { label: 'missing heavy table', dir: project({ seconds: rows, heavy: null }), text: 'is missing' },
+    { label: 'empty heavy table', dir: project({ seconds: rows, heavy: '# nothing\n' }), text: 'names no file' },
+    {
+      label: 'an unlisted starter',
+      dir: project({ seconds: rows, heavy: `${ONE}\tx\n`, starterText: "import 'scripts/test/two-release';" }),
+      text: 'boots the daemon inside the test process',
+    },
+  ];
+  try {
+    for (const { label, dir, text } of cases) {
+      for (const command of ['check', 'a', 'b', 'a-tail', 'b-tail']) {
+        const result = cli(dir, command);
+        expect(result.status, `${label}: ${command}`).toBe(1);
+        expect(result.err, `${label}: ${command}`).toContain(text);
+      }
+    }
+    // and the same project made right is green, so the reds above come from the table and nothing else
+    const good = project({
+      seconds: rows,
+      heavy: `${ONE}\tx\n${TWO}\ty\n`,
+      starterText: "import 'scripts/test/two-release';",
+    });
+    cases.push({ label: 'good', dir: good, text: '' });
+    expect(cli(good, 'check').status).toBe(0);
+  } finally {
+    for (const { dir } of cases) rmSync(dir, { recursive: true, force: true });
+  }
 });

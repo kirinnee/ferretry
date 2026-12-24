@@ -1,18 +1,15 @@
-# The SIT files that hold the most memory while they run, and are dealt 3 and 3 to the two halves (scripts/ci/sit-halves.ts `deal`), BEFORE the rest
-# is dealt by seconds. Why: the SIT legs are 2x4 runners (4 GB; about 3.7 GiB for the job) and one bun process runs a half's files one after another:
-# what a file starts and leaves behind (real daemons, a tmux server, a fake claude, RAM-backed test homes on /fyt) counts against the next.
-# Run 51437007957 (train 24j) and train 24l: `SIT (b)` held the heavy files in one process with import.sit after them and was Killed (exit 137);
-# on a test server, own cgroup, `memory.peak` of that half was 4232 MiB, and of the 3 and 3 deals 2879 / 2403 MiB (train E2).
-# THE LIST IS WHAT WAS MEASURED (daven, Dec 24, train E2 3a33e3a4ec: each file alone in its own cgroup, compiled programs, homes on /dev/shm,
-# anon + shmem peak, MiB): wait-restart 1814, shell-first-tmux-server 1541, copy-setup 1533, tools-hand-over 1518, first-task 1041,
-# builtin-first-run 965; below it: fence-move 741, launch-first-turn 67, protocol-turns 171, pane-path-snapshot 50. (import 1728 and two-daemons
-# 1470 run in a process of their own already: ISOLATED in sit-halves.ts.) A new SIT file that starts a pile of real processes belongs here:
-# measure it alone (systemd-run --user --scope -p MemoryAccounting=yes, read memory.peak) and name it when it passes about 900 MiB.
-# `scripts/ci/sit-halves.test.ts` goes red when a half holds more than half of these files, or a row names no SIT file.
-# Format: <file><TAB><peak MiB alone and why>
-packages/core/ferrets/tests/sit/wait-restart.sit.test.ts	1814 MiB: a daemon restarted under a waiting ferret
-packages/plugins/runtimes/tests/sit/shell-first-tmux-server.sit.test.ts	1541 MiB: a shell ferret and its tmux server
-packages/plugins/runtimes/tests/sit/copy-setup.sit.test.ts	1533 MiB: two machines set up and copied
-packages/core/ferrets/tests/sit/tools-hand-over.sit.test.ts	1518 MiB: a ferret hands tools over, real children, 25 s
-packages/plugins/ferretry-harness/tests/sit/first-task.sit.test.ts	1041 MiB: the harness's first task
-packages/plugins/onboarding/tests/sit/builtin-first-run.sit.test.ts	965 MiB: a fresh daemon's first run
+# The SIT files that boot a daemon INSIDE the bun test process and stay there, dealt 3 and 3 (so: no half holds more than half of them) before the rest
+# is dealt by seconds (scripts/ci/sit-halves.ts `deal`). Why: a file that calls startDaemon from scripts/test/two-release runs the daemon in the
+# test process itself and every boot stays until that process ends (the head comment of tools-hand-over.sit.test.ts says so); one bun process runs
+# a half's files one after another, so what in-process daemons left BEFORE a file plus the biggest file AFTER them is the half's peak.
+# MEASURED (daven, Dec 24, train E2 3a33e3a4ec, two whole halves over time, own cgroup, compiled programs, homes on /dev/shm): half a held 0.8 GB after
+# start-line, 1.75 after tools-hand-over, 2.67 after wait-restart and stayed there: peak 3270 MiB; half b held about 1.0 to 1.6 GB: peak 2650 MiB.
+# Run 51437007957 (train 24j): SIT (b) was Killed (exit 137) at import.sit on a 4 GB runner.
+# The two biggest starters, tools-hand-over and wait-restart, are not here: they run each in a process of their own (ISOLATED in sit-halves.ts),
+# so two of them never add up. The rest of the in-process starters are listed here. copy-setup and shell-first-tmux-server need about 1.5 GB WHILE
+# they run and give it back; the three Codex files need almost nothing: they do not belong here.
+# A SIT file whose text mentions two-release must be in this table or in ISOLATED, else `sit-halves.ts check` is red and says so.
+# Format: <file><TAB><why>
+packages/core/ferrets/tests/sit/start-line.sit.test.ts	boots the daemon in the test process (about 0.8 GB held after it)
+packages/core/ferrets/tests/sit/signal.sit.test.ts	boots the daemon in the test process
+packages/core/ferrets/tests/sit/wait-words.sit.test.ts	boots the daemon in the test process
