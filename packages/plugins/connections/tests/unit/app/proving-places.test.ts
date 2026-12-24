@@ -9,6 +9,7 @@ import {
   PLACE_WAIT_MAX_MS,
   PROVING_AT_ONCE,
   ProvingPlaces,
+  REDIALS_END_MS,
   REFUSED_REDIAL_MS,
   REFUSED_REDIALS_MAX,
 } from '../../../app/carriers/proving-places.ts';
@@ -156,6 +157,28 @@ describe('the places of one address', () => {
     }
     dialled.at(-1)?.onClose?.(1006, '');
     expect(other.closes).toEqual([1006]);
+  });
+
+  test('a refusal the browser reports late is dialled again too, but nothing goes on past eight seconds', () => {
+    const { timers, dialled, dial } = gate();
+    dial().socket.proved?.();
+    const other = dial();
+    timers.fireExactly(PLACE_HELD_MS);
+    dialled.at(-1)?.onClose?.(1006, '');
+    timers.fireExactly(REFUSED_REDIAL_MS / 2);
+    expect(dialled.length).toBe(3);
+    expect(other.closes).toEqual([]);
+    // Refused once more, and the time is up while it waits.
+    dialled.at(-1)?.onClose?.(1006, '');
+    timers.fireExactly(REDIALS_END_MS);
+    expect(other.closes).toEqual([1006]);
+    timers.fireExactly(REFUSED_REDIAL_MS / 2);
+    expect(dialled.length).toBe(3);
+    // Up while it is being dialled: that dial is the last.
+    const last = dial();
+    timers.fireExactly(REDIALS_END_MS);
+    dialled.at(-1)?.onClose?.(1006, '');
+    expect(last.closes).toEqual([1006]);
   });
 
   test('with nothing live there, or once it had opened, an end is said at once', () => {
