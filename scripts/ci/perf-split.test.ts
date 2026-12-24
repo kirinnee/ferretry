@@ -58,6 +58,14 @@ test('refresh sums each file`s test seconds from JUnit reports, sorted', () => {
   expect(parseWeights(table).size).toBe(2);
 });
 
+test('every file of config/perf-disk.txt is a perf file that exists', () => {
+  const rows = readFileSync(join(REPO, 'config/perf-disk.txt'), 'utf8')
+    .split('\n')
+    .filter(row => row !== '' && !row.startsWith('#'));
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.filter(row => !row.includes('/tests/perf/') || !existsSync(join(REPO, row)))).toEqual([]);
+});
+
 test('every row of config/perf-seconds.tsv names a perf file that exists', () => {
   const path = join(REPO, 'config/perf-seconds.tsv');
   expect(existsSync(path)).toBe(true);

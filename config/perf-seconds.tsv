@@ -10,8 +10,8 @@ packages/cli/tests/perf/sleep.test.ts	0.5
 packages/cli/tests/perf/startup.test.ts	0.5
 packages/cli/tests/perf/update/view.test.ts	6.0
 packages/core/asks/tests/perf/search/asks-search.perf.test.ts	0.6
-packages/core/asks/tests/perf/work/asks-index-fill.perf.test.ts	72.2
-packages/core/asks/tests/perf/work/asks-work.perf.test.ts	41.1
+packages/core/asks/tests/perf/work/asks-index-fill.perf.test.ts	253.0
+packages/core/asks/tests/perf/work/asks-work.perf.test.ts	102.0
 packages/core/ferrets/tests/perf/daemon/ferrets/deliver-turns.test.ts	0.4
 packages/core/ferrets/tests/perf/daemon/ferrets/last-snapshot-stop.test.ts	2.1
 packages/core/ferrets/tests/perf/daemon/session/filesystem/redacted-diff.test.ts	1.0
@@ -55,7 +55,7 @@ packages/plugins/board/tests/perf/cli/patch-document-bounds.test.ts	1.9
 packages/plugins/board/tests/perf/github/watcher-slices.test.ts	2.2
 packages/plugins/board/tests/perf/github/watcher-stall.test.ts	4.8
 packages/plugins/board/tests/perf/scale/board-scale.perf.test.ts	8.3
-packages/plugins/board/tests/perf/work/board-work.perf.test.ts	56.3
+packages/plugins/board/tests/perf/work/board-work.perf.test.ts	137.0
 packages/plugins/board/tests/perf/work/clash-settle.perf.test.ts	0.1
 packages/plugins/board/tests/perf/work/github-moves.perf.test.ts	0.4
 packages/plugins/board/tests/perf/work/task-index-fill.perf.test.ts	15.6
