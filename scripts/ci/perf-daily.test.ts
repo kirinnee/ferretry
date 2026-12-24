@@ -16,7 +16,8 @@ afterEach(() => {
 
 // FAKE_GH_FAIL: `all` or a comma list of `runs`, `jobs`, `logs`, `commits`, `view` makes that call fail.
 const FAKE_GH = `#!/usr/bin/env bash
-echo "$*" >>"$FAKE_DIR/calls"
+# one line per call, though a jq program spans several
+printf '%s\\n' "\${*//$'\\n'/ }" >>"$FAKE_DIR/calls"
 fails=",\${FAKE_GH_FAIL:-},"
 broken() { [[ $fails == *,all,* || $fails == *,$1,* ]]; }
 jq_expr="."
@@ -470,8 +471,12 @@ test('watch: an UNFINISHED newest measured run (cancelled, timed out, a part mis
   ]) {
     const t = setup();
     pushed(t);
-    t.runs([{ id: 5, started: ago(3) }]);
+    t.runs([
+      { id: 5, started: ago(3) },
+      { id: 4, started: ago(10) },
+    ]);
     t.put('jobs-5.json', jobs);
+    t.put('jobs-4.json', jobsOf(six()));
     const result = t.piped(REPO_ENV);
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(`red 5 ${runUrl(5)} did not finish\n`);
