@@ -742,7 +742,8 @@ describe('something real asks', () => {
     sheet.setAttribute('aria-modal', 'true');
     await interact(() => document.body.appendChild(sheet));
     await pass(200);
-    expect(cover()?.getAttribute('data-scope')).toBe('window');
+    // The window's own cover is the layer's; the stage's may still stand beside it.
+    expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).not.toBeNull();
     const onCorner = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     await interact(() => corner.dispatchEvent(onCorner));
     expect(onCorner.defaultPrevented).toBe(false);
