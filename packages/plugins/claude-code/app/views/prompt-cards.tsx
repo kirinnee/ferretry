@@ -20,6 +20,7 @@ import {
 import {
   PermissionPromptGone,
   answerPermissionRequest,
+  offeredOptions,
   permissionOptionWords,
   permissionWords,
 } from '../lib/permission-requests.ts';
@@ -99,8 +100,11 @@ export function PermissionCard({
         {words.lead}
         {words.what === undefined ? null : <code> {words.what}</code>}
       </p>
+      {words.says === undefined ? null : <p data-permission-says="">The agent says: {words.says}</p>}
+      {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
+      {words.raw === undefined ? null : <pre data-permission-raw="">{words.raw}</pre>}
       <div className="fy-prompt-card__options">
-        {request.options.map(option => {
+        {offeredOptions(request).map(option => {
           const label = permissionOptionWords(option);
           return (
             <Button

@@ -28,6 +28,17 @@ const RECORDED_PERMISSION_IDS: Readonly<Record<string, string>> = {
   'claude-2.1.281-webfetch': '1942d0f2acc905a0',
   'claude-2.1.281-write-outside': '54bbc7b8c8e89dba',
   'claude-2.1.281-write': '019f23216845e9af',
+  'claude-2.1.353-bash-short-45': '36cb92f480bfba86',
+  'claude-2.1.353-bash-short-100': '5e34086c2f5113be',
+  'claude-2.1.353-bash-multi-45': '563ec2e2b6750c40',
+  'claude-2.1.353-bash-multi-100': '799f565848ff9aba',
+  'claude-2.1.353-bash-manual-desc-100': 'c552d4f28a877a1c',
+  'claude-2.1.353-bash-manual-short-45': '9989bc9df9a67b6f',
+  'claude-2.1.353-bash-manual-long-100': 'eb73e5b1956ad327',
+  'claude-2.1.353-bash-manual-multi-100': 'ab225dd40122cb0e',
+  'claude-2.1.353-bash-manual-multi-45': '44ec4c6049d49aa2',
+  'claude-2.1.353-bash-manual-long-45': 'ae4005279ef37201',
+  'claude-2.1.353-bash-manual-blank-45': 'cd26d1d0a85fa1b2',
 };
 
 const RECORDED_DIALOG_IDS: Readonly<Record<string, string>> = {

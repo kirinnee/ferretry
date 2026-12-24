@@ -1,4 +1,4 @@
-import type { FormKey } from '@ferretry/core-ferrets/contract';
+import { bashDetail, type FormKey, rawDialogText, readBashDialog } from '@ferretry/core-ferrets/contract';
 import type {
   PermissionAction,
   PermissionOption,
@@ -61,39 +61,11 @@ const RULE = /^[─━]{20,}$/u;
 /** A diff's dashed fence, which separates rows of the dialog and never says anything. */
 const FENCE = /^[╌┄-]{20,}$/u;
 
-/**
- * The ONE hint Claude draws right under the `Bash command` title (fixture claude-2.1.281-bash.txt), and the notice it draws
- * after the command. Chrome of a Bash dialog is read by POSITION (see {@link bashDialogRows}); Warden's `commandLines` reads
- * the screen the same way, so a record and a live frame always show the same command lines.
- */
-const BASH_KNOWN_TIPS: ReadonlySet<string> = new Set([
-  'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below',
-]);
+/** The notice Claude draws after a Bash command: chrome, never part of it (only the rows above a dialog are read by shape, see {@link readBashDialog}). */
 const BASH_APPROVAL_NOTICE = 'This command requires approval';
 
-/** The title line of a Bash dialog (any case): one in the dialog's header, a second one is a command forging a header. */
+/** The title line of a Bash dialog (any case). */
 const BASH_TITLE = /^bash command$/iu;
-
-/**
- * A Bash dialog's rows (non-empty, gutters removed, title first, question last) with its chrome removed by position: one known
- * Tip right under the title, and one approval notice and one dash fence at the very end of the command. A line that merely
- * STARTS with `Tip:`, or sits anywhere else, is a line of the command and stays, so the record never hides one.
- */
-function bashDialogRows(rows: readonly string[]): string[] {
-  const title = rows[0] as string;
-  const body = rows.slice(1, -1);
-  if (BASH_KNOWN_TIPS.has(body[0] ?? '')) body.shift();
-  let notice = false;
-  let fence = false;
-  for (;;) {
-    const last = body.at(-1) ?? '';
-    if (!notice && last === BASH_APPROVAL_NOTICE) notice = true;
-    else if (!fence && FENCE.test(last)) fence = true;
-    else break;
-    body.pop();
-  }
-  return [title, ...body, rows.at(-1) as string];
-}
 
 /** The keyboard hint a harness prints after a label: `(y)`, `(p)`, `(a)`, `(esc)`, `(shift+tab)`. */
 const KEY_HINT = /\s*\((?:[a-z]|esc|shift\+tab|tab)\)$/iu;
@@ -194,18 +166,22 @@ const after = (lines: readonly string[], prefix: RegExp): string | undefined => 
   return undefined;
 };
 
+/**
+ * A Bash dialog read by the SHAPE of its raw rows (indents and empty lines kept, see {@link readBashDialog}), or `undefined` when
+ * the rows above the question show no Bash dialog at all. When the shape is not exactly a known one the card is told so: no
+ * command (`what`) and the raw lines as `detail`; a run with no command is never answered "always" (see {@link permissionAnswerKeys}).
+ */
+function bashSubject(lines: readonly string[], questionAt: number): Subject | undefined {
+  const above = lines.slice(Math.max(0, questionAt - HEADER_REACH_LINES), questionAt);
+  if (!above.some(line => BASH_TITLE.test(bare(line)) || bare(line) === BASH_APPROVAL_NOTICE)) return undefined;
+  const reading = readBashDialog(above);
+  if (reading.sure) return { tool: 'Bash', action: 'run', what: reading.command, detail: bashDetail(reading) };
+  return { tool: 'Bash', action: 'run', detail: rawDialogText(reading.raw) || undefined };
+}
+
 /** What a Claude dialog is about, from its title and the rows between the title and the question. */
 function claudeSubject(title: string | undefined, body: readonly string[], below: readonly string[]): Subject {
   switch (title?.toLowerCase()) {
-    case 'bash command': {
-      const command = body.slice(0, body.length > 1 ? -1 : undefined).join('\n');
-      return {
-        tool: 'Bash',
-        action: 'run',
-        what: command || undefined,
-        detail: body.length > 1 ? body.at(-1) : undefined,
-      };
-    }
     case 'read file':
       return { tool: 'Read', action: 'read', what: body[0]?.replace(/^Read\((.*)\)$/u, '$1') };
     case 'edit file':
@@ -277,8 +253,11 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
     .filter(meaningful)
     .map(bare);
 
+  const bash = harness === 'codex' ? undefined : bashSubject(lines, questionAt);
   let subject: Subject;
-  if (harness === 'codex') {
+  if (bash !== undefined) {
+    subject = bash;
+  } else if (harness === 'codex') {
     subject = codexSubject(question, lines.slice(Math.max(0, questionAt - 6), questionAt).map(bare), below);
   } else {
     let rule = -1;
@@ -287,14 +266,6 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
         rule = index;
         break;
       }
-    }
-    // A SECOND `Bash command` title in reach means the command may be forging its own header (rule + title + a harmless line).
-    // Then the dialog is read top-down from the FIRST rule, so the record keeps every line of the command and shows it.
-    const reach = Math.max(0, questionAt - HEADER_REACH_LINES);
-    const titles = lines.slice(reach, questionAt).filter(line => BASH_TITLE.test(bare(line))).length;
-    if (titles > 1) {
-      const first = lines.slice(reach, questionAt).findIndex(line => RULE.test(bare(line)));
-      if (first >= 0) rule = reach + first;
     }
     // No rule in reach — a narrow or partly scrolled frame: the dialog is the block of rows that runs
     // unbroken up to the question.
@@ -307,10 +278,7 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
       .slice(top, questionAt + 1)
       .map(bare)
       .filter(text => text !== '');
-    const plain = shown.filter(meaningful);
-    // A Bash dialog's chrome is read by POSITION (a `Tip:` line of the command is the command); every other dialog drops it as before.
-    const dialog =
-      plain[0]?.toLowerCase() === 'bash command' ? bashDialogRows(shown.slice(shown.indexOf(plain[0]))) : plain;
+    const dialog = shown.filter(meaningful);
     // A lone question is no title — except the plan dialog's, whose title IS its question.
     const title = dialog[0] === question && question.toLowerCase() !== 'exit plan mode?' ? undefined : dialog[0];
     // The plan dialog's title IS its question, so nothing sits between them.
@@ -346,6 +314,9 @@ export function cursorKeys(from: number, to: number): FormKey[] {
   return Array.from({ length: Math.abs(distance) }, (): FormKey => (distance > 0 ? 'Down' : 'Up'));
 }
 
+/** A run was asked for and no command could be read for sure. */
+const commandUnread = (request: PermissionRequest): boolean => request.action === 'run' && request.what === undefined;
+
 /**
  * The presses that answer `request` with `answer`: the arrow keys that put the cursor on the chosen row, then the Enter
  * that confirms it. A refusal is Escape alone: the harness's own `(esc)`, which stops the tool and leaves the agent at
@@ -362,8 +333,10 @@ export function permissionAnswerKeys(
 ): { readonly moves: FormKey[]; readonly confirm: FormKey } | undefined {
   if (answer.kind === 'deny') return { moves: [], confirm: 'Escape' };
   // No fallback: a cursor that was not positively read is not row 1, and an Enter on it could confirm any row.
-  if (request.selected === undefined || !request.options.some(option => option.number === answer.number))
-    return undefined;
+  if (request.selected === undefined) return undefined;
+  const chosen = request.options.find(option => option.number === answer.number);
+  // A command nobody could read is never allowed "always" or switched to auto mode, whatever the page asks for.
+  if (chosen === undefined || (chosen.kind === 'allow-always' && commandUnread(request))) return undefined;
   return { moves: cursorKeys(request.selected, answer.number), confirm: 'Enter' };
 }
 

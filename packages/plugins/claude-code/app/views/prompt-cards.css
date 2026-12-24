@@ -68,3 +68,15 @@
   color: var(--muted);
   font-size: 0.875em;
 }
+.fy-prompt-card pre {
+  background: var(--surface-2);
+  border-radius: var(--radius-control);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8125em;
+  margin: 8px 0 0;
+  max-height: 12em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  white-space: pre-wrap;
+}

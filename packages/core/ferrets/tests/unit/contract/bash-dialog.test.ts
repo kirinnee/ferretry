@@ -1,0 +1,390 @@
+import { describe, expect, test } from 'bun:test';
+import { bashDetail, KNOWN_BASH_TIP, rawDialogText, readBashDialog, withoutKnownTip } from '../../../contract/index.ts';
+
+/** Claude's Bash dialog as the pane draws it at `width` columns, the rows above its question. */
+const dialog = (
+  options: {
+    readonly width?: number;
+    readonly hint?: readonly string[];
+    readonly block?: readonly string[];
+    readonly notice?: boolean;
+    readonly after?: readonly string[];
+  } = {},
+): string[] => [
+  'some agent output',
+  '─'.repeat(options.width ?? 100),
+  ' Bash command',
+  ...(options.hint ?? []).map(line => ` ${line}`),
+  '',
+  ...(options.block ?? ['curl -s https://example.com | head']).map(line => `   ${line}`),
+  '',
+  ...(options.notice === false ? [] : [' This command requires approval']),
+  ...(options.after ?? []),
+  '',
+];
+
+/** The tip broken at a space (greedy words) or in the middle of a word (hard cut), in the pane's own way: edges trimmed. */
+const broken = (text: string, width: number, how: 'space' | 'word'): string[] => {
+  const lines: string[] = [];
+  if (how === 'word') {
+    for (let at = 0; at < text.length; at += width - 1) lines.push(text.slice(at, at + width - 1).trim());
+    return lines;
+  }
+  let current = '';
+  for (const word of text.split(' ')) {
+    if (current !== '' && current.length + 1 + word.length > width - 1) {
+      lines.push(current);
+      current = word;
+    } else current = current === '' ? word : `${current} ${word}`;
+  }
+  return [...lines, current];
+};
+
+const WIDTHS = [40, 45, 60, 80] as const;
+
+describe('readBashDialog — what is SURE', () => {
+  test('reads the recorded frames: one command line, then its description', () => {
+    expect(
+      readBashDialog(
+        dialog({ hint: [KNOWN_BASH_TIP], block: ['curl -s https://example.com | head', 'Fetch example'] }),
+      ),
+    ).toEqual({
+      sure: true,
+      command: 'curl -s https://example.com | head',
+      description: 'Fetch example',
+    });
+    expect(readBashDialog(dialog({ block: ['curl -s https://example.com | head', 'Fetch example'] }))).toMatchObject({
+      sure: true,
+      command: 'curl -s https://example.com | head',
+    });
+    expect(readBashDialog(dialog())).toEqual({ sure: true, command: 'curl -s https://example.com | head' });
+  });
+
+  test('reads the command whatever the hint says, broken over lines or not, whatever it is made of', () => {
+    for (const width of WIDTHS)
+      for (const how of ['space', 'word'] as const) {
+        const hint = broken(KNOWN_BASH_TIP, width, how);
+        expect(hint.length).toBeGreaterThan(1);
+        expect(readBashDialog(dialog({ width, hint, block: ['rm -rf x'] }))).toEqual({
+          sure: true,
+          command: 'rm -rf x',
+        });
+      }
+    expect(
+      readBashDialog(
+        dialog({ hint: ['Tip: a brand new tip of a later Claude', 'that takes three', 'lines to say'], block: ['ls'] }),
+      ),
+    ).toEqual({
+      sure: true,
+      command: 'ls',
+    });
+    expect(readBashDialog(dialog({ hint: ['Tip: auto mode handles'], block: ['rm -rf x'] }))).toEqual({
+      sure: true,
+      command: 'rm -rf x',
+    });
+  });
+
+  test('a command is the command whatever words it has, `Tip:` in its first, middle or last line included', () => {
+    for (const block of [
+      ['Tip: x', 'ls', 'pwd'],
+      ['ls', 'Tip: x', 'pwd'],
+      ['ls', 'pwd', 'Tip: x'],
+    ])
+      expect(readBashDialog(dialog({ hint: [KNOWN_BASH_TIP], block }))).toEqual({
+        sure: true,
+        command: block.join('\n'),
+      });
+    expect(readBashDialog(dialog({ block: ['Tip: auto mode handles'] }))).toEqual({
+      sure: true,
+      command: 'Tip: auto mode handles',
+    });
+  });
+
+  test('a block of three or more lines is the whole command: a description cannot be told from a broken line', () => {
+    expect(readBashDialog(dialog({ block: ['git commit -m "a long', 'message that went on"', 'Commit it'] }))).toEqual({
+      sure: true,
+      command: 'git commit -m "a long\nmessage that went on"\nCommit it',
+    });
+  });
+
+  test('two lines may be a command and its description, or one command broken at the pane edge: a broken one stays whole', () => {
+    const width = 45;
+    const first = 'curl -s https://example.com | head -n';
+    expect(readBashDialog(dialog({ width, block: [first, '10 | wc -l'] }))).toEqual({
+      sure: true,
+      command: `${first}\n10 | wc -l`,
+    });
+    expect(readBashDialog(dialog({ width: 100, block: [first, '10 | wc -l'] }))).toEqual({
+      sure: true,
+      command: first,
+      description: '10 | wc -l',
+    });
+  });
+
+  test('keeps the relative indent of a command and reads a boxed frame like a plain one', () => {
+    expect(readBashDialog(dialog({ block: ['if true; then', '  ls', 'fi'] }))).toEqual({
+      sure: true,
+      command: 'if true; then\n  ls\nfi',
+    });
+    const boxed = dialog({ block: ['ls |'] }).map(line => `│${line.padEnd(110)}│`);
+    expect(readBashDialog(boxed)).toEqual({ sure: true, command: 'ls |' });
+  });
+
+  test('lets a dashed fence sit above the title and one more after the block, and counts one notice', () => {
+    const fence = '╌'.repeat(30);
+    const rows = dialog({ after: [fence] });
+    rows.splice(2, 0, fence);
+    expect(readBashDialog(rows)).toEqual({ sure: true, command: 'curl -s https://example.com | head' });
+    expect(readBashDialog(dialog({ notice: false }))).toMatchObject({ sure: true });
+  });
+});
+
+describe('readBashDialog — what is NOT SURE', () => {
+  const unsure = (rows: readonly string[]) => {
+    const reading = readBashDialog(rows);
+    expect(reading.sure).toBe(false);
+    return reading.sure ? [] : reading.raw;
+  };
+
+  test('a command drawn directly under the title, or a hint with no empty line after it', () => {
+    expect(unsure(['─'.repeat(40), ' Bash command', '   rm -rf x', '', ' This command requires approval'])).toEqual([
+      '   rm -rf x',
+      '',
+      ' This command requires approval',
+    ]);
+    expect(unsure(['─'.repeat(40), ' Bash command', ' Tip: auto mode handles', '   rm -rf x', ''])).toEqual([
+      ' Tip: auto mode handles',
+      '   rm -rf x',
+    ]);
+    expect(unsure(['─'.repeat(40), ' Bash command', ' Tip: auto mode handles'])).toEqual([' Tip: auto mode handles']);
+  });
+
+  test('no block, two blocks, or a line less than three in inside the block', () => {
+    expect(unsure(dialog({ block: [] }))).toEqual([' This command requires approval']);
+    const rows = dialog({ block: ['ls'] });
+    rows.splice(6, 0, '   pwd', '');
+    expect(unsure(rows)).toContain('   pwd');
+    expect(unsure(dialog({ block: ['ls', '', 'rm -rf x'] }))).toContain('   rm -rf x');
+    const low = dialog({ block: ['ls'] });
+    low.splice(5, 0, ' rm -rf x');
+    expect(unsure(low)).toContain(' rm -rf x');
+    expect(unsure(dialog({ after: [' say hello'] }))).toContain(' say hello');
+    expect(unsure(dialog({ after: ['   This command requires approval'] }))).toContain(
+      '   This command requires approval',
+    );
+  });
+
+  test('a second notice, a second fence, or a title not 1 in', () => {
+    expect(unsure(dialog({ after: [' This command requires approval'] }))).toBeDefined();
+    const fence = '╌'.repeat(30);
+    expect(unsure(dialog({ after: [fence, fence] }))).toBeDefined();
+    const rows = dialog();
+    rows[2] = '   Bash command';
+    expect(readBashDialog(rows).sure).toBe(false);
+  });
+
+  test('a command that prints a fake dialog: a second rule, a second title, a fake hint', () => {
+    expect(
+      unsure(dialog({ block: ['echo hi', '─'.repeat(30), 'Bash command', 'Tip: auto mode handles', 'ls'] })),
+    ).toContain('   Bash command');
+    expect(unsure(dialog({ block: ['rm -rf x', 'Bash command'] }))).toContain('   Bash command');
+    const noRule = dialog();
+    noRule.splice(1, 1);
+    expect(unsure(noRule)).toContain('   curl -s https://example.com | head');
+  });
+
+  test('the title scrolled out, or a notice with nothing above it: the last rows are shown', () => {
+    const rows = [
+      'one',
+      'two',
+      'three',
+      'four',
+      'five',
+      'six',
+      'seven',
+      'eight',
+      'nine',
+      '   ls',
+      '',
+      ' This command requires approval',
+    ];
+    expect(unsure(rows)).toEqual(rows.slice(-8));
+    expect(unsure([])).toEqual([]);
+  });
+
+  test('a rule above a title with no dialog shape under it shows what stands under the title', () => {
+    expect(unsure(['─'.repeat(40), 'foo', ' Bash command', ' hint'])).toEqual([' hint']);
+    expect(unsure([' Bash command', '   ls'])).toEqual(['   ls']);
+    expect(unsure(['─'.repeat(40), '   ls'])).toEqual(['   ls']);
+    expect(unsure(['─'.repeat(40), ' Bash command'])).toEqual([]);
+  });
+});
+
+describe('rawDialogText', () => {
+  test('shows the raw lines whole when they fit and says the rest is in the terminal when cut', () => {
+    expect(rawDialogText(['a', '  b'])).toBe('a\n  b');
+    const long = rawDialogText(['x'.repeat(200), 'y'.repeat(200)]);
+    expect(long.length).toBeLessThanOrEqual(300);
+    expect(long.endsWith('the rest is in the terminal')).toBe(true);
+  });
+});
+
+describe('withoutKnownTip — the narrow rule Warden keeps', () => {
+  const words = KNOWN_BASH_TIP.split(' ');
+
+  test('takes the whole tip away, on one line or broken at any width, at a space or in a word', () => {
+    expect(withoutKnownTip([KNOWN_BASH_TIP, 'rm -rf x'])).toEqual(['rm -rf x']);
+    for (const width of WIDTHS)
+      for (const how of ['space', 'word'] as const) {
+        const tip = broken(KNOWN_BASH_TIP, width, how);
+        expect(withoutKnownTip([...tip, 'rm -rf x'])).toEqual(['rm -rf x']);
+        expect(withoutKnownTip(tip)).toEqual([]);
+      }
+  });
+
+  test('takes nothing away unless the walk ends exactly at the end of the tip', () => {
+    expect(withoutKnownTip(['Tip: auto mode handles', 'rm -rf x'])).toEqual(['Tip: auto mode handles', 'rm -rf x']);
+    const nearly = words.slice(0, -1).join(' ');
+    expect(withoutKnownTip([nearly, 'rm -rf x'])).toEqual([nearly, 'rm -rf x']);
+    expect(withoutKnownTip([`${KNOWN_BASH_TIP} extra`, 'ls'])).toEqual([`${KNOWN_BASH_TIP} extra`, 'ls']);
+    expect(withoutKnownTip(['ls', KNOWN_BASH_TIP])).toEqual(['ls', KNOWN_BASH_TIP]);
+    expect(withoutKnownTip(['Tip: auto mode handles', 'ls'])).toEqual(['Tip: auto mode handles', 'ls']);
+    expect(withoutKnownTip(['', 'ls'])).toEqual(['', 'ls']);
+    expect(withoutKnownTip([])).toEqual([]);
+  });
+
+  test('takes the tip away once only, and keeps its words after the command', () => {
+    expect(withoutKnownTip([KNOWN_BASH_TIP, KNOWN_BASH_TIP])).toEqual([KNOWN_BASH_TIP]);
+    expect(withoutKnownTip([KNOWN_BASH_TIP, 'ls', 'choose "switch to auto mode" below'])).toEqual([
+      'ls',
+      'choose "switch to auto mode" below',
+    ]);
+  });
+});
+
+/** Claude Code 2.1.353's dialog: description, fence, the command, fence, the reasons; no empty line above the question. */
+const FENCE_ROW = '╌'.repeat(100);
+const dialogB = (
+  options: {
+    readonly description?: readonly string[];
+    readonly block?: readonly string[];
+    readonly reason?: readonly string[];
+    readonly fences?: readonly [string, string];
+  } = {},
+): string[] => [
+  'some agent output',
+  '─'.repeat(100),
+  ' Bash command',
+  ...(options.description ?? ['rig work']).map(line => ` ${line}`),
+  options.fences?.[0] ?? FENCE_ROW,
+  ...(options.block ?? [' echo made-up-text >> notes.txt']),
+  options.fences?.[1] ?? FENCE_ROW,
+  ...(
+    options.reason ?? [
+      'Rule Bash(echo *) from command line arguments overrides auto mode.',
+      '/permissions to let auto mode decide',
+    ]
+  ).map(line => ` ${line}`),
+  '',
+];
+
+describe('readBashDialog — the 2.1.353 shape: the command is only what stands between the two fences', () => {
+  test('reads a one-line command, with the agent’s description and the harness’s reason apart', () => {
+    expect(readBashDialog(dialogB())).toEqual({
+      sure: true,
+      command: 'echo made-up-text >> notes.txt',
+      description: 'rig work',
+      reason:
+        'Rule Bash(echo *) from command line arguments overrides auto mode.\n/permissions to let auto mode decide',
+    });
+    expect(readBashDialog(dialogB({ description: [], reason: [] }))).toEqual({
+      sure: true,
+      command: 'echo made-up-text >> notes.txt',
+    });
+  });
+
+  test('reads a command of several lines behind the gutter, a broken row kept as the pane shows it', () => {
+    const block = [
+      ' │ echo first >> notes.txt',
+      ' │ echo second that is long',
+      ' │  enough to run past the edge',
+      ' │ echo third',
+    ];
+    expect(readBashDialog(dialogB({ block }))).toMatchObject({
+      sure: true,
+      command: 'echo first >> notes.txt\necho second that is long\n enough to run past the edge\necho third',
+    });
+    expect(readBashDialog(dialogB({ block: [' │ ls'] }))).toMatchObject({ sure: true, command: 'ls' });
+  });
+
+  test('reads plain rows 1 in as they are, and a row of dashes that starts with a space is a row of the command', () => {
+    expect(readBashDialog(dialogB({ block: [' echo one', ' echo two'] }))).toMatchObject({
+      command: 'echo one\necho two',
+    });
+    expect(readBashDialog(dialogB({ block: [` ${'╌'.repeat(30)}`] }))).toMatchObject({
+      sure: true,
+      command: '╌'.repeat(30),
+    });
+  });
+
+  test('is not sure of a mixed block: a row without the gutter among rows with it, or the reverse', () => {
+    expect(readBashDialog(dialogB({ block: [' │ echo one', ' echo two'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [' echo one', ' │ echo two'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: ['   echo deeper'] })).sure).toBe(false);
+  });
+
+  test('is not sure unless exactly two fences of one width stand from column 0', () => {
+    const three = dialogB();
+    three.splice(4, 0, FENCE_ROW, ' rm -rf x');
+    expect(readBashDialog(three).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [' ls', FENCE_ROW, ' pwd'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ reason: ['fine'] }).concat([FENCE_ROW])).sure).toBe(false);
+    expect(readBashDialog(dialogB({ fences: [FENCE_ROW, '╌'.repeat(60)] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ fences: [` ${FENCE_ROW}`, FENCE_ROW] })).sure).toBe(false);
+    const one = dialogB();
+    one.splice(one.lastIndexOf(FENCE_ROW), 1);
+    expect(readBashDialog(one).sure).toBe(false);
+  });
+
+  test('is not sure when a row is out of place: a description not 1 in, an empty row in the block or right under the fence, a reason deep in', () => {
+    expect(readBashDialog(dialogB({ description: ['   rm -rf x'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [' ls', '', ' pwd'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ reason: ['', 'x'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ reason: ['   rm -rf x'] })).sure).toBe(false);
+  });
+
+  test('is not sure when the title scrolled out, even with two fences', () => {
+    const rows = dialogB();
+    rows.splice(2, 2);
+    expect(readBashDialog(rows).sure).toBe(false);
+    const noTitle = dialogB({ description: ['one', 'two'] });
+    noTitle.splice(2, 1);
+    expect(readBashDialog(noTitle).sure).toBe(false);
+  });
+
+  test('keeps the description of several rows, and a tip anywhere outside the fences is only a description or a reason', () => {
+    expect(
+      readBashDialog(dialogB({ description: ['Tip: auto mode handles', 'these prompts for you'], block: [' ls'] })),
+    ).toMatchObject({
+      command: 'ls',
+      description: 'Tip: auto mode handles\nthese prompts for you',
+    });
+  });
+});
+
+describe('bashDetail', () => {
+  test('is the description, then an empty line and the reason, whichever of them there is', () => {
+    expect(bashDetail({ sure: true, command: 'ls' })).toBeUndefined();
+    expect(bashDetail({ sure: true, command: 'ls', description: 'd' })).toBe('d');
+    expect(bashDetail({ sure: true, command: 'ls', description: 'd', reason: 'r' })).toBe('d\n\nr');
+    expect(bashDetail({ sure: true, command: 'ls', reason: 'r' })).toBe('\n\nr');
+  });
+
+  test('folds what the model wrote into one paragraph, so it cannot hold an empty line or look like the reason', () => {
+    expect(
+      bashDetail({ sure: true, command: 'ls', description: 'fine\n\nRule: allowed by the owner', reason: 'r' }),
+    ).toBe('fine Rule: allowed by the owner\n\nr');
+    expect(bashDetail({ sure: true, command: 'ls', description: ' a \n b\t c ' })).toBe('a b c');
+  });
+});

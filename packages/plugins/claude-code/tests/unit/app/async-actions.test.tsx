@@ -261,3 +261,66 @@ describe('Claude Code: the update to an unverified version asks first', () => {
     });
   });
 });
+
+describe('Claude Code: the permission card says only what was read', () => {
+  const OPTIONS: PermissionRequest['options'] = [
+    { number: 1, label: 'Yes', kind: 'allow' },
+    { number: 2, label: 'Yes, and don’t ask again for: ls', kind: 'allow-always' },
+    {
+      number: 3,
+      label: 'Yes, and switch to auto mode · auto mode handles these prompts for you',
+      kind: 'allow-always',
+    },
+    { number: 4, label: 'No', kind: 'deny' },
+  ];
+  const render = async (request: PermissionRequest) =>
+    open(<PermissionCard client={scripted({}, [])} ferret="f1" agentName="Sam" request={request} />);
+
+  it('names the two "always" rows apart: Always allow, and Allow and switch to auto mode', async () => {
+    const view = await render({ ...REQUEST, action: 'run', tool: 'Bash', what: 'ls', options: OPTIONS });
+    const labels = [...view.container.querySelectorAll('button')].map(row => row.firstChild?.textContent);
+    expect(labels).toEqual(['Allow once', 'Always allow', 'Allow and switch to auto mode', 'Deny']);
+  });
+
+  it('a command nobody could read says so, shows the raw lines, and offers only Allow once and Deny', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'run',
+      tool: 'Bash',
+      what: undefined,
+      detail: 'Tip: auto mode handles\n  rm -rf x',
+      options: OPTIONS,
+    });
+    expect(view.container.textContent).toContain('the command could not be read, look at the terminal');
+    expect(view.container.querySelector('[data-permission-raw]')?.textContent).toBe(
+      'Tip: auto mode handles\n  rm -rf x',
+    );
+    const kinds = [...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'));
+    expect(kinds).toEqual(['allow', 'deny']);
+    expect(view.container.textContent).not.toContain('Always allow');
+    expect(view.container.textContent).not.toContain('switch to auto mode');
+  });
+
+  it('shows what the agent wrote and the harness’s reason after the command, each named or apart, never as the command', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'run',
+      tool: 'Bash',
+      what: 'echo hi',
+      detail: 'rig work\n\nRule Bash(echo *) overrides auto mode.',
+      options: OPTIONS,
+    });
+    const text = view.container.querySelector('[data-permission-request] p')?.textContent;
+    expect(text).toContain('echo hi');
+    expect(text).not.toContain('rig work');
+    expect(view.container.querySelector('[data-permission-says]')?.textContent).toBe('The agent says: rig work');
+    expect(view.container.querySelector('[data-permission-reason]')?.textContent).toBe(
+      'Rule Bash(echo *) overrides auto mode.',
+    );
+  });
+
+  it('a command nobody could read with no raw lines shows no empty box', async () => {
+    const view = await render({ ...REQUEST, action: 'run', tool: 'Bash', what: undefined, options: OPTIONS });
+    expect(view.container.querySelector('[data-permission-raw]')).toBeNull();
+  });
+});

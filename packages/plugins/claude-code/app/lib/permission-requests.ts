@@ -86,6 +86,16 @@ export const shortPermissionWhat = (request: PermissionRequest, max = PERMISSION
   return isPathAction(request) ? shortPath(line, max) : truncate(line, max);
 };
 
+/**
+ * What every surface says when a command was asked for and could not be read for sure: true words, never the harness's tip
+ * or a half of a command passed off as the command.
+ */
+export const COMMAND_UNREADABLE = 'the command could not be read, look at the terminal';
+
+/** Whether the prompt asks to run a command that could not be read. */
+const commandUnreadable = (request: PermissionRequest): boolean =>
+  request.action === 'run' && request.what === undefined;
+
 /** What the action is, when the prompt names no command, path or URL. */
 const NOUN: Readonly<Record<'run' | 'read' | 'edit' | 'create' | 'fetch', string>> = {
   run: 'a command',
@@ -102,7 +112,7 @@ const NOUN: Readonly<Record<'run' | 'read' | 'edit' | 'create' | 'fetch', string
 export const permissionPhrase = (request: PermissionRequest, what = request.what): string => {
   switch (request.action) {
     case 'run':
-      return what === undefined ? `run ${NOUN.run}` : `run \`${what}\``;
+      return what === undefined ? `run ${NOUN.run} (${COMMAND_UNREADABLE})` : `run \`${what}\``;
     case 'read':
     case 'edit':
     case 'create':
@@ -124,19 +134,41 @@ export const permissionPhrase = (request: PermissionRequest, what = request.what
 export interface PermissionWords {
   readonly lead: string;
   readonly what?: string;
+  /** The raw lines of the dialog, when the command could not be read: shown as they are, never as the command. */
+  readonly raw?: string;
+  /** What the AGENT wrote about the command: shown apart and named, after the command, never as the command. */
+  readonly says?: string;
+  /** What the harness itself says about the question (a rule that overrides auto mode): shown apart, never as the command. */
+  readonly reason?: string;
 }
+
+/**
+ * What a run's `detail` holds besides its command: what the agent wrote, then an empty line, then what the harness says
+ * (`bashDetail` in the pane reader writes it so). Nothing else is drawn from it, and never as the command.
+ */
+const notesOf = (request: PermissionRequest): { readonly says?: string; readonly reason?: string } => {
+  if (request.action !== 'run' || request.detail === undefined) return {};
+  const [says = '', ...rest] = request.detail.split('\n\n');
+  const reason = rest.join('\n\n');
+  return { ...(says === '' ? {} : { says }), ...(reason === '' ? {} : { reason }) };
+};
 
 /** The request as a sentence about `agent`, split where the command or path begins. */
 export const permissionWords = (agent: string, request: PermissionRequest): PermissionWords => {
   if (request.action === 'other') return { lead: `${agent} needs permission to use ${request.tool}` };
+  if (commandUnreadable(request))
+    return {
+      lead: `${agent} wants to ${permissionPhrase(request)}`,
+      ...(request.detail === undefined ? {} : { raw: request.detail }),
+    };
   if (request.action === 'exit-plan' || request.what === undefined)
     return { lead: `${agent} wants to ${permissionPhrase(request)}` };
-  return { lead: `${agent} wants to ${request.action}`, what: request.what };
+  return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request) };
 };
 
 /** One answer button: what it does in the app's words, and what the harness said, which is never hidden. */
 export interface PermissionOptionWords {
-  readonly label: 'Allow once' | 'Always allow' | 'Deny';
+  readonly label: 'Allow once' | 'Always allow' | 'Allow and switch to auto mode' | 'Deny';
   /** The harness's own words for an always-allow, because they say WHAT will be allowed from now on. */
   readonly secondary?: string;
   /** The harness's exact label, for `title` and the accessible name. */
@@ -149,8 +181,19 @@ const OPTION_LABEL: Readonly<Record<PermissionOption['kind'], PermissionOptionWo
   deny: 'Deny',
 };
 
+/** Whether the harness's own words for a row are its "switch to auto mode" (the label may be broken over lines in a narrow pane). */
+const switchesToAutoMode = (option: PermissionOption): boolean =>
+  option.kind === 'allow-always' && /switch\s*to\s*auto\s*mode/iu.test(option.label);
+
 export const permissionOptionWords = (option: PermissionOption): PermissionOptionWords => ({
-  label: OPTION_LABEL[option.kind],
+  label: switchesToAutoMode(option) ? 'Allow and switch to auto mode' : OPTION_LABEL[option.kind],
   ...(option.kind === 'allow-always' ? { secondary: option.label } : {}),
   harness: option.label,
 });
+
+/**
+ * The rows a card offers. A command nobody could read is never allowed "always" or switched to auto mode: only Allow once and
+ * Deny stay (the daemon refuses the other rows too, see the pane reader).
+ */
+export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] =>
+  commandUnreadable(request) ? request.options.filter(option => option.kind !== 'allow-always') : request.options;
