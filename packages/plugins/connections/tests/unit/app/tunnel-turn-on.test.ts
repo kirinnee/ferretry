@@ -163,6 +163,7 @@ async function page(options: {
   const walked: string[] = [];
   const router: ConnectionMeasurements & { carry(kind: 'relay' | 'tunnel' | undefined): void } = {
     choice: () => choice,
+    connecting: () => choice === undefined,
     rewalk: daemon => void walked.push(daemon),
     subscribe: listener => {
       listeners.add(listener);
@@ -225,6 +226,7 @@ test('after "Turn on" the card says it is coming, asks until it is up, and the p
   expect(p.walked).toEqual([DAEMON, DAEMON]);
   // While it moves nothing carries it: the card stays, or on a phone the option above slides under the finger.
   await interact(() => p.router.carry(undefined));
+  expect(text(p.mounted)).toContain('Connecting…');
   expect(p.mounted.container.querySelector('[data-tunnel-state="arrived"]')?.textContent).toBe('The tunnel is on');
   // The end is said where the button was pressed: on a phone the connection card is above the fold by then.
   await interact(() => p.router.carry('tunnel'));

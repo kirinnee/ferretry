@@ -187,6 +187,7 @@ export function buildConnect(
     ...(webrtc === undefined ? {} : { webrtc }),
     introduce: daemonId => introducers.request(daemonId),
     stored: daemonId => ports.daemons.get(daemonId),
+    introducerLock: daemonId => introducers.lock(daemonId),
     // What a "Tunnel only" walk learned by asking the daemon is kept exactly as a refresh's tunnel is.
     learned: (daemonId, tunnel) => void carrierSets.replaceTunnel(daemonId, tunnel),
     tunnelSwitchedOff: daemonId => {
@@ -219,6 +220,8 @@ export function buildConnect(
   });
   ports.daemons.registerCache({
     clearDaemon: daemonId => {
+      // First: nothing the router ends may ask through a client of the pairing that is over.
+      introducers.clearDaemon(daemonId);
       router.clearDaemon(daemonId);
       health.clearDaemon(daemonId);
       stats.clearDaemon(daemonId);
@@ -527,8 +530,8 @@ export function carrierWriteBackView(
     useEffect(() => {
       const held = asks();
       // The router asks this machine through this client (the tunnel lookup, WebRTC's signalling) for as long as it is
-      // paired: the background view is mounted once per paired daemon, whatever screen is open.
-      const release = held?.introducers.attach(daemon, client);
+      // paired, also while this view is unmounted (`IntroducerRegistry.attach`).
+      held?.introducers.attach(daemon, client);
       const writer = writeBack();
       const stop = watchCarriers({
         client,
@@ -541,10 +544,7 @@ export function carrierWriteBackView(
             void held?.tunnelSwitch.refresh({ daemonId: daemon });
         },
       });
-      return () => {
-        stop();
-        release?.();
-      };
+      return stop;
     }, [client, daemon]);
     return null;
   };

@@ -5,6 +5,7 @@ import { type CarrierDial, SessionTransport } from '../session/session-transport
 import { HEARTBEAT_GRACE_SECONDS, RELAY_CLOSE_CODES, type RelayCrypto } from '../session/wire/index.ts';
 import type {
   CarrierDialer,
+  ControlLane,
   DeviceClaims,
   PairDirectInput,
   PairedOver,
@@ -69,12 +70,16 @@ export const CONTROL_UNREACHABLE =
 /** How long the control lane stays open unused: longer than the slowest repeated question a screen asks over it (10 s). */
 export const CONTROL_LANE_IDLE_MS = 15_000;
 
+/** And after a request of an unlock: the person may still be looking for the passkey, and the machine's question lives as long. */
+export const UNLOCK_LANE_IDLE_MS = 120_000;
+
 /**
  * THE CARRIER-CONTROL LANE (R634): every request whose path the carrier names as control rides a session of its own,
  * opened through the carrier's introducer-only dial, so `GET`/`PUT /v1/tunnel` never ride the tunnel or WebRTC and the
  * walk that carried them decides nothing. Everything else — requests, the event stream, sockets — rides `main`.
  *
- * It is asked one thing, seldom, so it closes once it has been quiet for {@link CONTROL_LANE_IDLE_MS}: held, it took one
+ * It is asked one thing, seldom, so it closes once it has been quiet for {@link CONTROL_LANE_IDLE_MS}
+ * ({@link UNLOCK_LANE_IDLE_MS} where the lane rides an unlock): held, it took one
  * of the relay's few places from this machine's other pages for as long as the page lived. The next request opens a new one.
  * And while the page's own requests already travel an introducing carrier it borrows that very session (`shares`): on a full
  * relay there is no place for a second one, and the page could not say that its tunnel can be turned on. When the borrowed
@@ -83,30 +88,38 @@ export const CONTROL_LANE_IDLE_MS = 15_000;
 export class ControlLaneTransport implements DaemonTransport {
   #control: SessionTransport | undefined;
   #running = 0;
-  /** Counts the requests: a quiet spell a later one ended closes nothing. */
-  #asked = 0;
+  /** The answered requests whose quiet time still runs: the lane closes with the last one's. */
+  #quieting = 0;
 
   constructor(
     private readonly main: SessionTransport,
     private readonly paths: ReadonlySet<string>,
     private readonly openControl: () => SessionTransport | undefined,
+    private readonly lane?: ControlLane,
     private readonly after: (delayMs: number, run: () => void) => void = (delayMs, run) =>
       void setTimeout(run, delayMs),
   ) {}
 
   async request(request: TransportRequest): Promise<TransportAnswer> {
-    if (!this.paths.has(request.path)) return await this.main.request(request);
+    const answer = await this.#carry(request);
+    this.lane?.answered(request.method, request.path, answer.status);
+    return answer;
+  }
+
+  async #carry(request: TransportRequest): Promise<TransportAnswer> {
+    const control = this.paths.has(request.path);
+    if (!control && this.lane?.rides(request.method, request.path) !== true) return await this.main.request(request);
     this.#control ??= this.openControl();
     if (this.#control === undefined) throw new Error(CONTROL_UNREACHABLE);
-    this.#asked += 1;
     this.#running += 1;
     try {
       return await this.#control.request(request);
     } finally {
       this.#running -= 1;
-      const asked = this.#asked;
-      this.after(CONTROL_LANE_IDLE_MS, () => {
-        if (this.#running === 0 && this.#asked === asked) this.#endControl();
+      this.#quieting += 1;
+      this.after(control ? CONTROL_LANE_IDLE_MS : UNLOCK_LANE_IDLE_MS, () => {
+        this.#quieting -= 1;
+        if (this.#running === 0 && this.#quieting === 0) this.#endControl();
       });
     }
   }
@@ -150,7 +163,7 @@ export function connector(options: ConnectorOptions): (daemon: PairedDaemon) => 
     const main = new SessionTransport({ ...keyed, dial: chosen.dial });
     const control = chosen.carrier?.control;
     if (control === undefined || control.paths.length === 0) return main;
-    return new ControlLaneTransport(main, new Set(control.paths), () => {
+    const openControl = (): SessionTransport | undefined => {
       let dial: CarrierDial | undefined;
       try {
         dial = control.dial(daemon);
@@ -159,7 +172,8 @@ export function connector(options: ConnectorOptions): (daemon: PairedDaemon) => 
       }
       const borrow = () => (control.shares?.(daemon) === true ? main.held() : undefined);
       return dial === undefined ? undefined : new SessionTransport({ ...keyed, dial, borrow });
-    });
+    };
+    return new ControlLaneTransport(main, new Set(control.paths), openControl, control.lane?.(daemon));
   };
 }
 

@@ -421,6 +421,11 @@ export interface PluginClient {
        * UNLOCK (the owner's `unlockOnOpen`) still asks. Only a `GET`/`HEAD` can be quiet; any other call ignores it.
        */
       readonly quiet?: boolean;
+      /**
+       * This call helps OPEN the way to the machine (a WebRTC offer, where the tunnel is): the plugin list may be waiting for that very
+       * way, so the call does not wait for the list. Only for a plugin's own route; the daemon still judges it like any call.
+       */
+      readonly introduces?: true;
     },
   ): Promise<Answer>;
   /**
