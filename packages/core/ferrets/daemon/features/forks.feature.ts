@@ -235,7 +235,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     port: {
       forks: {
         fork: async (from, at, options, caller) => {
-          await service.get(from); // Refresh the separate stamp before a fork reads its source.
+          await service.get(from, { forLaunch: true }); // A fork is a start door; ordinary reads stay in memory.
           return await forks.fork(from, at, options, caller);
         },
       },

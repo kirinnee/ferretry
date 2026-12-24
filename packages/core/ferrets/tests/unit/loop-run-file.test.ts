@@ -21,7 +21,7 @@ const world = () => {
 test('missing and ended stamps are outside; active stamps are separate and never rewrite ferret.json', async () => {
   const w = world();
   const before = [...w.disk.files].filter(([path]) => path.endsWith('ferret.json'));
-  expect(await w.stamp.read(id)).toEqual({});
+  expect(await w.stamp.read(id)).toEqual({ missing: true });
   await w.stamp.write(id, run);
   expect(await w.stamp.read(id)).toEqual({ run: { ...run, home: 'home-a' } });
   await w.stamp.write(id, undefined);

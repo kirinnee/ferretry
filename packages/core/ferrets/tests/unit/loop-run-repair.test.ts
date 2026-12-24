@@ -98,5 +98,5 @@ test('a crash between confirmed remove and whole write leaves the confirmed outs
     throw new Error('simulated crash after remove');
   };
   await expect(w.post(call({ revision }, 'device', () => true))).rejects.toThrow('simulated crash');
-  expect(await w.stamp.read(id)).toEqual({});
+  expect(await w.stamp.read(id)).toEqual({ missing: true });
 });

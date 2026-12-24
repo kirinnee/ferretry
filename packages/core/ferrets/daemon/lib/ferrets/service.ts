@@ -260,6 +260,7 @@ export interface FerretsPorts {
   /** A mandatory, named Loops answer only for a record stamped as belonging to a run. */
   loopStart?(): LoopStartSource | undefined;
   loopStamp?: LoopStampStore;
+  loopStampMissing?(ferret: FerretId): void;
   /**
    * Which harness and login a runtime starts with (Runtimes' `runtime.start`). Unbound only in a unit fixture; the daemon
    * always binds it, and with no provider it answers a refusal, so a runtime-named start never launches signed out.
@@ -853,8 +854,8 @@ export class FerretsService
     return this.tokens.isCutOff(ferret) || (await this.ports.cutOffMark?.isCutOff(ferret)) === true;
   }
 
-  async get(ferret: FerretId): Promise<FerretSummary | undefined> {
-    await this.refreshLoopStamp(ferret);
+  async get(ferret: FerretId, options?: { readonly forLaunch: true }): Promise<FerretSummary | undefined> {
+    if (options?.forLaunch) await this.refreshLoopStamp(ferret);
     const summary = this.registry.summary(ferret) ?? (await this.ports.archived?.(ferret));
     return summary === undefined ? undefined : this.mark(summary, await this.pins());
   }
@@ -1127,7 +1128,7 @@ export class FerretsService
   async setLoopRun(ferret: FerretId, run: LoopRunMembership | undefined): Promise<void> {
     await this.ports.ready?.();
     await this.serial.run(ferret, async () => {
-      await this.refreshLoopStamp(ferret);
+      const stamp = await this.refreshLoopStamp(ferret);
       const before = this.registry.get(ferret);
       if (before === undefined) throw new ApiError(404, 'This ferret could not be read.', 'not_found');
       if (before.loopRunUnreadable && run !== undefined)
@@ -1136,15 +1137,26 @@ export class FerretsService
           'The run stamp cannot be read. Take this ferret out of the run from the app on a paired device.',
           'conflict',
         );
-      if (run !== undefined && before.loopRun?.task === run.task && before.loopRun.generation === run.generation)
-        return;
-      if (before.loopRun !== undefined && run !== undefined)
+      const sameRun =
+        run !== undefined &&
+        before.loopRun?.task === run.task &&
+        before.loopRun.generation === run.generation &&
+        (run.home === undefined || run.home === before.loopRun.home);
+      if (!stamp.missing && sameRun) return;
+      if (before.loopRun !== undefined && run !== undefined && !sameRun)
         throw new ApiError(409, 'This ferret already belongs to another run.', 'conflict');
       const kept = this.ports.loopStamp === undefined ? run : await this.ports.loopStamp.write(ferret, run);
-      const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = before;
+      const current = this.registry.get(ferret);
+      if (current === undefined) throw new ApiError(404, 'This ferret could not be read.', 'not_found');
+      const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = current;
       // Only the side file changes: the old build's ferret.json stays byte for byte.
       this.registry.put({ ...rest, ...(kept === undefined ? {} : { loopRun: kept }) });
     });
+  }
+
+  /** Loops refreshes the side file in this ferret's queue; ordinary reads stay in memory. */
+  async refreshLoopRun(ferret: FerretId): Promise<boolean> {
+    return await this.exclusive(ferret, async () => (await this.refreshLoopStamp(ferret)).missing === true);
   }
 
   private async refreshLoopStamp(ferret: FerretId): Promise<LoopStampRead> {
@@ -1154,15 +1166,26 @@ export class FerretsService
         ...(before?.loopRun === undefined ? {} : { run: before.loopRun }),
         ...(before?.loopRunUnreadable ? { unreadable: true } : {}),
       };
-    const stamp = await this.ports.loopStamp.read(ferret);
+    const disk = await this.ports.loopStamp.read(ferret);
+    // Re-read after IO: working/stop/handle updates must never be replaced by the earlier record.
+    const current = this.registry.get(ferret);
+    // Missing is not an ended membership. Keep daemon-held authority until Loops repairs the side file.
+    const stamp =
+      disk.missing && current?.loopRun !== undefined
+        ? { ...disk, run: current.loopRun }
+        : disk.missing && current?.loopRunUnreadable
+          ? { ...disk, unreadable: true as const }
+          : disk;
+    if (disk.missing && (current?.loopRun !== undefined || current?.loopRunUnreadable))
+      this.ports.loopStampMissing?.(ferret);
     if (
-      before !== undefined &&
-      (before.loopRun?.task !== stamp.run?.task ||
-        before.loopRun?.generation !== stamp.run?.generation ||
-        before.loopRun?.home !== stamp.run?.home ||
-        before.loopRunUnreadable !== stamp.unreadable)
+      current !== undefined &&
+      (current.loopRun?.task !== stamp.run?.task ||
+        current.loopRun?.generation !== stamp.run?.generation ||
+        current.loopRun?.home !== stamp.run?.home ||
+        current.loopRunUnreadable !== stamp.unreadable)
     ) {
-      const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = before;
+      const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = current;
       this.registry.put({
         ...rest,
         ...(stamp.run === undefined ? {} : { loopRun: stamp.run }),

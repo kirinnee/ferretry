@@ -155,6 +155,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       : {
           setLoopRun: async (ferret: FerretId, run: LoopRunMembership | undefined) =>
             await service.setLoopRun(ferret, run),
+          refreshLoopRun: async (ferret: FerretId) => await service.refreshLoopRun(ferret),
         }),
     effectiveLimits: () => service.effectiveLimits(),
     get: ferret => service.get(ferret),

@@ -2,6 +2,7 @@ import type { StatePort } from '@ferretry/kernel/contract';
 import { FerretLoopRunFiles, type FerretId, type LoopRunMembership } from '../../../contract/index.ts';
 
 export interface LoopStampRead {
+  readonly missing?: true;
   readonly run?: LoopRunMembership;
   readonly unreadable?: true;
 }
@@ -22,7 +23,9 @@ export function loopStampStore(
       if (!answer.ok) return { unreadable: true };
       const stamp = answer.value;
       if (stamp === undefined)
-        return (await state.version(FerretLoopRunFiles, ferret)) === undefined ? {} : { unreadable: true };
+        return (await state.version(FerretLoopRunFiles, ferret)) === undefined
+          ? { missing: true }
+          : { unreadable: true };
       return stamp.state === 'ended'
         ? {}
         : { run: { task: stamp.task, generation: stamp.generation, home: stamp.home } };

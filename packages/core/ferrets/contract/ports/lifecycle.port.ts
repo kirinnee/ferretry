@@ -322,6 +322,8 @@ export interface StopOnly {
 export interface LifecycleApi {
   /** Loops alone stamps active records at upgrade and clears memberships after a normal run end. */
   setLoopRun?(ferret: FerretId, run: LoopRunMembership | undefined): Promise<void>;
+  /** Loops' repair step re-reads the side file; true means missing (an ended file is false). */
+  refreshLoopRun?(ferret: FerretId): Promise<boolean>;
   /**
    * Starts a ferret FOR `origin`: who the start is for, as the admitted credential decided it (required, no default). An
    * agent's start never binds a folder inside the daemon's state home.

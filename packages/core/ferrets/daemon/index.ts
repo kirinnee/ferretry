@@ -731,6 +731,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       await kernel.state.write(FerretFiles, stored, stored.id);
     },
     loopStamp: loopStampStore(kernel.state, kernel.identity.daemonId),
+    loopStampMissing: ferret =>
+      kernel.log.warn('A missing run stamp is still held in memory until Loops repairs it.', { ferret }),
     saveTokens,
     // ONE queue and ONE cut-off fact with the lifecycle (`SessionFiles`): a start, a stop and a resume here and a
     // lifecycle's launch of the same ferret never interleave, and a cut-off is read from and written to both halves.
