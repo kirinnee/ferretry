@@ -627,7 +627,7 @@ export function RuntimesTab({
   };
   return (
     <section className="flex min-w-0 flex-col gap-4" data-runtimes-tab="">
-      <LoginFileNotices client={client} />
+      <LoginFileNotices client={client} knownLogins={data.credentials.logins.map(item => item.id)} />
       {state.kind === 'failed' ? (
         <p role="alert" className="m-0 text-cell leading-base text-warn">
           {state.sentence}

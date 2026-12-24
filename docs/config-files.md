@@ -311,8 +311,12 @@ other logins never notice. A login with no version in effect at all (its first f
 the runtimes that name it. The one thing a login still withholds is a variable of its version in effect that looks like a raw
 secret: the login then keeps no variables for a home (names only, never a value), a change that would write a home with a
 stand-in is refused naming `config/logins/<id>.yaml`, and no wrapper, home or manifest is ever written with a stand-in. Settings ›
-Runtimes says it for both states in the same words: `config/logins/<id>.yaml waits for your yes`, or `has a mistake in line N.
-The last good version is used.`
+Runtimes says it for both states in the same words, comparing the file with the logins the page has loaded (each of those has a
+version in effect): `config/logins/<id>.yaml waits for your yes. Allow it on this page, or run fy config confirm. Until then the
+version before it is used.` or `has a mistake in line N. Correct the file. Until then the last good version is used.`; for a login
+that is not in that list (its first file waits or is broken, or the record of what was in effect was lost) it says `No version of it
+is in effect, so no ferret can start on this login until then.`, and a held removal reads `Taking away config/logins/<id>.yaml
+waits for your yes.`
 
 The watcher reads a fingerprint of the tree (size, modification time and inode per file) when one of the
 tree's directories reports a file event, and every 30 seconds anyway for an event the platform lost — once
