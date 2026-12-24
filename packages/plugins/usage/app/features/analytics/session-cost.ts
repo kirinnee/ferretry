@@ -42,11 +42,12 @@ export const sessionDescendants = (
 };
 
 /**
- * The tree query that both finds a session's children and is offered as "Open in Analytics": every
- * session in the tree the session belongs to. `==` keeps the id exact, which a tree matcher requires.
+ * The tree query that both finds a session's children and is offered as "Open in Analytics": this session and
+ * everything below it, never its lead or its siblings (the `tree` matcher keeps the ferret named and all below it, whoever the pack's
+ * root is; the VALUE of `tree` on a row is the root, so it must not be asked for here). `==` keeps the id exact.
  */
-export const sessionTreeMatcher = (session: Pick<AnalyticsRawSession, 'id' | 'tree'>): string =>
-  `{tree==${JSON.stringify(session.tree ?? session.id)}}`;
+export const sessionTreeMatcher = (session: Pick<AnalyticsRawSession, 'id'>): string =>
+  `{tree==${JSON.stringify(session.id)}}`;
 
 export const sessionCost = (
   session: AnalyticsRawSession,

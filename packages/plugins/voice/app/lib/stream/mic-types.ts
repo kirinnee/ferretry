@@ -9,7 +9,7 @@ export interface MicUnit {
   readonly packet: Uint8Array;
   /** Only while the microphone is LOCAL ONLY: what it really heard. `samples` and `packet` are then silence, and this never leaves the page. */
   readonly local?: Int16Array;
-  /** Made of silence by Mute (or by the block that straddles an Unmute): it holds nothing the person said. */
+  /** Made of silence by Mute (or of the first moment after an Unmute, 150 ms or more): it holds nothing the person said. */
   readonly silent?: true;
   /** The page's reply was heard when this unit was CAPTURED (before any encoding), by the {@link MicSource.markHeard} probe. */
   readonly heard?: boolean;
@@ -61,7 +61,8 @@ export interface MicSource {
   resume?(): Promise<void>;
   /**
    * Told at each mute edge: from then on the microphone makes silence where it captures (before any buffering or encoding), and a
-   * unit that was captured before the edge and is still being encoded is replaced by silence. The stream sends what it is given.
+   * unit that was captured before a Mute and is still being encoded is replaced by silence. An Unmute lets out only what is captured after it
+   * (and not its first 150 ms). The stream sends what it is given.
    */
   setMuted(muted: boolean): void;
   /** The question asked AT CAPTURE of each block: is the reply heard now? Its answer rides the units as `heard` (none: never marked). */

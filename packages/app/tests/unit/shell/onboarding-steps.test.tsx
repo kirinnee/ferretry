@@ -123,10 +123,17 @@ describe('S14 the first run is Access’s daemon-less Connect page', () => {
 });
 
 describe('S14 the steps come from the plugins', () => {
-  test('S14 the flow is drawn alone, and its first page is one a plugin declared, through the generated registry', async () => {
+  test('S14 the flow is drawn alone, asks Express or Advanced first, and then shows a page a plugin declared, through the generated registry', async () => {
     go('/d/d1/onboarding/setup');
     const { app } = boot({ paired: true });
     const view = await mount(app);
+    const advanced = () => view.container.querySelector<HTMLButtonElement>('[data-express-go="advanced"]');
+    await until(() => advanced() !== null);
+    expect(view.container.querySelector('[data-flow-page]')).toBeNull();
+    expect(view.container.querySelector('nav')).toBeNull();
+    await interact(() => {
+      advanced()?.click();
+    });
     await until(() => view.container.querySelector('[data-flow-page]') !== null);
     expect(view.container.querySelector('[data-setup-flow]')).not.toBeNull();
     // No drawer, bottom nav or side column around first-run setup.

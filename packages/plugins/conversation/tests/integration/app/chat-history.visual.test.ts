@@ -156,6 +156,11 @@ describe('scrolling a long chat back to its first message', () => {
         await tab.waitForTimeout(20);
       }
       expect(await status(tab)).toBe('start');
+      // The last page is on its way in, or staged (hidden) until its rows are read: wait until it is ON SCREEN, as for every
+      // other page above. A reader who wheels to the top while it is still staged is held still on the row they were on
+      // when it lands (the page goes in ABOVE them), and so is not at the top.
+      await pageShown(tab);
+      await framesSettled(tab);
       await wheelUp(tab, 10_000);
       await framesSettled(tab);
       await tab.waitForFunction(() => document.body.innerText.includes('Beginning of the conversation'));

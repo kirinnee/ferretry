@@ -4,7 +4,9 @@ import {
   type Pause,
   budgetLevel,
   budgetResetWords,
+  budgetStopReason,
   budgetSpan,
+  parseBudgetStopReason,
   pausePhrase,
   periodPause,
   worseBudgetLevel,
@@ -86,15 +88,75 @@ describe('budget levels and pauses', () => {
       timeZone: 'UTC',
     });
     should(pausePhrase(pause)).equal(
-      'over its daily budget on this machine (its $40.00 trigger) until Sat 00:00 (UTC)',
+      'over its daily budget on this machine (its $40.00 trigger) until Sat 12:00 AM UTC',
     );
     const hard = periodPause('daily', { trigger: 40, hard: 60 }, 75, span, 'UTC') as Pause;
     should(pausePhrase(hard)).match(/its \$60\.00 hard limit/u);
   });
 
-  it('should name a reset in the zone the budget counts in', () => {
-    should(budgetResetWords(Date.parse('2026-10-31T07:00:00Z'), 'America/Los_Angeles')).equal(
-      'Sat 00:00 (America/Los_Angeles)',
+  it('should word the end in the zone it is told to, and in the budget zone when told none', () => {
+    const pause = periodPause('daily', { hard: 60 }, 75, span, 'UTC') as Pause;
+    should(pausePhrase(pause, 'America/Los_Angeles')).equal(
+      'over its daily budget on this machine (its $60.00 hard limit) until Fri 5:00 PM PDT',
     );
+    should(pausePhrase(pause, undefined)).equal(pausePhrase(pause));
+  });
+});
+
+describe('budgetResetWords: the end, in one zone, with the zone named', () => {
+  it('should say the weekday, the clock and the short zone name, never an ISO time', () => {
+    const words = budgetResetWords(Date.parse('2026-12-24T00:00:00Z'), 'America/Los_Angeles');
+    should(words).equal('Wed 4:00 PM PST');
+    should(words).not.match(/\dT\d|Z$/u);
+  });
+
+  it('should name UTC, Los Angeles and Singapore each by their own clock', () => {
+    const end = Date.parse('2026-12-24T00:00:00Z');
+    should(budgetResetWords(end, 'UTC')).equal('Thu 12:00 AM UTC');
+    should(budgetResetWords(end, 'America/Los_Angeles')).equal('Wed 4:00 PM PST');
+    should(budgetResetWords(end, 'Asia/Singapore')).equal('Thu 8:00 AM GMT+8');
+  });
+
+  it('should name the date of a WEEKLY end, so a week that ends on a Monday does not read as today', () => {
+    const end = Date.parse('2026-12-28T08:00:00Z');
+    should(budgetResetWords(end, 'America/Los_Angeles', 'weekly')).equal('Mon, Dec 28, 12:00 AM PST');
+    should(budgetResetWords(end, 'UTC', 'weekly')).equal('Mon, Dec 28, 8:00 AM UTC');
+    should(budgetResetWords(end, 'Asia/Singapore', 'weekly')).equal('Mon, Dec 28, 4:00 PM GMT+8');
+    // The date is in the WORDING zone: this instant is already Tuesday in Singapore's next day.
+    should(budgetResetWords(Date.parse('2026-12-28T20:00:00Z'), 'Asia/Singapore', 'weekly')).equal(
+      'Tue, Dec 29, 4:00 AM GMT+8',
+    );
+    // A daily end stays short, and says so when asked for it by name.
+    should(budgetResetWords(end, 'America/Los_Angeles')).equal('Mon 12:00 AM PST');
+    should(budgetResetWords(end, 'America/Los_Angeles', 'daily')).equal('Mon 12:00 AM PST');
+  });
+
+  it('should name the zone as it is AT that instant across a daylight-saving change', () => {
+    // Los Angeles falls back on Sun 2026-11-01: a day that ends before it is PDT, the one that ends after is PST.
+    should(budgetResetWords(Date.parse('2026-11-01T07:00:00Z'), 'America/Los_Angeles')).equal('Sun 12:00 AM PDT');
+    should(budgetResetWords(Date.parse('2026-11-02T08:00:00Z'), 'America/Los_Angeles')).equal('Mon 12:00 AM PST');
+    // And it springs forward on Sun 2026-03-08.
+    should(budgetResetWords(Date.parse('2026-03-09T07:00:00Z'), 'America/Los_Angeles')).equal('Mon 12:00 AM PDT');
+  });
+});
+
+describe('the stop reason a budget gives a ferret', () => {
+  it('should be built and read back by one pair of functions, and carry no spent amount', () => {
+    const reason = budgetStopReason('bud', 0.1, 'daily');
+    should(reason).equal('login spend limit: "bud" is past its hard limit of $0.10 this day on this machine');
+    should(parseBudgetStopReason(reason)).eql({ login: 'bud', hardUsd: 0.1, period: 'daily' });
+    should(parseBudgetStopReason(budgetStopReason('work', 200, 'weekly'))).eql({
+      login: 'work',
+      hardUsd: 200,
+      period: 'weekly',
+    });
+  });
+
+  it('should read nothing from any other reason', () => {
+    should(parseBudgetStopReason('no reason was given')).be.undefined();
+    should(
+      parseBudgetStopReason('login spend limit: "x" is past its hard limit of $1.00 this year on this machine'),
+    ).be.undefined();
+    should(parseBudgetStopReason('stopped for lunch')).be.undefined();
   });
 });

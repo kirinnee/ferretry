@@ -5,7 +5,7 @@ import type { SpeakerAvailability, SpeakerEmbedder } from '../../../contract/spe
 import { IDLE_UNLOAD } from '../engine/engine.ts';
 import { installFiles } from '../engine/installer.ts';
 import type { EngineFile } from '../engine/catalog.ts';
-import type { EngineCompanion, EnginePathsPort, HttpPort } from '../engine/ports.ts';
+import type { EngineCompanion, EnginePathsPort, HttpPort, LetGo } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { reasonOf } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
@@ -132,7 +132,7 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
   async remove(): Promise<void> {
     this.fetchAbort?.abort();
     await this.fetching;
-    await this.unload();
+    await this.unload('removed');
     await this.parts.files.remove(this.model);
     this.fetchFailed = false;
   }
@@ -148,7 +148,7 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
   }
 
   /** Ends the thread now, freeing its memory; a later call loads again. A load in flight is superseded and ends its own thread. */
-  async unload(): Promise<void> {
+  async unload(why?: LetGo): Promise<void> {
     this.generation += 1;
     this.cancelIdle?.();
     this.cancelIdle = undefined;
@@ -157,7 +157,7 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
     this.loading = undefined;
     if (loaded === undefined) return;
     await this.release(loaded.thread);
-    await loaded.thread.terminate();
+    await loaded.thread.terminate(why);
   }
 
   private get target(): NonNullable<NativeParts['target']> | undefined {
@@ -325,7 +325,7 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
     this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.speaker.idle_unload');
-      void this.unload();
+      void this.unload('idle');
     });
   }
 }

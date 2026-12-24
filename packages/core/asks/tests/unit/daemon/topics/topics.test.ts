@@ -26,7 +26,7 @@ beforeAll(async () => {
     activity: ((key: string) =>
       activity.get(key) ?? (key === 'loops' ? { active: async () => [] } : 'unavailable')) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 
@@ -73,7 +73,7 @@ const CHOICE = {
 };
 
 const makeTopic = async (who = agentIn(LEAD), topic: object = TOPIC): Promise<{ id: string; etag: string }> => {
-  const made = await send('POST', '/v1/topics', who, { topic });
+  const made = await send('POST', '/v1/topics', who, { topic, newItem: { reason: 'fixture' } });
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
   return jsonBody(made) as { id: string; etag: string };
 };
@@ -108,8 +108,20 @@ describe('a topic', () => {
 
   test('is created once per request id; another payload under it is refused', async () => {
     const id = crypto.randomUUID();
-    const first = await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC }, { 'x-fy-request-id': id });
-    const again = await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC }, { 'x-fy-request-id': id });
+    const first = await send(
+      'POST',
+      '/v1/topics',
+      agentIn(LEAD),
+      { topic: TOPIC, newItem: { reason: 'fixture' } },
+      { 'x-fy-request-id': id },
+    );
+    const again = await send(
+      'POST',
+      '/v1/topics',
+      agentIn(LEAD),
+      { topic: TOPIC, newItem: { reason: 'fixture' } },
+      { 'x-fy-request-id': id },
+    );
     expect(jsonBody(again)).toEqual(jsonBody(first));
     const other = await send(
       'POST',
@@ -271,14 +283,17 @@ describe('an agenda', () => {
     const topic = await makeTopic();
     const form = { type: 'form', fields: [{ id: 'region', type: 'text', label: 'Region' }] };
     const asked = await makeAgenda(topic.id, [{ action: form, after: 'We deploy there.' }]);
+    // nothing is required (&F922): a form with no value is a form left empty, and it is answered
+    const empty = await makeAgenda(topic.id, [{ action: form, after: 'We deploy there.' }]);
     expect(
       (
-        await send('POST', `/v1/agendas/${asked.id}/answer`, human, {
-          etag: asked.etag,
+        await send('POST', `/v1/agendas/${empty.id}/answer`, human, {
+          etag: empty.etag,
           reply: { type: 'form', values: {} },
         })
       ).status,
-    ).toBe(400);
+    ).toBe(200);
+    expect((await readAgenda(empty.id)).agenda.rounds[0].reply.answer.values).toEqual({});
     expect(
       (
         await send('POST', `/v1/agendas/${asked.id}/answer`, human, {

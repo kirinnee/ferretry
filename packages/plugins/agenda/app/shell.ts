@@ -11,11 +11,16 @@
  * `lib/ferret-view.ts`), re-exported here under today's names so the files that read them change no import.
  */
 
-export { Button, cn, RouteLink, useDialogFocus } from '@ferretry/app/ui';
+export { Button, cn, ContextMenu, RouteLink, SelectBox, Textarea, useDialogFocus } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
+  ChoiceList,
+  composeQuotedDraft,
+  composerQuoteTarget,
   databaseName,
+  daemonFerretScope,
   daemonOfClient,
+  NeedLine,
   openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
@@ -26,8 +31,12 @@ export {
   RECORD_FORMAT,
   RendererView,
   useAppHook,
+  useNeeds,
   useFerretWorkspace,
   useSlotHasUsablePanels,
+  useSlotPanelUsable,
+  isOfNow,
+  useAnswersSince,
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,
@@ -125,4 +134,7 @@ export const displayCallsign = (raw: string | null | undefined): string => {
 };
 
 /** A machine's own pages (`/d/<id>`): the notification paths' root. */
-export { daemonHomeHref } from '@ferretry/app';
+export { daemonHomeHref, daemonSettingsHref } from '@ferretry/app';
+
+/** The one way a browser-storage key is named. */
+export { localKey } from '@ferretry/app';

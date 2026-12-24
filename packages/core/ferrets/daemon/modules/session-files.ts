@@ -22,7 +22,12 @@ import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import type { FerretSessionPort, OpeningFile, ReviveTurn, ReviveTurnRequest } from '../lib/ferrets/service.ts';
 import { type SessionDocumentSeed, sessionDocument, sessionStateDocument } from '../lib/ferrets/session-document.ts';
-import { assignedTaskDocument, queuedPayloadFile, turnFileInstruction } from '../lib/protocol/turn-handoff.ts';
+import {
+  assignedTaskDocument,
+  promptOfAssignedTask,
+  queuedPayloadFile,
+  turnFileInstruction,
+} from '../lib/protocol/turn-handoff.ts';
 
 import type { SessionEffectKey } from '../lib/session/effects/types.ts';
 import { defaultSessionResumeSettings } from '../lib/session/resume/settings.ts';
@@ -256,6 +261,22 @@ export class SessionFiles {
       assign: async (ferret, prompt) => {
         const id = parseSessionId(ferret);
         return turnFileInstruction(await this.taskStore(id).writeAssignedTask(id, assignedTaskDocument(prompt)));
+      },
+      firstTurnRecovery: async ferret => {
+        const id = parseSessionId(ferret);
+        const turns = await this.turnStore(id).list(id, { strict: true });
+        // A STRICT read: a later turn or an author record that cannot be read refuses recovery (the caller skips on any error)
+        // rather than being taken for "no later turn". Only the start's own assigned task: turn one, written by no author, with no later turn after it (a later turn
+        // is a revive or a send that ran, and a person's turn one is never the start's task).
+        const first = turns.find(document => document.turn === 1);
+        const prompt =
+          first === undefined || first.by !== undefined || turns.length !== 1
+            ? undefined
+            : promptOfAssignedTask(first.text);
+        if (prompt === undefined) return undefined;
+        const { key, fingerprint } = firstTurnEffect(id, prompt);
+        const standing = await this.effectLedger(id).inspect(key, fingerprint);
+        return { standing, prompt, instruction: turnFileInstruction(this.taskStore(id).file(id)) };
       },
       admitFirstTurn: async (ferret, prompt) => {
         const id = parseSessionId(ferret);

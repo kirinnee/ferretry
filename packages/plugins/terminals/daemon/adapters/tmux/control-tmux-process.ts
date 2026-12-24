@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { executeThroughServerExit } from '../../lib/tmux/server-race.ts';
 import { TERMINAL_OWNER_OPTION } from '../../lib/terminal/runtime-policy.ts';
 import type { TmuxCommandPort, TmuxCommandResult, TmuxEventFilter, TmuxEventSource } from '../../lib/tmux/contracts.ts';
 import {
@@ -444,9 +445,11 @@ export class ControlModeTmuxProcess implements TmuxCommandPort, TmuxEventSource 
 
   /** The first session that is not a terminal, asked of tmux on the spawn path: no client exists yet. */
   private async attachTarget(): Promise<string | undefined> {
-    const listed = await this.spawned
-      .execute(['list-sessions', '-F', `#{session_name}\t#{${TERMINAL_OWNER_OPTION}}`])
-      .catch(() => undefined);
+    const listed = await executeThroughServerExit(
+      this.spawned,
+      ['list-sessions', '-F', `#{session_name}\t#{${TERMINAL_OWNER_OPTION}}`],
+      async ms => await new Promise<void>(resolve => this.options.after(ms, resolve)),
+    ).catch(() => undefined);
     if (listed?.code !== 0) return undefined;
     for (const row of listed.stdout.split('\n')) {
       const [name = '', owner = ''] = row.split('\t');

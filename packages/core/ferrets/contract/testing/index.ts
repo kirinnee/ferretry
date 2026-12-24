@@ -14,6 +14,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { err, type Instant, instantFromEpochMs, ok, type Result } from '@ferretry/std';
 import type { FerretCausesRead } from '../causes.ts';
+import type { FerretHarness, FerretReading } from '../ports/harness.port.ts';
 import type { LoginStartResolution, RuntimeStartResolution, RuntimeStartSource } from '../hooks.ts';
 import { type CompactAt, CompactAtSchema } from '../view/compact-at.ts';
 import {
@@ -990,6 +991,7 @@ export class FakeFerrets implements FerretsApi {
       stateAt: T0,
       ...summary,
     };
+    this.#archived.delete(full.id); // a new record under an archived id replaces it, as a start does
     this.#ferrets.set(full.id, full);
     return full;
   }
@@ -1004,8 +1006,69 @@ export class FakeFerrets implements FerretsApi {
     const current = this.#ferrets.get(ferret);
     if (current !== undefined) this.#ferrets.set(ferret, { ...current, state });
   }
+  /** Live, else archived: the real `get` answers an archived ferret from its record on disk and brings nothing back. */
   async get(ferret: FerretId) {
-    return this.#ferrets.get(ferret);
+    return this.#ferrets.get(ferret) ?? this.#archived.get(ferret);
+  }
+  readonly #archived = new Map<FerretId, FerretSummary>();
+  readonly #harnesses = new Map<FerretId, FerretHarness>();
+  /**
+   * TEST ONLY: the harness a ferret opens on, for `harness` and `reading`. Without one both answer `undefined`: this fake
+   * never invents a harness. A subclass that overrides `harness` keeps its own and never touches the archive.
+   */
+  plantHarness(ferret: FerretId, harness: FerretHarness): void {
+    this.#harnesses.set(ferret, harness);
+  }
+  /**
+   * TEST ONLY: the ferret leaves the live list (`list`, `resolve` still find it by id or name, `get` still answers it, as the
+   * real one reads its record from disk); its documents (the harness) stay. An archived ferret is always `stopped`.
+   */
+  archive(ferret: FerretId): void {
+    const found = this.#ferrets.get(ferret);
+    if (found === undefined) return;
+    this.#ferrets.delete(ferret);
+    this.#archived.set(ferret, { ...found, state: 'stopped' });
+  }
+  /** The ferrets that are archived now, in the order they left. */
+  archivedIds(): readonly FerretId[] {
+    return [...this.#archived.keys()];
+  }
+  /**
+   * The write door, as the real one is: OPENING AN ARCHIVED FERRET BRINGS IT BACK to the live list (a revive). A caller that
+   * is a ferret must reach the target. Read a transcript through {@link FakeFerrets.reading}, which brings nothing back.
+   */
+  async harness(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined> {
+    if (!this.#ferrets.has(ferret) && !this.#archived.has(ferret)) return undefined; // unknown: nothing to refuse or revive
+    this.#mayReach(caller, ferret);
+    const archived = this.#archived.get(ferret);
+    if (archived !== undefined) {
+      this.#archived.delete(ferret);
+      this.#ferrets.set(ferret, archived);
+    }
+    return this.#harnesses.get(ferret);
+  }
+  /** The read-only door: held or archived, it answers the transcript and brings nothing back (an unknown ferret: `undefined`). */
+  async reading(ferret: FerretId, caller?: FerretId): Promise<FerretReading | undefined> {
+    if (!this.#ferrets.has(ferret) && !this.#archived.has(ferret)) return undefined;
+    this.#mayReach(caller, ferret);
+    const harness = this.#harnesses.get(ferret);
+    return harness === undefined
+      ? undefined
+      : { transcript: harness.transcript, transcriptBytes: harness.transcriptBytes };
+  }
+  #mayReach(caller: FerretId | undefined, target: FerretId): void {
+    if (caller !== undefined && !this.#mayTouchAny(caller, target))
+      throw new ApiError(403, `a ferret acts only on itself and its helpers, and ${target} is neither`, 'forbidden');
+  }
+  /** `mayTouch` over the live AND the archived ferrets: the lineage index outlives the live list. */
+  #mayTouchAny(caller: FerretId, target: FerretId): boolean {
+    for (
+      let at: FerretId | undefined = target;
+      at !== undefined;
+      at = (this.#ferrets.get(at) ?? this.#archived.get(at))?.parent
+    )
+      if (at === caller) return true;
+    return false;
   }
   async launchFacts(ferret: FerretId) {
     const found = await this.get(ferret);
@@ -1016,9 +1079,12 @@ export class FakeFerrets implements FerretsApi {
   /** An exact id, else the one ferret holding the name (case-insensitive, a leading `:` dropped); two holders are ambiguous. */
   async resolve(reference: string): Promise<FerretAddress> {
     const exact = reference.trim();
-    if (this.#ferrets.has(exact as FerretId)) return { kind: 'ferret', id: exact as FerretId };
+    if (this.#ferrets.has(exact as FerretId) || this.#archived.has(exact as FerretId))
+      return { kind: 'ferret', id: exact as FerretId };
     const name = exact.replace(/^:/u, '').toLowerCase();
-    const holders = [...this.#ferrets.values()].filter(f => name !== '' && f.name.toLowerCase() === name);
+    const holders = [...this.#ferrets.values(), ...this.#archived.values()].filter(
+      f => name !== '' && f.name.toLowerCase() === name,
+    );
     const [only] = holders;
     if (only === undefined) return { kind: 'unknown' };
     if (holders.length === 1) return { kind: 'ferret', id: only.id };
@@ -1044,9 +1110,7 @@ export class FakeFerrets implements FerretsApi {
     );
   }
   mayTouch(caller: FerretId, target: FerretId): boolean {
-    for (let at: FerretId | undefined = target; at !== undefined; at = this.#ferrets.get(at)?.parent)
-      if (at === caller) return true;
-    return false;
+    return this.#mayTouchAny(caller, target);
   }
   harnesses(): readonly HarnessKey[] {
     return [...HARNESS_PLUGIN_IDS];

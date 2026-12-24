@@ -93,6 +93,8 @@ interface Script {
 class ThreadFake implements SpeakerThread {
   readonly requests: SpeakerCall[] = [];
   terminated = false;
+  /** Why its engine let it go: what the log will say. */
+  why: string | undefined;
   private listeners: ((stopped?: string) => void)[] = [];
   constructor(private readonly script: Script) {}
   async call(request: SpeakerCall) {
@@ -117,7 +119,8 @@ class ThreadFake implements SpeakerThread {
         };
     }
   }
-  async terminate() {
+  async terminate(why?: string) {
+    this.why = why;
     this.terminated = true;
   }
   onEnd(listener: (stopped?: string) => void) {
@@ -330,7 +333,7 @@ describe('the thread', () => {
     test.timers.fire();
     await Bun.sleep(5);
     expect(first.requests.map(request => request.kind)).toEqual(['load', 'embed', 'release']);
-    expect(first.terminated).toBe(true);
+    expect(first).toMatchObject({ terminated: true, why: 'idle' });
     await test.speaker.embed(SECOND);
     expect(test.threads).toHaveLength(2);
   });

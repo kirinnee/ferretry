@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import type { AskId, AskRow, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import {
+  type AskId,
+  type AskRow,
+  type CloseInput,
+  OWNER_QUESTION_KINDS,
+  type RaiseInput,
+} from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { Instant } from '@ferretry/std';
 import type { Question } from '../../../contract/index.ts';
 import {
@@ -98,12 +105,21 @@ describe('the card a question is', () => {
     const tooMany = Array.from({ length: 300 }, (_, n) => ({ label: `option ${String(n)}` }));
     await asks.raise('lead', question('call_1', { text: `${'long '.repeat(100)}end`, options: tooMany }));
     expect(raised[0]?.kind).toBe('reply');
-    expect(raised[0]?.title.endsWith('…')).toBe(true);
-    expect(raised[0]?.title.length).toBeLessThanOrEqual(240);
-    expect(raised[0]?.context).toContain('end');
+    // The title is the topic: the question, cut at a word. The first line says who asks; the whole question is the context.
+    expect(raised[0]?.title.length).toBeLessThanOrEqual(50);
+    expect(raised[0]?.title.endsWith('long…')).toBe(true);
+    const [first = '', second] = (raised[0] as { why: string }).why.split('\n');
+    expect(first.length).toBeLessThanOrEqual(160);
+    expect(first.startsWith('A ferret asks: long long')).toBe(true);
+    expect(first.endsWith('long…')).toBe(true);
+    // The first line is cut, so the whole question follows it in why (the page draws why); the details repeat nothing.
+    expect(second).toBe('');
+    expect((raised[0] as { why: string }).why.endsWith('long end')).toBe(true);
+    expect(raised[0]?.context).toBeUndefined();
 
     await asks.raise('lead', question('call_2', { text: '   ', options: [] }));
     expect(raised[1]?.title).toBe('A question for you');
+    expect((raised[1] as { why: string }).why).toBe('A ferret asks: it needs your answer.');
     expect(raised[1]?.context).toBeUndefined();
   });
 });
@@ -114,10 +130,10 @@ describe('who the card says is waiting', () => {
   test('is the ferret’s name as a person reads it, never its id', async () => {
     const { asks, raised } = board({}, {}, async ferret => (ferret === 'mxzj6ovx-050525da' ? 'derron' : undefined));
     await asks.raise('mxzj6ovx-050525da', question('call_1'));
-    expect(why(raised[0])).toBe('Derron is waiting on your answer.');
+    expect(why(raised[0])).toBe('Derron asks: Which mode?');
   });
 
-  test('is "This ferret" when the name is unknown or cannot be read, and the raise still goes through', async () => {
+  test('is "A ferret" when the name is unknown or cannot be read, and the raise still goes through', async () => {
     for (const nameOf of [
       async () => undefined,
       async () => '  ',
@@ -125,11 +141,11 @@ describe('who the card says is waiting', () => {
     ]) {
       const { asks, raised } = board({}, {}, nameOf);
       await asks.raise('mxzj6ovx-050525da', question('call_1'));
-      expect(why(raised[0])).toBe('This ferret is waiting on your answer.');
+      expect(why(raised[0])).toBe('A ferret asks: Which mode?');
     }
   });
 
-  test('a name that is too slow to read is no name: the card says "This ferret" and the raise is not held up', async () => {
+  test('a name that is too slow to read is no name: the card says "A ferret" and the raise is not held up', async () => {
     const timers: (() => void)[] = [];
     const port = board({}, {}, () => new Promise<string | undefined>(() => undefined));
     const asks = new QuestionAsks(port.port, undefined, () => new Promise<string | undefined>(() => undefined), {
@@ -142,7 +158,55 @@ describe('who the card says is waiting', () => {
     await Promise.resolve();
     for (const fire of timers) fire();
     await raising;
-    expect(why(port.raised[0])).toBe('This ferret is waiting on your answer.');
+    expect(why(port.raised[0])).toBe('A ferret asks: Which mode?');
+  });
+
+  test('the worst case still reads well: the longest name and the longest question, as the notice words ask', async () => {
+    const worst = 'Aurelia the second of the very long name';
+    const { asks, raised } = board({}, {}, async () => worst);
+    await asks.raise('mxzj6ovx-050525da', question('call_1', { text: `${'A long question. '.repeat(80)}end` }));
+    const card = raised[0] as unknown as { title: string; why: string; context?: string };
+    expect(card.title.length).toBeLessThanOrEqual(50);
+    checkNoticeWords({
+      title: card.title,
+      why: card.why,
+      ...(card.context === undefined ? {} : { context: card.context }),
+    });
+  });
+
+  test('a question with an id or a command in it gets a plain title and first line; its exact words follow in why', async () => {
+    const text = 'Run `rm -rf build` for mxko2u9z-c3d4b16d?';
+    const { asks, raised } = board({}, {}, async () => 'derron');
+    await asks.raise('mxzj6ovx-050525da', question('call_1', { text }));
+    const card = raised[0] as unknown as { title: string; why: string; context?: string };
+    expect(card.title).toBe('A question for you');
+    expect(card.why).toBe(`Derron asks you a question.\n\n${text}`);
+    expect(card.context).toBeUndefined();
+    await asks.raise('mxzj6ovx-050525da', question('call_2', { text, header: 'Cleanup' }));
+    expect((raised[1] as unknown as { title: string }).title).toBe('Cleanup');
+    // A commit is an id too.
+    await asks.raise('mxzj6ovx-050525da', question('call_3', { text: 'Merge 3f9c2ab71d04 now?' }));
+    expect((raised[2] as unknown as { title: string }).title).toBe('A question for you');
+    // An id the title would cut in half is still an id.
+    const long = 'Shall I remove the old worktree of 12345678-1234-4123-8123-123456789012 now?';
+    await asks.raise('mxzj6ovx-050525da', question('call_4', { text: long }));
+    expect((raised[3] as unknown as { title: string }).title).toBe('A question for you');
+    expect((raised[3] as unknown as { why: string }).why).toContain(long);
+    // So is one in the header, which is cut shorter still.
+    await asks.raise(
+      'mxzj6ovx-050525da',
+      question('call_5', { text: 'Which one do you want?', header: '12345678-1234-4123-8123-123456789012' }),
+    );
+    expect((raised[4] as unknown as { title: string }).title).toBe('Which one do you want?');
+  });
+
+  test('a question too long even for why keeps the whole of it in the details', async () => {
+    const { asks, raised } = board({}, {}, async () => undefined);
+    await asks.raise('mxzj6ovx-050525da', question('call_1', { text: 'A long line of words. '.repeat(150) }));
+    const card = raised[0] as unknown as { why: string; context?: string };
+    expect(card.why.length).toBeLessThanOrEqual(2048);
+    expect(card.why.endsWith('…')).toBe(true);
+    expect(card.context).toBeDefined();
   });
 
   test('a rename or a retry raises under the same key, so the board keeps its one card', async () => {
@@ -336,5 +400,26 @@ describe('a raise Asks could not take', () => {
     await expect(asks.raise('lead', question('call_1'))).rejects.toThrow('asks is down');
     expect(asks.waiting).toBe(0);
     expect(said).toEqual([]);
+  });
+});
+
+describe('the kind a question is raised under', () => {
+  test('is one the first page counts as a question (form with a pick or a box, reply when the board cannot hold the form)', async () => {
+    const { asks, raised } = board({});
+    await asks.raise('lead', question('call_form'));
+    await asks.raise('lead', question('call_blank', { options: [] }));
+    // More fields than a form holds: the card is an open question, which the owner still answers.
+    await asks.raise(
+      'lead',
+      question('call_wide', {
+        more: Array.from({ length: 40 }, (_, at) => ({
+          text: `Question ${String(at)}?`,
+          options: [],
+          multiple: false,
+        })),
+      }),
+    );
+    expect(raised.map(input => input.kind)).toEqual(['form', 'form', 'reply']);
+    for (const input of raised) expect(OWNER_QUESTION_KINDS).toContain(input.kind as never);
   });
 });

@@ -23,7 +23,7 @@ import { MAX_SKILL_MANIFEST_BYTES, SkillsInventoryService } from './lib/inventor
 import { inventoryRoutes } from './routes.ts';
 import { launchSelection, skillParts } from './lib/launch-parts.ts';
 import { createSkillsItem, replaceSkillsItem, skillsImportPut } from './features/host-import/index.ts';
-import { skillsComponentSource } from './lib/profile-component-source.ts';
+import { installedFolder, skillsComponentSource } from './lib/profile-component-source.ts';
 import { SkillStore } from './lib/skill-store.ts';
 import { skillReferenceProvider } from './lib/reference-catalog.ts';
 
@@ -208,6 +208,7 @@ export default implementDaemon(manifest, {
         // `put` is the setup import's write: this plugin creates its own item file (host-import/put.ts).
         'runtimes.components.skills:components': {
           ...skillsComponentSource(items, listener => kernel.config.watch(SKILLS_CONFIG, listener)),
+          folder: item => installedFolder(store, item),
           put: skillsImportPut({
             has: name => items().has(name),
             etag: async name => await kernel.config.etag(SKILLS_CONFIG, name),

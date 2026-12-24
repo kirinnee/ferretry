@@ -1,4 +1,4 @@
-import { BannerQueue, BannerQueueProvider } from '@ferretry/app';
+import { BannerQueue, BannerQueueProvider, NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { PasskeysView } from '../../../../../contract/index.ts';
@@ -85,7 +85,7 @@ describe('PasskeyNudge', () => {
     run(() => nudge.unmount());
   });
 
-  it('waits behind a locked machine (one banner at a time) and shows when that one is handled', async () => {
+  it('is a line, not a banner: it does not wait for the banner queue, and claims no turn in it', async () => {
     // Arrange
     const queue = new BannerQueue(() => undefined);
     const release = queue.claim('daemon-alpha', 'unlock');
@@ -104,10 +104,10 @@ describe('PasskeyNudge', () => {
     });
     const mounted = must(nudge, 'the rendered nudge');
 
-    // Assert: the machine's unlock has the turn, so the nudge says nothing; once it is handled the nudge speaks.
-    should(marked(mounted, 'data-passkey-nudge')).be.empty();
-    await runAsync(async () => release());
+    // Assert: the machine's unlock keeps the turn; the nudge is a line on the first page and speaks all the same.
     should(marked(mounted, 'data-passkey-nudge')).have.length(1);
+    should(queue.current('daemon-alpha')).eql('unlock');
+    release();
     run(() => mounted.unmount());
   });
 
@@ -139,7 +139,7 @@ describe('PasskeyNudge', () => {
     const untimed = await mountNudge(answering(view()), memory(), [], now);
 
     // Assert
-    should(JSON.stringify(timed.toJSON())).containEql('the window to add one has 7 minutes left');
+    should(JSON.stringify(timed.toJSON())).containEql('The window to add one has 7 minutes left');
     should(JSON.stringify(untimed.toJSON())).not.containEql('minutes left');
     run(() => timed.unmount());
     run(() => untimed.unmount());
@@ -156,7 +156,8 @@ describe('PasskeyNudge', () => {
     // Assert
     should(opened).eql(['security']);
     // The one action is named plainly; the way to Settings is the button's, not a sentence to read.
-    should(JSON.stringify(nudge.toJSON())).containEql('Add a passkey');
+    should(JSON.stringify(nudge.toJSON())).containEql('Add a passkey for this device');
+    should(JSON.stringify(nudge.toJSON())).containEql('Not now');
     should(JSON.stringify(nudge.toJSON())).not.containEql('Devices & access');
     run(() => nudge.unmount());
   });
@@ -266,6 +267,101 @@ describe('PasskeyNudge', () => {
 
     // Assert
     expect(mounted.container.querySelector('[data-passkey-nudge]')).toBeNull();
+    await mounted.unmount();
+  });
+});
+
+describe('PasskeyNudge on the first page', () => {
+  function Count() {
+    const { count, reading, failed } = useNeedsTotal();
+    return (
+      <>
+        <p data-count>{reading ? 'reading' : String(count)}</p>
+        <p data-failed>{failed.join(',')}</p>
+      </>
+    );
+  }
+  const failedOf = (mounted: Awaited<ReturnType<typeof mount>>): string | null | undefined =>
+    mounted.container.querySelector('[data-failed]')?.textContent;
+  const counted = async (create: () => Promise<StepUpClient>, storage: NudgeStorage, passkeysSkipped = false) => {
+    const mounted = await mount(
+      <NeedsBoard>
+        <Count />
+        <PasskeyNudge
+          connection={connection}
+          createClient={create}
+          onOpenSecurity={() => undefined}
+          passkeysSkipped={passkeysSkipped}
+          storage={() => storage}
+        />
+      </NeedsBoard>,
+    );
+    await interactSettled();
+    return mounted;
+  };
+  const interactSettled = async (): Promise<void> =>
+    runAsync(async () => new Promise(resolve => setTimeout(resolve, 10)));
+  const said = (mounted: Awaited<ReturnType<typeof mount>>): string | null | undefined =>
+    mounted.container.querySelector('[data-count]')?.textContent;
+
+  it('says it is reading until the machine has answered, never a number first', async () => {
+    const mounted = await mount(
+      <NeedsBoard>
+        <Count />
+        <PasskeyNudge
+          connection={connection}
+          createClient={() => new Promise(() => undefined)}
+          onOpenSecurity={() => undefined}
+          passkeysSkipped={false}
+          storage={() => memory()}
+        />
+      </NeedsBoard>,
+    );
+    expect(said(mounted)).toBe('reading');
+    await mounted.unmount();
+  });
+
+  it('counts one when a passkey can be added, none when dismissed, closed or skipped', async () => {
+    const some = await counted(answering(view()), memory());
+    expect(said(some)).toBe('1');
+    expect(some.container.querySelector('.fy-need')?.textContent).toContain('Add a passkey for this device');
+    await some.unmount();
+    const dismissed = await counted(answering(view()), memory({ 'fy-passkey-nudge-dismissed-v1:daemon-alpha': '1' }));
+    expect(said(dismissed)).toBe('0');
+    await dismissed.unmount();
+    const closed = await counted(answering(view({ registration: 'closed' })), memory());
+    expect(said(closed)).toBe('0');
+    await closed.unmount();
+    const skipped = await counted(answering(view()), memory(), true);
+    expect(said(skipped)).toBe('0');
+    await skipped.unmount();
+  });
+
+  it('says it could not check passkeys when the machine could not be asked', async () => {
+    const failed = await counted(answering(new Error('offline')), memory());
+    expect(failedOf(failed)).toBe('passkeys');
+    expect(failed.container.querySelector('.fy-need')).toBeNull();
+    await failed.unmount();
+  });
+
+  it('answers none, with no failure, when the machine REFUSES this device the read', async () => {
+    const refused = await counted(answering(Object.assign(new Error('not granted'), { status: 403 })), memory());
+    expect(said(refused)).toBe('0');
+    expect(failedOf(refused)).toBe('');
+    await refused.unmount();
+    const unlock = await counted(answering(Object.assign(new Error('unlock'), { code: 'unlock_required' })), memory());
+    expect(failedOf(unlock)).toBe('');
+    await unlock.unmount();
+  });
+
+  it('draws "Not now" as the quiet button, with no X', async () => {
+    const mounted = await counted(answering(view()), memory());
+    const buttons = [...mounted.container.querySelectorAll('.fy-need button')];
+    expect(buttons.map(button => button.textContent)).toEqual(['Add', 'Not now']);
+    expect(buttons[1]?.getAttribute('data-variant')).toBe('quiet');
+    expect(
+      mounted.container.querySelector('.fy-need svg[data-lucide="x"], [aria-label="Dismiss this reminder"]'),
+    ).toBeNull();
     await mounted.unmount();
   });
 });

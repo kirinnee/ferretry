@@ -60,7 +60,7 @@ export default {
         small: { model: GOOGLE_SMALL_MODEL },
         platform: `${kernel.hostFacts.platform}-${process.arch}`,
       },
-      // Which Google model runs is the person's pick in voice.yaml (`machineEngine`), read at each use; absent is the larger one.
+      // Which Google model runs is the person's pick in voice.yaml (`machineEngine`), read at each use; absent: nothing was picked.
       choice: () => kernel.config.file(VOICE_CONFIG)?.machineEngine,
       startGoogle: () => host.channel('google', 'speech engine') as GoogleThread,
       // Every engine, native or WebAssembly, is a channel of the one host: a fault in a native library ends the host and not this daemon.
@@ -77,7 +77,7 @@ export default {
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
-    kernel.lifecycle.onStop(() => void Promise.all([engine.unload(), keywords.unload()]));
+    kernel.lifecycle.onStop(() => void Promise.all([engine.unload('stopping'), keywords.unload('stopping')]));
     f.late.engine = engine;
     return { routes: engineRoutes(engine), port: { engine } };
   },

@@ -88,7 +88,14 @@ async function service(
     facts: options.facts ?? (async path => ({ common: path })),
     orgs: () => [],
     family: harness => (harness === 'claude-code' ? 'claude' : harness === 'codex' ? 'codex' : undefined),
-    ferrets: { get: async () => undefined, resume: async id => void resumed.push(id) === undefined },
+    ferrets: {
+      get: async () => undefined,
+      status: async () => undefined,
+      resume: async id => {
+        resumed.push(id);
+        return 'started';
+      },
+    },
     redact: async text => text,
     now: () => '2026-12-18T00:00:00.000Z',
   });

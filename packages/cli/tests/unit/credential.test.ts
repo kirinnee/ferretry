@@ -34,7 +34,32 @@ describe('credentialPlan', () => {
 
   it('S53 an unprefixed pane value is not a credential at all (no older spelling is read)', () => {
     should(paneCredential({ FY_SESSION_TOKEN: 'abc' })).be.undefined();
-    should(credentialPlan({ FY_SESSION_TOKEN: 'abc' }, { asOwner: false })).deepEqual({ kind: 'admin', why: 'person' });
+    should(credentialPlan({ FY_SESSION_TOKEN: 'abc' }, { asOwner: false })).deepEqual({ kind: 'lost' });
+  });
+
+  it('S52 inside a ferret with no credential of its own nothing is presented: any ONE mark a launch leaves is enough', () => {
+    for (const mark of [
+      'FY_SESSION_ID',
+      'FY_SESSION_MODE',
+      'FY_SUB_FERRET',
+      'FY_QUESTION_FILE',
+      'FY_MEDIA_DIR',
+      'FY_SESSION_TOKEN',
+      'FY_SESSION_BOARD_CAPABILITY',
+    ]) {
+      should(credentialPlan({ [mark]: 'x' }, { asOwner: false })).deepEqual({ kind: 'lost' }, mark);
+      should(inPane({ [mark]: 'x' })).be.true();
+      // A blank value is no mark: a person's own shell stays a person's.
+      should(credentialPlan({ [mark]: ' ' }, { asOwner: false })).deepEqual({ kind: 'admin', why: 'person' }, mark);
+    }
+  });
+
+  it('S58 what a person says out loud still stands inside a ferret with no credential: FY_TOKEN and --as-owner', () => {
+    should(credentialPlan({ FY_SESSION_ID: 's1', FY_TOKEN: 'owner' }, { asOwner: false })).deepEqual({
+      kind: 'explicit',
+      token: 'owner',
+    });
+    should(credentialPlan({ FY_SESSION_ID: 's1' }, { asOwner: true }).kind).equal('admin');
   });
 
   it('S58 --as-owner sets the ferret’s credential aside and says so through its reason', () => {

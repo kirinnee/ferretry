@@ -67,6 +67,8 @@ export interface MediaControls {
 export interface HeldMediaSession {
   /** The playback state follows Mute: playing while the microphone is open, paused while it is not. */
   setMuted(muted: boolean): void;
+  /** The lock screen names another ferret (a rename, or a name that arrived late) without letting go of the audio or the controls. */
+  setArtist(artist: string): void;
   /** Clears the metadata, the handlers and the state. */
   release(): void;
 }
@@ -80,7 +82,7 @@ export function holdMediaSession(
   controls: MediaControls,
 ): HeldMediaSession {
   const session = nav.mediaSession;
-  if (session === undefined) return { setMuted: ignore, release: ignore };
+  if (session === undefined) return { setMuted: ignore, setArtist: ignore, release: ignore };
   const handlers = { pause: controls.mute, play: controls.unmute, stop: controls.end };
   const set = (action: (typeof ACTIONS)[number], handler: (() => void) | null): void => {
     try {
@@ -89,13 +91,21 @@ export function holdMediaSession(
       // An action this browser does not know is simply not offered.
     }
   };
-  if (Metadata !== undefined)
-    session.metadata = new Metadata({ title: 'Voice mode', artist: controls.artist, album: 'Ferretry' });
+  let artist = controls.artist;
+  const show = (): void => {
+    if (Metadata !== undefined) session.metadata = new Metadata({ title: 'Voice mode', artist, album: 'Ferretry' });
+  };
+  show();
   for (const action of ACTIONS) set(action, handlers[action]);
   session.playbackState = 'playing';
   return {
     setMuted: muted => {
       session.playbackState = muted ? 'paused' : 'playing';
+    },
+    setArtist: next => {
+      if (next === artist) return;
+      artist = next;
+      show();
     },
     release: () => {
       session.metadata = null;
@@ -114,6 +124,8 @@ export function useBackgroundVoice(store: VoiceModeStore, ferretId: string, arti
   const media = useRef<HeldMediaSession | null>(null);
   const mutedNow = useRef(muted);
   mutedNow.current = muted;
+  const artistNow = useRef(artist);
+  artistNow.current = artist;
   useEffect(() => {
     if (!active || typeof navigator === 'undefined') return undefined;
     const releaseAudio = holdAudioSession(navigator as AudioSessionNavigator);
@@ -127,7 +139,7 @@ export function useBackgroundVoice(store: VoiceModeStore, ferretId: string, arti
       navigator as MediaSessionNavigator,
       (globalThis as { MediaMetadata?: MetadataConstructor }).MediaMetadata,
       {
-        artist,
+        artist: artistNow.current,
         mute: () => store.setMuted(ferretId, true),
         unmute: () => {
           wakeVoiceOutput();
@@ -145,6 +157,8 @@ export function useBackgroundVoice(store: VoiceModeStore, ferretId: string, arti
       releaseAudio();
       releaseOutput();
     };
-  }, [active, artist, ferretId, store]);
+  }, [active, ferretId, store]);
   useEffect(() => media.current?.setMuted(muted), [muted]);
+  // A name that changes mid-call only changes the words on the lock screen: the audio session and the output stay held.
+  useEffect(() => media.current?.setArtist(artist), [artist]);
 }

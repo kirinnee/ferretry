@@ -66,7 +66,7 @@ The reboot revive by boot id and the cut-off command record are built too (Warde
 `cut-command.ts`).
 
 **A stop for a login's spend cap says so.** Usage stops a ferret at its login's hard spend limit as the `usage` plugin, with the
-reason `login spend limit: "<login>" spent $A this day|week on this machine, past its $B hard limit` — not "stopped by
+reason `login spend limit: "<login>" is past its hard limit of $B this day|week on this machine` (no amount spent) — not "stopped by
 client". It is a recorded stop, not a crash, so the Warden does not revive it ([budgets.md](budgets.md)).
 
 **Not built:** Linger on Linux is not turned on

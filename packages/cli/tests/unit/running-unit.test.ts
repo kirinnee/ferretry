@@ -52,19 +52,22 @@ describe('unitOfCgroup', () => {
 
 describe('findRunningUnit', () => {
   it('says whether the unit keeps ferrets through a restart, from its KillMode: process, other, or unknown', async () => {
-    should(await findRunningUnit(reads(), HOME)).deepEqual({ unit: 'fy5.service', killMode: 'process' });
+    should(await findRunningUnit(reads(), HOME)).deepEqual({ unit: 'fy5.service', killMode: 'process', pid: 4242 });
     should(await findRunningUnit(reads({ show: async () => SHOWN('control-group') }), HOME)).deepEqual({
       unit: 'fy5.service',
       killMode: 'other',
+      pid: 4242,
     });
     // MainPID matches but systemd printed no KillMode: nobody checked it, so it is unknown and not "missing".
     should(await findRunningUnit(reads({ show: async () => 'MainPID=4242\nKillMode=\n' }), HOME)).deepEqual({
       unit: 'fy5.service',
       killMode: 'unknown',
+      pid: 4242,
     });
     should(await findRunningUnit(reads({ show: async () => 'MainPID=4242\n' }), HOME)).deepEqual({
       unit: 'fy5.service',
       killMode: 'unknown',
+      pid: 4242,
     });
   });
 
@@ -90,10 +93,11 @@ describe('findRunningUnit', () => {
     ).equal(undefined);
     should(
       await findRunningUnit(reads({ show: async () => SHOWN('process', 'A=1 "FY_HOME=/home/x/.ferretry5/"') }), HOME),
-    ).deepEqual({ unit: 'fy5.service', killMode: 'process' });
+    ).deepEqual({ unit: 'fy5.service', killMode: 'process', pid: 4242 });
     should(await findRunningUnit(reads({ show: async () => SHOWN('process', 'PATH=/bin') }), HOME)).deepEqual({
       unit: 'fy5.service',
       killMode: 'process',
+      pid: 4242,
     });
     // A variable that only ends in FY_HOME is not FY_HOME.
     should(
@@ -101,6 +105,7 @@ describe('findRunningUnit', () => {
     ).deepEqual({
       unit: 'fy5.service',
       killMode: 'process',
+      pid: 4242,
     });
   });
 
@@ -133,7 +138,7 @@ describe('createRunningUnitReader reads the real files it is pointed at', () => 
   it('finds the unit and asks systemctl --user for its KillMode', async () => {
     const { runPath, proc } = home();
     const found = await createRunningUnitReader({ home: HOME, runPath, procDirectory: proc, platform: 'linux', run })();
-    should(found).deepEqual({ unit: 'fy5.service', killMode: 'other' });
+    should(found).deepEqual({ unit: 'fy5.service', killMode: 'other', pid: 4242 });
     should(ask).deepEqual([
       ['systemctl', '--user', 'show', '-p', 'MainPID', '-p', 'KillMode', '-p', 'Environment', '--', 'fy5.service'],
     ]);

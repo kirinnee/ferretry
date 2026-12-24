@@ -6,10 +6,10 @@
  * a button that opens the modal. The queue itself (order, seat, tap, dialog) is Asks' and is proved there.
  */
 import { describe, expect, it } from 'bun:test';
-import { type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
+import { DaemonCallError, type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
-import { AccountListSchema, PhoneApprovalSchema } from '../../../contract/routes/index.ts';
+import { AccountListSchema, DeviceCodeSchema, PhoneApprovalSchema } from '../../../contract/routes/index.ts';
 import half from '../../../app/index.ts';
 import { signInRequestKind, SignInRequestSource } from '../../../app/features/sign-in-approval/request-kind.tsx';
 import { signInApprovalCard } from '../../../app/surfaces.tsx';
@@ -27,6 +27,7 @@ const SI = 'si_0000000000000001';
 const RP = 'rp_0123456789abcdef';
 const STAGE = 'st_0123456789abcdef01234567';
 const PA = `pa_${'0'.repeat(23)}1`;
+const DC = `dc_${'0'.repeat(23)}1`;
 
 const approval = PhoneApprovalSchema.parse({
   id: PA,
@@ -87,6 +88,7 @@ const keys = {
   phone: signInApprovalKey({ kind: 'phone-approval', id: PA }),
   recipe: signInApprovalKey({ kind: 'recipe-proposal', signIn: SI, proposal: RP }),
   seed: signInApprovalKey({ kind: 'two-factor-seed', stage: STAGE }),
+  code: signInApprovalKey({ kind: 'device-code', id: DC }),
   save: signInApprovalKey({ kind: 'copy-save', id: 'cs_000000000000000000000001' }),
 };
 const row = (id: string, patch: Record<string, unknown> = {}) => ({
@@ -102,7 +104,12 @@ const row = (id: string, patch: Record<string, unknown> = {}) => ({
 });
 
 /** A machine: the listed asks, each one's raise key, and the facts routes (a route named in `refuse` wants the step-up). */
-function rig(rows: readonly unknown[], raiseKeys: Record<string, string>, refuse: readonly string[] = []) {
+function rig(
+  rows: readonly unknown[],
+  raiseKeys: Record<string, string>,
+  refuse: readonly string[] = [],
+  codes: readonly unknown[] = [],
+) {
   const calls: { route: string; quiet: boolean }[] = [];
   let changed: (() => void) | undefined;
   const client = {
@@ -119,6 +126,8 @@ function rig(rows: readonly unknown[], raiseKeys: Record<string, string>, refuse
           return [{ id: 'lizzette-id', name: 'Lizzette' }];
         case 'GET /v1/phone-approvals':
           return { approvals: [approval] };
+        case 'GET /v1/device-codes':
+          return { requests: codes };
         case 'GET /v1/accounts':
           return accounts;
         case 'GET /v1/accounts/seed-stages/:stage':
@@ -185,8 +194,9 @@ describe('the header line', () => {
     expect(headerLine(phoneFacts(unnamed))).toBe('lizzette · ClickUp');
   });
 
-  it('draws only the three cards the modal answers', () => {
+  it('draws only the cards the modal answers', () => {
     expect(requestCardOf(keys.phone)?.kind).toBe('phone-approval');
+    expect(requestCardOf(keys.code)?.kind).toBe('device-code');
     expect(requestCardOf(keys.recipe)?.kind).toBe('recipe-proposal');
     expect(requestCardOf(keys.seed)?.kind).toBe('two-factor-seed');
     expect(requestCardOf(keys.save)).toEqual({ kind: 'copy-save', id: 'cs_000000000000000000000001' });
@@ -240,6 +250,62 @@ describe('Accounts’ request kind', () => {
       'lizzette · ClickUp · a@gmail.com · company.okta.com',
       'Lizzette · GitHub · octo-fixture',
     ]);
+  });
+
+  it('lists a waiting device code first, by the service it signs in to, with the code to compare inside', async () => {
+    const code = (over: Record<string, unknown> = {}) =>
+      DeviceCodeSchema.parse({
+        id: DC,
+        ferret: 'lizzette-id',
+        agentName: 'lizzette',
+        terminal: 'dev',
+        service: 'github',
+        code: 'ABCD-1234',
+        host: 'github.com',
+        path: '/login/device',
+        amber: 'program',
+        raisedAt: AT,
+        expiresAt: '2099-10-31T14:04:00.000Z',
+        state: 'waiting',
+        ...over,
+      });
+    const listed = async (codes: readonly unknown[], refuse: readonly string[] = []) =>
+      await signInRequestKind(rig([row('A1')], { A1: keys.code }, refuse, codes).client).list();
+    const [card] = await listed([code()]);
+    expect([card?.ask, card?.rank, card?.title]).toEqual(['A1', 0, 'Code for GitHub sign-in']);
+    const mounted = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    try {
+      await settle();
+      const drawn = must(mounted.container.querySelector('[data-request-card="device-code"]'), 'card');
+      expect(drawn.querySelector('[data-request-header]')).toBeNull();
+      expect(drawn.textContent).toContain('lizzette ran');
+      expect(mounted.container.querySelector('[data-device-code-value]')?.textContent).toBe('ABCD-1234');
+    } finally {
+      await mounted.unmount();
+    }
+    expect((await listed([code({ service: 'other' })])).map(each => each.title)).toEqual(['Sign-in code']);
+    // One the daemon no longer holds, or that is over, has nothing to draw; one that could not be read is still said.
+    expect(await listed([])).toEqual([]);
+    expect(await listed([code({ state: 'finished' })])).toEqual([]);
+    const [unread] = await listed([], ['GET /v1/device-codes']);
+    expect(unread?.title).toBe('Sign-in code');
+    const waiting = await mount(<>{unread?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    try {
+      await settle();
+      expect(waiting.container.textContent).toBe('Could not read the code. Trying again.');
+    } finally {
+      await waiting.unmount();
+    }
+    // A device that may not read codes at all gets no window with nothing in it.
+    const limited = rig([row('A1')], { A1: keys.code });
+    const denied = {
+      ...(limited.client as object),
+      call: async (route: string, init?: object) => {
+        if (route === 'GET /v1/device-codes') throw new DaemonCallError(403, 'grant_not_granted', 'no');
+        return await (limited.client as { call: (route: string, init?: object) => Promise<unknown> }).call(route, init);
+      },
+    };
+    expect(await signInRequestKind(denied as never).list()).toEqual([]);
   });
 
   it('reads each ask’s raise key once, and skips an ask whose key cannot be read', async () => {

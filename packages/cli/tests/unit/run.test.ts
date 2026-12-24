@@ -3,6 +3,7 @@ import { defineEvent } from '@ferretry/kernel/contract';
 import {
   definePlugin,
   implementCli,
+  skeletonCli,
   type PluginClient,
   type PluginSocket,
   type PluginSocketListeners,
@@ -99,6 +100,48 @@ describe('runFy', () => {
     const { world, io } = fakeWorld({ registry: registryOf(skeletonEntry(boardManifest)) });
     should(await runFy(['board'], world)).equal(69);
     should(io.stderr()).equal('Board is not built yet in this version of Ferretry.\n');
+  });
+
+  it('should say where to go instead when a skeleton half names it, and still exit 69', async () => {
+    const half = skeletonCli(boardManifest, 'Cards are on the Work page.');
+    const { world, io } = fakeWorld({ registry: registryOf(entry(boardManifest, 'h-board', half)) });
+    should(await runFy(['board'], world)).equal(69);
+    should(io.stderr()).equal('Cards are on the Work page.\n');
+  });
+
+  it('should hand a plugin verb the terminal question, and none where no person would see it', async () => {
+    const said: unknown[] = [];
+    const asking = entry(
+      boardManifest,
+      'h-board',
+      implementCli(boardManifest, {
+        build: ctx => {
+          const ask = async (): Promise<number> => {
+            said.push(await ctx.prompt?.('Name?'), await ctx.confirm?.('Go on?'), await ctx.confirm?.('Sure? [y/N]'));
+            return 0;
+          };
+          return { verbs: { board: ask, 'task show': ask, 'task move': ask } };
+        },
+      }),
+    );
+    // At a terminal; off one; its errors redirected; for a program; in a ferret's own pane.
+    for (const place of [
+      { isTty: true },
+      { isTty: false },
+      { isTty: true, stderrIsTty: false },
+      { isTty: true, args: ['--json'] },
+      { isTty: true, environment: { FY_SESSION_ID: 'made-up-ferret' } },
+    ]) {
+      const { world, io } = fakeWorld({ registry: registryOf(asking) });
+      await runFy(['task', 'show', 'c1', ...(place.args ?? [])], {
+        ...world,
+        ...(place.stderrIsTty === undefined ? {} : { stderrIsTty: place.stderrIsTty }),
+        environment: { ...world.environment, ...place.environment },
+        io: Object.assign(io, { isTty: place.isTty }),
+        prompt: { ask: async question => (question === 'Go on? [y/N]' ? ' Yes ' : question) },
+      });
+    }
+    should(said).eql(['Name?', true, false, ...Array<undefined>(12).fill(undefined)]);
   });
 
   it('should hand a plugin verb events through the guarded connection, opened when it first listens', async () => {

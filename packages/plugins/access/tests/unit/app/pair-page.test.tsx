@@ -581,7 +581,7 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     const page = must(view, 'the page').container;
     expect(page.textContent).toContain('Connected');
     expect(must(page.querySelector('[data-first-passkey-offer]'), 'the offer').textContent).toContain(
-      'stays open for about 7 minutes',
+      'about 7 minutes to add it, here or in Settings',
     );
     expect(page.textContent).toContain('Add a passkey now');
     expect(loads).toEqual([]);

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CHANNEL_INSTRUCTIONS } from './channel.ts';
+import type { HandOver } from './hand-over.ts';
 import { AGENT_TOOL_MAX_TOTAL_WAIT_MS, MCP_TOOLS, type McpToolDefinition } from './tools.ts';
 
 /**
@@ -266,6 +267,8 @@ export class McpServer {
     private readonly info: McpServerInfo,
     /** Called once when the client says it is initialized: the channel pump starts there, never before. */
     private readonly onInitialized: () => void = () => {},
+    /** What to do when the daemon is another build than this process: pass the refused request to a fresh server. */
+    private readonly handOver?: HandOver,
   ) {}
 
   /**
@@ -286,30 +289,40 @@ export class McpServer {
     // A message with no id is a notification, and a notification is never answered — `initialized`
     // and `cancelled` included. A long call is bounded by its own timeout rather than cancelled.
     if (id === undefined) {
-      if (method === 'notifications/initialized') this.onInitialized();
+      if (method === 'notifications/initialized') {
+        this.handOver?.noted(message);
+        this.onInitialized();
+      }
       return undefined;
     }
     switch (method) {
       case 'initialize':
+        this.handOver?.noted(message);
         return { jsonrpc: '2.0', id, result: this.initialize(params) };
       case 'ping':
         return { jsonrpc: '2.0', id, result: {} };
       case 'tools/list':
-        return {
-          jsonrpc: '2.0',
-          id,
-          result: {
-            tools: (await this.listed()).map(({ name, description, inputSchema }) => ({
-              name,
-              description,
-              inputSchema,
-            })),
-          },
-        };
+        return await this.list(id, message);
       case 'tools/call':
-        return await this.call(id, params);
+        return await this.call(id, params, message);
       default:
         return failure(id, JSON_RPC_ERRORS.methodNotFound, `this server has no method ${method}`);
+    }
+  }
+
+  /** `tools/list`: a refusal that means another build is passed to a fresh server, which then lists its own tools. */
+  private async list(id: string | number, message: unknown): Promise<JsonRpcResponse | undefined> {
+    const answer = (tools: readonly McpToolDefinition[]): JsonRpcResponse => ({
+      jsonrpc: '2.0',
+      id,
+      result: { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) },
+    });
+    try {
+      return answer(await this.listed(this.handOver));
+    } catch (error) {
+      // Only a refusal that means another build is thrown by `listed` when it was given a hand-over.
+      if ((await this.handOver?.pass(error, message)) === true) return undefined;
+      return answer(await this.listed());
     }
   }
 
@@ -317,14 +330,18 @@ export class McpServer {
    * The tools to list: every one, less those whose owning package is off (an agent is never offered a tool the daemon
    * has no half for). An inventory that cannot be read lists everything: the daemon still refuses a tool it lacks.
    */
-  private async listed(): Promise<readonly McpToolDefinition[]> {
-    const [builtIn, added] = await Promise.all([this.staticListed(), this.addedListed()]);
+  private async listed(handOver?: HandOver): Promise<readonly McpToolDefinition[]> {
+    const [builtIn, added] = await Promise.all([this.staticListed(handOver), this.addedListed(handOver)]);
     return [...builtIn, ...added];
   }
 
-  private async addedListed(): Promise<readonly McpToolDefinition[]> {
+  /** A refusal that means another build is thrown when `handOver` is given: it is not a missing answer, it is the end of this process's tools. */
+  private async addedListed(handOver?: HandOver): Promise<readonly McpToolDefinition[]> {
     if (this.tools.added === undefined) return [];
-    const asked = this.tools.added().catch(() => []);
+    const asked = this.tools.added().catch(error => {
+      if (handOver?.wants(error) === true) throw error;
+      return [];
+    });
     const found =
       this.info.sleep === undefined
         ? await asked
@@ -337,13 +354,21 @@ export class McpServer {
     });
   }
 
-  private async staticListed(): Promise<readonly McpToolDefinition[]> {
+  private async staticListed(handOver?: HandOver): Promise<readonly McpToolDefinition[]> {
     const isOn = this.tools.isOn?.bind(this.tools);
     if (isOn === undefined) return MCP_TOOLS;
     const owners = [...new Set(MCP_TOOLS.flatMap(tool => (tool.plugin === undefined ? [] : [tool.plugin])))];
     // ONE deadline for all owners, asked together: a slow inventory costs at most the bound, then every tool is listed
     // (the daemon still refuses a tool it lacks). A late answer is dropped; the next list asks again.
-    const asked = Promise.all(owners.map(async owner => await isOn(owner).catch(() => true)));
+    const asked = Promise.all(
+      owners.map(
+        async owner =>
+          await isOn(owner).catch((error: unknown) => {
+            if (handOver?.wants(error) === true) throw error;
+            return true;
+          }),
+      ),
+    );
     const { sleep } = this.info;
     const verdicts =
       sleep === undefined
@@ -377,20 +402,21 @@ export class McpServer {
     };
   }
 
-  private async call(id: string | number, params: unknown): Promise<JsonRpcResponse> {
+  private async call(id: string | number, params: unknown, message: unknown): Promise<JsonRpcResponse | undefined> {
     const parsed = CallParamsSchema.safeParse(params);
     if (!parsed.success)
       return failure(id, JSON_RPC_ERRORS.invalidParams, 'tools/call needs a tool name and its arguments');
     const { name } = parsed.data;
     const args = parsed.data.arguments ?? {};
     const added = !MCP_TOOLS.some(candidate => candidate.name === name);
-    if (
-      added &&
-      (this.tools.callAdded === undefined || !(await this.addedListed()).some(candidate => candidate.name === name))
-    )
-      return failure(id, JSON_RPC_ERRORS.invalidParams, `there is no tool ${name}`);
     const answer = (result: unknown): JsonRpcResponse => ({ jsonrpc: '2.0', id, result });
     try {
+      if (
+        added &&
+        (this.tools.callAdded === undefined ||
+          !(await this.addedListed(this.handOver)).some(candidate => candidate.name === name))
+      )
+        return failure(id, JSON_RPC_ERRORS.invalidParams, `there is no tool ${name}`);
       if (added && this.tools.callAdded !== undefined)
         return answer(content(name, await this.tools.callAdded(name, args)));
       if (name === 'terminal_wait') {
@@ -405,6 +431,11 @@ export class McpServer {
       }
       return answer(content(name, await this.tools.call(name, withoutUnsetFlags(args))));
     } catch (error) {
+      // The daemon is another build than this process: the refused request never left it, so a fresh server may take it.
+      if (this.handOver?.wants(error) === true) {
+        const taken = await this.handOver.pass(error, message);
+        return taken === true ? undefined : answer(toolError(taken));
+      }
       return answer(toolError(error instanceof Error ? error.message : String(error)));
     }
   }

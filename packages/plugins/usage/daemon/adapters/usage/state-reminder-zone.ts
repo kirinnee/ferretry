@@ -15,6 +15,8 @@ type Found = { readonly zone: string | undefined; readonly damaged: boolean };
  */
 export class StateReminderZone {
   private loaded: Promise<Found> | undefined;
+  /** The reported zone as far as it is known, for a sentence built without waiting. */
+  private zone: string | undefined;
 
   constructor(
     private readonly state: StatePort,
@@ -26,8 +28,23 @@ export class StateReminderZone {
     return found.zone ?? (found.damaged ? undefined : this.host());
   }
 
+  /**
+   * The zone a device REPORTED, and only that: unlike `current()` it never falls back to the host's zone, because a sentence
+   * that names an end in the host's zone (UTC on a server) would be worse than naming it in the budget's own. `undefined`:
+   * nothing reported yet, or the file is damaged.
+   */
+  async reported(): Promise<string | undefined> {
+    return (await this.known()).zone;
+  }
+
+  /** {@link reported} as far as it is known right now: `undefined` until the file has been read once. Reads nothing itself. */
+  reportedNow(): string | undefined {
+    return this.zone;
+  }
+
   async report(timeZone: string): Promise<void> {
     if ((await this.known()).zone === timeZone) return;
+    this.zone = timeZone;
     this.loaded = Promise.resolve({ zone: timeZone, damaged: false });
     await this.state.write(REMINDER_ZONE_STATE, { timeZone }).catch(error => {
       if (!(error instanceof Error && error.name === 'StoreDamagedError')) throw error;
@@ -35,7 +52,10 @@ export class StateReminderZone {
   }
 
   private known(): Promise<Found> {
-    this.loaded ??= this.read();
+    this.loaded ??= this.read().then(found => {
+      this.zone ??= found.zone;
+      return found;
+    });
     return this.loaded;
   }
 

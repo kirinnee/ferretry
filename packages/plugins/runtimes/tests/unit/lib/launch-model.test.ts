@@ -12,6 +12,7 @@ const DEEPSEEK = {
   defaultModel: 'deepseek-flash[1m]',
   secretEnv: { ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}' },
   modelCatalog: { id: 'deepseek', label: 'DeepSeek', customIds: false },
+  models: [{ id: 'deepseek-flash[1m]', available: true as const }],
   launchEnv: {
     ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic',
     ANTHROPIC_DEFAULT_OPUS_MODEL: 'deepseek-flash[1m]',
@@ -40,6 +41,45 @@ describe('launchModelEnvironment', () => {
       modelCatalog: { ...DEEPSEEK.modelCatalog, id: 'openrouter' },
     };
     expect(launchModelEnvironment(openrouter)?.ANTHROPIC_MODEL).toBe('~anthropic/claude-sonnet-latest[1m]');
+  });
+  test('a slot names only a model the runtime serves, else the runtime’s own model', () => {
+    const glm = {
+      ...DEEPSEEK,
+      defaultModel: 'glm-5.3',
+      models: [
+        { id: 'glm-5.3', available: true as const },
+        { id: 'glm-5.3-flash', available: true as const },
+        // Published, and not there for this key.
+        { id: 'glm-5.4', available: false as const, unavailableReason: 'x' },
+      ],
+      modelCatalog: { id: 'zai', label: 'GLM', customIds: false },
+      launchEnv: {
+        ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4',
+        ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.4',
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-5.3-flash',
+      },
+    };
+    const pinned = {
+      ANTHROPIC_MODEL: 'glm-5.3',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.3',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.3',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-5.3-flash',
+    };
+    expect(launchModelEnvironment(glm)).toEqual(pinned);
+    // A company that takes ids its list does not have (a gateway) is taken at its word, and so is a runtime that lists nothing.
+    const open = { ...glm, modelCatalog: { ...glm.modelCatalog, customIds: true } };
+    expect(launchModelEnvironment(open)?.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('glm-5.4');
+    expect(launchModelEnvironment({ ...glm, models: [] })?.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('glm-5.4');
+    // The owner's own main model need not be on the list, so it is never what a slot falls back to.
+    const own = { ...glm, launchEnv: { ...glm.launchEnv, ANTHROPIC_MODEL: 'glm-5.4' } };
+    expect(launchModelEnvironment(own)).toEqual({ ...pinned, ANTHROPIC_MODEL: 'glm-5.4' });
+    const { ANTHROPIC_MODEL: _main, ...slots } = pinned;
+    expect(launchModelEnvironment({ ...glm, secretEnv: { ANTHROPIC_MODEL: '${secret:MODEL}' } })).toEqual(slots);
+    // With no model to name instead, the slot is left out.
+    expect(launchModelEnvironment({ ...glm, defaultModel: null })).toEqual({
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-5.3-flash',
+    });
   });
   test('an address or a model kept in the secret store counts by its name, and its value goes nowhere', () => {
     const { ANTHROPIC_BASE_URL: _address, ...rest } = DEEPSEEK.launchEnv;

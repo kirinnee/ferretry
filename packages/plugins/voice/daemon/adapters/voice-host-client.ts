@@ -1,7 +1,7 @@
 import type { ChildHandle, Clock, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { fileURLToPath } from 'node:url';
-import type { RequestThread } from '../lib/engine/ports.ts';
+import type { LetGo, RequestThread } from '../lib/engine/ports.ts';
 import {
   type BulkFile,
   type BulkIdentity,
@@ -94,6 +94,9 @@ const END_GRACE_MS = 2_000;
 /** How long a new host waits for the one before it to be really gone (it is killed after {@link END_GRACE_MS}); then what waits is told. */
 const GONE_WAIT_MS = 10_000;
 
+/** What the log says of a worker that ended by itself: these words and no others, whatever the host sent (its own go to the engine). */
+const WORKER_STOPPED = 'its worker stopped';
+
 /** A host with no engine open and no bulk work this long ends (its memory is the system's again). */
 const HOST_IDLE_MS = 30_000;
 
@@ -126,9 +129,12 @@ function endedWith(code: number | null): string {
 
 export interface VoiceHostParts {
   readonly spawn: Pick<SpawnPort, 'start'>;
-  readonly clock: Pick<Clock, 'after'>;
+  readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly command: HostCommand;
-  /** Where what the host prints on stdout and stderr goes, bounded, as diagnostics. Without one it is read and dropped. */
+  /**
+   * Where one line goes for each engine that is let go and for each host that ends, and what the host prints on stdout and stderr, bounded,
+   * as diagnostics. Without one nothing is said, and what is printed is read and dropped.
+   */
   readonly log?: DiagnosticLog;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
@@ -155,6 +161,8 @@ class HostProcess {
   private cancelKill: (() => void) | undefined;
   /** Undefined while the host before this one is still ending: this one is not started yet, and what it is asked waits in {@link unsent}. */
   private child: ChildHandle | undefined;
+  /** When the process was really started; `undefined` for one that never was. */
+  startedMs: number | undefined;
   private readonly unsent: Uint8Array[] = [];
   /** Whether the process (and every one before it) has exited, and the moment it has: only then may the next one start. */
   isGone = false;
@@ -196,6 +204,7 @@ class HostProcess {
     const { command, spawn } = this.parts;
     const child = spawn.start(command.program, [...command.args], { sealed: true, env: {}, extraPipes: 1 });
     this.child = child;
+    this.startedMs = this.parts.clock.nowMs();
     void child.exited.then(this.setGone, this.setGone);
     this.read(child);
   }
@@ -302,7 +311,7 @@ class HostProcess {
   private onMessage(message: unknown): void {
     const reply = message as { id?: unknown; ok?: unknown; sentence?: unknown; kind?: unknown; ch?: unknown };
     if (reply.kind === 'host.ended' && typeof reply.ch === 'number') {
-      this.events.channelEnded(reply.ch, typeof reply.sentence === 'string' ? reply.sentence : 'its worker stopped');
+      this.events.channelEnded(reply.ch, typeof reply.sentence === 'string' ? reply.sentence : WORKER_STOPPED);
       return;
     }
     if (typeof reply.id !== 'number') return;
@@ -384,6 +393,9 @@ interface ChannelState {
   readonly ready: Promise<void>;
   over: boolean;
   wanted: boolean;
+  readonly openedMs: number;
+  /** Why its engine let it go, once it did. */
+  why?: LetGo | undefined;
 }
 
 /**
@@ -403,6 +415,8 @@ interface ChannelState {
  *   the next use starts a new host. The daemon is not touched.
  * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none; a use while it is still ending
  *   waits for a new one.
+ * - WHAT IS LET GO IS SAID, once each: every engine (which one, why, after how many seconds, how many are still open) and every host. A host
+ *   that stays is then explained by the log: the engine with no such line is the one that holds it.
  * - NEVER TWO AT ONCE. However a host ends, the next one is started only when it has really exited (the old one may still hold hundreds
  *   of MB): what is asked meanwhile waits, and is told after {@link GONE_WAIT_MS} if the old one will not go.
  */
@@ -441,6 +455,7 @@ export class VoiceHost {
       ready: open.then(() => undefined),
       over: false,
       wanted: false,
+      openedMs: this.parts.clock.nowMs(),
     };
     // A failed open is seen by the first call (or by nobody: an engine that never calls is not told twice).
     state.ready.catch(() => undefined);
@@ -462,9 +477,10 @@ export class VoiceHost {
         this.misses = 0;
         return reply;
       },
-      terminate: async () => {
+      terminate: async why => {
         if (state.over || state.wanted) return;
         state.wanted = true;
+        state.why = why;
         state.process.rejectChannel(number, stopped());
         try {
           await state.process.call(number, { kind: 'host.close' });
@@ -557,21 +573,28 @@ export class VoiceHost {
   private ensure(): HostProcess {
     if (this.process !== undefined && !this.process.over) return this.process;
     if (this.stopping) throw new ChildStopped('The voice host was stopped.');
+    const told = Promise.withResolvers<string>();
     const proc: HostProcess = new HostProcess(
       this.parts,
       {
         missed: (channel, deadlineMs) => this.missed(proc, channel, deadlineMs),
         channelEnded: (channel, sentence) => {
           const state = this.channels.get(channel);
-          if (state !== undefined && state.process === proc) this.endChannel(state, sentence);
+          if (state !== undefined && state.process === proc) this.endChannel(state, sentence, WORKER_STOPPED);
         },
         ended: reason => {
           if (this.process === proc) this.process = undefined;
           for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
+          told.resolve(reason ?? (this.stopping ? 'stopping' : 'idle'));
         },
       },
       this.last === undefined || this.last.isGone ? undefined : this.last.gone,
     );
+    // Said when the PROCESS is gone and its memory with it, not when it is given up (a stuck one is killed only then); never for one that was not started.
+    void Promise.all([told.promise, proc.gone]).then(([reason]) => {
+      if (proc.startedMs === undefined) return;
+      this.parts.log?.info('voice.host.ended', { reason, seconds: this.secondsSince(proc.startedMs) });
+    });
     this.process = proc;
     this.last = proc;
     return proc;
@@ -597,7 +620,8 @@ export class VoiceHost {
     this.endChannel(state, sentence);
   }
 
-  private endChannel(state: ChannelState, reason: string | undefined): void {
+  /** `said` is the log's word for it, where `reason` is a sentence the host sent. */
+  private endChannel(state: ChannelState, reason: string | undefined, said = reason): void {
     if (state.over) return;
     state.over = true;
     this.channels.delete(state.number);
@@ -607,9 +631,20 @@ export class VoiceHost {
         reason === undefined ? `The ${state.words} was stopped.` : `The ${state.words} stopped: ${reason}.`,
       ),
     );
+    this.parts.log?.info('voice.host.let_go', {
+      engine: state.words,
+      program: state.program,
+      reason: said ?? state.why ?? (this.stopping ? 'stopping' : 'closed'),
+      seconds: this.secondsSince(state.openedMs),
+      open: this.channels.size,
+    });
     // An engine that ended its own channel hears it too (with no reason): it clears what it held for it.
     for (const listener of state.ended) listener(reason);
     this.maybeIdle();
+  }
+
+  private secondsSince(ms: number): number {
+    return Math.round((this.parts.clock.nowMs() - ms) / 100) / 10;
   }
 
   private maybeIdle(): void {

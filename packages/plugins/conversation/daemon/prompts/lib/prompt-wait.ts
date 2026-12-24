@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { type PromptAskRef, PromptAskRefSchema } from '../../../contract/wire-prompt.ts';
-import { displayCallsign } from '@ferretry/core-ferrets/contract';
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 
 /** What Ferrets says a pane is asking (`FerretsApi.prompt`), as far as a wait on the owner is read from it. */
 export interface PromptRead {
@@ -83,23 +83,21 @@ export function promptRefOfKey(key: string): PromptAskRef | undefined {
 }
 
 const SUBJECT_KIND: Readonly<Record<PromptAskRef['kind'], string>> = {
-  permission: 'a permission prompt',
-  dialog: 'a dialog',
-  prompt: 'a prompt',
+  permission: 'for permission',
+  dialog: 'for your choice',
+  prompt: 'for your answer',
 };
 
-/** Who a card says is waiting when no name can be read. Never the ferret's id: an id is not a word the owner knows. */
-const UNNAMED = 'A ferret';
-
 /**
- * The card's subject: WHO waits (the ferret's name, in the form a person reads: `derron` is "Derron") and on what. The
- * prompt's own words are the context. A blank name reads as no name: the card says "A ferret", never the id.
+ * The card's subject: WHO waits (the ferret's name, in the form a person reads: `derron` is "Derron") and for what. The
+ * prompt's own words are the context. A blank name reads as no name: the card says "A ferret", never the id. The name is
+ * cut at a word (`ferretInTitle`), so the longest title ("<22 letters> is waiting for permission") is 48 characters.
  */
 export const promptSubject = (name: string | undefined, ref: PromptAskRef): string =>
-  `${displayCallsign(name?.trim()) || UNNAMED} is waiting on ${SUBJECT_KIND[ref.kind]}`;
+  `${ferretInTitle(name)} is waiting ${SUBJECT_KIND[ref.kind]}`;
 
 /** The card's one line of what to do: the subject already says who and on what, so this only says where. */
-export const PROMPT_WHY = 'Answer it in its console window.';
+export const PROMPT_WHY = 'Answer it in its terminal. Then this closes by itself.';
 
 /**
  * What `fy agenda` prints under the why, and only what the why does not say: the card takes no answer, and

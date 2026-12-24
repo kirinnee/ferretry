@@ -26,7 +26,7 @@ import {
 import { readTabs } from './tabs.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
 import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
-import { type AskListDb, summaryOf, toRow } from '../lib/store/rows.ts';
+import { type AskListDb, plainLine, summaryOf, toRow } from '../lib/store/rows.ts';
 import {
   cursorKey,
   LIST_ROWS_PER_READ,
@@ -275,7 +275,7 @@ export class FindReader {
                   v: row.v as number,
                   at: row.at as string,
                   // Masked before it is cut: the stored `summary` column is already cut, so a secret it split would leak a prefix.
-                  summary: summaryOf(scope.text(row.why_head as string)),
+                  summary: plainLine(summaryOf(scope.text(row.why_head as string))),
                 }),
               );
       return {

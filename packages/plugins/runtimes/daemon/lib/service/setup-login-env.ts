@@ -3,10 +3,12 @@
  * creating the logins an import plans (through Logins' own change port), and adding each imported harness's own `env` to the
  * login the apply selected or created (through Logins' env-import port). Names and words only: never a value.
  */
+import type { AccountModel } from '../account/schema.ts';
 import type { LoginEnvImportApi, LoginEnvImportOutcome } from '@ferretry/plugin-logins/contract';
 import { displayNameOf } from '../harness-kind.ts';
 import type { ImportedLoginEnv } from '../account/import.ts';
 import type { HarnessKind } from '../manifest.ts';
+import { labelTaken } from '../../../contract/index.ts';
 import { FleetCatalogRefusal, type ExecutorCaller, type FleetCatalogServiceDeps } from './catalog-service.ts';
 import type { WriteNotes } from './apply-ledger.ts';
 import { harnessKey } from './foreign.ts';
@@ -19,6 +21,54 @@ interface PlannedLogin {
   readonly id: string;
   readonly harness: HarnessKind;
   readonly store: string;
+  /** What a copy brings with a login (an import names none of it): its shown name, and what a key login is made from. */
+  readonly label?: string;
+  readonly preset?: string;
+  /** With a preset: the one tool the login was made for. Without it Logins makes one for every tool the preset offers. */
+  readonly halves?: readonly HarnessKind[];
+  readonly env?: Readonly<Record<string, string>>;
+  readonly cloudCredential?: string;
+}
+
+/**
+ * A login a copy brings, as Logins is asked to make it: an empty slot to sign in to, or a key login with its variables (a
+ * secret stays the `${secret:NAME}` it is). The file keeps the variables in each tool's own half; Logins is asked with all of
+ * them together, as a person filling in the preset is, and splits them again. Where two halves differ the login's own tool wins.
+ */
+function copiedLogin(id: string, login: AccountModel['credentials'][string]): PlannedLogin {
+  const env = { ...login.claude?.env, ...login.codex?.env, ...login.env, ...login[login.harness]?.env };
+  return {
+    id,
+    harness: login.harness,
+    store: login.store,
+    ...(login.label === undefined ? {} : { label: login.label }),
+    ...(login.preset === undefined
+      ? {}
+      : {
+          preset: login.preset,
+          // Variables outside any tool's half are a login made for one tool. One made for all of them names none, and gets
+          // back the halves Runtimes never sees too (GitHub Copilot, OpenCode).
+          ...(login.claude === undefined && login.codex === undefined ? { halves: [login.harness] } : {}),
+        }),
+    ...(Object.keys(env).length === 0 ? {} : { env }),
+    ...(login.cloudCredential === undefined ? {} : { cloudCredential: login.cloudCredential }),
+  };
+}
+
+/**
+ * The logins a copy's model has and this machine lacks. Logins refuses a name a login of the same tool already has, and one
+ * refusal stops the whole copy, so a name that is taken is left off: the login then goes by its id.
+ */
+export function loginsToCreate(before: AccountModel, model: AccountModel): readonly PlannedLogin[] {
+  const taken = Object.values(before.credentials).map(({ harness, label }) => ({ harness, label }));
+  return Object.entries(model.credentials).flatMap(([id, login]) => {
+    if (before.credentials[id] !== undefined) return [];
+    const { label, ...rest } = copiedLogin(id, login);
+    const others = taken.filter(other => other.harness === login.harness).map(other => other.label);
+    if (label === undefined || labelTaken(others, label)) return [rest];
+    taken.push({ harness: login.harness, label });
+    return [{ ...rest, label }];
+  });
 }
 
 /** What the apply holds that these steps read: the plan's logins, its envs, the secrets it filed, the ones it reused and the ticked names. */
@@ -82,6 +132,11 @@ export async function createLogins(
         id: login.id,
         harness: harnessKey(login.harness),
         store: login.store as 'host' | 'ferretry' | 'environment',
+        ...(login.label === undefined ? {} : { label: login.label }),
+        ...(login.preset === undefined ? {} : { preset: login.preset }),
+        ...(login.halves === undefined ? {} : { halves: login.halves.map(harnessKey) }),
+        ...(login.env === undefined ? {} : { env: login.env }),
+        ...(login.cloudCredential === undefined ? {} : { cloudCredential: login.cloudCredential }),
       });
     } catch (error) {
       throw refused(error);

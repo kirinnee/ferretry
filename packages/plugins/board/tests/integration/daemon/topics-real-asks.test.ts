@@ -52,9 +52,11 @@ const choice = (yes: string) => ({
 });
 const FIRST_ROUND = [{ action: choice(SPLIT_YES), after: 'The tasks move.' }];
 
+// Each test names its topics differently: a ferret's second open topic with the same title is refused as a repeat (the near check), by design.
+
 const topicOf = async (title: string): Promise<{ id: string }> =>
   jsonBody(
-    await send('POST', '/v1/topics', agentIn(LEAD), { topic: { title, premise: 'p', context: '', tabs: [] } }),
+    await send('POST', '/v1/topics', agentIn(LEAD), { topic: { title, premise: title, context: '', tabs: [] } }),
   ) as { id: string };
 
 interface Agenda {
@@ -64,7 +66,7 @@ interface Agenda {
 const agendaBody = (topic: string, title: string, tasks: string[], rounds: unknown[] = FIRST_ROUND) => ({
   title,
   topic,
-  premise: 'why',
+  premise: title,
   context: '',
   whereWeAre: 'waiting',
   rounds,
@@ -81,8 +83,21 @@ const ownerSays = async (agenda: Agenda, picked: string) =>
     etag: agenda.etag,
     reply: { type: 'choice', choice: picked },
   });
-const rewrite = async (agenda: Agenda, body: unknown) =>
-  await send('PUT', `/v1/agendas/${agenda.id}`, agentIn(LEAD), { etag: agenda.etag, agenda: body });
+/**
+ * A lead's rewrite, as `fy topic agenda put` makes it: the daemon refuses a part written word for word as it was unless the writer says it is
+ * still true, and names the parts; the writer then says so and sends it again.
+ */
+const rewrite = async (agenda: Agenda, body: unknown) => {
+  const put = async (stillTrue?: string[]) =>
+    await send('PUT', `/v1/agendas/${agenda.id}`, agentIn(LEAD), {
+      etag: agenda.etag,
+      agenda: body,
+      ...(stillTrue === undefined ? {} : { stillTrue }),
+    });
+  const first = await put();
+  const named = /--still-true ([\w,]+)/u.exec(first.body)?.[1];
+  return first.status === 400 && named !== undefined ? await put(named.split(',')) : first;
+};
 
 const task = (id: string, topic: string): Task =>
   ({ ...workTask({ stage: 'spec', topic: { ferret: LEAD, id: topic } }), id: id as TaskId }) as never;
@@ -132,28 +147,28 @@ describe('the split gate over Asks’ real agendas', () => {
 
   test('a “not now” is no yes', async () => {
     const w = await world();
-    const big = await topicOf('Big topic');
-    const small = await topicOf('Small topic');
+    const big = await topicOf('Harbour cranes');
+    const small = await topicOf('Lighthouse lamps');
     await w.put(task('F1', big.id));
-    const agenda = await raise(big.id, splitAgendaTitle('Big topic', 'Small topic'), ['F1']);
+    const agenda = await raise(big.id, splitAgendaTitle('Harbour cranes', 'Lighthouse lamps'), ['F1']);
     expect((await ownerSays(agenda, SPLIT_NOT_NOW)).status).toBe(200);
     expect((await w.move(big.id, { to: small.id, tasks: ['F1'], agenda: agenda.id })).status).toBe(403);
   });
 
   test('the lead cannot widen the yes after it: the rewrite of the answered agenda is refused and the larger split stays refused', async () => {
     const w = await world();
-    const big = await topicOf('Big topic');
-    const small = await topicOf('Small topic');
-    const other = await topicOf('Other topic');
+    const big = await topicOf('Orchard fences');
+    const small = await topicOf('Mill wheels');
+    const other = await topicOf('Bakery ovens');
     for (const id of ['F1', 'F2', 'F3']) await w.put(task(id, big.id));
-    const title = splitAgendaTitle('Big topic', 'Small topic');
+    const title = splitAgendaTitle('Orchard fences', 'Mill wheels');
     const agenda = await raise(big.id, title, ['F1']);
     expect((await ownerSays(agenda, SPLIT_YES)).status).toBe(200);
     const answered = await readAgenda(agenda.id);
     // More tasks, and another target, written over the owner's yes with the same rounds: Asks takes none of it.
     const widened = await rewrite(
       answered,
-      agendaBody(big.id, splitAgendaTitle('Big topic', 'Other topic'), ['F1', 'F2', 'F3']),
+      agendaBody(big.id, splitAgendaTitle('Orchard fences', 'Bakery ovens'), ['F1', 'F2', 'F3']),
     );
     expect([widened.status, widened.body]).toEqual([409, expect.stringContaining('add a round to change it')]);
     expect((await rewrite(answered, agendaBody(big.id, title, ['F1', 'F2', 'F3']))).status, 'tasks alone').toBe(409);
@@ -166,14 +181,22 @@ describe('the split gate over Asks’ real agendas', () => {
 
   test('a write that ADDS the next round reopens the agenda: the gate refuses until the owner answers again', async () => {
     const w = await world();
-    const big = await topicOf('Big topic');
-    const small = await topicOf('Small topic');
+    const big = await topicOf('Canal locks');
+    const small = await topicOf('Window glass');
     for (const id of ['F1', 'F2']) await w.put(task(id, big.id));
-    const title = splitAgendaTitle('Big topic', 'Small topic');
+    const title = splitAgendaTitle('Canal locks', 'Window glass');
     const agenda = await raise(big.id, title, ['F1']);
     expect((await ownerSays(agenda, SPLIT_YES)).status).toBe(200);
     const answered = await readAgenda(agenda.id);
-    const next = [...FIRST_ROUND, { action: choice(SPLIT_YES), after: 'Then F2 moves too.' }];
+    // a second question the owner has not been asked yet (the same question with the same options is "already answered")
+    const again = {
+      ...choice(SPLIT_YES),
+      options: [
+        { id: SPLIT_YES, label: 'Split now' },
+        { id: SPLIT_NOT_NOW, label: 'Wait' },
+      ],
+    };
+    const next = [...FIRST_ROUND, { action: again, after: 'Then F2 moves too.' }];
     const added = await rewrite(answered, agendaBody(big.id, title, ['F1', 'F2'], next));
     expect([added.status, added.body]).toEqual([200, expect.any(String)]);
     // The first yes was to F1 alone; the agenda now waits on the owner again, so nothing moves on it.

@@ -72,7 +72,7 @@ describe('current-state sign-in reconciliation', () => {
     await w.boot().retry();
     expect(w.store.asks.size).toBe(1);
     expect(w.open()[0]?.full.title).toBe('Sign in again: linear');
-    expect(w.open()[0]?.full.why).toContain('no sign-in is held');
+    expect(w.open()[0]?.full.why).toContain('no sign-in held');
     expect(Object.values(w.file().open)).toEqual(['A1']);
   });
 
@@ -162,7 +162,7 @@ describe('current-state sign-in reconciliation', () => {
     w.desired([{ ...need, server: 'proj:x' }]);
     await w.boot().retry();
     expect(w.open().find(ask => ask.full.id === 'A2')?.full.title).not.toContain('\n');
-    expect(w.open().find(ask => ask.full.id === 'A2')?.full.title.length).toBeLessThanOrEqual(135);
+    expect(w.open().find(ask => ask.full.id === 'A2')?.full.title.length).toBeLessThanOrEqual(50);
     w.desired([]);
     await w.boot().retry();
     expect(w.open().map(ask => String(ask.full.id))).toEqual(['A1']);

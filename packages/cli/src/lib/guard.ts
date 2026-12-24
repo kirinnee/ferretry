@@ -108,6 +108,8 @@ export class PluginPausedError extends ShellError {
     readonly plugin: string,
     readonly reason: Extract<GuardVerdict, { ok: false }>['reason'],
     message: string,
+    /** Whether the block means ANOTHER BUILD than this fy's (see {@link otherBuildOf}); a package turned off is a choice. */
+    readonly otherBuild = false,
   ) {
     super(message, EXIT.unavailable);
     this.name = 'PluginPausedError';

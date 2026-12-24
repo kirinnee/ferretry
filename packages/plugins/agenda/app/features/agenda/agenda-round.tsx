@@ -1,71 +1,174 @@
 /**
- * THE ROUND OF AN AGENDA ASK ON ITS PAGE (E3' fix 2): the agenda's own words (premise, where we are, the tasks it links), the
- * current action — each option as one button, the recommended one marked with the writer's reason — and what happens after the
- * reply. Generic: it draws any agenda round whoever raised it. A form round is not drawn here (its fields are answered with
- * `fy topic agenda answer`); the page says so rather than showing buttons that would send nothing.
+ * THE ROUND OF AN AGENDA ASK ON ITS PAGE (E3' fix 2): the agenda's own words (premise, context, where we are, the tasks it links)
+ * and the choices its current action offers. Generic: it reads any agenda round whoever raised it. The page draws both in the same
+ * parts as a plain ask (`ask-section.tsx`, `ask-need.tsx`), so an agenda looks like every other thing the owner is asked. A form
+ * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { Button, RendererView, WorkProse } from '../../shell.ts';
+import { itemPageOf, partShown } from '../../lib/item-page.ts';
+import { isLong } from '../../lib/ask-view.ts';
+import { RendererView } from '../../shell.ts';
+import type { FormReply } from '../../lib/form-values.ts';
+import { AskForm } from './ask-form.tsx';
+import type { AskChoice } from './ask-need.tsx';
+import { AskSection } from './ask-section.tsx';
+import { squash } from '../../lib/ask-view.ts';
 
-type Read =
+export type RoundRead =
   | { readonly kind: 'reading' }
-  | { readonly kind: 'ready'; readonly round: AgendaRound }
-  | { readonly kind: 'failed' };
+  | {
+      readonly kind: 'ready';
+      readonly round: AgendaRound;
+      /** The last good read is kept while a later read failed: the page says so and offers `retry`. */
+      readonly lost?: true;
+      readonly retry?: () => void;
+    }
+  | { readonly kind: 'failed'; readonly retry?: () => void };
 
 /** Reads the agenda's round; `again` changes to read it afresh (after an answer, or when the row says it moved). */
-export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: boolean, again: string): Read {
-  const [read, setRead] = useState<Read>({ kind: 'reading' });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is the re-read signal
+export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: boolean, again: string): RoundRead {
+  const [read, setRead] = useState<RoundRead>({ kind: 'reading' });
+  const [tries, setTries] = useState(0);
+  const retry = useCallback(() => setTries(count => count + 1), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` and `tries` are the re-read signals
   useEffect(() => {
     if (!enabled) return;
     let live = true;
+    // One lost read never takes the item off the page: the last good round of THIS ask stays, with a line and a way to try again.
+    const failed = (): void =>
+      setRead(held =>
+        held.kind === 'ready' && held.round.id === id
+          ? { kind: 'ready', round: held.round, lost: true, retry }
+          : { kind: 'failed', retry },
+      );
     readAgendaRound(runtime.client, id).then(
-      round => live && setRead(round === undefined ? { kind: 'failed' } : { kind: 'ready', round }),
-      () => live && setRead({ kind: 'failed' }),
+      round => live && (round === undefined ? failed() : setRead({ kind: 'ready', round })),
+      () => live && failed(),
     );
     return () => {
       live = false;
     };
-  }, [runtime, id, enabled, again]);
+  }, [runtime, id, enabled, again, tries, retry]);
   return read;
 }
 
-interface AgendaRoundViewProps {
+/** Whether the owner can answer the round now. */
+export const roundIsOpen = (round: AgendaRound): boolean => round.state === 'open' && round.answering !== true;
+
+/** The round's choices as the buttons of "What I need from you"; none for a form (or a round with no action of the owner's). */
+export const roundChoices = (round: AgendaRound, reply: (reply: AgendaRoundReply) => void): readonly AskChoice[] => {
+  const { action } = round;
+  if (action.type === 'choice')
+    return action.options.map(option => ({
+      key: option.id,
+      label: option.label,
+      detail: option.detail,
+      recommended: option.id === action.recommended,
+      onPress: () => reply({ type: 'choice', choice: option.id }),
+    }));
+  if (action.type === 'got-it') return [{ key: 'got-it', label: 'Got it', onPress: () => reply({ type: 'got-it' }) }];
+  if (action.type === 'later') return [{ key: 'later', label: 'Later', onPress: () => reply({ type: 'later' }) }];
+  return [];
+};
+
+/** The fields of a form round, answered where they are asked; nothing for any other round. Its picks are kept per daemon and ask. */
+export function AgendaRoundForm({
+  round,
+  owner,
+  daemon,
+  disabled,
+  sending,
+  wordsStay,
+  taken,
+  onSend,
+}: {
+  readonly round: AgendaRound;
+  /** What the page keeps its words beside (the device's store). */
+  readonly owner: object;
+  readonly daemon: string;
+  readonly disabled: boolean;
+  readonly sending: boolean;
+  readonly wordsStay: boolean;
+  /** The answer was accepted: the kept picks are let go. */
+  readonly taken: boolean;
+  readonly onSend: (reply: FormReply) => void;
+}) {
+  const { action } = round;
+  if (action.type !== 'form') return null;
+  // One slot a ROUND (its place in the thread), never one an ask: a raiser that adds a next round of the same shape must find a blank form,
+  // while a rewrite of the SAME round keeps its slot (and `restoreDraft` keeps the answers of the fields that did not change).
+  const slot = `${daemon}/${round.id}/form/${round.agenda.rounds.length}`;
+  return (
+    <AskForm
+      disabled={disabled}
+      fields={action.fields}
+      key={slot}
+      keptKey={slot}
+      onSend={onSend}
+      owner={owner}
+      sending={sending}
+      taken={taken}
+      wordsStay={wordsStay}
+    />
+  );
+}
+
+/** What an agenda says before it asks: what it is about, the background, where we are and the tasks it is about. */
+export function AgendaRoundWords({
+  id,
+  daemon,
+  round,
+  onAsk,
+}: {
   readonly id: string;
   /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
   readonly daemon: string;
-  readonly read: Read;
-  /** The answer cannot be sent right now (one is on its way, or was sent). */
-  readonly disabled: boolean;
-  /** The button whose answer is IN FLIGHT: `null` when none is (a refused press is not busy, it can be pressed again). */
-  readonly pressed: string | null;
-  readonly onChoose: (round: AgendaRound, reply: AgendaRoundReply) => void;
-}
-
-export function AgendaRoundView({ id, daemon, read, disabled, pressed, onChoose }: AgendaRoundViewProps) {
-  if (read.kind === 'reading') return <p role="status">Reading…</p>;
-  if (read.kind === 'failed') return <p className="fy-ask-page__error">Couldn’t read this agenda’s round.</p>;
-  const { round } = read;
-  const { agenda, action } = round;
-  const after = agenda.rounds.at(-1)?.after;
-  const open = round.state === 'open' && round.answering !== true;
+  readonly round: AgendaRound;
+  readonly onAsk?: ((label: string, text: string) => void) | undefined;
+}) {
+  const { agenda } = round;
+  // An item (a round with a page) says what it leaves out in ONE place (`partShown`); its plain `context` only repeats the need and the tabs the
+  // item draws itself, so it is never drawn here. A round with no page is drawn exactly as before.
+  const page = itemPageOf(round);
   return (
-    <section aria-label="Agenda" className="fy-ask-page__section" data-agenda-round="" data-agenda-action={action.type}>
-      <WorkProse docKey={`agenda:${id}:premise`} text={agenda.premise} />
-      <p className="fy-ask-page__label">Where we are</p>
-      <WorkProse docKey={`agenda:${id}:where`} text={agenda.whereWeAre} />
-      {agenda.context === '' ? null : (
+    <div className="fy-ask-parts" data-agenda-round="" data-agenda-action={round.action.type}>
+      {partShown(page, 'about') ? (
+        <AskSection
+          docKey={`agenda:${id}:premise`}
+          label="What this is about"
+          onAsk={onAsk}
+          part="about"
+          text={agenda.premise}
+        />
+      ) : null}
+      {agenda.context.trim() === '' || page !== undefined ? null : (
         <div data-agenda-context="">
-          <p className="fy-ask-page__label">What it is for</p>
-          <WorkProse docKey={`agenda:${id}:context`} text={agenda.context} />
+          <AskSection
+            docKey={`agenda:${id}:context`}
+            label="Background"
+            onAsk={onAsk}
+            part="background"
+            shut={isLong(agenda.context)}
+            text={agenda.context}
+          />
         </div>
       )}
+      {/* The daemon copies the premise here for every machine request: said once, not twice. */}
+      {partShown(page, 'where') && squash(agenda.whereWeAre) !== squash(agenda.premise) ? (
+        <AskSection
+          docKey={`agenda:${id}:where`}
+          label="Where we are"
+          onAsk={onAsk}
+          part="where"
+          text={agenda.whereWeAre}
+        />
+      ) : null}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
-          <span className="fy-ask-page__label">About </span>
+          <span className="fy-ask-part__label">Tasks</span>
           {agenda.links.tasks.map(task => (
             <span key={task}>
               <RendererView daemon={daemon} fallback={`&${task}`} rendererKey="reference:&" value={{ id: task }} />{' '}
@@ -73,64 +176,6 @@ export function AgendaRoundView({ id, daemon, read, disabled, pressed, onChoose 
           ))}
         </div>
       )}
-      {action.type === 'choice' ? (
-        <>
-          <p className="fy-ask-page__label">Your choice</p>
-          <div className="fy-ask-page__answers" data-agenda-choices="">
-            {action.options.map(option => (
-              <Button
-                busy={pressed === option.id}
-                data-primary={option.id === action.recommended ? '' : undefined}
-                data-recommended={option.id === action.recommended ? '' : undefined}
-                disabled={disabled || !open}
-                key={option.id}
-                onClick={() => onChoose(round, { type: 'choice', choice: option.id })}
-                type="button"
-              >
-                {option.label}
-                {option.id === action.recommended ? ' (recommended)' : ''}
-              </Button>
-            ))}
-          </div>
-          <ul className="fy-ask-page__details" data-agenda-details="">
-            {action.options
-              .filter(option => option.detail !== undefined)
-              .map(option => (
-                <li key={option.id}>
-                  <strong>{option.label}:</strong> {option.detail}
-                </li>
-              ))}
-          </ul>
-          <p data-agenda-why="">Why we recommend it: {action.why}</p>
-        </>
-      ) : action.type === 'got-it' ? (
-        <div className="fy-ask-page__answers">
-          <Button
-            busy={pressed === 'got-it'}
-            data-primary=""
-            disabled={disabled || !open}
-            onClick={() => onChoose(round, { type: 'got-it' })}
-            type="button"
-          >
-            Got it
-          </Button>
-        </div>
-      ) : action.type === 'later' ? (
-        <div className="fy-ask-page__answers">
-          <Button
-            busy={pressed === 'later'}
-            data-primary=""
-            disabled={disabled || !open}
-            onClick={() => onChoose(round, { type: 'later' })}
-            type="button"
-          >
-            Later
-          </Button>
-        </div>
-      ) : action.type === 'form' ? (
-        <p data-agenda-form="">This agenda takes a form: answer it with fy topic agenda answer {id}.</p>
-      ) : null}
-      {after === undefined ? null : <p data-agenda-after="">After you reply: {after}</p>}
-    </section>
+    </div>
   );
 }

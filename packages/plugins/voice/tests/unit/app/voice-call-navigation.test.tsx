@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { ScreenHrefProvider } from '@ferretry/app';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import {
@@ -75,11 +76,46 @@ const rig = () => {
   const socket: PluginSocket = { send: frame => void sent.push(frame), close: code => void closes.push(code) };
   /** The machine's next answers about its speech, in order; after them it is ready. A promise holds its asker. */
   const engine: Promise<string>[] = [];
+  /** What the machine says of each ferret (`GET /v1/ferrets/:ferretId`); a ferret not listed is one it cannot read. */
+  const ferrets = new Map<string, Record<string, unknown>>();
+  const changes = new Set<(change: { ferret: string; generation: number }) => void>();
+  /** What the page asked for ferret reads: whether each was quiet, and the ones held open until their signal aborts. */
+  const nameReads = { quiet: [] as boolean[], hold: false, parked: 0, started: 0, release: [] as (() => void)[] };
   const client = {
-    call: async (route: string) => {
+    call: async (
+      route: string,
+      request?: { params?: Record<string, string>; quiet?: boolean; signal?: AbortSignal },
+    ) => {
+      if (route === 'GET /v1/ferrets/:ferretId') {
+        nameReads.quiet.push(request?.quiet === true);
+        if (nameReads.hold) {
+          nameReads.parked += 1;
+          nameReads.started += 1;
+          await new Promise<void>((resolve, reject) => {
+            nameReads.release.push(() => {
+              nameReads.parked -= 1;
+              resolve();
+            });
+            request?.signal?.addEventListener('abort', () => {
+              nameReads.parked -= 1;
+              reject(new Error('aborted'));
+            });
+          });
+        }
+        const facts = ferrets.get(request?.params?.['ferretId'] ?? '');
+        if (facts === undefined) throw new Error('no such ferret');
+        return facts;
+      }
       if (route !== 'GET /v1/voice/engine') return {};
       const state = await (engine.shift() ?? 'ready');
       return { state, machine: 'desk', label: 'Speech', sizeBytes: 1, doneBytes: 1, loaded: true };
+    },
+    subscribe: (event: unknown, handler: (change: { ferret: string; generation: number }) => void) => {
+      if (event !== FerretsChanged) return () => undefined;
+      changes.add(handler);
+      return () => {
+        changes.delete(handler);
+      };
     },
     socket: (route: string, _params: unknown, given: PluginSocketListeners) => {
       expect(route).toBe(VOICE_STREAM_ROUTE);
@@ -150,6 +186,22 @@ const rig = () => {
   return {
     app,
     board,
+    ferrets,
+    /** How many listeners are following a ferret's changes now. */
+    nameReads,
+    following: () => changes.size,
+    /** The machine cannot read the ferret just now, and says it changed. */
+    unreadable: (ferret: string) =>
+      interact(() => {
+        ferrets.delete(ferret);
+        for (const handler of [...changes]) handler({ ferret, generation: 3 });
+      }),
+    /** The machine says the ferret changed (a rename), with its new facts. */
+    changed: (ferret: string, facts: Record<string, unknown>) =>
+      interact(() => {
+        ferrets.set(ferret, facts);
+        for (const handler of [...changes]) handler({ ferret, generation: 2 });
+      }),
     store: board.voiceMode,
     synth,
     reader,
@@ -193,11 +245,12 @@ const click = async (selector: string): Promise<void> => {
 
 const history = [row('u1', 'user', 'fix it', 0), row('a1', 'assistant', '<voice>On it.</voice>', 100)];
 
-/** A call with ferret A, locked to the person's voice, its chat on screen. */
-const onCall = async () => {
+/** A call with ferret A (or `ferret`, with what the machine says of it), locked to the person's voice, its chat on screen. */
+const onCall = async (ferret = A, facts?: Record<string, unknown>) => {
   const r = rig();
-  mounted = await mount(r.app(A));
-  await interact(() => r.store.start(A, 'desk'));
+  if (facts !== undefined) r.ferrets.set(ferret, facts);
+  mounted = await mount(r.app(ferret));
+  await interact(() => r.store.start(ferret, 'desk'));
   await interact(() => r.listeners().onOpen?.());
   await interact(() => r.listeners().onFrame(unit({ speaker: { lock: 'locked' } })));
   await r.chat(history);
@@ -819,5 +872,207 @@ describe('the call bar: every refused turn, its 6 s, its press, and a dropped co
     await fail();
     await settle();
     expect(q('[data-call-bar-note="outcome"]')).not.toBeNull();
+  });
+});
+
+/**
+ * THE CALL SAYS WHO IT IS WITH, NOT THE ID (owner, 2026-12-22: the bar read "Mwbn0003-5e55c4ee" on every call).
+ *
+ * Teammate first (the callsign), then the task's name, then the id as it is; one name for the bar, the question before a
+ * second call, the lock-screen words and the screen reader, kept on the call board so a page that never loaded that chat
+ * still has it, and following a rename.
+ */
+describe('the call names the ferret, not its id', () => {
+  const REAL = 'mwbn0003-5e55c4ee';
+  const JAYDIN = { name: 'jaydin', title: 'Fix the call bar', state: 'working' };
+  const namesIn = (root: Element | null): string[] =>
+    [...(root?.querySelectorAll('[aria-label]') ?? [])].map(node => node.getAttribute('aria-label') ?? '');
+
+  test('the bar, drawn on a page with no chat, says the callsign and every spoken label says it too', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await mounted?.render(r.app(null));
+    await settle();
+    expect(q('.fy-call-bar__name')?.textContent).toBe('Jaydin');
+    expect(q(`[data-call-bar="${REAL}"]`)?.getAttribute('aria-label')).toBe('Voice call with Jaydin');
+    expect(q('[data-call-bar-back]')?.getAttribute('aria-label')).toBe('Back to the call with Jaydin');
+    expect(namesIn(q(`[data-call-bar="${REAL}"]`)).join('|')).not.toContain(REAL);
+    expect(mounted?.container.textContent).not.toContain('Mwbn0003');
+  });
+
+  test('a ferret with no callsign is named by its task', async () => {
+    const r = await onCall(REAL, { name: REAL, title: 'Fix the call bar', unnamed: true });
+    await mounted?.render(r.app(null));
+    await settle();
+    expect(q('.fy-call-bar__name')?.textContent).toBe('Fix the call bar');
+  });
+
+  test('a ferret the machine cannot read is named by its id as it is', async () => {
+    const r = await onCall(REAL);
+    await mounted?.render(r.app(null));
+    await settle();
+    expect(q('.fy-call-bar__name')?.textContent).toBe(REAL);
+  });
+
+  test('a rename moves the bar, and the lock-screen words, to the new name', async () => {
+    const shown: unknown[] = [];
+    const cleared: string[] = [];
+    const session = {
+      metadata: null as unknown,
+      playbackState: 'none',
+      setActionHandler: (action: string, handler: unknown) =>
+        void (handler === null ? cleared.push(action) : undefined),
+    };
+    Object.defineProperty(session, 'metadata', {
+      get: () => shown.at(-1) ?? null,
+      set: (value: unknown) => void shown.push(value),
+    });
+    class Metadata {
+      constructor(readonly init: { artist: string }) {}
+    }
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true });
+    (globalThis as { MediaMetadata?: unknown }).MediaMetadata = Metadata;
+    try {
+      const r = await onCall(REAL, JAYDIN);
+      await mounted?.render(r.app(null));
+      await settle();
+      const artists = (): unknown[] => shown.map(value => (value as Metadata | null)?.init?.artist);
+      expect(artists()).toContain('Jaydin');
+      expect(artists()).not.toContain('Mwbn0003-5e55c4ee');
+      await r.changed(REAL, { ...JAYDIN, name: 'sora' });
+      await settle();
+      expect(q('.fy-call-bar__name')?.textContent).toBe('Sora');
+      expect(artists().at(-1)).toBe('Sora');
+      // Only the words moved: the controls were never let go, so the sound they hold was not either.
+      expect(cleared).toEqual([]);
+    } finally {
+      Reflect.deleteProperty(navigator, 'mediaSession');
+      Reflect.deleteProperty(globalThis, 'MediaMetadata');
+    }
+  });
+
+  test('the question before a second call names the call that is on', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await mounted?.render(r.app(B));
+    await settle();
+    await click('[data-voice-mode-start]');
+    expect(document.querySelector('[data-call-ask]')?.textContent).toContain('You are on a call with Jaydin.');
+    await click('[data-call-ask-cancel]');
+  });
+
+  test('a call that ended on its own still says whom it was with', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await r.gone();
+    await mounted?.render(r.app(null));
+    await settle();
+    expect(q(`[data-call-ended="${REAL}"] .fy-call-bar__name`)?.textContent).toBe('Jaydin');
+    expect(q(`[data-call-ended="${REAL}"]`)?.getAttribute('aria-label')).toBe('Voice call with Jaydin ended');
+  });
+});
+
+/**
+ * END CALL IS RED, AND NOT LIKE MUTE (owner, 2026-12-22: while Muted the microphone and the hang-up icon look alike, and a
+ * wrong tap ends the call). The bar's own `color: var(--err)` lost to the ghost button's rule at the same weight, so the
+ * hang-up drew grey in every state. It is the design system's filled red button, which no theme-pack rule turns grey.
+ */
+describe('End call in the call bar', () => {
+  test('is the filled red button in every state, and Mute never is', async () => {
+    const r = await onCall();
+    await mounted?.render(r.app(null));
+    await settle();
+    const variant = (selector: string): string | null | undefined => q(selector)?.getAttribute('data-variant');
+    expect(variant('[data-call-bar-end]')).toBe('destructive');
+    expect(variant('[data-call-bar-mute]')).not.toBe('destructive');
+    await click('[data-call-bar-mute]');
+    expect(q('.fy-call-bar__state')?.textContent).toBe('Muted');
+    expect(variant('[data-call-bar-end]')).toBe('destructive');
+    expect(q('[data-call-bar-end]')?.getAttribute('aria-label')).toBe('End call');
+    expect(q('[data-call-bar-end]')?.getAttribute('aria-pressed')).toBeNull();
+  });
+});
+
+describe('the call keeps its name current', () => {
+  const REAL = 'mwbn0003-5e55c4ee';
+  const JAYDIN = { name: 'jaydin', title: 'Fix the call bar', state: 'working' };
+
+  test('the question before a second call follows a rename while it is open', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await mounted?.render(r.app(B));
+    await settle();
+    await click('[data-voice-mode-start]');
+    expect(document.querySelector('[data-call-ask]')?.textContent).toContain('Jaydin');
+    await r.changed(REAL, { ...JAYDIN, name: 'sora' });
+    await settle();
+    expect(document.querySelector('[data-call-ask]')?.textContent).toContain('You are on a call with Sora.');
+    await click('[data-call-ask-cancel]');
+  });
+
+  test('a refresh that fails keeps the name, and the next poll mends it', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await mounted?.render(r.app(null));
+    await settle();
+    await r.unreadable(REAL);
+    await settle();
+    expect(q('.fy-call-bar__name')?.textContent).toBe('Jaydin');
+    // It was renamed while the machine could not be read, and no event followed.
+    r.ferrets.set(REAL, { ...JAYDIN, name: 'sora' });
+    await clockWait(30_000);
+    await settle();
+    expect(q('.fy-call-bar__name')?.textContent).toBe('Sora');
+  });
+
+  test('stops following when the call ends', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    expect(r.following()).toBe(1);
+    await interact(() => r.store.end(REAL));
+    await settle();
+    expect(r.following()).toBe(0);
+  });
+});
+
+describe('the call’s name reads are the page’s own', () => {
+  const REAL = 'mwbn0003-5e55c4ee';
+  const JAYDIN = { name: 'jaydin', title: 'Fix the call bar', state: 'working' };
+
+  test('every one is quiet, so a step-up is never raised for it', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await r.changed(REAL, JAYDIN);
+    await clockWait(30_000);
+    expect(r.nameReads.quiet.length).toBeGreaterThanOrEqual(3);
+    expect(r.nameReads.quiet.every(Boolean)).toBe(true);
+  });
+
+  test('a read parked behind a wait is one only, and ending the call cancels it', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    r.nameReads.hold = true;
+    await r.changed(REAL, JAYDIN);
+    await clockWait(120_000);
+    expect(r.nameReads.started).toBe(1);
+    expect(r.nameReads.parked).toBe(1);
+    await interact(() => r.store.end(REAL));
+    await settle();
+    expect(r.nameReads.parked).toBe(0);
+    await clockWait(120_000);
+    expect(r.nameReads.started).toBe(1);
+  });
+});
+
+describe('a name read that outlives its follower', () => {
+  const REAL = 'mwbn0003-5e55c4ee';
+  test('still names the ended bar: a cancelled newer read never blocks an older one that finishes', async () => {
+    const r = rig();
+    r.ferrets.set(REAL, { name: 'jaydin', title: 'Fix the call bar', state: 'working' });
+    r.nameReads.hold = true;
+    mounted = await mount(r.app(REAL));
+    await interact(() => r.store.start(REAL, 'desk'));
+    await settle();
+    expect(r.nameReads.parked).toBe(2);
+    await mounted.render(r.app(null));
+    await interact(() => r.store.end(REAL, 'The machine went away.'));
+    await settle();
+    // The follower's own read was cancelled; the page's first read is still out.
+    expect(r.nameReads.parked).toBe(1);
+    await interact(() => r.nameReads.release[0]?.());
+    await settle();
+    expect(q(`[data-call-ended="${REAL}"] .fy-call-bar__name`)?.textContent).toBe('Jaydin');
   });
 });

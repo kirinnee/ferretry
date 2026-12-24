@@ -10,7 +10,8 @@
 import { z } from 'zod';
 import { signInApprovalRefOfKey } from '../../contract/sign-in-approval-keys.ts';
 import type { SignInApprovalRef } from '../../contract/wire.ts';
-import type { PhoneApproval } from '../../contract/routes/index.ts';
+import type { DeviceCode, PhoneApproval } from '../../contract/routes/index.ts';
+import { deviceCodeCardModel } from './device-code-card.ts';
 
 /** The ask list the cards are found in: the Agenda's machine-wide read (one call; `raiser` says whose each row is). */
 export const REQUEST_LIST_ROUTE = 'GET /v1/agenda/asks';
@@ -34,6 +35,7 @@ const RAISER = 'accounts';
 const RowSchema = z.looseObject({
   id: z.string().regex(/^A[1-9][0-9]*$/u),
   raiser: z.string().optional(),
+  type: z.string().optional(),
   from: z.string().optional(),
   about: z.looseObject({ ref: z.string().optional() }).optional(),
   at: z.string(),
@@ -58,13 +60,14 @@ export const raiseKeyOf = (answer: unknown): string | undefined => {
 /** The cards the modal draws; every other Accounts ask stays on the ask page. */
 export type RequestCardRef = Extract<
   SignInApprovalRef,
-  { kind: 'phone-approval' | 'recipe-proposal' | 'two-factor-seed' | 'copy-save' }
+  { kind: 'phone-approval' | 'device-code' | 'recipe-proposal' | 'two-factor-seed' | 'copy-save' }
 >;
 
 /** The card a raise key names, when it is one the modal draws. */
 export function requestCardOf(key: string | undefined): RequestCardRef | undefined {
   const ref = signInApprovalRefOfKey(key);
   return ref?.kind === 'phone-approval' ||
+    ref?.kind === 'device-code' ||
     ref?.kind === 'recipe-proposal' ||
     ref?.kind === 'two-factor-seed' ||
     ref?.kind === 'copy-save'
@@ -75,13 +78,21 @@ export function requestCardOf(key: string | undefined): RequestCardRef | undefin
 /** The heading each card carries. */
 export const REQUEST_TITLE: Readonly<Record<RequestCardRef['kind'], string>> = {
   'phone-approval': 'Approve on your phone',
+  'device-code': 'Sign-in code',
   'recipe-proposal': 'Sign-in recipe suggestion',
   'two-factor-seed': 'Save a 2FA key',
   'copy-save': 'Save a copy on an account',
 };
 
-/** A phone approval is a code that expires in seconds, like a typed one: it comes first. A recipe or a seed can wait. */
-export const requestRank = (kind: RequestCardRef['kind']): number => (kind === 'phone-approval' ? 0 : 1);
+/** The heading of a device code: the service it signs in to, when the daemon knows one ("Code for GitHub sign-in"). */
+export const deviceCodeTitle = (request: DeviceCode | undefined): string =>
+  request === undefined || request.service === 'other'
+    ? REQUEST_TITLE['device-code']
+    : `Code for ${deviceCodeCardModel(request).title}`;
+
+/** A phone approval and a device code run out within minutes, like a typed code: they come first. A recipe or a seed can wait. */
+export const requestRank = (kind: RequestCardRef['kind']): number =>
+  kind === 'phone-approval' || kind === 'device-code' ? 0 : 1;
 
 /** What a header may name. Each part is absent when no fact names it. */
 export interface RequestFacts {

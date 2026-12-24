@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { FerretId } from '@ferretry/kernel/contract';
+import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
 import {
-  compactionExtrasOf,
+  LaunchRefusal,
   type LaunchSpec,
   type Runner,
   type RunnerHandle,
@@ -11,20 +11,33 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, type Result } from '@ferretry/std';
-import { buildCodexLaunchArgv, codexCompactPrompt, codexExecChain } from '../../lib/index.ts';
+import { buildCodexLaunchArgv, CODEX_COMPACT_PROMPT_FILE, codexExecChain } from '../../lib/index.ts';
 import {
   appServerSocketPath,
-  protocolPaneCommand,
+  protocolPaneScript,
   protocolWorkspaceArguments,
   remoteAddress,
+  shellQuote,
 } from '../../lib/app-server/launch.ts';
+import {
+  APPLY_PATCH_SHIMS,
+  PANE_PATH_FOLDER_NAME,
+  applyPatchShim,
+  panePathFolder,
+  panePathLaunchPrefix,
+  panePathLines,
+  shimRefusal,
+} from '../../lib/pane-path.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
+import { providerFlags } from '../../lib/provider-flags.ts';
+import type { CodexLoginProvider } from '@ferretry/plugin-logins/contract';
 import {
   finishLaunchSettings,
   mcpPartsForSettings,
   omittedMcpNames,
   settingsDocument,
   settingsFlags,
+  settingsNamePath,
   settingsForLaunch,
 } from '../../lib/settings.ts';
 import type { CodexLaunchSettingsRecord, HarnessConfig, SettingsItem } from '../../../contract/index.ts';
@@ -39,6 +52,7 @@ import { codexSignalArguments } from '../../lib/signal-hook.ts';
 import { codexCorrelationArguments, codexCorrelationServerArguments } from '../../lib/transcript/rollout.ts';
 import { type CodexLaunchRollout, commitLaunchRecord, rolloutPosition } from '../launch-record.ts';
 import type { HarnessPart } from './context.ts';
+import { paneScriptWords } from './pane-script.ts';
 
 /**
  * The servers the launch decides completely (`pin`), by name, as the config each is written with. Never the reserved
@@ -56,6 +70,8 @@ export function pinnedMcpServers(
     ),
   );
 }
+
+type LoginProvider = Extract<CodexLoginProvider, { kind: 'provider' }>;
 
 /** The Vault-resolved environment a launch passes on unopened. */
 type ChildEnvironment = RunSpec['env'];
@@ -75,8 +91,119 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     uncommitted,
     ensureHome,
     poolHistory,
+    say,
     options,
   } = context;
+  /**
+   * Whether this launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`), and ONE log line that says which and
+   * why not. Only where ANOTHER `fy` lies in a usual place (file looks), never over a PATH the chosen settings name, and only when the
+   * two small `apply_patch` files could be written into the ferret's home; anything else leaves the launch byte for byte as it was.
+   * What only the pane knows (a PATH that cannot be one TOML literal) is said by the pane.
+   */
+  const pinsPath = async (
+    spec: LaunchSpec,
+    executable: string,
+    items: ReadonlyMap<string, SettingsItem>,
+    permissionMode: HarnessConfig['permissionMode'],
+  ): Promise<boolean> => {
+    if (options.anotherFy === undefined) return false;
+    // A look that fails (it rejects, or throws at once) must never refuse a start: it means "not pinned", said once.
+    let place: string | undefined;
+    try {
+      place = await options.anotherFy.where();
+    } catch (error) {
+      kernel.log.info(
+        `Codex ferret PATH NOT pinned: the look for another fy failed (${error instanceof Error ? error.message : 'unknown'})`,
+        { ferret: spec.ferret },
+      );
+      return false;
+    }
+    if (place === undefined) {
+      kernel.log.debug('Codex ferret PATH not pinned: no other fy in a usual place', { ferret: spec.ferret });
+      return false;
+    }
+    const why = async (): Promise<string | undefined> => {
+      if (settingsNamePath(items)) return 'the chosen settings name shell_environment_policy.set.PATH';
+      // Codex looks for its sandbox helper (bwrap) on the PATH of the COMMAND; a wrapper adds its own folder AFTER the PATH was read here,
+      // so a pinned PATH can hide it. Full access has no sandbox; a program with its own bwrap beside it does not need the PATH.
+      if (permissionMode !== 'skip' && (await options.bwrapBeside?.(executable)) !== true)
+        return 'this ferret is sandboxed and no bwrap lies beside the Codex program (codex-resources/bwrap): a pinned PATH could hide the sandbox helper';
+      const refusal = shimRefusal(panePathFolder(spec.home), executable);
+      if (refusal !== undefined) return refusal;
+      try {
+        const home = await ensureHome(spec);
+        const folder = home.resolve(PANE_PATH_FOLDER_NAME);
+        if (!folder.ok) return `the folder for the shims could not be placed: ${folder.error}`;
+        await home.makeDirectory(folder.value, { mode: 0o700 });
+        for (const name of APPLY_PATCH_SHIMS) {
+          const file = home.resolve(`${PANE_PATH_FOLDER_NAME}/${name}`);
+          if (!file.ok) return `the shim ${name} could not be placed: ${file.error}`;
+          await home.writeText(file.value, applyPatchShim(executable), { mode: 0o755 });
+        }
+        return undefined;
+      } catch (error) {
+        return `the shims could not be written (${error instanceof Error ? error.message : 'unknown'})`;
+      }
+    };
+    const reason = await why();
+    if (reason === undefined)
+      kernel.log.info('Codex ferret PATH pinned: another fy lies in a usual place', { ferret: spec.ferret, place });
+    else
+      kernel.log.info(`Codex ferret PATH NOT pinned although another fy lies in a usual place: ${reason}`, {
+        ferret: spec.ferret,
+        place,
+      });
+    return reason === undefined;
+  };
+
+  /**
+   * The file with the compaction prompt `prepareHome` wrote, or nothing when it is not there: Codex does not start on a missing one, so
+   * the launch then leaves Codex's own prompt in charge and says so.
+   */
+  const compactPromptFile = async (home: RootHandle, ferret: FerretId): Promise<string | undefined> => {
+    try {
+      const file = home.resolve(CODEX_COMPACT_PROMPT_FILE);
+      if (file.ok && (await home.lstat(file.value))?.kind === 'file') return file.value;
+    } catch {
+      /* said below: a look that fails must never refuse a start */
+    }
+    say(
+      `Ferret ${ferret} starts with Codex's own compaction prompt: the file with Ferretry's is not in its Codex home.`,
+    );
+    return undefined;
+  };
+
+  /**
+   * The model provider this launch's LOGIN has of its own (a key made in the app), read ONCE per launch (a start, a resume, a revive),
+   * fresh: the argv and the launch record are both made from this one answer, so a login edited in between can never make the record
+   * say what the process does not run on. A base URL whose `{VARIABLE}` the login does not set refuses the launch in the provider's own
+   * words. A read that fails starts the ferret as a plain login would, and says so (never a value).
+   */
+  const loginProviderNow = async (spec: LaunchSpec): Promise<LoginProvider | undefined> => {
+    let provider: Awaited<ReturnType<NonNullable<typeof options.loginProvider>>>;
+    try {
+      provider = await options.loginProvider?.(spec.login, spec.runtime);
+    } catch {
+      kernel.log.info("Codex ferret starts without its login's own provider: the login could not be read", {
+        ferret: spec.ferret,
+      });
+      return undefined;
+    }
+    if (provider === undefined) return undefined;
+    if (provider.kind === 'problem') throw new LaunchRefusal(`the ferret was not started: ${provider.problem}`);
+    return provider;
+  };
+
+  /** What that provider adds to this launch beside the profile's settings (pure). */
+  const providerAdds = (
+    login: LoginProvider | undefined,
+    spec: LaunchSpec,
+    items: ReadonlyMap<string, SettingsItem>,
+  ) =>
+    login === undefined
+      ? undefined
+      : providerFlags(login, { document: settingsDocument(items), flags: settingsFlags(items) }, spec.model);
+
   /**
    * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
    * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
@@ -87,7 +214,9 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     executable: string,
     permissionMode: HarnessConfig['permissionMode'],
     sqliteHome: string,
+    promptFile: string | undefined,
     channel: LaunchChannel,
+    login: LoginProvider | undefined,
     resume?: string,
   ): Promise<readonly string[]> => {
     const items = await settingsForLaunch(context, spec);
@@ -103,12 +232,16 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     } catch {
       /* unknown capability: omit the optional hook overlay */
     }
+    const provider = providerAdds(login, spec, items);
+    const pinPath = await pinsPath(spec, executable, items, permissionMode);
+    const compactAt = spec.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
       executable,
+      ...(provider === undefined ? {} : { providerFlags: [...provider.args, ...provider.modelArgs] }),
       settingsFlags: settingsFlags(items),
       mcpServers: pinnedMcpServers(spec.parts, items),
-      compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
+      ...(promptFile === undefined ? {} : { compactPromptFile: promptFile }),
       harnessFlags: [
         ...codexPermissionArguments(permissionMode),
         ...codexFixedArguments(permissionMode, spec.folder),
@@ -124,6 +257,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       // The recorded start's fast mode, on every launch (a start, a resume, a revive all rebuild the spec from the
       // ferret's details). Unset (or priority nobody verified) passes nothing, so Codex's own tier stays in charge.
       ...(fast === undefined ? {} : { fast }),
+      ...(compactAt === undefined ? {} : { compactAt }),
       ...(channel === 'protocol' ? { remote: remoteAddress(appServerSocketPath(spec.home)) } : {}),
     });
     const workspace =
@@ -140,14 +274,26 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       `CODEX_SQLITE_HOME=${sqliteHome}`,
       // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
       ...pinnedLaunchPrefix(executable),
+      ...(pinPath && workspace === undefined ? panePathLaunchPrefix(spec.home) : []),
       ...(workspace === undefined
         ? argv
-        : protocolPaneCommand({
-            argv: workspace.argv,
-            serverArgv: argv,
-            home: spec.home,
-            serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
-          })),
+        : await paneScriptWords(
+            async () => await ensureHome(spec),
+            protocolPaneScript({
+              argv: workspace.argv,
+              serverArgv: argv,
+              home: spec.home,
+              serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
+              ...(pinPath ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home))) } : {}),
+            }),
+            why =>
+              kernel.log.warn(
+                `A Codex ferret's start script stands on its command line: its file could not be written (${why})`,
+                {
+                  ferret: spec.ferret,
+                },
+              ),
+          )),
     ];
   };
 
@@ -171,7 +317,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     const permissionMode = permissionModeNow();
     const location = await locate();
     if (location.outcome !== 'located') return err('unavailable');
-    await ensureHome(spec);
+    const home = await ensureHome(spec);
     // The pool's database folder for a pooled ferret; Codex's own default (its home) otherwise, said out loud.
     const pooledSqlite = await poolHistory(spec.ferret);
     // Read FRESH at every launch (a start, a resume, a revive): a runtime changed since the last one is followed now.
@@ -180,12 +326,16 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     // and the remote TUI refuses explicit permission overrides. Until that path can enforce the CURRENT policy
     // before accepting input, resume/revive uses the Normal TUI, which takes our explicit permission flags.
     const channel = harnessConversation === undefined ? requestedChannel : 'typed';
+    // ONE read of the login's own provider per launch: the argv and the record are made from the same answer.
+    const login = await loginProviderNow(spec);
     const argv = await command(
       spec,
       location.path,
       permissionMode,
       pooledSqlite ?? spec.home,
+      await compactPromptFile(home, spec.ferret),
       channel,
+      login,
       harnessConversation,
     );
     const execChain = codexExecChain(location.path);
@@ -204,6 +354,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       channel,
       rollout,
       launchId,
+      login,
     );
     const running =
       harnessConversation === undefined
@@ -230,8 +381,12 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     channel: LaunchChannel,
     rollout: CodexLaunchRollout | undefined,
     launchId: string,
+    login: LoginProvider | undefined,
   ): Promise<void> => {
     const items = await settingsForLaunch(context, spec);
+    // The same provider the argv was built with (its flags only: the model is a run property, left out of the fingerprint). A launch
+    // with no runtime has none to look the login up by when a later look compares, so its record carries none (never "relaunch needed" for ever).
+    const provider = spec.runtime === undefined ? undefined : providerAdds(login, spec, items);
     const settings = codexLaunchSettingsRecord(
       permissionMode,
       items,
@@ -239,6 +394,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       spec.runtime,
       sqlite,
       channel,
+      provider?.args,
     );
     // `rollout` is the proof a rollout record was written by THIS process, taken before it starts: no clock is in it.
     const record = {

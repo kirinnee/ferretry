@@ -195,6 +195,28 @@ describe('the Inbox', () => {
     expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
   });
 
+  it('offers Review, never Approve, on an approval with a card of its own: the tap opens the page and sends nothing', async () => {
+    const { root, world, opened } = await draw(
+      {
+        open: [
+          row(1, {
+            title: 'Approve 3 commands in app',
+            type: 'permission',
+            raiser: 'mcp',
+            raisedBy: 'daemon',
+            from: 'ferret-1',
+          }),
+        ],
+      },
+      'inbox',
+    );
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Review');
+    await click(root, '[data-ask="A1"] [data-row-answer]');
+    expect(opened.asks).toEqual(['ferret-1/A1']);
+    expect(world.daemon.asked.filter(each => each.route.startsWith('POST'))).toEqual([]);
+    expect(root.querySelector('[data-ask="A1"]')).not.toBeNull();
+  });
+
   it('answers in place with ONE tap: the agenda’s one answer path is called once, however often the button is pressed', async () => {
     const { root, world } = await draw({ open: OPEN }, 'inbox');
     const button = root.querySelector<HTMLElement>('[data-ask="A1"] [data-row-answer]');

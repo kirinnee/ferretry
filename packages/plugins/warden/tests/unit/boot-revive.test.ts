@@ -454,6 +454,9 @@ test('a later failed launch cause cannot erase a starting uncertainty or an alre
     expect(JSON.stringify([...w.sends.values()])).toContain(
       phase === 'starting' ? 'cannot tell whether it did' : 'missing folder',
     );
+    expect(JSON.stringify([...w.sends.values()])).toContain(
+      phase === 'starting' ? '"doubt":"start_unknown"' : '"code":"refused"',
+    );
     expect(await w.rows()).toEqual([]);
   }
 });
@@ -601,6 +604,7 @@ for (const unknown of [false, true])
       expect(JSON.stringify([...w.sends.values()])).toContain(
         unknown ? 'could not be read for 24 hours' : 'waited 24 hours',
       );
+      expect(JSON.stringify([...w.sends.values()])).toContain('"doubt":"start_unknown"');
       expect(await w.rows()).toEqual([]);
     });
 

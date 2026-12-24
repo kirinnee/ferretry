@@ -99,8 +99,8 @@ describe('the step back, through the runner', () => {
     expect(r.fakes.notes.filter(note => note.startsWith('Stepped back after round 3'))).toEqual([
       `Stepped back after round 3: redesign, invariant: ${INVARIANT}`,
     ]);
-    // No Inbox question: the owner sees it on the card, and the breaker did not trip.
-    expect(r.fakes.asked.size).toBe(0);
+    // No trip and no item for the owner: he sees it on the card, and the breaker did not trip.
+    expect(r.fakes.staged).toEqual([]);
     expect((await r.run())?.state).toBe('active');
     await r.ticks(1);
     const fixer = r.fakes.started.find(each => each.requestId === 'round:F12:4:fixer');
@@ -146,7 +146,7 @@ describe('the step back, through the runner', () => {
     await r.ticks(2);
     expect((await r.round(3))?.missed).toBe(true);
     expect((await r.round(3))?.state).toBe('closed');
-    expect(r.fakes.asked.size).toBe(0);
+    expect(r.fakes.staged).toEqual([]);
     await r.ticks(1);
     expect(r.fakes.started.at(-1)?.requestId).toBe('round:F12:4:fixer');
     expect(r.fakes.started.at(-1)?.prompt.startsWith('THE DESIGN REVIEW DECIDED')).toBe(false);

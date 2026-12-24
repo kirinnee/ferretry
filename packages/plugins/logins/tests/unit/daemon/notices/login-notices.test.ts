@@ -121,7 +121,8 @@ describe('the ended notice', () => {
     await w.notices.reconcile();
     const items = await w.items();
     expect(items).toHaveLength(1);
-    expect(items[0]?.title).toBe('claude-4 needs signing in again · 2 ferrets waiting');
+    expect(items[0]?.title).toBe('claude-4 needs signing in again');
+    expect(items[0]?.why).toBe('Sign it in again in Settings › Logins. 2 ferrets are waiting for it.');
     expect(items[0]?.key).toBe(endedEntry('claude-4', 3));
     expect(items[0]?.key.startsWith('logins.')).toBe(true);
     expect(items[0]?.urgency).toBe(2);
@@ -137,7 +138,7 @@ describe('the ended notice', () => {
     const items = await w.items();
     expect(items).toHaveLength(1);
     expect(items[0]?.id).toBe(first?.id as AskId);
-    expect(items[0]?.title).toBe('claude-4 needs signing in again · 2 ferrets waiting');
+    expect(items[0]?.why).toContain('2 ferrets are waiting for it');
   });
 
   it('writes nothing when a pass changes nothing', async () => {
@@ -153,6 +154,7 @@ describe('the ended notice', () => {
     const w = world([dead({ waiting: undefined })]);
     await w.notices.reconcile();
     expect((await w.items())[0]?.title).toBe('claude-4 needs signing in again');
+    expect((await w.items())[0]?.why).toBe('Sign it in again in Settings › Logins.');
   });
 
   it('uses the label when the login has one', async () => {
@@ -161,7 +163,7 @@ describe('the ended notice', () => {
     expect((await w.items())[0]?.title).toBe('Work Claude needs signing in again');
   });
 
-  it('closes on restore, saying how many resumed', async () => {
+  it('closes on restore, saying how many waited and that they go on from their chat, never by themselves', async () => {
     const w = world([dead()]);
     await w.notices.reconcile();
     w.set([alive()]);
@@ -170,7 +172,8 @@ describe('the ended notice', () => {
     expect(await w.items()).toHaveLength(0);
     const closed = await w.items('closed');
     expect(closed).toHaveLength(1);
-    expect(closed[0]?.title).toBe('claude-4 is signed in again · 2 ferrets resumed');
+    expect(closed[0]?.title).toBe('claude-4 is signed in again');
+    expect(closed[0]?.why).toBe('2 ferrets waited for it. Open their chats and press Go on, or send a message.');
   });
 
   it('a second death after a restore is a new sign-in number and so a new item', async () => {
@@ -258,7 +261,8 @@ describe('the reminders', () => {
     const items = await w.items();
     expect(items).toHaveLength(1);
     expect(items[0]?.type).toBe('notice');
-    expect(items[0]?.title).toContain("claude-4's sign-in is expected to end around Mon, Jan 4, 2027");
+    expect(items[0]?.title).toBe("claude-4's sign-in ends soon");
+    expect(items[0]?.why).toContain('Sign it in again before Mon, Jan 4,');
   });
 
   it('a token login: nothing before T-14 d, one reminder at T-14 d, never a second', async () => {
@@ -269,7 +273,8 @@ describe('the reminders', () => {
     expect((await w.notices.reconcile()).reminded).toBe(1);
     w.at(T0 + 360 * DAY);
     expect((await w.notices.reconcile()).reminded).toBe(0);
-    expect((await w.items())[0]?.title).toContain('1-year token expires around');
+    expect((await w.items())[0]?.title).toBe("claude-4's token ends soon");
+    expect((await w.items())[0]?.why).toContain('Make a new token before');
   });
 
   it('a dismissed reminder is not said again', async () => {

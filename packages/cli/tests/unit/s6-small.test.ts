@@ -116,10 +116,10 @@ describe('fy login budget <login> (V-0211, F6)', () => {
     should(transport.sent.some(request => request.method !== 'GET')).equal(false);
   });
 
-  it('V-0211 should end a known login’s show line with where to see what it spent', async () => {
+  it('V-0211 should say a login with no budget has none, and point at no command that cannot answer', async () => {
     const { world: w, io } = world({ ...LOGINS, ...FILE, ...BUDGETS });
     should(await runFy(['login', 'budget', 'claude-a'], w)).equal(0);
-    should(io.stdout().trim()).equal('claude-a: no budget. What it spent: `fy login check claude-a`.');
+    should(io.stdout().trim()).equal('claude-a: no budget.');
   });
 });
 

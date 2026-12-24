@@ -4,7 +4,9 @@
  * service-worker enrolment, the device memory) comes from `lib/push-host.ts`.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { daemonOfClient, SettingGroup, useBanner } from '@ferretry/app';
+import { daemonOfClient, NeedLine, SettingGroup, useBanner, useNeeds } from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
+import { BellOff } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 import { machinesOffEverywhere } from '../../lib/machine-notifications.ts';
 import { type MachineNotification, useMachineNotification } from '../../hooks/use-machine-notification.ts';
@@ -150,4 +152,56 @@ export function NotificationsOffPanel(props: MachineNotificationsProps) {
       }
     </ForMachine>
   );
+}
+
+/** A page that is told there is nothing to say, so it does not go on waiting for this plugin. */
+function NothingToSay() {
+  useNeeds('access.notifications-off', 0);
+  return null;
+}
+
+/**
+ * The same fact as a LINE in "Needs you" on a computer's first page (`home.needs`): no device is enrolled anywhere to be pushed
+ * to. It claims no turn in the banner queue, but it respects the banner's own dismissal ("Not now" here is the banner's X
+ * there), so putting it away in either place puts it away in both. Silent exactly when the banner is: while the machine has
+ * not answered, when it refuses this device, and when some device is enrolled. A machine that could not be asked is NOT
+ * "nothing": the page is told it could not check notifications.
+ */
+function OffNeed({ daemon, notification }: { readonly daemon: string; readonly notification: MachineNotification }) {
+  const { dismissed, dismiss } = useBanner(daemon, 'notifications', false);
+  const checking = notification.rows.some(row => row.status === 'checking');
+  const off = machinesOffEverywhere(notification.rows).length > 0;
+  // A machine that could not be asked is "could not check"; one that refuses this device, or predates push, is none.
+  const failed = notification.rows.some(row => row.status === 'offline') && !notification.readRefused;
+  useNeeds(
+    'access.notifications-off',
+    checking ? undefined : failed ? { failed: 'notifications' } : dismissed || !off ? 0 : 1,
+  );
+  if (checking || dismissed || !off) return null;
+  return (
+    <NeedLine
+      icon={<BellOff size={17} />}
+      title="Notifications are off"
+      tone="quiet"
+      why="You only hear from your ferrets while Ferretry is open."
+    >
+      <Button
+        data-notifications-off-enable=""
+        disabled={notification.busy.has(daemon) || !notification.canEnrol}
+        onClick={notification.enable}
+      >
+        Turn on
+      </Button>
+      <Button data-notifications-off-dismiss="" onClick={dismiss} variant="quiet">
+        Not now
+      </Button>
+    </NeedLine>
+  );
+}
+
+/** `home.needs` › notifications-off. */
+export function NotificationsOffNeed(props: MachineNotificationsProps) {
+  const daemon = daemonOfClient(props.client);
+  if (daemon === undefined) return <NothingToSay />;
+  return <ForMachine {...props}>{notification => <OffNeed daemon={daemon} notification={notification} />}</ForMachine>;
 }

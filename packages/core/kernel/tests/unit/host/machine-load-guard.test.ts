@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { MachineLoadGuard } from '../../../host/lib/machine-load-guard.ts';
+import type { LoopPort, MachinePressure } from '../../../contract/ports.ts';
+import { armMachineLoadGuard } from '../../../host/machine-load-guard.ts';
 
 const healthy = { loadPerCpu: 0.5, freeMemoryRatio: 0.5, daemonRssBytes: 1024 ** 3 };
 
@@ -247,6 +249,7 @@ describe('what the strain names, whichever reason wins', () => {
 describe('machine pressure: when ONLY the CPU holds starts', () => {
   const ok = { ...healthy, freeMemoryRatio: 0.5 };
   const fine = 0.5; // free disk fraction
+  const busy = { ...ok, loadPerCpu: 4 };
   const sample = (pressure: Parameters<MachineLoadGuard['sample']>[2], lag = 0, ...disk: [] | [number | undefined]) =>
     new MachineLoadGuard().sample(0, lag, pressure, disk.length === 0 ? fine : disk[0]);
 
@@ -285,4 +288,117 @@ describe('machine pressure: when ONLY the CPU holds starts', () => {
     // memory stall now 5 % (above its 2 % reopen line): still closed, so the CPU is not alone
     expect(guard.sample(1_000, 0, { ...ok, loadPerCpu: 4, stalls: { memory: 5 } }, fine).cpuOnly).toBeUndefined();
   });
+
+  test('sustained lag at 501 ms with CPU high withholds the exception at a minute, then recovers', () => {
+    const guard = new MachineLoadGuard();
+    expect(guard.sample(0, 501, busy, fine).cpuOnly).toBe(true);
+    expect(guard.sample(59_999, 501, busy, fine).cpuOnly).toBe(true);
+    expect(guard.sample(60_000, 501, busy, fine).cpuOnly).toBeUndefined();
+    expect(guard.sample(60_001, 500, busy, fine).cpuOnly).toBe(true);
+  });
+
+  test('CPU and IO hysteresis: 25 closes, 11 stays closed, 10 opens', () => {
+    const guard = new MachineLoadGuard();
+    expect(guard.sample(0, 0, { ...busy, stalls: { io: 25 } }, fine).cpuOnly).toBeUndefined();
+    expect(guard.sample(1_000, 0, { ...busy, stalls: { io: 11 } }, fine).cpuOnly).toBeUndefined();
+    expect(guard.sample(2_000, 0, { ...busy, stalls: { io: 10 } }, fine).cpuOnly).toBe(true);
+  });
+
+  test('CPU and disk hysteresis: 4.9% closes, 5.5% stays closed, 6% opens', () => {
+    const guard = new MachineLoadGuard();
+    expect(guard.sample(0, 0, busy, 0.049).cpuOnly).toBeUndefined();
+    expect(guard.sample(1_000, 0, busy, 0.055).cpuOnly).toBeUndefined();
+    expect(guard.sample(2_000, 0, busy, 0.06).cpuOnly).toBe(true);
+  });
+
+  test.each([
+    undefined,
+    { ...busy, loadPerCpu: Number.NaN },
+    { ...busy, daemonRssBytes: Number.POSITIVE_INFINITY },
+    { ...busy, freeMemoryRatio: -1 },
+    { ...busy, freeMemoryRatio: 2 },
+    { loadPerCpu: 4, daemonRssBytes: 1 },
+  ])('a missing or invalid pressure reading forgets a previous CPU-only decision', pressure => {
+    const guard = new MachineLoadGuard();
+    expect(guard.sample(0, 0, busy, fine).cpuOnly).toBe(true);
+    expect(guard.sample(1_000, 0, pressure, fine).cpuOnly).toBeUndefined();
+    expect(guard.sample(2_000, 0, busy, fine).cpuOnly).toBe(true);
+  });
+
+  test('a lost stall signal opens it instead of leaving a stale IO hold', () => {
+    const guard = new MachineLoadGuard();
+    expect(guard.sample(0, 0, { ...busy, stalls: { io: 25 } }, fine).cpuOnly).toBeUndefined();
+    expect(guard.sample(1_000, 0, busy, fine).cpuOnly).toBe(true);
+  });
+});
+
+test('the arm logs each changed CPU-only blocker once, including changes hidden by the winning load reason', async () => {
+  let at = 0;
+  let lagObserver: ((lag: number) => void) | undefined;
+  let reading: MachinePressure | undefined = { ...healthy, loadPerCpu: 4 };
+  let disk: number | undefined = 0.5;
+  const messages: unknown[] = [];
+  const loop: Pick<LoopPort, 'observe'> = {
+    observe: fn => {
+      lagObserver = lag => fn(lag, at, () => []);
+      return () => {
+        lagObserver = undefined;
+      };
+    },
+  };
+  const guard = armMachineLoadGuard(
+    loop,
+    () => {
+      if (reading === undefined) throw new Error('unread');
+      return reading;
+    },
+    () => at,
+    {
+      info: (name, detail) => {
+        if (name === 'kernel.cpu_only_withheld') messages.push(detail);
+      },
+    },
+    async () => disk,
+  );
+  const look = async (lag = 0) => {
+    // The disk reader is asynchronous; drain its small promise chain between samples.
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    at += 1_000;
+    lagObserver?.(lag);
+  };
+  await look();
+  messages.length = 0;
+  const busy = { ...healthy, loadPerCpu: 4 };
+  const cases = [
+    { reason: 'memory', pressure: { ...busy, freeMemoryRatio: 0.04 }, lag: 0 },
+    { reason: 'daemon memory', pressure: { ...busy, daemonRssBytes: 4 * 1024 ** 3 }, lag: 0 },
+    { reason: 'lag', pressure: busy, lag: 2_001 },
+    { reason: 'memory stall', pressure: { ...busy, stalls: { memory: 10 } }, lag: 0 },
+    { reason: 'IO stall', pressure: { ...busy, stalls: { io: 25 } }, lag: 0 },
+    { reason: 'unread reading', pressure: undefined, lag: 0 },
+  ];
+  for (const each of cases) {
+    reading = each.pressure;
+    const before = messages.length;
+    await look(each.lag);
+    expect(messages.slice(before)).toEqual([{ reason: each.reason }]);
+    await look(each.lag);
+    expect(messages).toHaveLength(before + 1);
+  }
+  reading = busy;
+  disk = 0.049;
+  await look(); // completes the preceding disk read and requests the new fraction
+  await look();
+  expect(messages.at(-1)).toEqual({ reason: 'disk' });
+  const diskCount = messages.length;
+  disk = 0.055;
+  await look();
+  await look();
+  expect(messages).toHaveLength(diskCount);
+  disk = 0.06;
+  await look();
+  await look();
+  expect(guard.view().cpuOnly).toBe(true);
+  expect(messages.at(-1)).toEqual({ reason: 'none' });
+  guard.stop();
 });

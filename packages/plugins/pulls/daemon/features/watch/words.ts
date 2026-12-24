@@ -1,3 +1,4 @@
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { WatchEvent } from '../../../contract/index.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { WatchEventLine } from './events.ts';
@@ -21,8 +22,9 @@ const HEAD: Readonly<Record<WatchEvent, string>> = {
   comment: 'New comment on',
   closed: 'Closed:',
 };
-const TITLE_CAP = 200;
-const BODY_CAP = 200;
+/** What a lock screen shows: a title of at most 40 characters and a body of at most 120, each cut at a word. */
+const TITLE_CAP = 40;
+const BODY_CAP = 120;
 // A stranger's title may carry control and format characters (bidi overrides, a bell, newlines).
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
@@ -39,8 +41,8 @@ export function buzzOf(project: string, line: WatchEventLine): PullBuzz {
   const slug = `${repo.owner}/${repo.name}`;
   return {
     tag: `pr-${repo.owner}:${repo.name}-${number}`,
-    title: `${head} #${number}`.slice(0, TITLE_CAP),
-    body: cleanTitle(line.pull.title).slice(0, BODY_CAP) || slug,
+    title: clipAtWord(`${head} #${number}`, TITLE_CAP),
+    body: clipAtWord(cleanTitle(line.pull.title) || slug, BODY_CAP),
     url: `/pulls/${encodeURIComponent(project)}/${repoSegment(repo)}/${number}`,
     eventKey: `pulls:${project}:${line.key}`.slice(0, 400),
     kind: line.event === 'ciFailed' || line.event === 'ciPassed' ? 'ci' : 'pr',
@@ -69,8 +71,8 @@ export function summaryBuzzOf(project: string, lines: readonly WatchEventLine[])
   const title = cleanTitle(first.pull.title) || slug;
   return {
     tag: `pr-${repo.owner}:${repo.name}-${first.event}`,
-    title: `${lines.length} ${SUMMARY[first.event]} in ${slug}`.slice(0, TITLE_CAP),
-    body: `${title} and ${lines.length - 1} more`.slice(0, BODY_CAP),
+    title: clipAtWord(`${lines.length} ${SUMMARY[first.event]} in ${slug}`, TITLE_CAP),
+    body: `${clipAtWord(title, BODY_CAP - ` and ${lines.length - 1} more`.length)} and ${lines.length - 1} more`,
     url: `/pulls/${encodeURIComponent(project)}/${repoSegment(repo)}/${number}`,
     eventKey: `pulls:${project}:summary:${first.key}:${lines.length}`.slice(0, 400),
     kind: first.event === 'ciFailed' || first.event === 'ciPassed' ? 'ci' : 'pr',

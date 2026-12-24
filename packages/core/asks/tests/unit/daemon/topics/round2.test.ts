@@ -42,7 +42,7 @@ beforeAll(async () => {
         ? { runningOn: (id: string, watches?: readonly string[]) => board.runningOn(id, watches) }
         : { active: async () => watching }) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 
@@ -81,7 +81,10 @@ const CHOICE = {
 };
 const GOT_IT = { action: { type: 'got-it' }, after: 'Closed.' };
 const makeTopic = async (who: Parameters<typeof send>[2] = agentIn(LEAD)) =>
-  jsonBody(await send('POST', '/v1/topics', who, { topic: TOPIC })) as { id: string; etag: string };
+  jsonBody(await send('POST', '/v1/topics', who, { topic: TOPIC, newItem: { reason: 'fixture' } })) as {
+    id: string;
+    etag: string;
+  };
 const makeAgenda = async (topic: string, rounds?: unknown[], who: Parameters<typeof send>[2] = agentIn(LEAD)) => {
   const made = await send('POST', '/v1/agendas', who, { agenda: body(topic, rounds) });
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
@@ -227,10 +230,12 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
       publish: { changed: () => undefined },
       activity: (() => 'unavailable') as never,
     });
-    const route = routeDispatcher(topicRoutes(mine));
+    const route = routeDispatcher(topicRoutes(mine, undefined, false));
     const post = (method: string, path: string, payload: unknown, who: never = agentIn(LEAD) as never) =>
       route({ method, path, query: [], headers: who, body: JSON.stringify(payload) });
-    const t = jsonBody(await post('POST', '/v1/topics', { topic: TOPIC })) as { id: string };
+    const t = jsonBody(await post('POST', '/v1/topics', { topic: TOPIC, newItem: { reason: 'fixture' } })) as {
+      id: string;
+    };
     const a = jsonBody(
       await post('POST', '/v1/agendas', { agenda: body(t.id, [{ action: CHOICE, after: 'Out.' }]) }),
     ) as {
@@ -322,6 +327,45 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
     expect(jsonBody(replay)).toEqual(parked);
     const other = await answer(made.id, `${made.id}.v9`, { type: 'later' }, 'later-replay');
     expect(other.status).toBe(409);
+  });
+
+  test('only the owner Later fits every round: a lead keeps the old rule (its later must fit a round that asks for it)', async () => {
+    const topic = await makeTopic();
+    rig.leads.set(LEAD, 'f-boss');
+    const boss = agentIn('f-boss');
+    const asLead = (id: string, etag: string) =>
+      send('POST', `/v1/agendas/${id}/answer`, boss, { etag, reply: { type: 'later' } });
+    for (const round of [{ action: CHOICE, after: 'Out.' }, GOT_IT]) {
+      const made = await makeAgenda(topic.id, [round]);
+      const refused = await asLead(made.id, made.etag);
+      expect([refused.status, refused.body]).toEqual([400, expect.stringContaining('the reply is later')]);
+      // the owner, on the same round, is taken
+      expect((await answer(made.id, made.etag, { type: 'later' })).status).toBe(200);
+    }
+    const asked = await makeAgenda(topic.id, [{ action: { type: 'later' }, after: 'Back.' }]);
+    expect((await asLead(asked.id, asked.etag)).status).toBe(200);
+  });
+
+  test('Later fits every open round (the owner said so on 2026-12-23): a choice, a got-it and a form park, and the same question comes back', async () => {
+    const topic = await makeTopic();
+    const FORM = {
+      action: { type: 'form', fields: [{ id: 'region', type: 'text', label: 'Where?' }] },
+      after: 'Back.',
+    };
+    for (const round of [{ action: CHOICE, after: 'Out.' }, GOT_IT, FORM]) {
+      const made = await makeAgenda(topic.id, [round]);
+      const parked = await answer(made.id, made.etag, { type: 'later' });
+      expect(parked.status).toBe(200);
+      expect((jsonBody(parked) as { until: string }).until).toMatch(/^20/u);
+      await rig
+        .service()
+        .view('asks')
+        .ownerAction({ action: 'unsnooze', ask: made.id as never }, { requestId: `unsnooze-${made.id}`, by: 'host' });
+      // It is not used up: the round is the one question it was, and it is still open to be answered.
+      const back = await readAgenda(made.id);
+      expect(back.state).toBe('open');
+      expect(JSON.stringify((back as { action?: unknown }).action)).toContain(round.action.type);
+    }
   });
 });
 

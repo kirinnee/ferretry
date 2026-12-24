@@ -14,9 +14,11 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretId, AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
+import { StartDecide, type StartDecideInput } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import conversation from '@ferretry/plugin-conversation/daemon';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
@@ -156,8 +158,31 @@ interface Spec {
   readonly big?: { readonly size: number; readonly read: (offset: number, length: number) => Promise<Uint8Array> };
 }
 
-/** The daemon as wired, with the ferrets of `specs` on the login `work`, budgeted at $10 soft and $20 hard a day. */
-async function boot(specs: readonly Spec[]) {
+/** A plugin standing where Ferrets stands, so a test can ask `start.decide` the way a start does. */
+let ask: ((input: StartDecideInput) => Promise<{ allow: boolean; reason?: string }>) | undefined;
+const asker = implementDaemon(
+  definePlugin({
+    id: 'asker',
+    title: 'Asker',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { offers: [{ hook: StartDecide }] },
+  }),
+  {
+    build: ctx => {
+      ask = input => ctx.hooks.decide(StartDecide, input) as Promise<{ allow: boolean; reason?: string }>;
+      return {} as never;
+    },
+  },
+);
+
+/**
+ * The daemon as wired, with the ferrets of `specs` on the login `work`, budgeted at $10 soft and $20 hard a day. `reportedZone`: the
+ * zone the owner's device reported, already on disk before the first tick, as a restart finds it.
+ */
+async function boot(specs: readonly Spec[], reportedZone?: string) {
   const fake = new FakeFerrets();
   const handles = new Map<FerretId, HarnessTranscriptBytes>();
   const content = new Map<FerretId, { bytes: Uint8Array; mtimeMs: number }>();
@@ -211,16 +236,22 @@ async function boot(specs: readonly Spec[]) {
     });
   }
   const ferrets = Object.assign(fake, {
-    harness: async (id: FerretId) => ({ transcriptBytes: async () => handles.get(id) }) as never,
+    reading: async (id: FerretId) => ({ transcriptBytes: async () => handles.get(id) }) as never,
   });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(CATALOGS);
   const h = await testHost({
-    plugins: [conversation, usage],
+    plugins: reportedZone === undefined ? [conversation, usage] : [conversation, usage, asker],
     clock: fixedClock(stamp(100)),
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
     config: { 'usage.yaml': { budgets: { work: { daily: { trigger: 10, hard: 20 } } }, timeZone: 'UTC' } },
   });
+  // The owner's device reports its zone the way a browser does (the zone is read as Usage starts, so a planted file would be late).
+  if (reportedZone !== undefined)
+    await h.request('POST', '/v1/usage/time-zone', {
+      body: { timeZone: reportedZone },
+      as: { kind: 'device', holder: 'dev_owner', capabilities: ['fleet.use'] },
+    });
 
   type Standing = {
     budget: {
@@ -678,6 +709,56 @@ test('a line dated far in the future does not make the ferret free: its true req
     expect(standing?.budget.daily?.spentUsd).toBeCloseTo(2 * CLAUDE_REQUEST_USD, 2);
     expect(standing?.budget.level).toBe('over_trigger');
     expect(standing?.budget.partial).toBe(true);
+  } finally {
+    await w.h.stop();
+  }
+});
+
+// The zone the owner's device reported reaches the sentences the DAEMON writes about a held login (docs/budgets.md "How an end is
+// worded"). The budget's own zone is UTC and the device reported Los Angeles, so a sentence worded in the wrong zone reads UTC.
+const START = {
+  ferret: ferretId('new'),
+  name: 'new',
+  role: 'lead',
+  harness: 'claude-code',
+  login: 'work',
+  folder: '/work',
+  by: 'owner',
+} as unknown as StartDecideInput;
+
+test('past the SOFT limit the held phrase and the refused start say the end in the device zone, not the budget zone', async () => {
+  // Arrange: $18.30, past the $10 trigger and under the $20 hard limit (nothing is stopped, so no notice is sent).
+  const w = await boot(
+    [{ id: 'running', format: 'claude', records: claudeFile(2), state: 'working' }],
+    'America/Los_Angeles',
+  );
+  try {
+    // Act
+    const standing = await w.settle();
+
+    // Assert
+    const phrase = 'over its daily budget on this machine (its $10.00 trigger) until Sun 4:00 PM PST';
+    expect((standing?.pause as { phrase: string } | undefined)?.phrase).toBe(phrase);
+    expect(await ask?.(START)).toEqual({ allow: false, reason: `login "work" is paused: ${phrase}` });
+  } finally {
+    await w.h.stop();
+  }
+});
+
+test('past the HARD limit the owner notice says when the budget resets in the device zone', async () => {
+  // Arrange: $27.45, past the $20 hard limit: the running ferret is stopped and the owner is told once.
+  const w = await boot(
+    [{ id: 'running', format: 'claude', records: claudeFile(3), state: 'working' }],
+    'America/Los_Angeles',
+  );
+  try {
+    // Act
+    await w.settle();
+
+    // Assert
+    expect(w.reached()).toHaveLength(1);
+    expect(w.reached()[0]?.body).toContain('It resets Sun 4:00 PM PST.');
+    expect(w.reached()[0]?.body).not.toContain('UTC');
   } finally {
     await w.h.stop();
   }

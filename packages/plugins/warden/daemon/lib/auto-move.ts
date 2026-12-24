@@ -466,9 +466,12 @@ function headroomOrder(
   return QUOTA_RANK[a.state] - QUOTA_RANK[b.state] || (b.leftPercent ?? 0) - (a.leftPercent ?? 0);
 }
 
+/** What is said when there was no other login to try. */
+export const NO_OTHER_LOGINS = 'No other login of the same kind is set up on this machine.';
+
 /** Every login tried and why, in one line: what the owner is told when there was nowhere to go. */
 export function triedLine(tried: readonly MoveTargetTried[]): string {
-  if (tried.length === 0) return 'No other login of the same harness is set up on this machine.';
+  if (tried.length === 0) return NO_OTHER_LOGINS;
   return `Tried ${tried.map(entry => `${entry.runtime} (${entry.why})`).join('; ')}.`;
 }
 

@@ -11,7 +11,7 @@
  *     kept (`kept-words.tsx`).
  *   - {@link VoiceModeSession} exists only while voice mode is on. It opens the voice stream (`purpose: 'chat'`) to the
  *     machine and tells the store what it is doing (`setStatus`), which the Talk button shows. It draws nothing of its own but a Resume notice
- *     while the microphone is paused and only a tap brings it back. It never
+ *     while the microphone is paused and only a tap brings it back, and a line while a lost call waits for its next try. It never
  *     sends a message: the MACHINE does, once, right after the pause (the stream's own rules: a fresh nonce echo from this
  *     device first, `docs/voice/stream.md` › The voice stream). A device that stops answering sends nothing.
  *
@@ -50,12 +50,12 @@
  * stays off for the stream and "Mute reply voice" stops the reading at once instead (and counts as a cut). The waveform keeps
  * moving; the person's Mute still means zero samples and no barge-in.
  */
-import { refusalSentence } from '../lib/stream/end-sentence.ts';
+import { closeSentence, gaveUpSentence, refusalSentence, tooManyConnections } from '../lib/stream/end-sentence.ts';
 import { Mic } from 'lucide-react';
 import './voice-mode.css';
+import { RetryNote, type RetryWait } from './retry-note.tsx';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
@@ -75,7 +75,7 @@ import {
 } from '../lib/stream/voice-stream.ts';
 import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
 import type { CallBoard } from '../features/call/call-board.ts';
-import { useCall } from '../features/call/use-call.ts';
+import { useCall, useCallName } from '../features/call/use-call.ts';
 import { CallViewAnchor } from '../features/call/call-view.tsx';
 import { SESSION_DEFAULTS } from '../features/call/session-defaults.ts';
 import { noteRejected, RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
@@ -99,7 +99,6 @@ import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { sendFilesAtOnce } from '../lib/voice-mode/send-files-at-once.ts';
 import {
   RECONNECT_ATTEMPTS,
-  reconnectFailedSentence,
   RESTART_SENTENCE,
   lostATurn,
   lostSentence,
@@ -111,12 +110,10 @@ import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { afterStopped, createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
+import { useWarmVoice } from '../lib/voice-mode/warm-voice.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
 
 type Turn = ConversationComposerProps['turn'];
-
-/** The closes that have a sentence of their own (silent device, busy, too slow): said in words once the reopens have run out. */
-const NAMED_CLOSES: ReadonlySet<number> = new Set([4408, 4429, 4450]);
 
 /** How long "Mic back" stays. */
 const MIC_NOTE_MS = 3_000;
@@ -240,7 +237,15 @@ export function VoiceModeSlot({
 function OwnCall({ call, ...session }: SessionProps & { readonly call: VoiceModeSlotProps['call'] }) {
   const { store, ferretId } = session;
   const { active } = useVoiceMode(store, ferretId);
-  useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
+  const name = useCallName(call?.board, ferretId);
+  useBackgroundVoice(store, ferretId, name);
+  // With no host to follow it, this composer keeps the name current for as long as its call is on.
+  const board = call?.board;
+  const { client } = session;
+  useEffect(
+    () => (active && board !== undefined ? board.followName(ferretId, client) : undefined),
+    [active, board, ferretId, client],
+  );
   useEffect(
     () => () => {
       // A host that has since arrived has taken the call over: leaving this composer is not leaving the call.
@@ -288,6 +293,7 @@ export function VoiceModeSession({
   const [outcome, setOutcome] = useState<string | null>(null);
   /** The turn the outcome sentence is about: the call bar hides it when a chip for that turn says more. */
   const [outcomeTurn, setOutcomeTurn] = useState(0);
+  useWarmVoice(client, session);
   // The page's echo canceller is this session's: its counts logged per reply, and all it learned forgotten when the session ends.
   useEffect(() => echoSession(counts => console.info('[voice-mode] echo', counts)), []);
   // The person's Mute is the shared session's, so a stream reopened under the same session keeps it.
@@ -303,6 +309,8 @@ export function VoiceModeSession({
   const [scanned, setScanned] = useState<number | undefined>(undefined);
   /** A lost stream is being reopened under the same session (the Talk button says "Reconnecting…"). */
   const [reconnecting, setReconnecting] = useState(false);
+  /** Why, and how long until the next try. */
+  const [retryWait, setRetryWait] = useState<RetryWait | null>(null);
   /** Counts the reopens, so the stream's effect runs again for each. */
   const [reopens, setReopens] = useState(0);
   /** How many reopens in a row have failed: a stream that reaches its first snapshot starts the count over. */
@@ -628,18 +636,7 @@ export function VoiceModeSession({
           if (shouldReconnect(ended)) {
             attempts.current += 1;
             if (attempts.current > RECONNECT_ATTEMPTS) {
-              store.end(
-                ferretId,
-                withRestartNote(
-                  ended.sentence ??
-                    (ended.code !== undefined && NAMED_CLOSES.has(ended.code)
-                      ? refusalSentence(ended.code, machine, 'voice mode')
-                      : reconnectFailedSentence(machine)),
-                  lost,
-                ),
-                undefined,
-                true,
-              );
+              store.end(ferretId, withRestartNote(gaveUpSentence(ended, machine), lost), undefined, true);
               return;
             }
             if (lost) {
@@ -647,6 +644,8 @@ export function VoiceModeSession({
               setOutcome(lostSentence(ended.code));
             }
             setReconnecting(true);
+            const delay = reconnectMs(attempts.current);
+            setRetryWait({ ms: delay, crowded: tooManyConnections(ended) });
             // The same session opens a new stream. First ask the machine whether it has speech at all: one that does not gets the
             // install offer, not a loop of refused streams.
             retryTimer = setTimeout(() => {
@@ -670,10 +669,17 @@ export function VoiceModeSession({
                   if (!disposed) setReopens(count => count + 1);
                 },
               );
-            }, reconnectMs(attempts.current));
+            }, delay);
+          } else if (ended.status !== undefined) {
+            // Refused before it opened. A locked machine is asked again by Retry, whose own reads ask for the unlock.
+            const said = ended.sentence ?? refusalSentence(4401, machine);
+            store.end(ferretId, said, undefined, ended.status === 401 ? true : undefined);
           } else if (ended.sentence !== undefined) store.end(ferretId, ended.sentence);
           else if (ended.code !== 1000 && ended.code !== undefined)
-            store.end(ferretId, withRestartNote(refusalSentence(ended.code, machine, 'voice mode'), lost));
+            store.end(
+              ferretId,
+              withRestartNote(closeSentence({ ...ended, code: ended.code }, machine, 'voice mode'), lost),
+            );
           else store.end(ferretId, lost ? RESTART_SENTENCE : undefined);
         },
         onMicState: next => {
@@ -783,6 +789,7 @@ export function VoiceModeSession({
   const status = statusSentence({
     machine,
     reconnecting,
+    crowded: retryWait?.crowded === true,
     micState,
     pageVisible,
     speaking,
@@ -837,6 +844,7 @@ export function VoiceModeSession({
 
   return (
     <>
+      {reconnecting && retryWait !== null ? <RetryNote machine={machine} wait={retryWait} /> : null}
       {needsResume ? (
         <p className="fy-voice-mode-notice" data-voice-mode-resume-notice="" role="status">
           <span>{status}</span>

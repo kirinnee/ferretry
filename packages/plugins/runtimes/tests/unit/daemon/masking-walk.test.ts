@@ -313,6 +313,8 @@ const PIECE_LEDGER: Readonly<Record<string, string>> = {
   'packages/plugins/runtimes/daemon/lib/service/mutations.ts':
     'the write path: refuses a secret and keeps hidden words',
   'packages/plugins/runtimes/daemon/lib/service/text-lines-net.ts': 'the line net for hook and instruction text',
+  'packages/plugins/skills/daemon/lib/profile-component-source.ts':
+    'a copy to another machine: leaves out a skill file that holds a key, shows no value',
 };
 
 /** The edit that keeps a hidden word reads the words by the same rule as the views: its own test is below. */

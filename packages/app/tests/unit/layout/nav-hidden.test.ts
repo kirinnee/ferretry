@@ -43,12 +43,15 @@ const keys = (layout: ReturnType<typeof layoutWith>, viewport: 'wide' | 'phone' 
   );
 
 describe('a layout that never names hidden', () => {
-  test('lists exactly its items, as before', () => {
-    expect(keys(layoutWith({ items: ['board', 'ferrets'] }))).toEqual(['board.board', 'ferrets.ferrets']);
+  test('lists exactly its items, as before, and the way to Settings that no file may leave out', () => {
+    expect(keys(layoutWith({ items: ['board', 'ferrets'] }))).toEqual(['board.board', 'ferrets.ferrets', 'settings']);
+    expect(keys(layoutWith({ items: ['settings', 'board'] }))).toEqual(['settings', 'board.board']);
   });
 
-  test('an empty list shows nothing and nothing is appended', () => {
-    expect(keys(layoutWith({ items: [] }))).toEqual([]);
+  test('an empty list shows only Settings, and the layout plan says it put it back', () => {
+    expect(keys(layoutWith({ items: [] }))).toEqual(['settings']);
+    expect(planFrame(resolveLayout(layoutWith({ items: [] }), 'wide'), views).leftOut).toEqual(['the way to Settings']);
+    expect(planFrame(resolveLayout(layoutWith({ items: ['settings'] }), 'wide'), views).leftOut).toEqual([]);
   });
 });
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import type { VoiceEngineView } from '../../../contract/index.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
+import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { forgetVoiceOutput, sharedOutputContext } from '../../../app/lib/stream/media-output.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import type { ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
@@ -49,6 +50,52 @@ const press = async (answer: (route: string) => Promise<unknown>) => {
 };
 
 describe('the Voice mode button', () => {
+  test('the models load when the call is opened, before the browser has its answer about the microphone', async () => {
+    const calls: string[] = [];
+    let sockets = 0;
+    let signal: AbortSignal | undefined;
+    const store = createVoiceModeStore();
+    const client = {
+      call: async (route: string, init?: { readonly signal?: AbortSignal }) => {
+        calls.push(route);
+        if (route === 'POST /v1/voice/warm') signal = init?.signal;
+        return view();
+      },
+      socket: () => {
+        sockets += 1;
+        return { send: () => undefined, close: () => undefined };
+      },
+    };
+    const mic = {
+      ask: () => new Promise<void>(() => undefined), // the question stands
+      start: async () => undefined,
+      setMuted: () => undefined,
+      stop: () => undefined,
+    };
+    mounted = await mount(
+      <>
+        <VoiceModeButton client={client as never} ferretId="ferret-1" store={store} />
+        <VoiceModeSlot
+          client={client as never}
+          createMic={() => mic}
+          fallback={<i />}
+          ferretId="ferret-1"
+          store={store}
+          turn={undefined}
+        />
+      </>,
+    );
+    await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-voice-mode-start]')?.click());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/warm']);
+    expect(store.get('ferret-1')).toMatchObject({ active: true });
+    expect(sockets).toBe(0);
+    // It is the call's: once the call ends, nothing of it waits on (for an unlock) or is sent again.
+    expect(signal?.aborted).toBe(false);
+    await interact(() => store.end('ferret-1'));
+    expect(signal?.aborted).toBe(true);
+  });
+
   test('a machine whose speech is ready: one read of its state, then voice mode starts naming the machine', async () => {
     const { calls, store } = await press(async () => view());
     expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);

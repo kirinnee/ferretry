@@ -32,6 +32,7 @@ import { StateAccountIndexStore } from './adapters/state-account-index-store.ts'
 import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
 import {
   boardProjectOf,
+  ferretNameOf,
   ownerFerretOf,
   pageAddressOf,
   registeredProjects,
@@ -201,7 +202,7 @@ export function buildAccounts(
     // Access supplies the paired-device/passkey read; an absent or unreadable provider refuses the stage.
     anyPasskey: accountSecurity(ctx.uses.access).passkeys.any,
     hostName: machineName(),
-    agenda: new TwoFactorSeedAgendaAdapter(new SignInApprovalAsks(ctx.needs.asks)),
+    agenda: new TwoFactorSeedAgendaAdapter(new SignInApprovalAsks(ctx.needs.asks, ferretNameOf(ctx.uses.ferrets))),
     // The input card a seed is set up from (I173): where the daemon saw its target, and "use it now" (the Vault's).
     cards: lateSeedCards(() => ({
       cardTarget: requestId => ctx.needs.vault.cardTarget?.(requestId),
@@ -381,7 +382,7 @@ export function buildAccounts(
   };
 
   const relink = new IdentityRelink({
-    asks: new SignInApprovalAsks(ctx.needs.asks),
+    asks: new SignInApprovalAsks(ctx.needs.asks, ferretNameOf(ctx.uses.ferrets)),
     board: async () => await ownerFerretOf(ctx.uses.ferrets),
     links,
   });

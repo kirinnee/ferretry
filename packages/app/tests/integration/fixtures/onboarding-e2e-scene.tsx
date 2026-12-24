@@ -5,6 +5,7 @@
  *
  *   /            a first visit: the shell sends a device with no daemon to the first run
  *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)      ?look=default (a fresh browser's own look, Paint; the scene starts on Studio otherwise)
+ *   ?express=1   a new computer with no AI tool, for Express (onboarding-e2e-express.ts)
  *   ?paused=<plugin>[,<plugin>…]   the machines report that plugin as off and list none of its steps, as a daemon with it switched off does
  *
  * Pairing is REAL up to the wire: Access's pairing page reads the link, mints its device key in the browser, and asks the
@@ -27,11 +28,12 @@ import { THEME_PREFERENCES_KEY, ThemePreferenceStore } from '../../../src/theme/
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
 import { FAKE_CODE, FakeDaemon, type FakeStep, MACHINES } from './onboarding-e2e-daemon.ts';
 import { extraRoutes } from './onboarding-e2e-routes.ts';
+import { expressRoutes } from './onboarding-e2e-express.ts';
 import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 // The scene's own query survives the pairing page's real document load (see `list` below): the first load keeps it for this tab.
 const SCENE_QUERY = 'fy:scene:onboarding-e2e';
-const SCENE_KEYS = ['theme', 'latency', 'paused', 'projects', 'style', 'palette', 'mode', 'look'];
+const SCENE_KEYS = ['theme', 'latency', 'paused', 'projects', 'style', 'palette', 'mode', 'look', 'express'];
 const params = new URLSearchParams(window.location.search);
 if (SCENE_KEYS.some(key => params.has(key)))
   window.sessionStorage.setItem(
@@ -79,8 +81,12 @@ const transportOf = (id: string): FakeTransport => {
   if (known !== undefined) return known;
   const fake = daemons.get(id);
   if (fake === undefined) throw new Error(`no fake machine ${id}`);
+  // ?express=1: a new computer with no AI tool, a vault, a made-up provider and a first ferret (onboarding-e2e-express.ts).
+  const express = params.has('express') ? expressRoutes(fake) : undefined;
   const made = new FakeTransport(request => {
     if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, overrides));
+    const quick = express?.(request, asked => fake.answer(asked, extraRoutes(fake)));
+    if (quick !== undefined) return quick;
     if (latencyMs <= 0) return fake.answer(request, extraRoutes(fake));
     return new Promise(resolve => window.setTimeout(() => resolve(fake.answer(request, extraRoutes(fake))), latencyMs));
   });

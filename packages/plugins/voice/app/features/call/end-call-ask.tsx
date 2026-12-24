@@ -2,20 +2,20 @@
  * ONE CALL AT A TIME: Talk on another ferret while a call is on asks first. The button that ends it and starts here is a
  * tap of its own, so the new call's sound output is still made inside a gesture.
  */
-import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { BottomSheet, Button } from '../../shell-voice.ts';
 import './call.css';
 
 export interface EndCallAskProps {
   /** The ferret on the call that is on, while the question is open. */
   readonly other: string | null;
+  /** Who that call is with, in words (the board's name for it). */
+  readonly name: string;
   readonly onCancel: () => void;
   readonly onConfirm: (other: string) => void;
 }
 
-export function EndCallAsk({ other, onCancel, onConfirm }: EndCallAskProps) {
+export function EndCallAsk({ other, name, onCancel, onConfirm }: EndCallAskProps) {
   if (other === null) return null;
-  const name = displayCallsign(other);
   return (
     <BottomSheet ariaLabel="End the current call?" closeLabel="Cancel" id="fy-voice-end-call" onClose={onCancel} open>
       <div className="fy-call-ask" data-call-ask={other}>

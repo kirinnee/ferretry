@@ -1,7 +1,7 @@
 /**
  * THE TEST-BUILD FACT: whether THIS build is a test instance, and the rules such a build must keep to be allowed to run at
  * all. There are exactly two kinds: a per-pull-request TRY instance (`scripts/local/try/`) and the owner's 5.0 PREVIEW
- * (`https://ferretry-v5.pages.dev`, his `fy5` test install on port 7457). One define and one origin check ({@link testInstanceKind}) tell them apart.
+ * (the default hosted app address, his `fy5` test install on port 7457). One define and one origin check ({@link testInstanceKind}) tell them apart.
  *
  * A BUILD-TIME FACT, like the hosted app's origin. `__FY_TRY_INSTANCE__` is a build define; ONLY a test build sets it
  * (`scripts/ci/hosted-app-origin.sh --defines`, asked for by `fy-try`'s in-container compile and the preview's own daemon compile,
@@ -14,6 +14,8 @@
  * What keeps it off a real install: {@link tryBootRefusal} (the daemon refuses to boot unless it is a fy-try container
  * on a try port with a try origin, or the preview on its own origin, port and marker) and `scripts/validate/try-instance.sh` (no release route can set the define).
  */
+
+import { DEFAULT_HOSTED_APP_ORIGIN } from './hosted-app.ts';
 
 /** The build define; absent in every build but a test build (try or preview). */
 declare const __FY_TRY_INSTANCE__: boolean | undefined;
@@ -31,8 +33,12 @@ export const TRY_INSTANCE: boolean = tryInstanceBuild(
 /** The only hosted-app origins a try build may carry: one per pull request (the build script allows 1 to 7 digits). */
 export const TRY_ORIGIN_PATTERN = /^https:\/\/try-pr-([1-9][0-9]{0,6})\.ferretry-try\.pages\.dev$/u;
 
-/** The 5.0 PREVIEW's own hosted app, port and unit marker: the owner's `fy5` test install (a second test-build shape). */
-export const PREVIEW_ORIGIN = 'https://ferretry-v5.pages.dev';
+/**
+ * The 5.0 PREVIEW's port and unit marker, and its origin: Ferretry 5's one address (the default), since the app address is no longer a
+ * test slot. A test build is known by its SWITCH (`__FY_TRY_INSTANCE__`), never by this address alone: the same address is a real build
+ * without it. The owner's `fy5` test install (a second test-build shape).
+ */
+export const PREVIEW_ORIGIN: string = DEFAULT_HOSTED_APP_ORIGIN;
 export const PREVIEW_PORT = 7457;
 /** The one environment marker the preview's unit sets (`FY_PREVIEW_INSTANCE=1`); a preview build refuses to boot without it. */
 export const PREVIEW_MARKER_NAME = 'FY_PREVIEW_INSTANCE';

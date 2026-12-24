@@ -30,9 +30,9 @@ const ICON_PROPS = { size: 18, strokeWidth: 1.75, focusable: false } as const;
 
 /** One glyph per kind, and the one-line wording a tile shows (the full sentence stays on its hover and for assistive tech). */
 const TILE: Readonly<Record<NotificationCategory, { readonly icon: ReactNode; readonly line: string }>> = {
-  'needs-you': { icon: <BellRing {...ICON_PROPS} />, line: 'A session is waiting on you' },
-  finished: { icon: <CircleCheck {...ICON_PROPS} />, line: 'A session completed' },
-  failed: { icon: <CircleAlert {...ICON_PROPS} />, line: 'A session failed or stalled' },
+  'needs-you': { icon: <BellRing {...ICON_PROPS} />, line: 'A ferret is waiting on you' },
+  finished: { icon: <CircleCheck {...ICON_PROPS} />, line: 'A ferret completed' },
+  failed: { icon: <CircleAlert {...ICON_PROPS} />, line: 'A ferret failed or stalled' },
   'new-device': { icon: <Smartphone {...ICON_PROPS} />, line: 'Another browser was paired' },
   'prs-ci': { icon: <GitPullRequest {...ICON_PROPS} />, line: 'CI, reviews and PR changes' },
 };
@@ -56,7 +56,8 @@ export function NotificationFilterSettingsView({
 }: NotificationFilterSettingsViewProps) {
   const { categories, quietHours } = preferences;
   return (
-    <section className="flex flex-col gap-4" aria-label="Notification filter">
+    <section className="flex flex-col gap-4" aria-label="Notifications">
+      <h2 className="m-0 text-title font-semibold leading-tight text-fg">Notifications</h2>
       <p className="m-0 text-ui leading-base text-muted">{NOTIFICATION_FILTER_INTRO}</p>
       <div className="fy-notify-tiles">
         <fieldset className="fy-notify-grid">

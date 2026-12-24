@@ -40,6 +40,8 @@ export const drawConversation = (
   memory: ConversationDrawMemory,
   now: number,
   view: SendViewState = EMPTY_SEND_VIEW,
+  /** The stream's clock, which an ended draft's time is on. */
+  heard = now,
 ): { readonly entries: readonly TranscriptEntry[]; readonly memory: ConversationDrawMemory } => {
   const sends = new Map(memory.sends);
   const ordered = [...foldLedgerSendRecords(records)].reverse();
@@ -94,7 +96,7 @@ export const drawConversation = (
     placeLedgerRows(entries, records, now, view, anchors),
     draft,
     memory.drafts,
-    now,
+    heard,
     anchors,
     heldIn,
   );

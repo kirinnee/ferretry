@@ -16,6 +16,9 @@ export const NOTHING_ACCEPTED: AcceptedLosses = { unpushed: new Set(), dirty: ne
 
 const plural = (count: number, one: string, many: string): string => (count === 1 ? one : many);
 
+/** The project's own folder is read as `.`: say it, never a bare dot. */
+const folderName = (unreadable: string): string => (unreadable === '.' ? 'this project’s folder' : unreadable);
+
 /** The worktrees this delete would take. */
 export const going = (preview: ProjectRemovalPreview): readonly RemovalWorktree[] =>
   preview.worktrees.filter(worktree => worktree.fate === 'remove');
@@ -34,6 +37,9 @@ export const hasUnpushed = (worktree: RemovalWorktree): boolean => worktree.unpu
 /** "3 worktrees will be deleted." — the answer first. */
 export const headline = (preview: ProjectRemovalPreview): string => {
   const count = going(preview).length;
+  // Unknown is never none: where reading failed, "none" is not what Ferretry knows.
+  if (count === 0 && preview.unreadable.length > 0)
+    return `Ferretry could not check this project’s worktrees, so it cannot say whether there are any${preview.worktrees.length > 0 ? ' more' : ''}.`;
   return count === 0
     ? 'No worktrees to delete.'
     : `${count} ${plural(count, 'worktree', 'worktrees')} will be deleted.`;
@@ -54,7 +60,7 @@ export const lossLine = (preview: ProjectRemovalPreview): string | undefined => 
 export const blockersOf = (preview: ProjectRemovalPreview): readonly string[] => [
   ...(preview.unreadable.length === 0
     ? []
-    : [`Ferretry could not read the worktrees of ${preview.unreadable.join(', ')}.`]),
+    : [`Ferretry could not read the worktrees of ${preview.unreadable.map(folderName).join(', ')}.`]),
   ...going(preview).flatMap(worktree => [
     ...worktree.ferrets.map(ferret => `Stop ${ferret.name} first: it is working in ${labelOf(worktree)}.`),
     ...worktree.stoppedBy.map(reason => `${labelOf(worktree)} cannot be removed: ${reason}.`),

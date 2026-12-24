@@ -12,6 +12,8 @@
 import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
+import { actsOnAnswer } from './answer-acts.ts';
+import { isHeldChange } from './held-change.ts';
 
 export const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
 export type Place = (typeof PLACES)[number];
@@ -130,10 +132,28 @@ const IN_PLACE: Readonly<Partial<Record<AskRow['type'], string>>> = {
   task: 'Done',
 };
 
-/** The one answer a row offers on its face, or `undefined` when it needs the owner's words or its own page. */
-export const inPlaceAnswer = (row: AskRow): AskAnswer | undefined => {
+/** The one-tap answer a row's TYPE would give, whoever raised it: what an Approve, Done or Got it stands for. */
+const typedAnswer = (row: AskRow): AskAnswer | undefined => {
   const label = IN_PLACE[row.type];
   if (label === undefined || row.state !== 'open') return undefined;
   const primary = askAnswers(row).find(answer => answer.primary);
   return primary === undefined || primary.needsText ? undefined : { ...primary, label };
+};
+
+/** A notice keeps "Got it" from anybody; any other answer is offered only where the raiser acts on it ({@link actsOnAnswer}). */
+const mayAnswerInPlace = (row: AskRow): boolean => row.type === 'notice' || (actsOnAnswer(row) && !isHeldChange(row));
+
+/** The one answer a row offers on its face, or `undefined` when it needs the owner's words, its own page or its raiser does not act. */
+export const inPlaceAnswer = (row: AskRow): AskAnswer | undefined =>
+  mayAnswerInPlace(row) ? typedAnswer(row) : undefined;
+
+/**
+ * What a row says INSTEAD of a one-tap answer it must not give: **Review** for an approval or a held change (its page shows what is
+ * approved, or opens Settings), **Open** for any other answer whose raiser does not act. `undefined` when the row answers in
+ * place or never would have. `agendaTap` is whether the row's agenda round would have given a "Got it" or "Use default".
+ */
+export const opensInstead = (row: AskRow, agendaTap = false): 'Review' | 'Open' | undefined => {
+  if (row.state !== 'open' || mayAnswerInPlace(row)) return undefined;
+  if (typedAnswer(row) === undefined && !(agendaTap && row.type === 'agenda')) return undefined;
+  return row.type === 'permission' || isHeldChange(row) ? 'Review' : 'Open';
 };

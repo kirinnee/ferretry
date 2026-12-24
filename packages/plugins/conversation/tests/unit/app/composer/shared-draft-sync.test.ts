@@ -141,6 +141,39 @@ describe('applyServerFrame', () => {
     expect(step.send).toEqual([{ kind: 'edit', id: 'e1', edit: { generation: G, epoch: 2, base: 5, text: ['h'] } }]);
   });
 
+  describe('a send whose clear was never answered, and the line comes back', () => {
+    /** 'ok' sent here in message 0: its clear is on its way when the line dies. */
+    const sentAndCut = (): SharedDraftSyncState =>
+      applyDisconnect(applyLocalText(synced('ok', 1), '', counter('e'), true).state);
+
+    test('to the same message: the sent words still go', () => {
+      const step = applyServerFrame(sentAndCut(), snapshot('ok', 1), counter('n'));
+      expect(step.state.text).toBe('');
+      expect(step.send).toMatchObject([{ kind: 'edit', edit: { epoch: 0, base: 1, text: [-2], sent: true } }]);
+      expect(step.conflict).toBeUndefined();
+    });
+
+    test('to a later message another device is typing: its words stay, here and everywhere', () => {
+      const step = applyServerFrame(sentAndCut(), snapshot('a long draft', 7, 1), counter('n'));
+      expect(step.state.text).toBe('a long draft');
+      expect(step.send).toEqual([]);
+      expect(step.conflict).toBeUndefined();
+    });
+
+    test('the same after a refusal: the edit is gone, the message it was made in is not', () => {
+      const step = applyServerFrame(applyResync(sentAndCut()), snapshot('a long draft', 7, 1), counter('n'));
+      expect(step.state.text).toBe('a long draft');
+      expect(step.send).toEqual([]);
+    });
+
+    test('to a later message, with new words typed here since: those stay, and the other device’s are offered back', () => {
+      const typed = applyLocalText(sentAndCut(), 'next', counter('t')).state;
+      const step = applyServerFrame(typed, snapshot('a long draft', 7, 1), counter('n'));
+      expect(step.state.text).toBe('next');
+      expect(step.conflict).toBe('a long draft');
+    });
+  });
+
   test('words typed here before the first snapshot stay in the box when the daemon holds other words; the daemon’s are offered back (F8188)', () => {
     const ids = counter('e');
     const typed = applyLocalText(initialSharedDraftState(''), 'h', ids).state;

@@ -124,6 +124,19 @@ describe('WorkController.triage', () => {
     );
   });
 
+  it('should say a tiny ask went to work, not "next: spec", when the answer stands at work', async () => {
+    // Arrange
+    const { gateway, output, work } = controller();
+    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
+
+    // Act
+    await work.triage('F7', { ...FLAGS, size: 'tiny' });
+
+    // Assert
+    should(output.lines[0]).containEql('&F7 triaged — tiny, low risk and clear: it is at work');
+    should(output.lines[0]).not.containEql('next: spec');
+  });
+
   it('should default what the flags leave out: no performance, absolute mode, no discovery, not an emergency', async () => {
     // Arrange
     const { gateway, work } = controller();

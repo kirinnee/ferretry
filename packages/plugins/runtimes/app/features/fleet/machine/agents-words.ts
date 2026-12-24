@@ -5,6 +5,7 @@
 
 import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import type { AgentControl } from '../../../../contract/index.ts';
+import { PERMISSION_MODE_TITLES } from '../../../../contract/left-behind.ts';
 
 /** The two modes `permissionMode` takes in a harness file. */
 export type AgentPermissions = 'auto' | 'skip';
@@ -16,10 +17,7 @@ const AGENT_PERMISSION_WORDS: Readonly<Record<AgentPermissions, string>> = {
 };
 
 /** The words on each segment of the permissions pick; the full name is its tooltip. */
-export const AGENT_PERMISSION_SEGMENTS: Readonly<Record<AgentPermissions, string>> = {
-  auto: 'Ask me before risky actions',
-  skip: 'Let ferrets act without asking',
-};
+export const AGENT_PERMISSION_SEGMENTS: Readonly<Record<AgentPermissions, string>> = PERMISSION_MODE_TITLES;
 
 /** One plain line under each card of the permissions pick, so a card says what it does before it is chosen. */
 export const AGENT_PERMISSION_LINES: Readonly<Record<AgentPermissions, string>> = {

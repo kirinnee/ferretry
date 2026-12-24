@@ -3,7 +3,7 @@ import type { Clock } from '@ferretry/kernel/contract';
 import type { VoiceSpan } from '../../../contract/index.ts';
 import { reasonOf } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
-import type { SpeechThread } from './ports.ts';
+import type { LetGo, SpeechThread } from './ports.ts';
 import type { NativeLoadRole, PinnedFile } from './protocol.ts';
 
 /** How long the thread is given to let go of what it holds before it is ended regardless. */
@@ -104,14 +104,14 @@ export class DetectorEngine {
   }
 
   /** Ends the thread now, freeing its memory; a later detect loads again. A load in flight is superseded and ends its own thread. */
-  async unload(): Promise<void> {
+  async unload(why?: LetGo): Promise<void> {
     this.generation += 1;
     const thread = this.thread;
     this.thread = undefined;
     this.loading = undefined;
     if (thread === undefined) return;
     await this.release(thread);
-    await thread.terminate();
+    await thread.terminate(why);
   }
 
   private giveUp(reason: string): void {

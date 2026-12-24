@@ -8,42 +8,63 @@
 # bound, and it became the queue itself: with twenty worktrees committing, the last waited twenty typechecks
 # (40-90 minutes). The bound is now what the box can really carry:
 #
-#   slots = clamp(min(floor(MemAvailable / 26 GB), floor((cores - load1) / 8)), 1, 4)
+#   slots = max(1, min(floor(MemAvailable / 14 GB), max(floor(cores / 5), 2), 6, floor((cores - load1) / 8)))
 #
-# 26 GB is two cold typechecks of headroom per slot, and 8 idle cores are what one typecheck uses. A busy or
-# unreadable box gets ONE slot (the old behaviour), never none: a commit is never refused. `TYPECHECK_SLOTS=n`
-# overrides the count.
+# and, where `TYPECHECK_SLOTS=auto` is set (the test servers: nobody's desktop runs there), WITHOUT the last term:
+#
+#   slots = max(1, min(floor(MemAvailable / 14 GB), max(floor(cores / 5), 2), 6))
+#
+# MemAvailable is read when a run asks for a slot, so it is what is FREE then, not what is built in; the floor of two cores' worth
+# never beats it (10 and 27 GB free give ONE slot, 28 GB gives two). One typecheck peaks near 12 GB (measured 2026-12-23: six at once,
+# 11.8-12.4 GB each), so 14 GB is one with a little headroom; five cores per slot is what six at once cost on a 32-core box (load 80,
+# nobody waiting, each about 233 s instead of 145 s alone). The last term, 8 idle cores a slot, is the old rule and stays the
+# DEFAULT: on a computer that is also somebody's desktop (32 cores, load 90, agents committing there) it keeps the answer at ONE,
+# and only a server that asks for `auto` leaves the load out (the old formula alone gave ONE slot on every server already
+# running a preflight, and six callers then waited up to the 600 s cap). A box that cannot be read gets ONE slot, never none: a commit
+# is never refused. `TYPECHECK_SLOTS=n` overrides the count (clamped to 1..6).
 #
 # A slot is an exclusive flock on `<product>-typecheck.lock` (slot 0, the original name) or `...lock.<n>`, held on
 # descriptor 9 for the life of the run. The functions never write into the lock directory (the files are opened in
 # append mode) and refuse a lock path that is a symlink or not a regular file before opening it.
 
-# One slot per this much available memory (kB) and per this many idle cores.
-TYPECHECK_KB_PER_SLOT=$((26 * 1024 * 1024))
-TYPECHECK_CORES_PER_SLOT=8
-TYPECHECK_MAX_SLOTS=4
+# One slot per this much available memory (kB), per this many cores (never fewer than two cores' worth, never more than six slots)
+# and, by default, per this many IDLE cores.
+TYPECHECK_KB_PER_SLOT=$((14 * 1024 * 1024))
+TYPECHECK_CORES_PER_SLOT=5
+TYPECHECK_MIN_CORE_SLOTS=2
+TYPECHECK_IDLE_CORES_PER_SLOT=8
+TYPECHECK_MAX_SLOTS=6
 
-# typecheck_slot_count <meminfo> <loadavg> <cores>: prints the number of slots (1..4).
+# typecheck_slot_count <meminfo> <loadavg> <cores>: prints the number of slots (1..6).
 typecheck_slot_count() {
   local meminfo="$1" loadavg="$2" cores="$3" override="${TYPECHECK_SLOTS:-}"
   if [[ ${override} =~ ^[0-9]+$ ]]; then
     awk -v n="${override}" -v max="${TYPECHECK_MAX_SLOTS}" 'BEGIN { print (n < 1 ? 1 : (n > max ? max : n)) }'
     return 0
   fi
-  local available_kb load1
+  local available_kb load1="0"
   available_kb="$(awk '/^MemAvailable:/ { print $2; exit }' "${meminfo}" 2>/dev/null)" || available_kb=""
-  load1="$(awk '{ print $1; exit }' "${loadavg}" 2>/dev/null)" || load1=""
+  if [[ ${override} != auto ]]; then
+    load1="$(awk '{ print $1; exit }' "${loadavg}" 2>/dev/null)" || load1=""
+  fi
   if [[ ! ${available_kb} =~ ^[0-9]+$ ]] || [[ ! ${load1} =~ ^[0-9.]+$ ]] || [[ ! ${cores} =~ ^[0-9]+$ ]]; then
     echo 1
     return 0
   fi
-  awk -v kb="${available_kb}" -v busy="${load1}" -v cores="${cores}" \
-    -v per_kb="${TYPECHECK_KB_PER_SLOT}" -v per_core="${TYPECHECK_CORES_PER_SLOT}" -v max="${TYPECHECK_MAX_SLOTS}" '
+  awk -v kb="${available_kb}" -v busy="${load1}" -v cores="${cores}" -v auto="$([[ ${override} == auto ]] && echo 1 || echo 0)" \
+    -v per_kb="${TYPECHECK_KB_PER_SLOT}" -v per_core="${TYPECHECK_CORES_PER_SLOT}" -v min_core="${TYPECHECK_MIN_CORE_SLOTS}" \
+    -v idle_per="${TYPECHECK_IDLE_CORES_PER_SLOT}" -v max="${TYPECHECK_MAX_SLOTS}" '
     BEGIN {
-      by_memory = int(kb / per_kb)
-      by_cpu = int((cores - busy) / per_core)
-      n = (by_memory < by_cpu ? by_memory : by_cpu)
-      print (n < 1 ? 1 : (n > max ? max : n))
+      n = int(kb / per_kb)
+      by_cores = int(cores / per_core)
+      if (by_cores < min_core) by_cores = min_core
+      if (by_cores < n) n = by_cores
+      if (max < n) n = max
+      if (auto == 0) {
+        idle = int((cores - busy) / idle_per)
+        if (idle < n) n = idle
+      }
+      print (n < 1 ? 1 : n)
     }'
 }
 
@@ -75,7 +96,7 @@ typecheck_take_slot() {
     done
   fi
 
-  local deadline=$((SECONDS + wait)) announced=0
+  local begun=${SECONDS} deadline=$((SECONDS + wait)) announced=0
   while :; do
     for ((slot = 0; slot < slots; slot++)); do
       lock="$(typecheck_lock_path "${dir}" "${product}" "${slot}")"
@@ -85,6 +106,10 @@ typecheck_take_slot() {
       fi
       if flock -n 9; then
         TYPECHECK_SLOT="${slot}"
+        # READY_VERBOSE=1: the READY check separates waiting for the slot from the typecheck's own work (a normal commit prints nothing new).
+        if [ "${announced}" = 1 ] && [ "${READY_VERBOSE:-}" = 1 ]; then
+          echo "✅ typecheck slot taken after $((SECONDS - begun)) s" >&2
+        fi
         return 0
       fi
       exec 9>&-

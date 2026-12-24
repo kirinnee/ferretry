@@ -6,7 +6,7 @@
  * says it in plain words and names the ONE thing that helps.
  */
 
-import type { LoginView } from '@ferretry/plugin-logins/contract';
+import { keyRefused, type LoginView } from '@ferretry/plugin-logins/contract';
 import { isSupportedHarnessKey } from '../../../../contract/harness-words.ts';
 import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
 import { runtimeUnavailableReason } from '../../../lib/account-picker-catalog.ts';
@@ -17,21 +17,33 @@ import { harnessInstalled } from './runtimes-model.ts';
 
 /** What a runtime is missing: `help` is the one button that is offered for it. */
 export interface MissingThing {
-  readonly help: 'sign-in' | 'install' | 'look';
+  readonly help: 'sign-in' | 'key' | 'new-key' | 'install' | 'look';
   readonly sentence: string;
 }
 
-/** What stands between this runtime and a start, or `null` when it can start. A switched-off runtime is not asked. */
-export const missingThing = (runtime: RuntimeView, machine: MachineView | null): MissingThing | null => {
+/**
+ * What stands between this runtime and a start, or `null` when nothing does. A switched-off runtime is not asked. A refused key is said
+ * here too, though the start is still allowed: its work would most likely fail at the first question.
+ */
+export const missingThing = (
+  runtime: RuntimeView,
+  machine: MachineView | null,
+  login?: LoginView,
+): MissingThing | null => {
   // A tool nobody can run here has nothing to install: its own sentence stands.
   if (
     (runtime.discovery !== undefined || isSupportedHarnessKey(runtime.harness)) &&
     !harnessInstalled(machine, runtime.harness)
   )
     return { help: 'install', sentence: 'Not installed' };
-  if (runtime.credential.status === 'needs_sign_in') return { help: 'sign-in', sentence: 'Signed out' };
+  // A login that is a key has nothing to sign in to.
+  if (runtime.credential.status === 'needs_sign_in')
+    return runtime.credential.store === 'environment'
+      ? { help: 'key', sentence: 'Needs a key' }
+      : { help: 'sign-in', sentence: 'Signed out' };
   const reason = runtimeUnavailableReason(runtime);
-  return reason === null ? null : { help: 'look', sentence: reason };
+  if (reason !== null) return { help: 'look', sentence: reason };
+  return login !== undefined && keyRefused(login) ? { help: 'new-key', sentence: 'Key refused' } : null;
 };
 
 export interface RuntimeRow {
@@ -50,6 +62,7 @@ export const runtimeRows = (
   const unasked = notChosen(runtimes, logins, machine?.defaultRuntime);
   const shown = runtimes.filter(runtime => !unasked.has(runtime.name));
   const words = runtimeWords(shown, logins, runtimes);
+  const loginOf = new Map(logins.map(login => [login.id as string, login]));
   const place = (row: RuntimeRow): number =>
     row.isDefault ? 0 : row.runtime.disabled !== undefined ? 3 : row.missing === null ? 1 : 2;
   return shown
@@ -61,7 +74,10 @@ export const runtimeRows = (
             {
               runtime,
               words: said,
-              missing: runtime.disabled === undefined ? missingThing(runtime, machine) : null,
+              missing:
+                runtime.disabled === undefined
+                  ? missingThing(runtime, machine, loginOf.get(runtime.credential.id))
+                  : null,
               isDefault: isDefaultRuntime(machine, runtime),
             },
           ];

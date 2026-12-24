@@ -40,6 +40,21 @@ describe('answering a held request', () => {
   });
 });
 
+describe('the kind of a request', () => {
+  test('one with no word of its own is a tool use shown with its input, never `other`, which can only be denied at a terminal', () => {
+    for (const kind of ['think', 'switch_mode', 'other', undefined]) {
+      const asked = {
+        ...params(['allow_once']),
+        toolCall: { toolCallId: 't', title: 'Plan', kind, rawInput: { a: 1 } },
+      };
+      expect(holdRequest(7, 'req-1', asked as PermissionParams, 'fake-acp', text => text).view).toMatchObject({
+        action: 'use',
+        what: '{"a":1}',
+      });
+    }
+  });
+});
+
 describe('the card id', () => {
   test('is the one the caller gave this request, never a digest of what the request says', () => {
     const first = holdRequest(7, 'req-a', params(['allow_once', 'reject_once']), 'fake-acp', text => text);

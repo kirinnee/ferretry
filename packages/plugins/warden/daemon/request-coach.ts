@@ -1,7 +1,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { hasOpenQuestion } from './fleet.ts';
+import { hasOpenAskOrItem } from './fleet.ts';
 import type { CoachLastWords, NudgeReceipt, RequestCoachPorts } from './lib/index.ts';
 
 /** How many events of the transcript's tail the coach reads: the last words are in the newest few. */
@@ -62,7 +62,7 @@ export function ferretRequestCoachPorts(
     ...(host.offlineNow === undefined ? {} : { offlineNow: host.offlineNow }),
     allowed: host.allowed,
     fleet: host.fleet,
-    hasOpenRequest: async sessionId => await hasOpenQuestion(host.asks, sessionId as FerretId),
+    hasOpenRequest: async sessionId => await hasOpenAskOrItem(host.asks, sessionId as FerretId),
     lastWords: async sessionId => await ferretLastWords(host.conversation, sessionId as FerretId),
     ownerHold: host.ownerHold,
     nudge: host.nudge,

@@ -210,9 +210,10 @@ const mount = async (
   send: (...args: unknown[]) => Promise<unknown>,
   backend = new MemoryOutboxBackend(),
   store = new DaemonDraftStore(new Memory()),
+  outboxRead = true,
 ) => {
   const daemonOutbox = createDaemonOutbox({ daemonId: daemon.daemonId, backend, environment: quiet });
-  await daemonOutbox.outbox.drainAll();
+  if (outboxRead) await daemonOutbox.outbox.drainAll();
   await tick();
   const sender: OutboxSender = {
     send: async (ferretId, body, requestId) => await send(ferretId, body, requestId),
@@ -231,6 +232,8 @@ const mount = async (
     </SendOutboxProvider>
   );
   const tree = render(element);
+  // Words a closed page left are given back once this device's own outbox has been read.
+  await runAsync(async () => await tick());
   const type = (value: string) =>
     run(() =>
       tree.root
@@ -298,6 +301,29 @@ describe('the composer on a tap', () => {
     expect(JSON.stringify(tree.toJSON())).toContain('Session not found');
   });
 
+  test('a ferret that ended with its login: the words come back with what to do, and go once after the sign-in', async () => {
+    const sentence = 'the ferret could not be revived: the login codex-work has ended; sign it in again';
+    let signedIn = false;
+    const arrived: string[] = [];
+    const { outbox, type, box, press, tree } = await mount(async (...args: unknown[]) => {
+      if (!signedIn) throw new DaemonCallError(409, 'send_refused', sentence);
+      arrived.push((args[1] as { message: string }).message);
+      return { disposition: 'revived' };
+    });
+    type('carry on');
+    await press();
+    await runAsync(async () => await tick());
+    expect(box()).toBe('carry on');
+    expect(outbox.shown()).toEqual([]);
+    expect(JSON.stringify(tree.toJSON())).toContain('sign it in again');
+
+    signedIn = true;
+    await press();
+    await runAsync(async () => await tick());
+    expect(arrived).toEqual(['carry on']);
+    expect(box()).toBe('');
+  });
+
   test('words this device could not keep come back when there is no connection either', async () => {
     const refusing = new MemoryOutboxBackend();
     refusing.put = async () => {
@@ -316,6 +342,15 @@ describe('the composer on a tap', () => {
 });
 
 describe('closing right after Send does not lose the words', () => {
+  /** Writes what `keeps` says to `disk`; the page never hears that a write is done. */
+  const unheard = (disk: MemoryOutboxBackend, keeps: (message: string) => boolean): MemoryOutboxBackend => {
+    const backend = new MemoryOutboxBackend();
+    backend.put = async entry => {
+      if (keeps(entry.message)) await disk.put(entry);
+      return new Promise(() => undefined);
+    };
+    return backend;
+  };
   const held = (): MemoryOutboxBackend => {
     const backend = new MemoryOutboxBackend();
     backend.put = () => new Promise(() => undefined);
@@ -331,6 +366,63 @@ describe('closing right after Send does not lose the words', () => {
     tabClosed();
     const again = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
     expect(again.box()).toBe('please keep these words');
+  });
+
+  test('the message is safe on this device, the page went before it could let the held copy go: the words are not in the box too', async () => {
+    const disk = new MemoryOutboxBackend();
+    const backend = unheard(disk, () => true);
+    const first = await mount(() => new Promise(() => undefined), backend);
+    first.type('once is enough');
+    await first.press();
+    run(() => first.tree.unmount());
+    tabClosed();
+    const again = await mount(() => new Promise(() => undefined), disk, first.store);
+    expect(again.outbox.shown().map(entry => entry.message)).toEqual(['once is enough']);
+    expect(again.box()).toBe('');
+    // Nor on the page after that, when the message has gone.
+    run(() => again.tree.unmount());
+    tabClosed();
+    const later = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(later.box()).toBe('');
+  });
+
+  test('two messages, one safe and one not: any doubt gives the words back', async () => {
+    const disk = new MemoryOutboxBackend();
+    const backend = unheard(disk, message => message === 'safe');
+    const first = await mount(() => new Promise(() => undefined), backend);
+    first.type('safe');
+    await first.press();
+    first.type('not safe');
+    await first.press();
+    run(() => first.tree.unmount());
+    tabClosed();
+    const again = await mount(() => new Promise(() => undefined), disk, first.store);
+    expect(again.box()).toBe('safe\n\nnot safe');
+  });
+
+  test('a new message sent before this device’s outbox has been read: the words of the closed page still come back', async () => {
+    const first = await mount(() => new Promise(() => undefined), held());
+    first.type('of the closed page');
+    await first.press();
+    run(() => first.tree.unmount());
+    tabClosed();
+    // Reading takes a moment, and the person is quicker.
+    const slow = new MemoryOutboxBackend();
+    let read: () => void = () => undefined;
+    slow.all = () => new Promise(resolve => (read = () => resolve([])));
+    const again = await mount(() => new Promise(() => undefined), slow, first.store, false);
+    expect(again.box()).toBe('');
+    again.type('quick');
+    await again.press();
+    expect(again.box()).toBe('');
+    read();
+    await runAsync(async () => await tick());
+    expect(again.box()).toBe('of the closed page');
+    // Closed right after that, only the message still in flight is held: the words given back are the box's own now.
+    run(() => again.tree.unmount());
+    tabClosed();
+    const last = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(last.box()).toBe('quick\nof the closed page');
   });
 
   test('this device could not keep a copy (IndexedDB fell back to memory): the words stay until the machine accepts', async () => {

@@ -21,7 +21,7 @@
  */
 
 import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useDeviceSync, useOptionalRouter } from '@ferretry/app';
-import { StaleMark, useLayoutMode } from '@ferretry/app/ui';
+import { cn, StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -123,15 +123,13 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // Per ferret, not per history entry: coming back to a conversation by any route finds the reading position.
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
-  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId);
+  const ferretStatus = view?.state.status;
+  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId, ferretStatus);
   useEffect(() => {
-    if (
-      (view?.state.status === 'stopped' || view?.state.status === 'completed') &&
-      log.status === 'gone' &&
-      log.history === 'unavailable'
-    )
-      void log.control.loadOlder();
-  }, [view?.state.status, log.status, log.history, log.control]);
+    if (ferretStatus !== 'stopped' && ferretStatus !== 'completed') return;
+    if (log.missing) void log.control.replaceKept();
+    else if (log.status === 'gone' && log.history === 'unavailable') void log.control.loadOlder();
+  }, [ferretStatus, log.missing, log.status, log.history, log.control]);
   const entries = log.entries;
   /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
   const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);
@@ -194,15 +192,21 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 
   /** The ferret's live stream: `live` frames feed the page, `transcript` frames nudge the refresh like any wake-up. */
   const [draft, setDraft] = useState<HeldDraft | null>(null);
-  const liveActivity = useLiveFerretStream(client, ferretId, () => refreshControl.current?.nudge(), setDraft);
-  // An ended draft that nothing covered (an interrupted turn) leaves after its linger: a clock tick draws the page again then.
-  const [draftClock, setDraftClock] = useState(() => Date.now());
+  // An ended draft that nothing covered (an interrupted turn) leaves after its linger, counted in time the machine was heard:
+  // the frame that passes it draws the page again.
+  const heard = useRef(0);
   const endedAt = draft?.endedAt;
-  useEffect(() => {
-    if (endedAt === undefined) return;
-    const timer = setTimeout(() => setDraftClock(Date.now()), Math.max(0, endedAt + DRAFT_LINGER_MS - Date.now()) + 1);
-    return () => clearTimeout(timer);
-  }, [endedAt]);
+  const [lingered, setLingered] = useState<number | null>(null);
+  const liveActivity = useLiveFerretStream(
+    client,
+    ferretId,
+    () => refreshControl.current?.nudge(),
+    setDraft,
+    ms => {
+      heard.current = ms;
+      if (endedAt !== undefined && ms - endedAt >= DRAFT_LINGER_MS) setLingered(endedAt);
+    },
+  );
 
   /**
    * THE WAKE-UPS. A send landing, the queue moving, a question asked or answered, the ferret changing state: each
@@ -305,10 +309,10 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     const scope = `${daemonId}:${ferretId}`;
     const known =
       drawMemory.current?.scope === scope ? drawMemory.current.memory : emptyDrawMemory(readSendAnchors(scope));
-    const drawn = drawConversation(entries, joinedSends, draft, known, Date.now(), sendViewState);
+    const drawn = drawConversation(entries, joinedSends, draft, known, Date.now(), sendViewState, heard.current);
     drawMemory.current = { scope, memory: drawn.memory };
     return drawn;
-  }, [entries, joinedSends, sendViewState, settledTick, draft, draftClock, daemonId, ferretId]);
+  }, [entries, joinedSends, sendViewState, settledTick, draft, lingered, daemonId, ferretId]);
   useEffect(() => {
     writeSendAnchors(`${daemonId}:${ferretId}`, conversationRows.memory.anchors);
   }, [daemonId, ferretId, conversationRows.memory.anchors]);
@@ -375,7 +379,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 
   return (
     <ConversationBodyContext.Provider value={log.bodies}>
-      <div className="h-full min-h-0 w-full" data-daemon={daemonId} data-session={ferretId}>
+      <div
+        className={cn('min-h-0 w-full', ask === undefined && 'h-full')}
+        data-daemon={daemonId}
+        data-session={ferretId}
+      >
         {/* These live regions outlive every loading/error/content swap. */}
         <p aria-live="polite" className="sr-only" data-session-state={chatState} role="status">
           {CHAT_STATE_MESSAGE[chatState]}
@@ -409,6 +417,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 onSubmit={submitSend}
                 {...(question === undefined ? {} : { question })}
                 {...(readingPosition === undefined ? {} : { readingPosition })}
+                // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
+                opening={view === null && error === null}
                 refreshError={issue}
                 // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
                 // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.

@@ -53,6 +53,7 @@ describe('the half’s surfaces', () => {
       'ferret-agenda',
       'ferret-agenda-line',
       'ferret-agenda-mode',
+      'home-needs',
       'needs-you',
       'notification-mute',
     ]);

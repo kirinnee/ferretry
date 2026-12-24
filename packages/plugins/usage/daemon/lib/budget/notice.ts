@@ -22,8 +22,11 @@ export interface BudgetNoticeText {
   readonly resets: string;
 }
 
-/** The notice for `notice`, in the words of `cli` (the binary's name) on `machine`. */
-export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: string): BudgetNoticeText {
+/**
+ * The notice for `notice`, in the words of `cli` (the binary's name) on `machine`. The reset is worded in `zone` (the zone the owner's
+ * device last reported); absent, in the budget's own zone. Display only: the period is already decided.
+ */
+export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: string, zone?: string): BudgetNoticeText {
   const span = notice.period === 'daily' ? 'today' : 'this week';
   const floor = budgetIsFloor(notice);
   const lateWords = floor ? ' Some use is not counted, so the hard limit may have acted late.' : '';
@@ -37,18 +40,24 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
       ? []
       : [`Moved to another login by the Warden: ${relocated.map(session => `:${session.name}`).join(', ')}.`]),
   ];
-  const stoppedWords = ran.length === 0 ? 'No ferret was running on it.' : ran.join(' ');
+  // "No ferret was running" only when none was stopped, moved or left running (a ferret that could not be stopped was running).
+  const stoppedWords =
+    ran.length > 0 ? ran.join(' ') : notice.failed.length === 0 ? 'No ferret was running on it.' : '';
   const failedWords =
     notice.failed.length === 0
       ? []
       : [
           `Could not stop yet (tried again every minute): ${notice.failed.map(session => `:${session.name}`).join(', ')}.`,
         ];
-  const reset = budgetResetWords(notice.resetsAtMs, notice.timeZone);
-  const next =
-    notice.stopped.length + notice.failed.length === 0
-      ? `Start new work on another login, such as ${notice.alternative ?? 'one within its budget'}.`
-      : `To carry on now, start the same work on another login${notice.alternative === undefined ? '' : `, such as ${notice.alternative}`}. Ferretry does not move them for you.`;
+  const reset = budgetResetWords(notice.resetsAtMs, zone ?? notice.timeZone, notice.period);
+  // The way on is the FIRST sentence: Agenda › Updates shows only the first 160 characters of the body, folded to one line (core
+  // Asks' `summaryOf`). It is whole for an alternative login id up to 33 characters in the worst zone (39 weekly, 48 daily in Pacific
+  // time); a longer id cuts only the reset, the way on stays readable. The numbers, ferrets and commands follow; the reset is said once.
+  const other = `another login${notice.alternative === undefined ? '' : `, such as ${notice.alternative}`}`;
+  const ferretsAffected = notice.stopped.length + notice.failed.length > 0;
+  const wayOn = ferretsAffected
+    ? `To carry on now, start the same work on ${other}, or raise the limit. It resets ${reset}.`
+    : `Start new work on ${other}, or raise the limit. It resets ${reset}.`;
   return {
     ref: budgetNoticeRef(notice),
     title: `${notice.login} hit its ${usdWords(notice.hardUsd)} ${notice.period} spend limit`,
@@ -56,10 +65,10 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
     resets: reset,
     summary: `${notice.login} spent ${spent}.`,
     body: [
-      `Login "${notice.login}" spent ${spent}.${lateWords} ${stoppedWords}`,
+      wayOn,
+      `Login "${notice.login}" spent ${spent}.${lateWords}${stoppedWords === '' ? '' : ` ${stoppedWords}`}`,
       ...failedWords,
-      `The budget resets ${reset}.`,
-      next,
+      ...(ferretsAffected ? ['Ferretry does not move them for you.'] : []),
       `Or wait for the reset and resume them with \`${cli} resume <id>\`.`,
       `Or raise the limit: \`${cli} login budget ${notice.login} --${notice.period}-hard <amount>\` (a raise waits for your confirmation).`,
     ].join('\n'),

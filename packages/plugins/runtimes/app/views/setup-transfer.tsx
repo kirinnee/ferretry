@@ -5,7 +5,6 @@
  */
 
 import type { AppComponent, PanelProps, SettingsProps } from '@ferretry/kernel/manifest';
-import { COPY_LATER, COPY_OFFERED } from '../features/fleet/setup/copy-offered.ts';
 import { CopySettings } from '../features/fleet/setup/copy-settings.tsx';
 import { YourSetup } from '../features/import-kit/your-setup-page.tsx';
 import { ExportSettings } from '../features/fleet/setup/export-settings.tsx';
@@ -26,18 +25,7 @@ function TransferTab({ client, machineName, machine }: MachineTabProps) {
       <ExportSettings client={client} machineName={machineName} />
       <section className="flex min-w-0 flex-col gap-3" data-copy-settings="">
         <Heading>Copy settings from another machine</Heading>
-        {COPY_OFFERED ? (
-          <CopySettings
-            client={client}
-            machineName={machineName}
-            hasSetup={machine?.setUp === true}
-            changes={changes}
-          />
-        ) : (
-          <p className="m-0 px-1 text-cell leading-base text-muted" data-copy-later="">
-            {COPY_LATER}
-          </p>
-        )}
+        <CopySettings client={client} machineName={machineName} hasSetup={machine?.setUp === true} changes={changes} />
       </section>
     </div>
   );

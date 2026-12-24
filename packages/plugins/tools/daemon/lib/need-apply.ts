@@ -30,8 +30,8 @@ type Applied = 'applied' | { readonly refused: string };
 /**
  * The owner's answer to a tool request, applied BEFORE Asks marks it answered (so a refusal leaves the ask open and is the sentence
  * the owner reads). Only the owner allows a tool (not a lead ferret that Asks lets answer its sub-ferret's ask); Asks has already
- * held a remote device to the passkey. Allow installs the tool into the ferret's project through `fy tool add`'s own path, under the
- * tool's own name; Not now installs nothing. A request for a newer version moves the project to the revision it named, through
+ * held a remote device to the passkey. Approve installs the tool into the ferret's project through `fy tool add`'s own path, under the
+ * tool's own name; Reject installs nothing. A request for a newer version moves the project to the revision it named, through
  * `fy tool update`'s own path. What the ask is about is read from its raise key, which only this plugin can write.
  */
 export class NeedApply {
@@ -43,7 +43,7 @@ export class NeedApply {
     if (about === undefined) return { refused: 'this ask is not a request for a tool' };
     const { effect } = answer.answer;
     if (effect === 'reject' || effect === 'dismiss') return 'applied';
-    if (effect !== 'approve') return { refused: 'answer Allow or Not now' };
+    if (effect !== 'approve') return { refused: 'answer Approve or Reject' };
     const installed =
       Object.keys(this.deps.installs.all().get(about.project)?.tools[about.tool]?.installs ?? {}).length > 0;
     if (about.rev !== undefined && !installed)
@@ -53,7 +53,7 @@ export class NeedApply {
     if (found === undefined)
       return { refused: `${about.tool} is no longer a tool on this machine, so nothing can be installed` };
     const approval = await this.deps.asked(answer.raiseKey ?? '');
-    const stale = `${CHANGED_SINCE}. Choose Not now; the ferret can ask again.`;
+    const stale = `${CHANGED_SINCE}. Choose Reject; the ferret can ask again.`;
     if (approval === undefined || (about.rev === undefined ? !('packageHash' in approval) : !('to' in approval)))
       return { refused: stale };
     if ('packageHash' in approval) {

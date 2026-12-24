@@ -112,7 +112,7 @@ export interface RendezvousState {
   /**
    * DAEMON arrival timestamps still inside the rate window — a budget of its own.
    *
-   * THE TWO USED TO SHARE ONE WINDOW, and refused arrivals count. So while a daemon was away — a relay
+   * THE TWO USED TO SHARE ONE WINDOW, and a `4404` counts. So while a daemon was away — a relay
    * restart, a dropped network — every client retrying got `4404` and still spent the window, and the
    * returning daemon's own redials were refused `4429` for as long as the clients kept trying: the
    * one socket that could end the outage was the one locked out of it. Clients still bound each
@@ -256,20 +256,25 @@ function nextAlarm(state: RendezvousState, at: number): readonly RendezvousEffec
   return [{ kind: 'schedule-alarm', at: Math.min(at + RENDEZVOUS_SWEEP_SECONDS * 1000, ...deadlines) }];
 }
 
-/** Counts one arrival against its role's window — refused arrivals included, which is what bounds the cost. */
+/**
+ * Counts one arrival against its role's window. An arrival refused for another reason (no daemon, no session left) is
+ * counted too; one refused ONLY because the window is full is not, and leaves the state as it was.
+ *
+ * Counting it made a lockout keep itself alive: two apps that go on asking after a refusal refilled the window for ever,
+ * and the window is stored, so not even a new deploy let anybody back in. At most the limit gets in per window either way.
+ */
 function withinRateLimit(
   state: RendezvousState,
   at: number,
   role: 'daemon' | 'client',
 ): { readonly state: RendezvousState; readonly allowed: boolean } {
   const cutoff = at - CONNECTION_RATE_WINDOW_SECONDS * 1000;
-  const recent = [
-    ...(role === 'daemon' ? (state.daemonArrivals ?? []) : state.arrivals).filter(stamp => stamp > cutoff),
-    at,
-  ];
+  const live = (role === 'daemon' ? (state.daemonArrivals ?? []) : state.arrivals).filter(stamp => stamp > cutoff);
+  if (live.length >= CONNECTION_RATE_LIMIT) return { state, allowed: false };
+  const recent = [...live, at];
   return {
     state: role === 'daemon' ? { ...state, daemonArrivals: recent } : { ...state, arrivals: recent },
-    allowed: recent.length <= CONNECTION_RATE_LIMIT,
+    allowed: true,
   };
 }
 

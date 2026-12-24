@@ -12,6 +12,7 @@ import {
   budgetAmountWords,
   budgetCannotBeJudged,
   budgetIsFloor,
+  budgetResetWords,
   type BudgetLimit,
   BudgetLimitSchema,
   BudgetSchema,
@@ -27,6 +28,7 @@ export {
   budgetAmountWords,
   budgetCannotBeJudged,
   budgetIsFloor,
+  budgetResetWords,
 };
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
@@ -177,22 +179,37 @@ export interface Pause {
 /** `$41.20` — two decimals, as a bill reads. */
 export const usdWords = (amount: number): string => `$${amount.toFixed(2)}`;
 
-/** `Sat 00:00 (America/Los_Angeles)` — a reset time in the zone the budget is counted in. */
-export function budgetResetWords(resetsAtMs: number, zone: string): string {
-  const text = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(resetsAtMs);
-  return `${text} (${zone})`;
+/**
+ * "over its daily budget on this machine (its $40.00 trigger) until Sat 12:00 AM UTC". `zone` is the zone the end is worded
+ * in; absent, the budget's own.
+ */
+export function pausePhrase(hold: Pause, zone?: string): string {
+  const limit = hold.level === 'over_hard' ? 'hard limit' : 'trigger';
+  return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, zone ?? hold.timeZone, hold.period)}`;
 }
 
-/** "over its daily budget on this machine (its $40.00 trigger) until Sat 00:00 (UTC)". */
-export function pausePhrase(hold: Pause): string {
-  const limit = hold.level === 'over_hard' ? 'hard limit' : 'trigger';
-  return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, hold.timeZone)}`;
+/**
+ * The reason a hard limit gives each ferret it stops, and the one function that reads it back. Every ferret can read the cause
+ * record, so it names the login and the limit and NEVER what was spent (docs/budgets.md); the amount comes from the owner's own
+ * read of the budget.
+ */
+export function budgetStopReason(login: string, hardUsd: number, period: BudgetPeriod): string {
+  return `login spend limit: "${login}" is past its hard limit of ${usdWords(hardUsd)} this ${period === 'daily' ? 'day' : 'week'} on this machine`;
+}
+
+/** What a stop reason says, or `undefined` for any reason a budget did not give. */
+export function parseBudgetStopReason(
+  reason: string,
+): { readonly login: string; readonly hardUsd: number; readonly period: BudgetPeriod } | undefined {
+  const found =
+    /^login spend limit: "(.+)" is past its hard limit of \$(\d+(?:\.\d+)?) this (day|week) on this machine$/u.exec(
+      reason.trim(),
+    );
+  if (found === null) return undefined;
+  const hardUsd = Number(found[2]);
+  return Number.isFinite(hardUsd)
+    ? { login: found[1] as string, hardUsd, period: found[3] === 'day' ? 'daily' : 'weekly' }
+    : undefined;
 }
 
 /** The hold one period puts on a login, or `undefined` when it is within that period's limits. */

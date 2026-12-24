@@ -143,5 +143,5 @@ if [ "${known}" = "0" ]; then
   exit 0
 fi
 
-echo "❌ ${dest} is behind ${bases[0]}: rebase onto origin/${bases[0]} first (or merge it on a shared branch). Set FY_ALLOW_BEHIND_PUSH=1 to push anyway." >&2
+echo "❌ ${dest} is behind ${bases[0]}: bring it up to date first: rebase if this branch was never pushed, otherwise merge origin/${bases[0]} in. Set FY_ALLOW_BEHIND_PUSH=1 to push anyway." >&2
 exit 1

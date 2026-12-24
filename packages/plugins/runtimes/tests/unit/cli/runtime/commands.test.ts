@@ -53,6 +53,15 @@ describe('runtime renderings', () => {
     should(text).match(/claude-agent {2}Claude Code {2}— Sign in to launch\n {2}Login: mine ·/);
   });
 
+  it('should say a login that is a key needs a key, not a sign-in', () => {
+    const glm = {
+      ...runtime(),
+      credential: { id: 'glm', store: 'environment' as const, status: 'needs_sign_in' as const },
+    };
+    const text = renderRuntimeList({ format: 'present', runtimes: [glm] }, 'fz');
+    should(text).match(/Login: glm \(needs a key\) ·/);
+  });
+
   it('should say how to get a first runtime', () => {
     should(renderRuntimeList({ format: 'none', runtimes: [] }, 'fz'))
       .match(/fz onboard/)

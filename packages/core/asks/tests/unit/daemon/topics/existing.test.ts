@@ -89,6 +89,20 @@ describe('an existing ask read as an agenda', () => {
   });
 });
 
+describe('the marks around code in the first line', () => {
+  test('are left out of the list row, and kept in “where we are”, which draws them', async () => {
+    const why = 'It wants to change `.claude/settings.json`.\n- Folder: `/work/app`';
+    const id = await raise({ kind: 'notice', why });
+    expect((await agendaOf(id)).agenda.whereWeAre).toBe('It wants to change `.claude/settings.json`.');
+    const shown = await rig
+      .service()
+      .view('plugin-old')
+      .show(id as never);
+    expect(shown?.summary).toBe('It wants to change .claude/settings.json.');
+    expect(shown?.why).toBe(why);
+  });
+});
+
 describe('an existing item read as a topic', () => {
   test('its tabs come over under free-form ids that never repeat', async () => {
     const id = await raise({

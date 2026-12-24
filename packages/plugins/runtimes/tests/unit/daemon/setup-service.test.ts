@@ -2043,7 +2043,9 @@ describe('the clone.import executor in update mode', () => {
     await w.service.executors.clone.execute(change);
 
     // Assert
-    should(configTextOf(w.applied[0]?.documents ?? [])).not.containEql('claude-you');
+    const written = (w.applied[0]?.documents ?? []).filter(document => document.path.endsWith('model.yaml'));
+    for (const document of written)
+      should(modelOfWrites([document]).credentials).deepEqual(w.state.reading.model.credentials);
     should([...w.secrets]).deepEqual([['NOTES_TOKEN', 'ghp_do_not_touch']]);
   });
 
@@ -2681,7 +2683,7 @@ intervalMinutes: 5
   async function apply(
     w: World,
     bundle: unknown,
-    settings: { path: 'warden.yaml' | 'learning.yaml' | 'voice.yaml' | 'controls'; text: string }[],
+    settings: { path: 'warden.yaml' | 'lessons.yaml' | 'voice.yaml' | 'controls'; text: string }[],
     settingsDecisions: Record<string, Record<string, 'take' | 'keep'>> | undefined,
     caller: ExecutorCaller | undefined,
   ): Promise<string> {
@@ -2802,24 +2804,24 @@ intervalMinutes: 5
   });
 
   it('should refuse a settings file the caller may not write, at review, at staging and at apply', async () => {
-    const own = files({ 'warden.yaml': WARDEN, 'learning.yaml': 'enabled: true\n' });
+    const own = files({ 'warden.yaml': WARDEN, 'lessons.yaml': 'enabled: true\n' });
     const w = await copied(own);
     const bundle = await sourceAt();
     const settings = [
       { path: 'warden.yaml' as const, text: withInterval(WARDEN, 10) },
-      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'lessons.yaml' as const, text: 'enabled: false\n' },
     ];
     const review = await w.service.reviewClone({ bundle: bundle as never, settings }, WITHOUT_WARDEN);
     should(review.settings.map(entry => [entry.path, entry.refused !== undefined, entry.keys.length])).deepEqual([
       ['warden.yaml', true, 0],
-      ['learning.yaml', false, 1],
+      ['lessons.yaml', false, 1],
     ]);
     should(review.settings[0]?.refused).containEql('may not change warden.yaml');
     const change = request(bundle, {
       reviewed: review.fingerprint,
       decisions: {},
       settings,
-      settingsDecisions: { 'warden.yaml': { intervalMinutes: 'take' }, 'learning.yaml': { enabled: 'take' } },
+      settingsDecisions: { 'warden.yaml': { intervalMinutes: 'take' }, 'lessons.yaml': { enabled: 'take' } },
     });
     const staged = await catalogRefusal(
       w.service.executors.clone.describe(change, callerFor(WITHOUT_WARDEN)),
@@ -2850,19 +2852,34 @@ intervalMinutes: 5
     should(own.writes).deepEqual([]);
   });
 
-  it('should refuse the settings files, writing nothing, when this machine has the files but no way to read them', async () => {
+  it('should leave the settings files on the source, writing nothing, when this machine has no way to read them', async () => {
     const own = files({ 'warden.yaml': WARDEN });
     const w = await copied(own, { configText: undefined });
     const bundle = await sourceAt();
     const settings = [{ path: 'warden.yaml' as const, text: withInterval(WARDEN, 10) }];
 
-    const refusal = await thrown(w.service.reviewClone({ bundle, settings }, REMOTE));
+    const review = await w.service.reviewClone({ bundle, settings }, REMOTE);
 
-    should(refusal).be.instanceOf(FleetSetupRefusal);
-    should((refusal as FleetSetupRefusal).message).equal(
-      'This machine cannot merge settings documents yet. Leave them out and copy the rest.',
-    );
+    should(review.settings).deepEqual([
+      {
+        path: 'warden.yaml',
+        refused: 'Stays there: these settings are not copied yet. Set them here yourself.',
+        keys: [],
+      },
+    ]);
     should(own.writes).deepEqual([]);
+  });
+
+  it('should say nothing of a settings file the source does not have', async () => {
+    const w = await copied(files({ 'warden.yaml': WARDEN }), { configText: undefined });
+    const settings = [
+      { path: 'lessons.yaml' as const, text: '' },
+      { path: 'warden.yaml' as const, text: withInterval(WARDEN, 10) },
+    ];
+
+    const review = await w.service.reviewClone({ bundle: await sourceAt(), settings }, REMOTE);
+
+    should(review.settings.map(document => document.path)).deepEqual(['warden.yaml']);
   });
 
   it('should refuse every settings file when the daemon cannot say what the caller may do', async () => {
@@ -3003,7 +3020,7 @@ intervalMinutes: 5
     const w = await copied(own);
     const bundle = await sourceAt();
     const settings = [
-      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'lessons.yaml' as const, text: 'enabled: false\n' },
       { path: 'voice.yaml' as const, text: 'postProcessing:\n  provider: off\n' },
     ];
 
@@ -3027,7 +3044,7 @@ intervalMinutes: 5
     const w = await copied(own);
     const bundle = await sourceAt();
     const settings = [
-      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'lessons.yaml' as const, text: 'enabled: false\n' },
       { path: 'voice.yaml' as const, text: 'postProcessing:\n  provider: off\n' },
       { path: 'warden.yaml' as const, text: WARDEN },
     ];
@@ -3037,14 +3054,14 @@ intervalMinutes: 5
       'fleet_change_failed',
     );
 
-    should(own.writes.map(entry => entry.path)).deepEqual(['learning.yaml']);
+    should(own.writes.map(entry => entry.path)).deepEqual(['lessons.yaml']);
     should(failure.extra).deepEqual({
-      landed: ['learning.yaml'],
+      landed: ['lessons.yaml'],
       notLanded: ['voice.yaml', 'warden.yaml', 'the runtimes and fleet files'],
     });
     should(failure.message).containEql('no space left on device');
     should(failure.message).containEql(
-      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
+      'Part of this change was applied: lessons.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
     );
   });
 
@@ -3130,7 +3147,7 @@ intervalMinutes: 5
     const w = await copied(own);
     const bundle = await sourceAt();
     const settings = [
-      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'lessons.yaml' as const, text: 'enabled: false\n' },
       { path: 'voice.yaml' as const, text: 'postProcessing:\n  provider: off\n' },
       { path: 'warden.yaml' as const, text: WARDEN },
     ];
@@ -3145,13 +3162,13 @@ intervalMinutes: 5
     const aborted = error as ApiError;
     should(aborted.status).equal(499);
     should(aborted.code).equal('request_aborted');
-    should(own.writes.map(entry => entry.path)).deepEqual(['learning.yaml']);
+    should(own.writes.map(entry => entry.path)).deepEqual(['lessons.yaml']);
     should(aborted.extra).deepEqual({
-      landed: ['learning.yaml'],
+      landed: ['lessons.yaml'],
       notLanded: ['voice.yaml', 'warden.yaml', 'the runtimes and fleet files'],
     });
     should(aborted.message).containEql(
-      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
+      'Part of this change was applied: lessons.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
     );
     should(w.applied).deepEqual([]);
   });
@@ -3182,15 +3199,22 @@ intervalMinutes: 5
     should(written).containEql('permissions');
   });
 
-  it('should refuse a settings file when this machine cannot merge settings, naming the file', async () => {
+  it('should copy the rest and name each settings document as staying, when this machine merges none', async () => {
     const w = world();
     w.state.reading = configReading(SET_UP_MODEL(), 'r');
     const bundle = await sourceAt();
-    const refusal = await setupRefusal(
-      w.service.reviewClone({ bundle: bundle as never, settings: [{ path: 'warden.yaml', text: WARDEN }] }),
-      'fleet_setup_refused',
-    );
-    should(refusal.message).containEql('warden.yaml');
+    const review = await w.service.reviewClone({
+      bundle: bundle as never,
+      settings: [
+        { path: 'warden.yaml', text: WARDEN },
+        { path: 'controls', text: '{}' },
+      ],
+    });
+    should(review.settings.map(entry => [entry.path, entry.refused !== undefined, entry.keys.length])).deepEqual([
+      ['warden.yaml', true, 0],
+      ['controls', true, 0],
+    ]);
+    should(review.items.length).be.above(0);
   });
 
   describe('a write that fails between the review and the write', () => {
@@ -3908,6 +3932,146 @@ function owners(
   };
   return { calls, components };
 }
+
+describe('the clone.import executor, what another plugin owns', () => {
+  /** A setup with a part of every kind: a server, a skill, settings, a hook, an env login and a sign-in. */
+  const everyKind = () => {
+    const model = parseAccountModel({
+      version: 1,
+      credentials: {
+        'claude-you': { harness: 'claude', store: 'ferretry', label: 'mine' },
+        'claude-key': {
+          harness: 'claude',
+          store: 'environment',
+          preset: 'zai-glm',
+          label: 'chores',
+          env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI}' },
+        },
+      },
+      components: {
+        mcp: { notes: { command: 'npx', args: ['-y', 'notes'] } },
+        skills: { mine: { items: ['beans'] } },
+        settings: { quiet: { harness: 'claude', document: { includeCoAuthoredBy: false } } },
+        hooks: { guard: { harness: 'claude', file: 'components/hooks/guard.json' } },
+      },
+      profiles: { work: { layers: ['mcp/notes', 'skills/mine', 'settings/quiet', 'hooks/guard'] } },
+      runtimes: {
+        'claude-you': { credential: 'claude-you', profile: 'work' },
+        chores: { credential: 'claude-key', profile: 'work' },
+      },
+    });
+    return {
+      ...buildCloneBundle({
+        model,
+        machine: 'work-mac',
+        exportedAt: '2026-10-13T07:00:00.000Z',
+        emails: {},
+        files: [
+          { path: 'skills/beans/SKILL.md', content: '---\nname: beans\n---\n' },
+          { path: 'components/hooks/guard.json', content: '{}' },
+        ],
+        notCopied: [],
+      }),
+      daemon: 'daemon-source',
+      keys: {},
+    };
+  };
+  const copyOnce = async (service: FleetSetupService) => {
+    const change = { kind: 'clone.import', mode: 'alongside', bundle: everyKind() } as Extract<
+      AccountChange,
+      { kind: 'clone.import' }
+    >;
+    const description = await service.executors.clone.describe(change);
+    return { description, summary: await service.executors.clone.execute(change) };
+  };
+
+  it('should hand each server, skill and settings to its owner, make the logins, and name the hook it leaves', async () => {
+    const door = reportingOwners(() => ({ outcome: 'written' }));
+    const changes = fakeLoginChanges();
+    const { service, applied, state } = world({
+      overrides: { components: door.components },
+      catalog: { loginChanges: changes },
+    });
+    door.bind(state);
+    state.emails = async () => [];
+
+    const { description, summary } = await copyOnce(service);
+
+    should(door.calls.map(call => call.file).toSorted()).eql([
+      'claude-code/settings/quiet.yaml',
+      'mcp/notes.yaml',
+      'skills/mine.yaml',
+    ]);
+    should(door.calls.find(call => call.kind === 'skills')?.files).eql([
+      { path: 'beans/SKILL.md', content: '---\nname: beans\n---\n' },
+    ]);
+    should(changes.staged).eql([
+      { kind: 'login.add', id: 'claude-you', harness: 'claude-code', store: 'ferretry', label: 'mine' },
+      {
+        kind: 'login.add',
+        id: 'claude-key',
+        harness: 'claude-code',
+        store: 'environment',
+        label: 'chores',
+        preset: 'zai-glm',
+        halves: ['claude-code'],
+        env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI}' },
+      },
+    ]);
+    should(description).containEql('Not copied: hooks/guard (hooks are not copied yet; add them here by hand).');
+    should(summary).containEql('Saved: ');
+    const documents = applied[0]?.documents ?? [];
+    const written = rawModelOf(documents);
+    should(Object.keys(written.components.mcp ?? {})).eql([]);
+    should(Object.keys(written.components.hooks ?? {})).eql([]);
+    should(written.profiles.work?.layers).eql(['mcp/notes', 'skills/mine', 'settings/quiet']);
+    // The skill and the hook are nobody's file under the fleet: the owner installs the one, the other stays behind.
+    should(documents.map(document => document.path).filter(path => /beans|guard/u.test(path))).eql([]);
+  });
+
+  it('should record only what landed: a part its owner refused, and a hook, are offered again', async () => {
+    const door = reportingOwners(write =>
+      write.kind === 'mcp' ? { outcome: 'refused', reason: 'it is taken' } : { outcome: 'written' },
+    );
+    const { service, applied, state } = world({
+      overrides: { components: door.components },
+      catalog: { loginChanges: fakeLoginChanges() },
+    });
+    door.bind(state);
+    state.emails = async () => [];
+    const key = (letter: string) => letter.repeat(26);
+    const keys = { 'mcp/notes': key('a'), 'skills/mine': key('b'), 'hooks/guard': key('c'), 'profile/work': key('d') };
+    const change = { kind: 'clone.import', mode: 'alongside', bundle: { ...everyKind(), keys } } as Extract<
+      AccountChange,
+      { kind: 'clone.import' }
+    >;
+    await service.executors.clone.describe(change);
+    await service.executors.clone.execute(change);
+
+    const record = (applied[0]?.documents ?? []).find(document => document.path === BASE_PATH)?.content ?? '';
+    should(record).containEql(key('b'));
+    should(record).containEql(key('d'));
+    should(record).not.containEql(key('a'));
+    should(record).not.containEql(key('c'));
+  });
+
+  it('should use Ferretry’s own built-in parts as they are, never a second copy of them', async () => {
+    const door = reportingOwners(() => ({ outcome: 'written' }));
+    const { service, applied, state } = world({ overrides: { components: door.components } });
+    door.bind(state);
+    state.reading = configReading(SET_UP_MODEL(), 'r');
+    state.emails = async () => [];
+    const change = { kind: 'clone.import', mode: 'alongside', bundle: BUNDLE() } as Extract<
+      AccountChange,
+      { kind: 'clone.import' }
+    >;
+    await service.executors.clone.describe(change);
+    await service.executors.clone.execute(change);
+    should(door.calls.filter(call => call.name.startsWith('ferretry-'))).eql([]);
+    const profiles = Object.keys(rawModelOf(applied[0]?.documents ?? []).profiles);
+    should(profiles.filter(name => /^ferretry-.*-2$/u.test(name))).eql([]);
+  });
+});
 
 describe('the setup.import executor, components another plugin owns', () => {
   it('should hand each imported MCP server, skill and settings to its owner and leave them out of Runtimes files', async () => {

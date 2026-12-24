@@ -5,6 +5,7 @@ import { type Duration, ok } from '@ferretry/std';
 import { HostPrograms } from '../../daemon/adapters/host-programs.ts';
 import { HostCodexProbe } from '../../daemon/adapters/probe.ts';
 import { lifecyclePart } from '../../daemon/harness/parts/lifecycle.ts';
+import type { ReportHooksCheck } from '../../daemon/lib/update/index.ts';
 import type { HarnessContext } from '../../daemon/harness/parts/context.ts';
 import { realClock } from './ports.ts';
 
@@ -32,6 +33,8 @@ function world(manualDeadlines = false) {
   let stalled: 'realpath' | 'stat' | 'printenv' | undefined;
   const identity = held<ReturnType<typeof answer>>();
   let version = () => Promise.resolve(answer('codex-cli 0.170.0'));
+  let checks = 0;
+  let trusted: ReportHooksCheck['trusted'] = async () => true;
   const spawn = {
     run: async (program: string, _args: readonly string[], options?: SpawnRunOptions) => {
       children.push({ program, signal: options?.signal });
@@ -53,6 +56,12 @@ function world(manualDeadlines = false) {
     '/probe' as FencedPath,
     undefined,
     controller.signal,
+    {
+      trusted: async (...asked) => {
+        checks++;
+        return await trusted(...asked);
+      },
+    },
   );
   const timers = new Map<number, () => void>();
   const deadlines: number[] = [];
@@ -82,6 +91,7 @@ function world(manualDeadlines = false) {
   } as unknown as Runner;
   const lifecycle = lifecyclePart({
     kernel: { clock, state: { write: async () => {} } },
+    say: () => undefined,
     probe,
     locate: async () => ({ outcome: 'located', path: executable }),
     permissionModeNow: () => 'auto',
@@ -112,6 +122,10 @@ function world(manualDeadlines = false) {
       timers.clear();
     },
     reads: () => reads,
+    checks: () => checks,
+    setTrusted: (value: typeof trusted) => {
+      trusted = value;
+    },
     identityReads: () => identityReads,
     setNow: (value: number) => {
       now = value;
@@ -339,6 +353,74 @@ export function launchProbeCases(): void {
       w.setMetadata(stamp());
       await w.launch(true);
       expect(w.commands.at(-1)?.some(word => word.startsWith('hooks='))).toBe(false);
+    });
+
+    const hooked = (command: readonly string[] | undefined) =>
+      command?.some(word => word.startsWith('hooks=')) ?? false;
+
+    test('no launch waits for the check of our hooks or carries them before its yes', async () => {
+      const w = world();
+      const pending = held<boolean | undefined>();
+      w.setTrusted(async () => await pending.promise);
+      await w.launch();
+      await tick();
+      await w.launch(true);
+      expect(w.commands.map(hooked)).toEqual([false, false]);
+      expect(w.checks()).toBe(1);
+      pending.resolve(true);
+      await tick();
+      await w.launch();
+      expect(hooked(w.commands.at(-1))).toBe(true);
+      expect(w.checks()).toBe(1);
+    });
+
+    test('a Codex that does not trust exactly our four is launched without them and never asked again', async () => {
+      const w = world();
+      w.setTrusted(async () => false);
+      for (const now of [0, 60_000, 3_600_000]) {
+        w.setNow(now);
+        await w.launch();
+        await tick();
+      }
+      expect(w.commands.map(hooked)).toEqual([false, false, false]);
+      expect(w.checks()).toBe(1);
+      // Another executable is another question.
+      w.setMetadata(stamp(120));
+      w.setTrusted(async () => true);
+      await w.launch();
+      await tick();
+      await w.launch(true);
+      expect(hooked(w.commands.at(-1))).toBe(true);
+    });
+
+    test('a check that could not be made is made again a minute later', async () => {
+      const w = world();
+      w.setTrusted(async () => undefined);
+      await w.launch();
+      await tick();
+      await w.launch(true);
+      expect(w.checks()).toBe(1);
+      w.setNow(60_000);
+      w.setTrusted(async () => true);
+      await w.launch();
+      await tick();
+      await w.launch(true);
+      expect(w.checks()).toBe(2);
+      expect(w.commands.map(hooked)).toEqual([false, false, false, true]);
+    });
+
+    test('a yes for an executable replaced during its check is not kept', async () => {
+      const w = world();
+      const pending = held<boolean | undefined>();
+      w.setTrusted(async () => await pending.promise);
+      await w.launch();
+      await tick();
+      w.setMetadata(stamp(130));
+      pending.resolve(true);
+      await tick();
+      w.setMetadata(stamp());
+      await w.launch(true);
+      expect(hooked(w.commands.at(-1))).toBe(false);
     });
 
     test('missing or unrecognized identity metadata cannot enable hooks', async () => {

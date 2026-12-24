@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# The ROLLING 5.0 PREVIEW: one GitHub pre-release with the fixed, non-semver tag `v5-preview`, replaced on every green
-# build of `rebuild/5.0-after` (.github/workflows/rolling-preview.yaml calls this; int-after.yaml starts it). The
-# installer reads the same tag: `CHANNEL=preview` in scripts/release/install.sh.
+# The ROLLING 5.0 PREVIEW: one GitHub pre-release with the fixed, non-semver tag `v5-preview`. Every green run of
+# `rebuild/5.0-after` BUILDS its files (rolling-preview.yaml); they become public only when the APP OF THE SAME CODE is live
+# (pwa-pages-v5.yaml, `publish-build`), so a new machine never meets an app that does not fit it. The installer reads the same tag: `CHANNEL=preview` in scripts/release/install.sh.
 #
 #   preview.sh assemble <dist-dir> <sha> <version> <run-url> <out-dir>
 #       Turns GoReleaser's snapshot (the three `fy_<os>_<arch>.tar.gz` archives) into the release's file set in <out-dir>:
 #       the archives, `install.sh`, `preview.txt` (the commit, the version, the run) and `checksums.txt` over the archives AND
 #       `preview.txt`, so the installer can prove the commit it prints. It builds nothing and talks to nobody.
+#
+#   preview.sh find <app-commit>
+#       Which build goes with an app: prints `sha=`, `run=` and `artifact=` (for GITHUB_OUTPUT) of the build made from the code of
+#       <app-commit>, or fails. The app's commit is the kit's own merge, so the build's commit is that commit or its first parent:
+#       the one with the SAME TREE that is on rebuild/5.0-after. The artifact counts only from int-after.yaml's own run, on that
+#       branch, of that commit, of THIS repository, and only when it was made DURING that run's green build job (which starts after
+#       int, verdict and guard): one of the same name from a pull request, a fork, another workflow or another job is never taken, and
+#       two in that time are refused, never chosen between. A run still going is waited for (PREVIEW_WAIT_SECONDS). Writes nothing.
+#
+#   preview.sh check <out-dir> <sha> <run-id>
+#       Whether <out-dir> is a whole build of <sha> by that run: exactly the release's files, every checksum right. It runs BEFORE the
+#       app is deployed, so a build that cannot be published is found while the old pair is still live.
+#
+#   preview.sh live <app-commit>
+#       Whether the app that is live NOW is <app-commit>, from the site's own signed record. It runs right before every publish: a late
+#       re-run for an app that was replaced meanwhile must not put its build beside the newer app.
 #
 #   preview.sh publish <out-dir> <sha>
 #       Replaces the release's files with <out-dir>'s. Needs `gh` and GH_TOKEN with `contents: write` (GITHUB_REPOSITORY
@@ -26,6 +42,9 @@ set -euo pipefail
 PREVIEW_TAG='v5-preview'
 BASE_BRANCH='rebuild/5.0-after'
 ACCEPTED_FIELD='accepted-commit'
+BUILD_WORKFLOW='int-after.yaml'
+BUILD_JOB='Rolling preview / Build the preview'
+BUILD_ARTIFACT='rolling-preview'
 ARCHIVES=(fy_linux_amd64.tar.gz fy_linux_arm64.tar.gz fy_darwin_arm64.tar.gz)
 
 fail() {
@@ -68,12 +87,18 @@ notes() {
   cat <<EOT
 **Rolling test build of Ferretry 5.0 — not a release.** Commit \`${sha}\` (\`${version}\`), built by ${run_url}.
 
-This page's files are replaced on every green build of \`rebuild/5.0-after\`; \`preview.txt\` names the commit they were built from. The tag \`${PREVIEW_TAG}\` is created once and never moved, so it does NOT name that commit. It is a GitHub pre-release and is never "latest", so no Ferretry 4 machine, installer, package manager or updater is offered it.
+This page's files are replaced when the app of a newer green build of \`rebuild/5.0-after\` goes live; \`preview.txt\` names the commit they were built from. The tag \`${PREVIEW_TAG}\` is created once and never moved, so it does NOT name that commit. It is a GitHub pre-release and is never "latest", so no Ferretry 4 machine, installer, package manager or updater is offered it.
 
 **Unsigned.** It carries SHA-256 checksums only, no release signature, so it does not update itself. Install or update it with:
 
 \`\`\`bash
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh
+\`\`\`
+
+On an Ubuntu desktop, which has no \`curl\`:
+
+\`\`\`bash
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh
 \`\`\`
 
 ${ACCEPTED_FIELD}: ${sha}
@@ -97,6 +122,108 @@ read_or_404() {
   echo "❌ could not read from GitHub ($*): $(cat "${err}")" >&2
   rm -f "${err}"
   exit 1
+}
+
+# Whether <sha> is on rebuild/5.0-after as it stands now, from GitHub's answer. A failed read is fatal, never "no".
+on_base_branch() {
+  local status
+  status="$(gh api "repos/$1/compare/$2...${BASE_BRANCH}" --jq .status)" ||
+    fail "could not compare $2 with ${BASE_BRANCH}"
+  [[ ${status} == ahead || ${status} == identical ]]
+}
+
+# The commit of rebuild/5.0-after whose code <app> is: itself, or the first parent of the kit's merge when the merge changed nothing.
+base_commit_of() {
+  local repo="$1" app="$2" tree candidate
+  tree="$(git rev-parse --verify --quiet "${app}^{tree}")" || fail "${app} is not in this checkout"
+  for candidate in "${app}" "$(git rev-parse --verify --quiet "${app}^1" || true)"; do
+    [[ -n ${candidate} && "$(git rev-parse "${candidate}^{tree}")" == "${tree}" ]] || continue
+    if on_base_branch "${repo}" "${candidate}"; then
+      echo "${candidate}"
+      return 0
+    fi
+  done
+  fail "neither ${app} nor its first parent is a commit of ${BASE_BRANCH} with the same code; there is no build that goes with this app"
+}
+
+find_build() {
+  [[ $# -eq 1 ]] || fail "usage: preview.sh find <app-commit>"
+  local app="$1" repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}" sha runs id status built artifact going
+  local wait="${PREVIEW_WAIT_SECONDS:-1800}" poll="${PREVIEW_POLL_SECONDS:-20}"
+  require_sha "${app}"
+  sha="$(base_commit_of "${repo}" "${app}")"
+  SECONDS=0
+  while :; do
+    going=''
+    # The runs of ONE workflow file, then every fact again per run: nothing here is taken from an artifact's name alone.
+    runs="$(gh api "repos/${repo}/actions/workflows/${BUILD_WORKFLOW}/runs?branch=${BASE_BRANCH}&head_sha=${sha}&per_page=100" --jq \
+      ".workflow_runs[] | select(.head_sha == \"${sha}\" and .head_branch == \"${BASE_BRANCH}\" and (.event == \"push\" or .event == \"workflow_dispatch\") and .head_repository.id == .repository.id) | \"\(.id) \(.status)\"")" ||
+      fail "could not read the runs of ${sha}"
+    while read -r id status; do
+      [[ -n ${id} ]] || continue
+      [[ ${status} == completed ]] || going="${id}"
+      # The green build job's own time (a re-run of other jobs keeps it): what it uploaded was made in it.
+      built="$(gh api --paginate "repos/${repo}/actions/runs/${id}/jobs?per_page=100" --jq ".jobs[] | select(.name == \"${BUILD_JOB}\" and .conclusion == \"success\") | \"\(.started_at) \(.completed_at)\"")" ||
+        fail "could not read the jobs of run ${id}"
+      [[ -n ${built} ]] || continue
+      [[ ${built} =~ ^[0-9TZ:-]{20}\ [0-9TZ:-]{20}$ ]] || fail "run ${id} does not name one green build job"
+      artifact="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?name=${BUILD_ARTIFACT}&per_page=100" --jq \
+        "[.artifacts[] | select(.created_at >= \"${built% *}\" and .created_at <= \"${built#* }\")] | if length > 1 then \"several\" elif length == 1 and (.[0].expired | not) then .[0].id else \"none\" end")" ||
+        fail "could not read the artifacts of run ${id}"
+      [[ ${artifact} != several ]] || fail "run ${id} made more than one ${BUILD_ARTIFACT} during its build job; refusing to choose"
+      [[ ${artifact} =~ ^[0-9]+$ ]] || continue
+      echo "✅ the build of ${sha} is artifact ${artifact} of run ${id}" >&2
+      printf 'sha=%s\nrun=%s\nartifact=%s\n' "${sha}" "${id}" "${artifact}"
+      return 0
+    done <<<"${runs}"
+    [[ -n ${going} ]] || fail "no green ${BUILD_WORKFLOW} run of ${sha} holds a build (and none is running); run it again: gh workflow run ${BUILD_WORKFLOW} --ref ${BASE_BRANCH}"
+    ((SECONDS < wait)) || fail "the build of ${sha} is not ready after ${wait} s (run ${going} is still going)"
+    echo "waiting for the build of ${sha} (run ${going})" >&2
+    sleep "${poll}"
+  done
+}
+
+check_build() {
+  [[ $# -eq 3 ]] || fail "usage: preview.sh check <out-dir> <sha> <run-id>"
+  local out="$1" sha="$2" run="$3" expected
+  require_sha "${sha}"
+  expected="$(printf '%s\n' "${ARCHIVES[@]}" checksums.txt install.sh preview.txt | LC_ALL=C sort)"
+  [[ "$(find "${out}" -mindepth 1 -printf '%P\n' | LC_ALL=C sort)" == "${expected}" && -z "$(find "${out}" -mindepth 1 \( ! -type f -o -empty \))" ]] ||
+    fail "${out} does not hold exactly the release's files"
+  [[ "$(awk '{ print $2 }' "${out}/checksums.txt" | LC_ALL=C sort)" == "$(printf '%s\n' "${ARCHIVES[@]}" preview.txt | LC_ALL=C sort)" ]] ||
+    fail "checksums.txt does not name exactly the archives and preview.txt"
+  (cd "${out}" && sha256sum --check --strict --quiet checksums.txt) || fail "a file of the build of ${sha} does not match its checksum"
+  cmp -s "${out}/install.sh" scripts/release/install.sh || fail "the build's install.sh is not the one of this code"
+  if ! grep -qx "commit=${sha}" "${out}/preview.txt" || ! grep -qxE "run=https://[^ ]+/actions/runs/${run}" "${out}/preview.txt"; then
+    fail "preview.txt does not name ${sha} and run ${run}"
+  fi
+  echo "✅ a whole build of ${sha}, made by run ${run}"
+}
+
+live_app() {
+  [[ $# -eq 1 ]] || fail "usage: preview.sh live <app-commit>"
+  local app="$1" origin dir file live='' attempt
+  require_sha "${app}"
+  origin="$(./scripts/ci/hosted-app-origin.sh)"
+  # A deploy of seconds ago may not be at every edge yet: look again for a minute before saying no.
+  for attempt in 1 2 3 4 5 6; do
+    ((attempt == 1)) || sleep "${PREVIEW_POLL_SECONDS:-12}"
+    dir="$(mktemp -d)"
+    for file in release-manifest.json release-manifest.sig; do
+      curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --header 'Cache-Control: no-cache' --output "${dir}/${file}" \
+        "${origin}/${file}?publish=${GITHUB_RUN_ID:-0}-${attempt}-$(date +%s%N)" || break
+    done
+    live=''
+    if [[ -s ${dir}/release-manifest.sig ]] && ./scripts/ci/verify-pwa-release.sh "${dir}" >/dev/null; then
+      live="$(jq -r '.commit | strings' "${dir}/release-manifest.json")"
+    fi
+    rm -rf "${dir}"
+    [[ ${live} != "${app}" ]] || {
+      echo "✅ ${origin} serves ${app}"
+      return 0
+    }
+  done
+  fail "${origin} serves '${live:-nothing it signed}', not ${app}: this build stays private (a newer app publishes its own)"
 }
 
 # Decides, from GitHub's own answers and nothing cached, whether <sha> may replace what the release holds. Prints `proceed` or
@@ -212,6 +339,18 @@ publish() {
 }
 
 case "${1:-}" in
+find)
+  shift
+  find_build "$@"
+  ;;
+check)
+  shift
+  check_build "$@"
+  ;;
+live)
+  shift
+  live_app "$@"
+  ;;
 assemble)
   shift
   assemble "$@"
@@ -220,5 +359,5 @@ publish)
   shift
   publish "$@"
   ;;
-*) fail "usage: preview.sh assemble|publish ..." ;;
+*) fail "usage: preview.sh assemble|find|check|live|publish ..." ;;
 esac

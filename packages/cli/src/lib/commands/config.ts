@@ -106,12 +106,25 @@ const text = (ctx: ShellContext, name: string): string | undefined => {
 
 const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
+/** The mark every line after the first of a sentence carries: text a file or a ferret wrote must not pass for a line of ours. */
+const CONTINUED = '    | ';
+
+/**
+ * A sentence that holds lines to copy (the limits to write in usage.yaml): each line is made safe for a terminal on its own and keeps its
+ * leading spaces behind the mark, so the YAML shown is the YAML to paste. A one-line sentence is untouched.
+ */
+const keepingLines = (text: string): string =>
+  text
+    .split('\n')
+    .map((line, index) => (index === 0 ? '' : CONTINUED + (/^ */u.exec(line)?.[0] ?? '')) + terminalLine(line))
+    .join('\n');
+
 /** One issue as a line a person (or an agent) can jump to: `path:line:col severity: message`, then the fix. */
 function renderIssue(issue: Issue): string {
   // A bad key's own name is repeated in the message, and a file or a ferret wrote it: made safe for one line first.
   const path = terminalLine(issue.path);
   const where = issue.line === undefined ? path : `${path}:${String(issue.line)}:${String(issue.column ?? 1)}`;
-  return `${where} ${issue.severity}: ${terminalLine(issue.message)}${issue.fix === undefined ? '' : `\n  fix: ${terminalLine(issue.fix)}`}`;
+  return `${where} ${issue.severity}: ${keepingLines(issue.message)}${issue.fix === undefined ? '' : `\n  fix: ${terminalLine(issue.fix)}`}`;
 }
 
 /**

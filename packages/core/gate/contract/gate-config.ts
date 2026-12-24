@@ -1,4 +1,4 @@
-import { defineConfig, defineState } from '@ferretry/kernel/contract';
+import { defineConfig, defineState, notInEffectYet } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { CAPABILITY_NAMES, type CapabilityGrants, type CapabilityName, DEFAULT_CAPABILITY_GRANTS } from './policy.ts';
@@ -254,6 +254,16 @@ export const GateConfigFile = defineConfig({
   axis: 'configure',
   loosens: gateConfigLoosens,
   personOnly: true,
+  // This key ends in `securitySettingsOf`, which strips it; the registry reads its own `memberUnlockDays` in registries.yaml.
+  notes: written => {
+    const days = (written as { security?: { memberUnlockDays?: unknown } } | null)?.security?.memberUnlockDays;
+    return notInEffectYet(
+      days === undefined || days === MEMBER_UNLOCK_DAYS_DEFAULT
+        ? []
+        : ['how many days a member unlock lasts (security.memberUnlockDays)'],
+      'The value that counts is memberUnlockDays in registries.yaml.',
+    );
+  },
 });
 
 // ─── state ────────────────────────────────────────────────────────────────────────────────────────────────────────

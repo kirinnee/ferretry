@@ -11,6 +11,7 @@ import {
   useScreenHref,
   type DaemonReach,
 } from '@ferretry/app';
+import { Floating } from '@ferretry/app/ui';
 import { type ActionsRowOffer, isActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -111,16 +112,19 @@ function MoveMachineRow({
     return () => offer(MOVE_MACHINE_ROW_ID, null);
   }, [offer, offered, hasTarget]);
   if (ledger.moved[ferret] !== undefined && !open) return <MovedMark ferret={ferret} store={store} />;
-  // Withdrawing the menu row must not dismiss the move's progress or recovery receipt.
+  // Withdrawing the menu row must not dismiss the move's progress or recovery receipt. Drawn on the page: running the row puts
+  // the menu away, and what stands in the menu with it.
   return open && from !== undefined ? (
-    <MoveMachine
-      candidates={others}
-      ferret={ferret}
-      from={from}
-      name={name}
-      onClose={() => setOpen(false)}
-      onMoved={() => void store.refresh()}
-    />
+    <Floating>
+      <MoveMachine
+        candidates={others}
+        ferret={ferret}
+        from={from}
+        name={name}
+        onClose={() => setOpen(false)}
+        onMoved={() => void store.refresh()}
+      />
+    </Floating>
   ) : null;
 }
 

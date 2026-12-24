@@ -27,6 +27,36 @@ const raiseOf = (sessionId: string, sourceRef: string): WardenEscalationRaise =>
 });
 
 describe('a warden notice about one ferret', () => {
+  it('should say why a board could not be read, instead of only that it could not', async () => {
+    // Arrange — an Asks that refuses every read.
+    const refused = new Proxy(fakeAsks(), {
+      get: (target, property) =>
+        property === 'find'
+          ? async () => {
+              throw new Error('the scope of ferret f9 is not known');
+            }
+          : Reflect.get(target, property),
+    });
+    const said: { readonly ferret: string; readonly reason: string }[] = [];
+    const agenda = new AsksWardenAgenda(
+      refused,
+      new NoticeEntries(),
+      (ferret, reason) => void said.push({ ferret, reason }),
+    );
+
+    // Act
+    const board = await agenda.board('f9');
+    const feed = await agenda.feed('f9');
+
+    // Assert
+    should(board).be.undefined();
+    should(feed).be.undefined();
+    should(said).eql([
+      { ferret: 'f9', reason: 'the scope of ferret f9 is not known' },
+      { ferret: 'f9', reason: 'the scope of ferret f9 is not known' },
+    ]);
+  });
+
   it('should raise one ask per ferret when two ferrets are stuck the same way', async () => {
     // Arrange
     const asks = fakeAsks();

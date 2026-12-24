@@ -94,3 +94,71 @@ describe('the list this device already holds', () => {
     }
   });
 });
+
+describe('one read of the list at a time', () => {
+  /** A client whose every conditional read waits until the test answers it: the order of the requests is the test's. */
+  const held = () => {
+    const out: ((answer: Awaited<ReturnType<Conditional>>) => void)[] = [];
+    const client: LiveFerretsClient = {
+      call: (async () => []) as never,
+      conditional: () =>
+        new Promise(resolve => {
+          out.push(resolve);
+        }),
+      heldStore: memoryHeldStore(),
+      keeps: KEPT,
+    };
+    return { client, out };
+  };
+  const body = (n: string): Awaited<ReturnType<Conditional>> => ({
+    status: 200,
+    etag: `"${n}"`,
+    body: [ferretSummary(n)],
+  });
+  const turn = async (): Promise<void> => {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  };
+
+  it('is shared: the card and the side list that ask while a read is out make ONE request', async () => {
+    const { client, out } = held();
+    const card = readFerretList(client);
+    await turn();
+    const side = readFerretList(client);
+    await turn();
+    expect(out).toHaveLength(1);
+    out[0]?.(body('a'));
+    expect(await card).toEqual([ferretSummary('a')]);
+    expect(await side).toEqual([ferretSummary('a')]);
+  });
+
+  it('is never joined by a reader that was told of a change: it gets a read that began after it', async () => {
+    const { client, out } = held();
+    const card = readFerretList(client); // the card opens and reads
+    await turn();
+    // ferrets.changed arrives: the side list re-reads and must not take the answer of the read that began before it
+    const told = readFerretList(client, {}, { fresh: true });
+    await turn();
+    expect(out).toHaveLength(1);
+    out[0]?.(body('old'));
+    expect(await card).toEqual([ferretSummary('old')]);
+    await turn();
+    expect(out).toHaveLength(2);
+    out[1]?.(body('new'));
+    expect(await told).toEqual([ferretSummary('new')]);
+  });
+
+  it('lets two readers that were both told share the one read that begins after the change', async () => {
+    const { client, out } = held();
+    const first = readFerretList(client);
+    await turn();
+    const a = readFerretList(client, {}, { fresh: true });
+    const b = readFerretList(client, {}, { fresh: true });
+    out[0]?.(body('old'));
+    await first;
+    await turn();
+    expect(out).toHaveLength(2);
+    out[1]?.(body('new'));
+    expect(await a).toEqual([ferretSummary('new')]);
+    expect(await b).toEqual([ferretSummary('new')]);
+  });
+});

@@ -10,6 +10,7 @@ import voice from '../../../daemon/index.ts';
 import { ENGINE_FILES } from '../../../daemon/lib/engine/catalog.ts';
 import { GOOGLE_MODEL, googleTargetFor } from '../../../daemon/lib/google/catalog.ts';
 import { nativeTargetFor } from '../../../daemon/lib/native/catalog.ts';
+import { SPEAKER_MODEL } from '../../../daemon/lib/speaker/catalog.ts';
 import manifest from '../../../manifest.ts';
 
 const refused = (url: URL): Response => new Response(`no ${url.pathname}`, { status: 503 });
@@ -54,8 +55,9 @@ describe('the machine speech engine routes', () => {
     expect(response.status).toBe(200);
     const view = VoiceEngineViewSchema.parse(response.json());
     expect(view).toMatchObject({ state: 'not_installed', doneBytes: 0, loaded: false });
-    // What Install downloads on THIS machine: Google's engine (its library and model, and the two small voice-detection files)
-    // where there is a build of it; else the native engine's library beside the models; else the whole WebAssembly set.
+    // What Install downloads on THIS machine with nothing picked: the native engine's library beside the models, and the speaker model
+    // that rides with it, where there is a build of it; else Google's engine (its library, its model and the two small voice-detection
+    // files); else the whole WebAssembly set.
     const google = googleTargetFor(process.platform, process.arch);
     const target = nativeTargetFor(process.platform, process.arch);
     const wasm = ENGINE_FILES.reduce((total, file) => total + file.bytes, 0);
@@ -64,16 +66,17 @@ describe('the machine speech engine routes', () => {
       0,
     );
     expect(view.sizeBytes).toBe(
-      google !== undefined
-        ? google.library.bytes + GOOGLE_MODEL.bytes + small
-        : target === undefined
+      target !== undefined
+        ? ENGINE_FILES.filter(file => file.role !== 'sherpa-wasm').reduce((total, file) => total + file.bytes, 0) +
+            target.files.reduce((total, file) => total + file.bytes, 0) +
+            SPEAKER_MODEL.bytes
+        : google === undefined
           ? wasm
-          : ENGINE_FILES.filter(file => file.role !== 'sherpa-wasm').reduce((total, file) => total + file.bytes, 0) +
-            target.files.reduce((total, file) => total + file.bytes, 0),
+          : google.library.bytes + GOOGLE_MODEL.bytes + small,
     );
     expect(view.sizeBytes).toBeGreaterThan(680_000_000);
     expect(view.label).toBe(
-      google === undefined
+      target !== undefined || google === undefined
         ? 'Parakeet TDT 0.6B v3 (int8) with Silero voice detection'
         : "Parakeet TDT 0.6B v3 on Google's speech engine, with Silero voice detection",
     );

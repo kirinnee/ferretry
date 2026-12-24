@@ -11,6 +11,7 @@
  *   ?state=unreadable    the plugin list could not be read through the carrier
  *   ?state=needs-update  the app is newer than the machine
  *   ?state=needs-reload  both report 5.0.0 with no build stamp, so the page cannot say which is newer ("different builds")
+ *   ?state=app-not-here-yet  the machine is newer (its build stamp), and this site still serves the app this page runs
  *   ?state=ferretry-4    a Ferretry 4 daemon: no plugin list (404 unknown_route) and a health that says 4.x
  *   ?state=not-paired    the address names a machine this browser holds no pairing for
  *   ?state=no-key-other / not-paired-other   the same stops with a SECOND, healthy machine (kirin-laptop) paired and selected
@@ -43,7 +44,8 @@ const transport = new FakeTransport(request => {
   if (state === 'ferretry-4' && path === '/v1/health') return json({ ok: true, version: '4.297.4' });
   if (state === 'ferretry-4' && path === '/v1/plugins')
     return json({ error: 'no route GET /v1/plugins', code: 'unknown_route' }, 404);
-  if (path === '/v1/health') return json({ protocol: 1, version: '5.0.0', build: 0 });
+  if (path === '/v1/health')
+    return json({ protocol: 1, version: '5.0.0', build: state === 'app-not-here-yet' ? 9 : 0 });
   if (path !== '/v1/plugins') return json({ ok: true });
   if (state === 'turned-away')
     return json({ error: 'this device was removed by its owner', code: 'device_revoked' }, 403);
@@ -54,6 +56,17 @@ const transport = new FakeTransport(request => {
     );
   return json(inventoryOf(CORE, { gate: { contract: 'another' } }));
 });
+
+if (state === 'app-not-here-yet') {
+  const script = document.querySelector<HTMLScriptElement>('script[type="module"][src]');
+  const own = new URL(script?.src ?? '/scene.js', window.location.href).pathname;
+  const real = window.fetch.bind(window);
+  const answered = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    String(input) === '/app/'
+      ? new Response(`<!doctype html><script type="module" src="${own}"></script>`)
+      : await real(input, init);
+  window.fetch = answered as typeof window.fetch;
+}
 
 // A second machine that works, paired AFTER the stopped one so it is the selected one (the list selects the newest).
 const other = state === 'no-key-other' || state === 'not-paired-other';

@@ -219,6 +219,18 @@ describe('readSentMessage', () => {
         'fy',
       ),
     ).toMatchObject({ state: 'held', hold: { kind: 'batch', until: '10:38' } });
+    // The machine's clock is not the reader's: the end of the hold is found from when the call ran.
+    const ran = (ts: string, text: string) =>
+      readSentMessage({ use: { name: 'Bash', input: { command: 'fy send a b' } }, result: { text }, ts }, 'fy')?.dueAt;
+    const action = (clock: string) => `held until ${clock} to combine with other messages (action); not typed yet`;
+    for (const clock of ['09:39:33', '01:39:33', '15:09:33', '15:24:33'])
+      expect(ran('2026-12-23T09:38:32.700Z', action(clock))).toBe(Date.parse('2026-12-23T09:39:33.000Z'));
+    expect(ran('2026-12-23T09:59:40.000Z', action('10:00:41'))).toBe(Date.parse('2026-12-23T10:00:41.000Z'));
+    expect(ran('2026-12-23T09:34:04.000Z', `${held.slice(0, -15)}, or by 09:44:04 at the latest; do not resend`)).toBe(
+      Date.parse('2026-12-23T09:44:04.000Z'),
+    );
+    expect(ran('not a time', action('09:39:33'))).toBeUndefined();
+    expect(ran('2026-12-23T09:38:32.700Z', held)).toBeUndefined();
     // Held in words this reader does not know: held, and no guess at why.
     const unknown = readSentMessage(bash('fy send a b', { text: 'held for review' }), 'fy');
     expect(unknown?.state).toBe('held');

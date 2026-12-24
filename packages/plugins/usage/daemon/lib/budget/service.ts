@@ -31,7 +31,7 @@
  */
 import { instantFromEpochMs } from '@ferretry/std';
 import type { BudgetPeriod, LoginBudget, Pause } from '../../../contract/index.ts';
-import { usdWords } from '../../../contract/index.ts';
+import { budgetStopReason } from '../../../contract/index.ts';
 import type { SpendMeter } from './meter.ts';
 import {
   type BudgetedLogin,
@@ -229,7 +229,7 @@ export class BudgetService {
     const over = period === undefined ? undefined : state.periods[period];
     if (period === undefined || over === undefined || over.limit.hard === undefined) return;
     const live = await this.ports.liveSessions(new Set(state.agents));
-    const reason = `login spend limit: "${state.id}" is past its hard limit of ${usdWords(over.limit.hard)} this ${period === 'daily' ? 'day' : 'week'} on this machine`;
+    const reason = budgetStopReason(state.id, over.limit.hard, period);
     const stopped: BudgetSession[] = [];
     const failed: BudgetSession[] = [];
     const relocated: BudgetSession[] = [];

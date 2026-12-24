@@ -8,7 +8,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectRef, ProjectRepo, ProjectReposAnswer } from '../../../../contract/index.ts';
 import { reasonOf } from '../../../lib/client.ts';
 import { containedNote, repoRows, reposSummary, type ScanProgress, scanLine, truncationNote } from '../repos-model.ts';
+import type { OutsideAsk } from '../outside-home.ts';
 import { StepWait, type StepWaitProps } from '../step-wait.tsx';
+import { RefusedNote } from './refused-note.tsx';
 
 export type ReposState = 'scanning' | 'ready' | 'failed';
 
@@ -17,6 +19,8 @@ export interface ReposSectionProps {
   /** Registered projects found inside this folder (`contains` of the registration). */
   readonly contains?: readonly ProjectRef[];
   readonly onState?: (state: ReposState) => void;
+  /** Where the project's folder is against the home folder, and the unlock press for a folder outside it. Absent: the old sentence. */
+  readonly outside?: OutsideAsk;
   /** Passed to the wait (a test's clock). */
   readonly wait?: Pick<StepWaitProps, 'now' | 'tickMs' | 'gate'>;
 }
@@ -28,16 +32,25 @@ type Read =
 
 const START: Read = { phase: 'scanning', progress: { foldersChecked: 0, reposFound: 0 } };
 
-export function ReposSection({ read, contains = [], onState, wait }: ReposSectionProps) {
+export function ReposSection({ read, contains = [], onState, wait, outside }: ReposSectionProps) {
   const [state, setState] = useState<Read>(START);
   // Each read holds a ticket; a newer read (Try again) or leaving the page makes the older one's answer stale.
   const ticket = useRef(0);
+  // Whether the last scan came right after an unlock press that had let the folder through (cleared by an answer that is not refused).
+  const pressed = useRef(false);
+  const unlocked = useCallback(() => {
+    pressed.current = true;
+  }, []);
   const run = useCallback(() => {
     const mine = ++ticket.current;
     const live = (): boolean => ticket.current === mine;
     setState(START);
     read(progress => live() && setState({ phase: 'scanning', progress })).then(
-      answer => live() && setState({ phase: 'ready', answer }),
+      answer => {
+        if (!live()) return;
+        if (answer.truncatedBy !== 'refused') pressed.current = false;
+        setState({ phase: 'ready', answer });
+      },
       (cause: unknown) => live() && setState({ phase: 'failed', message: reasonOf(cause) }),
     );
   }, [read]);
@@ -72,11 +85,15 @@ export function ReposSection({ read, contains = [], onState, wait }: ReposSectio
   const { truncatedBy } = state.answer;
   // Repos from elsewhere are listed by their own section, with the controls to add and remove them.
   const repos = state.answer.repos.filter((repo): repo is ProjectRepo => !('extra' in repo));
-  const note = truncationNote(truncatedBy);
+  const refused = truncatedBy === 'refused';
+  const note = refused ? undefined : truncationNote(truncatedBy);
   return (
     <div className="grid min-w-0 gap-sm" data-repos="ready">
       {repos.length === 0 ? (
-        <p className="m-0 text-ui text-muted">No repos found in this folder.</p>
+        // Unknown is never none: a refused look says what it did not do, not that the folder holds nothing.
+        refused ? null : (
+          <p className="m-0 text-ui text-muted">No repos found in this folder.</p>
+        )
       ) : (
         <>
           <p className="m-0 text-ui font-semibold text-fg" data-repos-summary="">
@@ -96,6 +113,17 @@ export function ReposSection({ read, contains = [], onState, wait }: ReposSectio
           </ul>
         </>
       )}
+      {refused ? (
+        <RefusedNote
+          ask={outside}
+          onUnlocked={() => {
+            unlocked();
+            run();
+          }}
+          pressedBefore={pressed.current}
+          otherwise={truncationNote('refused') ?? ''}
+        />
+      ) : null}
       {note === undefined ? null : (
         <p className="m-0 text-meta text-warn" data-repos-note="">
           {note}

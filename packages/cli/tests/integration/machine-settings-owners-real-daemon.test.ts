@@ -158,16 +158,108 @@ describe('a copy that takes "what agents may control" never leaves a copy of it 
   });
   afterAll(async () => await setUp?.dispose());
 
-  it('is refused in words where this daemon cannot write limits.yaml for a copy yet (the settings merge is the declared kernel GAP), and changes nothing', async () => {
+  it('leaves it on the other computer, says so in words, and changes nothing here, even when the copy is confirmed', async () => {
+    const limits = async (): Promise<string | undefined> =>
+      await readFile(join(setUp.home, 'config/limits.yaml'), 'utf8').catch(() => undefined);
+    const mayControl = async (): Promise<Record<string, boolean>> => {
+      const ran = await setUp.fy('owner', ['machine', '--json']);
+      expect(ran.code, ran.err).toBe(0);
+      return (ran.json as { agentControl: Record<string, boolean> }).agentControl;
+    };
+    // Agents may not drive terminals here; the other computer allows it, so taking its switches would loosen this one.
+    const off = await setUp.fy('owner', ['machine', 'set', 'agent-control', 'terminals', 'off']);
+    expect(off.code, off.err + off.out).toBe(0);
+    const before = { limits: await limits(), mayControl: await mayControl() };
+    should(before.limits).containEql('terminals: false');
+    should(before.mayControl.terminals).equal(false);
+    const same = async (): Promise<void> => {
+      should(await limits()).equal(before.limits);
+      should(await mayControl()).deepEqual(before.mayControl);
+    };
+
     const exported = await setUp.call('GET', '/v1/runtimes/export');
     expect(exported.status, exported.text).toBe(200);
     // This machine's own export, as another machine's (a copy from itself is refused).
     const bundle = { ...(JSON.parse(exported.text) as object), machine: 'desktop', daemon: 'daemon-other' };
-    const settings = [{ path: 'controls', text: JSON.stringify({ agentControl: { files: false } }) }];
-    const review = await setUp.call('POST', '/v1/runtimes/clone/review', { bundle, settings });
-    should(review.status).equal(409);
-    should(review.text).containEql('cannot read limits.yaml yet').and.not.containEql('no file of Runtimes holds');
-    should(await readFile(join(setUp.home, 'config/limits.yaml'), 'utf8').catch(() => undefined)).equal(undefined);
+    const settings = [
+      { path: 'controls', text: JSON.stringify({ agentControl: { terminals: true, browsers: true, files: false } }) },
+    ];
+    const reviewed = async (): Promise<{ fingerprint: string; items: { ref: string }[]; settings: unknown }> => {
+      const review = await setUp.call('POST', '/v1/runtimes/clone/review', { bundle, settings });
+      expect(review.status, review.text).toBe(200);
+      return JSON.parse(review.text);
+    };
+
+    // The review names it as staying there, with the reason, and offers no key of it.
+    const stays = [
+      {
+        path: 'controls',
+        refused: 'Stays there: these settings are not copied yet. Set them here yourself.',
+        keys: [],
+      },
+    ];
+    should((await reviewed()).settings).deepEqual(stays);
+    await same();
+
+    // A first copy that carries the switches is refused in words, next to the setup here or in its place.
+    const change = { kind: 'clone.import', bundle };
+    for (const mode of ['alongside', 'replace']) {
+      const refused = await setUp.call('POST', '/v1/runtimes/proposals', { change: { ...change, mode, settings } });
+      should(refused.status).be.aboveOrEqual(400);
+      should(refused.text).containEql('Settings are merged key by key only when a copy is repeated');
+      await same();
+    }
+
+    // The confirmed copy lands without it.
+    const staged = await setUp.call('POST', '/v1/runtimes/proposals', { change: { ...change, mode: 'alongside' } });
+    expect(staged.status, staged.text).toBe(200);
+    const { id } = JSON.parse(staged.text) as { id: string };
+    const applied = await setUp.call('POST', `/v1/runtimes/proposals/${id}/apply`, {});
+    expect(applied.status, applied.text).toBe(200);
+    should((JSON.parse(applied.text) as { outcome: string }).outcome).equal('executed');
+    await same();
+
+    // A repeat copy that carries the switches is confirmed and lands too, and still writes none of them.
+    const repeat = await reviewed();
+    should(repeat.settings).deepEqual(stays);
+    const carried = await setUp.call('POST', '/v1/runtimes/proposals', {
+      change: {
+        ...change,
+        mode: 'update',
+        reviewed: repeat.fingerprint,
+        decisions: Object.fromEntries(repeat.items.map(item => [item.ref, 'keep'])),
+        logins: {},
+        settings,
+      },
+    });
+    expect(carried.status, carried.text).toBe(200);
+    const landed = await setUp.call(
+      'POST',
+      `/v1/runtimes/proposals/${(JSON.parse(carried.text) as { id: string }).id}/apply`,
+      {},
+    );
+    expect(landed.status, landed.text).toBe(200);
+    should((JSON.parse(landed.text) as { outcome: string }).outcome).equal('executed');
+    await same();
+
+    // A repeat copy that asks for the switch all the same is refused in words, and writes nothing.
+    const again = await reviewed();
+    should(again.settings).deepEqual(stays);
+    const forced = await setUp.call('POST', '/v1/runtimes/proposals', {
+      change: {
+        ...change,
+        mode: 'update',
+        reviewed: again.fingerprint,
+        decisions: Object.fromEntries(again.items.map(item => [item.ref, 'keep'])),
+        logins: {},
+        settings,
+        settingsDecisions: { controls: { 'agentControl.terminals': 'take' } },
+      },
+    });
+    should(forced.status).be.aboveOrEqual(400);
+    should(forced.text).containEql('Settings were decided, but no settings were sent');
+    await same();
+
     // Machine settings Runtimes does hold still save.
     const resume = await setUp.fy('owner', ['machine', 'set', 'auto-resume', 'off', '--yes']);
     expect(resume.code, resume.err + resume.out).toBe(0);

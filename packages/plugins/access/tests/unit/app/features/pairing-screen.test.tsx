@@ -279,7 +279,7 @@ describe('PairingScreen arrival', () => {
     const screen = await screenWith({ arrival: PREFILLED, onArrivalTaken: () => (taken += 1) });
 
     expect(screen.container.textContent).toContain('Connect this device?');
-    expect(screen.container.textContent).toContain('Pairing directly with daemon.example.test.');
+    expect(screen.container.textContent).toContain('You will connect to daemon.example.test.');
     expect(screen.container.textContent).toContain('daemon.example.test');
     expect(screen.container.textContent).toContain('daemon-a');
     // The one-time code is never rendered, and the address bar is emptied of it.
@@ -806,7 +806,7 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
 
     // Another device is not "this computer": the line names the target and claims no carrier before one is measured.
     const line = must(screen.container.querySelector('[data-daemon-path]'), 'the machine line');
-    expect(line.textContent).toBe('Connecting to the machine. Details');
+    expect(line.textContent).toBe('You will connect to the machine that made this link. Details');
     expect(screen.container.textContent).not.toContain('this computer');
     expect(screen.container.textContent).not.toContain('127.0.0.1');
     expect(screen.container.textContent).not.toContain('7617');
@@ -829,10 +829,28 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
 
     // On the daemon's own machine the line is the direct one, with its address: never the relay wording.
     const line = must(screen.container.querySelector('[data-daemon-path]'), 'the machine line');
-    expect(line.textContent).toBe('Pairing directly with 127.0.0.1:7617. Details');
+    expect(line.textContent).toBe('You will connect to 127.0.0.1:7617. Details');
     expect(screen.container.textContent).not.toContain('Connecting to the machine');
     expect(screen.container.textContent).not.toContain('through the relay');
     await screen.unmount();
+  });
+
+  it('says it is connecting only after Connect was pressed', async () => {
+    for (const [sameMachine, before, after] of [
+      [false, 'You will connect to the machine that made this link. Details', 'Connecting to the machine. Details'],
+      [true, 'You will connect to 127.0.0.1:7617. Details', 'Pairing directly with 127.0.0.1:7617. Details'],
+    ] as const) {
+      const screen = await screenWith({
+        arrival: loopbackArrival,
+        sameMachine,
+        onPair: async () => await new Promise(() => {}),
+      });
+      const line = () => must(screen.container.querySelector('[data-daemon-path]'), 'the machine line').textContent;
+      expect(line()).toBe(before);
+      await interact(() => buttonNamed(screen.container, 'Connect').click());
+      expect(line()).toBe(after);
+      await screen.unmount();
+    }
   });
 
   it('names the machine and the relay once paired, with no address', async () => {

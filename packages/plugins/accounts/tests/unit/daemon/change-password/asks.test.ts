@@ -9,7 +9,8 @@ import { PasswordChangeAsksAdapter, SignInApprovalAsks } from '../../../../daemo
 const CHANGE = `pc_${'a'.repeat(24)}` as PasswordChangeId;
 const words = {
   id: CHANGE,
-  subject: 'A password change needs your yes',
+  ferretDoes: 'wants to change a password',
+  why: 'A yes changes the password of GitHub work on github.com.',
   context: 'GitHub work on github.com.',
   howToResolve: 'Open it.',
 };
@@ -47,6 +48,7 @@ describe("a password change's ask", () => {
       key: `accounts.phone-approval:pa_${'b'.repeat(24)}`,
       kind: 'task',
       subject: 'other',
+      why: 'w',
       context: 'c',
       howToResolve: 'h',
     });

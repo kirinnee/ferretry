@@ -10,7 +10,7 @@ describe('the reaching-owner brief', () => {
 
   test('is declared for every ferret, lead or helper, on every harness', () => {
     expect(entry).toBeDefined();
-    expect(entry?.when).toEqual({ role: 'any' });
+    expect(entry?.when).toEqual({ role: 'lead' });
   });
 
   test('names the three kinds with what each is for, and the one rule for a question', () => {

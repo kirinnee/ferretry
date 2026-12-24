@@ -27,6 +27,11 @@ async function withHome<T>(use: (home: string, adminTokenPath: string) => Promis
   const home = await mkdtemp(join(tmpdir(), 'fy-world-'));
   const gate = join(home, '.ferretry', 'state', 'gate');
   await mkdir(gate, { recursive: true });
+  // A real Ferretry 5 home carries the kernel's home.json; without it fy reads the folder as an older Ferretry's.
+  await writeFile(
+    join(home, '.ferretry', 'home.json'),
+    JSON.stringify({ format: 1, createdBy: 'test', createdAt: '2026-12-24T00:00:00.000Z' }),
+  );
   try {
     return await use(home, join(gate, 'admin-token'));
   } finally {
@@ -121,6 +126,20 @@ describe('connecting to the daemon', () => {
       await (await world.connect({ asOwner: false })).inventory.current();
       should(seen[0]?.headers).have.property('authorization', 'Bearer fys_pane-credential');
       should(seen[0]?.headers).not.have.property('x-ferretry-session-id');
+    });
+  });
+
+  it('S52 inside a ferret that lost its credential nothing is sent: the admin token is there and is not used', async () => {
+    await withHome(async (home, adminTokenPath) => {
+      await writeFile(adminTokenPath, 'admin-secret', { mode: 0o600 });
+      const { url, seen } = daemon();
+      for (const mark of ['FY_SESSION_ID', 'FY_QUESTION_FILE']) {
+        const world = worldFor(home, { FY_URL: url, [mark]: 'x' });
+        await should(world.connect({ asOwner: false })).be.rejectedWith(
+          /this ferret’s own session credential is missing/u,
+        );
+      }
+      should(seen).deepEqual([]);
     });
   });
 

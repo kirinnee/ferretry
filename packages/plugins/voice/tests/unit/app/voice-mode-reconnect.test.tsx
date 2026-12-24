@@ -44,6 +44,7 @@ const player: ReplyPlayer = {
 const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') => {
   const starts: { session: string; class: string }[] = [];
   const asked: string[] = [];
+  let warmed = 0;
   let listeners: PluginSocketListeners | undefined;
   let sockets = 0;
   const socket: PluginSocket = {
@@ -54,6 +55,10 @@ const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') =>
   };
   const client = {
     call: async (route: string) => {
+      if (route === 'POST /v1/voice/warm') {
+        warmed += 1;
+        throw new Error('a machine from before this route');
+      }
       asked.push(route);
       if (speech === 'unreachable') throw new Error('offline');
       return {
@@ -75,6 +80,7 @@ const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') =>
     client,
     starts,
     asked,
+    warmed: () => warmed,
     sockets: () => sockets,
     frame: () =>
       interact(() =>
@@ -89,7 +95,15 @@ const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') =>
     loading: () =>
       interact(() => listeners?.onFrame?.(replyUnit({ state: 'loading' }, (starts.at(-1)?.class ?? 'a') as 'a'))),
     open: () => interact(() => listeners?.onOpen?.()),
-    close: (code: number | undefined) => interact(() => listeners?.onClose('gone', code)),
+    close: (code: number | undefined, reason = 'gone') => interact(() => listeners?.onClose(reason, code)),
+    /** The machine refuses the stream before it opens, with a status and (as a rule) words of its own. */
+    refuse: (status: number, error?: string) =>
+      interact(() =>
+        listeners?.onClose(`the daemon refused this stream: ${status}`, undefined, {
+          status,
+          body: error === undefined ? '' : { error, code: 'refused' },
+        }),
+      ),
   };
 };
 
@@ -102,7 +116,7 @@ const until = async (condition: () => boolean, what: string): Promise<void> => {
   throw new Error(`timed out waiting for ${what}`);
 };
 
-const begin = async (r: ReturnType<typeof machine>) => {
+const begin = async (r: ReturnType<typeof machine>, reconnectMs: (attempt: number) => number = () => 20) => {
   const store = createVoiceModeStore();
   mounted = await mount(
     <ReadAloudProvider controller={reader}>
@@ -112,7 +126,7 @@ const begin = async (r: ReturnType<typeof machine>) => {
         createPlayer={() => player}
         fallback={<textarea data-composer="" />}
         ferretId="ferret-1"
-        reconnectMs={() => 20}
+        reconnectMs={reconnectMs}
         store={store}
         turn={undefined}
       />
@@ -144,6 +158,8 @@ describe('a lost machine stream is reopened, never handed to the phone', () => {
     expect(store.get('ferret-1').status.sentence).not.toBe(RECONNECTING_SENTENCE);
     expect(store.get('ferret-1')).toMatchObject({ active: true, notice: null, session });
     expect('engine' in store.get('ferret-1')).toBe(false);
+    // The load is asked for once per call, not once per stream; that the machine refused it changed nothing.
+    expect(r.warmed()).toBe(1);
   });
 
   test('a close for a refused permission (4403) is NOT reopened: voice mode ends with the sentence and no phone engine', async () => {
@@ -157,6 +173,97 @@ describe('a lost machine stream is reopened, never handed to the phone', () => {
     expect(r.starts).toHaveLength(1);
     expect(r.asked).toEqual([]);
   });
+
+  const line = (): string | undefined =>
+    mounted?.container.querySelector('[data-voice-mode-retry-wait]')?.textContent ?? undefined;
+
+  test('too many connections (4429 from the link): the page says so and counts to the next try, then the call is back', async () => {
+    const r = machine();
+    const store = await begin(r, () => 3_000);
+    await r.close(4429, 'too many connections');
+    expect(line()).toBe('Too many connections just now. Trying again in 3 s.');
+    expect(store.get('ferret-1').status.sentence).toContain('Too many connections just now.');
+    await wait(1_000);
+    expect(line()).toBe('Too many connections just now. Trying again in 2 s.');
+    await until(() => r.sockets() === 2, 'the next try');
+    expect(line()).toContain('Trying again now.');
+    await r.open();
+    await r.frame();
+    expect(line()).toBeUndefined();
+    expect(store.get('ferret-1')).toMatchObject({ active: true, notice: null });
+  });
+
+  test('a lost machine: a short wait says nothing extra, a long one names the machine and the seconds', async () => {
+    const r = machine();
+    await begin(r, attempt => (attempt === 1 ? 500 : 10_000));
+    await r.close(1006);
+    expect(line()).toBeUndefined();
+    await until(() => r.sockets() === 2, 'the first reopen');
+    await r.close(1006);
+    expect(line()).toBe('Lost desk. Trying again in 10 s.');
+  });
+
+  test('a call that gave up because the link is full never says that the machine is serving voice chats', async () => {
+    const r = machine();
+    const store = await begin(r);
+    for (let attempt = 1; attempt <= RECONNECT_ATTEMPTS; attempt += 1) {
+      await r.close(4429, 'too many connections');
+      await until(() => r.sockets() === attempt + 1, `reopen ${attempt}`);
+    }
+    await r.close(4429, 'too many connections');
+    await until(() => !store.get('ferret-1').active, 'the last try to fail');
+    expect(store.get('ferret-1')).toMatchObject({
+      notice: 'Too many connections just now. Try again in a minute.',
+      retry: true,
+    });
+  }, 30_000);
+
+  test('a reopen refused for a permission (403) ends the call at once in the machine’s words, with no further try', async () => {
+    const r = machine();
+    const store = await begin(r);
+    await r.close(1006);
+    await until(() => r.sockets() === 2, 'the reopen');
+    await r.refuse(403, 'This device may not use voice on desk.');
+    expect(store.get('ferret-1')).toMatchObject({ active: false, notice: 'This device may not use voice on desk.' });
+    expect(store.get('ferret-1').retry).toBeUndefined();
+    await wait(1_000);
+    expect(r.sockets()).toBe(2);
+  });
+
+  test('a refusal without words still says why', async () => {
+    const r = machine();
+    const store = await begin(r);
+    await r.refuse(403);
+    expect(store.get('ferret-1')).toMatchObject({
+      active: false,
+      notice: 'This device may no longer use voice on this machine.',
+    });
+  });
+
+  test('a machine that wants an unlock first (401) ends the call at once with Retry, which asks for it', async () => {
+    const r = machine();
+    const store = await begin(r);
+    await r.refuse(401, 'Unlock desk first.');
+    expect(store.get('ferret-1')).toMatchObject({ active: false, notice: 'Unlock desk first.', retry: true });
+    await wait(1_000);
+    expect(r.sockets()).toBe(1);
+  });
+
+  test('a busy machine (429) is tried again, and its own words are said if it stays busy', async () => {
+    const r = machine();
+    const store = await begin(r);
+    for (let attempt = 1; attempt <= RECONNECT_ATTEMPTS; attempt += 1) {
+      await r.refuse(429, 'This device already has a voice stream open.');
+      expect(store.get('ferret-1').active).toBe(true);
+      await until(() => r.sockets() === attempt + 1, `reopen ${attempt}`);
+    }
+    await r.refuse(429, 'This device already has a voice stream open.');
+    expect(store.get('ferret-1')).toMatchObject({
+      active: false,
+      notice: 'This device already has a voice stream open.',
+      retry: true,
+    });
+  }, 30_000);
 
   test('a machine that has lost its speech gets the install offer, not a loop of refused streams', async () => {
     const r = machine('not_installed');

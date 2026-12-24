@@ -2,7 +2,6 @@ import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 import type { RoundRunConfig } from '../../contract/index.ts';
-import type { TripAsk } from '../../daemon/lib/rounds/breaker.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
 import type {
@@ -13,7 +12,6 @@ import type {
   RoundCommands,
   RoundFerrets,
   RoundGit,
-  RoundInbox,
   RoundLimits,
   RoundMakers,
   RoundWake,
@@ -26,7 +24,7 @@ import { LoopsStore } from '../../daemon/lib/store.ts';
 import { facts, HEAD_0 } from './rounds-facts.ts';
 import { world } from './world.ts';
 
-/** Everything the runner reaches, as plain fakes a test steers: the clock, the head, CI, the ferrets and the lead's inbox. */
+/** Everything the runner reaches, as plain fakes a test steers: the clock, the head, CI, the ferrets and the lead's inbox. The owner's item is NOT here: the owner-items reconcile raises it. */
 export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
@@ -41,6 +39,8 @@ export class Fakes {
   stopped: string[] = [];
   startRefusal: string | undefined;
   leads = new Set(['fy-lead']);
+  /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
+  rosterComplete = true;
   sent: { ferret: string; sendId: string; message: string }[] = [];
   gateRefusal: string | undefined;
   ceiling = { machine: 8, project: 4 };
@@ -72,6 +72,7 @@ export class Fakes {
       this.staged.push({ task, stage: trip.stage, reason: trip.words, ask: trip.ask });
       return this.stageResult;
     },
+    hold: async () => this.held,
     note: async (_task, _by, text) => {
       this.notes.push(text);
     },
@@ -79,19 +80,8 @@ export class Fakes {
   /** The Board's stage moves a breaker trip asked for, and what the Board answers (E2 is not merged: the real adapter says no). */
   staged: { task: string; stage: 'stalled' | 'failed'; reason: string; ask: string }[] = [];
   stageResult: { moved: true } | { moved: false; reason: string } = { moved: true };
-  /** The owner's Inbox items raised, by key (one per key, however often it is raised). */
-  asked = new Map<string, TripAsk>();
-  /** The Inbox refuses this many raises (it throws) before it takes them again. */
-  askRefusals = 0;
-  inbox: RoundInbox = {
-    raise: async ask => {
-      if (this.askRefusals > 0) {
-        this.askRefusals -= 1;
-        throw new Error('Asks is not running');
-      }
-      this.asked.set(ask.key, ask);
-    },
-  };
+  /** What the Board's `hold` port answers (the runner does not read it; the owner-items reconcile does). */
+  held: Awaited<ReturnType<RoundBoard['hold']>> = undefined;
   ferrets: RoundFerrets = {
     start: async request => {
       if (this.startRefusal !== undefined) return err(this.startRefusal);
@@ -108,7 +98,7 @@ export class Fakes {
       this.stopped.push(ferret);
       this.standings.set(ferret, 'ended');
     },
-    leadExists: async lead => this.leads.has(lead),
+    leadStanding: async lead => (this.leads.has(lead) ? 'live' : this.rosterComplete ? 'gone' : 'unknown'),
   };
   git: RoundGit = { head: async () => this.head };
   ci: RoundCi = {
@@ -196,7 +186,6 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       git: fakes.git,
       ci: fakes.ci,
       commands: fakes.commands,
-      inbox: fakes.inbox,
       wake: fakes.wake,
       limits: fakes.limits,
       nowMs: () => fakes.now,

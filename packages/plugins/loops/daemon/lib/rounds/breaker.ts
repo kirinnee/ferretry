@@ -6,11 +6,20 @@
  *    why), `stalled` otherwise;
  *  - one sentence that keeps EVERY reason, each once and in the rule's own order, deadline first when it is there: a trip for the
  *    round cap and the deadline together must still name the deadline (C r2-gpt, C r2 #7);
- *  - the ONE Inbox item that offers the owner the four choices, under a key that names the task, the run and the round, so a retry or
- *    a restart raises it once. A stalled task is HELD for the owner: the item says that the answer records the choice and that
- *    `fy task stage <task> work` frees the task before more rounds can start (the real command, with the real task id).
+ *  - the owner's item: a stalled task is HELD for the owner, and the item that offers him the choices is raised by the OWNER-ITEMS
+ *    reconcile (`../items/`) while the Board's hold stands, under the key {@link heldAskKey} (never by this outbox). The choices are three:
+ *    More rounds, New spec, Drop it. The fourth stored choice (Split) has no code behind it, so it is kept in `BreakerTripSchema` (stored
+ *    rows need it) and never offered.
  */
-import { BREAKER_MESSAGES, type BreakerReason, type BreakerTrip, type OwnerChoice } from '../../../contract/index.ts';
+import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import {
+  BREAKER_MESSAGES,
+  type BreakerReason,
+  type BreakerTrip,
+  heldAskKey,
+  type OwnerChoice,
+} from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 
 type TripStage = 'stalled' | 'failed';
 
@@ -22,29 +31,29 @@ export interface TripOutcome {
   readonly text: string;
 }
 
-/** What each choice means for the lead and the owner, in the words the Inbox item shows. */
+/** The choices the owner is OFFERED, in order: Split has no code behind it, so it is stored but never offered. */
+export const OFFERED_CHOICES = ['more-rounds', 'change-spec', 'drop'] as const satisfies readonly OwnerChoice[];
+export type OfferedChoice = (typeof OFFERED_CHOICES)[number];
+
+/** What each choice means for the lead and the owner, in the words the owner's item shows. */
 export const CHOICE_WORDS: Readonly<Record<OwnerChoice, { readonly label: string; readonly description: string }>> = {
   'more-rounds': {
     label: 'More rounds',
-    description: 'Start the rounds again with a fresh count (`fy round start`).',
+    description: 'The task goes back to work; the lead then starts the rounds again with a fresh count.',
   },
   split: {
     label: 'Split it',
-    description: 'Cut the task into smaller tasks and finish each on its own.',
+    description: 'Not offered: there is no code behind it.',
   },
   'change-spec': {
-    label: 'Change the spec',
-    description: 'The approach or the goals are wrong: the lead rewrites the spec and you approve it again.',
+    label: 'New spec',
+    description: 'The approach or the goals are wrong: the task is parked, and the lead writes a new spec.',
   },
   drop: {
     label: 'Drop it',
     description: 'Stop the work and close the task.',
   },
 };
-
-/** How the owner lifts the hold a stalled trip puts on the task: the answer records the choice, this command frees the task. */
-export const liftHoldWords = (task: string): string =>
-  `Your answer records your choice; to free the task for more rounds run \`fy task stage ${task} work\` first (until then it stays stalled and no round can start).`;
 
 /** The trip as the Board and the owner read it. Total on a parsed trip. */
 export const tripOutcome = (trip: BreakerTrip): TripOutcome => {
@@ -73,8 +82,37 @@ export interface TripAsk {
 export const stoppedWhen = (round: number): string =>
   round === 0 ? 'before its first round' : `after round ${String(round)}`;
 
+/** The key of the Board's hold (what its owner-disposition route is told); the owner's item has its own, {@link heldAskKey}. */
 export const tripKey = (task: string, generation: number, round: number): string =>
   `loops.trip:${task}:g${String(generation)}:${String(round)}`;
+
+/** "<what it is> stopped after round 3": the task's title cut at a word so the whole title is at most a title's length; its ref when there is no title. */
+export const tripTitle = (taskTitle: string | undefined, task: string, round: number): string => {
+  const tail = ` stopped ${stoppedWhen(round)}`;
+  const name =
+    taskTitle === undefined || taskTitle.trim() === ''
+      ? task
+      : clipAtWord(taskTitle, NOTICE_TITLE_LENGTH - tail.length);
+  return `${name}${tail}`;
+};
+
+/** The details of a stopped loop's item: the task, every reason, where the task stands, and the commands that answer it without the buttons. */
+const heldContext = (input: {
+  readonly task: string;
+  readonly outcome: TripOutcome;
+  readonly board: { readonly moved: boolean; readonly reason?: string };
+}): string =>
+  [
+    `Task: ${input.task}`,
+    ...input.outcome.reasons.map(reason => `- ${BREAKER_MESSAGES[reason]}`),
+    input.board.moved
+      ? `The task is ${input.outcome.stage}.`
+      : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`,
+    'It needs your choice: use the buttons on the item (More rounds, New spec, Drop it).',
+    `Without them, type \`${SHOWN_COMMANDS.taskStageWork(input.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(input.task)}\` to drop it.`,
+    `New spec parks the task; its owner writes the new spec: type \`${SHOWN_COMMANDS.taskSupersede(input.task)}\` yourself, or its owner ferret does.`,
+    `Read the rounds with \`${SHOWN_COMMANDS.roundShow(input.task)}\`.`,
+  ].join('\n');
 
 export const tripAsk = (input: {
   readonly task: string;
@@ -83,11 +121,18 @@ export const tripAsk = (input: {
   readonly outcome: TripOutcome;
   readonly choices: readonly OwnerChoice[];
   readonly board: { readonly moved: boolean; readonly reason?: string };
+  /** The task's own title, when the Board gave it: the card says it instead of the task's ref. */
+  readonly taskTitle?: string | undefined;
 }): TripAsk => ({
   task: input.task,
-  key: tripKey(input.task, input.generation, input.round),
-  title: `${input.task} stopped ${stoppedWhen(input.round)}`,
-  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.${input.board.moved && input.outcome.stage === 'stalled' ? ` ${liftHoldWords(input.task)}` : ''}`,
-  context: `Reasons: ${input.outcome.reasons.join(', ')}. ${input.board.moved ? `The task is ${input.outcome.stage}.` : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`} Read the rounds with \`fy round show ${input.task}\`.`,
-  options: input.choices.map(choice => ({ choice, ...CHOICE_WORDS[choice] })),
+  key: heldAskKey(input.task, input.generation, input.round),
+  title: tripTitle(input.taskTitle, input.task, input.round),
+  why: clipAtWord(
+    `${BREAKER_MESSAGES[input.outcome.reasons[0] ?? 'round-cap']} Nothing goes on until you choose.`,
+    NOTICE_LINE_LENGTH,
+  ),
+  context: heldContext(input),
+  options: input.choices
+    .filter((choice): choice is OfferedChoice => (OFFERED_CHOICES as readonly string[]).includes(choice))
+    .map(choice => ({ choice, ...CHOICE_WORDS[choice] })),
 });

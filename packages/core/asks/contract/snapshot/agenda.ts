@@ -957,6 +957,8 @@ export const AgendaUndeliveredReplySchema = z
     z.strictObject({
       action: z.literal('dismiss'),
       note: z.string().max(MAX_AGENDA_REPLY_LENGTH).optional(),
+      /** The `askVersion` the dismisser saw: when the item moved since, the dismiss is refused `ask_changed`. Absent: not checked. */
+      askVersion: PositiveIntegerSchema.optional(),
     }),
     z.strictObject({
       action: z.literal('needs-info'),
@@ -1704,6 +1706,8 @@ const AddAgendaRequestSchema = z.strictObject({
    * without `DAEMON_FEATURES.agendaOfferClose` refuses the whole add, so a client sends it only to one that has it.
    */
   offerClose: z.literal(true).optional(),
+  /** `--new --reason "<why>"`: this is a different question from the near open item the daemon would refuse it for. */
+  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
   /** What the item needs from the owner (`--stage`); read from its kind when absent. Only for `agenda.channel.1`. */
   stage: AgendaStageSchema.optional(),
   ...AgendaBriefShape,
@@ -1819,6 +1823,8 @@ export const AgendaActionRequestSchema = z
       id: AgendaIdSchema,
       note: z.string().max(MAX_AGENDA_REPLY_LENGTH).optional(),
       response: AgendaResponseSchema.optional(),
+      /** `done --result`: the ferret that raised the item finished it; it becomes this result and a Got it. */
+      result: z.string().trim().min(1).max(1_200).optional(),
       /** The response picks one of the attached task gate's options, not one of the thread's own answers. */
       gate: z.literal(true).optional(),
       /**

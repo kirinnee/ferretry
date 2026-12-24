@@ -100,6 +100,8 @@ export interface ProductionCarrier {
    * and of a new pairing that crossed a relay: the link's address is not known to be one this device paired over.
    */
   readonly unmarkedPairing?: boolean;
+  /** How long a failed first read stays "loading" (`ShellRuntimeOptions.openingGraceMs`): 0 for a case that expects the failure, or it waits the app's 10 s. */
+  readonly openingGraceMs?: number;
 }
 
 const poll = async <T>(read: () => T | undefined, what: string, ms = 30_000): Promise<T> => {
@@ -346,6 +348,7 @@ export async function openApp(
     surfaces: app.surfaces,
     daemons,
     ...(options.held === undefined ? {} : { held: options.held }),
+    ...(options.production?.openingGraceMs === undefined ? {} : { openingGraceMs: options.production.openingGraceMs }),
     ...(options.sync === true ? { sync: browserSyncPorts(syncPage, null, () => Date.now()) } : {}),
     ...(passkey === undefined ? {} : { passkey: () => passkey.passkey }),
     connect: async paired => {

@@ -15,8 +15,12 @@ import {
   packageRoot,
   plan,
   readDiff,
+  groupsWords,
   render,
+  sideBySide,
+  waitUntilAlone,
 } from './preflight.ts';
+import { ownersOf } from './test-group-owners.ts';
 
 const groups = {
   unit: [
@@ -85,7 +89,7 @@ test('plan: a changed file with no test that can reach it is a gap, named', () =
 });
 
 test('plan: a manifest adds the app and usage unit groups; a docs-only diff picks no group but still runs the static gates', () => {
-  const p = plan(['packages/plugins/x/manifest.ts'], [], finder([]), groups);
+  const p = plan(['packages/plugins/x/manifest.ts'], [], finder(['packages/plugins/x/tests/unit/a.test.ts']), groups);
   expect(groupsOf(p, 'unit')).toEqual(['u-app', 'u-usage', 'u-x']);
   expect(p.manifests).toEqual(['packages/plugins/x/manifest.ts']);
   const docs = plan(['docs/standards/ci-cd/index.md'], [], finder([]), groups);
@@ -162,16 +166,25 @@ test('readDiff: an unresolvable base is an error, never a "changed file"; a diff
 });
 
 test('plan: a deleted source, a helper, contract code and a package file with no ledger rule run the package groups; none of them is silent', () => {
-  const deletedSource = plan([], ['packages/plugins/usage/daemon/lib/x.ts'], finder([]), groups);
+  const deletedSource = plan(
+    [],
+    ['packages/plugins/usage/daemon/lib/x.ts'],
+    finder(['packages/plugins/usage/tests/unit/a.test.ts']),
+    groups,
+  );
   expect(groupsOf(deletedSource, 'unit')).toEqual(['u-usage']);
   const helper = plan(
     ['packages/plugins/x/tests/support/helper.ts', 'packages/plugins/x/contract/types.ts'],
     [],
-    finder([]),
+    finder(['packages/plugins/x/tests/integration/one.test.ts', 'packages/plugins/x/tests/unit/a.test.ts']),
     groups,
   );
   expect(groupsOf(helper, 'unit')).toEqual(['u-x']);
   expect(groupsOf(helper, 'int')).toEqual(['i-x']);
+  // A package with no test of a tier has no group of it to run (the probe path of an old rule named one that held none of its tests).
+  const bare = plan(['packages/plugins/x/contract/types.ts'], [], finder([]), groups);
+  expect(groupsOf(bare, 'int')).toEqual([]);
+  expect(groupsOf(bare, 'unit')).toEqual([]);
   const docsOnly = plan(['packages/plugins/x/README.md'], [], finder([]), groups);
   expect(groupsOf(docsOnly, 'unit')).toEqual([]);
 });
@@ -405,4 +418,149 @@ test('a grandchild started with childEnv() never sees a variable that the child 
   });
   expect(child.stderr.toString()).toBe('');
   expect(child.stdout.toString().trim()).toBe('unset');
+});
+
+test('the groups run side by side unless FY_PREFLIGHT_SIDE_BY_SIDE is exactly 0, and the line says which', () => {
+  expect(sideBySide({})).toBe(true);
+  expect(sideBySide({ FY_PREFLIGHT_SIDE_BY_SIDE: '1' })).toBe(true);
+  expect(sideBySide({ FY_PREFLIGHT_SIDE_BY_SIDE: '0' })).toBe(false);
+  expect(sideBySide({ FY_PREFLIGHT_SIDE_BY_SIDE: '' })).toBe(true);
+  expect(groupsWords({})).toContain('groups: side by side');
+  expect(groupsWords({ FY_PREFLIGHT_SIDE_BY_SIDE: '0' })).toBe(
+    'groups: one after the other (FY_PREFLIGHT_SIDE_BY_SIDE=0)',
+  );
+});
+
+test('waitUntilAlone: no READY check around it, nothing to wait for', async () => {
+  expect(await waitUntilAlone({})).toBeUndefined();
+  expect(await waitUntilAlone({ FY_READY_QUIET_DIR: '' })).toBeUndefined();
+});
+
+test('waitUntilAlone says it waits (a file) and returns when the quiet file is there', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'alone-'));
+  setTimeout(() => writeFileSync(join(dir, 'quiet'), ''), 60);
+  expect(await waitUntilAlone({ FY_READY_QUIET_DIR: dir }, 10)).toBeUndefined();
+  expect(existsSync(join(dir, 'preflight-waits'))).toBe(true);
+});
+
+test('waitUntilAlone past its limit says NOT alone instead of hanging', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'alone-'));
+  expect(await waitUntilAlone({ FY_READY_QUIET_DIR: dir }, 10, 80)).toContain('NOT alone');
+});
+
+// THE REAL GROUPS: a package's tests can sit in several groups (ferrets: four int groups and two unit groups on 2026-12-23), and a touched file of the
+// package must run ALL of them. Train D head 54444fad94 was READY while `ferret-auth.test.ts` was red 6 of 6, because the preflight ran only one int group:
+// for a `lib/` file it ran NO int group, and for any other file the ONE group of a probe path. The expected groups are asked of `ownersOf` over the same
+// test files (the config is rebalanced often: no group name is written here), and the case must still mean something: more than one group each.
+const realGroups = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as { unit: never[]; int: never[] };
+const ferretsInt = [
+  'packages/core/ferrets/tests/integration/acp-harnesses.test.ts',
+  'packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts',
+  'packages/core/ferrets/tests/integration/daemon/agent-pins/file-agent-pin-repository.test.ts',
+  'packages/core/ferrets/tests/integration/daemon/ferret-auth/ferret-auth.test.ts',
+];
+const ferretsUnit = [
+  'packages/core/ferrets/tests/unit/daemon/a.test.ts',
+  'packages/core/ferrets/tests/unit/tail/data-unreadable-gap.test.ts',
+  'packages/core/ferrets/tests/unit/app/a.test.ts',
+];
+const ferretsFinder = finder([...ferretsInt, ...ferretsUnit]);
+const ownersOfAll = (tier: 'int' | 'unit', files: readonly string[]): string[] =>
+  [...new Set(files.map(file => ownersOf(tier, file, realGroups[tier] as never)[0] as string))].sort();
+const expectedInt = ownersOfAll('int', ferretsInt);
+const expectedUnit = ownersOfAll('unit', ferretsUnit);
+
+test('plan, real groups: the cases mean something (a package split over more than one group, each tier)', () => {
+  expect(expectedInt.length).toBeGreaterThan(1);
+  expect(expectedUnit.length).toBeGreaterThan(1);
+});
+
+test('plan, real groups: a changed lib file of a package runs EVERY int group of that package (cause 1: the lib file skipped them)', () => {
+  const p = plan(['packages/core/ferrets/daemon/lib/session.ts'], [], ferretsFinder, realGroups as never);
+  expect(groupsOf(p, 'int')).toEqual(expectedInt);
+  expect(groupsOf(p, 'unit')).toEqual(expect.arrayContaining(expectedUnit));
+  const why = 'changed packages/core/ferrets/daemon/lib/session.ts';
+  for (const group of expectedInt) expect(p.testGroups.get('int')?.get(group)).toEqual([why]);
+});
+
+test('plan, real groups: any other changed or deleted file of a package runs EVERY group of it, both tiers (cause 2: one probe path found ONE group)', () => {
+  for (const file of [
+    'packages/core/ferrets/contract/types.ts',
+    'packages/core/ferrets/daemon/adapters/a.ts',
+    'packages/core/ferrets/tests/integration/daemon/fixture.jsonl',
+    'packages/core/ferrets/config.yaml',
+  ]) {
+    const changed = plan([file], [], ferretsFinder, realGroups as never);
+    expect({ file, int: groupsOf(changed, 'int'), unit: groupsOf(changed, 'unit') }).toEqual({
+      file,
+      int: expectedInt,
+      unit: expect.arrayContaining(expectedUnit),
+    });
+  }
+  const deleted = plan([], ['packages/core/ferrets/daemon/gone.ts'], ferretsFinder, realGroups as never);
+  expect(groupsOf(deleted, 'int')).toEqual(expectedInt);
+  expect(deleted.testGroups.get('unit')?.get(expectedUnit[0] as string)).toEqual([
+    'deleted packages/core/ferrets/daemon/gone.ts',
+  ]);
+});
+
+test('plan, real groups: a document, a test file of another package and a package with no test add no package group', () => {
+  expect(groupsOf(plan(['packages/core/ferrets/README.md'], [], ferretsFinder, realGroups as never), 'int')).toEqual(
+    [],
+  );
+  const other = plan(['packages/core/mailbox/daemon/a.ts'], [], ferretsFinder, realGroups as never);
+  expect(groupsOf(other, 'int')).toEqual([]);
+  expect(groupsOf(other, 'unit')).toEqual([]);
+});
+
+test('plan, real groups: --plan names the package groups and why', () => {
+  const p = plan(
+    ['packages/core/ferrets/daemon/lib/a.ts', 'packages/core/ferrets/contract/b.ts'],
+    [],
+    ferretsFinder,
+    realGroups as never,
+  );
+  const line = render(p)
+    .split('\n')
+    .find(l => l.startsWith('package groups: packages/core/ferrets:'));
+  expect(line).toContain(`int ${expectedInt.join(', ')}`);
+  expect(line).toContain('because 2 file(s) of it changed or were deleted');
+});
+
+test('plan: the package groups are asked once per package, not once per file', () => {
+  let asked = 0;
+  const counting: Finder = {
+    ...ferretsFinder,
+    inPackage: (root, tier) => (asked++, ferretsFinder.inPackage(root, tier)),
+  };
+  plan(
+    Array.from({ length: 50 }, (_, i) => `packages/core/ferrets/daemon/file${String(i)}.ts`),
+    [],
+    counting,
+    realGroups as never,
+  );
+  expect(asked).toBeLessThanOrEqual(2 + 2 * 2);
+});
+
+test('plan: the repository-wide unit tests are in every plan, a docs-only diff included, and --plan says how many', () => {
+  const docs = plan(['docs/x.md'], [], finder([]), groups, [
+    'packages/core/asks/tests/unit/ask-reference-sigil.test.ts',
+  ]);
+  expect(docs.repoWide).toEqual(['packages/core/asks/tests/unit/ask-reference-sigil.test.ts']);
+  expect(render(docs)).toContain(
+    'repository-wide unit tests (every diff runs them): 1 file(s) of config/repo-wide-unit-tests.txt',
+  );
+  expect(plan(['docs/x.md'], [], finder([]), groups).repoWide).toEqual([]);
+  expect(render(plan(['docs/x.md'], [], finder([]), groups))).not.toContain('repository-wide');
+});
+
+test('plan: the list file is judged by its own test, so a change to it is not "not judged"', () => {
+  const p = plan(['config/repo-wide-unit-tests.txt'], [], finder([]), groups);
+  expect(p.unjudged).toEqual([]);
+});
+
+test('plan: the test that keeps the repository-wide list true runs on every diff beside the list (a new, unlisted sweep is red in the preflight)', () => {
+  const withList = plan(['docs/x.md'], [], finder([]), groups, ['packages/core/asks/tests/unit/a.test.ts']);
+  expect(withList.scriptTests).toEqual(['scripts/ci/repo-wide-unit.test.ts']);
+  expect(plan(['docs/x.md'], [], finder([]), groups).scriptTests).toEqual([]);
 });

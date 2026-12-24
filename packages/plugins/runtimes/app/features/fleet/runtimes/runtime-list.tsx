@@ -56,6 +56,8 @@ export interface RuntimeListProps {
 
 const BUTTON = 'kt-btn relative min-h-[44px] no-underline hover:no-underline';
 
+const HELP_WORDS = { 'sign-in': 'Sign in', key: 'Add key', 'new-key': 'Change key', look: 'See why' } as const;
+
 /** The one button that helps. */
 function Help({
   runtime,
@@ -75,19 +77,20 @@ function Help({
         className="min-h-[44px]"
       />
     );
-  const signIn = missing.help === 'sign-in';
+  // All three are put right on the login's own page.
+  const atLogin = missing.help !== 'look';
   return (
     <a
       className={BUTTON}
       href={
-        signIn
+        atLogin
           ? tabHref(currentDaemon(), list.machineName, 'sign-ins', runtime.credential.id)
           : machineDetailHash(list.machineName, 'runtimes', runtime.name)
       }
-      {...(signIn ? { onClick: followInApp } : {})}
+      {...(atLogin ? { onClick: followInApp } : {})}
       data-runtime-help={missing.help}
     >
-      {signIn ? 'Sign in' : 'See why'}
+      {HELP_WORDS[missing.help]}
     </a>
   );
 }

@@ -8,23 +8,33 @@
 
 /** Close codes that mean the person or the owner said no, not that the machine failed: a reopen would only be refused again. */
 const REFUSED_CODES: ReadonlySet<number> = new Set([4401, 4403]);
+/** The same said before the stream opened, as an HTTP status: locked for this device, or not permitted. */
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403]);
+
+/**
+ * The waits before each reopen: 77.5 s in all, so a call outlives the 60 s a connection limit can last (the machine's and the
+ * hosted relay's both count over a minute), and six tries at most in any minute, so the call does not fill that limit itself.
+ */
+const RECONNECT_WAITS_MS = [500, 2_000, 5_000, 10_000, 15_000, 20_000, 25_000] as const;
 
 /** How many times in a row a lost stream is reopened before voice mode stops and offers Retry. A stream that reaches its first snapshot starts the count over. */
-export const RECONNECT_ATTEMPTS = 5;
+export const RECONNECT_ATTEMPTS = RECONNECT_WAITS_MS.length;
 
-/** The wait before reopen number `attempt` (1-based): 0.5 s, 1 s, 2 s, then 4 s. */
-export const reconnectDelayMs = (attempt: number): number => Math.min(4_000, 500 * 2 ** Math.max(0, attempt - 1));
+/** The wait before reopen number `attempt` (1-based). */
+export const reconnectDelayMs = (attempt: number): number =>
+  RECONNECT_WAITS_MS[Math.min(RECONNECT_ATTEMPTS, Math.max(1, attempt)) - 1] ?? 0;
 
 /** What the Talk button says while a lost stream is being reopened. */
 export const RECONNECTING_SENTENCE = 'Reconnecting…';
 
 /**
  * Whether a voice stream that ended should be reopened. A normal end (the person pressed End) is not, and neither is a refusal
- * of permission (4401: voice narrowed for this device, 4403: the fleet permission is missing): the machine would refuse again.
+ * of permission (4401: voice narrowed for this device, 4403: the fleet permission is missing, or a 401 or 403 before it opened): the
+ * machine would refuse again.
  * Everything else is a machine that could not keep serving voice mode, which a fresh stream under the same session may fix.
  */
-export function shouldReconnect(ended: { readonly code: number | undefined }): boolean {
-  if (ended.code === 1000) return false;
+export function shouldReconnect(ended: { readonly code: number | undefined; readonly status?: number }): boolean {
+  if (ended.code === 1000 || (ended.status !== undefined && REFUSED_STATUSES.has(ended.status))) return false;
   return ended.code === undefined || !REFUSED_CODES.has(ended.code);
 }
 

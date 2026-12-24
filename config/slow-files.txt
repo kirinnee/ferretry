@@ -1,27 +1,12 @@
 # Test files over 30 s of measured test time when scripts/ci/slow-files.ts landed: <seconds it may NOT grow past><TAB><file>.
 # A ratchet. A cut or a fake clock deletes a line; nothing is ever added (split the file instead). Refresh the seconds from a real run with
 # scripts/ci/test-seconds.ts refresh; a file that fell under 30 s is a warning until its line is gone.
+# The next three are over 30 s in ONE green round of six even though their median is under it (PR 4563: repo-move 35 s, secure-copy-pipeline
+# 30.4 s, ferret-auth 34 s) and the judges look at ONE run: they stay until the second run alone (PR 4535) shows they pass alone.
 44	packages/core/ferrets/tests/integration/daemon/ferret-auth/ferret-auth.test.ts
 62	packages/core/kernel/tests/integration/host/secure-copy-pipeline.test.ts
-93	packages/plugins/board/tests/integration/board/clash-invariant.property.test.ts
-76	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
-338	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
-77	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
-45	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
-58	packages/plugins/codex/tests/integration/fork-rollouts.test.ts
-96	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
-58	packages/plugins/voice/tests/unit/app/use-auto-read.test.tsx
-36	packages/plugins/voice/tests/unit/daemon/stream-reply.test.ts
-125	packages/plugins/voice/tests/unit/daemon/stream-session.test.ts
-32	packages/plugins/voice/tests/unit/daemon/stream-speaker.test.ts
-50	packages/plugins/voice/tests/unit/daemon/stream-stop-never-lost.test.ts
 52	scripts/validate/repo-move.test.ts
-43	scripts/validate/release-guards.test.ts
-# Added 2026-12-22 at the visual cut: two browsers-plugin Chrome files that were not in the table before it (measured in the one browser process on a
-# server). They are the longest files left in the repo; the browsers owner should cut or split them, then delete these lines.
-36	packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts
 # GitHub's own seconds + 25% (run 50971932819, 2026-12-22; owner order: limits come from GitHub, the test servers are faster). Each line is a file a
 # GitHub run measured over 30 s; ferrets (trash, maryan) and the others cut or split them and delete the line.
 50	packages/plugins/warden/tests/integration/done-check.test.ts
-45	packages/app/tests/integration/mobile-pages.visual.test.ts
 40	packages/plugins/browsers/tests/integration/worker/agent-browser-dialog-chrome.test.ts

@@ -624,10 +624,10 @@ describe('the last check before the Mailbox submit', () => {
       w.cut();
       await w.pass(30);
       endTurns(w, ['f1']);
-      const harness = w.ferrets.harness.bind(w.ferrets);
+      const harness = (w.ferrets.harness as FakeFerrets['harness']).bind(w.ferrets);
       let readings = 0;
       let changed = false;
-      w.ferrets.harness = async (...args) => {
+      (w.ferrets as { harness: unknown }).harness = async (...args: Parameters<FakeFerrets['harness']>) => {
         const found = await harness(...args);
         if (args[0] === 'f1' && new Error().stack?.includes('190-offline.feature.ts') && ++readings === 3) {
           changed = true;

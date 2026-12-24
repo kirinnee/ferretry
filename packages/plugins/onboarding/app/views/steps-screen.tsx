@@ -17,7 +17,6 @@ import {
 } from '../../contract/index.ts';
 import { setupFlowHref } from '../features/setup-flow/flow-href.ts';
 import { ONBOARDING_WAIT_MS } from '../features/setup-flow/page-frame.tsx';
-import { WaitLine } from '../features/setup-flow/wait-line.tsx';
 
 type Reading =
   | { readonly kind: 'loading' }
@@ -133,7 +132,7 @@ export function createSetupTab(client: PluginClient) {
     const daemon = daemonOfClient(client);
     const { reading, retry } = useOnboardingView(client);
     if (daemon === undefined) return null;
-    if (reading.kind === 'loading') return <WaitLine mark="data-setup-reading">Looking at the setup steps…</WaitLine>;
+    if (reading.kind === 'loading') return <Loading kind="panel" label="Looking at the setup steps…" />;
     if (reading.kind === 'failed')
       return (
         <div className="flex flex-col items-start gap-2" data-onboarding-read-failed="">

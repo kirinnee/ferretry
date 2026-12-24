@@ -119,6 +119,9 @@ function fakeNix(): FakeNix {
       const found = fake.metadata.get(reference);
       return found === undefined ? err('nix could not read it') : ok(found);
     },
+    async defaultNixpkgs() {
+      return fake.flakeMetadata('nixpkgs');
+    },
     async devEnv() {
       fake.builds += 1;
       return fake.env;
@@ -136,8 +139,19 @@ export const flakeFacts = (rev = REV_A, narHash = HASH_A, base = 'github:me/shel
 const silent: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 export function shellsHarness(
-  options: { initial?: Record<string, unknown>; hold?: readonly string[]; forced?: ConfigWriteOutcome } = {},
+  options: {
+    initial?: Record<string, unknown>;
+    hold?: readonly string[];
+    forced?: ConfigWriteOutcome;
+    client?: NonNullable<Parameters<typeof createShellsService>[0]['client']>;
+    zone?: string;
+  } = {},
 ) {
+  const warned: Array<{ message: string; fields: unknown }> = [];
+  const log: Log = {
+    ...silent,
+    warn: (message: string, fields?: Parameters<Log['warn']>[1]) => void warned.push({ message, fields }),
+  };
   const tree = configTree(options.initial, options.hold, options.forced);
   const state = memoryState();
   const nix = fakeNix();
@@ -151,7 +165,9 @@ export function shellsHarness(
     nix,
     clock: { now: () => '2026-11-07T10:00:00.000Z' as Instant },
     events,
-    log: silent,
+    log,
+    ...(options.client === undefined ? {} : { client: options.client }),
+    ...(options.zone === undefined ? {} : { zone: options.zone }),
   });
-  return { service, tree, state, nix, published };
+  return { service, tree, state, nix, published, warned };
 }

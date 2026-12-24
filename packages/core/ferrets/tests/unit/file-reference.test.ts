@@ -195,6 +195,17 @@ describe('openReferencedFile', () => {
     ]);
   });
 
+  it('passes a heading as the fourth argument, and only when the reference has one', () => {
+    const asked: unknown[][] = [];
+    const newer = { open: (...args: unknown[]) => (asked.push(args), true) };
+    should(openReferencedFile(newer, 'f1', { path: 'a.md', heading: 'intro' })).equal(true);
+    should(openReferencedFile(newer, 'f1', { path: 'a.md', line: 4, heading: 'intro' })).equal(true);
+    should(asked).deepEqual([
+      ['f1', 'a.md', undefined, 'intro'],
+      ['f1', 'a.md', { line: 4 }, 'intro'],
+    ]);
+  });
+
   it('answers what the provider answered', () => {
     should(openReferencedFile({ open: () => false }, 'f1', { path: 'a.ts', line: 1 })).equal(false);
   });

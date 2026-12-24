@@ -229,6 +229,48 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
     }
   }, 180_000);
 
+  test('stored under OLDER rules and archived: the filler counts each again, none brought back', async () => {
+    const h = await world();
+    try {
+      const ids = await archivedFive(h);
+      const passes = async (): Promise<void> => {
+        for (let pass = 0; pass < 6; pass += 1) {
+          await h.runJob('usage-command-costs');
+          await settle(h);
+        }
+      };
+      const sessions = async (): Promise<{ counted: number; notCounted: number }> => {
+        const day = (offsetDays: number): string =>
+          new Date(h.clock.nowMs() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+        const answer = await h.request('GET', '/v1/usage/insights/commands', {
+          query: { from: day(-6), to: day(1), tz: 'UTC' },
+        });
+        return answer.json<{ sessions: { counted: number; notCounted: number } }>().sessions;
+      };
+      await h.runJob('usage-ingest');
+      await passes();
+      expect(await sessions()).toEqual({ counted: 5, notCounted: 0 });
+
+      // What an update to new counting rules finds: every stored answer was made under the old ones, and is not shown as right.
+      let marked = 0;
+      for (const database of h.state('usage').databases.values()) {
+        try {
+          marked += database.run('UPDATE analytics_command_sessions SET rules_version = 1').changes;
+        } catch {
+          // another store of Usage, without that table
+        }
+      }
+      expect(marked).toBe(ids.length);
+      expect(await sessions()).toEqual({ counted: 0, notCounted: 5 });
+
+      await passes();
+      expect(await sessions()).toEqual({ counted: 5, notCounted: 0 });
+      expect({ archived: await archivedCount(h), live: await liveIds(h) }).toEqual(nothingBack);
+    } finally {
+      await h.stop();
+    }
+  }, 120_000);
+
   test('a purged ferret stays gone, and its read answers that it is', async () => {
     const h = await world();
     try {

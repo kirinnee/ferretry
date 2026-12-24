@@ -11,6 +11,8 @@ Each line names the seam it waits on and who owns it. Nothing here is stood in f
   `start.decide` for a start that asked it, `fy new` without `--allow-scratch`). They return when Ferrets' helper start asks Packs
   for an order; copy them from today's `packages/daemon/src/lib/pack/service.ts` (and this package's history). Packs
   therefore needs no Vault, calls no host and names no secret.
+  Until then `fy new --auto` refuses and starts nothing: it cannot choose a model yet. The choosing returns as one Ferrets
+  hook (`start.choose`) that Packs takes with `automaticOrder`; a ferret meanwhile reads `fy recommend`, which lists the ready models, and names one with `--runtime`.
 - **Card reservation** (a helper started without `--card` gets a child card under the lead's focus card, as today):
   returns when Ferrets' helper start lands with `start.decide` carrying the brief and card, plus an additive Board
   `delegate`/`reserve` member. Packs → Board is an approved optional `uses` (D2 #15) with no call site until then.
@@ -32,9 +34,12 @@ Each line names the seam it waits on and who owns it. Nothing here is stood in f
   the kernel's config writer (`ConfigPort.write`, the service behind `PUT /v1/config/file`; `adapters/guide-config.ts`),
   against the etag read with the file, so Gate's per-file rules apply unchanged. A stale etag is refused (409), a write
   the owner must confirm is answered `held` and keeps no undo (nothing was replaced), and one undo restores exactly.
-- **A pack table's last line**: today's was the newer of the card's last note and the last message the member sent to
-  the AUTHENTICATED CALLER. The sitrep lines carry no addressee, so the "message to the caller" half needs a
-  Conversation read; until then the newest dated sitrep line is used, masked whole before it is cut.
+- **A pack table's last line** is today's rule: the newer of the member's own last note on a task it holds (Board's `note`
+  sitrep line, from the task views Board already loads) and the last message it sent the AUTHENTICATED CALLER (the pack's root
+  for the owner). The message comes from ONE read of that ferret's delivery queue per table (`lib/last-sent.ts`, newest first,
+  at most 2,000 messages, no ledger and no per-member read); a message not yet typed counts, a cancelled or failed one does not.
+  A `turn` line ("N messages are waiting", "Waiting on your answer") is the daemon's and never stands in the column. Both go
+  through the table's one redaction batch before the cut. A queue that cannot be read leaves the notes in place.
 - **`POST /v1/recommend`** (R-0321, the account recommender) is still declared by Runtimes at that path; the placement
   lists it with Packs. V-0260/V-0261 (`fy fleet`, `fy fleet recommend`) are removed by design: v4's verb read a
   `routing.json` that 4.291.17 no longer ships and printed only "no routing catalog at …/routing.json", and

@@ -1823,7 +1823,6 @@ const WARDEN_CONFIG = {
   revive: {
     enabled: true,
     windowMinutes: 15,
-    cooldownMinutes: 30,
     waveSize: 3,
     waveGapSeconds: 10,
     breakerMinutes: 30,
@@ -1902,6 +1901,9 @@ const WARDEN_STATUS_VIEW = {
   investigations: [],
   actions: [],
   blessings: [],
+  // Read, and none: a daemon that could not read them leaves the field out, which is "could not check".
+  notices: [],
+  ferretNotices: [],
 };
 const DIALOG_RULES_VIEW = {
   builtIn: [

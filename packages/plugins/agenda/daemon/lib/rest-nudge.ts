@@ -1,4 +1,4 @@
-import { type AskRow, ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
+import { type AskRow, ANSWER_ON_ITEM, ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_NUDGE_MARK, nothingTyped } from './turn-nudge.ts';
 /**
  * THE SILENCE NUDGE (docs/agenda.md § States), as v4's `rest-nudge.ts` did it. An item the owner replied to or answered
@@ -139,8 +139,9 @@ export function restNudgeDueAt(item: RestItem, records: Readonly<Record<string, 
     : undefined;
 }
 
-/** An item the ferret speaks for: its own raise. (G: v2 cannot tell a gate follow-up from the gate ask itself, so the daemon's raises are not spoken for.) */
-const spokenFor = (item: RestItem): boolean => item.type !== 'notice' && item.raisedBy === 'agent';
+/** An item the ferret speaks for: its own raise. A topic is a record nobody replies on, so it is never nudged for a reply that cannot exist. (G: v2 cannot tell a gate follow-up from the gate ask itself, so the daemon's raises are not spoken for.) */
+const spokenFor = (item: RestItem): boolean =>
+  item.type !== 'notice' && item.type !== 'topic' && item.raisedBy === 'agent';
 
 /** The items on a ferret's board whose nudge is due at `now`, oldest due first. */
 export function restNudgesDue(
@@ -163,7 +164,7 @@ export function restNudgeMessage(items: readonly RestItem[], binary: string): st
   const named = items.map(item => `${ASK_REFERENCE_SIGIL}${item.id} «${item.title}»`).join(', ');
   const first = items[0]?.id ?? 'A1';
   const them = items.length === 1 ? 'it' : 'each';
-  return `${AGENDA_NUDGE_MARK} The owner replied on ${named} and is waiting on you. Answer ${them}: \`${binary} agenda answer ${first} "<text>"\` (back to their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
+  return `${AGENDA_NUDGE_MARK} The owner replied on ${named} and is waiting on you. Rewrite ${them} and answer in it: \`${binary} agenda show ${first} --yaml\`, then \`${binary} agenda put ${first} --file f\` ${ANSWER_ON_ITEM} (back to their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
 }
 
 /**

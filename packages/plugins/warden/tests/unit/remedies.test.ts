@@ -468,6 +468,7 @@ describe('M2 a Warden resume hands its message over once: as the relaunch’s tu
     // Assert
     should(revived.ok).be.true();
     should((revived as { caveat?: string }).caveat).startWith('It could not be told why');
+    should((revived as { doubt?: string }).doubt).equal('not_told');
     should(undelivered).have.length(1);
   });
 });
@@ -519,6 +520,7 @@ describe('a resume Ferrets did not answer cleanly', () => {
     // Assert: fail closed — counted as a revive
     should(revived.ok).be.true();
     should((revived as { caveat?: string }).caveat).containEql('counts as a revive');
+    should((revived as { doubt?: string }).doubt).equal('start_unknown');
   });
 
   it('should answer ok false, never a revive, when Ferrets answered 503 helper_admission_unavailable (Packs gave no answer: nothing was written or launched)', async () => {

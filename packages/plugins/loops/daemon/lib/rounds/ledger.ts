@@ -42,7 +42,7 @@ const OutboxMessageSchema = z.discriminatedUnion('type', [
     /** How many live PRs the task held when there was none to name (absent or 0: it held none): the notice says which it is. */
     prLinks: z.number().int().min(0).optional(),
   }),
-  // A breaker trip (E11): the Board's stage move, the owner's Inbox item with the four choices, then the lead's note and wake.
+  // A breaker trip (E11): the Board's stage move, the owner-items reconcile raises the owner's item (three choices offered), then the lead's note and wake.
   z.strictObject({
     type: z.literal('trip'),
     stage: z.enum(['stalled', 'failed']),

@@ -8,6 +8,7 @@
  * default" fills the same pick, so there is one way to apply it.
  */
 
+import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { RuntimeWords } from '../../../lib/runtime-words.ts';
 import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
 import { UnsavedHint } from '@ferretry/app';
@@ -30,6 +31,7 @@ export interface DefaultRuntimeControlProps {
   readonly machine: MachineView;
   readonly machineName: string;
   readonly runtimes: readonly RuntimeView[];
+  readonly logins: readonly LoginView[];
   /** What each runtime is called. */
   readonly words: ReadonlyMap<string, RuntimeWords>;
   readonly changes: AccountChanges;
@@ -44,6 +46,7 @@ export function DefaultRuntimeControl({
   machine,
   machineName,
   runtimes,
+  logins,
   words,
   changes,
   picked,
@@ -63,7 +66,8 @@ export function DefaultRuntimeControl({
     return said === undefined ? name : defaultOptionLabel(said);
   };
   const currentWords = currentRuntime === undefined ? current : saidOf(currentRuntime.name);
-  const stateWords = shownRuntime === undefined ? null : runtimeStateWords(shownRuntime, machine);
+  const shownLogin = logins.find(login => login.id === shownRuntime?.credential.id);
+  const stateWords = shownRuntime === undefined ? null : runtimeStateWords(shownRuntime, machine, shownLogin);
   const save = (): void => {
     if (picked === null) return;
     void changes.apply(machineSettings(machine, { defaultRuntime: picked })).then(result => {

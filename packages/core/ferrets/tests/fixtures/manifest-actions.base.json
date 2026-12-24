@@ -410,11 +410,11 @@
         },
         {
           "flag": "--runtime <name>",
-          "help": "the runtime to run it on (`fy recommend` lists them); name one, or pass --auto"
+          "help": "the runtime to run it on (`fy recommend` lists them and their start commands)"
         },
         {
           "flag": "--auto",
-          "help": "let Ferretry choose the runtime: the models the routing prompt names, in its order; do not name a runtime with it"
+          "help": "cannot choose a model yet: it refuses and starts nothing; `fy recommend` lists the ready models"
         },
         {
           "flag": "--allow-scratch",
@@ -545,7 +545,7 @@
           "help": "print the session as JSON"
         }
       ],
-      "summary": "start a helper ferret (Pack mode); needs --runtime <name> or --auto",
+      "summary": "start a helper ferret (Pack mode); needs --runtime <name>",
       "verb": "new [words...]"
     },
     {

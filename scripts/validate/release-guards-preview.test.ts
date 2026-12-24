@@ -9,6 +9,7 @@ import { gate, refusal, repository } from './release-guards-kit.ts';
 setDefaultTimeout(120_000);
 
 const rolling = '.github/workflows/rolling-preview.yaml';
+const app = '.github/workflows/pwa-pages-v5.yaml';
 const intAfter = '.github/workflows/int-after.yaml';
 const previewScript = 'scripts/release/preview.sh';
 const scratch: string[] = [];
@@ -56,58 +57,69 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
     );
   });
 
-  test('a second job that can write is refused', async () => {
+  test('a job that can write, or reads a secret, is refused: this workflow builds and publishes nothing', async () => {
+    const message = `${rolling}: no job may write, use an environment or read a secret`;
+    const rights = '    permissions:\n      contents: read\n    outputs:';
+    await refused(directory => edit(directory, rolling, rights, rights.replace('read', 'write')), message);
+    await refused(directory => edit(directory, rolling, rights, `    environment: pwa-deploy-v5\n${rights}`), message);
+    await refused(
+      directory => edit(directory, rolling, 'INPUT_SHA: ${{ inputs.sha }}', 'INPUT_SHA: ${{ secrets.SOMETHING }}'),
+      message,
+    );
+  });
+
+  test('the app and the public build move together: found before the deploy, public only after it', async () => {
+    const message = 'publish-build must be the one writer';
+    const needs = 'needs: [gate, public-build, deploy]';
+    for (const [from, to] of [
+      // Published beside the deploy, after a failed one, or whatever a red deploy step said.
+      [needs, 'needs: [gate, public-build]'],
+      [`${needs}\n    if: `, `${needs}\n    if: ${"github.ref == 'refs/heads/rebuild/preview' && always() && "}`],
+      ['    name: Deploy PWA\n', '    name: Deploy PWA\n    continue-on-error: true\n'],
+      // An app deployed without its build.
+      [
+        'needs: [gate, build, sign, project, verify, public-build, wait-release]',
+        'needs: [gate, build, sign, project, verify, wait-release]',
+      ],
+      // More rights than it needs, a secret, an environment, another artifact.
+      ['      contents: write\n', '      contents: write\n      actions: write\n'],
+      ['BUILD_SHA: ${{ needs.public-build.outputs.sha }}', 'BUILD_SHA: ${{ secrets.SOMETHING }}'],
+      [`${needs}\n`, `${needs}\n    environment: pwa-deploy-v5\n`],
+      ['artifact-ids: ${{ needs.public-build.outputs.checked }}', 'name: public-build-1'],
+      ['checked: ${{ steps.checked.outputs.artifact-id }}', 'checked: ${{ steps.find.outputs.artifact }}'],
+    ] as const)
+      await refused(directory => edit(directory, app, from, to), message);
+  });
+
+  test('any other edit of the writer is refused until it is reviewed and pinned again', async () => {
+    const message = 'token job publish-build has an unreviewed execution surface';
     await refused(
       directory =>
         edit(
           directory,
-          rolling,
-          '    permissions:\n      contents: read\n    outputs:',
-          '    permissions:\n      contents: write\n    outputs:',
+          app,
+          '      # Safe to repeat: at the same commit',
+          '      - run: ./scripts/anything.sh\n      # Safe to repeat: at the same commit',
         ),
-      'only the publish job may write',
+      message,
+    );
+    // Without the look at the live app a late re-run would put an older build beside a newer app.
+    await refused(
+      directory => edit(directory, app, './scripts/release/preview.sh live "${GITHUB_SHA}" || exit 1', 'true'),
+      message,
     );
   });
 
-  test('a publish job that does not open with the branch and not-a-pull-request is refused', async () => {
+  test('another job of the app workflow that can write is refused', async () => {
     await refused(
       directory =>
         edit(
           directory,
-          rolling,
-          "github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name != 'pull_request' && inputs.publish == true",
-          'inputs.publish == true',
+          app,
+          '      contents: read\n      deployments: write\n',
+          '      contents: write\n      deployments: write\n',
         ),
-      "the publish job's if must OPEN with",
-    );
-    await refused(
-      directory => edit(directory, rolling, ' && inputs.publish == true }}', ' }}'),
-      'require inputs.publish == true',
-    );
-  });
-
-  test('a standalone entry that could write is refused: a dispatch with a publish input, or a publish that defaults to true', async () => {
-    await refused(
-      directory =>
-        edit(
-          directory,
-          rolling,
-          "        default: ''\n  pull_request:",
-          "        default: ''\n      publish:\n        type: boolean\n        default: true\n  pull_request:",
-        ),
-      'publish must be an input of workflow_call alone',
-    );
-    await refused(
-      directory =>
-        edit(directory, rolling, 'type: boolean\n        default: false', 'type: boolean\n        default: true'),
-      'publish must be an input of workflow_call alone',
-    );
-  });
-
-  test('a secret or an environment in the workflow is refused', async () => {
-    await refused(
-      directory => edit(directory, rolling, 'GH_TOKEN: ${{ github.token }}', 'GH_TOKEN: ${{ secrets.SOMETHING }}'),
-      'the publish job uses no environment and no secret',
+      'may only read contents, but for its publish-build job',
     );
   });
 
@@ -117,8 +129,8 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
         edit(
           directory,
           rolling,
-          './scripts/release/preview.sh publish',
-          'echo Casks/ && ./scripts/release/preview.sh publish',
+          './scripts/release/preview.sh assemble',
+          'echo Casks/ && ./scripts/release/preview.sh assemble',
         ),
       'names Casks/ or semantic-release',
     );
@@ -174,8 +186,8 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
         edit(
           directory,
           intAfter,
-          " && github.ref == 'refs/heads/rebuild/5.0-after' }}\n    permissions:\n      contents: write",
-          ' }}\n    permissions:\n      contents: write',
+          " && github.ref == 'refs/heads/rebuild/5.0-after' }}\n    permissions:\n      contents: read",
+          ' }}\n    permissions:\n      contents: read',
         ),
       'the preview job must call rolling-preview.yaml only on',
     );
@@ -208,17 +220,13 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
     );
   });
 
-  test("int-after's preview job must wait for a green Guard too, and be the gated call with publish: true", async () => {
+  test("int-after's preview job must wait for a green Guard too, and be the gated call", async () => {
     await refused(
       directory => edit(directory, intAfter, " && needs.guard.result == 'success'", ''),
       'after int, verdict AND guard succeeded',
     );
     await refused(
       directory => edit(directory, intAfter, 'needs: [gate, int, verdict, guard]', 'needs: [gate, int, verdict]'),
-      'after int, verdict AND guard succeeded',
-    );
-    await refused(
-      directory => edit(directory, intAfter, '      publish: true', '      publish: false'),
       'after int, verdict AND guard succeeded',
     );
   });
@@ -232,7 +240,7 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
           '      contents: read\n      actions: read\n    steps:',
           '      contents: write\n      actions: read\n    steps:',
         ),
-      'only the preview job may write',
+      `${intAfter}: no job may write`,
     );
   });
 });

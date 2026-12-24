@@ -247,14 +247,15 @@ export async function replyTurn(core: ClaudeCore, ferret: FerretId): Promise<Rep
   // A transcript that cannot be read is a throw, which `Harness.replyDraft` reads as "no draft".
   const tail = await found.home.readTail(found.file, TAIL_READ_BYTES);
   const read = replyTurnOf(parseReplyEntries(tail.bytes));
-  const newest = read?.newest;
+  const recent = read?.recent;
   const turn =
-    read === undefined || newest === undefined
+    read === undefined || recent === undefined
       ? read
-      : {
-          ...read,
-          newest: await core.deps.redaction.read(async scope => scope.text(newest.slice(0, REPLY_FRONT_CHARS))),
-        };
+      : await core.deps.redaction.read(async scope => {
+          const fronts: string[] = [];
+          for (const reply of recent) fronts.push(await scope.text(reply.slice(0, REPLY_FRONT_CHARS)));
+          return { ...read, recent: fronts, newest: read.newest === undefined ? undefined : fronts.at(-1) };
+        });
   held.delete(ferret);
   held.set(ferret, { stamp, turn });
   for (const oldest of held.keys()) {

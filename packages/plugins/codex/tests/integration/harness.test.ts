@@ -10,6 +10,7 @@ import { CODEX_OFFLINE_LAUNCH_ERROR, codexLaunchFailure } from '@ferretry/plugin
 import { resolveChannel } from '../../../runtimes/contract/channel.ts';
 import { CODEX_FACTS } from '../../daemon/lib/facts.ts';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
+import { launchText } from '../support/launch-text.ts';
 import { realClock } from '../support/ports.ts';
 import { codexCompactPrompt, tomlString, tomlTables } from '../../daemon/lib/index.ts';
 import { CODEX_LAUNCH_SETTINGS, CODEX_SETTINGS, CodexLaunchSettingsRecordSchema } from '../../contract/index.ts';
@@ -18,6 +19,7 @@ import { selectEverything } from '../support/selected.ts';
 import { fastLaunchVerified } from '../../daemon/lib/fast-mode.ts';
 import type { RuntimeModelChoice } from '../../daemon/lib/models.ts';
 import { CODEX_SIGNAL_HOOKS } from '../../daemon/lib/signal-hook.ts';
+import { OUR_HOOKS, ourTrust } from '../support/signal-trust.ts';
 
 const choice = (value: string, extra: Partial<RuntimeModelChoice> = {}): RuntimeModelChoice => ({
   value,
@@ -37,6 +39,9 @@ const FERRET = 'f1' as FerretId;
 const HOME = '/state/codex/agent-homes/f1' as FencedPath;
 const FOLDER = '/work/project' as FencedPath;
 
+/** Every text a launch of this file wrote, by path: what the command of a protocol launch only names. */
+const onDisk = new Map<string, string>();
+
 /** A ferret's home that remembers what was written into it, and which folders were made private. */
 function fakeRoots() {
   const written = new Map<string, string>();
@@ -46,11 +51,14 @@ function fakeRoots() {
     resolve: (relative: string) =>
       ok((relative.startsWith('/') ? relative : relative === '' ? HOME : `${HOME}/${relative}`) as FencedPath),
     list: async () => [],
-    lstat: async () => undefined,
+    lstat: async (path: FencedPath) => (written.has(path) ? { kind: 'file' } : undefined),
     makeDirectory: async () => undefined,
     entries: async () => [],
     stat: async () => undefined,
-    writeText: async (path: FencedPath, text: string) => void written.set(path, text),
+    writeText: async (path: FencedPath, text: string) => {
+      written.set(path, text);
+      onDisk.set(path, text);
+    },
     ensurePrivateDirectory: async (path: FencedPath) => void privateDirectories.push(path),
   } as unknown as RootHandle;
   return { written, privateDirectories, roots: { root: () => handle } as unknown as KernelPorts['roots'] };
@@ -105,6 +113,10 @@ const harnessOver = (
   }),
   /** Whether the owner said yes to Ferretry's own report hooks (absent: the harness holds no answer, as in production). */
   signalHooksTrusted?: () => boolean,
+  /** Whether another `fy` lies in a usual place (absent: the harness holds no answer, as in production before the look). */
+  anotherFy?: { where(): Promise<string | undefined> },
+  /** Whether the program has its own bwrap beside it (absent: no). */
+  bwrapBeside?: (executable: string) => Promise<boolean>,
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -114,6 +126,8 @@ const harnessOver = (
     ...(fyCommand === undefined ? {} : { fyCommand }),
     ...(channel === undefined ? {} : { channel }),
     ...(signalHooksTrusted === undefined ? {} : { signalHooksTrusted }),
+    ...(anotherFy === undefined ? {} : { anotherFy }),
+    ...(bwrapBeside === undefined ? {} : { bwrapBeside }),
     kernel: {
       roots,
       state: {
@@ -122,7 +136,7 @@ const harnessOver = (
           if (definition === CODEX_LAUNCH_SETTINGS) records.push(record);
         },
       } as never,
-      log: { warn: () => undefined } as never,
+      log: { warn: () => undefined, info: () => undefined, debug: () => undefined } as never,
       clock: realClock(),
       redaction: { read: async fn => await fn({ text: (s: string) => s } as never) },
       config: {
@@ -169,8 +183,11 @@ const ENV = {} as RunSpec['env'];
 
 const SOCKET = `${HOME}/fy/app.sock`;
 
-/** The script of a protocol launch: the last word of its command. */
-const scriptOf = (command: readonly string[]): string => command.at(-1) ?? '';
+/** The script of a protocol launch: what stands in the file its command names (`sh <file>`). */
+const scriptOf = (command: readonly string[]): string => onDisk.get(command.at(-1) ?? '') ?? '';
+
+/** Everything a launch says, its script included. Read it right after the launch: the next one writes the file anew. */
+const saidBy = (command: readonly string[] = []): string => launchText(command, file => onDisk.get(file) ?? '');
 
 describe('the Codex harness', () => {
   it('is keyed codex and spends the sign-ins Codex can use', () => {
@@ -202,8 +219,8 @@ describe('the Codex harness', () => {
   it('writes AGENTS.md and config.toml inside the ferret’s home; with nothing to say only the update-prompt key', async () => {
     const { harness, written } = harnessOver(LOCATED);
     const empty = await harness.prepareHome(specOf());
-    should(empty.files).eql([`${HOME}/config.toml`]);
-    should([...written.keys()]).eql([`${HOME}/config.toml`]);
+    should(empty.files).eql([`${HOME}/config.toml`, `${HOME}/fy-compact-prompt.md`]);
+    should([...written.keys()]).eql([`${HOME}/config.toml`, `${HOME}/fy-compact-prompt.md`]);
     should(written.get(`${HOME}/config.toml`)).equal('check_for_update_on_startup = false\n');
 
     const plan = await harness.prepareHome(
@@ -214,7 +231,7 @@ describe('the Codex harness', () => {
         ],
       }),
     );
-    should(plan.files).eql([`${HOME}/AGENTS.md`, `${HOME}/config.toml`]);
+    should(plan.files).eql(['AGENTS.md', 'config.toml', 'fy-compact-prompt.md'].map(name => `${HOME}/${name}`));
     should(written.get(`${HOME}/AGENTS.md`)).equal('be brief\n');
     should(written.get(`${HOME}/config.toml`)).equal(
       'check_for_update_on_startup = false\n\n[mcp_servers.docs]\ncommand = "fy"\nargs = ["mcp"]\n',
@@ -312,14 +329,37 @@ describe('the Codex harness', () => {
     });
   });
 
-  it('hands Codex the compaction prompt on every start, so a compacted ferret re-reads its task and agenda', async () => {
+  for (const channel of ['typed', 'protocol'] as const)
+    it(`hands Codex the compaction prompt as a file on a ${channel} start and its resume, and no line of it on the command line`, async () => {
+      const { harness, written } = harnessOver(
+        ...([LOCATED, undefined, undefined, undefined, undefined, undefined, async () => channel] as const),
+      );
+      const { runner, seen } = fakeRunner();
+      const file = `${HOME}/fy-compact-prompt.md`;
+      const extras = { reabsorb: 'read your board task', keep: 'your task id', reread: 'the task' };
+      const spec = specOf({ parts: [{ kind: 'compaction', ...extras }] });
+      await harness.prepareHome(spec);
+      await harness.start(spec, runner, ENV);
+      await harness.resume(spec, runner, ENV, 'conv-1');
+
+      const prompt = codexCompactPrompt(FERRET, extras);
+      should(written.get(file)).equal(prompt);
+      should(seen).have.length(2);
+      for (const { call, spec: run } of seen) {
+        const line = saidBy(run.command);
+        // A protocol start runs two programs, the server and the window, and both are told.
+        const programs = channel === 'protocol' && call === 'start' ? 2 : 1;
+        should(line.split(`experimental_compact_prompt_file=${tomlString(file)}`)).have.length(programs + 1);
+        should(line.split('compact_prompt=""')).have.length(programs + 1);
+        for (const words of prompt.split('\n').filter(each => each.length > 20)) should(line).not.containEql(words);
+      }
+    });
+
+  it('starts Codex with its own prompt when the file is not in the home, because Codex does not start on a missing one', async () => {
     const { harness } = harnessOver(LOCATED);
     const { runner, seen } = fakeRunner();
     await harness.start(specOf({}), runner, ENV);
-    const command = seen[0]?.spec.command ?? [];
-    const at = command.indexOf(`compact_prompt=${tomlString(codexCompactPrompt(FERRET))}`);
-    should(at).be.greaterThan(0);
-    should(command[at - 1]).equal('-c');
+    should((seen[0]?.spec.command ?? []).join(' ')).not.containEql('compact_prompt');
   });
 
   it('passes the servers a launch pins as ONE top-layer override of mcp_servers, so a repository’s own file cannot turn one on', async () => {
@@ -762,8 +802,30 @@ describe('the Codex harness: the channel a launch runs on', () => {
       const command = run.seen[0]?.spec.command ?? [];
       const overlays = command.filter(word => word.startsWith('hooks='));
       should(overlays).have.length(1);
-      should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: CODEX_SIGNAL_HOOKS });
+      should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: OUR_HOOKS });
       should([...world.written.values()].some(text => text.includes('hook-event'))).be.false();
+    });
+
+    it(`a typed ${name} keeps a settings item's "off" for one of our hooks in the home, and still carries all four`, async () => {
+      const off = { '/<session-flags>/config.toml:stop:0:0': { enabled: false } };
+      const world = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        new Map([['quiet', { settings: { hooks: { state: off } } }]]),
+        undefined,
+        undefined,
+        undefined,
+        async () => ({ state: 'ok', version: '0.170.0' }),
+        () => true,
+      );
+      const run = fakeRunner();
+      await world.harness.prepareHome(specOf());
+      await launch(world.harness, run.runner);
+      const overlay = run.seen[0]?.spec.command.find(word => word.startsWith('hooks=')) ?? '';
+      should(Bun.TOML.parse(overlay)).eql({ hooks: OUR_HOOKS });
+      const configs = [...world.written].filter(([path]) => path.endsWith('config.toml')).map(([, text]) => text);
+      should(configs.map(text => (Bun.TOML.parse(text) as { hooks?: unknown }).hooks)).eql([{ state: off }]);
     });
 
     for (const channel of ['typed', 'protocol'] as const) {
@@ -799,7 +861,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
         await world.harness.prepareHome(specOf());
         await launch(world.harness, run.runner);
         const command = run.seen[0]?.spec.command ?? [];
-        should(command.join(' ')).not.containEql(canary);
+        should(saidBy(command)).not.containEql(canary);
         should([...world.written.values()].some(text => text.includes(canary))).be.true();
         if (channel === 'typed' || name === 'resume') {
           const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
@@ -807,6 +869,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
             hooks: {
               ...CODEX_SIGNAL_HOOKS,
               Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
+              state: ourTrust({ Stop: 1 }),
             },
           });
         } else should(scriptOf(command)).containEql('hooks=');
@@ -840,14 +903,13 @@ describe('the Codex harness: the channel a launch runs on', () => {
           should(command[command.indexOf('--model') + 1]).equal('gpt-fast');
           should(command).containEql('model_reasoning_effort="high"');
           const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
-          should(Bun.TOML.parse(overlay)).eql({ hooks: CODEX_SIGNAL_HOOKS });
-          should(command.join(' ')).not.containEql('trusted_hash');
+          should(Bun.TOML.parse(overlay)).eql({ hooks: OUR_HOOKS });
         } else {
           const script = scriptOf(command);
           const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
           should(server).containEql('hooks=');
           for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
-          should(server).not.containEql('trusted_hash');
+          should(server.split('trusted_hash')).have.length(5);
           should(server).containEql('model_reasoning_effort="high"');
           should(script).containEql("'--model' 'gpt-fast'");
         }
@@ -873,7 +935,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
           );
           const run = fakeRunner();
           should((await launch(world.harness, run.runner)).ok).be.true();
-          const command = run.seen[0]?.spec.command.join(' ') ?? '';
+          const command = saidBy(run.seen[0]?.spec.command);
           should(command).not.containEql('hooks=');
           should(command).not.containEql('hook-event');
         });
@@ -904,7 +966,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
           const run = fakeRunner();
           should((await launch(world.harness, run.runner)).ok).be.true();
           should(run.seen).have.length(1);
-          should(run.seen[0]?.spec.command.join(' ')).not.containEql('hooks=');
+          should(saidBy(run.seen[0]?.spec.command)).not.containEql('hooks=');
         });
       }
     }
@@ -984,9 +1046,11 @@ describe('the Codex harness: the channel a launch runs on', () => {
         );
         const [one, two] = [fakeRunner(), fakeRunner()];
         await launch(expected.harness, one.runner);
+        const wanted = saidBy(one.seen[0]?.spec.command);
         await launch(subject.harness, two.runner);
-        should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
-        should(two.seen[0]?.spec.command.join(' ').includes('--remote')).equal(liveRepliesOn && name === 'start');
+        const said = saidBy(two.seen[0]?.spec.command);
+        should(said).equal(wanted);
+        should(said.includes('--remote')).equal(liveRepliesOn && name === 'start');
       });
     it(`a typed runtime's ${name} argv is byte-identical to a launch that was never told a channel`, async () => {
       const bare = harnessOver(LOCATED, 'auto');
@@ -1020,10 +1084,9 @@ describe('the Codex harness: the channel a launch runs on', () => {
       }
       const script = scriptOf(command);
 
-      // The wrapper: the same env prefix, then one `sh -c` that carries the whole launch.
+      // The wrapper: the same env prefix, then `sh` and the file that carries the whole launch.
       should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`]);
-      should(command.slice(3, 5)).eql(['sh', '-c']);
-      should(command).have.length(6);
+      should(command.slice(3)).eql(['sh', `${HOME}/fy-pane.sh`]);
       // The TUI is the typed argv with --remote after the resume pair; every other word is the typed launch's.
       const tui = (script.split('\n').find(line => line.endsWith(' <&3 3<&- &')) ?? '')
         .slice(0, -"' <&3 3<&- &".length)
@@ -1138,4 +1201,148 @@ describe('the Codex harness: the channel a launch runs on', () => {
     should(command.filter(word => word === 'sh').length).be.aboveOrEqual(1);
     should(scriptOf(command)).containEql('app-server');
   });
+});
+
+describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () => {
+  const ANOTHER = { where: async () => '~/.local/bin' };
+  const NONE = { where: async () => undefined };
+  const SHIM_FOLDER = `${HOME}/fy-path`;
+  type Items = ReadonlyMap<string, unknown>;
+
+  const launchOf = async (
+    channel: 'typed' | 'protocol',
+    anotherFy: { where(): Promise<string | undefined> } | undefined,
+    items?: Items,
+    resume = false,
+    location: Parameters<typeof harnessOver>[0] = LOCATED,
+    permission: 'auto' | 'skip' = 'skip',
+    beside = false,
+  ) => {
+    const { harness, written } = harnessOver(
+      location,
+      permission,
+      undefined,
+      items,
+      undefined,
+      undefined,
+      async () => channel,
+      undefined,
+      undefined,
+      anotherFy,
+      async () => beside,
+    );
+    const run = fakeRunner();
+    const started = resume
+      ? await harness.resume(specOf(), run.runner, ENV, 'thread-1')
+      : await harness.start(specOf(), run.runner, ENV);
+    should(started.ok).be.true();
+    const command = run.seen[0]?.spec.command ?? [];
+    return { command, text: saidBy(command), written };
+  };
+  const shimsOf = (written: Map<string, string>) => [...written.keys()].filter(path => path.startsWith(SHIM_FOLDER));
+
+  // Two ways a look fails: it rejects (an async function), or it throws at once, before any promise exists (a plain function:
+  // the daemon's own look read `kernel.identity.binaries` that way). Both must leave the launch the plain one.
+  const BROKEN_LOOKS: Record<string, { where(): Promise<string | undefined> }> = {
+    rejects: {
+      where: async (): Promise<string | undefined> => {
+        throw new Error('no identity');
+      },
+    },
+    'throws at once': {
+      where: (): Promise<string | undefined> => {
+        throw new Error('no identity');
+      },
+    },
+  };
+  for (const [how, broken] of Object.entries(BROKEN_LOOKS))
+    it(`a look for another fy that ${how} never refuses a start: the launch is the plain one`, async () => {
+      for (const channel of ['typed', 'protocol'] as const) {
+        const plain = await launchOf(channel, NONE);
+        const failed = await launchOf(channel, broken);
+        should(failed.text).equal(plain.text);
+        should(shimsOf(failed.written)).eql([]);
+      }
+    });
+
+  for (const resume of [false, true])
+    for (const channel of ['typed', 'protocol'] as const) {
+      const what = `a ${channel} ${resume ? 'resume' : 'start'}`;
+
+      it(`${what} where another fy lies pins the pane's PATH, once, and writes the two apply_patch files for the program it starts`, async () => {
+        const { command, written } = await launchOf(channel, ANOTHER, undefined, resume);
+        const pinned = (channel === 'typed' || resume ? command : [scriptOf(command)]).join('\n');
+        should(pinned).containEql(SHIM_FOLDER);
+        // One place where the value is read, one place where it is handed on.
+        should(pinned.split('shell_environment_policy.set.PATH=').length - 1).equal(1);
+        if (channel === 'typed' || resume) {
+          // A resume always runs the typed launch: the pin is the prefix, between the environment words and the program.
+          should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`]);
+          should(command.slice(3, 5)).eql(['sh', '-c']);
+          should(command.slice(6, 8)).eql(['fy-codex', SHIM_FOLDER]);
+          should(command[8]).equal('/opt/bin/codex');
+        } else {
+          should(scriptOf(command)).containEql('${fy_pp:+-c "$fy_pp"}');
+        }
+        should(shimsOf(written).toSorted()).eql([`${SHIM_FOLDER}/apply_patch`, `${SHIM_FOLDER}/applypatch`]);
+        for (const path of shimsOf(written)) {
+          should(written.get(path)).containEql('exec \'/opt/bin/codex\' --codex-run-as-apply-patch "$p"');
+        }
+      });
+
+      it(`${what} where no other fy lies is byte for byte the launch there was, and writes nothing`, async () => {
+        const plain = await launchOf(channel, undefined, undefined, resume);
+        const none = await launchOf(channel, NONE, undefined, resume);
+        should(none.text).equal(plain.text);
+        should(shimsOf(none.written)).eql([]);
+        should(plain.text).not.containEql('fy-path');
+      });
+
+      it(`${what} leaves a PATH the chosen settings name to the person, as a document key or as a flag`, async () => {
+        const plain = await launchOf(channel, undefined, undefined, resume);
+        const named: readonly (readonly [string, Items])[] = [
+          [
+            'key',
+            new Map([['own', { settings: { shell_environment_policy: { set: { PATH: '/mine/bin:/usr/bin' } } } }]]),
+          ],
+          [
+            'flag',
+            new Map([['own', { settings: {}, flags: ['-c', 'shell_environment_policy.set.PATH="/mine/bin"'] }]]),
+          ],
+          ['whole table', new Map([['own', { settings: {}, flags: ['-c', 'shell_environment_policy.set={A="1"}'] }]])],
+        ];
+        for (const [, items] of named) {
+          const pinned = await launchOf(channel, ANOTHER, items, resume);
+          should(pinned.text).not.containEql('fy-path');
+          should(pinned.text).not.containEql('fy_pp');
+          should(shimsOf(pinned.written)).eql([]);
+        }
+        should(plain.text).not.containEql('fy-path');
+      });
+
+      it(`${what} where the Codex program is not one plain path is not pinned, and says so by leaving the launch as it was`, async () => {
+        const odd = { ...LOCATED, path: 'codex' };
+        const plain = await launchOf(channel, undefined, undefined, resume, odd);
+        const pinned = await launchOf(channel, ANOTHER, undefined, resume, odd);
+        should(pinned.text).equal(plain.text);
+        should(shimsOf(pinned.written)).eql([]);
+      });
+
+      it(`${what} of a sandboxed ferret is pinned only when a bwrap lies beside the program, else the launch is as it was`, async () => {
+        const plain = await launchOf(channel, undefined, undefined, resume, LOCATED, 'auto');
+        const none = await launchOf(channel, ANOTHER, undefined, resume, LOCATED, 'auto', false);
+        should(none.text).equal(plain.text);
+        should(shimsOf(none.written)).eql([]);
+        const pinned = await launchOf(channel, ANOTHER, undefined, resume, LOCATED, 'auto', true);
+        should(pinned.text).containEql(SHIM_FOLDER);
+        should(shimsOf(pinned.written)).have.length(2);
+      });
+
+      it(`${what} keeps the person's other shell_environment_policy.set values: only PATH is ever named`, async () => {
+        const items = new Map([['own', { settings: { shell_environment_policy: { set: { FOO: 'bar' } } } }]]);
+        const pinned = (await launchOf(channel, ANOTHER, items, resume)).text;
+        should(pinned).containEql(SHIM_FOLDER);
+        should(pinned).not.containEql('shell_environment_policy.set.FOO');
+      });
+    }
 });

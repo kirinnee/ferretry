@@ -33,7 +33,14 @@ function rig(answer: ConstructorParameters<typeof FakeTransport>[0]) {
   const transport = new FakeTransport(answer);
   const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
-  const runtime = new ShellRuntime({ appVersion: '5.0.0', surfaces, daemons, connect: async () => transport, held });
+  const runtime = new ShellRuntime({
+    appVersion: '5.0.0',
+    surfaces,
+    daemons,
+    connect: async () => transport,
+    held,
+    openingGraceMs: 0,
+  });
   /** The device already holds one read of this machine, and of another one. */
   const seed = async (): Promise<void> => {
     for (const daemon of ['d1', 'other']) {
@@ -170,7 +177,14 @@ function device() {
         : json({ protocol: 1, version: '5.0.0' }),
     );
     const daemons = new DaemonList({ storage, now: () => 1 });
-    const runtime = new ShellRuntime({ appVersion: '5.0.0', surfaces, daemons, connect: async () => transport, held });
+    const runtime = new ShellRuntime({
+      appVersion: '5.0.0',
+      surfaces,
+      daemons,
+      connect: async () => transport,
+      held,
+      openingGraceMs: 0,
+    });
     runtime.connection('d1');
     await settle();
     const seed = async (): Promise<void> => {

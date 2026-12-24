@@ -1,8 +1,13 @@
-import { type HandoffPointer, parseFerretryNotice, parseMessageAttachments } from '@ferretry/core-mailbox/contract';
+import {
+  type HandoffPointer,
+  parseFerretryNotice,
+  parseMessageAttachments,
+  parsePeerEnvelope,
+} from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
 import { markReplies } from './peer-delivery.ts';
-import { peerFrom } from './peer-message.ts';
+import { type PeerFrom, peerFrom } from './peer-message.ts';
 import { EMPTY_SEND_VIEW, type SendViewState } from './send-dismissals.ts';
 import { foldLedgerSendRecords, type LedgerSendRecord, RECORD_CLOCK_SLACK_MS } from './send-ledger.ts';
 import { anchorSendRow, isHeldByHarness, type SendAnchors } from './send-anchors.ts';
@@ -204,16 +209,17 @@ const distance = (entry: TranscriptEntry, record: LedgerSendRecord, texts: Reado
 interface Wearing {
   readonly worn: ReadonlyMap<number, LedgerSendRecord>;
   readonly inside: ReadonlySet<string>;
-  /** A worn row that is SEVERAL of the owner's messages sent as one turn, cut back into one bubble per message. */
+  /** A worn row that is SEVERAL messages sent as one turn with the owner's, cut back into one row per message. */
   readonly turns: ReadonlyMap<number, readonly TurnPart[]>;
   /** The owner's own messages that rode in a turn the row could not be cut into: each keeps a bubble of its own, under that row. */
   readonly kept: ReadonlyMap<number, readonly LedgerSendRecord[]>;
 }
 
-/** One message of a turn the owner's burst was sent as, and the words it said. */
+/** One message of a turn an owner's burst was sent as: the words it said, and the ferret that said them. */
 interface TurnPart {
   readonly record: LedgerSendRecord;
   readonly text: string;
+  readonly peer?: PeerFrom;
 }
 
 /** The owner's own words that rode in a combined turn under another send's id: each has a bubble of its own and a tick. */
@@ -221,24 +227,59 @@ const isOwnerRider = (record: LedgerSendRecord): boolean =>
   record.senderKind === 'human' && record.queue?.deliveredAs !== undefined;
 
 /**
- * Cuts a row that is one combined turn back into one part per message, or `undefined` when it cannot be cut. The owner's
- * words ride plain and blank-line joined after the lead's, in the order they arrived, so each rider is peeled off the end
- * in turn; what is left is the lead's. A turn whose text is anything else (a redaction, a rewording) is never guessed at.
+ * The end of `text` that is `rider`'s message, or `undefined` when it does not end with exactly that: the record's own
+ * words and, for a ferret's, the header line above them naming the very session the record names.
+ */
+const endingOf = (
+  text: string,
+  rider: LedgerSendRecord,
+): { readonly rest: string; readonly part: TurnPart } | undefined => {
+  const words = rider.message.trim();
+  if (!text.endsWith(words)) return undefined;
+  const above = text.slice(0, text.length - words.length);
+  if (rider.from === undefined)
+    return above.endsWith('\n\n') ? { rest: above.slice(0, -2), part: { record: rider, text: words } } : undefined;
+  const start = above.lastIndexOf('\n\n');
+  const header = start === -1 ? null : parsePeerEnvelope(above.slice(start + 2));
+  if (header === null || header.body !== '' || header.envelope.sessionId !== rider.from) return undefined;
+  return { rest: above.slice(0, start), part: { record: rider, text: words, peer: header.envelope } };
+};
+
+/**
+ * Cuts a row that is one combined turn back into one part per message, or `undefined` when it cannot be cut. The riders
+ * follow the lead's words blank-line joined, in the order they arrived, so each is peeled off the end in turn; what is
+ * left is the lead's. BY THE DAEMON'S RECORDS, never by what the text looks like: a turn that is anything else (a
+ * redaction, a rewording, a header naming another session) is left whole, so no words ever stand under a wrong name.
  */
 const cutTurn = (
-  text: string,
+  entry: TranscriptEntry,
   lead: LedgerSendRecord,
   riders: readonly LedgerSendRecord[],
 ): readonly TurnPart[] | undefined => {
-  let rest = text;
+  // A turn that went through a file: the row is the pointer, and the send holds what the file says.
+  const whole = entry.handoff === undefined ? { from: entry.peer, body: entry.text } : peerFrom(lead.message);
+  // A turn of ferrets only numbers its messages, and is a row for each before it comes here.
+  if (whole.from?.part !== undefined) return undefined;
+  // No name can be read from its text, but the record says a ferret sent it: never the owner's words.
+  if (whole.from == null && lead.from !== undefined) return undefined;
+  let rest = whole.body;
   const parts: TurnPart[] = [];
   for (const rider of riders.toReversed()) {
-    const tail = `\n\n${rider.message}`;
-    if (!rest.endsWith(tail)) return undefined;
-    rest = rest.slice(0, rest.length - tail.length);
-    parts.unshift({ record: rider, text: rider.message });
+    const ending = endingOf(rest, rider);
+    if (ending === undefined) return undefined;
+    rest = ending.rest;
+    parts.unshift(ending.part);
   }
-  return rest.trim() === '' ? undefined : [{ record: lead, text: rest }, ...parts];
+  if (rest.trim() === '') return undefined;
+  if (entry.handoff !== undefined)
+    // Its own words name its files the way a file does, so they are read that way: by the path the turn took.
+    for (const [at, part] of parts.entries())
+      if (part.peer === undefined && lead.path !== undefined)
+        parts[at] = { ...part, record: { ...part.record, path: lead.path } };
+  if (whole.from != null) return [{ record: lead, text: rest, peer: whole.from }, ...parts];
+  // The owner's own: its record is the whole turn's, and names the first ferret in it.
+  const { from: _from, fromName: _fromName, ...own } = lead;
+  return [{ record: { ...own, message: rest }, text: rest }, ...parts];
 };
 
 /**
@@ -286,15 +327,16 @@ const wearSends = (entries: readonly TranscriptEntry[], records: readonly Ledger
   const kept = new Map<number, readonly LedgerSendRecord[]>();
   for (const [index, lead] of worn) {
     const riders = records
-      .filter(record => isOwnerRider(record) && record.queue?.deliveredAs === lead.sendId && !placed.has(record.sendId))
+      .filter(record => record.queue?.deliveredAs === lead.sendId && !placed.has(record.sendId))
       .toSorted((left, right) => (instant(left.acceptedAt) ?? 0) - (instant(right.acceptedAt) ?? 0));
-    if (riders.length === 0) continue;
-    const parts = cutTurn(entries[index]?.text ?? '', lead, riders);
+    const entry = entries[index];
+    if (entry === undefined || riders.length === 0) continue;
+    const parts = cutTurn(entry, lead, riders);
     // One that is given up on keeps its note, at the time it was sent.
     if (parts === undefined)
       kept.set(
         index,
-        riders.filter(rider => !isSettledUndelivered(rider)),
+        riders.filter(rider => isOwnerRider(rider) && !isSettledUndelivered(rider)),
       );
     else turns.set(index, parts);
   }
@@ -462,13 +504,13 @@ export const placeLedgerRows = (
   const conversation = entries.flatMap((entry, index): TranscriptEntry[] => {
     const parts = turns.get(index);
     if (parts !== undefined) {
-      // The row can be a ferret's message with the owner's after it: only the lead's part is that ferret's.
-      const { peer, ...own } = entry;
-      return parts.map((part, at) => ({
-        ...(at === 0 && peer !== undefined ? { ...own, peer } : own),
-        id: sendRowId(part.record.sendId),
-        text: part.text,
-        send: part.record,
+      const { peer: _peer, handoff: _handoff, ...row } = entry;
+      return parts.map(({ record, text, peer }) => ({
+        ...row,
+        ...(peer === undefined ? {} : { peer }),
+        id: sendRowId(record.sendId),
+        text,
+        send: record,
       }));
     }
     const send = worn.get(index);

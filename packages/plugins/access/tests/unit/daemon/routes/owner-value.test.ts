@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { OwnerValueSubject } from '@ferretry/core-gate/contract';
+import { auditShortId, type OwnerValueSubject } from '@ferretry/core-gate/contract';
 import type { AccessApi, Buzz } from '../../../../contract/index.ts';
 import { ownerValueAlert } from '../../../../daemon/lib/push/owner-value-alert.ts';
 import { stepUpRoutes } from '../../../../daemon/lib/routes/step-up.ts';
@@ -59,7 +59,7 @@ test('every reveal alerts other devices by name only and excludes the device tha
   });
   expect(buzzes.map(each => [each.body, each.exceptDevice])).toEqual([
     ['My phone revealed WORK · password', phone.deviceId],
-    ['other revealed API_KEY · project:shop', 'other'],
+    [`A device without a name (${auditShortId('other')}) revealed API_KEY · project:shop`, 'other'],
     ['My phone revealed TOKEN · machine', phone.deviceId],
   ]);
   expect(JSON.stringify(buzzes)).not.toMatch(/prefix|length|hash/u);

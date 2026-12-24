@@ -65,7 +65,7 @@ describe('the daily line', () => {
       ],
       outages: [{ since: START + 3_600_000, until: START + 3_600_000 + 720_000 }],
     });
-    should(line?.subject).equal('Dec 19: Warden nudged 2, restarted 1. The internet was down for 12 min.');
+    should(line?.subject).equal('Warden nudged 2, restarted 1.\nThe internet was down for 12 min.');
     should(line?.notice).be.true();
     should(line?.ping).be.undefined();
   });

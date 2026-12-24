@@ -28,7 +28,7 @@ import { workRoots } from '../../support/work-root.ts';
  * `agent-browser-pairing-screen-rest.test.ts`; the world both stand on is `support/pairing-screen-world.ts`, and the
  * pair is split only so each file stays inside the 30 s limit.
  */
-const { call, handedOver, pairing } = pairingScreenWorld();
+const { call, handedOver, open, pairing } = pairingScreenWorld();
 
 describe('the agent browser, in a real Chrome, on a page showing a live pairing code', () => {
   it('D-07 refuses an unknown-origin pairing document in a real cross-process iframe after replaceState', async () => {
@@ -85,7 +85,7 @@ describe('the agent browser, in a real Chrome, on a page showing a live pairing 
 
   it('should refuse every read, picture, script, log and content wait of a marked page, and hand over no content', async () => {
     // Arrange
-    await call({ tool: 'browser.open', name: 'pair', url: `${base}/pair` });
+    await open('pair', `${base}/pair`);
     const reads: BrowserToolCall[] = [
       { tool: 'browser.read', name: 'pair' },
       { tool: 'browser.read', name: 'pair', mode: 'snapshot' },
@@ -124,7 +124,7 @@ describe('the agent browser, in a real Chrome, on a page showing a live pairing 
 
   it('P1-2/3: should discard a content wait that was running when the marker arrived, and show none of what it read', async () => {
     // Arrange — the page is plain until 1.5 s after it loads; the wait is admitted at once and runs 3 s
-    await call({ tool: 'browser.open', name: 'late', url: `${base}/dyn?showAt=1500` });
+    await open('late', `${base}/dyn?showAt=1500`);
 
     // Act
     const answer = await call({ tool: 'browser.wait_for', name: 'late', text: 'never there', timeoutMs: 3_000 });
@@ -138,7 +138,7 @@ describe('the agent browser, in a real Chrome, on a page showing a live pairing 
 
   it('P1-3: should discard a content wait that ran while a code came and went (no marker left, but a code was shown)', async () => {
     // Arrange — shown at 1 s, gone at 2 s; the wait runs from the start to 3.5 s
-    await call({ tool: 'browser.open', name: 'blink', url: `${base}/dyn?showAt=1000&hideAt=2000` });
+    await open('blink', `${base}/dyn?showAt=1000&hideAt=2000`);
 
     // Act
     const answer = await call({ tool: 'browser.wait_for', name: 'blink', text: 'never there', timeoutMs: 3_500 });
@@ -156,7 +156,7 @@ describe('the agent browser, in a real Chrome, on a page showing a live pairing 
 
   it('P1-4: should refuse a page whose same-origin frame shows the code', async () => {
     // Arrange
-    await call({ tool: 'browser.open', name: 'framed', url: `${base}/framed` });
+    await open('framed', `${base}/framed`);
 
     for (const request of [
       { tool: 'browser.read', name: 'framed' },
@@ -179,7 +179,7 @@ describe('the agent browser, in a real Chrome, on a page showing a live pairing 
 
   it('P1-1: should still refuse every read while the DAEMON says a code is live, when the page deleted its own marker', async () => {
     // Arrange — the page shows the code and its script removes the marker and the count; the daemon minted a code
-    await call({ tool: 'browser.open', name: 'forged', url: `${base}/forged` });
+    await open('forged', `${base}/forged`);
     pairing.open('forged-1', Date.now() + 2 * MINUTE);
 
     for (const request of [

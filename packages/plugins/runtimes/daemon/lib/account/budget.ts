@@ -12,6 +12,7 @@
  *
  * Pure: the clock, the zone and the spend are the caller's.
  */
+import { budgetResetWords } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
 
 /** A budget amount: dollars, positive and finite. */
@@ -101,25 +102,19 @@ export interface BudgetHold {
   readonly limitUsd: number;
   readonly resetsAtMs: number;
   readonly timeZone: string;
+  /**
+   * Usage's own words for this hold, the end in the zone the owner's device last reported. Display only: it is no part of what
+   * the hold IS (the plan key ignores it). Absent: the end is worded in `timeZone`.
+   */
+  readonly phrase?: string;
 }
 
 /** `$41.20` — two decimals, as a bill reads. */
 const usdWords = (amount: number): string => `$${amount.toFixed(2)}`;
 
-/** `Sat 00:00 (America/Los_Angeles)` — a reset time in the zone the budget is counted in. */
-function budgetResetWords(resetsAtMs: number, zone: string): string {
-  const text = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(resetsAtMs);
-  return `${text} (${zone})`;
-}
-
-/** "over its daily budget on this machine (its $40.00 trigger) until Sat 00:00 (UTC)". */
+/** "over its daily budget on this machine (its $40.00 trigger) until Sat 12:00 AM UTC". */
 export function budgetHoldPhrase(hold: BudgetHold): string {
+  if (hold.phrase !== undefined && hold.phrase !== '') return hold.phrase;
   const limit = hold.level === 'over_hard' ? 'hard limit' : 'trigger';
-  return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, hold.timeZone)}`;
+  return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, hold.timeZone, hold.period)}`;
 }

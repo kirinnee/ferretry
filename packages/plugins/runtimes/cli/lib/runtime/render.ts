@@ -9,7 +9,9 @@ const named = (runtime: RuntimeView): string =>
   runtime.label === undefined ? runtime.name : `${runtime.label} (${runtime.name})`;
 
 const login = (runtime: RuntimeView): string => {
-  const status = runtime.credential.status === undefined ? '' : ` (${runtime.credential.status.replace(/_/gu, ' ')})`;
+  const word = runtime.credential.status;
+  const needsKey = word === 'needs_sign_in' && runtime.credential.store === 'environment';
+  const status = word === undefined ? '' : ` (${needsKey ? 'needs a key' : word.replace(/_/gu, ' ')})`;
   return `${runtime.credential.label ?? runtime.credential.id}${status}`;
 };
 

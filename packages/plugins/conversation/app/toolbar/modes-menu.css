@@ -6,6 +6,10 @@
   align-items: center;
   padding-right: var(--flow-3, 12px);
 }
+/* The ferret moved away: only what a row opened, drawn on the page, is left. */
+.fy-modes[hidden] {
+  display: none;
+}
 .fy-modes__scrim {
   position: fixed;
   inset: 0;
@@ -61,9 +65,10 @@
 
 /* ONE ROW STYLE for every mode, whoever draws it: a chip button, a switch with its label, a scan button all read as a
    full-width row with the mode's name first and its state ("On", "Default") at the end, never truncated, so a mode's
-   on/off is where the eye lands in every row (v4's Actions menu draws its rows the same way). */
-.fy-modes [data-modes-body] .fy-panel .kt-btn,
-.fy-modes__sheet .fy-panel .kt-btn {
+   on/off is where the eye lands in every row (v4's Actions menu draws its rows the same way). A form or a question a row
+   opened is no row: its buttons and choices keep their own look (as a row, Save was white on white, Restart white on pale red). `:where` keeps the rules' weight, so a style's own button rules still win. */
+.fy-modes [data-modes-body] .fy-panel .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)),
+.fy-modes__sheet .fy-panel .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)) {
   width: 100%;
   min-height: 40px;
   justify-content: flex-start;
@@ -73,30 +78,40 @@
   box-shadow: none;
   max-width: none;
 }
-.fy-modes [data-modes-body] .fy-panel .kt-btn:hover:not(:disabled),
-.fy-modes__sheet .fy-panel .kt-btn:hover:not(:disabled) {
+.fy-modes
+  [data-modes-body]
+  .fy-panel
+  .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)):hover:not(:disabled),
+.fy-modes__sheet .fy-panel .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)):hover:not(:disabled) {
   background: var(--menu-item-hover);
 }
-.fy-modes [data-modes-body] .fy-panel .kt-btn > span,
-.fy-modes__sheet .fy-panel .kt-btn > span {
+.fy-modes [data-modes-body] .fy-panel .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)) > span,
+.fy-modes__sheet .fy-panel .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)) > span {
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
   max-width: none;
 }
-.fy-modes [data-modes-body] .fy-panel .kt-btn > span:last-child:not(:first-of-type),
-.fy-modes__sheet .fy-panel .kt-btn > span:last-child:not(:first-of-type) {
+.fy-modes
+  [data-modes-body]
+  .fy-panel
+  .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *))
+  > span:last-child:not(:first-of-type),
+.fy-modes__sheet
+  .fy-panel
+  .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *))
+  > span:last-child:not(:first-of-type) {
   margin-left: auto;
 }
-.fy-modes [data-modes-body] .fy-panel label,
-.fy-modes__sheet .fy-panel label {
+.fy-modes [data-modes-body] .fy-panel label:where(:not(.fy-action-form *, .fy-actions-confirm *)),
+.fy-modes__sheet .fy-panel label:where(:not(.fy-action-form *, .fy-actions-confirm *)) {
   width: 100%;
   min-height: 40px;
   padding: 0 8px;
   color: var(--fg);
 }
-.fy-modes [data-modes-body] .fy-panel label > span:last-child,
-.fy-modes__sheet .fy-panel label > span:last-child {
+.fy-modes [data-modes-body] .fy-panel label:where(:not(.fy-action-form *, .fy-actions-confirm *)) > span:last-child,
+.fy-modes__sheet .fy-panel label:where(:not(.fy-action-form *, .fy-actions-confirm *)) > span:last-child {
   margin-left: auto;
   color: var(--muted);
   font-size: var(--text-sm);
@@ -114,11 +129,19 @@
   display: block;
   width: 100%;
 }
+/* A form a row opens stands IN the menu, below its row: floating (as in a toolbar) it did not make the menu grow, and it was wider than
+   the menu, so the start of every line was cut off where no scrolling reaches it. */
+.fy-modes [data-modes-body] .fy-toolbar-panel > .fy-action-form,
+.fy-modes__sheet .fy-toolbar-panel > .fy-action-form {
+  position: static;
+  width: 100%;
+  max-height: none;
+}
 /* One text size for every row, whatever size its own panel draws at. */
-.fy-modes [data-modes-body] .fy-panel .kt-btn,
-.fy-modes [data-modes-body] .fy-panel label,
-.fy-modes__sheet .fy-panel .kt-btn,
-.fy-modes__sheet .fy-panel label {
+.fy-modes [data-modes-body] .fy-panel .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)),
+.fy-modes [data-modes-body] .fy-panel label:where(:not(.fy-action-form *, .fy-actions-confirm *)),
+.fy-modes__sheet .fy-panel .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)),
+.fy-modes__sheet .fy-panel label:where(:not(.fy-action-form *, .fy-actions-confirm *)) {
   font-size: var(--text-sm, 14px);
 }
 
@@ -130,11 +153,14 @@
 }
 /* ON A PHONE SHEET a row whose state is a sentence ("no stuck messages") puts it UNDER the name instead of squeezing the name into
    two lines beside it: the row wraps when the two do not fit one line. */
-.fy-modes__sheet .fy-panel .kt-btn {
+.fy-modes__sheet .fy-panel .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *)) {
   flex-wrap: wrap;
   row-gap: 0;
 }
-.fy-modes__sheet .fy-panel .kt-btn > span:last-child:not(:first-of-type) {
+.fy-modes__sheet
+  .fy-panel
+  .kt-btn:where(:not(.fy-action-form *, .fy-actions-confirm *))
+  > span:last-child:not(:first-of-type) {
   color: var(--muted);
   font-size: var(--text-xs);
 }

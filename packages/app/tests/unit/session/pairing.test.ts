@@ -101,7 +101,10 @@ test('P28 a refused or unreachable pairing leaves no saved key', async () => {
           reason: PAIRING_REFUSED_REASON,
         }),
       );
-      await expect(attempt.pending).rejects.toBeInstanceOf(RelayPairingRefusedError);
+      const reason = await attempt.pending.catch((failure: unknown) => failure);
+      expect(reason).toBeInstanceOf(RelayPairingRefusedError);
+      // A second `fy pair` ends the first link, and the person holding that link is told so.
+      expect((reason as Error).message).toContain('ended by a newer code');
     } else {
       attempt.events.onClose(1006, 'unreachable');
       await expect(attempt.pending).rejects.toBeInstanceOf(RelaySessionError);

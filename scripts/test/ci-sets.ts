@@ -14,7 +14,15 @@ type Job = {
   env?: Record<string, string>;
   'continue-on-error'?: boolean;
   outputs?: Record<string, string>;
-  steps?: { id?: string; if?: string; name?: string; run?: string; env?: Record<string, string> }[];
+  steps?: {
+    id?: string;
+    if?: string;
+    name?: string;
+    run?: string;
+    with?: Record<string, string | boolean>;
+    env?: Record<string, string>;
+    'continue-on-error'?: boolean | string;
+  }[];
 };
 type Workflow = {
   on?: {
@@ -267,7 +275,11 @@ assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the count
   );
 }
 const successful = Object.fromEntries(
-  Object.keys(ci.jobs).map(name => [name, { result: 'success', outputs: { run: 'true' } }]),
+  Object.keys(ci.jobs).map(name => [
+    name,
+    // The Integration Tests judge carries the strict count as its job output `strict` (the outcome of its last step).
+    { result: 'success', outputs: name === 'int' ? { run: 'true', strict: 'success' } : { run: 'true' } },
+  ]),
 );
 for (const action of ['opened', 'synchronize', 'reopened']) {
   const quick = event('pull_request', action);
@@ -439,9 +451,8 @@ assert.ok(
 const prRunner = (name: string) =>
   evaluate(runsOnExpression(name), event('pull_request', 'synchronize', ['full-ci']), {}, {});
 assert.ok(prRunner('compile').includes('nscloud-ubuntu-24.04-amd64-2x4-with-cache'), 'compile stays a 2x4');
-// SIT is steps of compile, not a job: it runs on the files compile wrote, after the manifest is written and
-// the upload steps, never a rebuild and never a download.
-assert.equal(ci.jobs.sit, undefined, 'SIT is a step of compile, not a job of its own');
+// SIT is a job of its own in two halves (`sit`, matrix a and b), not a step of compile: it downloads the very files compile uploaded
+// (held to the manifest by the download action) and never rebuilds them; the smokes hang on `compile` alone.
 {
   const stepNames = need(jobOf(ci, 'compile').steps, "'steps' of job 'compile'").map(step => step.name);
   const at = (name: string) => {
@@ -451,8 +462,43 @@ assert.equal(ci.jobs.sit, undefined, 'SIT is a step of compile, not a job of its
   };
   assert.ok(at('List the binaries') < at('Upload binaries (retry)'), 'the manifest is written before the upload');
   assert.ok(at('Upload binaries (retry)') < at('Check the binaries against their manifest'));
-  assert.ok(at('Check the binaries against their manifest') < at('Run SIT'), 'SIT runs on checked, shipped bytes');
-  assert.equal(stepNames.includes('Download compiled binaries'), false, 'SIT must not download the artifact again');
+  assert.equal(
+    stepNames.includes('Run SIT'),
+    false,
+    'SIT is not a step of compile any more: it would hold the smokes back',
+  );
+  assert.equal(jobOf(ci, 'compile').name, 'Compile Binaries');
+  const sit = jobOf(ci, 'sit');
+  assert.deepEqual(
+    (sit as unknown as { strategy?: { matrix?: { part?: string[] } } }).strategy?.matrix?.part,
+    ['a', 'b'],
+    'SIT runs as two halves, a and b',
+  );
+  assert.deepEqual([...needsList(sit)].sort(), ['compile', 'proof'], 'SIT hangs on compile (and the proof job) only');
+  assert.equal(sit.name, 'SIT (${{ matrix.part }})');
+  const sitSteps = need(sit.steps, "'steps' of job 'sit'");
+  const sitNames = sitSteps.map(step => step.name);
+  assert.ok(
+    sitNames.includes('Download compiled binaries'),
+    'SIT downloads the shipped bytes (checked against the manifest)',
+  );
+  assert.equal(sitNames.includes('Cross-compile standalone binaries'), false, 'SIT never rebuilds the binaries');
+  assert.ok(sitNames.indexOf('Download compiled binaries') < sitNames.indexOf('Run SIT (this half)'));
+  assert.equal(
+    sitSteps.find(step => step.name === 'Run SIT (this half)')?.run,
+    './scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit ${{ matrix.part }}',
+    'each leg runs its own half',
+  );
+  assert.ok(
+    prRunner('sit').includes('nscloud-ubuntu-24.04-amd64-2x4-with-cache'),
+    'a SIT half is a 2x4, as the whole SIT was',
+  );
+  assert.equal(
+    conditionOf(ci, 'sit'),
+    conditionOf(ci, 'smoke'),
+    'SIT starts exactly when the smokes do: after a successful compile',
+  );
+  assert.ok(needsOf('full').includes('sit'), 'Full CI waits for SIT');
 }
 // The two small gates (Counter Gates 0.6 min, Full Gates 0.8 min) are GitHub-hosted whatever the event: the root's 64 Namespace
 // cores are the integration parts' and the quick shards' (docs/standards/ci-cd, "Where the 64 Namespace cores go").
@@ -521,19 +567,138 @@ for (const result of ['failure', 'cancelled', 'skipped']) {
   assert.notEqual(judge({ ...successful, perf: { result } }, '', 'push'), 0, `main accepted a ${result} perf job`);
 }
 assert.notEqual(judge({ ...successful, quick: { result: 'failure' }, perf: { result: 'failure' } }), 0);
-// The strict-guarantee report is report-only while the ONE switch (workflow env) is 'false': the job's own setup steps
-// or timeout cannot turn Full CI red then. At 'true' it is judged like every other job, and only it is relaxed.
-assert.equal(ci.env?.FY_STRICT_GUARANTEES_BLOCKING, 'true', 'the strict report is blocking (the count reached 0)');
-assert.equal(
-  jobOf(ci, 'strict-guarantees').env,
+// SIT (both halves) must have SUCCEEDED, literally: a missing job, an empty result, skipped, cancelled and failure are all red on a
+// pull request and on a push. (The loop over Full CI's needs above also covers failure, cancelled and skipped.)
+for (const sitNeed of [
   undefined,
-  'the switch lives at workflow level, one value for both readers',
+  { result: '' },
+  { result: 'skipped' },
+  { result: 'cancelled' },
+  { result: 'failure' },
+  { result: 'Success' },
+]) {
+  const { sit: _dropped, ...rest } = successful;
+  const needs = sitNeed === undefined ? rest : { ...rest, sit: sitNeed };
+  for (const eventName of ['pull_request', 'push'])
+    assert.notEqual(judge(needs, '', eventName), 0, `${eventName} accepted SIT ${JSON.stringify(sitNeed)}`);
+}
+assert.equal(judge(successful), 0);
+// The strict-guarantee count is a STEP of the Integration Tests judge (`int`), its outcome the job output `strict`; there is no job of
+// its own any more. It is report-only while the ONE switch (workflow env) is 'false'; at 'true' only the literal word `success` passes.
+assert.equal(ci.env?.FY_STRICT_GUARANTEES_BLOCKING, 'true', 'the strict report is blocking (the count reached 0)');
+assert.equal(ci.jobs['strict-guarantees'], undefined, 'the strict count is a step of the Integration Tests judge');
+assert.equal(jobOf(ci, 'int').env, undefined, 'the switch lives at workflow level, one value for both readers');
+// THE JUDGE WAITS FOR THE PARTS, NOT FOR QUICK CHECKS. It reads the unit and scripts JUnit reports, which the two quick PARTS upload themselves
+// (`coverage-quick-a`, `coverage-quick-b`, `if: always()`); Quick Checks only merges the same files, and it ends AFTER the last integration shard
+// now, so `needs: quick` cost every round about 36 s of idle runner (run 51367196416: shards ended 15:25:58, the judge started 15:26:34).
+assert.deepEqual(
+  [...needsOf('int')].sort(),
+  ['int-shards', 'proof', 'quick-shards'],
+  'the judge needs the two parts, never the Quick Checks judge',
 );
-for (const result of ['failure', 'cancelled', 'skipped']) {
-  const needs = { ...successful, 'strict-guarantees': { result } };
-  assert.equal(judge(needs, '', 'pull_request', 'false'), 0, `non-blocking switch rejected a ${result} strict report`);
-  assert.notEqual(judge(needs, '', 'pull_request', 'true'), 0, `blocking switch accepted a ${result} strict report`);
+assert.equal(needsOf('int').includes('quick'), false, 'the judge must not wait for Quick Checks');
+for (const name of ['quick', 'quick-shards', 'int-shards', 'int'])
+  assert.ok(needsOf('full').includes(name), `Full CI still needs ${name} by itself`);
+{
+  // The parts upload exactly the folders the strict count reads, under one name per part, after a red part too.
+  const upload = need(jobOf(ci, 'quick-shards').steps, "'steps' of quick-shards").find(
+    step => step.name === "Upload this part's reports",
+  );
+  assert.ok(upload, 'the quick parts have an upload step');
+  assert.equal(upload.if, 'always()', 'a RED part still uploads its reports');
+  assert.equal(upload.with?.name, 'coverage-quick-${{ matrix.part }}');
+  const paths = String(upload.with?.path)
+    .split('\n')
+    .map(line => line.trim());
+  for (const folder of ['coverage/unit/', 'coverage/scripts/'])
+    assert.ok(paths.includes(folder), `the part upload carries ${folder}, which the strict count reads`);
+  assert.equal(upload.with?.['if-no-files-found'], 'warn');
+  // Quick Checks and the integration judge download the parts the same way (same pattern, merged, into coverage/): the same files.
+  const downloadOf = (job: string, name: string) =>
+    need(jobOf(ci, job).steps, `'steps' of ${job}`).find(step => step.name === name);
+  const judgeDownload = downloadOf('quick', "Download both parts' reports");
+  const intDownload = downloadOf('int', "Download both quick parts' unit and scripts reports");
+  assert.ok(judgeDownload && intDownload, 'both judges download the quick parts');
+  for (const key of ['pattern', 'merge-multiple', 'path'])
+    assert.equal(
+      intDownload.with?.[key],
+      judgeDownload.with?.[key],
+      `the integration judge downloads the parts the way Quick Checks does (${key})`,
+    );
+  assert.equal(intDownload.with?.pattern, 'coverage-quick-*');
+  assert.equal(intDownload['continue-on-error'], true, 'a missing part report is a finding in the count, not a stop');
+}
+assert.equal(needsOf('full').includes('strict-guarantees'), false);
+{
+  const strictStep = need(jobOf(ci, 'int').steps, 'steps of int').find(step => step.id === 'strict');
+  assert.ok(strictStep, 'the judge has a step with id strict');
+  assert.equal(
+    strictStep['continue-on-error'],
+    "${{ env.FY_STRICT_GUARANTEES_BLOCKING != 'true' }}",
+    'a red count turns the judge red while the one switch is true (the old job did; `rerun --failed` heals a dropped download only that way)',
+  );
+  assert.equal(strictStep.if, '${{ !cancelled() }}', 'the count runs after a red test job too');
+  for (const name of ["Download both quick parts' unit and scripts reports"])
+    assert.equal(
+      need(jobOf(ci, 'int').steps, 'steps of int').find(step => step.name === name)?.if,
+      '${{ !cancelled() }}',
+      `${name} runs after a red ledger too, or the count lists every unit-proved row as missing`,
+    );
+  assert.equal(jobOf(ci, 'int').outputs?.strict, '${{ steps.strict.outcome }}', 'the verdict reads the step outcome');
+}
+const withStrict = (outputs: object | undefined, result = 'success') => ({
+  ...successful,
+  int: outputs === undefined ? { result } : { result, outputs },
+});
+// Empty, skipped, cancelled, failure, a judge that never reached the step (no outputs at all, or no output) and any word but
+// `success` are red when the switch is 'true' and accepted when it is 'false' (report-only).
+for (const outputs of [
+  { strict: '' },
+  { strict: 'skipped' },
+  { strict: 'cancelled' },
+  { strict: 'failure' },
+  { strict: 'Success' },
+  { strict: 'succeeded' },
+  { run: 'true' },
+  undefined,
+]) {
+  const needs = withStrict(outputs);
+  assert.equal(
+    judge(needs, '', 'pull_request', 'false'),
+    0,
+    `non-blocking switch rejected strict ${JSON.stringify(outputs)}`,
+  );
+  assert.notEqual(
+    judge(needs, '', 'pull_request', 'true'),
+    0,
+    `blocking switch accepted strict ${JSON.stringify(outputs)}`,
+  );
+  assert.notEqual(
+    judge(needs, '', 'pull_request', ''),
+    0,
+    `an unset switch accepted strict ${JSON.stringify(outputs)}`,
+  );
+  assert.notEqual(judge(needs, '', 'push', 'true'), 0, `main accepted strict ${JSON.stringify(outputs)}`);
   assert.notEqual(judge({ ...needs, quick: { result: 'failure' } }, '', 'pull_request', 'false'), 0);
+}
+// A red judge job is red whatever its strict output says, and a green count with a red judge changes nothing.
+assert.notEqual(judge(withStrict({ strict: 'success' }, 'failure'), '', 'pull_request', 'false'), 0);
+assert.equal(judge(withStrict({ strict: 'success' }), '', 'pull_request', 'true'), 0);
+// The red verdict says it in its own sentence.
+{
+  const said = Bun.spawnSync(['./scripts/ci/full-status.sh', 'judge'], {
+    env: {
+      ...process.env,
+      NEEDS: JSON.stringify(withStrict({ strict: 'skipped' })),
+      MACOS_SMOKE: '',
+      EVENT_NAME: 'pull_request',
+      FY_STRICT_GUARANTEES_BLOCKING: 'true',
+      GITHUB_STEP_SUMMARY: '/dev/null',
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  assert.match(said.stdout.toString(), /strict count did not pass \(outcome: skipped\)/u);
 }
 assert.equal(judge(successful, '', 'pull_request', 'true'), 0);
 const darwinSkipped = { ...successful, 'smoke-darwin': { result: 'skipped' } };
@@ -558,11 +723,12 @@ const legacy: Record<string, { needs: string[]; if: string }> = {
   'quick-shards': { needs: [], if: guard },
   quick: { needs: ['quick-shards'], if: `!cancelled() && ${guard}` },
   'int-shards': { needs: [], if: A },
-  int: { needs: ['int-shards'], if: `!cancelled() && ${A}` },
-  'strict-guarantees': { needs: ['quick', 'int'], if: `!cancelled() && ${A}` },
+  // The judge also carries the strict count (it reads the quick parts' unit and scripts reports), so it needs `quick-shards` as well.
+  int: { needs: ['int-shards', 'quick-shards'], if: `!cancelled() && ${A}` },
   'full-gates': { needs: [], if: A },
   compile: { needs: [], if: A },
   smoke: { needs: ['compile'], if: A },
+  sit: { needs: ['compile'], if: A },
   'smoke-darwin': { needs: ['compile'], if: `vars.MACOS_SMOKE != 'skip' && (${A})` },
 };
 const expensive = Object.keys(legacy);
@@ -1363,6 +1529,33 @@ esac
     assert.ok(red.length <= 140);
     assert.equal(
       description(statusCalls({ ...successful, int: { result: 'skipped' } }).calls),
+      `one or more checks in the full set did not succeed; tree ${tree}`,
+    );
+    // Only the strict count red (the judge itself green): its own sentence, and still within a status description with the tree.
+    for (const outcome of ['failure', 'skipped', 'cancelled', '']) {
+      const strictOnly = description(
+        statusCalls({ ...successful, int: { result: 'success', outputs: { strict: outcome } } }).calls,
+      );
+      assert.equal(
+        strictOnly,
+        `the strict count did not pass (outcome: ${outcome === '' ? 'missing' : outcome}); it is a step of Integration Tests; tree ${tree}`,
+      );
+      assert.ok(strictOnly.length <= 140, 'the strict sentence and the tree fit a status description');
+    }
+    // A FAILED count says so even when the judge (and another job) is red too: the judge turns red with it, and the general sentence must not hide it.
+    assert.equal(
+      description(
+        statusCalls({
+          ...successful,
+          quick: { result: 'failure' },
+          int: { result: 'failure', outputs: { strict: 'failure' } },
+        }).calls,
+      ),
+      `the strict count did not pass (outcome: failure); it is a step of Integration Tests; tree ${tree}`,
+    );
+    // A count that never ran (skipped behind a red job) is not named: the general sentence stays.
+    assert.equal(
+      description(statusCalls({ ...successful, int: { result: 'failure', outputs: { strict: 'skipped' } } }).calls),
       `one or more checks in the full set did not succeed; tree ${tree}`,
     );
   }

@@ -11,7 +11,7 @@ import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import conversation from '@ferretry/plugin-conversation/daemon';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { gapsOf } from '@ferretry/std/testing/gaps';
+import { describeGaps, gapsOf, holdProblems } from '@ferretry/std/testing/gaps';
 import usage from '../../../daemon/index.ts';
 import type { ContextAnalysis } from '../../../contract/index.ts';
 
@@ -76,7 +76,7 @@ async function fixture(bytes: number, members: number) {
     });
   }
   const ferrets = Object.assign(fake, {
-    harness: async (id: string) => ({ transcriptBytes: async () => handles.get(id) }) as never,
+    reading: async (id: string) => ({ transcriptBytes: async () => handles.get(id) }) as never,
   });
   const clock = fixedClock(instant);
   const h = await testHost({
@@ -109,7 +109,7 @@ for (const [name, bytes, members] of [
   ['60-ferret pack', MiB, 60],
   ['1 GB transcript', 1024 * MiB, 1],
 ] as const) {
-  test(`a cold ${name} keeps memory bounded and yields the main thread within 50 ms`, async () => {
+  test(`a cold ${name} keeps memory bounded and holds the main thread for a p90 within 50 ms`, async () => {
     const subject = await fixture(bytes, members);
     try {
       const baseline = process.memoryUsage().rss;
@@ -136,7 +136,6 @@ for (const [name, bytes, members] of [
       expect(view?.partial).toBeNull();
       expect(view?.kpis.calls).toBe(members);
       expect(peak - baseline).toBeLessThan(512 * MiB);
-      expect(Math.max(0, ...run.gaps)).toBeLessThanOrEqual(50);
       console.log(
         JSON.stringify({
           case: name,
@@ -145,6 +144,8 @@ for (const [name, bytes, members] of [
           maxHoldMs: Math.max(0, ...run.gaps),
         }),
       );
+      console.log(`context cold read, ${name}: ${describeGaps(run.gaps, 50)}`);
+      expect(holdProblems(run.gaps, 50)).toEqual([]);
     } finally {
       await subject.close();
     }

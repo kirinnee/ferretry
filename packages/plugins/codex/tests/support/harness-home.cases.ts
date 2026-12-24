@@ -468,7 +468,7 @@ export function harnessHomeCases(): void {
       const plan = await harness.prepareHome(spec('f2', await harness.homeFor('f2' as FerretId)));
 
       expect(await present()).toBe(false);
-      expect(plan.files.map(file => String(file).split('/').pop())).toEqual(['AGENTS.md']);
+      expect(plan.files.map(file => String(file).split('/').pop())).toEqual(['AGENTS.md', 'fy-compact-prompt.md']);
       // and with nothing left to clear, a second launch has nothing to remove and does not fail
       await harness.prepareHome(spec('f2', await harness.homeFor('f2' as FerretId)));
       expect(await present()).toBe(false);

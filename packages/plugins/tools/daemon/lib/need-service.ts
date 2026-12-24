@@ -20,6 +20,8 @@ export interface ToolNeedServiceDeps {
   readonly installs: Pick<InstallFiles, 'all'>;
   /** A ferret's own work folder; `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
+  /** A ferret's name, for the words of the ask; `undefined` when it has none. */
+  readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   readonly asks: NeedAsks;
   /** The newer version this project could move to, or why there is none. */
   readonly offer: (project: string, tool: string) => Promise<ToolApproval | { readonly refused: string }>;
@@ -57,7 +59,8 @@ export class ToolNeedService {
       };
     const installed =
       Object.keys(this.deps.installs.all().get(project.id)?.tools[request.tool]?.installs ?? {}).length > 0;
-    const asked = { project, tool: request.tool, ferret, why: request.why };
+    const ferretName = await this.deps.nameOf?.(ferret).catch((): undefined => undefined);
+    const asked = { project, tool: request.tool, ferret, ferretName, why: request.why };
     let need: NeedRequest;
     if (request.update === true) {
       if (!installed)

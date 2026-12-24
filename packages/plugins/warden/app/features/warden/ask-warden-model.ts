@@ -11,6 +11,7 @@
  * owner's optional notes follow it. No second field for the daemon to learn.
  */
 
+import type { ViewerClock } from '@ferretry/app';
 import type { WardenStatusView } from '../../wire.ts';
 import type { GrantsView } from '../../lib/grants.ts';
 import { usd } from './warden-overview-model.ts';
@@ -71,11 +72,11 @@ export const askWardenInvestigatorLine = (status: WardenStatusView): string => {
  * take the request. The daemon still decides (409, in its own words); this only saves the owner a
  * click that can only fail.
  */
-export const askWardenBlocker = (status: WardenStatusView): string | null => {
+export const askWardenBlocker = (status: WardenStatusView, clock: ViewerClock = {}): string | null => {
   if (!status.config.enabled) return 'The Warden is off. Turn it on in Settings › Warden.';
   const login = wardenLoginProblem(status.login, status.failover?.accounts ?? []);
   if (login !== null) return `${login}. Choose one in Settings › Warden.`;
-  const paced = wardenPacedUntil(status, 'investigation');
+  const paced = wardenPacedUntil(status, 'investigation', clock);
   if (paced !== undefined) return `This hour’s share of the investigation cap is spent. Try again at ${paced}.`;
   // A ferret's view carries no amounts, so it cannot tell the day's cap from this hour's share: both read
   // `investigation_cap`. It says only what is true of either, never "today's cap is reached".

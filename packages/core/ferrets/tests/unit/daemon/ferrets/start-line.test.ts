@@ -14,6 +14,7 @@ import {
   queueableFor,
   queuedOf,
   requestOf,
+  sameLaunchIdentity,
   StartLine,
   START_LINE_MAX,
   waitingForOf,
@@ -54,6 +55,13 @@ function lineOver(files = new Map<string, QueuedStart>(), max?: number) {
   });
   return { line, files, shown };
 }
+
+test('a checked launch identity matches only the same harness, runtime and login', () => {
+  const identity = { harness: 'claude-code', runtime: 'r', login: 'l' };
+  expect(sameLaunchIdentity(identity, { ...identity })).toBe(true);
+  for (const changed of [{ harness: 'codex' }, { runtime: 'renamed' }, { login: 'other' }])
+    expect(sameLaunchIdentity(identity, { ...identity, ...changed })).toBe(false);
+});
 
 describe('the words a waiting ferret shows', () => {
   test.each([
@@ -151,12 +159,28 @@ describe('what a waiting start keeps', () => {
     expect('detach' in doc.request).toBe(false);
     expect(QueuedStartSchema.safeParse(doc).success).toBe(true);
     expect(requestOf(doc)).toMatchObject({ folder: '/work', by: 'ferret' });
+    expect(requestOf(doc, { harness: 'codex', runtime: 'stable-runtime', login: 'login' })).toMatchObject({
+      harness: 'codex',
+      runtime: 'stable-runtime',
+      login: 'login',
+      folder: '/work',
+      by: 'ferret',
+    });
+    const direct = requestOf(
+      { ...doc, request: { ...doc.request, runtime: 'old-alias', login: 'old-login' } },
+      { harness: 'claude-code' },
+    );
+    expect(direct.runtime).toBeUndefined();
+    expect(direct.login).toBeUndefined();
   });
 });
 
 describe('the line itself', () => {
   test('an empty line says nothing waits', () => {
-    expect(lineOver().line.summary()).toEqual({ count: 0 });
+    const { line } = lineOver();
+    expect(line.summary()).toEqual({ count: 0 });
+    expect(line.release(ferretId('absent'))).toBeUndefined();
+    expect(line.has(ferretId('absent'))).toBe(false);
   });
 
   test('first come, first served, with the words and the place of each', async () => {

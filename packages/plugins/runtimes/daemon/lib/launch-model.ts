@@ -25,6 +25,9 @@ import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
 /** The variable that names Claude Code's model when no flag does. */
 export const CLAUDE_MODEL = 'ANTHROPIC_MODEL';
 const ADDRESS = 'ANTHROPIC_BASE_URL';
+/** A `[1m]`-style selector, which a company leaves out of the model it reports. */
+const SELECTOR = /\[[^\]]*\]$/u;
+const bare = (id: string): string => id.replace(SELECTOR, '');
 const TIERS: readonly string[] = Object.values(CLAUDE_TIER_VARIABLES);
 
 /**
@@ -45,9 +48,9 @@ export function readsAnotherCatalog(preset: string, kind: HarnessKind, sources: 
 
 /** The model variables a Claude launch of this runtime carries; `undefined` when it needs none. */
 export function launchModelEnvironment(
-  account: Pick<FleetManifestAccount, 'kind' | 'defaultModel' | 'launchEnv' | 'secretEnv' | 'modelCatalog'>,
+  account: Pick<FleetManifestAccount, 'kind' | 'defaultModel' | 'launchEnv' | 'secretEnv' | 'modelCatalog' | 'models'>,
 ): Readonly<Record<string, string>> | undefined {
-  const { kind, defaultModel, modelCatalog, launchEnv = {}, secretEnv } = account;
+  const { kind, defaultModel, modelCatalog, models, launchEnv = {}, secretEnv } = account;
   // The address variable is Claude Code's alone, so another tool's runtime never gets here past it.
   // A value kept in the secret store counts by its name alone; it is never read or passed on here.
   if (
@@ -58,14 +61,20 @@ export function launchModelEnvironment(
     return undefined;
   // A model the owner wrote on the login or in the profile wins over the runtime's default.
   const model = CLAUDE_MODEL in secretEnv ? null : launchEnv[CLAUDE_MODEL] || defaultModel;
-  return {
-    ...(model === null ? {} : { [CLAUDE_MODEL]: model }),
-    ...Object.fromEntries(Object.entries(launchEnv).filter(([name, value]) => TIERS.includes(name) && value !== '')),
-  };
+  const serves = (id: string): boolean =>
+    modelCatalog.customIds ||
+    models.length === 0 ||
+    models.some(listed => listed.available && bare(listed.id) === bare(id));
+  // A runtime may serve fewer models than its company has: a slot that names another one names the runtime's default instead
+  // (never the owner's main model: that one need not be on the list).
+  const slots = Object.entries(launchEnv).flatMap(([name, value]) => {
+    if (!TIERS.includes(name) || value === '') return [];
+    const named = serves(value) ? value : defaultModel;
+    return named === null ? [] : [[name, named] as const];
+  });
+  return { ...(model === null ? {} : { [CLAUDE_MODEL]: model }), ...Object.fromEntries(slots) };
 }
 
-/** A `[1m]`-style selector, which a company leaves out of the model it reports. */
-const SELECTOR = /\[[^\]]*\]$/u;
 /** OpenRouter's "newest of a family" (`~anthropic/claude-opus-latest`), which reports the model it stands for. */
 const NEWEST = /^~(.+-)latest$/u;
 
@@ -74,7 +83,6 @@ const NEWEST = /^~(.+-)latest$/u;
  * list has none like it.
  */
 export function resumedModel(reported: string, listed: readonly string[]): string | undefined {
-  const bare = (id: string): string => id.replace(SELECTOR, '');
   return (
     listed.find(id => id === reported) ??
     listed.find(id => bare(id) === bare(reported)) ??

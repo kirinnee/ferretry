@@ -18,6 +18,8 @@ const madeAt = new Map<string, number>();
  * older one stays unheard: a panel that mounts later, by itself, never opens a file from long ago.
  */
 const FRESH_MS = 3_000;
+/** The newest request each ferret's Files panel has already served, so a panel that mounts again inside `FRESH_MS` does not serve it twice. */
+const handled = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 let sequence = 0;
 
@@ -26,7 +28,12 @@ let sequence = 0;
  * numbers are passed on as they came: the Files panel reads them through `selectionFromReference`, the one place that decides
  * whether a line is one it can draw.
  */
-export const requestFileOpen = (scope: FilesScope, path: string, selection?: FerretsFileOpenSelection): void => {
+export const requestFileOpen = (
+  scope: FilesScope,
+  path: string,
+  selection?: FerretsFileOpenSelection,
+  heading?: string,
+): void => {
   const key = scopeKey(scope);
   sequence += 1;
   madeAt.set(key, Date.now());
@@ -36,9 +43,16 @@ export const requestFileOpen = (scope: FilesScope, path: string, selection?: Fer
       path,
       ...(selection === undefined ? {} : { line: selection.line }),
       ...(selection?.endLine === undefined ? {} : { endLine: selection.endLine }),
+      ...(heading === undefined || heading === '' ? {} : { heading }),
     },
   });
   for (const listener of listeners.get(key) ?? []) listener();
+};
+
+/** Files has served this request: a panel mounted again within the fresh window must not open it a second time. */
+export const markFileOpenHandled = (scope: FilesScope, requestSequence: number): void => {
+  const key = scopeKey(scope);
+  handled.set(key, Math.max(handled.get(key) ?? 0, requestSequence));
 };
 
 /** The newest request for this ferret, or null: handed to `FilesTab` as `requestedReference`. */
@@ -48,7 +62,11 @@ export const useFileOpenRequest = (scope: FilesScope | null): CodeReferenceOpenR
   const before = useRef<{ readonly key: string | null; readonly sequence: number } | null>(null);
   if (before.current === null || before.current.key !== key) {
     const asked = key === null ? undefined : latest.get(key);
-    const fresh = key !== null && asked !== undefined && Date.now() - (madeAt.get(key) ?? 0) < FRESH_MS;
+    const fresh =
+      key !== null &&
+      asked !== undefined &&
+      asked.sequence > (handled.get(key) ?? 0) &&
+      Date.now() - (madeAt.get(key) ?? 0) < FRESH_MS;
     before.current = { key, sequence: asked === undefined ? 0 : fresh ? asked.sequence - 1 : asked.sequence };
   }
   const request = useSyncExternalStore(

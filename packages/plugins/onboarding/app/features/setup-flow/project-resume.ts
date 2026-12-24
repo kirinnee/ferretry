@@ -9,7 +9,7 @@
  * has a project: that page passes over before it draws), so a machine that was never asked is never sent back to it.
  */
 import { clientStepKey } from '../../../contract/step-host.ts';
-import { type Instant } from '@ferretry/std';
+import type { Instant } from '@ferretry/std';
 import { type LedgerStorage, readLedger, recordClientStep } from '../../lib/index.ts';
 import { readLater } from './client-later.ts';
 

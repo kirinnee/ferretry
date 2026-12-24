@@ -51,6 +51,9 @@ async function composed(over: object = {}, setup?: Setup) {
   return { run, world, stage, adapter };
 }
 
+/** The Board's own key of the trip the helper below makes: the third round, the first run. */
+const TRIP_KEY = 'loops.trip:F12:g1:3';
+
 const trip = async (run: Awaited<ReturnType<typeof composed>>['run']) => {
   for (const [index, head] of [HEAD_A, HEAD_B, HEAD_C].entries()) {
     const round = index + 1;
@@ -79,15 +82,17 @@ describe('a judged pass builds the task on the real Board', () => {
 });
 
 describe('a breaker trip stalls the task and keeps it stalled', () => {
-  test('the trip stalls the Board task, raises ONE Inbox item and a second round start is refused', async () => {
+  test('the trip stalls the Board task, tells the lead, raises no Inbox item itself, and a second round start is refused', async () => {
     const { run, stage, world } = await composed();
     await trip(run);
 
     expect((await run.run())?.state).toBe('tripped');
-    expect(run.fakes.asked.size).toBe(1);
     expect(await stage()).toBe('stalled');
     const hold = world.store.cards.get('F12' as never)?.work.ownerHold;
-    expect(hold?.ask).toBe([...run.fakes.asked.keys()][0]);
+    expect(hold?.ask).toBe(TRIP_KEY);
+    expect(run.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message).toContain(
+      'one item on his agenda with three choices (More rounds | New spec | Drop it)',
+    );
 
     // a start of rounds again is refused until the owner's disposition: the task is not at work
     const request = { folder: '/work/lead', runtimes: CONFIG.runtimes, repo: CONFIG.repo, branch: CONFIG.branch };
@@ -128,20 +133,20 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
 
     expect((await run.run())?.state).toBe('tripped');
     expect(await stage()).toBe('stalled');
-    expect(world.store.cards.get('F12' as never)?.work.ownerHold?.ask).toBe([...run.fakes.asked.keys()][0]);
+    expect(world.store.cards.get('F12' as never)?.work.ownerHold?.ask).toBe(TRIP_KEY);
   });
 
-  test('an Inbox answer lost after the owner resumed the task does not stall it again', async () => {
+  test('a lead who could not be told while the owner resumed the task does not see the task stalled again', async () => {
     let lost = true;
     const { run, stage, world } = await composed({}, (fakes, held) => {
-      fakes.inbox = {
-        raise: async ask => {
-          fakes.asked.set(ask.key, ask);
-          if (!lost) return;
+      const real = fakes.wake;
+      fakes.wake = {
+        send: async (ferret, sendId, message) => {
+          if (!lost) return await real.send(ferret, sendId, message);
           lost = false;
-          // the Inbox saved the item, the owner chose "more rounds" and freed the task, and then the response was lost
+          // the Board was moved and the hold put on, the owner chose "more rounds" and freed the task, and then the send failed
           await held.work.move('F12' as never, { stage: 'work', reason: 'owner: more rounds' }, OWNER);
-          throw new Error('the Inbox answer was lost');
+          return false;
         },
       };
     });
@@ -151,11 +156,13 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     expect(lost).toBe(false);
     expect(await stage()).toBe('work');
     expect(world.store.cards.get('F12' as never)?.work.ownerHold).toBeUndefined();
-    expect(run.fakes.asked.size).toBe(1);
-    expect(run.fakes.warnings.filter(message => message.includes('could not be delivered'))).toHaveLength(1);
+    // Two moves, never three: the trip stalled it once, the owner freed it, and the late delivery did not stall it again.
+    const moves = world.store.cards.get('F12' as never)?.history.filter(event => event.type === 'staged') ?? [];
+    expect(moves.map(event => ('to' in event ? event.to : undefined))).toEqual(['stalled', 'work']);
+    expect(run.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(1);
   });
 
-  test('a trip refused after the task reached Built tells the Inbox the Board refusal without a stalled command', async () => {
+  test('a trip refused after the task reached Built tells the lead the Board refusal, and no hold is claimed', async () => {
     const { run, stage } = await composed({}, (fakes, held, adapter) => {
       fakes.board = {
         ...adapter,
@@ -167,19 +174,9 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     });
     await trip(run);
     expect(await stage()).toBe('built');
-    const ask = [...run.fakes.asked.values()][0];
-    expect(ask?.why).not.toContain('fy task stage');
-    expect(ask?.context).not.toContain('The task is stalled');
-    expect(ask?.context).toContain('at built');
-    expect(run.fakes.asked.size).toBe(1);
-  });
-
-  test('the trip tells the owner how to free the task, with the real task id', async () => {
-    const { run } = await composed();
-    await trip(run);
-
-    const ask = [...run.fakes.asked.values()][0];
-    expect(ask?.why).toContain('run `fy task stage F12 work`');
+    const told = run.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message;
+    expect(told).toContain('F12 was NOT moved to stalled');
+    expect(told).not.toContain('held for the owner');
   });
 });
 

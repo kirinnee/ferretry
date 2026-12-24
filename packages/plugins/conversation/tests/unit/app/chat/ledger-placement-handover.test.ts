@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { turnFileInstruction } from '@ferretry/core-mailbox/contract';
+import { queuedMessageInstruction, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
 import { timedRow } from '../../../support/chat-log-rows.ts';
 import {
@@ -277,6 +277,124 @@ describe('a send that has landed in the transcript before the daemon confirmed i
       const failed = { ...own, fate: 'cancelled' as const, fateAt: iso(500) };
       const drawn = placeLedgerRows(conversationEntries(rows), [failed, lead], T0 + 4_000);
       expect(drawn.filter(row => row.ledger?.sendId === 'own').map(row => row.settled !== undefined)).toEqual([true]);
+    });
+
+    describe('every message of the entry has a card of its own, by the record the daemon keeps of it', () => {
+      const helperB = send({
+        sendId: 'b',
+        message: 'helper-b is done',
+        senderKind: 'agent',
+        from: 'mxzls32b-65656005',
+        fromName: 'jacobo',
+        fate: 'delivered',
+        acceptedAt: iso(9),
+        queue: { ...queue, deliveredAs: 'lead' },
+      });
+      /** Who each row is from and what it says, then the answer. */
+      const cards = (
+        records: readonly LedgerSendRecord[],
+        parts: readonly string[],
+        extra: Partial<LedgerSendRecord> = {},
+        typed = parts.join('\n\n'),
+      ) => {
+        const lead = send({ sendId: 'lead', message: parts.join('\n\n'), fate: 'delivered', queue, ...extra });
+        const rows = [timedRow(1, 'user', typed, iso(1_000)), timedRow(2, 'assistant-text', 'Green.', iso(2_000))];
+        return placeLedgerRows(conversationEntries(rows), [...records, lead], T0 + 3_600_000);
+      };
+      const read = (rows: readonly TranscriptEntry[]) => rows.map(row => [row.peer?.name ?? row.kind, row.text]);
+
+      test('ferret, owner, ferret', () => {
+        const drawn = cards([own, helperB], [fromA, 'status please', fromB], { fromName: 'jovana' });
+        expect(read(drawn)).toEqual([
+          ['jovana', 'helper-a is done'],
+          ['user', 'status please'],
+          ['jacobo', 'helper-b is done'],
+          ['assistant', 'Green.'],
+        ]);
+        expect(drawn.map(row => row.send?.sendId)).toEqual(['lead', 'own', 'b', undefined]);
+        expect(drawn[2]?.peer).toMatchObject({ sessionId: 'mxzls32b-65656005', label: 'action' });
+      });
+
+      test('the owner first: the ferret message after it is not in the owner bubble', () => {
+        const drawn = cards([helperB], ['status please', fromB], { senderKind: 'human', fromName: 'jacobo' });
+        expect(read(drawn).slice(0, 2)).toEqual([
+          ['user', 'status please'],
+          ['jacobo', 'helper-b is done'],
+        ]);
+        // The bubble's own record says only the owner's words, and names nobody else.
+        expect(drawn[0]?.send).toMatchObject({ sendId: 'lead', message: 'status please' });
+        expect(isOwnSend(drawn[0]?.send as LedgerSendRecord)).toBe(true);
+      });
+
+      test('the same when the entry went through a file', () => {
+        const parts = [fromA, 'status please', fromB];
+        const typed = queuedMessageInstruction('/t/channel/queued-lead.md');
+        const extra = { fromName: 'jovana', path: 'native-file' } as const;
+        const rows = cards([own, helperB], parts, extra, typed);
+        expect(read(rows).slice(0, 3)).toEqual([
+          ['jovana', 'helper-a is done'],
+          ['user', 'status please'],
+          ['jacobo', 'helper-b is done'],
+        ]);
+        expect(rows.some(row => row.handoff !== undefined)).toBe(false);
+      });
+
+      test('a turn of ferrets only stays as its own numbers say, also when one quotes another whole', () => {
+        const place = (text: string, at: number) => text.replace('[message', () => `[${at}/2 · message`);
+        const parts = [
+          '[2 messages from ferrets, oldest first — not from the owner]',
+          place(`${fromA}\n\n${fromB}`, 1),
+          place(fromB, 2),
+        ];
+        expect(read(cards([helperB], parts, { fromName: 'jovana' }))).toEqual([
+          ['jovana', `helper-a is done\n\n${fromB}`],
+          ['jacobo', 'helper-b is done'],
+          ['assistant', 'Green.'],
+        ]);
+      });
+
+      test('a turn of ferrets only whose numbers cannot be read stays whole, never the words of the owner', () => {
+        const place = (text: string, at: number) => text.replace('[message', () => `[${at}/2 · message`);
+        // The second ferret quotes a numbered header, so the turn no longer reads as two messages.
+        const quoting = { ...helperB, message: `jovana wrote:\n\n${place(fromA, 1)}` };
+        const parts = [
+          '[2 messages from ferrets, oldest first — not from the owner]',
+          place(fromA, 1),
+          `${place(banner('jacobo', 'mxzls32b-65656005'), 2)}${quoting.message}`,
+        ];
+        const extra = { senderKind: 'agent', from: 'mxzls1ic-64a787eb', fromName: 'jovana' } as const;
+        const file = queuedMessageInstruction('/t/channel/queued-lead.md');
+        for (const typed of [parts.join('\n\n'), file]) {
+          const drawn = cards([quoting], parts, extra, typed);
+          expect(drawn.map(row => row.send?.sendId)).toEqual(['lead', undefined]);
+          expect(isOwnSend(drawn[0]?.send as LedgerSendRecord)).toBe(false);
+        }
+      });
+
+      test('words are never put under a name the record does not carry', () => {
+        const parts = [fromA, 'status please', fromB];
+        const whole = [
+          ['jovana', `helper-a is done\n\nstatus please\n\n${fromB}`],
+          ['ledger', 'status please'],
+          ['assistant', 'Green.'],
+        ];
+        // Another session than the header names, other words than the entry holds, or a header that is not one.
+        for (const rider of [
+          { ...helperB, from: 'mxzother-00000000' },
+          { ...helperB, message: 'helper-b is NOT done' },
+          { ...helperB, message: 'is done' },
+        ])
+          expect(read(cards([own, rider], parts, { fromName: 'jovana' }))).toEqual(whole);
+        // A header quoted by a ferret is that ferret's own words.
+        const quoting = { ...helperB, message: `jovana wrote:\n\n${fromA}` };
+        const quoted = [fromA, 'status please', `${banner('jacobo', 'mxzls32b-65656005')}${quoting.message}`];
+        expect(read(cards([own, quoting], quoted, { fromName: 'jovana' }))).toEqual([
+          ['jovana', 'helper-a is done'],
+          ['user', 'status please'],
+          ['jacobo', quoting.message],
+          ['assistant', 'Green.'],
+        ]);
+      });
     });
 
     test('is never drawn as the words of the ferret it was sent with', () => {

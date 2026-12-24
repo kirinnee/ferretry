@@ -4,6 +4,7 @@
  * exported from `./index.ts`.
  */
 
+import type { LeftBehind } from './left-behind.ts';
 import type { KitSettingsFormat, KitSettingsObject } from './harness-kit.ts';
 
 /** One login a host scan found. Display only. */
@@ -44,6 +45,8 @@ export interface KitHostSetup {
   readonly hooks?: KitHostDocumentRead;
   readonly projectInstructions?: readonly KitProjectInstructionHint[];
   readonly skills: readonly KitHostSkill[];
+  /** What this harness keeps in its home that an import does not take: named and counted, never read. */
+  readonly leftBehind?: readonly LeftBehind[];
   readonly problems: readonly string[];
 }
 
@@ -57,6 +60,8 @@ export interface KitHostScanInput {
     home: string,
     directory: string,
   ): Promise<{ readonly found: readonly KitHostSkill[]; readonly problems: readonly string[] }>;
+  /** How many `.md` files a folder of the home holds, at any depth; `undefined` when that could not be established (a link, no access, too much to look through). */
+  countMarkdown(home: string, directory: string): Promise<number | undefined>;
   login(): Promise<KitHostLogin>;
   projectInstructions(mcp: KitHostDocumentRead): Promise<readonly KitProjectInstructionHint[]>;
 }
@@ -88,6 +93,8 @@ export interface KitHarvestInput {
   readonly hooks?: { readonly source: string; readonly document: KitSettingsObject };
   readonly skippedEnv: boolean;
   readonly skippedModelSet: boolean;
+  /** The mode every ferret of this harness runs in now: a host setting is said only when it is tighter than this one. */
+  readonly permissionMode: 'auto' | 'skip';
   countHooks(block: KitSettingsObject): number;
   importEnvironment(value: unknown, prefix: string, source: string): KitImportedEnvironment;
 }
@@ -95,6 +102,8 @@ export interface KitHarvestInput {
 /** The harness-owned parts of a harvest, before shared component and secret reconciliation. */
 export interface KitHarvestParts {
   readonly hooks?: { readonly source: string; readonly count: number };
+  /** What this harness's settings hold that an import does not take, or that does not count here. */
+  readonly leftBehind?: readonly LeftBehind[];
   readonly envImport?: KitImportedEnvironment;
   readonly modelEnvironment?: KitSettingsObject;
   readonly mcpSource: string;

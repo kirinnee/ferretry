@@ -682,6 +682,61 @@ describe('a claim whose process has ended', () => {
     expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
   });
 
+  it('removes the emptied folder even when the other of two releases of one claim finishes while this one checks the folder is its own', async () => {
+    const world = await fleetWorld();
+    let gating = false;
+    let held = false;
+    let first: Promise<unknown> = new Promise(() => undefined);
+    let second: Promise<unknown> = new Promise(() => undefined);
+    let identityAsked: () => void = () => undefined;
+    const asked = new Promise<void>(resolve => {
+      identityAsked = resolve;
+    });
+    let removes = 0;
+    const slow = faultingDisk(world.disk, async (call, args) => {
+      if (!gating) return;
+      // The second release unlinks its token file after the first one already did, and the disk answers it is already gone (as it
+      // does when the two unlinks overlap).
+      if (call === 'remove' && String(args[0]).includes('claim-')) {
+        removes += 1;
+        if (removes === 2) {
+          // Not before the first release is asking whose folder this is: its unlink is done by then.
+          await asked;
+          throw Object.assign(new Error('ENOENT: no such file or directory, unlink'), { code: 'ENOENT' });
+        }
+      }
+      // The release that found its token already taken looks at the lock's name last: it waits until the other one is
+      // asking whose folder this is, so the other has read what it recorded before this one ends.
+      if (call === 'lstat' && args[0] === lockOf(world.fleet)) await asked;
+      if (call !== 'identity' || held) return;
+      held = true;
+      identityAsked();
+      // The first release to ask whose folder this is waits until the OTHER release of the same claim has fully finished.
+      await Promise.race([first, second]);
+    });
+    const holder = applyClaimFor(slow, manifestOf(world.fleet), {
+      run: 'live-run',
+      graceMs: 0,
+      now: () => 0,
+      sleep: async () => undefined,
+      waitMs: 50,
+      pollMs: 10,
+    });
+    const token = await holder.acquire();
+    gating = true;
+
+    first = holder.release(token);
+    second = holder.release(token);
+    const both = await Promise.all([first, second]);
+    // The gate was really reached: the interleaving below is the one ordered above, not a lucky pass.
+    expect(Boolean(await Promise.resolve(held))).toBe(true);
+
+    // The release that found its token already taken may say the folder is still there (it was, a moment before the other one
+    // removed it); the folder itself must be gone, and only that one answer may name it.
+    expect(both.filter(left => left !== undefined).length).toBeLessThanOrEqual(1);
+    expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
+  });
+
   it("leaves a malformed lock exactly as it is: a link at the name, and a link as the claim's token file", async () => {
     const world = await fleetWorld();
     await mkdir(join(world.fleet, 'elsewhere'));

@@ -14,6 +14,7 @@ import {
 } from '../../../worker/src/adapters/worker.ts';
 import {
   ADMITTED_SESSIONS_PER_RENDEZVOUS,
+  CONNECTION_RATE_LIMIT,
   CONNECTION_RATE_WINDOW_SECONDS,
   type ControlMessage,
   claimContextForChallenge,
@@ -798,6 +799,24 @@ describe('hosted rendezvous enforcement', () => {
     should(daemonSocket.drain().map(controlOf)).deepEqual([{ t: 'held' }]);
     should(clientSocket.drain()).deepEqual([]);
     should(hosted.calls.filter(call => call.path === '/internal/meter')).be.empty();
+  });
+
+  it('should write nothing for a dial refused only because the window is full', async () => {
+    const harness = makeObject();
+    const { identity } = await claimRendezvous(harness);
+    for (let dial = 0; dial < CONNECTION_RATE_LIMIT; dial += 1)
+      await harness.object.fetch(socketRequest(identity.daemonId, 'client'));
+    const written = harness.objectState.storage.writes.length;
+    const alarms = harness.objectState.storage.alarms.length;
+
+    await harness.object.fetch(socketRequest(identity.daemonId, 'client'));
+    const refused = harness.objectState.sockets.at(-1);
+    if (refused === undefined) throw new Error('no socket');
+    should(refused.closed).match({ reason: 'too many connections' });
+    // Its own goodbye, which the platform reports a moment later, writes nothing either.
+    await harness.object.webSocketClose(refused);
+    should(harness.objectState.storage.writes.length).equal(written);
+    should(harness.objectState.storage.alarms.length).equal(alarms);
   });
 
   it('should not write anything for a probe, which changes nothing it stores', async () => {

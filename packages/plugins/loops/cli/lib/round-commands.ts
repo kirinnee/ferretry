@@ -6,6 +6,7 @@ import {
   type VerbHandler,
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
+import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import {
   EVIDENCE_KINDS,
   type EvidenceKind,
@@ -224,7 +225,9 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       const task = taskOf(invocation);
       const issue = invocation.args[1];
       if (task === undefined || issue === undefined || issue === '')
-        return usage('name the task and the issue (for example: fy round rule F12 iss-4 --reason "...")');
+        return usage(
+          `name the task and the issue (for example: ${SHOWN_COMMANDS.roundRule('F12').replace('<issue>', 'iss-4')})`,
+        );
       const reason = textOf(invocation, 'reason');
       if (reason === undefined) return usage('--reason is required: why it does not block');
       const given = [];

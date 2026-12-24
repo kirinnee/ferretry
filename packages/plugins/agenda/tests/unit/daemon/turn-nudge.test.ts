@@ -55,7 +55,14 @@ const subject: NudgeSubject = { parent: false, mode: 'interactive', agenda: true
 
 describe('what counts as a raised item', () => {
   test('a shell command running agenda add, edit or answer, or notify', () => {
-    for (const command of ['fy agenda add --title x', 'fy agenda edit A1', 'fy agenda answer A1 hi', 'fy notify "x"'])
+    for (const command of [
+      'fy agenda add --title x',
+      'fy agenda edit A1',
+      'fy agenda answer A1 hi',
+      'fy notify "x"',
+      'fy topic agenda new --file a.yaml',
+      'fy topic agenda put A13 --file a.yaml',
+    ])
       expect(raisesAgendaItem(call('Bash', { command }))).toBe(true);
     expect(raisesAgendaItem(call('Bash', { command: 'ls' }))).toBe(false);
   });
@@ -124,18 +131,29 @@ describe('the last finished turn of a transcript tail', () => {
     );
     const turn = finishedTurn([
       said('user', opener),
-      call('Bash', { command: 'fy agenda answer A5 "Frankfurt"' }),
+      call('Bash', { command: 'fy agenda put A5 --file f' }),
       result(),
       said('assistant', 'EU is Frankfurt.'),
     ]);
     expect(turn).toMatchObject({ discussed: ['A5', 'A7'], handled: ['A5'] });
   });
 
+  test('a ferret that answers an item on a topic with `topic agenda put` has handled it', () => {
+    const opener = agendaReMessage([{ id: 'A13', quote: 'Launch day' }], 'which day?');
+    const turn = finishedTurn([
+      said('user', opener),
+      call('Bash', { command: 'fy topic agenda put A13 --file a.yaml' }),
+      result(),
+      said('assistant', 'Tuesday.'),
+    ]);
+    expect(turn).toMatchObject({ discussed: ['A13'], handled: ['A13'] });
+  });
+
   test('a command that names no discussed item, or only mentions one, handles none', () => {
     const opener = agendaReMessage([{ id: 'A5', quote: 'Region' }], 'what is EU?');
     const turn = finishedTurn([
       said('user', opener),
-      call('Bash', { command: 'fy agenda answer A50 "x"' }),
+      call('Bash', { command: 'fy agenda put A50 --file f' }),
       call('Bash', { command: 'echo A5' }),
       result(),
       said('assistant', 'EU is Frankfurt.'),
@@ -194,7 +212,7 @@ describe('whether a finished turn gets a nudge', () => {
     expect(nudge?.message).toBe(discussionNudgeMessage(['A5'], 'fy'));
     expect(nudge?.message.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
     expect(nudge?.message).toContain('Owner replied about ^A5; it rests, waiting on you.');
-    expect(nudge?.message).toContain('fy agenda answer A5 "<text>"');
+    expect(nudge?.message).toContain('fy agenda put A5 --file f');
     expect(nudge?.message).toContain('fy agenda done A5');
   });
 

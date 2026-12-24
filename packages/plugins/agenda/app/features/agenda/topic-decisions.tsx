@@ -18,8 +18,12 @@ import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { MoreOpen } from '../../hooks/use-open-agendas.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
+import { readAsk } from '../../lib/ask-find.ts';
 import { askAge } from '../../lib/ask-time.ts';
+import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
+import { itemPageOf, partShown } from '../../lib/item-page.ts';
+import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
 import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
@@ -81,6 +85,7 @@ function Decision({
   stamp,
   frees,
   openIt,
+  itemTo,
   outcomes,
   onOutcome,
   onAnswered,
@@ -94,6 +99,8 @@ function Decision({
   readonly frees: number | undefined;
   /** Where an OLD ask is answered (and how to get there); absent for an agenda of the new kind. */
   readonly openIt: { readonly to: string; readonly go: (to: string) => void } | undefined;
+  /** Where this agenda's own page is: a form is answered there, and so is a yes that needs a typed word; the row links to it. */
+  readonly itemTo: { readonly to: string; readonly go: (to: string) => void };
   /** What the panels said about presses on this agenda (kept by the tab). */
   readonly outcomes: readonly Outcome[];
   readonly onOutcome: (agenda: string, task: string, sentence: string | null) => void;
@@ -107,6 +114,28 @@ function Decision({
   const claim = useCallback((ids: readonly string[]) => setClaimed(ids), []);
   const hasPanel = useSlotHasUsablePanels(runtime.connection.daemonId, AGENDA_DECISION_ACTION_SLOT);
   const pressing = useRef(false);
+  const router = useOptionalRouter();
+  // A held configuration change is opened, never answered here: who raised it is read from the ask itself, and nothing is offered until that is known.
+  const [held, setHeld] = useState<boolean | 'unread' | undefined>(undefined);
+  const [heldTurn, setHeldTurn] = useState(0);
+  /** Who raised the ask, read with it: the Board's plan question needs the owner's words under Change, which a row never takes. */
+  const [raiser, setRaiser] = useState<string | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `heldTurn` is the owner's Try again
+  useEffect(() => {
+    let live = true;
+    readAsk(runtime.client, summary.id).then(
+      found => {
+        if (!live) return;
+        setRaiser(found.raiser);
+        setHeld(isHeldChange({ raiser: found.raiser, raiseKey: found.raiseKey }));
+      },
+      // Not known is never "ordinary": no answer is offered until the read works.
+      () => live && setHeld('unread'),
+    );
+    return () => {
+      live = false;
+    };
+  }, [runtime.client, summary.id, heldTurn]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` and `turn` re-read the agenda: the topic moved, or a refusal said the round did
   useEffect(() => {
     let live = true;
@@ -121,10 +150,19 @@ function Decision({
   // "Sent." belongs to the round it was sent for: a new open round (another etag) is a fresh question.
   const phase = raw.kind === 'sent' && raw.etag !== read?.etag ? IDLE : raw;
   // The controls are the current round's. Until the read of a rewritten agenda lands, an action the summary no longer shows draws none.
-  const choices =
-    read === null || openIt !== undefined || read.action.type !== summary.action
+  // An item page decides by its TYPE: a to-do, a form and a long form are read and answered on their own page, so the row offers no
+  // Got it or Later that could close one without a look.
+  const page = read === null ? undefined : itemPageOf(read);
+  const onItsPage = page?.type === 'todo' || page?.type === 'form' || page?.type === 'long-form';
+  const offered =
+    held !== false || read === null || openIt !== undefined || read.action.type !== summary.action || onItsPage
       ? []
       : answerChoices(read.action).filter(choice => !claimed.includes(choice.key));
+  /** A risky yes needs a word typed first: it is given on the item's page, never here. */
+  const guarded = offered.find(choice => choice.key === read?.request?.match?.yes);
+  /** Change on the Board's plan question needs the owner's words: a row never sends it, it opens the item (where the box is). */
+  const wordy = offered.find(choice => asksForWords({ raiser }, choice.key));
+  const choices = offered.filter(choice => choice !== guarded && choice !== wordy);
   const press = async (key: string): Promise<void> => {
     const choice = choices.find(each => each.key === key);
     if (read === null || choice === undefined || pressing.current) return;
@@ -153,13 +191,28 @@ function Decision({
           Answering this frees {frees} {frees === 1 ? 'task' : 'tasks'}.
         </p>
       )}
-      {read === null ? null : <WorkProse docKey={`agenda:${summary.id}:where`} text={read.agenda.whereWeAre} />}
-      {openIt === undefined && action?.type === 'choice' ? (
+      {read === null || !partShown(page, 'where') ? null : (
+        <WorkProse docKey={`agenda:${summary.id}:where`} text={read.agenda.whereWeAre} />
+      )}
+      {openIt === undefined && page !== undefined && partShown(page, 'need') && page.need !== undefined ? (
+        <WorkProse docKey={`agenda:${summary.id}:need`} text={page.need} />
+      ) : null}
+      {openIt === undefined && held === false && action?.type === 'choice' ? (
         <p className="fy-topic__why" data-why="">
           Recommended: {action.options.find(option => option.id === action.recommended)?.label}. {action.why}
         </p>
       ) : null}
-      {openIt === undefined && action?.type === 'form' ? (
+      {openIt === undefined && onItsPage ? (
+        <p className="fy-topic__muted" data-form-note="">
+          {page?.type === 'todo'
+            ? 'This is a to-do: tick it on its page.'
+            : 'This one is a form: answer it on its page.'}{' '}
+          <RouteLink data-open-form="" onNavigate={itemTo.go} to={itemTo.to}>
+            Open it
+          </RouteLink>
+        </p>
+      ) : null}
+      {openIt === undefined && action?.type === 'form' && page === undefined ? (
         <p className="fy-topic__muted" data-form-note="">
           This one is a form: answer it with <code>fy topic agenda answer {summary.id} --values file.yaml</code>.
         </p>
@@ -191,6 +244,34 @@ function Decision({
         />
       ) : null}
       <Outcomes outcomes={outcomes} />
+      {held === 'unread' && openIt === undefined ? (
+        <p className="fy-topic__muted" data-held-unread="" role="status">
+          Couldn’t read who asks this, so it can’t be answered here yet.{' '}
+          <Button
+            onClick={() => {
+              setHeld(undefined);
+              setHeldTurn(turn => turn + 1);
+            }}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            Try again
+          </Button>
+        </p>
+      ) : null}
+      {held === true ? (
+        <div className="fy-topic__answers">
+          <Button
+            data-open-held=""
+            onClick={() => router?.navigate(heldChangeHref(runtime.connection.daemonId))}
+            type="button"
+            variant="primary"
+          >
+            {OPEN_HELD_LABEL}
+          </Button>
+        </div>
+      ) : null}
       <div className="fy-topic__answers">
         {choices.map(choice => (
           <Button
@@ -206,6 +287,22 @@ function Decision({
           </Button>
         ))}
       </div>
+      {guarded === undefined ? null : (
+        <p className="fy-topic__muted" data-needs-word="">
+          “{guarded.label}” needs a word typed first.{' '}
+          <RouteLink data-open-page="" onNavigate={itemTo.go} to={itemTo.to}>
+            Open it
+          </RouteLink>
+        </p>
+      )}
+      {wordy === undefined ? null : (
+        <p className="fy-topic__muted" data-needs-words="">
+          “{wordy.label}” needs your words.{' '}
+          <RouteLink data-open-page="" onNavigate={itemTo.go} to={itemTo.to}>
+            Open it
+          </RouteLink>
+        </p>
+      )}
       {phase.kind === 'sent' ? (
         <p className="fy-topic__muted" role="status">
           Sent.
@@ -279,27 +376,27 @@ export function TopicDecisions({
     <>
       {note}
       <ol className="fy-topic__list" data-decisions="">
-        {waiting.map(summary => (
-          <Decision
-            frees={ranking.frees.get(summary.id)}
-            key={summary.id}
-            onAnswered={onAnswered}
-            onOutcome={onOutcome}
-            outcomes={outcomes.filter(each => each.agenda === summary.id)}
-            openIt={
-              isOldAsk(summary, topic)
-                ? {
-                    to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
-                    go: to => router?.navigate(to),
-                  }
-                : undefined
-            }
-            runtime={runtime}
-            stamp={stamp}
-            summary={summary}
-            topic={topic}
-          />
-        ))}
+        {waiting.map(summary => {
+          const itemTo = {
+            to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
+            go: (to: string) => router?.navigate(to),
+          };
+          return (
+            <Decision
+              frees={ranking.frees.get(summary.id)}
+              key={summary.id}
+              onAnswered={onAnswered}
+              onOutcome={onOutcome}
+              outcomes={outcomes.filter(each => each.agenda === summary.id)}
+              itemTo={itemTo}
+              openIt={isOldAsk(summary, topic) ? itemTo : undefined}
+              runtime={runtime}
+              stamp={stamp}
+              summary={summary}
+              topic={topic}
+            />
+          );
+        })}
       </ol>
       <Outcomes outcomes={gone} />
     </>

@@ -38,14 +38,26 @@ export interface DeviceCodeLooks {
   look(ferret: string, key: string): Promise<TerminalLook | undefined>;
 }
 
+/** The daemon's words about one request; none holds the code, the address or the account. */
+export interface DeviceCodeAskCard {
+  readonly id: string;
+  /** What the ferret wants, to follow its name in the title. */
+  readonly ferretDoes: string;
+  /** One sentence: what to do about it. */
+  readonly why: string;
+  /** The ferret's name, as the record holds it: the title names it. */
+  readonly agentName: string;
+  readonly context: string;
+  readonly howToResolve: string;
+  /** What its agenda says: that page shows no code, so it names where the code is. */
+  readonly agendaContext: string;
+}
+
 interface DeviceCodeAsksPort {
-  raise(
-    ferret: string,
-    card: { readonly id: string; readonly subject: string; readonly context: string; readonly howToResolve: string },
-  ): Promise<{ ok: true; id: string } | { ok: false; message: string }>;
-  close(id: string, reason: 'expired' | 'withdrawn' | 'source-gone', note: string): Promise<void>;
-  /** The open requests' asks, so a restart can close them. */
-  open(): Promise<readonly { readonly id: string }[]>;
+  raise(ferret: string, card: DeviceCodeAskCard): Promise<{ ok: true; id: string } | { ok: false; message: string }>;
+  close(id: string, reason: 'expired' | 'withdrawn', note: string): Promise<void>;
+  /** Closes every request still presented that `held` does not say is live, by its id. */
+  sweep(held: (requestId: string) => boolean): Promise<void>;
 }
 
 export interface DeviceCodeDeps {
@@ -159,6 +171,8 @@ export class DeviceCodeService {
     const raised = await this.deps.asks.raise(ferret, {
       id: request.id,
       ...deviceCodeAskWords(request, reading.label),
+      agentName: request.agentName,
+      agendaContext: `${request.agentName} started ${request.program ?? 'a program that is not proved'} in its terminal ${request.terminal}, and it printed a device code. The code is in the window that opens by itself, and here under Updates. Check it before you approve anything on your phone.`,
     });
     if (!raised.ok) return stopped(call.tool, 'The owner could not be asked right now; try again later.');
     this.#held.set(request.id, { request, askId: raised.id, digest, tool: call.tool });
@@ -232,8 +246,7 @@ export class DeviceCodeService {
 
   /** No request outlives a restart: every ask still open is closed. */
   async restore(): Promise<void> {
-    for (const ask of await this.deps.asks.open())
-      await this.deps.asks.close(ask.id, 'source-gone', 'The request did not survive a restart.');
+    await this.deps.asks.sweep(id => this.#held.get(id)?.request.state === 'waiting');
   }
 
   /** Resolves when every follower started so far has ended (a test's way to wait). */

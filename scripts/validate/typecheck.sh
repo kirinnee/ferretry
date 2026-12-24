@@ -26,8 +26,9 @@ tsc="./node_modules/.bin/tsc"
 # agents in many worktrees commits from several of them at once, so a run takes a slot in a per-user lock first
 # and the others wait for one. ONE slot was the first bound and it became the queue (twenty worktrees committing
 # waited twenty typechecks, 40-90 minutes); the number of slots is now what the box can really carry — memory AND
-# idle cores, between 1 and 4 — and is computed by scripts/local/typecheck-lock.sh, which also owns how a slot is
-# taken. A busy or unreadable machine gets one slot, never none.
+# idle cores, between 1 and 6 (the formula, and TYPECHECK_SLOTS=auto for a server that is nobody's desktop, are in
+# scripts/local/typecheck-lock.sh, which also owns how a slot is taken). A busy desktop or an unreadable machine gets one
+# slot, never none.
 #
 # The lock lives in a directory only this user can write: `$XDG_RUNTIME_DIR`, else
 # `${XDG_CACHE_HOME:-$HOME/.cache}/ferretry` (created 0700). Never a predictable

@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../support/fresh-daemon.ts';
 
 setDefaultTimeout(240_000);
+
+const FY = path.resolve(import.meta.dir, '../../../../cli/bin/fy.ts');
 
 /**
  * THE FRESH-MACHINE SIT (the release gate for a first run). A REAL `fyd` on an EMPTY `FY_HOME` with every plugin at its default and
@@ -77,6 +79,11 @@ describe('a fresh machine, first run, through the daemon’s own setup API (SIT)
     expect(listed.json.format).toBe('present');
     expect(listed.json.runtimes.map((runtime: { name: string }) => runtime.name)).toEqual(['claude-starter']);
     expect(listed.json.runtimes[0].credential).toMatchObject({ store: 'host', status: 'ready' });
+    // What `fy daemon import` reads for its last line: before the import there was no login to ask, now there is.
+    const scan = await daemon.call('GET', '/v1/runtimes/setup/scan');
+    expect(scan.json.harnesses.find((one: { harness: string }) => one.harness === 'claude-code').account).toMatchObject(
+      { state: 'signed-in' },
+    );
   });
 
   it('adds one more runtime on that login', async () => {
@@ -122,4 +129,28 @@ describe('a fresh machine, first run, through the daemon’s own setup API (SIT)
       null,
     ]);
   });
+
+  // Linux only: what a program was started with is read from `/proc`, of this sandbox's own panes and nobody else's.
+  it.skipIf(process.platform !== 'linux')(
+    'its program is told the home it belongs to, so `fy` in it finds this daemon',
+    async () => {
+      const socket = path.join(daemon.home, 'state/terminals/tmux.sock');
+      const panes = Bun.spawnSync(['tmux', '-S', socket, 'list-panes', '-a', '-F', '#{pane_pid}']).stdout.toString();
+      const environments = await Promise.all(
+        panes
+          .split('\n')
+          .filter(pid => /^\d+$/u.test(pid))
+          .map(async pid => (await readFile(`/proc/${pid}/environ`, 'utf8')).split('\0')),
+      );
+      const own = environments.find(words => words.includes(`FY_SESSION_ID=${ferretId}`));
+      // Only the name and the home are ever printed: the rest holds the ferret's credential. Without the home `fy` would ask
+      // whatever answers on the well-known port, so it runs only after this line.
+      expect(own?.find(word => word.startsWith('FY_HOME='))).toBe(`FY_HOME=${daemon.home}`);
+      const environment = Object.fromEntries(
+        (own ?? []).filter(Boolean).map(word => [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]),
+      );
+      const said = Bun.spawnSync([process.execPath, FY, 'signal', 'working', '--for', '1m'], { env: environment });
+      expect([said.exitCode, said.stderr.toString()]).toEqual([0, '']);
+    },
+  );
 });

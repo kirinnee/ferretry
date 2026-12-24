@@ -241,7 +241,10 @@ describe('two sessions on one card', () => {
 describe('the activity state', () => {
   it('should be active within two minutes of a strong signal, and idle after', () => {
     // Arrange
-    const tasks = [aged(HOUR, { id: 'F1', laneId: 'doing' }), aged(HOUR, { id: 'F2', laneId: 'doing' })];
+    const tasks = [
+      aged(HOUR, { id: 'F1', laneId: 'doing', assignee: 'lead' }),
+      aged(HOUR, { id: 'F2', laneId: 'doing', assignee: 'child' }),
+    ];
     const roster = rosterOf([
       liveSession('lead', { focusCard: { id: 'F1' }, lastTranscriptAt: ago(ACTIVE_WINDOW_MS) }),
       liveSession('child', { focusCard: { id: 'F2' }, lastTranscriptAt: ago(ACTIVE_WINDOW_MS + 1) }),

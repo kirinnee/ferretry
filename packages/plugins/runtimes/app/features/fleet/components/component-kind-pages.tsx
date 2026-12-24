@@ -3,8 +3,9 @@
  * one component's page, and its Edit and New forms. The Model sets tab is this for `modelSets`; the Profiles tab's
  * "Built from" section opens it for instructions, settings and hooks, which have no tab of their own (MCP servers and
  * skills are drawn by the plugins that own them). One page is one concept: a list says who uses each component; a
- * component's page shows its badges, what it holds and who it reaches, with **Edit** and **Delete…**. Every write is
- * ONE change the daemon previews and applies.
+ * component's page shows its badges, what it holds and who it reaches, with **Edit** and **Delete…**. A write of
+ * instructions or a model set is ONE change the daemon previews and applies; settings and hooks belong to the tool's own
+ * plugin, so those are written as their file (`./tool-item-pages.tsx`), and not offered where no file editor is drawn.
  */
 
 import { Loading } from '@ferretry/app/ui';
@@ -37,11 +38,13 @@ import {
   counted,
   draftFromComponent,
   draftProblem,
+  harnessBound,
   KIND_ONE,
   listed,
   profilesWithLayer,
 } from './component-model.ts';
 import { itemHref } from './machine-links.ts';
+import { DeleteToolItem, NewToolItemPage, type SavedAs, toolItemPath } from './tool-item-pages.tsx';
 
 /** The kind in a sentence ("Reading …’s model sets") and as a page title. */
 const KIND_PLURAL: Readonly<Record<ComponentKind, string>> = {
@@ -61,6 +64,9 @@ const KIND_PLURAL_TITLE: Readonly<Record<ComponentKind, string>> = {
   modelSets: 'Model sets',
 };
 
+const HELD = 'Saved. It waits for your confirmation before it is in effect.';
+const DELETE_HELD = 'The delete waits for your confirmation. Until then the item stays in effect.';
+
 type Page =
   | { readonly kind: 'list' }
   | { readonly kind: 'detail'; readonly name: string }
@@ -78,6 +84,7 @@ export function ComponentKindPages({
   online,
   machineNames = new Map(),
   onExit,
+  renderFileEditor,
 }: MachineTabProps & {
   readonly kind: ComponentKind;
   readonly machineNames?: ReadonlyMap<string, string>;
@@ -110,6 +117,7 @@ export function ComponentKindPages({
     client,
     open,
     done,
+    ...(renderFileEditor === undefined ? {} : { renderFileEditor }),
     ...(onExit === undefined ? {} : { onExit }),
   };
   const named = page.kind === 'detail' || page.kind === 'edit' ? page.name : undefined;
@@ -129,7 +137,25 @@ export function ComponentKindPages({
       {page.kind === 'list' ? (
         <ListPage {...shared} />
       ) : page.kind === 'new' ? (
-        <FormPage {...shared} onBack={() => open({ kind: 'list' })} />
+        harnessBound(kind) ? (
+          renderFileEditor === undefined ? null : (
+            <NewToolItemPage
+              client={client}
+              kind={kind}
+              existing={allComponents(catalog)}
+              online={online}
+              renderFileEditor={renderFileEditor}
+              onBack={() => open({ kind: 'list' })}
+              onSaved={(name, as) =>
+                as === 'held'
+                  ? done(HELD, { kind: 'list' })
+                  : done('Saved. Add it to a profile to use it.', { kind: 'detail', name })
+              }
+            />
+          )
+        ) : (
+          <FormPage {...shared} onBack={() => open({ kind: 'list' })} />
+        )
       ) : component === undefined ? (
         <>
           <PageHead title={KIND_PLURAL_TITLE[kind]} onBack={() => open({ kind: 'list' })} />
@@ -146,7 +172,7 @@ export function ComponentKindPages({
   );
 }
 
-interface SharedProps {
+interface SharedProps extends Pick<MachineTabProps, 'renderFileEditor'> {
   readonly kind: ComponentKind;
   readonly onExit?: () => void;
   readonly catalog: AccountCatalog;
@@ -159,7 +185,7 @@ interface SharedProps {
   readonly done: (message: string, next: Page) => void;
 }
 
-function ListPage({ kind, catalog, machineName, machineNames, open, onExit }: SharedProps) {
+function ListPage({ kind, catalog, machineName, machineNames, open, onExit, renderFileEditor }: SharedProps) {
   const list = ofKind(catalog, kind);
   const group = catalog.components.kinds.find(candidate => candidate.kind === kind);
   return (
@@ -170,11 +196,13 @@ function ListPage({ kind, catalog, machineName, machineNames, open, onExit }: Sh
         {...(group ? { sub: group.description } : {})}
         {...(onExit === undefined ? {} : { onBack: onExit })}
       />
-      <div>
-        <Button type="button" variant="primary" data-component-new={kind} onClick={() => open({ kind: 'new' })}>
-          + New {KIND_ONE[kind].toLowerCase()}
-        </Button>
-      </div>
+      {harnessBound(kind) && renderFileEditor === undefined ? null : (
+        <div>
+          <Button type="button" variant="primary" data-component-new={kind} onClick={() => open({ kind: 'new' })}>
+            + New {KIND_ONE[kind].toLowerCase()}
+          </Button>
+        </div>
+      )}
       {list.length === 0 ? (
         <Hint>None saved yet.</Hint>
       ) : (
@@ -228,8 +256,19 @@ function Content({ component }: { component: ComponentView }) {
 }
 
 function DetailPage(props: SharedProps & { component: ComponentView; onBack: () => void }) {
-  const { component, catalog, machineName, machineNames, open, onBack } = props;
+  const { component, catalog, machineName, machineNames, online, client, open, done, onBack, renderFileEditor } = props;
   const [deleting, setDeleting] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [saved, setSaved] = useState<SavedAs | undefined>(undefined);
+  const toolKind = harnessBound(component.kind) ? component.kind : undefined;
+  // Hooks read from a folder, and an item with no tool, have no one file to open.
+  const file =
+    toolKind === undefined ||
+    component.harness === undefined ||
+    (component.detail.kind === 'hooks' && component.detail.directory !== undefined)
+      ? undefined
+      : toolItemPath(component.harness, toolKind, component.name);
+  const writable = toolKind === undefined || (file !== undefined && renderFileEditor !== undefined);
   const layerIn = profilesWithLayer(component.reference, catalog.profiles.profiles);
   return (
     <>
@@ -261,7 +300,18 @@ function DetailPage(props: SharedProps & { component: ComponentView; onBack: () 
           </RowList>
         )}
       </Section>
-      {deleting ? (
+      {!writable ? null : deleting && toolKind !== undefined ? (
+        <DeleteToolItem
+          component={component}
+          kind={toolKind}
+          layerIn={layerIn}
+          machineName={machineName}
+          online={online}
+          client={client}
+          onKeep={() => setDeleting(false)}
+          onDeleted={as => done(as === 'held' ? DELETE_HELD : `Deleted ${component.name}.`, { kind: 'list' })}
+        />
+      ) : deleting ? (
         <DeletePanel {...props} layerIn={layerIn} onKeep={() => setDeleting(false)} />
       ) : (
         <div className="flex flex-wrap gap-2">
@@ -269,7 +319,7 @@ function DetailPage(props: SharedProps & { component: ComponentView; onBack: () 
             type="button"
             variant="primary"
             data-component-edit=""
-            onClick={() => open({ kind: 'edit', name: component.name })}
+            onClick={() => (file === undefined ? open({ kind: 'edit', name: component.name }) : setWriting(true))}
           >
             Edit
           </Button>
@@ -278,6 +328,22 @@ function DetailPage(props: SharedProps & { component: ComponentView; onBack: () 
           </Button>
         </div>
       )}
+      {writing && file !== undefined && renderFileEditor !== undefined
+        ? renderFileEditor({
+            path: file,
+            title: `Edit ${component.name}`,
+            onChanged: setSaved,
+            onClose: () => {
+              setWriting(false);
+              if (saved === undefined) return;
+              setSaved(undefined);
+              done(saved === 'held' ? HELD : 'Saved. New sessions use the new version.', {
+                kind: 'detail',
+                name: component.name,
+              });
+            },
+          })
+        : null}
     </>
   );
 }

@@ -204,6 +204,22 @@ describe('session spend, answered from memory', () => {
     expect(w.reader.readAtOf('never-asked')).toBeUndefined();
   });
 
+  test('says whether a read went to the END of the transcript: not before any read, not while it is paused, yes once it is whole', async () => {
+    const w = new World();
+    w.sizes.set('done', MiB);
+    w.sizes.set('stuck', MiB);
+    expect(w.reader.reachedEndOf('done')).toBe(false);
+    w.stalled = true;
+    w.reader.spend(['stuck']);
+    await w.settle();
+    expect(w.reader.reachedEndOf('stuck')).toBe(false);
+    w.stalled = false;
+    w.reader.spend(['done']);
+    await w.settle();
+    expect(w.spendOf('done')).toMatchObject({ status: 'read' });
+    expect(w.reader.reachedEndOf('done')).toBe(true);
+    expect(w.reader.reachedEndOf('nobody')).toBe(false);
+  });
   test('is the very number the Context view shows for the ferret', async () => {
     const w = new World();
     w.sizes.set('a', 12 * MiB);

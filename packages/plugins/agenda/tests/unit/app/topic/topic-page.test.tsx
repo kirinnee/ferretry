@@ -95,6 +95,8 @@ describe('reading the topic', () => {
 describe('the tabs', () => {
   it('shows the five tabs, opens on Now, and a pick tells the address', async () => {
     const world = topicWorld();
+    // a topic with no pages of its own: the five tabs and nothing else (the pages are tested in topic-pages-tabs.test.tsx)
+    world.topic = topicRead({ topic: { ...topicRead().topic, tabs: [] } });
     const picked: string[] = [];
     const root = await draw(world, { onTab: next => void picked.push(next) });
     expect([...root.querySelectorAll('[role="tab"]')].map(each => each.getAttribute('data-tab'))).toEqual([
@@ -124,11 +126,12 @@ describe('the tabs', () => {
 });
 
 describe('Now', () => {
-  it('draws what is wanted, the context and each tab of the topic', async () => {
+  it("draws what is wanted and the context; the topic's own tabs are pages beside it, never stacked under it (changes the E16 rule that Now stacked every tab)", async () => {
     const root = await draw(topicWorld());
     expect(root.textContent).toContain('The owner reads one topic on one page.');
     expect(root.textContent).toContain('Work wiring E16.');
-    expect(root.querySelector('[data-topic-tab="status"]')?.textContent).toContain('Building.');
+    expect(root.querySelector('[data-topic-tab]')).toBeNull();
+    expect(root.textContent).not.toContain('Building.');
   });
 
   it('leaves out an empty context and says when the topic is archived', async () => {
@@ -169,6 +172,77 @@ describe('Decisions', () => {
     expect(first.querySelector('[data-why]')?.textContent).toBe('Recommended: Yes. It is cheaper.');
     expect([...first.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Yes', 'No', 'Later']);
     expect(first.querySelector('button[data-recommended]')?.textContent).toBe('Yes');
+  });
+
+  it('draws a held change with one Open in Settings and no answers, and keeps the answers of any other agenda', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2), summary(3)] });
+    world.agendas = { A2: openAgenda(2), A3: openAgenda(3) };
+    world.asks = { A2: { raiser: 'kernel', raiseKey: 'config-held:0a1b2c' }, A3: { raiser: 'board' } };
+    const root = await draw(world, { tab: 'decisions' });
+    const held = root.querySelector('[data-agenda="A2"]') as HTMLElement;
+    expect([...held.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Open in Settings']);
+    expect(held.querySelector('[data-why]')).toBeNull();
+    const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
+    expect([...other.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Yes', 'No', 'Later']);
+  });
+
+  it('does not offer a yes that needs a typed word: it links the page that has the field, and keeps the other answers', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2)] });
+    world.agendas = { A2: openAgenda(2, { request: { match: { yes: 'yes', text: 'garden-plan' } } }) };
+    const root = await draw(world, { tab: 'decisions' });
+    const item = root.querySelector('[data-agenda="A2"]') as HTMLElement;
+    expect([...item.querySelectorAll('button')].map(each => each.textContent)).toEqual(['No', 'Later']);
+    expect(item.querySelector('[data-needs-word]')?.textContent).toBe('“Yes” needs a word typed first. Open it');
+    await click(item, '[data-open-page]');
+    expect(window.location.pathname).toContain('agenda');
+    expect(world.asked.some(each => each.route === 'POST /v1/agendas/:id/answer')).toBe(false);
+  });
+
+  it('never sends Change on the Board’s plan question from a row: it says Change needs words and links the item; other raisers keep their answers', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2), summary(3)] });
+    const options = [
+      { id: 'approve', label: 'Approve' },
+      { id: 'change', label: 'Change' },
+      { id: 'not-now', label: 'Not now' },
+    ];
+    const plan = { type: 'choice', options, recommended: 'approve', why: 'It is right.' } as never;
+    world.agendas = { A2: openAgenda(2, { action: plan }), A3: openAgenda(3, { action: plan }) };
+    world.asks = { A2: { raiser: 'board', raiseKey: 'board.spec:F1:v1' }, A3: { raiser: 'mcp' } };
+    const root = await draw(world, { tab: 'decisions' });
+    const board = root.querySelector('[data-agenda="A2"]') as HTMLElement;
+    expect([...board.querySelectorAll('button')].map(each => each.textContent)).toEqual([
+      'Approve',
+      'Not now',
+      'Later',
+    ]);
+    expect(board.querySelector('[data-needs-words]')?.textContent).toBe('“Change” needs your words. Open it');
+    const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
+    expect([...other.querySelectorAll('button')].map(each => each.textContent)).toEqual([
+      'Approve',
+      'Change',
+      'Not now',
+      'Later',
+    ]);
+    expect(other.querySelector('[data-needs-words]')).toBeNull();
+    await click(board, '[data-open-page]');
+    expect(world.asked.some(each => each.route === 'POST /v1/agendas/:id/answer')).toBe(false);
+  });
+
+  it('offers no answer while it cannot tell who asks, and offers them once Try again has read it', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2)] });
+    world.agendas = { A2: openAgenda(2) };
+    world.asks = { A2: null };
+    const root = await draw(world, { tab: 'decisions' });
+    const labels = () => [...root.querySelectorAll('[data-agenda="A2"] button')].map(each => each.textContent);
+    expect(labels()).toEqual(['Try again']);
+    world.asks = { A2: { raiser: 'board' } };
+    await click(root, { text: 'Try again' });
+    await spin();
+    expect(labels()).toEqual(['Yes', 'No', 'Later']);
   });
 
   it('sends the pressed option with the etag it read, says Sent and reads the topic again', async () => {

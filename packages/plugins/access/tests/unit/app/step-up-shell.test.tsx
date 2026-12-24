@@ -9,6 +9,7 @@ import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { CODE_PUBLICATION_REFUSAL } from '../../../../registry/contract/wire/shared-registry-owner.ts';
 import { currentInlineUnlock } from '../../../app/lib/inline-passkey-offer.ts';
+import { holdPasskeySkips } from '../../../app/lib/passkey-skipped.ts';
 import { StepUpGate } from '../../../app/lib/step-up-gate.ts';
 import { daemonConnection, toBase64Url } from '../../../app/shell-grants.ts';
 import { accessPasskey, PASSKEY_UNREACHABLE, passkeyNeed } from '../../../app/step-up-shell.tsx';
@@ -67,7 +68,11 @@ function accessClient(routes: string[], options: unknown[]): Pick<PluginClient, 
   };
 }
 
-function harness(daemons: readonly PairedDaemon[] = [ONE, TWO, STUDIO], reachable = true) {
+function harness(
+  daemons: readonly PairedDaemon[] = [ONE, TWO, STUDIO],
+  reachable = true,
+  test?: { readonly skips: (daemon: string) => boolean },
+) {
   const routes: string[] = [];
   const options: unknown[] = [];
   let sheets = 0;
@@ -76,6 +81,7 @@ function harness(daemons: readonly PairedDaemon[] = [ONE, TWO, STUDIO], reachabl
     client: () => (reachable ? (accessClient(routes, options) as never) : undefined),
     daemons: { snapshot: () => snapshot, subscribe: () => () => {} },
     origin: 'https://app.example',
+    ...(test === undefined ? {} : { testMachines: { ...test, subscribe: () => () => {} } }),
     credentials: {
       create: async () => null,
       get: async () => {
@@ -595,6 +601,23 @@ describe('asking before a press', () => {
       expect(dialogs(view.container)).toHaveLength(1);
     } finally {
       await view.unmount();
+    }
+  });
+
+  it('a machine that asks no passkey answers a held change’s ask with yes, with no prompt and no ceremony', async () => {
+    const { provision, routes, sheets } = harness([ONE], true, { skips: daemon => daemon === ONE.daemon });
+    const view = await mount(<provision.Prompts />);
+    try {
+      expect(await provision.handler.ask(ONE, { actId: 'loosen-config', act: 'put the change into effect' })).toBe(
+        true,
+      );
+      await settle();
+      expect(dialogs(view.container)).toHaveLength(0);
+      expect(routes).toEqual([]);
+      expect(sheets()).toBe(0);
+    } finally {
+      await view.unmount();
+      holdPasskeySkips(undefined);
     }
   });
 

@@ -14,9 +14,12 @@ import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { PauseRow } from './pause-row.tsx';
+import { ShortWordsRow } from './short-words-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { EngineSmallPrint } from './small-print.tsx';
+import { speechMemory } from './memory-line.ts';
+import { switchLabel } from './switch-label.ts';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
 import { type HearItProps, ReplyVoiceRow, type ReplyVoiceState, useReplyVoice } from './reply-voice.tsx';
 import type { SpeedupClientFactory } from '../speedups/key-row.tsx';
@@ -30,6 +33,7 @@ import {
 } from './voice-engine-api.ts';
 import { useInstallPoll } from './use-install-poll.ts';
 import { useEngineFileWatch } from './use-engine-file-watch.ts';
+import { NO_ANSWER_WORDS, TalkPointer, VOICE_READ_WAIT_MS, VoiceModeUnread } from './voice-mode-unread.tsx';
 import './voice-settings.css';
 
 /** Megabytes as people count them (1,000,000 bytes), the way the download size is quoted. */
@@ -79,19 +83,10 @@ interface VoiceModePanelProps {
   readonly onChoose: (pick: VoiceGoogleChoice) => void;
   readonly reply: ReplyVoiceState;
   readonly source: ReplyVoiceSourceState;
+  /** The machine's client, once it answered: what the rows kept in voice.yaml are read and saved through. */
+  readonly client: VoiceEngineClient | null;
   readonly connection: DaemonConnection;
   readonly createClient: SpeedupClientFactory;
-}
-
-/** The one pointer to where voice mode starts: the Talk button under any chat's message box. */
-function TalkPointer() {
-  return (
-    <li className="fy-vs-body">
-      <p className="fy-vs-note text-fg" data-voice-talk-pointer="">
-        Start voice mode with the Talk button under any chat's message box.
-      </p>
-    </li>
-  );
 }
 
 function VoiceModePanel({
@@ -100,6 +95,7 @@ function VoiceModePanel({
   hear,
   reply,
   source,
+  client,
   connection,
   createClient,
   busy,
@@ -112,6 +108,7 @@ function VoiceModePanel({
   onChoose,
 }: VoiceModePanelProps) {
   const percent = view.sizeBytes === 0 ? 0 : Math.min(100, Math.round((view.doneBytes / view.sizeBytes) * 100));
+  const memory = speechMemory(view);
   return (
     <SettingGroup label="Voice mode">
       <TalkPointer />
@@ -127,15 +124,9 @@ function VoiceModePanel({
               Voice mode listens and replies hands-free. Your voice goes only to {view.machine}, encrypted end to end,
               and is turned into words there.
             </p>
-            <p
-              className="m-0"
-              data-voice-engine-memory={view.choice?.selected === 'google-small' ? 'small' : 'default'}
-            >
-              Installing downloads {megabytes(view.sizeBytes)} once, and{' '}
-              {view.choice?.selected === 'google-small'
-                ? 'its transcriber measured about 440 MiB of memory (voice detection runs beside it and is not in that figure)'
-                : 'uses up to about 1.8 GB of memory'}{' '}
-              only while you are talking: it lets go of it after 10 idle minutes.
+            <p className="m-0" data-voice-engine-memory={memory.of}>
+              Installing downloads {megabytes(view.sizeBytes)} once, and {memory.words} only while you are talking: it
+              lets go of it after 10 idle minutes.
             </p>
             {view.speaker !== undefined && (
               <p className="m-0" data-voice-engine-speaker-size="">
@@ -218,7 +209,8 @@ function VoiceModePanel({
                 disabled={busy}
                 onClick={onInstall}
               >
-                <Zap size={14} aria-hidden="true" /> Switch to the fast engine ({megabytes(view.runtime.upgradeBytes)})
+                <Zap size={14} aria-hidden="true" />{' '}
+                {switchLabel(view.runtime.kind, megabytes(view.runtime.upgradeBytes))}
               </button>
             )}
             {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (
@@ -250,6 +242,7 @@ function VoiceModePanel({
         hear={hear}
       />
       <PauseRow />
+      <ShortWordsRow client={client} />
       <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
     </SettingGroup>
   );
@@ -265,8 +258,17 @@ export function VoiceModeSettings({
   createClient: injected,
   talk,
   hear,
+  readWaitMs = VOICE_READ_WAIT_MS,
+  away = false,
+  backSignal = 0,
 }: {
   readonly connection: DaemonConnection;
+  /** How long the first read may take before the page says the machine did not answer (a suite shortens it). */
+  readonly readWaitMs?: number | undefined;
+  /** The machine is away (the page's own line says so): no loader turns, no wait runs out, and no Try again stands beside that line's way out. */
+  readonly away?: boolean | undefined;
+  /** Goes up on each step from away to back: what was read stays and is read again behind it; nothing read yet starts over. */
+  readonly backSignal?: number | undefined;
   readonly createClient?: VoiceEngineClientFactory | undefined;
   /** A suite's own socket and microphone for Talk to test; the page uses the shell's client and the real microphone. */
   readonly talk?: Pick<TalkToTestProps, 'client' | 'createMic' | 'limitMs'> | undefined;
@@ -279,27 +281,51 @@ export function VoiceModeSettings({
   const [view, setView] = useState<VoiceEngineView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const reply = useReplyVoice(client);
   const source = useReplyVoiceSource(client);
+  const awayNow = useRef(away);
+  awayNow.current = away;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is only the key of Try again: a new number reads the machine once more.
   useEffect(() => {
     let current = true;
     setClient(null);
     setView(null);
+    setError(null);
+    // A machine that is away never answers: the wait ends in a sentence and a way to ask again, never in a wheel that turns for ever.
+    const giveUp = setTimeout(() => {
+      if (current && !awayNow.current) setError(NO_ANSWER_WORDS);
+    }, readWaitMs);
     void createClient(connection)
       .then(async next => {
         const read = await readVoiceEngine(next);
         if (!current) return;
+        clearTimeout(giveUp);
         setClient(next);
         setView(read);
+        setError(now => (now === NO_ANSWER_WORDS ? null : now));
       })
       .catch(cause => {
-        if (current) setError(`This browser could not read the speech engine: ${reason(cause)}`);
+        if (!current) return;
+        clearTimeout(giveUp);
+        setError(`This browser could not read the speech engine: ${reason(cause)}`);
       });
     return () => {
       current = false;
+      clearTimeout(giveUp);
     };
-  }, [connection, createClient]);
+  }, [connection, createClient, attempt, readWaitMs]);
+
+  // The machine is back after being away: what was read stays on screen and is read again BEHIND it (a failed re-read leaves it);
+  // nothing read yet starts over under the loader.
+  const seenBack = useRef(backSignal);
+  useEffect(() => {
+    if (backSignal === seenBack.current) return;
+    seenBack.current = backSignal;
+    if (client === null || view === null) setAttempt(n => n + 1);
+    else void readVoiceEngine(client).then(setView, () => undefined);
+  }, [backSignal, client, view]);
 
   // Talk's "Open voice settings" lands here with the row's id in the address: the row is drawn once the machine answered, then focused.
   const drawn = view !== null || error !== null;
@@ -344,19 +370,7 @@ export function VoiceModeSettings({
     [client],
   );
 
-  if (view === null)
-    return error === null ? null : (
-      <SettingGroup label="Voice mode">
-        <TalkPointer />
-        <li className="fy-vs-body">
-          <p role="alert" className="fy-vs-note" data-tone="warn">
-            {error}
-          </p>
-        </li>
-        <PauseRow />
-        <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
-      </SettingGroup>
-    );
+  if (view === null) return <VoiceModeUnread error={error} away={away} onRetry={() => setAttempt(n => n + 1)} />;
   return (
     <VoiceModePanel
       view={view}
@@ -364,6 +378,7 @@ export function VoiceModeSettings({
       hear={hear}
       reply={reply}
       source={source}
+      client={client}
       connection={connection}
       createClient={createClient as SpeedupClientFactory}
       busy={busy}

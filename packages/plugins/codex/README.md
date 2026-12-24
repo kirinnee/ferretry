@@ -7,11 +7,11 @@ The Codex harness: it launches `codex` for a ferret, reads its rollout as the tr
 A new Codex conversation follows its runtime's `channel`. Resumes and revives use Normal with the current permission policy; see
 [docs/reply-streaming.md](../../../docs/reply-streaming.md).
 
-| Channel    | What the pane runs                                                                                                                                                                                       |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default`  | The protocol route while Live replies is on; the plain TUI while it is off.                                                                                                                              |
-| `typed`    | `codex …` (the plain TUI, its server inside it). Explicit Normal, regardless of Live replies.                                                                                                            |
-| `protocol` | On a new conversation, `sh -c` starts `codex app-server --listen unix://<home>/fy/app.sock -c …`, waits for the socket, and supervises `codex --remote unix://<home>/fy/app.sock …`. Resumes use Normal. |
+| Channel    | What the pane runs                                                                                                                                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`  | The protocol route while Live replies is on; the plain TUI while it is off.                                                                                                                                             |
+| `typed`    | `codex …` (the plain TUI, its server inside it). Explicit Normal, regardless of Live replies.                                                                                                                           |
+| `protocol` | On a new conversation, `sh <home>/fy-pane.sh` starts `codex app-server --listen unix://<home>/fy/app.sock -c …`, waits for the socket, and supervises `codex --remote unix://<home>/fy/app.sock …`. Resumes use Normal. |
 
 - One launch builder (`daemon/lib/launch.ts`); the protocol launch (`daemon/lib/app-server/launch.ts`) only wraps its argv.
   The server takes separate and attached `-c` overrides; workspace flags move off the remote TUI and merge with the correlation root on the server.
@@ -35,6 +35,7 @@ A new Codex conversation follows its runtime's `channel`. Resumes and revives us
   It accepts a proved turn-started event before the separate active-status notification. The shared harness Stop action
   still sends Escape; no core harness or facade hook changes in this step.
 - Resumes and revives fall back to Normal, even for explicit Live. Codex 0.174 refuses permission overrides on a resumed remote TUI and restores saved permissions ahead of server startup config. The Normal TUI receives current explicit permission flags; its launch record says `typed`.
+- **Which `fy` a ferret's command finds.** Where another program called `fy` lies in a usual place (`daemon/adapters/another-fy.ts`: file looks only), Codex's snapshot of the person's `.zshrc` would put it first, so the launch sets `shell_environment_policy.set.PATH`, which Codex replays after the snapshot, to a folder in the ferret's home (two small `apply_patch` files that call the started Codex with its hidden `--codex-run-as-apply-patch` argument; `daemon/lib/pane-path.ts`) followed by the pane's `PATH`. Elsewhere the launch is unchanged, a PATH named in the chosen settings wins, and one log line says whether it pinned. A person's own PATH in a project's `.codex/config.toml` loses to the pin, because the pin is a command-line override. A patch over one command argument (about 128 KiB on Linux) is refused with "this patch is longer than 128 KiB, send it in smaller parts". A sandboxed ferret is pinned only when `codex-resources/bwrap` lies beside the Codex program, because Codex looks for its sandbox helper on the PATH of the command.
 
 ## Measured
 

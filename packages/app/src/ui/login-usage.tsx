@@ -9,7 +9,7 @@
 import type { ReactNode } from 'react';
 import './login-usage.css';
 
-/** One window of a login: how much is left, in percent, and when it is full again ("full in 1 h 40 min", "full Sat"). */
+/** One window of a login: how much is left, in percent, and when it refills ("refills in 1 h 40 min", "refills Sat"; never "full in", which reads as "used up in"). */
 export interface UsageWindow {
   readonly left: number;
   readonly resets?: string;
@@ -57,7 +57,7 @@ export interface LoginUsageProps {
   readonly week?: UsageWindow;
   /** A row in a list: ONE number, the window that runs out first. Both windows belong on the login's own page. */
   readonly tightest?: boolean;
-  /** Money where a login counts in money: "$102.82 left". */
+  /** Money where a login counts in money: "$12.40 left". */
   readonly money?: string;
   /** Said when nothing was measured: "no usage data". */
   readonly note?: string;

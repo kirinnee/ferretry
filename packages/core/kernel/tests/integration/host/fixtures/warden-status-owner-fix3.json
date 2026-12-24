@@ -159,6 +159,7 @@
     },
     "jevChecks": [],
     "notices": [],
+    "ferretNotices": [],
     "failover": {
       "policy": "fallback",
       "failureThreshold": 2,
@@ -819,6 +820,7 @@
       }
     ],
     "notices": [],
+    "ferretNotices": [],
     "failover": {
       "policy": "fallback",
       "failureThreshold": 2,

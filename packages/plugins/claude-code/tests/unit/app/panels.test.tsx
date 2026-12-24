@@ -3,7 +3,7 @@
  * panel reads what the ferret is stopped on through the prompt route, draws its card for a recorded request, answers
  * through the existing POST, and draws nothing for a ferret that is stopped on nothing. Fixed fake data only.
  */
-import { harnessPromptCardsOf } from '@ferretry/app';
+import { harnessPromptCardsOf, reportHarnessPromptCard } from '@ferretry/app';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
@@ -253,6 +253,30 @@ describe('the harness-dialog panel', () => {
     expect(card.textContent).toContain('could not be read safely');
     expect(card.textContent).toContain('answer it at the terminal');
     expect(card.textContent).not.toContain('is gone');
+  });
+
+  it('stands back for the sign-in card on “your sign-in ended”, still covering its ask, and for no other dialog', async () => {
+    const line = { kind: 'login-ended', title: 'Login expired', options: [], selected: undefined, escape: 'dismiss' };
+    const ended = { ...DIALOG, ...line };
+    const client = daemon([{ turnState: 'needs-input', dialog: ended }]);
+    const root = await draw(client, 'harness-dialog');
+    expect(root.querySelector('[data-dialog-kind="login-ended"]')).not.toBeNull();
+
+    let gone = (): void => undefined;
+    await interact(() => {
+      gone = reportHarnessPromptCard(FERRET, 'login', 'sign-in');
+    });
+    expect(root.textContent).toBe('');
+    expect(harnessPromptCardsOf(FERRET).map(card => card.kind)).toEqual(['dialog', 'login']);
+
+    await interact(() => gone());
+    expect(root.querySelector('[data-dialog-kind="login-ended"]')).not.toBeNull();
+    await view?.unmount();
+
+    const leave = reportHarnessPromptCard(FERRET, 'login', 'sign-in');
+    const other = await draw(daemon([{ turnState: 'needs-input', dialog: DIALOG }]), 'harness-dialog');
+    expect(other.querySelector('[data-dialog-kind="directory-trust"]')).not.toBeNull();
+    leave();
   });
 
   it('draws nothing for a ferret stopped on nothing, and nothing for a permission request', async () => {

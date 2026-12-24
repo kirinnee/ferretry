@@ -16,7 +16,7 @@ import { fragment } from '../kit.ts';
 
 export default fragment({
   ui: {
-    // Today these live in Settings › Machines › Sign-ins; the quota readout sits in the shell's status area.
+    // Today these live in Settings › Machines › Sign-ins; What is left and the signed-out lines sit on a computer's first page.
     panels: [
       panel('settings', { id: 'sign-ins', order: 10 }),
       panel('settings', { id: 'add-login', order: 11 }),
@@ -24,7 +24,12 @@ export default fragment({
       panel('settings', { id: 'codex-login', order: 13 }),
       panel('settings', { id: 'token-login', order: 14 }),
       panel('settings', { id: 'local-models', order: 14 }),
-      panel('daemon.status', { id: 'quota-readout', order: 30 }),
+      panel('home.left', { id: 'left', order: 10 }),
+      panel('home.needs', { id: 'signed-out', order: 20 }),
+      panel('home.needs', { id: 'paused', order: 25 }),
+      // The sign-in a chat's own ferret waits for, above its message box: after Claude Code's cards (20, 30), before the agenda line
+      // (40) and the open asks (41). Conversation owns the slot; Logins imports nothing of it.
+      panel('conversation.above-composer', { id: 'ferret-sign-in', order: 35 }),
       // A harness's own first-run "Sign in" page offers one slot each (r10 O7/O10); the sign-in drawn there is Logins'.
       panel(CLAUDE_CODE_SIGN_IN_SLOT, { id: 'claude-code-sign-in', order: 10 }),
       panel(CODEX_SIGN_IN_SLOT, { id: 'codex-sign-in', order: 10 }),

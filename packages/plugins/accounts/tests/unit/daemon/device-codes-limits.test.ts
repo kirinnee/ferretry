@@ -150,15 +150,6 @@ describe('the open asks are read a page at a time', () => {
     };
   };
 
-  it('follows the cursor to the next page and keeps only the device-code asks', async () => {
-    const { reads, seen } = paged();
-
-    const found = await new DeviceCodeAsksAdapter(reads).open();
-
-    should(found).eql([{ id: 'one' }, { id: 'two' }]);
-    should(seen).eql([undefined, 'second']);
-  });
-
   it('follows the cursor to the next page and keeps only the grant cards', async () => {
     const { reads, seen } = paged();
     const shown = {

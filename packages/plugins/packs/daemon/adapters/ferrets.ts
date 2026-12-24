@@ -30,12 +30,17 @@ export class PackFerrets {
     return await packEligibleInLineage(ferret, async id => await this.ferrets().get(id as FerretId));
   }
 
-  async parent(id: string): Promise<ParentFacts | undefined> {
+  async parent(id: string, candidate?: string): Promise<ParentFacts | undefined> {
     const ferrets = this.ferrets();
     const summary = await ferrets.get(id as FerretId);
     if (summary === undefined) return undefined;
     const [depth, children] = await Promise.all([this.depth(id), ferrets.list({ parent: id as FerretId })]);
-    return { id, interactive: isInteractive(summary), depth, runningChildren: runningChildCount(id, children) };
+    // Ferrets restores the queue words only while re-deciding a released start. It already occupies a slot, so count
+    // every OTHER child. A fresh candidate has no queued record; its parent's count stays exactly as it was.
+    const others = children.filter(
+      child => child.id !== candidate || child.state !== 'starting' || child.waiting === undefined,
+    );
+    return { id, interactive: isInteractive(summary), depth, runningChildren: runningChildCount(id, others) };
   }
 
   /** The hidden builder ferret: started under its own pack id in a Ferretry folder, never in a project. */

@@ -4,8 +4,8 @@
  * ferret's Actions menu; the menu is Ferrets', so the row is this panel now, with the same form and words.
  *
  * The value is a launch setting, so a change reaches a running ferret at its next launch; the daemon's own `note`
- * says so and is shown in a status line. The form opens on what a launch would use now (the daemon's answer), so a
- * ferret that follows its login's default shows that default rather than a guess.
+ * says so and is shown in a status line. The form opens on the ferret's own size. Without one nobody here knows what its
+ * runtime sets, so no choice is marked and the daemon's sentence says it: Auto is never shown as chosen when it may not be.
  */
 
 import { controlState, useViewPlace } from '@ferretry/app';
@@ -17,6 +17,13 @@ import { type CompactAt, describeCompactAt, type FerretCompactAt } from '../../c
 import { useConversationClient } from '../client.ts';
 import { getFerretCompactAt, patchFerretCompactAt } from './compact-at-api.ts';
 import { CompactAtForm, type CompactAtFormHost } from './compact-at-form.tsx';
+
+/** Why the ferret's own size is not used, when the daemon says that it runs on Auto all the same. */
+const unusedOf = (read: FerretCompactAt): string | undefined =>
+  typeof read.own === 'number' && read.effective === 'auto' ? read.note : undefined;
+
+/** Whether what a launch would use is not known: no size of its own, and the answer names no other. */
+const unknownOf = (read: FerretCompactAt): boolean => read.own === undefined && read.effective === 'auto';
 
 /** The route a save sends: what this device may do with it is the panel's whole authority. */
 const COMPACT_AT_ROUTE = 'PATCH /v1/ferrets/:ferretId/compact-at';
@@ -63,11 +70,14 @@ function CompactAtControl({
   const [note, setNote] = useState<string | null>(null);
   // The ferret's own value as last answered or saved; `undefined` while unread or when it follows the default.
   const [own, setOwn] = useState<CompactAt | undefined>(undefined);
+  const [unused, setUnused] = useState(false);
   useEffect(() => {
     let live = true;
     getFerretCompactAt(client, ferretId).then(
       read => {
-        if (live) setOwn(read.own);
+        if (!live) return;
+        setOwn(read.own);
+        setUnused(unusedOf(read) !== undefined);
       },
       () => undefined,
     );
@@ -76,6 +86,10 @@ function CompactAtControl({
     };
   }, [client, ferretId]);
 
+  const saved = (value: CompactAt): void => {
+    setOwn(value);
+    setUnused(false);
+  };
   const host: CompactAtFormHost = { close: () => setOpen(false), notify: setNote };
   return (
     <div className="fy-toolbar-panel" data-compact-at-panel="">
@@ -90,11 +104,13 @@ function CompactAtControl({
       >
         <Gauge aria-hidden="true" size={14} />
         <span>Compact memory at…</span>
-        <span className="text-muted">{own === undefined ? 'Default' : describeCompactAt(own)}</span>
+        <span className="text-muted">
+          {own === undefined ? 'Default' : `${describeCompactAt(own)}${unused ? ' (not used)' : ''}`}
+        </span>
       </button>
       {open ? (
         <fieldset className="kt-panel fy-action-form m-0 min-w-0" id={formId} aria-label="Compact memory at">
-          <CompactAtLoader client={client} host={host} own={own} onSaved={setOwn} ferretId={ferretId} press={press} />
+          <CompactAtLoader client={client} host={host} own={own} onSaved={saved} ferretId={ferretId} press={press} />
         </fieldset>
       ) : null}
       {note === null ? null : (
@@ -115,6 +131,9 @@ function CompactAtControl({
     </div>
   );
 }
+
+/** What the form says when the setting could not be read: a choice made there is saved all the same. */
+const NOT_READ = 'The current setting could not be read. You can still choose one.';
 
 /** What a save says when the person dismissed the machine's unlock, so nothing was sent. */
 const NOT_UNLOCKED = 'Nothing was changed: this machine wants your passkey first.';
@@ -149,10 +168,13 @@ export function CompactAtLoader({
   }, [client, ferretId]);
 
   if (reading === 'pending') return <Loading compact kind="page" label="Reading the current setting…" />;
+  const unknown = reading === 'unavailable' || unknownOf(reading);
+  const standing = reading === 'unavailable' ? NOT_READ : unknown ? reading.note : unusedOf(reading);
   return (
     <CompactAtForm
       current={reading === 'unavailable' ? own : reading.own}
-      following={reading === 'unavailable' ? 'auto' : reading.effective}
+      following={unknown ? undefined : reading.effective}
+      {...(standing === undefined ? {} : { standing })}
       host={host}
       save={async wanted => {
         const result = await press(() => patchFerretCompactAt(client, ferretId, wanted));

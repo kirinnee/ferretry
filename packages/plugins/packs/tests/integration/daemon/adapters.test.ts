@@ -15,6 +15,7 @@ import { instantFromEpochMs } from '@ferretry/std';
 import should from 'should';
 import { PACK_CLEAN_UP_PACK } from '../../../contract/index.ts';
 import { PackFerrets } from '../../../daemon/adapters/ferrets.ts';
+import { startDecision } from '../../../daemon/lib/hooks.ts';
 import { FleetFacts } from '../../../daemon/adapters/fleet-facts.ts';
 import { RuntimeLaunchProbe } from '../../../daemon/adapters/launch-probe.ts';
 import { StateReplacedRouting } from '../../../daemon/adapters/replaced.ts';
@@ -159,6 +160,34 @@ describe('Pack mode’s view of Ferrets', () => {
     should(await view.parent('lead')).deepEqual({ id: 'lead', interactive: true, depth: 0, runningChildren: 1 });
     should(await view.parent('grandchild')).containDeep({ id: 'grandchild', interactive: false, depth: 2 });
     should(await view.parent('missing')).be.undefined();
+  });
+
+  it('should exclude only a queued candidate on re-decision, keeping other starting children and fresh full-width refusals', async () => {
+    const { ferrets, view } = world();
+    const limits = { maxDepth: 2, interactiveChildren: 1, autoChildren: 1 };
+    ferrets.add({
+      id: ferretId('child'),
+      parent: ferretId('lead'),
+      role: 'helper',
+      state: 'starting',
+      waiting: { since: at('2026-10-18T08:00:00Z'), condition: 'waiting for memory: you are next' },
+    });
+    should(startDecision(await view.parent('lead', 'child'), limits)).deepEqual({ allow: true });
+    // A fresh candidate has no waiting record, and the existing queued child still fills the parent's width.
+    should(startDecision(await view.parent('lead', 'fresh'), limits).allow).equal(false);
+    ferrets.add({ id: ferretId('another'), parent: ferretId('lead'), role: 'helper', state: 'starting' });
+    should((await view.parent('lead', 'child'))?.runningChildren).equal(1);
+    should(startDecision(await view.parent('lead', 'child'), limits).allow).equal(false);
+    // A candidate with no queue mark, or one already running, is never subtracted.
+    should((await view.parent('lead', 'another'))?.runningChildren).equal(2);
+    ferrets.add({
+      id: ferretId('child'),
+      parent: ferretId('lead'),
+      role: 'helper',
+      state: 'working',
+      waiting: { since: at('2026-10-18T08:00:00Z'), condition: 'waiting for a reply' },
+    });
+    should((await view.parent('lead', 'child'))?.runningChildren).equal(2);
   });
 
   it('should start the hidden builder under its own pack, in the folder it was given, and name it', async () => {
@@ -417,6 +446,25 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
     ]);
   });
 
+  it('should carry the zone a device really reported, and none from Usage off or a Usage without it', async () => {
+    const read = async (usage: (() => unknown) | undefined) =>
+      (
+        await new FleetFacts(
+          () => withRegistry(runtimes(), [view('main-runtime')]),
+          () => undefined,
+          usage as never,
+          () => '2026-10-18T08:00:00Z',
+        ).facts()
+      ).reportedZone;
+
+    should(await read(() => ({ paneLimits: async () => [], reportedTimeZone: () => 'America/Los_Angeles' }))).equal(
+      'America/Los_Angeles',
+    );
+    should(await read(() => ({ paneLimits: async () => [], reportedTimeZone: () => undefined }))).be.undefined();
+    should(await read(() => ({ paneLimits: async () => [] }))).be.undefined();
+    should(await read(() => undefined)).be.undefined();
+  });
+
   it('should let the live ferrets’ own limit win for the login it names, and read a ferret feed that cannot answer as nothing known', async () => {
     const usage = {
       paneLimits: async () => [{ login: 'main', notice: 'usage limit', spend: false }] as never,
@@ -461,6 +509,7 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
       unlaunchable: {},
       paneLimits: new Map(),
       now: '2026-10-18T08:00:00Z',
+      reportedZone: undefined,
     });
   });
 });

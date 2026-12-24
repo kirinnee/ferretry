@@ -18,6 +18,43 @@ export interface BudgetEdit {
   readonly clear?: boolean;
 }
 
+/** Said (stderr, exit 1) to a ferret that asks for a change: a budget is the owner's, and nothing was sent. */
+export const OWNER_ONLY_WORDS =
+  'Only the owner can change a budget. Nothing was changed.\nAsk the owner to run the same command, or to change it in Settings.';
+
+/**
+ * Said when `GET /v1/usage/budgets` answers in a shape of neither view (a daemon of another version). The FIRST read adds
+ * "Nothing was changed." ({@link UNREADABLE_FIRST_READ_WORDS}); a read again after a 409 never does: a save may have been made.
+ */
+export const UNREADABLE_WORDS =
+  "fy could not read the budgets: the daemon's answer is not one this fy understands (is the daemon a different version, or does usage.yaml name a login id longer than 64 characters?).";
+
+/** The first read found nothing it could use, so nothing was sent. */
+export const UNREADABLE_FIRST_READ_WORDS = `${UNREADABLE_WORDS} Nothing was changed.`;
+
+/**
+ * What a FERRET may be told about one login, from its own view (`{budgets:[{login, paused}]}`): paused or not, and for a login
+ * that is not in the view only what a ferret can see. Never an amount, a limit or "no budget" (it cannot know).
+ */
+export function ferretLoginWords(
+  id: string,
+  view: { readonly budgets: readonly { readonly login: string; readonly paused: boolean }[] },
+): string {
+  const seen = view.budgets.find(entry => entry.login === id);
+  return seen === undefined
+    ? `${id}: nothing to say here. A ferret can see only the budgeted logins its own ferrets run on.`
+    : `${id}: ${seen.paused ? 'paused' : 'not paused'}. A ferret sees only whether a login is paused; its limits are the owner's.`;
+}
+
+/** The same facts for `--json`: nothing is invented for what a ferret cannot know. */
+export const ferretLoginFacts = (
+  id: string,
+  view: { readonly budgets: readonly { readonly login: string; readonly paused: boolean }[] },
+): { readonly login: string; readonly seen: boolean; readonly paused?: boolean } => {
+  const seen = view.budgets.find(entry => entry.login === id);
+  return seen === undefined ? { login: id, seen: false } : { login: id, seen: true, paused: seen.paused };
+};
+
 /** A refusal said in a sentence the verb prints. */
 export class BudgetEditError extends Error {}
 

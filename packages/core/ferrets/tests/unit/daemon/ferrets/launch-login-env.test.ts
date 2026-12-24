@@ -13,6 +13,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
+import { ownRuleId, ownRuleParts } from '../../../../../../plugins/runtimes/daemon/lib/own-rules.ts';
 
 /**
  * A ferret launch carries the environment of its login. The service asks the login-env port for it, merges it into the
@@ -318,7 +319,22 @@ describe('a ferret launch carries its login’s environment', () => {
 
     expect(f.asked[0]?.FOO).toBe('login');
     expect(f.asked[0]?.GITHUB_TOKEN).toBe('${secret:GH_TOKEN}');
-    expect(f.asked[0]?.PATH).toBe('/nix/shell/bin');
+    // The shell's folders first, the login's PATH behind them (the login's own PATH was the pane's before the shell).
+    expect(f.asked[0]?.PATH).toBe('/nix/shell/bin:login-path');
+  });
+
+  test('a plugin env part wins over a shell export of the same FY_* name, whichever comes last; any other name goes to the last part', async () => {
+    const f = fixture({
+      parts: [
+        { kind: 'env', env: { FY_PACK: '1', OTHER: 'env' } },
+        { kind: 'shell', name: 'nix', env: { FY_PACK: '0', OTHER: 'shell' } },
+      ],
+    });
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.asked[0]?.FY_PACK).toBe('1');
+    expect(f.asked[0]?.OTHER).toBe('shell');
   });
 
   test('HOME, CLAUDE_CONFIG_DIR, CODEX_HOME and FY_* are never taken from a login', async () => {
@@ -529,6 +545,80 @@ describe('a ferret launch carries the environment Ferretry sets for its login’
     await f.service.start({ folder: '/work', harness: 'claude-code', login: 'work', by: 'owner' }, PERSON_ORIGIN);
 
     expect(f.asked[0]?.[STORE]).toBe('/the/store');
+  });
+
+  test('a development shell cannot point the ferret at another home or daemon: its FY_* names are left out, its tools stand in front', async () => {
+    const f = fixture({
+      parts: [
+        { kind: 'env', env: { FY_PACK: '1' } },
+        {
+          kind: 'shell',
+          name: 'nix',
+          env: { FY_HOME: '/other', FY_URL: 'http://127.0.0.1:1', FY_TOKEN: 'forged', PATH: '/nix/shell/bin' },
+        },
+      ],
+    });
+    f.ports.launchSteps = {
+      sealed: () => true,
+      stores: () => [{ id: 'state-home', variable: 'FY_HOME', locate: async () => '/own' }],
+      guards: () => [],
+    };
+    f.ports.daemonPath = () => '/daemon/bin:/usr/bin';
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', by: 'owner' }, PERSON_ORIGIN);
+
+    // Both rules at once: none of the shell's FY_* names, and its folders in front of the daemon's, never in their place.
+    expect(f.asked[0]).toMatchObject({ FY_HOME: '/own', FY_PACK: '1', PATH: '/nix/shell/bin:/daemon/bin:/usr/bin' });
+    for (const name of ['FY_URL', 'FY_TOKEN']) expect(f.asked[0]).not.toHaveProperty(name);
+  });
+
+  test('the pane and Ferretry’s own rules hold the same FY_* switches: a plugin’s env part sets them, a development shell never does', async () => {
+    const rules = ownRuleParts('fy', { warn: () => {}, after: () => () => {} });
+    const names = { FY_PACK: '1', FY_HOME: '/made/up' };
+    const shell: LaunchPart = { kind: 'shell', name: 'nix', env: names };
+    const plugin: LaunchPart = { kind: 'env', env: names };
+    const off: LaunchPart = { kind: 'env', env: { FY_PACK: '0' } };
+    for (const [parts, home, pack] of [
+      [[shell], undefined, undefined],
+      [[plugin], '/made/up', '1'],
+      [[off, shell], undefined, '0'],
+      [[shell, off], undefined, '0'],
+    ] as const) {
+      const f = fixture({});
+      f.ports.launchParts = () => [{ parts: async () => parts }, rules];
+
+      await f.service.start({ folder: '/work', harness: 'claude-code', by: 'owner' }, PERSON_ORIGIN);
+
+      const said = (f.harness.prepared[0]?.parts ?? []).flatMap(part => (part.kind === 'instruction' ? [part.id] : []));
+      expect(said).toContain(ownRuleId('tools'));
+      expect(f.asked).toHaveLength(1);
+      expect(f.asked[0]?.FY_HOME).toBe(home);
+      expect(f.asked[0]?.FY_PACK).toBe(pack);
+      expect(said.includes(ownRuleId('pack'))).toBe(pack === '1');
+    }
+  });
+
+  test('a pane variable the pane may not run without refuses the start by its sentence, and no environment is made', async () => {
+    const f = fixture({});
+    f.ports.launchSteps = {
+      sealed: () => true,
+      stores: () => [
+        {
+          id: 'state-home',
+          variable: 'FY_HOME',
+          locate: async () => {
+            throw new Error('FIXTURE_SECRET no fence');
+          },
+          unlocated: 'the home could not be named',
+        },
+      ],
+      guards: () => [],
+    };
+
+    const started = await f.service.start({ folder: '/work', harness: 'claude-code', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started).toMatchObject({ ok: false, error: { reason: 'the home could not be named' } });
+    expect(f.asked).toEqual([]);
   });
 
   test('it never sets HOME, the harness homes or FY_*', async () => {

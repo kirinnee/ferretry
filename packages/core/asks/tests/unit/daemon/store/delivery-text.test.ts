@@ -37,3 +37,92 @@ test('a dismissal says no answer is needed, and keeps any words', () => {
     'The owner dismissed ^A4 (Old); no answer is needed.\nanswered in chat',
   );
 });
+
+const FORM = [
+  { id: 'region', type: 'one', label: 'Which region?', name: 'Region', options: [{ label: 'EU' }, { label: 'US' }] },
+  {
+    id: 'alerts',
+    type: 'many',
+    label: 'Which alerts?',
+    name: 'Alerts',
+    options: [{ label: 'Page' }, { label: 'Mail' }],
+  },
+  { id: 'restart', type: 'yesno', label: 'Restart at night?', name: 'Restart' },
+] as never;
+
+test('a form with fields reads as numbered lines and says (skipped) for a field left empty', () => {
+  expect(deliveryText('^A5', 'Night', { effect: 'done', values: { region: 'EU', restart: 'No' } }, 'host', FORM)).toBe(
+    'The owner answered ^A5 (Night): done\n1. Region: EU\n2. Alerts: (skipped)\n3. Restart: No',
+  );
+});
+
+test('a pick-many lists its picks and nothing answered at all still names every field', () => {
+  expect(
+    deliveryText('^A5', 'Night', { effect: 'done', values: { alerts: ['Page', 'Mail'] } }, 'host', FORM),
+  ).toContain('2. Alerts: Page, Mail');
+  expect(deliveryText('^A5', 'Night', { effect: 'done', values: {} }, 'host', FORM)).toBe(
+    'The owner answered ^A5 (Night): done\n1. Region: (skipped)\n2. Alerts: (skipped)\n3. Restart: (skipped)',
+  );
+});
+
+test('an explicitly blank value is a field left empty, not a line with nothing after it', () => {
+  expect(
+    deliveryText(
+      '^A5',
+      'Night',
+      { effect: 'done', values: { region: '  ', alerts: [], restart: 'Yes' } },
+      'host',
+      FORM,
+    ),
+  ).toBe('The owner answered ^A5 (Night): done\n1. Region: (skipped)\n2. Alerts: (skipped)\n3. Restart: Yes');
+});
+
+test('an item with no form, or fields given to a reply with no values, is byte for byte as before', () => {
+  expect(deliveryText('^A3', 'Pick', { effect: 'choose', choice: 'Blue' }, 'host', FORM)).toBe(
+    deliveryText('^A3', 'Pick', { effect: 'choose', choice: 'Blue' }, 'host'),
+  );
+  expect(deliveryText('^A3', 'Pick', { effect: 'done', values: { name: 'Ada' } }, 'host')).toBe(
+    'The owner answered ^A3 (Pick): done\nname: Ada',
+  );
+});
+
+test('a to-do answer names what he ticked and what is still open, and says "done" only when nothing is open', () => {
+  const partly = deliveryText('^A13', 'Three jobs', { effect: 'done', values: {} }, 'host', undefined, {
+    done: ['Check the base', 'Fit the braces'],
+    open: ['Paint the boards'],
+  });
+  expect(partly).toBe(
+    'The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «Check the base», «Fit the braces»\nstill open: «Paint the boards»',
+  );
+  expect(partly).not.toMatch(/: done\b/u);
+  const all = deliveryText('^A13', 'Three jobs', { effect: 'done' }, 'host', undefined, { done: ['A', 'B'], open: [] });
+  expect(all).toBe('The owner answered ^A13 (Three jobs): done\ndone: «A», «B»\nstill open: none');
+  const none = deliveryText('^A13', 'Three jobs', { effect: 'done' }, 'host', undefined, { done: [], open: ['A'] });
+  expect(none).toContain('done: none');
+  // an ask with no steps reads exactly as before
+  expect(deliveryText('^A13', 'T', { effect: 'done' }, 'host')).toBe('The owner answered ^A13 (T): done');
+});
+
+test('a to-do read with the form fields too says the steps once: no "(skipped)" lines, no steps pick said twice', () => {
+  const FIELDS = [
+    {
+      id: 'steps',
+      type: 'many',
+      label: 'Three jobs on the frame',
+      name: 'Steps',
+      options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }],
+    },
+  ] as never;
+  expect(
+    deliveryText('^A13', 'Three jobs', { effect: 'done', values: {} }, 'host', FIELDS, {
+      done: ['A', 'B'],
+      open: ['C'],
+    }),
+  ).toBe('The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «A», «B»\nstill open: «C»');
+  expect(
+    deliveryText('^A13', 'Three jobs', { effect: 'done', values: { steps: ['A', 'B'] } }, 'host', FIELDS, {
+      done: ['A', 'B'],
+      open: ['C'],
+    }),
+  ).toBe('The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «A», «B»\nstill open: «C»');
+});

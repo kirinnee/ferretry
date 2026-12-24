@@ -1,4 +1,5 @@
 /** Instant parsing shared by the warden's pure modules. */
+import { zonedWords } from '@ferretry/std';
 
 /** Epoch milliseconds for an ISO instant, or `undefined` when absent or unparseable. */
 export function instantMs(value: string | undefined): number | undefined {
@@ -73,4 +74,12 @@ const PACIFIC_CLOCK = new Intl.DateTimeFormat('en-US', {
 /** The time of day the owner reads, in Pacific: `14:05 PST`. */
 export function pacificClockOf(ms: number): string {
   return PACIFIC_CLOCK.format(new Date(ms));
+}
+
+/** The zone the owner is read in when no device reported another. */
+export const OWNER_ZONE = 'America/Los_Angeles';
+
+/** An instant the way the owner reads a time that may be days away: weekday, date and zone, e.g. `Thu, Dec 24, 10:00 AM PST`. */
+export function dayTimeOf(ms: number, zone: string = OWNER_ZONE): string {
+  return zonedWords(ms, zone, true);
 }

@@ -1,0 +1,135 @@
+# A computer's first page
+
+`/d/<daemon>` answers three questions, in this order: **what needs me, what is running, do I have enough left**; then today, and
+one quiet line. The page owns the places and their order ([`packages/app/src/home/`](../packages/app/src/home/home-page.tsx));
+a plugin owns its facts and puts them in a place. Nobody else decides what stands first.
+
+## The places
+
+| Slot            | Holds                                                                                     |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `home.needs`    | One line per thing that needs the person: what, why in plain words, one button            |
+| `home.ferrets`  | Who works, needs the person, rests and stopped, and the few that moved last               |
+| `home.left`     | Every login and ONE number: what is left in the window that runs out first (`LoginUsage`) |
+| `home.today`    | Money today beside the last seven days, and this computer in three facts                  |
+| `home.foot`     | Quiet facts: connection, checks, version. Loud only when something is wrong               |
+| `daemon.status` | Anything else a plugin wants to say here, and first-run setup, which holds the whole page |
+
+A plugin that is off leaves its place empty and the page closes over it.
+
+## Rules for a line in "Needs you"
+
+- It names the thing, says why in plain words, and its button settles it or goes to where it is settled.
+- It says how many lines it drew with `useNeeds(id, answer)`: `undefined` while reading, a number, or `{ failed, reading, drawn, asks }`
+  (`NeedsSaid`). **A plain number means: this is all, and it is known NOW.** A copy from last time, an old answer whose fresh read failed or a
+  read still out may keep its lines (`drawn`), but it says `reading` or `failed` too, so it never adds up to "nothing".
+  The page then says one true thing. It never says "Nothing needs you" before every plugin has answered, or when one could not.
+  `id` is `<plugin>.<panel>`. The page knows which panels it placed (`needs-expected.ts`): one that is not drawn yet is "checking",
+  one that broke is "could not check". Every panel in `home.needs` must say its number, or the page goes on checking.
+- One thing is said once on the page. A login that is signed out is Logins' line, not also Warden's.
+- Many of one kind are cut to a few lines and one that opens the rest.
+- At most six lines stand (`NEEDS_VISIBLE`), the loudest first to stay (blocked work, then questions, then the rest) in the page's own
+  order; "Show 4 more" opens the others in place. A new device is never folded away (`keep`).
+
+- An answer is sure only NOW: one from before the page was left, the tab was hidden (over 10 seconds) or the link dropped keeps its
+  lines but says `reading` until its fresh read is in, and `failed` when that read fails (`computer-back.ts`). No timer is added for it.
+
+## Widths
+
+The page measures itself (a container query), never the window, so a drawer, a side pane or a half-open fold changes the layout:
+one column under 480 px, two boxes side by side under the rest from 480, two columns from 620, three from 1240: needs you, ferrets,
+and the rest (with nothing waiting: ferrets, what is left, today). It stops growing at 1480 px and stands in the middle of a wider
+window.
+
+## Data
+
+The page reads nothing itself. A place uses reads the app already makes and live events where there are some; two places of one
+plugin share one read, and no place adds a polling timer or a daemon route. A computer that has not answered for six seconds is said
+once, at the top, with what was drawn before still below it.
+
+## What a working ferret says it does
+
+A working ferret in "Ferrets now" says its last step, not just "Working". Core Ferrets asks the app hook `ferrets.doing`; Conversation
+answers it from the newest page of `GET /v1/ferrets/:id/conversation-rows` (`max=10`, about 11 KB measured on rows with long text
+and tool inputs): the ferret's own last sentence in this turn, or the kind of work its newest tool is ("Running commands"). Never a raw
+command, a machine path, thinking text, a system row or the person's own message. Conversation off: state and folder, as before.
+Reads: only the working rows on screen that do not wait on the person, at most four on opening, again only when the row changes or an
+event names the ferret, never a timer, at least 20 s between two reads of one ferret, and the old line stays while the next is read
+or if it fails.
+
+A ferret that asks says only "Waits for your answer" there: its question stands once, in Needs you. When the rows are not all the ferrets
+counted above them, a line under them says so ("6 of 36 shown. The ones that ask you are under Needs you.").
+
+## Questions with Agenda off
+
+With Agenda off Asks says what waits on the owner from the Device Sync object `agenda:summary` (counts of the owner's open asks by
+kind; no request, no timer, no names), beside the requests (codes, passwords, sign-in approvals, held changes), in three kinds of
+line, none of them said twice:
+
+- "N questions wait for you": the kinds a question is raised under (`OWNER_QUESTION_KINDS`: choice, yesno, reply, form, review).
+- "N more things wait for you": every OTHER ask on the owner that is not a notice (a prompt or dialog a ferret stopped at is `task` or
+  `permission`, a code is `input`, a Request is `agenda`) **minus the asks the requests drawn on this page stand for** (one
+  already answered, or raised as a notice, stands for none of them). The summary holds only counts,
+  so it cannot say which are ferrets: the words stay general. Never 0 while something is above what the requests explain. Notices ask nothing and are not counted.
+  The small agenda of a one-off request (its raise key starts with `oneoff:`) is counted as a kind of its own, `oneoff`: the request has its own
+  line here, so it is said only when no line stands at all.
+- "Some requests could not be checked": a kind of request that failed while others showed some. With none at all, a kind still being read is
+  "reading" and one that failed is `{ failed: 'requests' }`; "nothing" is only every kind answering with none.
+
+No object yet is "reading"; no Device Sync, or a refused object, is `{ failed: 'questions' }`, never an all-clear. "Ask you" in
+Ferrets now cannot know which ferrets wait, so with Agenda off it leaves that count out, unless a ferret is parked on a person.
+
+## Agenda's lines (Agenda on)
+
+A ferret's line is titled with the name Ferrets' own list shows (the list is read once on the page and hands its titles over through
+`ferrets.needs-you`'s `named`, so Agenda adds no read), and "A ferret asks you" until it has: never the raw id. A first page with
+nothing to draw and more pages behind it is not an all-clear: the panel walks on, with the nav badge's bound, and says
+`{ failed: 'questions' }` if pages are still unread. The notice of a login that ended ("claude-4 needs signing in again") is left out where Logins
+draws its own line (its `signed-out` panel placed and allowed here), and kept where it cannot. Its reminders (a token or a subscription
+about to end) always stay: nobody else says them.
+
+A code to type or a sign-in to approve is raised with a small agenda beside it, under the same title. The request is the line; its agenda
+is a line only when the request itself is no longer open (the notice was put away while the code still waits).
+
+Warden's open notices about ONE ferret (a trust prompt, a ferret left dead at the revive cap) are Warden's own lines, with Agenda on or
+off: its status carries the newest 20 (`ferretNotices`), a flag or not, because a flag that is queued or left alone is not drawn. "Dismiss"
+closes one. A ferret has one line of Warden's, never two. It is headed by the title the ferret list shows, with Warden's sentence
+under it (it starts with "It": the callsign is a second name nothing else on the page says); the list is read only when there is such a line. Agenda draws Warden's notices only where Warden's panel cannot run.
+
+With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts' line (`signed-out`); with Agenda on, Agenda draws its notice
+and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, one of the
+Requests modal when it is off.
+
+Known limit with Agenda off: a notice nobody above draws (a token or a subscription about to end, a budget told once) is not on this
+page. So after a spend limit resets, nothing here says that the ferrets it stopped stay stopped until someone resumes them.
+
+With Agenda off, Accounts' phone approvals and device codes are read from its own routes (`without-agenda.tsx`): both are notices, which
+the machine's count of what waits leaves out, and both run out within minutes.
+
+## Requests on opening
+
+The page opens in at most 39 requests, and that is a very busy computer on a wide window. Panels of one plugin share reads: one `GET /v1/ferrets` per client (the list and
+"Ferrets now"; a reader that was told of a change never joins a read that began before it), one read per request kind (the Requests modal and the
+Asks panel), and the Agenda panel adds no read of the asks list it shares with the nav (it reads only when nobody has).
+
+## Known NOW, not just known
+
+A plain number in `useNeeds` means "this is all, and it is known now". Anything less sure is a `NeedsSaid` (`failed`, `reading`, `drawn`, `asks`):
+lines may stay on an old answer, the all-clear may not.
+
+- A kept copy (Device Sync `stale`) of `agenda:summary` with something in it is drawn and said as `{ drawn, reading }`; with nothing in it it is
+  reading (failed while the link is down). The store's own signal is `connection()`; a copy that stays stale on a live link has no other
+  signal than that, so it stays "reading", never 0 (the page's own "does not answer" note covers a link that never confirms).
+- A read that failed, also after a good one, is `{ failed, drawn }` until a good read comes (Agenda's ask list, each Asks request kind).
+- An answer counts from when its read LEFT, never from when it answered (`isOfNow`, `useAnswersSince`): what was on its way while something
+  changed may say what was so before. A visit or a tab shown again accepts what left at most 10 s earlier, because changes were still
+  heard meanwhile. A link that was down accepts nothing from before it came back, however short the gap: nobody heard what
+  changed in it. A link that takes more than 2 s to come up on opening counts the same; a quicker one keeps the reads of the opening, so what
+  changes in those 2 s can be missed until the next change.
+- An older answer keeps its lines, the head hears "reading", and the place reads again. A read that was already out through the gap is
+  followed by one more, and of two reads that are out only the newer one counts.
+- "N more things wait for you" (Asks, Agenda off) is drawn only once every request kind and every other place has answered (or failed),
+  and takes off the asks they stand for (`NeedsSaid.asks`). `ferrets.home-parked` waits for Asks, so Asks never waits for it.
+- A ferret parked on the person that no other line names gets a line from Ferrets (`home-parked`, after the asks): with Agenda on only
+  those without an ask on the owner; with Agenda off only while Asks says a sure 0.
+- Warden draws its machine-own notices and tasks; its approval about a ferret ("Move Zoe to Claude 2?", type `permission`) is Agenda's line, with Answer.

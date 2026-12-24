@@ -132,7 +132,7 @@ test('the first read after a boot: how long until the budget is whole, and what 
     });
   }
   const ferrets = Object.assign(fake, {
-    harness: async (id: string) => ({ transcriptBytes: async () => handles.get(id) }) as never,
+    reading: async (id: string) => ({ transcriptBytes: async () => handles.get(id) }) as never,
   });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(CATALOGS);

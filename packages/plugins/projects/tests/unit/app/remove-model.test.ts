@@ -43,6 +43,24 @@ describe('the remove section’s sentences', () => {
     );
   });
 
+  it('never says "none" about a project whose worktrees it could not read, and never names the folder as a dot', () => {
+    const unread = { ...previewOf(), unreadable: ['.'] };
+    expect(headline(unread)).toBe(
+      'Ferretry could not check this project’s worktrees, so it cannot say whether there are any.',
+    );
+    expect(headline(unread)).not.toContain('No worktrees');
+    expect(blockersOf(unread)).toEqual(['Ferretry could not read the worktrees of this project’s folder.']);
+    // A repository it could read still counts, and a name that is not the project's folder is kept as it is.
+    expect(headline({ ...previewOf(wt('/w/a')), unreadable: ['api'] })).toBe('1 worktree will be deleted.');
+    // Worktrees that stay are listed: only the ones it could not read are unknown.
+    expect(headline({ ...previewOf(wt('/w/a', { fate: 'leave' })), unreadable: ['.'] })).toBe(
+      'Ferretry could not check this project’s worktrees, so it cannot say whether there are any more.',
+    );
+    expect(blockersOf({ ...previewOf(), unreadable: ['api', '.'] })).toEqual([
+      'Ferretry could not read the worktrees of api, this project’s folder.',
+    ]);
+  });
+
   it('names the unpushed work: the count when one worktree holds it, the branches when several do', () => {
     expect(lossLine(previewOf(wt('/w/a', { unpushed: { state: 'some', commits: 2 } })))).toBe(
       '1 has 2 unpushed commits: a',

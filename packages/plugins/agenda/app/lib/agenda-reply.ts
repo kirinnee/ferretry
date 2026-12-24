@@ -14,6 +14,9 @@ import { z } from 'zod';
 import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
 import { AGENDA_ANSWER, AGENDA_ONE } from './agenda-wire.ts';
+import { actsOnAnswer } from './answer-acts.ts';
+import { asksForWords } from './change-words.ts';
+import { isHeldChange } from './held-change.ts';
 
 /** What a row's answer button stood for when it was drawn. */
 export type ShownRound =
@@ -26,12 +29,14 @@ export const ROUND_CHANGED = 'This changed. Open it to answer.';
 const CurrentSchema = z.object({
   etag: z.string(),
   action: z.object({ type: z.string(), recommended: z.string().optional() }),
+  request: z.looseObject({ match: z.looseObject({ yes: z.string() }).optional() }).optional(),
 });
 
-/** The round an agenda is at now, as a button would stand for it; `undefined` when it needs its own page (a form, no default). */
+/** The round an agenda is at now, as a button would stand for it; `undefined` when it needs its own page (a form, no default, a default that needs a typed word). */
 const roundOf = async (client: AgendaCall, id: string): Promise<ShownRound | undefined> => {
-  const { etag, action } = CurrentSchema.parse(await agendaCall(client, AGENDA_ONE, { params: { id } }));
+  const { etag, action, request } = CurrentSchema.parse(await agendaCall(client, AGENDA_ONE, { params: { id } }));
   if (action.type === 'got-it') return { type: 'got-it', etag };
+  if (action.recommended !== undefined && action.recommended === request?.match?.yes) return undefined;
   return action.type === 'choice' && action.recommended !== undefined
     ? { type: 'choice', etag, recommended: action.recommended }
     : undefined;
@@ -43,7 +48,14 @@ export const readShown = (client: AgendaCall, id: string): Promise<ShownRound | 
 
 /** The words of the button an agenda row offers for the round it showed, or `undefined` when it needs its own page. */
 export const agendaInPlace = (row: AskRow, shown: ShownRound | undefined): { readonly label: string } | undefined =>
-  row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner' && shown !== undefined
+  row.type === 'agenda' &&
+  row.state === 'open' &&
+  row.waiting === 'owner' &&
+  shown !== undefined &&
+  actsOnAnswer(row) &&
+  !isHeldChange(row) &&
+  // Change on the Board's plan question needs words: one press on a row never sends it, the row opens the item.
+  !(shown.type === 'choice' && asksForWords(row, shown.recommended))
     ? { label: shown.type === 'got-it' ? 'Got it' : 'Use default' }
     : undefined;
 

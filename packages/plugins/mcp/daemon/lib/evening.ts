@@ -1,6 +1,6 @@
-import { type AsksApiV2, oneLine } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { Temporal } from '@js-temporal/polyfill';
-import { InstantSchema } from '@ferretry/std';
+import { InstantSchema, zonedWords } from '@ferretry/std';
 import {
   eveningKey,
   type EveningSnapshot,
@@ -56,19 +56,16 @@ export class EveningSignIns {
       await this.ports.write(state);
     }
     if (night.sent) return;
-    const first = night.rows[0]!;
+    const words = eveningWords(night);
     await this.ports.asks.raise(
       {
         kind: 'task',
         raisedBy: 'daemon',
         about: { kind: 'machine' },
-        title:
-          `Sign in before bed: ${oneLine(first.name)} ends ${first.ends}${night.rows.length > 1 ? ` (+${String(night.rows.length - 1)})` : ''}`.slice(
-            0,
-            240,
-          ),
-        why: 'These sign-ins expire before 9 AM and cannot renew by themselves. Sign in before bed so your ferrets can keep working.',
+        title: words.title,
+        why: words.why,
         context: JSON.stringify(night),
+        // The context is the snapshot the evening list is drawn from; it is read as data, so it stays as it is.
         howToResolve:
           'Use Sign in beside each row. You can also open Settings › Sign-ins. Snoozing or dismissing this ask will not make another tonight.',
       },
@@ -77,4 +74,30 @@ export class EveningSignIns {
     const sent = { ...night, sent: true };
     await this.ports.write({ ...state, nights: state.nights.map(entry => (entry.day === day ? sent : entry)) });
   }
+}
+
+/** The most of a credential's name a title or a first line takes. */
+const NAME_IN_TITLE = 24;
+const NAME_IN_LINE = 40;
+
+/**
+ * What the evening ask says. The title and the first line of `why` say it in one breath ("Linear ends Fri, Dec 18, 2:10 AM PST");
+ * with several, a line each follows in `why`, so the list is complete. `context` is the snapshot the evening list is drawn from.
+ */
+function eveningWords(night: Pick<EveningState['nights'][number], 'rows' | 'timeZone'>): {
+  readonly title: string;
+  readonly why: string;
+} {
+  const [first, ...more] = night.rows;
+  const endsAt = (row: { readonly expiresAt: string }): string =>
+    zonedWords(Date.parse(row.expiresAt), night.timeZone, true);
+  if (first === undefined || more.length === 0)
+    return {
+      title: `Sign in tonight: ${clipAtWord(first?.name ?? 'a sign-in', NAME_IN_TITLE)}`,
+      why: `${clipAtWord(first?.name ?? 'It', NAME_IN_LINE)} ends ${first === undefined ? 'before 9 AM' : endsAt(first)} and cannot renew itself. Sign in before bed.`,
+    };
+  return {
+    title: `Sign in tonight: ${String(more.length + 1)} sign-ins end`,
+    why: 'They end before 9 AM and cannot renew themselves. Sign in before bed.',
+  };
 }

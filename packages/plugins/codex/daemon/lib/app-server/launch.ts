@@ -12,6 +12,7 @@
  * nothing in the script text is built from anything else. The wait for the socket is bounded: when the server never
  * opens it, the pane says so and ends, and a launch is refused instead of hanging for ever.
  */
+import { PANE_PATH_WORDS } from '../pane-path.ts';
 
 /** The folder, inside the ferret's own home, the server's socket and log live in (mode 0700). */
 const APP_SERVER_FOLDER = 'fy';
@@ -116,34 +117,41 @@ export function protocolWorkspaceArguments(
 }
 
 /**
- * The words that run a protocol launch, to follow the `env` (and the pinned `PATH` prefix) a launch is wrapped in:
- * `sh -c <script>`. The script starts the app-server in the background with its output in a log file, waits at most
- * {@link APP_SERVER_WAIT_LOOKS} looks for its socket, then supervises the TUI and server as children. Exit or HUP terminates both, with KILL after one second. A live
- * socket is never unlinked; a bounded proxy probe must fail before a stale socket is removed.
+ * The `sh` script that runs a protocol launch (`harness/parts/pane-script.ts` puts it in a file and starts that). It
+ * starts the app-server in the background with its output in a log file, waits at most {@link APP_SERVER_WAIT_LOOKS}
+ * looks for its socket, then supervises the TUI and server as children. Exit or HUP terminates both, with KILL after one
+ * second. A live socket is never unlinked; a bounded proxy probe must fail before a stale socket is removed.
+ *
+ * It is ONE brace group: `sh` reads a file piece by piece while it runs it, so without the braces a change to the file
+ * would change a ferret that is already running. A group is read to its end before its first command.
  *
  * `argv` is the TUI's whole argv, the executable first.
  */
-export function protocolPaneCommand(input: {
+export function protocolPaneScript(input: {
   readonly argv: readonly string[];
   readonly home: string;
   /** Original argv, before removing workspace flags the remote TUI refuses. */
   readonly serverArgv?: readonly string[];
   /** Configuration the SERVER alone takes (`-c key=value` pairs), after the ones the TUI argv carries. */
   readonly serverOverrides?: readonly string[];
+  /** The `sh` lines of `panePathLines` (already quoted), put before the server starts: its commands then run with the pane's PATH pinned. Absent: nothing. */
+  readonly panePath?: readonly string[];
   /** How many looks for the socket, one {@link APP_SERVER_WAIT_STEP_SECONDS} apart. Absent: {@link APP_SERVER_WAIT_LOOKS}. */
   readonly looks?: number;
-}): readonly string[] {
-  const { argv, home, serverArgv = argv, serverOverrides = [], looks = APP_SERVER_WAIT_LOOKS } = input;
+}): string {
+  const { argv, home, serverArgv = argv, serverOverrides = [], looks = APP_SERVER_WAIT_LOOKS, panePath = [] } = input;
   const executable = argv[0] as string;
   const socket = appServerSocketPath(home);
   const folder = `${home}/${APP_SERVER_FOLDER}`;
   const q = shellQuote;
-  const script = [
+  return [
+    '{',
     // A shell trace would print the environment into the pane.
     'set +x',
     // The pane's terminal, kept for the TUI. POSIX gives a background command /dev/null as stdin before its own redirections, so
     // `<&0` there hands dash's /dev/null back (bash keeps the terminal) and Codex ends: "stdin is not a terminal".
     'exec 3<&0',
+    ...panePath,
     `mkdir -p ${q(folder)} && chmod 700 ${q(folder)} || exit 1`,
     // Probe through Codex itself. EOF closes a successful proxy; a bounded probe that hangs is treated as live.
     `if [ -S ${q(socket)} ]; then`,
@@ -165,6 +173,7 @@ export function protocolPaneCommand(input: {
       '--listen',
       q(remoteAddress(socket)),
       ...[...configOverrides(serverArgv), ...serverOverrides].map(q),
+      ...(panePath.length === 0 ? [] : [PANE_PATH_WORDS]),
       `</dev/null 3<&- >>${q(`${folder}/${APP_SERVER_LOG}`)} 2>&1 &`,
     ].join(' '),
     'fy_app=$!',
@@ -204,6 +213,7 @@ export function protocolPaneCommand(input: {
     'wait "$fy_tui"',
     'fy_status=$?',
     'exit "$fy_status"',
+    '}',
+    '',
   ].join('\n');
-  return ['sh', '-c', script];
 }

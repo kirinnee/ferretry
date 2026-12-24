@@ -1,4 +1,5 @@
 kind	path	limit	expires	reason
+oversize	app/features/list/ferret-list.tsx	365	2027-01-29	churn, not size: edited by 6 of the last 80 merges (limit 5); the file is 360 lines, so no size cap is raised; two lines here (a callback ref and one hook call), the behaviour is in use-list-place.ts; split by concern when next touched
 composition	cli/index.ts	-	-	the Ferrets CLI verbs wiring
 composition	contract/app-hooks.ts	-	-	the app hooks a plugin may implement (barrel of the generated list)
 composition	contract/hooks.ts	-	-	the launch and sitrep hooks (barrel of the generated list)

@@ -90,7 +90,7 @@ bound       = date | instant ;                              (* 2026-10-01 | 2026
 - **Matchers.** `label=value` matches exactly, unless the value contains `*` (any run) or `?` (one
   character), which makes it a glob. `label==value` is always exact, even with `*` or `?` in it.
   `label=~glob` is always a glob. Every matcher must hold (AND). A null label never matches. `tree` takes
-  one exact session id.
+  one exact session id and keeps that ferret and everything below it (see [Packs](#packs-tree)).
 - **Values.** A bare value is trimmed. A double-quoted value is a JSON string (`\n`, `\u0000` and
   surrogate pairs decode exactly). A single-quoted value supports `\n`, `\t` and `\<char>`.
 - **Bounds.** A query is at most 2,048 characters, both as typed and once written canonically.
@@ -210,7 +210,7 @@ matches a matcher.
 | `week`           | the Monday starting the creation week, `YYYY-MM-DD`; UTC unless the request names a `tz`                                                                                                                                                                         |
 | `status`         | terminal status: `completed`, `failed`, `stalled`, `stopped`; `running` on a running ferret's row                                                                                                                                                                |
 | `mode`, `label`  | the session's mode and its label                                                                                                                                                                                                                                 |
-| `parent`, `tree` | the parent session id; the root session id of the session's tree (`tree` is exact-only)                                                                                                                                                                          |
+| `parent`, `tree` | the parent session id; the root session id of the session's pack (`tree` is exact-only; see [Packs](#packs-tree))                                                                                                                                                |
 | `context_window` | the context window, in tokens                                                                                                                                                                                                                                    |
 | `state`          | `running` for a ferret still going, `ended` for every other row. A running ferret is in an answer only when the question asks for it (see [Running ferrets](#running-ferrets))                                                                                   |
 | `token_data`     | `known` when the session has a proven token total, else `unknown`                                                                                                                                                                                                |
@@ -219,6 +219,19 @@ matches a matcher.
 `machine` is stamped when the query runs, not stored. The index belongs to one daemon, and a renamed
 machine's history follows the new name. A daemon that names no machine answers `machine: null`. The
 app may still show its own local label for a connection.
+
+## Packs (`tree`)
+
+A lead and every helper under it, at any depth, is a **pack**. Two questions are asked of it, so `tree` answers them in two ways:
+
+- **The value of `tree`** (what `by (tree)` groups by, and what a raw row shows) is the **root** of the pack: the highest ancestor the answer can read, or the ferret itself when it stands alone.
+- **The matcher `{tree=<id>}`** keeps the ferret `<id>` **and everything below it**, archived helpers too. For a lead that is the whole pack. For a ferret in the middle of a pack it is its own subtree, never the whole pack and never its siblings.
+
+So `sum(cost_usd) by (tree) {tree=<middle>}` gives ONE line, named after the pack's root, holding only the middle ferret and what is below it.
+
+Where it comes from: nothing is stored. The answer walks `parent` over the index's rows (which keep it for good, so a pack stays whole after its helpers leave the live list 72 hours after their end) and the registry's live list, to at most 200 steps. A cycle or a runaway chain never throws: the ferret stands for itself. A parent that is in no row and not on the live list (a lead whose row was never written, or that is archived) still ENDS the chain: it is the root, so ten helpers stay one pack and `{tree=<that lead>}` finds them. An id that is not in any row still finds itself with `{tree=<its id>}`. The registry's list failing does not fail the answer: the rows alone are used then. **Known gap:** a ferret missing in the MIDDLE of a chain (in no row and not listed) cuts the walk there, so the VALUE of `tree` below it is that missing ferret, not the lead above it; the MATCHER `{tree=<lead>}` still keeps it, because it also asks the lineage index (`mayTouch`), which is an in-memory lookup.
+
+A **ferret** that asks reads only its own pack below itself: its `tree` is the highest ancestor it may read, never above itself, so no root it may not read can appear: a parent it may not read is never taken as the end of a chain. The total of an answer does not depend on `tree`: grouping by it only regroups the same sessions.
 
 ## Running ferrets
 

@@ -7,7 +7,7 @@ import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped
 import { KWS_FILES, type EngineFile } from './catalog.ts';
 import { IDLE_UNLOAD } from './engine.ts';
 import { installFiles } from './installer.ts';
-import type { EnginePathsPort, HttpPort, KeywordThread } from './ports.ts';
+import type { EnginePathsPort, HttpPort, KeywordThread, LetGo } from './ports.ts';
 
 /** How long a model that would not download is left alone before the next use tries again. */
 const FETCH_RETRY = minutes(10);
@@ -97,7 +97,7 @@ export class KeywordEngine {
   }
 
   /** Ends the thread now, freeing its memory; a later open loads again. A load in flight is superseded and ends its own thread. */
-  async unload(): Promise<void> {
+  async unload(why?: LetGo): Promise<void> {
     this.generation += 1;
     this.cancelIdle?.();
     this.cancelIdle = undefined;
@@ -106,7 +106,7 @@ export class KeywordEngine {
     this.loading = undefined;
     if (loaded === undefined) return;
     await this.release(loaded.thread);
-    await loaded.thread.terminate();
+    await loaded.thread.terminate(why);
   }
 
   private get files(): readonly EngineFile[] {
@@ -267,7 +267,7 @@ export class KeywordEngine {
     this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.keywords.idle_unload');
-      void this.unload();
+      void this.unload('idle');
     });
   }
 

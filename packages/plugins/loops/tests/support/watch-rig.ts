@@ -3,10 +3,10 @@ import type { Clock } from '@ferretry/kernel/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import { emptyStats } from '../../contract/index.ts';
 import { type Observation, StartableWatchSpecSchema, type WatchSpec } from '../../contract/index.ts';
-import { specDigest } from '../../daemon/lib/watch/approval.ts';
+import { bindingDigest } from '../../daemon/lib/watch/approval.ts';
 import type { ProbeRun, ProbeRunner } from '../../daemon/lib/watch/probes.ts';
 import { WatchStore } from '../../daemon/lib/watch/store.ts';
-import { WatchTimer } from '../../daemon/lib/watch/timer.ts';
+import { type TaskEnd, type TimerDeps, WatchTimer } from '../../daemon/lib/watch/timer.ts';
 import type { FilterInput, Verdicts } from '../../daemon/lib/watch/filters.ts';
 import type { WakeSender } from '../../daemon/lib/watch/wake.ts';
 import { memoryDb } from './memory-db.ts';
@@ -51,7 +51,10 @@ export const quiet = (clock: Clock, over: Partial<Observation> = {}): Observatio
 export async function timerRig(
   options: {
     settings?: { brokenAfter: number; maxProbes: number };
-    leadExists?: boolean;
+    /** `false`: the lead is gone; `'unknown'`: the Ferrets records are not loaded, so nobody can say. */
+    leadExists?: boolean | 'unknown';
+    /** The folder the lead's probes run in as the timer reads it (an approval is bound to it); `folder.current` can change mid-test. */
+    folder?: string | undefined;
     /** What the decision API and the cheap model say (E13); a function so a test can hold or fail it. */
     filters?: (input: FilterInput) => Promise<Verdicts>;
     /** What the timer's delivery of ended windows does on each fire (E14); the real one is tested on its own. */
@@ -89,9 +92,18 @@ export async function timerRig(
       return true;
     },
   };
+  const folder = { current: 'folder' in options ? options.folder : '/lead-folder' };
+  const folderOf = () => folder.current;
   const warnings: string[] = [];
   const asked: FilterInput[] = [];
-  const timer = new WatchTimer({
+  /** What the Ferrets port says of the lead now: `live`, `gone` (a complete roster) or `unknown` (still loading). */
+  let standing: 'live' | 'gone' | 'unknown' =
+    options.leadExists === 'unknown' ? 'unknown' : (options.leadExists ?? true) ? 'live' : 'gone';
+  /** What the Board says of each task: set by the test; `off` answers nothing, `throws` is a Board that cannot be read. */
+  const taskEnds = new Map<string, TaskEnd>();
+  let board: 'on' | 'off' | 'throws' = 'on';
+  const boardAsked: string[] = [];
+  const deps: TimerDeps = {
     store,
     runner,
     clock: time.clock,
@@ -103,10 +115,17 @@ export async function timerRig(
         return (await options.filters?.(input)) ?? {};
       },
     },
-    leadExists: async () => options.leadExists ?? true,
+    folderOf,
+    leadStanding: async () => standing,
+    taskEnd: async task => {
+      boardAsked.push(task);
+      if (board === 'throws') throw new Error('the Board is not running');
+      return board === 'off' ? undefined : taskEnds.get(task);
+    },
     settings: () => options.settings ?? { brokenAfter: 3, maxProbes: 4 },
     warn: what => warnings.push(what),
-  });
+  };
+  const timer = new WatchTimer(deps);
   const start = async (task: string, watch: WatchSpec, approved: boolean, again = 0) =>
     await store.start('owner', `start-${task}-${String(again)}`, {
       task,
@@ -114,7 +133,15 @@ export async function timerRig(
       stats: emptyStats(time.clock.now()),
       lead: LEAD,
       creator: 'owner',
-      approvedDigest: approved ? specDigest(watch) : null,
+      approvedDigest: approved
+        ? bindingDigest({
+            spec: watch,
+            lead: LEAD,
+            folder: folder.current,
+            startedAt: time.clock.nowMs(),
+            generation: again + 1,
+          })
+        : null,
       approvedBy: approved ? 'owner' : null,
       startedAt: time.clock.nowMs(),
     });
@@ -123,6 +150,24 @@ export async function timerRig(
     db,
     store,
     timer,
+    folder,
+    folderOf,
+    setLead: (next: 'live' | 'gone' | 'unknown') => {
+      standing = next;
+    },
+    /** What the Board says of a task, as the service and the timer ask it. */
+    taskEnd: deps.taskEnd,
+    /** A daemon restart: a new timer on the same rows and the same ports. */
+    restart: () => new WatchTimer(deps),
+    /** The Board says this task ended. */
+    endTask: (task: string, how: TaskEnd) => taskEnds.set(task, how),
+    /** The task is back in work. */
+    reopenTask: (task: string) => taskEnds.delete(task),
+    /** `off`: the Board answers nothing; `throws`: it cannot be read. */
+    setBoard: (mode: 'on' | 'off' | 'throws') => {
+      board = mode;
+    },
+    boardAsked,
     ran,
     woke,
     warnings,

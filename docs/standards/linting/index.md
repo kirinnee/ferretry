@@ -66,6 +66,7 @@ neither run nor listed there is an error.
 | `a-hosted-app-origin`       | the hosted app's origin has one owner and every build route asks one script for it                                                                                                                                                                                                                |
 | `a-try-instance`            | the try-build switch is set by the try build and by no release, preview, nix or CI route                                                                                                                                                                                                          |
 | `a-bun-deps-hash`           | `nix/bun-deps.hashes.d/` has a file for the current Bun install inputs, so a missing hash fails in seconds, not in the Nix build                                                                                                                                                                  |
+| `a-devshell-inputs`         | the files the devshell is built from (one list, `scripts/local/devshell-source.sh`) are everything it depends on                                                                                                                                                                                  |
 | `a-release-guards`          | only main can tag, publish a release, touch Casks/ or run semantic-release; the preview deploys from rebuild/preview alone                                                                                                                                                                        |
 | `a-pages-config`            | the PWA build and the Pages deployment publish the same directory                                                                                                                                                                                                                                 |
 | `a-relay-config`            | relay code, bindings, discovery and deployment configuration agree                                                                                                                                                                                                                                |
@@ -75,6 +76,9 @@ neither run nor listed there is an error.
 | `a-job-ceilings`            | every workflow job states `timeout-minutes`, so a wedged job fails in minutes                                                                                                                                                                                                                     |
 | `a-commit-msg`              | conventional commit subject (`commit-msg` stage)                                                                                                                                                                                                                                                  |
 | `a-pre-push-fresh`          | a pushed branch contains its base's tip (`pre-push` stage; `FY_ALLOW_BEHIND_PUSH=1` pushes anyway)                                                                                                                                                                                                |
+| `a-no-home-content`         | no added line equals a line of the person's own files (instructions, settings, hooks, shell start files); names file and line, never the line                                                                                                                                                     |
+| `a-no-home-content-msg`     | no line of a commit message equals a line of the person's own files (`commit-msg` stage)                                                                                                                                                                                                          |
+| `a-no-home-content-push`    | the same over every commit a push sends (`pre-push` stage), so a commit made with hooks off is caught                                                                                                                                                                                             |
 
 The root `typecheck` project does not include `scripts/test/**`, and the E2E harness project does,
 under the same strictness plus `strict`. `task test:e2e` typechecks that project before running any
@@ -163,7 +167,7 @@ Agents rebase their own branch before every push (owner, 2026-11-16). `a-pre-pus
 the push unless `git merge-base --is-ancestor origin/<base> <pushed sha>` holds, and says:
 
 ```text
-<branch> is behind <base>: rebase onto origin/<base> first (or merge it on a shared branch). Set FY_ALLOW_BEHIND_PUSH=1 to push anyway.
+<branch> is behind <base>: bring it up to date first: rebase if this branch was never pushed, otherwise merge origin/<base> in. Set FY_ALLOW_BEHIND_PUSH=1 to push anyway.
 ```
 
 - **Branch and commit** are the push's DESTINATION (`refs/heads/<branch>`) and the pushed sha, so `git push origin <sha>:refs/heads/<branch>` is gated like a branch push.
@@ -174,8 +178,8 @@ the push unless `git merge-base --is-ancestor origin/<base> <pushed sha>` holds,
   whose fork point with the pushed commit is newest. When several are equally near the push passes if it contains
   any of them, and when no base can be told with confidence it passes with a warning. Set `ferretry-base` to
   be certain. No network call asks a PR's base (`gh pr view` is not used).
-- **Rebase** your own branch (`git fetch && git rebase origin/<base>`, then `git push --force-with-lease`). On a
-  release, integration or stacked branch, merge the base in instead; never rewrite those.
+- **Bring the base in** before a push: rebase a branch that was never pushed (`git fetch && git rebase origin/<base>`); merge the
+  base into one that was. Never force-push a branch somebody has read, nor a release, integration or stacked branch.
 - **Skipped:** tag pushes, branch deletes and a push of the base branch itself.
 - **Offline:** when the fetch fails the push is allowed, with a warning. The gate never blocks on the network.
 - **Escape:** `FY_ALLOW_BEHIND_PUSH=1 git push …`. `scripts/validate/pre-push-fresh.sh --help` prints the same.
@@ -281,3 +285,68 @@ To undo the extension: `git config --unset extensions.worktreeConfig`, then
 Because the JS/TS hooks use the workspace's `node_modules` rather than a nix-built tooling
 derivation, `nix flake check` cannot run them hermetically. `pre-commit run --all-files` inside
 the devshell is the real gate.
+
+## Home content stays out of the repo
+
+The repo is public and people work on it from computers full of their own text: agent instructions, settings, hooks, shell start
+files. `scripts/validate/no-home-content.sh` refuses an **added** line that equals a line of those files, so a copy cannot become
+public by accident. It runs in four places, because a commit made by plumbing (`git commit-tree`) or with hooks off skips the first:
+
+1. **commit** (`a-no-home-content` on the staged change, `a-no-home-content-msg` on the message at the `commit-msg` stage).
+2. **pre-push** (`a-no-home-content-push`): every commit about to leave, each commit's own added lines AND its message, so a line
+   added and taken out again is still found. A merge counts only lines no parent has. The names of the pushed refs and the message of a
+   pushed tag are public too and are judged the same way (a name is compared as its letters and digits).
+3. **`server-commit.sh`**: before anything leaves the computer. It runs where the files are; a test server has none. It runs a COPY of the checker kept beside it (`no-home-content.ts` in the heavy folder; its first line names the repo sha it comes from) over the carrier commit and every unpushed commit; a missing, unreadable or broken copy refuses, never skips. `FY_HOME_CONTENT_OK` is not honoured there.
+4. **The round tool** (`speed/rounds/README.md` step 4): before a `tmp/` or `train/` branch is pushed.
+
+- **Files looked at** (at run time, missing ones skipped): `~/.claude/CLAUDE.md`, `~/.claude/settings*.json`,
+  `~/.claude/hooks/*`, `~/.codex/AGENTS.md`, `~/.codex/config.toml`, the Ferretry instructions of version 4
+  (`~/.ferretry/config/components/instructions/`) and 5 (`~/.ferretry5/config/instructions/`, `codex/hooks/`) and the shell start
+  files. Symlinks are followed.
+- **Rule:** the trimmed line (CRLF, indentation, a leading `+`, `>` or list marker ignored) has 25 letters or more and is
+  equal to a line of one of those files. Lines the repo already has at the base do not count, compared trimmed, so text the repo
+  ships and Ferretry installs into a home folder is not red for ever.
+- **Nothing is kept.** The home lines live in the process's memory; no line, hash or temp file is written, candidate lines go to
+  `git grep` on stdin (never an argument), and a refusal names the repo file, its line number and the home file: never the line.
+- **Said, never silent:** a file the guard cannot compare is named: `not compared: <path> (binary)`, a file with more than 200000 added lines or
+  a line over 20000 characters, and a home file that is too large, binary or unreadable. A refusal about a message or a ref name says
+  `commit-message:<line>`, `tag-message:<line>` or `ref-name <n>`, never the text or the name.
+- **A home folder that cannot be read** (for example `~/.claude/hooks`) is named: `not compared: <folder> (cannot be read)`.
+- **Names of logins and runtimes (a warning, never red):** the names of the logins and runtimes of both homes (`~/.ferretry/config` and
+  `~/.ferretry5/config`, `logins/` and `runtimes/`: the file name and its `label:` field (the name a person typed; `LoginFileSchema` and
+  `RuntimeFileSchema` hold it) or `name:`, nothing else; a label may hold spaces, `@`, `+` and `·`; a file named like a credential is not read) are read at run time. An added line, a file name or a message line that holds one as a whole word (4 letters or more) prints
+  `<path>:<line> holds the name of one of your logins or runtimes: is it a made-up one?` — never the name — and goes on. A name that stands
+  in the newest base tree is an ordinary word of the product: it does not warn and a path under it is shown as it is. A name that does not stand there is
+  never printed: a path that holds it reads `a file whose name holds one of your logins or runtimes #<n>` (the printed escape names it `#<n>` too). **A picture cannot be read**: it is said as
+  `not compared`, and for a picture the text that was drawn counts, so the scene's data is what is looked at. Test data uses made-up names.
+- **Key-shaped text (a warning, never red):** an added line of a scene, fixture, test or doc (paths under `tests/`, `fixtures/`, `scenes/`,
+  `docs/`, `realworld/`, `*.test.*`, `*.md`) that holds a usual key beginning (`sk-`, `ghp_`, `xoxb-`, `AKIA`, a JWT) or a run of 32 or more
+  mixed letters, digits, `-` and `_` (not hex, not an ordinary word) whose own text does not say `example`, `fake` or `not-a-key` (the mark must be in the key: `api.example.com` elsewhere on
+  the line says nothing about it) prints
+  `<path>:<line> holds text shaped like a key or token…` — place only, never the text. A pretend key reads `sk-example-not-a-key`; **a real one: stop, do not push, replace the key.** It does not look at `src/`, config files or
+  commit messages (declared gap). What it
+  adds to gitleaks: `server-commit.sh` already REFUSES real shapes (gitleaks' default rules, before anything leaves); this warns at commit and
+  push time, and also for a made-up key that is not marked pretend, so a stand-in is never mistaken for a real one by the next reader. A line
+  gitleaks refused never gets here (it stops first), a line that copies a home file is red already, and lines the base already has do not count.
+- **No files at all** (another person's computer, CI, a server): passes silently. Some files unreadable: `not compared: <file>`
+  and it goes on. None of the files that exist readable: it refuses (exit 2), because it compared nothing.
+- **A false alarm:** change the line. If it really is the repo's own text, the lead decides, and
+  `FY_HOME_CONTENT_OK=<commit>:<path>:<line>` (the refusal prints exactly that, with the first 12 characters of the commit; for the staged
+  change and a message file the id is the staged tree) lets exactly that line through for that commit (the output says so). An entry
+  names its commit, so it ends by itself: exported in a shell, it lets nothing of a later commit through. There is no switch for
+  everything and nothing is stored. A ref name cannot be let through: change the name.
+- **Declared gaps:** a changed or shortened sentence passes (it catches copies, not paraphrases). A name written as one word
+  (`zebrafishMain` for the label `Zebrafish Main`) is not seen: words are told apart by a space, `-`, `_` or `.`, never by a capital. `git push` with several refs at
+  once (two branches, `--follow-tags`): pre-commit hands a `pre-push` hook only the **first** ref, so the generated pre-push launcher
+  (`nix/git-hooks.nix`) reads git's ref lines itself and, only when there is more than one, runs `no-home-content.sh --push <remote>` over
+  all of them (120 s limit; a guard that refuses or does not finish refuses the push) before pre-commit gets the same lines. A usual push
+  of one ref starts no extra process (the launcher reads with shell builtins). A worktree on a revision without the script skips it.
+  **Squashed history and the first push of a clone:** the guard judges the commits a push SENDS, so a squash is judged as the
+  one commit it became (the commits squashed away are never judged), and a clone that has not fetched the remote's refs (a fresh `git init`,
+  a shallow or single-branch clone) sends every commit it holds, so a copied line in older private history shows then; lines the base
+  already has do not count either way. **A push with no new commit** (a tag, or a new branch name, on a commit that is already public) does not run the
+  `pre-push` hook at all: pre-commit skips it when nothing is new, so the message of that tag and that branch name are judged only by
+  `--push`, by `server-commit.sh` and by the round tool. When pre-commit gives no `TO_REF` (a commit without a parent, a push by address),
+  the hook takes the tip from the local ref and leaves out what any remote has; if it can tell nothing at all it refuses (exit 2), it never
+  says "nothing to push". A `#` line of a finished commit or tag message counts (git keeps it); only a message FILE skips `#` lines and
+  stops at the scissors line of `git commit -v`. `--no-verify` skips the hooks; the guard in `server-commit.sh` and the round tool does not depend on them.

@@ -2099,8 +2099,8 @@ button.fy-receipt {
 }
 
 /* A RUN OF AGENT OUTPUT names the agent once (`agentRuns`): a continuation sits close under what it
-   continues, and the time of every text but the run's last appears only while the message is hovered or
-   has focus, so the foot stays reachable by pointer, tap and keyboard without repeating down the page. */
+   continues, and the time of every text but the run's last (and of that one while the ferret still works)
+   appears only while the message is hovered or has focus, so the foot stays reachable by pointer, tap and keyboard without repeating down the page. */
 .fy-transcript-content > [data-transcript-run='continue'],
 .fy-transcript-piece > [data-transcript-run='continue'] {
   margin-top: var(--flow-chrome-after);
@@ -2335,4 +2335,64 @@ button.fy-context-ring::after {
   .fy-composer-actions .fy-runtime-chip.kt-btn::after {
     content: none;
   }
+}
+
+/* WHAT A MESSAGE UNDER AN OPEN ASK IS ABOUT (`about-ask-chip.tsx`): a small chip on the message box; a long topic is cut at a word, on two lines at most. */
+.fy-about-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 1.75rem;
+  margin-block-end: var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+div.fy-about-ask {
+  padding-block: 2px;
+  padding-inline-start: var(--gap-sm);
+  border-radius: var(--radius-input);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.fy-about-ask > svg {
+  flex: none;
+}
+.fy-about-ask__topic {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+:root button.fy-about-ask__off {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+/* The chip is small; what a finger can hit is not. */
+.fy-about-ask__off::after {
+  position: absolute;
+  inset: -0.5rem;
+  content: '';
+}
+.fy-about-ask__off:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
 }

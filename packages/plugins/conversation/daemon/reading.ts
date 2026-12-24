@@ -209,10 +209,9 @@ export function buildReading(deps: {
    * The door to a ferret's transcript: Ferrets' READ-ONLY one (`reading`), which for an archived ferret answers from its
    * record on disk and brings nothing back to the live list. `harness` is the door that does everything, and as a write it
    * revives an archived ferret, so a read through it would bring back every session Context, the chat or the commands filler
-   * looked at. Only a Ferrets that offers no `reading` (a test world) is read through `harness`.
+   * looked at. There is no fallback to `harness`: a Ferrets that offers no `reading` offers no transcript.
    */
-  const transcriptDoor = async (id: FerretId): Promise<FerretReading | undefined> =>
-    ferrets.reading !== undefined ? await ferrets.reading(id) : await ferrets.harness?.(id);
+  const transcriptDoor = async (id: FerretId): Promise<FerretReading | undefined> => await ferrets.reading?.(id);
 
   /**
    * The ferret's own harness transcript as RAW bytes (G162): `undefined` while no transcript is proved, `unsupported`

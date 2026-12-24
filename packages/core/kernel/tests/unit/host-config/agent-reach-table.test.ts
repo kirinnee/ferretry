@@ -67,7 +67,7 @@ const ROWS: readonly Row[] = [
   {
     path: 'warden.yaml',
     base: 'enabled: false\n',
-    loosening: { text: 'enabled: true\n', sentence: 'the warden is switched on' },
+    loosening: { text: 'enabled: true\n', sentence: 'The Warden is switched on' },
   },
   {
     path: 'voice.yaml',
@@ -136,9 +136,12 @@ const ROWS: readonly Row[] = [
   },
   {
     path: 'logins/work.yaml',
-    base: 'harness: claude-code\nbudget:\n  daily:\n    hard: 5\n',
-    loosening: { text: 'harness: claude-code\nbudget:\n  daily:\n    hard: 50\n', sentence: 'daily hard limit' },
-    secretAdded: 'harness: claude-code\nbudget:\n  daily:\n    hard: 5\nenv:\n  API_KEY: ${secret:OWNER_KEY}\n',
+    base: 'harness: claude-code\nallowAutoMove: false\n',
+    loosening: {
+      text: 'harness: claude-code\nallowAutoMove: true\n',
+      sentence: 'is allowed for automatic moves',
+    },
+    secretAdded: 'harness: claude-code\nallowAutoMove: false\nenv:\n  API_KEY: ${secret:OWNER_KEY}\n',
   },
   {
     path: 'profiles/p.yaml',
@@ -497,12 +500,6 @@ const moves = (extra: string): string => `autoMove:\n  enabled: true\n${extra}`;
 const limits = (base: string, text: string): DoorEdit => ({ path: 'limits.yaml', base, text });
 const lessons = (base: string, text: string): DoorEdit => ({ path: 'lessons.yaml', base, text });
 const packs = (base: string, text: string): DoorEdit => ({ path: 'packs.yaml', base, text });
-const LOGIN = 'harness: claude-code\n';
-const login = (base: string, text: string): DoorEdit => ({
-  path: 'logins/work.yaml',
-  base: LOGIN + base,
-  text: LOGIN + text,
-});
 const VOICE_LOGIN = 'postProcessing:\n  provider: login\n  login: owner-claude\n  style: polish\n';
 const AGENT_CONTROL = ['terminals', 'browsers', 'files', 'ferretrySettings', 'pageScripts'] as const;
 const agentControlOff = `agentControl:\n${AGENT_CONTROL.map(kind => `  ${kind}: false\n`).join('')}`;
@@ -764,18 +761,12 @@ const TODAY_HOLDS: readonly TodayHold[] = [
   {
     today: 'login',
     words: "login \"${id}\"'s ${period} ${level === 'hard' ? 'hard limit' : 'trigger'} in dollars",
-    door: [
-      login('budget:\n  daily:\n    hard: 5\n', 'budget:\n  daily:\n    hard: 50\n'),
-      login('budget:\n  weekly:\n    trigger: 5\n', 'budget:\n  weekly:\n    trigger: 50\n'),
-    ],
+    out: 'a limit in a login file is measured by nobody (Usage reads usage.yaml): a new one is refused, so there is no hold to test',
   },
   {
     today: 'login',
     words: '${what} is removed (was ${String(was)})',
-    door: [
-      login('budget:\n  daily:\n    hard: 5\n', ''),
-      login('budget:\n  daily:\n    hard: 5\n    trigger: 4\n', 'budget:\n  daily:\n    hard: 5\n'),
-    ],
+    out: 'a limit in a login file is measured by nobody (Usage reads usage.yaml): taking one out loosens nothing',
   },
   // runtimes/<n>.yaml → runtimes/<n>.yaml (5.0's kernel-side rule fails closed on any change of login)
   {

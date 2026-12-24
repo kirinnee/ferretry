@@ -11,6 +11,7 @@ import { ApiError } from '../../../contract/http.ts';
 import { defineConfig, policyRef } from '../../../contract/index.ts';
 import { agentConfig, agentDoorRefusal, configStatusView, ferretOfStanding } from '../../../host/config/agent.ts';
 import { agentMayName } from '../../../host/config/agent-reach.ts';
+import { HIDDEN_SENTENCE } from '../../../host/config/held-requests.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import kernelManifest from '../../../plugin.ts';
@@ -877,10 +878,11 @@ describe('GET /v1/config/status', () => {
     });
   });
 
-  test('a held sentence of 286 characters (the longest a plugin writes) arrives WHOLE through the real status view; a longer one is cut at 320 with …', () => {
+  test('the status view the Allow card draws never cuts a held sentence: a 400-character login id keeps the end and both amounts', () => {
     const whole = `turning on a paid voice. ${'x'.repeat(286 - 'turning on a paid voice. '.length)}`;
     expect(whole).toHaveLength(286);
-    const longer = 'y'.repeat(400);
+    const long = `Login ${'a'.repeat(400)}: everything on it stops once $100.004 a day is spent (was $10.00)`;
+    const hidden = `${'z '.repeat(200)}sets apiKey to ${'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG'}`;
     const view = configStatusView({
       writer: () => undefined,
       control: () => undefined,
@@ -888,14 +890,18 @@ describe('GET /v1/config/status', () => {
         ({
           files: [],
           issues: [],
-          held: [{ path: 'voice.yaml', etag: 'e1', removal: false, sentences: [whole, longer] }],
+          held: [{ path: 'usage.yaml', etag: 'e1', removal: false, sentences: [whole, long, hidden] }],
         }) as never,
       home: HOME,
       binary: 'fy',
       now: () => 'now',
     });
     expect(view.pending[0]?.changes[0]).toBe(whole);
-    expect(view.pending[0]?.changes[1]).toBe(`${'y'.repeat(319)}…`);
+    expect(view.pending[0]?.changes[1]).toBe(long);
+    expect(view.pending[0]?.changes[1]).toEndWith('$100.004 a day is spent (was $10.00)');
+    // a credential-looking text beyond character 320 is still hidden
+    expect(view.pending[0]?.changes[2]).toBe(HIDDEN_SENTENCE);
+    expect(JSON.stringify(view)).not.toContain('sk-ant');
   });
 
   test('R-0073 with no status source the answer is a 503, never an empty list', () => {

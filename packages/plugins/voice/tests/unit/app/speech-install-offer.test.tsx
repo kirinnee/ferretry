@@ -99,6 +99,7 @@ describe('the install offer above the composer', () => {
     await settle(1_200);
     // Ready: no one has to press Talk again. Voice mode is on, on the machine the offer named, and the notice is gone.
     expect(r.store.get('f1')).toMatchObject({ active: true, machine: 'desk', notice: null });
+    expect(r.calls.filter(call => call.startsWith('POST')).at(-1)).toBe('POST /v1/voice/warm'); // the models load at once here too
     expect(mounted?.container.querySelector('[data-voice-install]')).toBeNull();
     expect(mounted?.container.querySelector('[data-voice-mode-notice]')).toBeNull();
   });

@@ -1,17 +1,13 @@
-import { InstantSchema } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { WardenLogin } from '../../../app/wire.ts';
 import {
-  wardenAccountLabel,
-  wardenAccountTitle,
-  wardenFlagDigest,
+  wardenCapBackAt,
   wardenExhaustionLabel,
   wardenInvestigationHead,
   wardenLoginProblem,
-  wardenNeedsYouCount,
+  wardenNeedsYouFerrets,
   wardenPacedUntil,
   wardenSelfWatchLine,
-  wardenTriageLabel,
 } from '../../../app/features/warden/warden-status-model.ts';
 import {
   wardenAccount,
@@ -72,74 +68,8 @@ describe('wardenExhaustionLabel', () => {
   });
 });
 
-describe('wardenAccountLabel and wardenAccountTitle', () => {
-  it('names the login as its owner wrote it, never trimming a prefix off', () => {
-    expect(wardenAccountLabel({ agent: 'claude-default' })).toBe('claude-default');
-    expect(wardenAccountLabel({ agent: 'claude-auto-review' })).toBe('claude-auto-review');
-    expect(wardenAccountLabel({ agent: 'codex-default' })).toBe('codex-default');
-    expect(wardenAccountLabel({ agent: 'gemini-sol' })).toBe('gemini-sol');
-  });
-
-  it('uses the daemon’s own stated reason and never invents one', () => {
-    expect(wardenAccountTitle({ eligible: true })).toBe('healthy');
-    expect(wardenAccountTitle({ eligible: false, reason: 'demoted' })).toBe('demoted');
-    expect(wardenAccountTitle({ eligible: false })).toBe('ineligible');
-  });
-});
-
-describe('wardenFlagDigest', () => {
-  it('reads clean with nothing to say when there are no flags', () => {
-    expect(wardenFlagDigest([])).toEqual({ count: 0, clean: true, summary: '', detail: '' });
-  });
-
-  it('should name each flag by a plain chip and callsign, falling back to the ferret id', () => {
-    // Arrange
-    const flags = [
-      wardenFlag({ name: 'ms-98', ferret: 'sess-1' }),
-      wardenFlag({ kind: 'sus_thinking', ferret: 'sess-2' }),
-    ];
-
-    // Act
-    const digest = wardenFlagDigest(flags);
-
-    // Assert
-    expect(digest.detail).toBe('pane lost: Ms-98\nlong think: sess-2');
-  });
-
-  it('should cap the glance at three distinct chips and count the rest', () => {
-    // Arrange
-    const flags = [
-      wardenFlag({ kind: 'dead_monitor' }),
-      wardenFlag({ kind: 'sus_thinking' }),
-      wardenFlag({ kind: 'sus_subprocess' }),
-      wardenFlag({ kind: 'quota_reset_passed' }),
-      wardenFlag({ kind: 'bootstrap_degraded' }),
-    ];
-
-    // Act
-    const digest = wardenFlagDigest(flags);
-
-    // Assert
-    expect(digest.summary).toBe('pane lost, long think, long command +2');
-    expect(digest.count).toBe(5);
-    expect(digest.clean).toBe(false);
-  });
-
-  it('should say a repeated kind once and add no overflow marker', () => {
-    // Arrange
-    const flags = [wardenFlag(), wardenFlag(), wardenFlag()];
-
-    // Act
-    const digest = wardenFlagDigest(flags);
-
-    // Assert
-    expect(digest.summary).toBe('pane lost');
-    expect(digest.count).toBe(3);
-  });
-});
-
-describe('wardenNeedsYouCount', () => {
-  it('should count held actions and flags nothing investigates or cleared, once per ferret', () => {
+describe('wardenNeedsYouFerrets', () => {
+  it('should name the ferrets with a held action or a flag nothing investigates or cleared, once each', () => {
     // Arrange
     const status = wardenStatus({
       flags: [
@@ -160,89 +90,10 @@ describe('wardenNeedsYouCount', () => {
     });
 
     // Act
-    const count = wardenNeedsYouCount(status);
+    const ferrets = wardenNeedsYouFerrets(status);
 
     // Assert
-    expect(count).toBe(2);
-  });
-});
-
-describe('wardenTriageLabel', () => {
-  const on = { configured: true, active: true, reason: 'configured' } as const;
-  const off = { configured: false, active: false, reason: 'configured' } as const;
-
-  it('should say a layer stopped only for this hour is paced, and until when', () => {
-    // Arrange
-    const base = wardenStatus();
-    const paced = wardenStatus({
-      triage: {
-        jev: { configured: true, active: false, reason: 'jev_cap' },
-        llm: { configured: true, active: false, reason: 'investigation_cap' },
-      },
-      spend: {
-        ...base.spend,
-        capsHit: ['jev', 'investigation'],
-        capsPaced: ['jev'],
-        pacedUntil: InstantSchema.parse('2026-10-29T07:00:00.000Z'),
-      },
-    });
-
-    // Act / Assert
-    expect(wardenTriageLabel(paced)).toBe('Rules only (Jev paused until 07:00, LLM cap hit)');
-    expect(wardenPacedUntil(paced, 'jev')).toBe('07:00 UTC');
-    expect(wardenPacedUntil(paced, 'investigation')).toBeUndefined();
-  });
-
-  it('should name the layers in effect, any the owner switched on that a cap stopped, or Off', () => {
-    // Arrange
-    const both = wardenStatus({ config: wardenConfig({ layers: { jev: true, llm: true } }) });
-    const capped = wardenStatus({
-      triage: { jev: { configured: true, active: false, reason: 'jev_cap' }, llm: on },
-    });
-    const investigationCapped = wardenStatus({
-      triage: { jev: on, llm: { configured: true, active: false, reason: 'investigation_cap' } },
-    });
-    const rules = wardenStatus();
-    const off_ = wardenStatus({ config: wardenConfig({ enabled: false }) });
-    const disabled = wardenStatus({
-      triage: {
-        jev: { configured: true, active: false, reason: 'disabled' },
-        llm: { configured: true, active: false, reason: 'disabled' },
-      },
-    });
-
-    // Act
-    const labels = [both, capped, investigationCapped, rules, off_, disabled].map(wardenTriageLabel);
-
-    // Assert
-    expect(labels).toEqual([
-      'Rules + Jev + LLM',
-      'Rules + LLM (Jev cap hit)',
-      'Rules + Jev (LLM cap hit)',
-      'Rules only',
-      'Off',
-      'Off',
-    ]);
-    expect(wardenTriageLabel(wardenStatus({ triage: { jev: off, llm: on } }))).toBe('Rules + LLM');
-  });
-
-  it('should say only "paused" where the view has no amounts, as a ferret’s has: it cannot tell a day’s cap from an hour’s', () => {
-    // Arrange: a ferret's status carries no `spend`, so a layer a cap stopped reads `*_cap` for either cause.
-    const ferretView = (overrides: Parameters<typeof wardenStatus>[0]) => {
-      const { spend: _amounts, ...view } = wardenStatus(overrides);
-      return view as ReturnType<typeof wardenStatus>;
-    };
-    const llmStopped = ferretView({
-      triage: { jev: on, llm: { configured: true, active: false, reason: 'investigation_cap' } },
-    });
-    const jevStopped = ferretView({
-      triage: { jev: { configured: true, active: false, reason: 'jev_cap' }, llm: on },
-    });
-
-    // Assert
-    expect(wardenTriageLabel(llmStopped)).toBe('Rules + Jev (full checks paused)');
-    expect(wardenTriageLabel(jevStopped)).toBe('Rules + LLM (Jev paused)');
-    for (const view of [llmStopped, jevStopped]) expect(wardenTriageLabel(view)).not.toMatch(/cap/i);
+    expect(ferrets).toEqual(['held', 'flagged']);
   });
 });
 
@@ -275,19 +126,6 @@ describe('the investigation login', () => {
     expect(wardenLoginProblem(lost, [{ agent: 'legacy-wrapper' }, { agent: 'a' }])).toBeNull();
     expect(wardenLoginProblem(lost, [{ agent: 'legacy-wrapper' }])).toBe("Unknown login 'legacy-wrapper'");
   });
-
-  it('should label investigations off for want of a login', () => {
-    // Arrange
-    const status = wardenStatus({
-      triage: {
-        jev: { configured: false, active: false, reason: 'configured' },
-        llm: { configured: true, active: false, reason: 'no_login' },
-      },
-    });
-
-    // Act / Assert
-    expect(wardenTriageLabel(status)).toBe('Rules only (no login)');
-  });
 });
 
 describe('wardenSelfWatchLine', () => {
@@ -313,5 +151,37 @@ describe('wardenSelfWatchLine', () => {
 
   it('has a plain sentence of its own when a daemon names a problem without one', () => {
     expect(wardenSelfWatchLine(wardenStatus({ selfWatch: { state: 'silent' } }))?.sentence).toContain('not sweeping');
+  });
+});
+
+describe('wardenPacedUntil', () => {
+  it('should say when a cap reached only for this hour is back, and nothing for a day cap', () => {
+    const paced = wardenStatus({
+      spend: { ...wardenStatus().spend, capsPaced: ['jev'], pacedUntil: '2026-07-31T07:00:00.000Z' } as never,
+    });
+    expect(wardenPacedUntil(paced, 'jev', { timeZone: 'America/Los_Angeles' })).toBe('Fri 12:00 AM PDT');
+    // The device's own zone, whatever the daemon's: never a fixed "UTC" cut out of the ISO text.
+    expect(wardenPacedUntil(paced, 'jev', { timeZone: 'Asia/Singapore' })).toBe('Fri 3:00 PM GMT+8');
+    expect(wardenPacedUntil(paced, 'jev', { timeZone: 'UTC' })).toBe('Fri 7:00 AM UTC');
+    expect(wardenPacedUntil(paced, 'investigation')).toBeUndefined();
+  });
+});
+
+describe('wardenCapBackAt', () => {
+  it('should word the next 00:00 UTC after the spend’s day in the viewer’s zone, with the day', () => {
+    // Arrange
+    const today = { day: '2026-07-31' };
+    const nextDay = { day: '2026-08-01' };
+
+    // Act / Assert
+    expect(wardenCapBackAt(today, { timeZone: 'America/Los_Angeles' })).toBe('Fri, Jul 31, 5:00 PM PDT');
+    expect(wardenCapBackAt(nextDay, { timeZone: 'America/Los_Angeles' })).toBe('Sat, Aug 1, 5:00 PM PDT');
+    expect(wardenCapBackAt(today, { timeZone: 'Asia/Singapore' })).toBe('Sat, Aug 1, 8:00 AM GMT+8');
+    expect(wardenCapBackAt(today, { timeZone: 'UTC' })).toBe('Sat, Aug 1, 12:00 AM UTC');
+  });
+
+  it('should say tomorrow when the day cannot be read', () => {
+    // Arrange / Act / Assert
+    expect(wardenCapBackAt({ day: 'not a day' }, { timeZone: 'UTC' })).toBe('tomorrow');
   });
 });

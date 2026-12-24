@@ -13,9 +13,10 @@
  *
  * Pure.
  */
+import { MAX_NAME, stableSuffix } from './derived-runtimes.ts';
 import { type HarnessKind, harnessKeyOfKind } from '../manifest.ts';
-import { builtinProfileLayers, pinnedProfileName } from './builtin-autonomous.ts';
-import type { AccountModel } from './schema.ts';
+import { builtinProfileLayers, builtinProfileName, pinnedProfileName } from './builtin-autonomous.ts';
+import type { AccountModel, Runtime } from './schema.ts';
 import { runtimeHarness } from './scope.ts';
 
 /** One file to write (a patch, created whole when the file is absent) or to remove. */
@@ -202,6 +203,44 @@ export interface DerivedAtSave {
 }
 
 /**
+ * The profile a runtime is saved on: the one named after its model. A runtime that was HERE is never put on one of that
+ * name that a copy brought and that says something else (an MCP server, another model): it gets one of its own.
+ */
+export function nameToSaveOn(next: AccountModel, runtime: Runtime, harness: HarnessKind, model: string): string {
+  const name = pinnedProfileName(harness, model);
+  const brought = next.profiles[name];
+  if (brought?.clonedFromKey === undefined || (runtime.clonedFromKey !== undefined && runtime.profile === name))
+    return name;
+  const plain =
+    same(brought.layers, builtinProfileLayers(harness, { [harness]: model }, name)) &&
+    same(next.components.modelSets[name]?.models, [model]);
+  if (plain) return name;
+  // A long model name leaves no room for the ending: it is cut, and told apart by a word of its whole self.
+  const own = `${name}-own`;
+  return own.length <= MAX_NAME ? own : `${name.slice(0, MAX_NAME - 10).replace(/-+$/u, '')}-${stableSuffix(name)}-own`;
+}
+
+/**
+ * The real profile a runtime that names a GENERATED one is saved on, and the model written into it; `undefined` when its
+ * profile is a real one already, or nothing says its model. The one rule for the files and for what is said before them.
+ */
+export function savedProfileOf(
+  next: AccountModel,
+  runtime: Runtime,
+  harness: HarnessKind,
+  derived: Pick<DerivedAtSave, 'profiles' | 'pinnedModelOf'>,
+): { readonly name: string; readonly model: string } | undefined {
+  const { profile } = runtime;
+  if (!derived.profiles.has(profile)) return undefined;
+  // A generated profile that is named after its model says which one; the built-in one follows what the login is pinned to.
+  const model =
+    profile === builtinProfileName(harness)
+      ? derived.pinnedModelOf(runtime.credential as string, harness)
+      : next.components.modelSets[profile]?.default;
+  return model === undefined ? undefined : { name: nameToSaveOn(next, runtime, harness, model), model };
+}
+
+/**
  * {@link ownedFileEdits} for a model whose derived runtimes are not on disk. A derived runtime that is saved (edited, or
  * renamed) is written WHOLE, because no file of it exists to patch, and it never keeps a reference to a GENERATED profile:
  * that profile follows the live catalog (or is not there once nothing derives it), so the saved runtime would move on its
@@ -252,25 +291,28 @@ export function realisedEdits(
       continue;
     }
     const harness = runtimeHarness(next, runtime);
-    const model = harness === undefined ? undefined : derived.pinnedModelOf(runtime.credential as string, harness);
+    const saved = harness === undefined ? undefined : savedProfileOf(next, runtime, harness, derived);
     const why = harness === undefined ? undefined : derived.refusedFor(runtime.credential as string, harness);
     if (why !== undefined) refused.push(`${name}: ${why}`);
-    if (harness === undefined || model === undefined) {
+    if (harness === undefined || saved === undefined) {
       edits.set(path, { path, patch: whole });
       continue;
     }
-    const real = pinnedProfileName(harness, model);
+    const { name: real, model } = saved;
     edits.set(path, { path, patch: { ...whole, profile: real } });
     // The real profile and model set are written unless an explicit file of that name is already there.
     const held = before.profiles[real] !== undefined && !derived.profiles.has(real);
     if (!held) {
       const profilePath = `profiles/${real}.yaml`;
       const setPath = `model-sets/${real}.yaml`;
+      // What this change itself says of them (a copy brings its own) is written whole, never the generated text over it.
       edits.set(profilePath, {
         path: profilePath,
-        patch: { contents: [...builtinProfileLayers(harness, { [harness]: model }, real)] },
+        patch: bodies.get(profilePath) ?? {
+          contents: [...builtinProfileLayers(harness, { [harness]: model }, real)],
+        },
       });
-      edits.set(setPath, { path: setPath, patch: { models: [model], default: model } });
+      edits.set(setPath, { path: setPath, patch: bodies.get(setPath) ?? { models: [model], default: model } });
     }
   }
   return { edits: [...edits.values()], refused };

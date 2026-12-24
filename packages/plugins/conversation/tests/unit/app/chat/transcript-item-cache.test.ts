@@ -29,13 +29,13 @@ test('reused run marks never mutate an earlier reading and still bridge tools or
       row('a4', 'assistant', 700_000),
     ]),
   );
-  expect(before).toEqual([{ role: 'start', end: true }]);
+  expect(before).toEqual([{ role: 'start', end: true, open: true }]);
   expect(after).toEqual([
     { role: 'start', end: false },
     undefined,
     { role: 'continue', end: true },
     undefined,
     { role: 'start', end: true },
-    { role: 'start', end: true },
+    { role: 'start', end: true, open: true },
   ]);
 });

@@ -1,6 +1,9 @@
 import { describe, it } from 'bun:test';
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import { meetsRules, parsePasswordRules } from '../../../../daemon/lib/generator.ts';
+import type { PasswordChanges } from '../../../../daemon/lib/change-password/service.ts';
 import { changePasswordToolHandler, changePasswordWords } from '../../../../daemon/lib/change-password/tool.ts';
 import { account, everything, GITHUB, listing, OLD, settle, world } from './world.ts';
 
@@ -611,4 +614,23 @@ it('keeps a potentially working pending password after an unexpected verificatio
   should(w.state.pending).equal(w.pending[0]?.value);
   should(w.state.promoted).equal(0);
   should(w.audited).eql([{ account: GITHUB, host: 'github.com', outcome: 'stopped' }]);
+});
+
+describe('the words of the password change ask', () => {
+  it('should be understandable for the longest account name and site, whoever the ferret is', async () => {
+    const label = Array.from({ length: 30 }, (_, index) => `account${String(index)}`).join(' ');
+    const host = `${'a'.repeat(60)}.${'b'.repeat(60)}.example.com`;
+    const w = world({ list: listing([account({ label })], [host]) });
+    const service: PasswordChanges = w.service;
+    await service.ask('ferret-1', label);
+    const words = w.raised[0] as { ferretDoes: string; why: string; context: string; howToResolve: string };
+    should(words).not.equal(undefined);
+    for (const callsign of [undefined, 'a'.repeat(22)])
+      checkNoticeWords({
+        title: `${ferretInTitle(callsign)} ${words.ferretDoes}`,
+        why: words.why,
+        context: words.context,
+        howToResolve: words.howToResolve,
+      });
+  });
 });
