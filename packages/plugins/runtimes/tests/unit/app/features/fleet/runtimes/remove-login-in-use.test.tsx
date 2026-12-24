@@ -444,6 +444,25 @@ describe('removing a login a runtime still uses', () => {
     ).toBe(true);
   });
 
+  it('holds the phone touch size (44 px) on every control of the asking and choosing steps, so it cannot come back', async () => {
+    const view = await open({
+      data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
+    });
+    // jsdom has no layout, so the floor is read where it is written: the buttons carry the phone floor, the choice fields the
+    // important one (their own class sets a height). The pictures run measures the real heights at 390 at all three steps.
+    const floors = (): string[] =>
+      [
+        ...view.view.container.querySelectorAll<HTMLElement>(
+          '[data-login-remove-in-use] button, [data-login-remove-in-use] [role="combobox"]',
+        ),
+      ]
+        .filter(each => !/(^|\s)min-h-\[44px\]|max-sm:!min-h-\[44px\]/u.test(each.className))
+        .map(each => (each.textContent ?? '').trim());
+    expect(floors()).toEqual([]); // step 1: asking
+    await chooseStarting(box(view.view, 'claude-work'), 'Move to');
+    expect(floors()).toEqual([]); // step 2: chosen, before the check
+  });
+
   it('a moved runtime that can start is said so, and the red button is on', async () => {
     const view = await open({
       data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
