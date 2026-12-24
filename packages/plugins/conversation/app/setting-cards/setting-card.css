@@ -19,9 +19,6 @@
   box-shadow: none;
   padding-block: 2px;
 }
-.fy-setting-card[data-setting-card='folded'] .fy-setting-foot {
-  flex-wrap: nowrap;
-}
 .fy-setting-head,
 .fy-setting-pair,
 .fy-setting-foot {
@@ -125,6 +122,16 @@
 .fy-setting-foot > .fy-setting-press,
 .fy-setting-foot > .fy-setting-keeps {
   align-self: flex-end;
+}
+/* The folded card ("asked a while ago", "Open again") is one line: its words at the left, its one button at the right. It has no link. */
+.fy-setting-card[data-setting-card='folded'] .fy-setting-foot {
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 4px 10px;
+}
+.fy-setting-card[data-setting-card='folded'] .fy-setting-foot > .fy-setting-press {
+  align-self: center;
 }
 .fy-setting-link {
   align-items: center;
