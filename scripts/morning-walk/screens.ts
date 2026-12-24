@@ -7120,7 +7120,21 @@ async function s64(rig: Rig, w: World): Promise<void> {
             .click({ timeout: 4000 })
             .catch(() => undefined);
           await sleep(3500);
-          api.seen(`[${p.tag}] after answering that question: pending ${await status()}`);
+          const stAfter = await status();
+          api.seen(`[${p.tag}] after answering that question: pending ${stAfter}`);
+          if (action !== 'Allow') {
+            api.check(!stAfter.includes('"path":"usage.yaml"'), `[${p.tag}] Discard it: nothing is pending any more`);
+            api.check(
+              stAfter.includes('"trigger":5'),
+              `[${p.tag}] Discard it: the earlier limits (5/10) stay in effect`,
+            );
+            await go(p, m, 'agenda', 4500);
+            await dismissNotNow(p);
+            const inbox = flat(await bodyText(p));
+            api.seen(
+              `[${p.tag}] the Agenda after Discard it: ${inbox.slice(0, 300)}; the held-change ask is ${/Allow a change to usage\.yaml/u.test(inbox) ? 'STILL listed' : 'gone from the list'}`,
+            );
+          }
           await shotAs(p, `after-${action.toLowerCase()}-question-answered`);
         }
         const pk = p.page.getByRole('button', { name: /Use passkey/u }).first();
