@@ -139,8 +139,9 @@ export function restNudgeDueAt(item: RestItem, records: Readonly<Record<string, 
     : undefined;
 }
 
-/** An item the ferret speaks for: its own raise. (G: v2 cannot tell a gate follow-up from the gate ask itself, so the daemon's raises are not spoken for.) */
-const spokenFor = (item: RestItem): boolean => item.type !== 'notice' && item.raisedBy === 'agent';
+/** An item the ferret speaks for: its own raise. A topic is a record nobody replies on, so it is never nudged for a reply that cannot exist. (G: v2 cannot tell a gate follow-up from the gate ask itself, so the daemon's raises are not spoken for.) */
+const spokenFor = (item: RestItem): boolean =>
+  item.type !== 'notice' && item.type !== 'topic' && item.raisedBy === 'agent';
 
 /** The items on a ferret's board whose nudge is due at `now`, oldest due first. */
 export function restNudgesDue(

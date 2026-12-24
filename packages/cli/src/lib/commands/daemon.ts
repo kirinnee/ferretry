@@ -92,7 +92,7 @@ async function workLines(ctx: ShellContext, off: readonly string[]): Promise<rea
 export const daemonStatus: ShellVerb = async ctx => {
   const { io, identity } = ctx.world;
   const probe = await ctx.world.probe();
-  const supervisor = await readSupervisor(ctx);
+  const supervisor = await readSupervisor(ctx, probe.state === 'up');
   // V-0243: `--json` is the machine-readable answer; it carries the probe's own facts and reads no plugin inventory.
   // 5.0's keys {running, baseUrl, version|why, protocol} stay, and today's {daemon, reachability, orphan, supervisor, ...} join them.
   if (optionOn(ctx.invocation, 'json')) {

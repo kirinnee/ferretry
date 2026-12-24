@@ -28,6 +28,19 @@ const FOLDER = /^\/[^:\p{Cc}]*$/u;
 /** What a pane has when the daemon knows no `PATH` of its own: the system folders, never nothing. */
 const SYSTEM_PATH = '/usr/local/bin:/usr/bin:/bin';
 
+/**
+ * The `PATH` of a pane that enters a project shell: the shell's folders FIRST (its tools win, on purpose), then the
+ * `PATH` the pane would have had without the shell (its login's, else the daemon's, else the system folders), so `fy` and
+ * the programs the launch itself needs are still found. Each folder once, in the place it first appears; an empty entry
+ * (the current folder) is dropped.
+ */
+export function pathBehindShell(shell: string, rest: string | undefined): string {
+  const folders: string[] = [];
+  for (const folder of [...shell.split(':'), ...(rest === undefined || rest === '' ? SYSTEM_PATH : rest).split(':')])
+    if (folder !== '' && !folders.includes(folder)) folders.push(folder);
+  return folders.join(':');
+}
+
 /** The merged pairs of every `pane-env` part (and a composed `PATH` when one asks to prepend), or the sentence that refuses the launch. */
 export function paneEnvironment(
   parts: readonly LaunchPart[],

@@ -36,6 +36,18 @@ compact-at answer says so. A request that would leave a ferret on such a value �
 falls back to Auto. `--compact-at` takes `auto`, or a count such as `250k`, `1m`, `0.4m` or `250000` (v4's grammar); one
 it cannot read is refused before anything is sent.
 
+**When the window is not known** (a model whose list states none, or a runtime that is not published yet), a start's number is
+accepted, and then it depends on the harness:
+
+- **Codex** gets it. It compacts near the window it knows itself whatever larger number it is given, so the number cannot harm.
+- **Claude Code** does not: a size above what the model holds would let the conversation outgrow it. The launch stays on Auto, unless
+  the model's name ends in `[1m]`, which states a million.
+
+**A size that was not used is said.** The ferret's own: on the ferret, in the answer of the start when that answer waits for the launch
+(a detached or a queued start answers before it), in `fy compact-at <ferret>`, which then reads Auto and not the number, and at
+**Compact memory at** in the app. A login's default: one line in the daemon's log. A Codex launch that cannot read its login's default
+within 3 seconds starts without it and says so there too; it is never refused for it.
+
 A refused value says which rule it broke and what is allowed. The config check (`fy config check`) applies the
 floor to YAML; the window is checked when a ferret is started or changed, because it depends on the model.
 
@@ -46,8 +58,8 @@ launched — **Restart CLI**, a revive, a restart after `fy daemon restart` or a
 the ferret's saved config. A change on a running ferret says so ("takes effect when the ferret restarts"), and keeps saying so — on a read
 and on a repeat of the same change — for as long as the process still runs on the value it launched with (read
 from the launch arguments the daemon recorded). That value is the one the process actually uses, so the
-last word wins: an owner's own `harnessFlags` come last, and a later Codex `-c` pair or a later Claude
-`--settings` replaces the one the daemon wrote. A
+last word wins: the flags of the owner's own settings come first and the daemon's own after them, on both harnesses, so a size set here wins
+over one written there. A
 ferret that is not running takes it at its next launch.
 
 It is **not** sent to a running harness. Claude Code's `/autocompact` would do that, but it writes the login's
@@ -57,7 +69,10 @@ launch overrides that file anyway.
 | Harness             | How the launch carries it                                                                                                           |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code 2.1.281 | `autoCompactWindow` in the one `--settings` overlay the launch builds (shared with fast mode; Claude honours only one `--settings`) |
-| Codex 0.166.0       | `-c model_auto_compact_token_limit=<tokens>`                                                                                        |
+| Codex 0.170.0       | `-c model_auto_compact_token_limit=<tokens>`                                                                                        |
+
+**The number is not the exact point on Claude Code.** It compacts earlier: set to 100k, Claude Code compacted at 66,000 to 69,000 tokens, 11 times
+in one run (Opus 5.6, 23 December 2026). Codex 0.170.0 compacted at 120,000 used and not at 90,000 when set to 100k.
 
 `auto` passes nothing, so the harness's own trigger and the login's own environment stay in charge.
 
