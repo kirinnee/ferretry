@@ -17,6 +17,7 @@ import {
   requireValidTask,
   taskFooterLine,
   taskOrigin,
+  bornTitle,
   taskTitle,
   type DelegationRequest,
   ownerDelegation,
@@ -123,6 +124,12 @@ describe('what a start card is called and asks', () => {
     should(taskTitle(undefined, 'You are a ferret.')).match(/^Task [0-9a-z]{4}$/u);
   });
 
+  it('should never title a task born at a start with the ferret’s own name, the callsign the start event carries', () => {
+    // Act / Assert: the brief's words, else "New work"
+    should(bornTitle('Some of my garden notes have very long titles.')).equal('Some of My Garden Notes');
+    should(bornTitle('You are a ferret.')).equal('New work');
+  });
+
   it('should keep the ask verbatim, cut only at the field', () => {
     // Act / Assert
     should(askOf('  exactly this  ', 'owner')).deepEqual({ text: '  exactly this  ', source: 'owner' });
@@ -194,7 +201,7 @@ describe('a session started with a brief', () => {
     const { subject, ports, focus } = build();
 
     // Act
-    const opened = await subject.open({ ferret: 'worker', name: 'Theme switch', brief: 'Move the theme switch' });
+    const opened = await subject.open({ ferret: 'worker', name: 'maelee', brief: 'Move the theme switch' });
 
     // Assert
     should(opened.notes).have.length(1);
@@ -239,7 +246,7 @@ describe('a session started with a brief', () => {
     });
 
     // Act
-    const opened = await subject.open({ ferret: 'worker', name: 'Theme switch', brief: 'Move the theme switch' });
+    const opened = await subject.open({ ferret: 'worker', name: 'maelee', brief: 'Move the theme switch' });
 
     // Assert
     should(opened.card).match({ id: 'F1' });
