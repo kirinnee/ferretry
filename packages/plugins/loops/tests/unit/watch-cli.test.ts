@@ -232,14 +232,21 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
 
   test('waiting with a readable folder (the agenda approval is off): only the owner approves, by typing it himself; never "for him"', async () => {
     const text = await show({ approval: 'pending', folder: '/srv/example/pine' });
-    expect(text).toContain('only he approves this, by typing fy watch approve F1 --digest');
+    expect(text).toContain('only the owner approves this, by typing fy watch approve F1 --digest');
     expect(text).not.toContain('agenda');
-    expect(text).toContain('himself');
+    expect(text).toContain('themselves');
     expect(text).not.toContain('for him');
     expect(text).toContain('started: ');
     expect(text).toContain('Pacific');
     expect(text).toContain('runs as fy-lead in /srv/example/pine');
   });
+
+  for (const state of ['stopped', 'ended'] as const)
+    test(`a ${state} watch that was never approved says ${state}, not that it waits for the owner`, async () => {
+      const text = await show({ approval: 'pending', state });
+      expect(text).toContain(`${state}: nothing runs`);
+      expect(text).not.toContain('WAITING FOR THE OWNER');
+    });
 
   test('waiting with a folder that cannot be read: it cannot be approved now, and no command is named', async () => {
     const text = await show({ approval: 'pending', folder: undefined });

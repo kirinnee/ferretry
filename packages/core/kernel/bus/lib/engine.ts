@@ -525,6 +525,7 @@ export class BusEngine {
       this.handshake(frame);
       return;
     }
+    if (frame.t !== 'beat') this.watch?.heard();
     switch (frame.t) {
       case 'req':
         this.onRequest(frame);
