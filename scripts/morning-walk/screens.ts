@@ -9752,6 +9752,17 @@ async function s95(rig: Rig, w: World): Promise<void> {
       const id = await newFerret(rig, m, 'Permit Pat', `Do this:\nPERMIT: ${CMD_A}`);
       await waitFor('the dialog of command A', () => count('SHOWN', CMD_A) >= 1);
       await waitFor('the Warden to answer it', () => count('DENIED', CMD_A) >= 1 || count('RUN', CMD_A) >= 1, 60_000);
+      {
+        const refs = await rig.api(m, 'GET', '/v1/warden/command-refusals');
+        api.seen(`DIAG refusals route: ${String(refs.status)} ${flat(refs.text).slice(0, 300)}`);
+        const one = await rig.api(m, 'GET', `/v1/ferrets/${id}`);
+        const txt = flat(one.text);
+        api.seen(
+          `DIAG ferret ${String(one.status)}: perm=${String(/permissionRequest/u.test(txt))} ${txt.slice(0, 500)}`,
+        );
+        const pane = await rig.fy(m, ['snapshot', id]);
+        api.seen(`DIAG snapshot: exit ${String(pane.code)} ${flat(pane.out + pane.err).slice(-420)}`);
+      }
       row(
         '73-A1',
         `first ask of A: dialog shown ${String(count('SHOWN', CMD_A))}x; denied ${String(count('DENIED', CMD_A))}x; ran ${String(count('RUN', CMD_A))}x; permit-ran.txt: ${ranLines().join(',') || '(empty)'}`,
