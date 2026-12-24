@@ -8,10 +8,12 @@
  *   them, as in Settings › Files). Answering the agenda item itself changes nothing.
  * - WHO made the edit comes from what claimed the write, never from anything a ferret wrote: the agent door tells
  *   {@link HeldRequests.writing} which ferret (its session credential) is writing which path, and the person's own save
- *   (`PUT /v1/config/file`) claims itself as the owner's. The outcome's etag binds the claim to the edit, and EVERY read of
+ *   (`PUT /v1/config/file`, a press in Settings › Plugins) claims itself as the owner's. The outcome's etag binds the claim to the edit, and EVERY read of
  *   the author first waits for the writes in flight, because a file's state moves inside the write, before the door reports
  *   its etag. An edit nobody claimed (a plugin's own write, a hand edit, one made before a restart) is never called the
- *   owner's: it says so ("a later change nobody claimed").
+ *   owner's: it says so ("a later change nobody claimed"). AN OWN SAVE OVER A WAITING EDIT IS NEVER CALLED ONLY THE OWNER'S:
+ *   the waiting version holds the earlier change too, so the line names its maker (or says it is not known) and lists what
+ *   waited before the save, or the owner would allow somebody else's loosening as their own.
  * - A NEW ETAG IS A NEW REQUEST. Many sentences carry no value ("changed Codex hooks"), so the same words can stand for
  *   another text, and an Allow must never ride from one text to another. Only the owner's OWN save over a waiting edit keeps
  *   the Request (the owner wrote the text); every other change ends it `cleared` and raises another.
@@ -199,6 +201,31 @@ export interface HeldAuthor {
   readonly withOwnSave?: true;
   /** The file moved again with nobody claiming the change (a hand edit, a plugin's own write). */
   readonly laterUnclaimed?: true;
+  /** The owner saved over an edit nobody claimed: the waiting version holds that one too. */
+  readonly earlierUnknown?: true;
+  /** What the edit the owner saved over loosened: not theirs, whoever made it. */
+  readonly earlier?: readonly string[];
+}
+
+/** An edit that was waiting when a write over it began: who made it and what it loosened. */
+interface WaitingBefore {
+  readonly author: HeldAuthor;
+  readonly sentences: readonly string[];
+}
+
+/** Who made the waiting version once the owner saved over `before`: never the owner alone, unless `before` was theirs alone. */
+function ownSaveOver(before: WaitingBefore | undefined): HeldAuthor {
+  if (before === undefined) return { withOwnSave: true };
+  const { ferret, withOwnSave, laterUnclaimed, earlierUnknown, earlier } = before.author;
+  if (withOwnSave === true && ferret === undefined && earlierUnknown !== true) return { withOwnSave: true };
+  // Of a version the owner already saved into, only what was not theirs is carried on.
+  const foreign = withOwnSave === true ? (earlier ?? []) : before.sentences;
+  return {
+    ...(ferret === undefined ? { earlierUnknown: true as const } : { ferret }),
+    withOwnSave: true,
+    ...(laterUnclaimed === true ? { laterUnclaimed: true as const } : {}),
+    ...(foreign.length === 0 ? {} : { earlier: foreign }),
+  };
 }
 
 /** What claimed one write: a ferret (its id, from the session credential) or the owner's own save. */
@@ -211,20 +238,31 @@ const shortId = (ferret: string): string => ferret.slice(0, 8);
 export const heldFerretWords = (ferret: string, callsign: string | undefined): string =>
   callsign === undefined ? `a ferret (id ${shortId(ferret)})` : `the ferret :${callsign}`;
 
-/** Who made the edit, in the Request's words. */
-function heldAuthorLine(author: HeldAuthor, callsign?: string): string {
+/** What waited before the owner's own save and still does, quoted, so it is told apart from what the save itself loosens. */
+function earlierWords(author: HeldAuthor, now: readonly string[]): string {
+  const still = (author.earlier ?? []).filter(sentence => now.includes(sentence));
+  if (still.length === 0) return '';
+  const shown = still.slice(0, MAX_SENTENCES).map(sentence => `“${safeSentence(sentence).replaceAll(/[“”]/gu, '"')}”`);
+  const left = still.length - shown.length;
+  return ` Waiting before your save: ${shown.join('; ')}${left > 0 ? `; and ${String(left)} more` : ''}.`;
+}
+
+/** Who made the edit, in the Request's words. `now`: what the edit loosens as it waits now. */
+function heldAuthorLine(author: HeldAuthor, now: readonly string[], callsign?: string): string {
   const extras = [
     ...(author.withOwnSave === true ? ['your own save'] : []),
     ...(author.laterUnclaimed === true
       ? ["a later change nobody claimed (a hand edit, or a write outside Ferretry's agent door)"]
       : []),
   ];
+  if (author.ferret === undefined && author.earlierUnknown === true)
+    return `Made by your own save, together with an earlier change whose maker is not known (a hand edit, or a write outside Ferretry's agent door).${earlierWords(author, now)}`;
   if (author.ferret === undefined)
     return author.withOwnSave === true
       ? 'Made by your own save.'
       : "Who made it is not known: it was made outside Ferretry's agent door, or before this daemon last started.";
   const named = `Made by ${heldFerretWords(author.ferret, callsign)} (named by its session credential)`;
-  return extras.length === 0 ? `${named}.` : `${named}, and ${extras.join(', and ')}.`;
+  return extras.length === 0 ? `${named}.` : `${named}, and ${extras.join(', and ')}.${earlierWords(author, now)}`;
 }
 
 /**
@@ -256,7 +294,7 @@ export function heldRequestOf(
       'What it changes:',
       ...changes,
       '',
-      heldAuthorLine(author, callsign),
+      heldAuthorLine(author, edit.sentences, callsign),
       '',
       'Allow and Refuse act only from the Requests screen and from Settings › Files, which show the change as it is now. Answering this item anywhere else changes nothing.',
     ].join('\n'),
@@ -327,14 +365,16 @@ interface Tracked {
   readonly raiseKey: string;
   readonly path: string;
   readonly author: HeldAuthor;
+  /** What the edit loosened. */
+  readonly sentences: readonly string[];
 }
 
 /** Builds the raiser. Nothing runs until {@link HeldRequests.start}. */
 export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   /** By the edit's key ({@link heldKeyOf}). */
   const tracked = new Map<string, Tracked>();
-  /** Who claimed the write that made each held etag (`<path>@<etag>`). */
-  const claims = new Map<string, HeldWriter>();
+  /** Who claimed the write that made each held etag (`<path>@<etag>`), and what was waiting in the file when it began. */
+  const claims = new Map<string, { readonly by: HeldWriter; readonly before?: WaitingBefore }>();
   const writes = new Map<string, Set<Promise<void>>>();
   /** The edits that reached {@link MAX_REISSUE}: said once, never looked up again. */
   const gaveUp = new Set<string>();
@@ -355,18 +395,18 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   const claimedAuthor = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): HeldAuthor => {
     const claim = claims.get(claimKey(edit));
     if (claim === undefined) return {};
-    return 'ferret' in claim ? { ferret: claim.ferret } : { withOwnSave: true };
+    return 'ferret' in claim.by ? { ferret: claim.by.ferret } : ownSaveOver(claim.before);
   };
   /**
    * Who made a waiting edit that replaced an earlier one of the same file. The writer that claimed it is named; the owner's own
-   * save keeps the earlier ferret (their text is in it); a change nobody claimed keeps the earlier ferret and SAYS it was
+   * save keeps the earlier maker, known or not (their text is in it); a change nobody claimed keeps the earlier ferret and SAYS it was
    * followed by one nobody claimed, never "your own save".
    */
-  const carried = (edit: HeldConfigEdit, before: HeldAuthor | undefined): HeldAuthor => {
+  const carried = (edit: HeldConfigEdit, replaced: WaitingBefore | undefined): HeldAuthor => {
     const claim = claims.get(claimKey(edit));
-    if (claim !== undefined && 'ferret' in claim) return { ferret: claim.ferret };
-    if (claim !== undefined)
-      return { ...(before?.ferret === undefined ? {} : { ferret: before.ferret }), withOwnSave: true };
+    if (claim !== undefined && 'ferret' in claim.by) return { ferret: claim.by.ferret };
+    if (claim !== undefined) return ownSaveOver(claim.before ?? replaced);
+    const before = replaced?.author;
     if (before?.ferret === undefined) return {};
     return {
       ferret: before.ferret,
@@ -421,6 +461,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
           raiseKey,
           path: edit?.path ?? '',
           author: edit === undefined ? {} : claimedAuthor(edit),
+          sentences: edit?.sentences ?? [],
         };
         const kept = tracked.get(key);
         if (kept?.id === row.id) continue;
@@ -444,7 +485,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     asks: NonNullable<ReturnType<typeof usable>>,
     key: string,
     edit: HeldConfigEdit,
-    before: HeldAuthor | undefined,
+    before: WaitingBefore | undefined,
   ): Promise<void> => {
     if (gaveUp.has(key)) return;
     try {
@@ -459,14 +500,14 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
         const made = found.rows[0]?.id;
         // Closed by the OWNER while the edit stayed held: not asked twice. Ended by the daemon (decided, replaced): a new one.
         if (made !== undefined && !(await endedByDaemon(asks, made))) {
-          tracked.set(key, { id: made, raiseKey, path: edit.path, author });
+          tracked.set(key, { id: made, raiseKey, path: edit.path, author, sentences: edit.sentences });
           return;
         }
         if (made === undefined) {
           const raised = await asks.raiseRequest(heldRequestOf(edit, author, raiseKey, callsignOf(author.ferret)), {
             requestId: `kernel.held.raise:${raiseKey}`,
           });
-          tracked.set(key, { id: raised.id, raiseKey, path: edit.path, author });
+          tracked.set(key, { id: raised.id, raiseKey, path: edit.path, author, sentences: edit.sentences });
           return;
         }
       }
@@ -509,10 +550,15 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       if (next === undefined) {
         // Confirmed, discarded, or saved so it no longer loosens: its cause ended. Settled, never refused.
         await end(asks, entry, 'resolved');
-      } else if (claims.get(claimKey(next[1])) !== undefined && 'owner' in (claims.get(claimKey(next[1])) ?? {})) {
+      } else if ('owner' in (claims.get(claimKey(next[1]))?.by ?? {})) {
         // The OWNER's own save over the waiting edit: they wrote that text, so it is the same Request, now naming the current edit.
         tracked.delete(key);
-        tracked.set(next[0], { ...entry, path: next[1].path, author: carried(next[1], entry.author) });
+        tracked.set(next[0], {
+          ...entry,
+          path: next[1].path,
+          author: carried(next[1], entry),
+          sentences: next[1].sentences,
+        });
       } else {
         // Any other change (a ferret's rewrite, a hand edit, a plugin's write) is another edit: a new Request, never an Allow that
         // rides from one text to the next.
@@ -520,7 +566,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
         await end(asks, entry, 'cleared');
       }
     }
-    for (const [key, edit] of wanted) if (!tracked.has(key)) await raise(asks, key, edit, replaced.get(key)?.author);
+    for (const [key, edit] of wanted) if (!tracked.has(key)) await raise(asks, key, edit, replaced.get(key));
     // A claim is kept only while its edit is held. The held list is read NOW, not before the raise: a write that landed while
     // the raise was out keeps its author.
     // The edits given up on are remembered while held; of those no longer held only the newest {@link MAX_CLAIMS} are.
@@ -549,12 +595,20 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   return {
     writing: (by, path) => {
       const { promise: open, resolve: settle } = Promise.withResolvers<void>();
+      const waiting = options.held().find(edit => edit.path === path);
+      const before =
+        waiting === undefined
+          ? undefined
+          : {
+              author: tracked.get(heldKeyOf(waiting))?.author ?? claimedAuthor(waiting),
+              sentences: waiting.sentences,
+            };
       const set = writes.get(path) ?? new Set<Promise<void>>();
       set.add(open);
       writes.set(path, set);
       return heldEtag => {
         if (heldEtag !== undefined) {
-          claims.set(`${path}@${heldEtag}`, by);
+          claims.set(`${path}@${heldEtag}`, { by, ...(before === undefined ? {} : { before }) });
           for (const key of claims.keys()) {
             if (claims.size <= MAX_CLAIMS) break;
             claims.delete(key);
@@ -571,7 +625,11 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       const author = entry?.author ?? claimedAuthor(edit);
       return {
         ...(entry === undefined ? {} : { ask: entry.id }),
-        madeByLine: heldAuthorLine(author, callsignOf(author.ferret)),
+        madeByLine: heldAuthorLine(
+          author,
+          options.held().find(held => claimKey(held) === claimKey(edit))?.sentences ?? [],
+          callsignOf(author.ferret),
+        ),
       };
     },
     start: () => {

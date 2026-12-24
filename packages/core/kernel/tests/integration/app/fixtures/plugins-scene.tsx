@@ -48,7 +48,7 @@ const rows: readonly PluginRow[] = buildRows(
   ]),
 );
 
-const waiting: SwitchState = { waiting: { streaming: 'off', warden: 'on' }, held: [], phase: 'idle' };
+const waiting: SwitchState = { waiting: { streaming: 'off', warden: 'on' }, phase: 'idle' };
 const noop = () => undefined;
 
 function Scene() {
@@ -57,6 +57,7 @@ function Scene() {
     state: FRESH,
     onSwitch: noop,
     onConfirm: noop,
+    onConfirmHeld: noop,
     onCancel: noop,
     onRestart: noop,
     onDismiss: noop,
@@ -67,7 +68,7 @@ function Scene() {
     case 'restarting':
       return <PluginsSettingsView {...common} state={{ ...waiting, phase: 'restarting' }} />;
     case 'applied':
-      return <PluginsSettingsView {...common} state={{ waiting: {}, held: [], phase: 'applied' }} />;
+      return <PluginsSettingsView {...common} state={{ waiting: {}, phase: 'applied' }} />;
     case 'confirm':
       return (
         <PluginsSettingsView
@@ -84,7 +85,7 @@ function Scene() {
       return (
         <PluginsSettingsView
           {...common}
-          state={{ waiting: {}, held: [{ plugin: 'warden', to: 'on', changes: ['turns warden on'] }], phase: 'idle' }}
+          state={{ waiting: {}, held: { etag: 'e1', changes: ['turns work on (Board and Agenda start)', 'turns voice on'], madeBy: "Made by your own save, together with an earlier change whose maker is not known (a hand edit, or a write outside Ferretry's agent door). Waiting before your save: “turns voice on”." }, phase: 'idle' }}
         />
       );
     case 'problem':

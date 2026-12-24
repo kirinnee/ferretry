@@ -763,7 +763,8 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     expect(h.asks.asks[0]?.ended).toBeUndefined();
     expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({
       ask: 'A1',
-      madeByLine: 'Made by the ferret :wren (named by its session credential), and your own save.',
+      madeByLine:
+        'Made by the ferret :wren (named by its session credential), and your own save. Waiting before your save: “raises the limit from 5 to 50”.',
     });
     expect(h.raiser.about(edit('voice.yaml', 'e1')).ask).toBeUndefined();
     // Settled once when it is decided.
@@ -771,6 +772,38 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     h.move('voice.yaml', 'valid');
     await settle();
     expect(h.asks.asks.map(ask => ask.ended)).toEqual(['resolved']);
+  });
+
+  test('the owner’s own save over a change nobody claimed is never called only theirs, and says what waited before it', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1', ['turns “loops” on', 'turns voice on'])] });
+    h.raiser.start();
+    await settle();
+    await heldBy(h, { owner: true }, 'e2', ['turns work on', 'turns “loops” on']);
+    const line = h.raiser.about(edit('voice.yaml', 'e2')).madeByLine;
+    // What the save itself loosens is not listed as the earlier change's, nor what no longer waits; a quote in it is plain.
+    expect(line).toBe(
+      "Made by your own save, together with an earlier change whose maker is not known (a hand edit, or a write outside Ferretry's agent door). Waiting before your save: “turns \"loops\" on”.",
+    );
+    // A second own save over that version still says it, and lists the foreign part alone.
+    await heldBy(h, { owner: true }, 'e3', ['turns work on', 'turns “loops” on', 'turns warden on']);
+    expect(h.raiser.about(edit('voice.yaml', 'e3')).madeByLine).toBe(line);
+  });
+
+  test('the owner’s own save over their own waiting save is still only theirs', async () => {
+    const h = harness();
+    h.raiser.start();
+    await settle();
+    await heldBy(h, { owner: true }, 'e1', ['turns voice on']);
+    await heldBy(h, { owner: true }, 'e2', ['turns voice on', 'turns work on']);
+    expect(h.raiser.about(edit('voice.yaml', 'e2')).madeByLine).toBe('Made by your own save.');
+  });
+
+  test('with the agenda off the line is as true: nothing was raised, and the earlier change is still said', async () => {
+    const h = harness({ asks: () => undefined, held: [edit('voice.yaml', 'e1', ['turns voice on'])] });
+    h.raiser.start();
+    await settle();
+    await heldBy(h, { owner: true }, 'e2', ['turns voice on', 'turns work on']);
+    expect(h.raiser.about(edit('voice.yaml', 'e2')).madeByLine).toContain('whose maker is not known');
   });
 
   test('a change nobody claimed keeps the earlier ferret and says "a later change nobody claimed", never "your own save"', async () => {

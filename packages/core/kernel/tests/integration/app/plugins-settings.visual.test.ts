@@ -35,4 +35,27 @@ describe('Settings › Plugins (phone)', () => {
       ).toBeLessThanOrEqual(0);
       expect(run.errors).toEqual([]);
     }));
+
+  it('shows a held change with all that waits, who made it and a Confirm a thumb can hit, inside the window', () =>
+    scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=studio-light&view=held');
+      await page.waitForSelector('[data-plugins-held] button');
+      await settled(page);
+      const panel = await page.evaluate(() => {
+        const held = document.querySelector<HTMLElement>('[data-plugins-held]');
+        const button = held?.querySelector('button')?.getBoundingClientRect();
+        return {
+          text: held?.innerText ?? '',
+          height: button?.height ?? 0,
+          inside: button !== undefined && button.left >= 0 && button.right <= window.innerWidth,
+          sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      for (const word of ['turns work on', 'turns voice on', 'an earlier change whose maker is not known'])
+        expect(panel.text, `the panel says "${word}"`).toContain(word);
+      expect(panel.height).toBeGreaterThanOrEqual(44);
+      expect(panel.inside).toBe(true);
+      expect(panel.sideways).toBeLessThanOrEqual(0);
+      expect(run.errors).toEqual([]);
+    }));
 });
