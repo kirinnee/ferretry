@@ -194,7 +194,12 @@ describe('the stamped page', () => {
     const section = doc.slice(start, end).join('\n');
     expect(section).not.toContain('releases/latest');
     expect(section).not.toContain('brew install');
-    expect(section).not.toMatch(/github:kirinnee\/ferretry(?![\w/])/u);
+    // No INSTALL line with the plain flake (a sentence that warns against it is not one).
+    const installLines = section
+      .split('\n')
+      .filter(line => /nix (profile install|run|shell)|ferretry\.url/u.test(line));
+    expect(installLines.length).toBeGreaterThan(0);
+    for (const line of installLines) expect(line).not.toMatch(/github:kirinnee\/ferretry(?![\w/])/u);
     // A release build links the plain file, and says every option is there; a preview says what is true.
     expect(preview).toContain("The preview's options are in");
     expect(preview).not.toContain('Every option is in');
