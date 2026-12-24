@@ -139,14 +139,15 @@ homebrew_casks:
             system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/fy", "#{staged_path}/fyd", "#{staged_path}/fyd-browser-worker", "#{staged_path}/fyw"]
           end
   # Every stable v4 release refreshes this cask from its real archives and checksums.
-  # Releases of every other major, and every pre-release (a v4.x-rc too), leave the committed Casks/ferretry@4.rb untouched.
+  # Releases of every other major, every pre-release (a v4.x-rc too) and a release that a newer one on main has overtaken
+  # (FY_RELEASE_SUPERSEDED, set by publish.sh just before GoReleaser) leave the committed Casks/ferretry@4.rb untouched.
   # The three casks conflict with each other: each links fy, fyd, fyd-browser-worker and fyw.
   - <<: *release_cask
     name: ferretry@4
     conflicts:
       - cask: ferretry
       - cask: ferretry@5
-    skip_upload: '{{ if and (eq .Major 4) (eq .Prerelease "") }}false{{ else }}true{{ end }}'
+    skip_upload: '{{ if and (eq .Major 4) (eq .Prerelease "") (eq .Env.FY_RELEASE_SUPERSEDED "false") }}false{{ else }}true{{ end }}'
   # Every stable 5.x release refreshes this cask, held or not: it is how a person asks for 5 while the plain cask is held
   # (the plain cask stays on 4.x). A pre-release (rc) and any other major leave the committed Casks/ferretry@5.rb untouched.
   - <<: *release_cask
@@ -154,4 +155,4 @@ homebrew_casks:
     conflicts:
       - cask: ferretry
       - cask: ferretry@4
-    skip_upload: '{{ if and (eq .Major 5) (eq .Prerelease "") }}false{{ else }}true{{ end }}'
+    skip_upload: '{{ if and (eq .Major 5) (eq .Prerelease "") (eq .Env.FY_RELEASE_SUPERSEDED "false") }}false{{ else }}true{{ end }}'

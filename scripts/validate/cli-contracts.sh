@@ -253,8 +253,8 @@ homebrew-cask)
     [.homebrew_casks[] | select(.name == ($product + "@5"))] as $v5 |
     ($v4 | length) == 1 and ($v5 | length) == 1 and
     ([.homebrew_casks[].name] | sort) == ([$product, ($product + "@4"), ($product + "@5")] | sort) and
-    $v4[0].skip_upload == "{{ if and (eq .Major 4) (eq .Prerelease \"\") }}false{{ else }}true{{ end }}" and
-    $v5[0].skip_upload == "{{ if and (eq .Major 5) (eq .Prerelease \"\") }}false{{ else }}true{{ end }}" and
+    $v4[0].skip_upload == "{{ if and (eq .Major 4) (eq .Prerelease \"\") (eq .Env.FY_RELEASE_SUPERSEDED \"false\") }}false{{ else }}true{{ end }}" and
+    $v5[0].skip_upload == "{{ if and (eq .Major 5) (eq .Prerelease \"\") (eq .Env.FY_RELEASE_SUPERSEDED \"false\") }}false{{ else }}true{{ end }}" and
     .homebrew_casks[0].skip_upload == "{{ if eq .Env.FY_RELEASE_HELD \"false\" }}auto{{ else }}true{{ end }}" and
     (.homebrew_casks[0].conflicts | sort) == ([{cask: ($product + "@4")}, {cask: ($product + "@5")}] | sort) and
     ($v4[0].conflicts | sort) == ([{cask: $product}, {cask: ($product + "@5")}] | sort) and

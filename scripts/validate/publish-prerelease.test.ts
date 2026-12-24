@@ -56,13 +56,19 @@ function checkout(): string {
   mkdirSync(join(directory, 'bin'));
   writeFileSync(
     join(directory, 'bin/goreleaser'),
-    '#!/usr/bin/env bash\necho "$*" > goreleaser.args\necho "${FY_RELEASE_HELD-unset}" > goreleaser.held\ncp IncrementalChangelog.md goreleaser.notes\n',
+    '#!/usr/bin/env bash\necho "$*" > goreleaser.args\necho "${FY_RELEASE_HELD-unset}" > goreleaser.held\necho "${FY_RELEASE_SUPERSEDED-unset}" > goreleaser.superseded\necho "${GORELEASER_CURRENT_TAG-unset}" > goreleaser.tag\ncp IncrementalChangelog.md goreleaser.notes\n',
   );
   chmodSync(join(directory, 'scripts/release/compile.sh'), 0o755);
   chmodSync(join(directory, 'bin/goreleaser'), 0o755);
-  git(directory, 'init', '-q', '.');
+  git(directory, 'init', '-q', '-b', 'main', '.');
   git(directory, '-c', 'user.email=t@t.t', '-c', 'user.name=t', 'add', '-A');
   git(directory, '-c', 'user.email=t@t.t', '-c', 'user.name=t', 'commit', '-q', '-m', 'init');
+  // A real (local) origin: publish.sh looks at origin/main and the tags once, just before GoReleaser.
+  const origin = `${directory}-origin.git`;
+  scratch.push(origin);
+  git(directory, 'init', '-q', '--bare', '-b', 'main', origin);
+  git(directory, 'remote', 'add', 'origin', origin);
+  git(directory, 'push', '-q', 'origin', 'main');
   return directory;
 }
 
@@ -159,25 +165,91 @@ describe('publish.sh', () => {
     expect(() => read(directory, 'goreleaser.args')).toThrow();
   });
 
-  test('an older release does not move a shared channel backwards: a higher stable tag of the same major refuses it', () => {
+  /** Tag the current commit and publish the tag to origin: a tag on main (it is on main's history), or a stray one on another branch. */
+  const tagOnOrigin = (directory: string, tag: string, where: 'main' | 'stray') => {
+    const id = ['-c', 'user.email=t@t.t', '-c', 'user.name=t'];
+    if (where === 'stray') {
+      git(directory, 'checkout', '-q', '-b', 'stray-' + tag);
+      git(directory, ...id, 'commit', '-q', '--allow-empty', '-m', 'stray ' + tag);
+    }
+    git(directory, 'tag', tag);
+    git(directory, 'push', '-q', 'origin', tag);
+    if (where === 'stray') git(directory, 'checkout', '-q', 'main');
+  };
+
+  test('a release that a newer one on main has overtaken still publishes, and moves no shared channel', () => {
     const directory = checkout();
     stamp(directory, '5.0.0');
-    git(directory, 'tag', 'v5.0.1');
+    tagOnOrigin(directory, 'v5.0.1', 'main');
+    const output = join(directory, 'github-output');
+    const result = publish(directory, 'v5.0.0', { GITHUB_OUTPUT: output });
+    expect(result.status).toBe(0);
+    expect(read(directory, 'goreleaser.args')).toContain('release');
+    expect(read(directory, 'goreleaser.held').trim()).toBe('true');
+    expect(read(directory, 'goreleaser.superseded').trim()).toBe('true');
+    expect(read(directory, 'github-output')).toBe('held=true\n');
+    expect(read(directory, 'goreleaser.tag').trim()).toBe('v5.0.0');
+  });
+
+  test('the same overtaking with the fact at 5: held becomes true although v5.0.0 alone would go everywhere', () => {
+    const directory = checkout();
+    writeFileSync(join(directory, 'scripts/release/everyone-major'), '5\n');
+    stamp(directory, '5.0.0');
+    expect(publish(directory, 'v5.0.0').status).toBe(0);
+    expect(read(directory, 'goreleaser.held').trim()).toBe('false');
+    expect(read(directory, 'goreleaser.superseded').trim()).toBe('false');
+    tagOnOrigin(directory, 'v5.0.1', 'main');
+    expect(publish(directory, 'v5.0.0').status).toBe(0);
+    expect(read(directory, 'goreleaser.held').trim()).toBe('true');
+    expect(read(directory, 'goreleaser.superseded').trim()).toBe('true');
+  });
+
+  test('a stray higher tag that is not on main changes nothing', () => {
+    const directory = checkout();
+    writeFileSync(join(directory, 'scripts/release/everyone-major'), '5\n');
+    stamp(directory, '5.0.0');
+    tagOnOrigin(directory, 'v5.99.0', 'stray');
+    expect(publish(directory, 'v5.0.0').status).toBe(0);
+    expect(read(directory, 'goreleaser.held').trim()).toBe('false');
+    expect(read(directory, 'goreleaser.superseded').trim()).toBe('false');
+  });
+
+  test('a 4.x repair with 5.x on main is not overtaken: it still writes ferretry@4', () => {
+    const directory = checkout();
+    tagOnOrigin(directory, 'v5.0.0', 'main');
+    stamp(directory, '4.297.5');
+    expect(publish(directory, 'v4.297.5').status).toBe(0);
+    expect(read(directory, 'goreleaser.superseded').trim()).toBe('false');
+    expect(read(directory, 'goreleaser.held').trim()).toBe('false');
+  });
+
+  test('the newest release run again publishes as normal', () => {
+    const directory = checkout();
+    writeFileSync(join(directory, 'scripts/release/everyone-major'), '5\n');
+    stamp(directory, '5.0.1');
+    tagOnOrigin(directory, 'v5.0.0', 'main');
+    tagOnOrigin(directory, 'v5.0.1', 'main');
+    expect(publish(directory, 'v5.0.1').status).toBe(0);
+    expect(read(directory, 'goreleaser.held').trim()).toBe('false');
+    expect(read(directory, 'goreleaser.superseded').trim()).toBe('false');
+  });
+
+  test('a git command that fails stops the release before GoReleaser', () => {
+    const directory = checkout();
+    stamp(directory, '5.0.0');
+    git(directory, 'remote', 'set-url', 'origin', join(directory, 'no-such-origin.git'));
     const result = publish(directory, 'v5.0.0');
     expect(result.status).not.toBe(0);
-    expect(result.err).toContain('v5.0.1');
     expect(() => read(directory, 'goreleaser.args')).toThrow();
   });
 
-  test('a re-run of the newest release of its major, and an older major beside a newer one, still publish', () => {
+  test('a missing origin/main stops the release before GoReleaser', () => {
     const directory = checkout();
-    stamp(directory, '5.0.1');
-    git(directory, 'tag', 'v5.0.1');
-    git(directory, 'tag', 'v5.0.0');
-    expect(publish(directory, 'v5.0.1').status).toBe(0);
-    stamp(directory, '4.297.5');
-    git(directory, 'tag', 'v4.297.4');
-    expect(publish(directory, 'v4.297.5').status).toBe(0);
+    stamp(directory, '5.0.0');
+    Bun.spawnSync(['git', 'update-ref', '-d', 'refs/heads/main'], { cwd: `${directory}-origin.git` });
+    const result = publish(directory, 'v5.0.0');
+    expect(result.status).not.toBe(0);
+    expect(() => read(directory, 'goreleaser.args')).toThrow();
   });
 
   test('a page for the exact version stands before the changelog section; a release without one is unchanged', () => {
