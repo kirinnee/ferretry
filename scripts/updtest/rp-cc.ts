@@ -56,6 +56,8 @@ const server = Bun.serve({
     if (nested) { kind = 'nested'; reply = 'NESTED-HI'; }
     else if (compaction) { kind = 'compact'; reply = '<analysis>none</analysis><summary>SYNTHETIC-SUMMARY</summary>'; }
     else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
+    else if (/PERMS/.test(prompt)) { kind = 'PERMS'; if (k === 0) command = 'echo made-up-text >> notes.txt'; }
+    else if (/PERMM/.test(prompt)) { kind = 'PERMM'; if (k === 0) command = 'echo first-made-up-line >> notes.txt\necho second-made-up-line that is long enough to run past the right edge of a narrow screen for sure >> notes.txt\necho third >> notes.txt'; }
     else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
     else if (/SHELLCHK/.test(prompt)) { kind = 'SHELLCHK'; if (k === 0) command = 'echo "PATHFULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; echo "SHELLCHK program=$(command -v hello || echo MISSING) fy=$(command -v fy || echo MISSING) PATH-FULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; timeout 30 fy signal done "shell check ok" >> ' + process.env.UT_ROOT + '/marker-shell 2>&1; echo "SIGNAL-EXIT=$?" >> ' + process.env.UT_ROOT + '/marker-shell'; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
@@ -324,6 +326,38 @@ if (ROWS.includes('r2')) {
   await setHarness('skip');
   await setWarden(true);
   proxyOff();
+}
+
+// ================= k2: the raw screen of a Bash permission question at several widths (for the permission card), made-up commands
+if (ROWS.includes('k2')) {
+  out('\n=== K2: raw tmux capture-pane of a Bash permission question, widths 40 45 80 100 120, a short and a multi-line command');
+  await settle();
+  await setWarden(false);
+  await setHarness('auto');
+  mkdirSync(join(PROJ, '.claude'), { recursive: true });
+  writeFileSync(join(PROJ, '.claude', 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }));
+  const dir = join(process.env.UT_ROOT ?? '.', 'perm-card'); mkdirSync(dir, { recursive: true });
+  const scrub = (s: string): string => [PROJ, process.env.UT_ROOT ?? '@@', USER_HOME, HOME].filter(x => x.length > 3).reduce((acc, p) => acc.split(p).join('/work/project'), s).replace(/\/home\/[a-z0-9_-]+/g, '/home/user');
+  for (const [variant, prompt] of [['short', 'PERMS MK-ks'], ['multi', 'PERMM MK-km']] as const) {
+    const id = await startCC('K2-' + variant, prompt);
+    let seen = false;
+    for (let i = 0; i < 40 && !seen; i++) { await sleep(2000); seen = /Do you want to|proceed\?|1\. Yes|Yes, and/i.test(shot(paneOf(id))); }
+    out('  [' + variant + '] question in pane: ' + seen);
+    const p = paneOf(id);
+    for (const w of [40, 45, 80, 100, 120]) {
+      if (p !== undefined) Bun.spawnSync(['tmux', '-S', p.sock, 'resize-window', '-t', p.target, '-x', String(w), '-y', '50']);
+      await sleep(3500);
+      const raw = p === undefined ? '' : Bun.spawnSync(['tmux', '-S', p.sock, 'capture-pane', '-p', '-t', p.target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
+      const size = p === undefined ? '' : Bun.spawnSync(['tmux', '-S', p.sock, 'display-message', '-p', '-t', p.target, '#{pane_width}x#{pane_height}'], { stdout: 'pipe' }).stdout.toString().trim();
+      const text = scrub(raw).split('\n').map(l => l.replace(/\s+$/, '')).join('\n');
+      writeFileSync(join(dir, 'perm-' + variant + '-' + w + 'col.txt'), text);
+      out('  [' + variant + ' ' + w + '] pane reported ' + size + '; ' + text.split('\n').length + ' lines; widest line ' + Math.max(...text.split('\n').map(l => l.length)));
+    }
+    keyPane(id, 'Escape'); await sleep(3000);
+  }
+  out('  files in ' + dir);
+  await setHarness('skip');
+  await setWarden(true);
 }
 
 // ================= row 11: /clear, a prompt, /resume of the OLD conversation, a prompt, Restart CLI
