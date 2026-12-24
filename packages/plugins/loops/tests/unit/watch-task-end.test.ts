@@ -508,7 +508,7 @@ describe('an older owed wake of an approval that no longer matches', () => {
 });
 
 describe('how the Board answers (taskEndOf)', () => {
-  const card = (stage: string, dropped: unknown = null) => ({ work: { stage }, dropped });
+  const card = (stage: string, dropped: unknown = null) => ({ work: { stage }, dropped, history: [] });
   const ask = async (view: unknown) => await taskEndOf(() => ({ card: async () => view }) as never, 'F1');
 
   test('only dropped, done and superseded end a watch', async () => {

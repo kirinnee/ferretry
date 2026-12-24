@@ -234,7 +234,7 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     const text = await show({ approval: 'pending', folder: '/srv/example/pine' });
     expect(text).toContain('only the owner approves this, by typing fy watch approve F1 --digest');
     expect(text).not.toContain('agenda');
-    expect(text).toContain('himself');
+    expect(text).toContain('themselves');
     expect(text).not.toContain('for him');
     expect(text).toContain('started: ');
     expect(text).toContain('Pacific');

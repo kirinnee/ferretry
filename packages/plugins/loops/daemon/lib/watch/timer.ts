@@ -92,10 +92,6 @@ export class WatchTimer {
         });
         continue;
       }
-      if (step.kind !== 'run') continue;
-      // A task whose approved plan was replaced and whose new plan has no yes yet: the watch RESTS (no probe, no wake, nothing deleted). It
-      // goes on after the yes, and its window still ends on its day (the end above is not held back).
-      if (taskNow === 'rest') continue;
       // A done task and no standing approval (never approved, or no longer the approved one): there will never be a check to wait for, so the
       // watch ends now. A folder that cannot be read means "cannot tell" (the approval needs a folder to hold), and a lead not known yet
       // too: those go on to `eligible` and wait.
@@ -107,6 +103,10 @@ export class WatchTimer {
         await this.stopForTask(row, 'done');
         continue;
       }
+      if (step.kind !== 'run') continue;
+      // A task whose approved plan was replaced and whose new plan has no yes yet: the watch RESTS (no probe, no wake, nothing deleted). It
+      // goes on after the yes, and its window still ends on its day (the end above is not held back).
+      if (taskNow === 'rest') continue;
       // Rule 1: a watch nobody approved never runs. Whether the approval still stands for THIS spec, lead, folder and start is asked in
       // `check`, after the lead is looked at: a deleted lead stops its watch even when its folder can no longer be read.
       if (row.approvedDigest === null) continue;

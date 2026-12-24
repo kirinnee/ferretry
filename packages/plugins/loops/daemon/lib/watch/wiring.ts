@@ -48,8 +48,8 @@ export const taskEndOf = async (board: () => BoardApi | undefined, task: string)
   // approved it (a later version, no yes in the history) is not this case. The history is the newest events: an approval older than that
   // window is not seen, and the watch goes on (it never rests on a guess).
   const spec = view.work?.spec;
-  const approvedBefore = view.history.some(event => event.type === 'spec-approved' && event.via === 'owner');
-  return spec !== undefined && spec.approved === undefined && approvedBefore ? 'rests' : undefined;
+  if (spec === undefined || spec.approved !== undefined) return undefined;
+  return view.history.some(event => event.type === 'spec-approved' && event.via === 'owner') ? 'rests' : undefined;
 };
 
 export function buildWatches(input: {

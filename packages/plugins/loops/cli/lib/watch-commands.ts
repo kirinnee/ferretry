@@ -82,7 +82,7 @@ const statusOf = (row: WatchRow, onAgenda: boolean = WATCH_APPROVAL_ON_AGENDA): 
       : 'approved';
   return row.folder === undefined
     ? "WAITING FOR THE OWNER: it cannot be approved now, the lead's folder cannot be read; nothing runs"
-    : `WAITING FOR THE OWNER: only the owner approves this, ${onAgenda ? 'on its agenda item or ' : ''}by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)}; nothing runs until then`;
+    : `WAITING FOR THE OWNER: only the owner approves this, ${onAgenda ? 'on its agenda item or ' : ''}by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} themselves; nothing runs until then`;
 };
 
 function renderWatch(row: WatchRow): string {
