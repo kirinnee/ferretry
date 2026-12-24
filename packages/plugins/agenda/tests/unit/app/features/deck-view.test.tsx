@@ -528,6 +528,48 @@ describe('the deck', () => {
     }
   });
 
+  it('while the next card is new, Undo and Change are drawn disabled and a press does nothing; after half a second they work', async () => {
+    const restore = wide();
+    try {
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      await key(root, 'ArrowRight');
+      // The next card is new: the buttons say they are off, and a press at this moment has no effect.
+      const undo = root.querySelector<HTMLButtonElement>('[data-deck-undo-button]');
+      const change = root.querySelector<HTMLButtonElement>('[data-deck-change]');
+      expect(undo?.disabled).toBe(true);
+      expect(change?.disabled).toBe(true);
+      await click(root, '[data-deck-undo-button]');
+      await spin();
+      expect(actions(table)).toEqual(['snooze']);
+      // Half a second later they are on, and Undo undoes.
+      await settle();
+      expect(root.querySelector<HTMLButtonElement>('[data-deck-undo-button]')?.disabled).toBe(false);
+      await click(root, '[data-deck-undo-button]');
+      await spin();
+      expect(actions(table)).toEqual(['snooze', 'unsnooze']);
+    } finally {
+      restore();
+    }
+  });
+
+  it('a refused Undo says "Could not undo: ..." with the machine\'s words, and keeps the bar', async () => {
+    const restore = wide();
+    try {
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      await key(root, 'ArrowRight');
+      await settle();
+      table.world.daemon.answer = { status: 409, message: 'It moved.' };
+      await click(root, '[data-deck-undo-button]');
+      await spin();
+      expect(root.querySelector('[data-deck-notice]')?.textContent).toBe('Could not undo: It moved.');
+      expect(root.querySelector('[data-deck-later]')).not.toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
   it('Change is exactly one new snooze', async () => {
     const restore = wide();
     try {
