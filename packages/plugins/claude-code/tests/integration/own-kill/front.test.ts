@@ -86,10 +86,10 @@ function hook(w: World, name: string, before: string, folder = w.ours): string {
   return file;
 }
 
-function run(shell: string, w: World, files: readonly string[], command: string, path?: string) {
+function run(shell: string, w: World, files: readonly string[], command: string, path?: string, cwd?: string) {
   const source = files.map(file => `. ${JSON.stringify(file)}`).join('\n');
   const result = Bun.spawnSync([Bun.which(shell) ?? shell, '-c', `${source}\n${command}`], {
-    cwd: w.a,
+    cwd: cwd ?? w.a,
     env: { PATH: path ?? `${join(w.dir, 'wrapper')}:/usr/bin:/bin`, _H_COUNT: w.count, _H_CACHE: w.cache },
     stdout: 'pipe',
     stderr: 'pipe',
@@ -202,8 +202,98 @@ for (const shell of shells) {
       const probe = shell === 'zsh' ? 'print -r -- "${(j: :)chpwd_functions}"; ' : '';
       const out = run(shell, w, [file, file], `${probe}printf %s "$PATH"`, '/x:/y').out;
       expect(out.at(-1)).toBe(`${w.ours}:/x:/y`);
-      if (shell === 'zsh') expect(out[0]).toBe('_fy_own_front');
+      if (shell === 'zsh') expect(out[0]).toBe('_fy_own_back _fy_own_front');
     });
+
+    test.skipIf(shell !== 'zsh')(
+      'leaving a project for a folder with no .envrc and back reloads exactly as often as the helper alone',
+      () => {
+        const rows: Record<string, number[]> = {};
+        const outside = (w: World) => w.dir;
+        for (const withUs of [false, true]) {
+          const w = world();
+          const file = join(w.dir, 'env.sh');
+          if (withUs) hook(w, 'env.sh', HELPER);
+          else writeFileSync(file, HELPER);
+          run(shell, w, [file], 'true'); // a warm start in project A fills its cache
+          writeFileSync(w.count, '');
+          for (let i = 0; i < 5; i += 1)
+            run(shell, w, [file], `cd ${JSON.stringify(w.a)} && true`, undefined, outside(w));
+          const fromOutside = reloads(w);
+          writeFileSync(w.count, '');
+          for (let i = 0; i < 5; i += 1)
+            run(shell, w, [file], `cd ${JSON.stringify(outside(w))}; cd ${JSON.stringify(w.a)}; true`);
+          const there = reloads(w);
+          rows[withUs ? 'us' : 'alone'] = [fromOutside, there];
+        }
+        expect(rows.us).toEqual(rows.alone);
+        expect(rows.alone).toEqual([0, 0]);
+      },
+    );
+
+    test.skipIf(shell !== 'zsh')(
+      'our PATH is still first after leaving a project for a folder with no .envrc and back',
+      () => {
+        const w = world();
+        const file = hook(w, 'env.sh', HELPER);
+        const out = run(
+          shell,
+          w,
+          [file],
+          `cd ${JSON.stringify(w.dir)}; cd ${JSON.stringify(w.a)}; ${WORD}; bash -c '${WORD}'`,
+        ).out;
+        expect(out).toEqual(['OURS', 'OURS']);
+      },
+    );
+
+    test('a PATH that anyone changed since is never touched by the giving back', () => {
+      const w = world();
+      const file = hook(w, 'env.sh', '');
+      const out = run(shell, w, [file], 'PATH=/changed:$PATH; _fy_own_back; printf %s "$PATH"', '/x:/y').out;
+      expect(out.at(-1)).toBe(`/changed:${w.ours}:/x:/y`);
+    });
+
+    test('a PATH that is still exactly ours is given back, then ours comes first again', () => {
+      const w = world();
+      const file = hook(w, 'env.sh', '');
+      const out = run(
+        shell,
+        w,
+        [file],
+        '_fy_own_back; printf "%s\\n" "$PATH"; _fy_own_front; printf %s "$PATH"',
+        '/x:/y',
+      ).out;
+      expect(out).toEqual(['/x:/y', `${w.ours}:/x:/y`]);
+    });
+
+    test.skipIf(shell !== 'zsh')(
+      'our two functions sit around a person’s helper: back first, front last, each once',
+      () => {
+        const w = world();
+        const file = hook(w, 'env.sh', HELPER);
+        const out = run(shell, w, [file], 'print -r -- "${(j: :)chpwd_functions}"').out;
+        expect(out.at(-1)).toBe('_fy_own_back _h_sync _fy_own_front');
+      },
+    );
+
+    test.skipIf(shell !== 'zsh')(
+      'a person’s zsh options (ksh_arrays, warn_create_global, no_unset, sh_word_split) print nothing',
+      () => {
+        const w = world();
+        const options = join(w.dir, 'options.sh');
+        writeFileSync(options, 'setopt ksh_arrays warn_create_global no_unset sh_word_split\n');
+        const file = hook(w, 'env.sh', '');
+        const result = run(
+          shell,
+          w,
+          [options, file, file],
+          `cd ${JSON.stringify(w.b)}; cd ${JSON.stringify(w.a)}; printf %s "$PATH"`,
+          '/x:/y',
+        );
+        expect(result.err).toBe('');
+        expect(result.out.at(-1)).toBe(`${w.ours}:/x:/y`);
+      },
+    );
 
     test('a person’s start file may set -u: nothing is printed, nothing fails, PATH is right', () => {
       const w = world();

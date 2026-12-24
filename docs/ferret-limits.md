@@ -364,16 +364,21 @@ went out, none failed and nothing was left; with no match it is silent and 1, li
 own `PATH`), written by Ferrets at boot (so a daemon restarted from inside a ferret has a fresh number in them) and at a launch when
 their text changed or a file is gone, and put first on every pane's `PATH` by a launch part. For
 Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of
-the person's breaks the other form) to the environment file Claude names (`CLAUDE_ENV_FILE`), and one small function,
-`_fy_own_front`, that puts our folder first on `PATH` when it is not first: called once, and under zsh added once to
-`chpwd_functions`, so it runs again at every `cd` inside a command. A function is not inherited by a new shell, so without this a
+the person's breaks the other form) to the environment file Claude names (`CLAUDE_ENV_FILE`), and two small functions.
+`_fy_own_front` puts our folder first on `PATH` when it is not first and remembers what `PATH` was and what it made of it: called
+once, and under zsh added LAST to `chpwd_functions`, so it runs again at every `cd` inside a command. `_fy_own_back` is added
+FIRST: when `PATH` is still exactly what `_fy_own_front` made, it gives the old one back, so the person's functions (a direnv helper)
+look at the `PATH` they would see without us; a `PATH` anyone changed since is never touched. Each is there once however often the
+file is read. A function is not inherited by a new shell, so without this a
 `bash -c`, a script or a `bun`/`make` task would find a person's own `procps` first (a Nix wrapper's, or a project's through direnv).
 The order is a fact about Claude, not something we arrange: it writes one file per start hook and reads them in order, the person's
 own settings hooks before the ones of `--settings` (measured 20 of 20 starts with Claude 2.1.353, also with a slow hook of the
-person's and on resume), so ours runs after a person's direnv helper and only puts our folder back in front: it changes nothing the
-helper compares, and the helper reloads exactly as often as without us (counted, not timed: 20 commands in the start project,
-20 `cd B && …`, 20 alternating, `cd B && cd A && cd B` in one command — equal with and without us). If ours ever came first, only a
-`cd` into another direnv project falls back to what it was before; nothing breaks. `PATH` afterwards is our folder and exactly what
+person's and on resume), so at the start ours runs after a person's direnv helper, and at a `cd` our `_fy_own_back` runs before the helper and
+`_fy_own_front` after it: the helper reloads exactly as often as without us (counted, not timed: 20 commands in the start project,
+20 `cd B && …`, 20 alternating, `cd B && cd A && cd B` in one command, and leaving a project for a folder with no `.envrc` and
+back, from outside and in one command — equal with and without us, 0 where it is 0 without us). A helper that adds itself to
+`chpwd_functions` after this file was read comes after `_fy_own_front`, sees our `PATH` and may reload more often: that is not
+cured. If ours ever came first, only a `cd` into another direnv project falls back to what it was before; nothing breaks. `PATH` afterwards is our folder and exactly what
 was there, in the same order, none lost and none twice; a folder that is gone leaves it as it is; the function and its variable
 carry our `_fy_` prefix. Only our own folder and that one per-session file are written; the person's `.zshrc`, `.bashrc`,
 `.profile`, `.envrc`, `~/.claude` and `~/.codex` are never touched.
@@ -422,7 +427,7 @@ signal. A program in the ferret's own `tmux new -d` may sit outside the slice an
 Claude, on a computer where
 `claude` comes through a Nix wrapper that puts another `procps` first, or in a project whose direnv puts its own first, a new shell
 (`bash -c`, a script file, `bun`/`make` tasks, `xargs`, `timeout`) takes OURS, because the hook puts our folder first on `PATH`;
-`command pkill`, `env pkill` and `/usr/bin/pkill` by its path take the one they name. Codex: the pane's `PATH` carries ours
+`command pkill` and `env pkill` look on `PATH`, so they take OURS too; only a path (`/usr/bin/pkill`) takes the one it names. Codex: the pane's `PATH` carries ours
 only where the launch pins it; elsewhere a person's own shell file that
 rebuilds `PATH` wins. The same holds for the terminals and jobs a ferret opens (a login shell): measured on Ubuntu 24.04 with
 `bash -l`, a plain profile keeps ours (behind the Nix folders, which hold no `pkill`), a profile that only appends keeps it, and a
@@ -442,11 +447,12 @@ the folder keeps what it has.
 | `cd other-project && …` in the same command                          | ours (zsh follows the `cd`)    | **the real one**                                                |
 | the person's own function or alias `pkill`                           | theirs wins, rightly           | theirs                                                          |
 
+Still the real one, not a Claude tool shell: `bash -l` behind a start file that rebuilds `PATH`, `nix develop -c`, `direnv exec`.
 Codex stays open: it has no session file to write to, and its login shell reads the person's start files after ours.
 
 **Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as
-above (a start file that sets `PATH` from nothing, `direnv` or `nix develop` can put the real ones first again in a terminal
-or a new shell); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a
+the doctor shows (ours first under Claude, also behind a Nix wrapper or direnv; where a start file or a program builds `PATH` from
+nothing the real ones can come first again); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a
 file cannot be written; and is not applicable when ferret limits are off, or on a computer that is not Linux ("only on Linux:
 a ferret has no group of its own here, so they send nothing").
 

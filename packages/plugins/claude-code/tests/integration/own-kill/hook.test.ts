@@ -60,7 +60,7 @@ describe('the hook', () => {
       expect(readFileSync(envFile, 'utf8')).toStartWith('# a line from another hook\nfunction pkill {');
       // the person's own alias comes first in their file; our two lines after it must still be read
       const probe = `alias pkill='pkill -f'\nalias killall='killall -q'\nsetopt aliases 2>/dev/null; shopt -s expand_aliases 2>/dev/null\n. ${JSON.stringify(envFile)}\npkill one\nkillall two\ntype pkill | head -1 | cut -c1-12\n`;
-      const result = Bun.spawnSync([shell, '-c', probe], {
+      const result = Bun.spawnSync([Bun.which(shell) ?? shell, '-c', probe], {
         env: { PATH: '/usr/bin:/bin' },
         stdout: 'pipe',
         stderr: 'pipe',
