@@ -758,7 +758,11 @@ export class AsksService {
     await this.#act(by, requestId, 'patch', ref, document, {
       authorize: row => requireOwnerOrRaiser(by, row.raiser),
       decide: async row => {
-        if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+        if (row.state !== 'open')
+          throw new AskRefusedError(
+            'that ask is closed: it stays as it was; put what is new on a new item (`agenda add`)',
+            'closed',
+          );
         if (projection !== undefined)
           requireTopicPreferences(
             by,
