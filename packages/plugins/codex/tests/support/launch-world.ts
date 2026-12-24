@@ -5,6 +5,7 @@ import type { LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contrac
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
+import { launchText } from './launch-text.ts';
 import { realClock } from './ports.ts';
 import { selectEverything } from './selected.ts';
 
@@ -148,7 +149,9 @@ export function launchWorld({
     makeDirectory: async () => undefined,
     entries: async () => [],
     stat: async () => undefined,
-    writeText: async () => undefined,
+    // A protocol start runs the script it writes here, so a write that does nothing would start nothing.
+    writeText: async (path: string, text: string, options?: { mode?: number }) =>
+      writeFileSync(path, text, { mode: options?.mode ?? 0o600 }),
     ensurePrivateDirectory: async () => undefined,
   } as unknown as RootHandle;
   const kernel = {
@@ -177,9 +180,12 @@ export function launchWorld({
     channel: async () => channel,
     ...(signalHooksTrusted === undefined ? {} : { signalHooksTrusted }),
   });
+  /** The command line of each launch, as everybody on the computer can read it. */
+  const commands: (readonly string[])[] = [];
   const open = async (spec: RunSpec) => {
     launches += 1;
-    if (!spec.command.join(' ').includes('experimental_compact_prompt_file='))
+    commands.push(spec.command);
+    if (!launchText(spec.command).includes('experimental_compact_prompt_file='))
       throw new Error('the launch does not name the compaction prompt file');
     const made = tmux(
       ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
@@ -220,6 +226,7 @@ export function launchWorld({
     work,
     version,
     asked,
+    commands,
     reports,
     pane,
     send,
