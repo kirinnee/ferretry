@@ -115,14 +115,19 @@ function WroteBlock({
   title,
   text,
   named,
+  earlier = false,
 }: {
   readonly title: string;
   readonly text: string;
   readonly named: boolean;
+  /** The question's title is the same but its words (the body) changed: say it was typed for an earlier wording. */
+  readonly earlier?: boolean;
 }) {
   return (
     <div className="fy-item__wrote" data-item-wrote="">
-      <p className="fy-item__line">{named ? `You wrote, for “${title}”:` : 'You wrote:'}</p>
+      <p className="fy-item__line">
+        {earlier ? `Typed for an earlier wording of “${title}”:` : named ? `You wrote, for “${title}”:` : 'You wrote:'}
+      </p>
       <p className="fy-item__wroteText">{text}</p>
       <Button onClick={() => void globalThis.navigator?.clipboard?.writeText(text)} type="button" variant="quiet">
         Copy
@@ -288,7 +293,12 @@ function SectionsBody({
               <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} />
             )}
             {open && lostText !== undefined ? (
-              <WroteBlock named={false} text={lostText.text} title={section.title} />
+              // The words were typed for a question that is not this one: name the old title, or (same title, other body) the earlier wording.
+              lostText.title === section.title ? (
+                <WroteBlock earlier named={false} text={lostText.text} title={section.title} />
+              ) : (
+                <WroteBlock named text={lostText.text} title={lostText.title} />
+              )
             ) : null}
             {field === undefined ? null : open ? (
               <div className="fy-item__answer">
@@ -304,18 +314,32 @@ function SectionsBody({
                 You answered: {typeof answer === 'string' ? answer : answer.join(', ')}
               </p>
             )}
+            {/* What he had typed for an earlier wording of THIS question stands under it, never under another. */}
+            {open
+              ? shownLeft
+                  .filter(each => each.id === section.id)
+                  .map(each => (
+                    <LeftBlock
+                      key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+                      onRemove={() => removeLeft(each)}
+                      words={each}
+                    />
+                  ))
+              : null}
           </section>
         );
       })}
       {open ? orphans.map(([id, each]) => <WroteBlock key={id} named text={each.text} title={each.title} />) : null}
       {open
-        ? shownLeft.map(each => (
-            <LeftBlock
-              key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
-              onRemove={() => removeLeft(each)}
-              words={each}
-            />
-          ))
+        ? shownLeft
+            .filter(each => !sectionIds.has(each.id))
+            .map(each => (
+              <LeftBlock
+                key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+                onRemove={() => removeLeft(each)}
+                words={each}
+              />
+            ))
         : null}
       {fields.length === 0 || !open ? null : (
         <div className="fy-item__foot">

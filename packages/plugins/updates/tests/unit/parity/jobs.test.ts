@@ -80,7 +80,7 @@ describe('the update check loop', () => {
     const signal = new AbortController().signal;
     await jobs[0]?.run(signal);
     await jobs[1]?.run(signal);
-    expect(asked).toEqual(['https://api.github.com/repos/kirinnee/ferretry/releases/latest']);
+    expect(asked).toEqual(['https://api.github.com/repos/kirinnee/ferretry/releases?per_page=20']);
   });
 
   test('J-0024 without the host seam the armed loop asks GitHub nothing', async () => {

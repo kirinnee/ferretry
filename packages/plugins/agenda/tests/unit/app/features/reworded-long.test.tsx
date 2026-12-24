@@ -114,6 +114,9 @@ describe('a LONG form keeps what was typed or picked for a reworded question', (
     const day = await daemonKey();
     keep(`${day}/A9/item/1`, entryFor(FIELDS(), { colour: 'Red' }, SECTIONS()));
     const root = await open(longRound('open', FIELDS('Which colour?'), SECTIONS()));
+    // It stands under the question it was typed for, not at the end of the page.
+    expect(root.querySelector('[data-section="colour"] [data-left-words]')?.textContent).toContain('Red');
+    expect(root.querySelector('[data-section="note"] [data-left-words]')).toBeNull();
     expect(left(root).join(' ')).toContain('The colour');
     expect(left(root).join(' ')).toContain('Red');
     expect(
@@ -161,6 +164,36 @@ describe('a LONG form keeps what was typed or picked for a reworded question', (
     );
     expect(root.textContent).toContain('first words');
     expect(root.textContent).toContain('second words');
+  });
+});
+
+describe('a LONG form, page OPEN: the words typed for a reworded question never stand bare under the new one', () => {
+  const treeFields: readonly FormField[] = [{ id: 'tree', type: 'text', label: 'The tree' }];
+  const tree = (title: string, body: string) => [section('tree', title, body)];
+
+  it('the TITLE turned round: the old question is named over his words', async () => {
+    const day = await daemonKey();
+    keep(
+      `${day}/A9/item/1`,
+      entryFor(treeFields, { tree: 'yes, cut it down' }, tree('Cut the tree down?', 'The old tree.')),
+    );
+    const root = await open(longRound('open', treeFields, tree('Keep the tree?', 'The old tree.')));
+    const wrote = root.querySelector('[data-section="tree"] [data-item-wrote]')?.textContent ?? '';
+    expect(wrote).toContain('You wrote, for “Cut the tree down?”:');
+    expect(wrote).toContain('yes, cut it down');
+    expect(wrote).not.toContain('You wrote:yes');
+  });
+
+  it('only the BODY turned round (same title): it says typed for an earlier wording of that title', async () => {
+    const day = await daemonKey();
+    keep(
+      `${day}/A9/item/1`,
+      entryFor(treeFields, { tree: 'yes, cut it down' }, tree('The old tree', 'Shall I cut it down?')),
+    );
+    const root = await open(longRound('open', treeFields, tree('The old tree', 'Shall I keep it standing?')));
+    const wrote = root.querySelector('[data-section="tree"] [data-item-wrote]')?.textContent ?? '';
+    expect(wrote).toContain('Typed for an earlier wording of “The old tree”:');
+    expect(wrote).toContain('yes, cut it down');
   });
 });
 

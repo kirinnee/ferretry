@@ -944,7 +944,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That round was already answered.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('This question is already closed.');
     expect(root.querySelector('[data-ask-sent]')).toBeNull();
   });
 
@@ -990,7 +990,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
 
     // The writer rewrote the round while the page stayed open: the reply under the etag the page holds is turned away.
     table.world.daemon.agendas.A9 = { ...SPEC_ROUND, etag: 'etag-2' };
-    await click(root, '[data-answer="change"]');
+    await click(root, '[data-answer="approve"]');
     await spin();
     // The round was read again under its new etag, and the refusal's words stay so the owner can see why.
     expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That round was rewritten.');
