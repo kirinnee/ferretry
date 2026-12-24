@@ -8,7 +8,7 @@ import { WatchStore } from '../../daemon/lib/watch/store.ts';
 import { buildWatches } from '../../daemon/lib/watch/wiring.ts';
 import { memoryDb } from '../support/memory-db.ts';
 import { folderRoot } from '../support/watch-probe-rig.ts';
-import { spec, virtualClock } from '../support/watch-rig.ts';
+import { memoryWakeState, spec, virtualClock } from '../support/watch-rig.ts';
 
 const stream = (text: string) =>
   new ReadableStream<Uint8Array>({
@@ -51,6 +51,7 @@ async function wired(
   const stops: (() => unknown)[] = [];
   const kernel = {
     config: { file: () => undefined },
+    state: memoryWakeState().port,
     log: { warn: (message: string, detail: unknown) => warnings.push({ message, detail }) },
     spawn,
     clock: time.clock,
