@@ -312,7 +312,7 @@ function PackPanel({
         <NumbersForm
           config={config}
           settings={[JEV_CAP]}
-          title="Jev cap (not in effect yet)"
+          title="Jev cap"
           busy={busy}
           onSave={commit}
         />

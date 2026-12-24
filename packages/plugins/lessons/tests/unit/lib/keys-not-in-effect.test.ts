@@ -29,10 +29,10 @@ test('the file warns once, naming only the keys that are not at their default', 
   expect(both).toHaveLength(1);
   expect(both[0]).toMatchObject({
     message:
-      'These settings are not in effect yet: maxMinersPerRun, minSpawnGapMinutes. A scan is limited by maxFerretsPerRun and batchSize.',
+      'Not in effect yet, so a change does nothing: how many lesson miners one run may start (maxMinersPerRun); the minutes between two lesson miners (minSpawnGapMinutes). What limits a scan today: how many ferrets one run reads (maxFerretsPerRun) and how many go into one batch (batchSize).',
   });
   expect(JSON.stringify(LESSONS_FILE.notes?.({ maxMinersPerRun: 2, minSpawnGapMinutes: 7 }))).toContain(
-    'minSpawnGapMinutes.',
+    'does nothing: the minutes between two lesson miners (minSpawnGapMinutes).',
   );
   expect(LESSONS_FILE.notes?.({ maxMinersPerRun: 2, minSpawnGapMinutes: 30, enabled: true })).toEqual([]);
   expect(LESSONS_FILE.notes?.(null)).toEqual([]);

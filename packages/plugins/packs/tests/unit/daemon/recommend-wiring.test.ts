@@ -134,10 +134,10 @@ describe('packs.yaml decision and jev.usdPerDay change no recommendation', () =>
     const [note] = PACKS_CONFIG.notes?.({ decision: 'jev', jev: { usdPerDay: 3 }, enabled: true }) ?? [];
     expect(note).toMatchObject({
       message:
-        'These settings are not in effect yet: decision, jev.usdPerDay. The ferret that asks still picks the model; `fy recommend` shows it which ones are ready.',
+        "Not in effect yet, so a change does nothing: who picks the model (decision); Jev's daily cap (jev.usdPerDay). The ferret that asks still picks the model; `fy recommend` shows it which ones are ready.",
     });
     expect(JSON.stringify(PACKS_CONFIG.notes?.({ decision: 'agent', jev: { usdPerDay: 3 } }))).toContain(
-      'jev.usdPerDay.',
+      "does nothing: Jev's daily cap (jev.usdPerDay).",
     );
     expect(PACKS_CONFIG.notes?.({ decision: 'agent', jev: { usdPerDay: 0.25 } })).toEqual([]);
     expect(PACKS_CONFIG.notes?.({})).toEqual([]);

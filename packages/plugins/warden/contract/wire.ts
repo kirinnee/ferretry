@@ -290,15 +290,15 @@ export function wardenNotes(written: unknown): readonly string[] {
   // `stopsJobs` is false), so the Warden never stops a ferret's background jobs and does not move the ferret while they are running.
   const jobKeys = [
     ...(moving?.waitMinutes !== undefined && moving.waitMinutes !== DEFAULT_WARDEN_AUTO_MOVE.waitMinutes
-      ? ['autoMove.waitMinutes']
+      ? ['how long the Warden waits for background jobs (autoMove.waitMinutes)']
       : []),
-    ...(moving?.forceStopBackground === true ? ['autoMove.forceStopBackground'] : []),
+    ...(moving?.forceStopBackground === true ? ['stopping background jobs (autoMove.forceStopBackground)'] : []),
   ];
   const parts = [
     ...(jobKeys.length === 0
       ? []
       : [
-          `${jobKeys.join(' and ')} ${jobKeys.length === 1 ? 'is' : 'are'} not in effect yet: the Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running, however many minutes you set.`,
+          `Not in effect yet, so a change does nothing: ${jobKeys.join('; ')}. The Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running.`,
         ]),
     ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
       ? [

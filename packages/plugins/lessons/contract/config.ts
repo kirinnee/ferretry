@@ -51,6 +51,12 @@ export function lessonsLoosens(before: LessonsFile | undefined, after: LessonsFi
   ];
 }
 
+/** The settings nothing reads, in the words {@link lessonsLoosens} uses, each with its key. */
+const NOT_IN_EFFECT_WORDS = {
+  maxMinersPerRun: 'how many lesson miners one run may start (maxMinersPerRun)',
+  minSpawnGapMinutes: 'the minutes between two lesson miners (minSpawnGapMinutes)',
+} as const;
+
 /**
  * `lessons.yaml` picks a schedule, the miner's agent and a default; a hand edit that loosens what mining may spend
  * ({@link lessonsLoosens}) is held for the owner.
@@ -65,10 +71,10 @@ export const LESSONS_CONFIG = defineConfig({
   notes: written => {
     const file = (written ?? {}) as Partial<Record<'maxMinersPerRun' | 'minSpawnGapMinutes', unknown>>;
     return notInEffectYet(
-      (['maxMinersPerRun', 'minSpawnGapMinutes'] as const).filter(
-        key => file[key] !== undefined && file[key] !== DEFAULT_LESSONS_CONFIG[key],
-      ),
-      'A scan is limited by maxFerretsPerRun and batchSize.',
+      (['maxMinersPerRun', 'minSpawnGapMinutes'] as const)
+        .filter(key => file[key] !== undefined && file[key] !== DEFAULT_LESSONS_CONFIG[key])
+        .map(key => NOT_IN_EFFECT_WORDS[key]),
+      'What limits a scan today: how many ferrets one run reads (maxFerretsPerRun) and how many go into one batch (batchSize).',
     );
   },
 });
