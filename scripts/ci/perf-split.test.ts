@@ -63,7 +63,9 @@ test('every file of config/perf-disk.txt is a perf file that exists', () => {
     .split('\n')
     .filter(row => row !== '' && !row.startsWith('#'));
   expect(rows.length).toBeGreaterThan(0);
-  expect(rows.filter(row => !row.includes('/tests/perf/') || !existsSync(join(REPO, row)))).toEqual([]);
+  expect(
+    rows.filter(row => !/^packages\/.+\/tests\/perf\/.+\.test\.ts$/u.test(row) || !existsSync(join(REPO, row))),
+  ).toEqual([]);
 });
 
 test('every row of config/perf-seconds.tsv names a perf file that exists', () => {

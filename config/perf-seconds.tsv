@@ -1,5 +1,6 @@
 # Test seconds per perf file, from a real `perf` job (scripts/ci/perf-split.ts splits the files across the perf
-# processes by these numbers; the same file swings 2-3x between CI runs, so this is the MEAN of the runs it was refreshed from: 4 nightly runs of 2026-12-22). Refresh from the
+# processes by these numbers; the same file swings 2-3x between CI runs, so this is the MEAN of the runs it was refreshed from: 4 nightly runs of 2026-12-22; the rows of
+# config/perf-disk.txt: their wall seconds on the runner's disk, one run of 2026-12-24). Refresh from the
 # perf-results artifacts of several runs (--runs is how many runs the reports cover; a nightly run has one perf-results-<part>
 # artifact per part, a ci.yaml run one perf-results; one directory per artifact, so one run is its parts side by side):
 #   gh run download <run> -p 'perf-results*' -D /tmp/perf/<run> ; bun scripts/ci/perf-split.ts refresh --runs <n> config/perf-seconds.tsv /tmp/perf/*/*/attempt-1/process-*/junit.xml
