@@ -747,6 +747,29 @@ export function chooseCredentialUsage(readings: readonly (CredentialUsageReading
   return { fiveHour: newest.fiveHour ?? {}, weekly: newest.weekly ?? {}, source: newest.source, at: newest.at };
 }
 
+/** How long each window lasts, for a reading whose company named no reset. */
+const WINDOW_MS = { fiveHour: 5 * 60 * 60 * 1_000, weekly: 7 * 24 * 60 * 60 * 1_000 } as const;
+
+/**
+ * A reading without the windows that have reset since it was taken. For a login nothing reads again by itself (a sign-in
+ * shared with the terminal): its last number may be days old, and "100% used" from before a reset would go on saying the
+ * login is at its limit. An older window is UNKNOWN, never 0%.
+ */
+export function usageStillRunning(
+  reading: CredentialUsageReading | undefined,
+  now: number,
+): CredentialUsageReading | undefined {
+  if (reading === undefined) return undefined;
+  const { fiveHour, weekly, ...taken } = reading;
+  const runs = (window: FleetUsageWindow | undefined, lasts: number): window is FleetUsageWindow =>
+    window !== undefined && (window.resetAt ?? reading.at + lasts) > now;
+  return {
+    ...taken,
+    ...(runs(fiveHour, WINDOW_MS.fiveHour) ? { fiveHour } : {}),
+    ...(runs(weekly, WINDOW_MS.weekly) ? { weekly } : {}),
+  };
+}
+
 /** A free read's answer, as a usage reading — or nothing, when it measured nothing. */
 export function activeUsageReading(
   source: 'anthropic-usage' | 'codex-usage',
@@ -829,6 +852,11 @@ export interface CredentialStatusPorts {
    * the keychain) condemns nothing.
    */
   hostFacts?(harness: 'claude'): Promise<HostCredentialFacts>;
+  /**
+   * What is left on the person's OWN sign-in (`store: host`): one free read with that sign-in's token, already reduced to
+   * numbers by the adapter. Nothing when there are none. Called by {@link CredentialStatusService.readHostUsage} only.
+   */
+  hostUsage?(harness: HarnessKind): Promise<CredentialUsageReading | undefined>;
   /**
    * The NAMES the vault holds (never a value; `undefined` when it cannot be listed). An environment login is Ready only
    * when every `${secret:NAME}` it names is among them. Absent: that is not judged.
@@ -940,6 +968,24 @@ export class CredentialStatusService {
       if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
       const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
       return await this.#view(subject, false, local);
+    });
+  }
+
+  /**
+   * The free usage read of a sign-in shared with the terminal, and the view after it. Its own door, because the owner
+   * allowed that token for this read only: {@link observe} and {@link checkNow} (which a start also runs) never make it. The
+   * answer is numbers and is not login evidence, so it never touches the status. A read that brings none keeps the last.
+   */
+  async readHostUsage(subject: CredentialSubject): Promise<CredentialStatusView> {
+    return await this.#flight.run(subject.id, async () => {
+      if (subject.resolution.store === 'host' && this.ports.hostUsage !== undefined) {
+        const activeUsage = await this.ports.hostUsage(subject.resolution.harness).catch(() => undefined);
+        if (activeUsage !== undefined) {
+          const head = (await this.ports.heads.read(subject.id)) ?? {};
+          await this.ports.heads.write(subject.id, { ...head, activeUsage });
+        }
+      }
+      return await this.#view(subject, false);
     });
   }
 
@@ -1061,7 +1107,7 @@ export class CredentialStatusService {
         harness,
         status:
           (await this.#hostStatus(subject.resolution)) ?? decideStorelessStatus(subject.resolution, await this.#held()),
-        usage: chooseCredentialUsage([]),
+        usage: chooseCredentialUsage([await this.#hostUsage(subject)]),
       };
     }
     const head = (await this.ports.heads.read(subject.id)) ?? {};
@@ -1089,6 +1135,12 @@ export class CredentialStatusService {
         head.activeUsage,
       ]),
     };
+  }
+
+  /** The last numbers of a sign-in shared with the terminal, while their windows still run. */
+  async #hostUsage(subject: CredentialSubject): Promise<CredentialUsageReading | undefined> {
+    if (subject.resolution.store !== 'host') return undefined;
+    return usageStillRunning((await this.ports.heads.read(subject.id))?.activeUsage, this.ports.now());
   }
 
   /** A Claude login kept in the terminal, from its own file; `undefined` when it cannot be read (then it is not condemned). */
