@@ -286,6 +286,61 @@ it writes the service definition with that release's engine options (the `BUN_JS
 therefore apply from the next restart made by the new `fy`: `fy daemon restart`, `start` or `install`
 once the update has finished.
 
+### A restart keeps the port the daemon had
+
+A daemon that no service manager owns (started by hand, or by `fy daemon start`) is restarted — by `fy daemon restart`, an
+update or its rollback, which all take the one restart — on the address the OLD daemon really had, read from its run
+record before it is stopped. Without this the new daemon fell back to 7457: a daemon started with `FY_PORT=7873` came
+back on 7457 and, when another daemon held it, died with the home left empty.
+
+**The port**, in this order: `FY_PORT` in the shell that runs the restart (blank counts as not set), the port
+`config/connections.yaml` `direct.port` has in effect (only when that file exists), the old daemon's port. With no daemon
+running there is no port to keep: only the shell's `FY_PORT` is handed on, and `fyd` reads the file itself. An update that
+finishes the recovery of ANOTHER home never gives that home this shell's `FY_PORT`. When one of
+them is known it is ALWAYS handed on as `--port`, the default 7457 included: the CLI does not guess what `fyd` would have
+chosen alone, because `fyd` judges that from the file on disk first. It is never put in the new daemon's environment, so
+nothing the daemon starts can inherit it, and every `fyd` a rollback can reach (v4.99 on) knows the flag. The one
+exception is a shell `FY_PORT=0` (any free port): no `--port` parser accepts 0, so it goes on as the variable the shell
+had, and the real port is said once the daemon runs. The old daemon's host follows the same rule (`--host`, when it is not
+127.0.0.1); `direct.host` is advertised, never bound, so it has no say.
+
+**Before anything is stopped** the restart looks at what it can: a shell `FY_PORT` that is no port is refused, and when the
+port MOVES (to another than the old daemon's) the new bind is tried — a taken port, a port this user may not bind, a host
+that is no address of this computer are each refused in one sentence naming the port, what named it and the reason, and
+the old daemon keeps running, the same process. A restart that moves the port says so in one line (old port, new port,
+what named it) only AFTER the new daemon runs there.
+
+**The restart follows the PROCESS, never an address.** The old daemon is read once, inside the claim that stops it: its pid,
+its start identity and the address it has. The stop is over when THAT process (pid and start identity) has ended — not
+when nothing answers at some address: with `FY_HOME` unset and the old record gone the address falls back to 7457, where
+another home's daemon may answer, and the wait does not mistake that answer for the old daemon. The time limit and the
+harder second stop stay. A daemon under a service manager keeps the old rule (the manager owns its process).
+
+**An update that fails restarts a second time** (its way back). By then nothing answers, so the address read inside the
+first claim is carried back — handed out even when the start after it fails: the old build returns on ITS port and host,
+whatever the shell and the configuration say now. The way back looks at what is live first: when the replacement serves
+on another port B and the old address A cannot be bound (taken or denied), A is tried BEFORE B is stopped and B keeps
+running, said in one sentence. If the old build still serves (the first restart was refused before it stopped anything),
+it is not restarted again — judged at the SAVED address and by the very pid that was serving, so another daemon of the
+same version answering at the fallback address never makes a daemon that is down look "still serving". The old build is asked at the SAVED host and port (never through the general lookup, which
+falls back to 7457), so an old build that writes no run record (v4) still counts.
+
+**Success counts only for the process this start launched.** The new daemon counts as serving when the answer comes from
+the process the start launched: the same pid and, where the handle has one, the same start identity (a pid used again
+is not it). Where the launched process is a launcher that started `fyd` as a child, the answer counts when this home's run
+record names the answering pid, it is not the daemon replaced, and the launcher still lives — also when the way back
+asks at the saved address. **Changed rule: with a
+start awaited, "no run record" is no longer a pass** — an answer from a process this start did not launch (another child
+of the same home, another home's daemon) is never ours. A new daemon that does not come up is said plainly: its port, the reason when its log names one,
+what is true now (looked at, not assumed: no daemon, or which pid answers) and the next step; the command exits non-zero
+and never says "restarted". A daemon under systemd or launchd is restarted by the manager, as before, and none of this
+applies to it.
+
+**What this cannot close.** The look, the stop and the start are three steps: a port that was free when looked at can be
+taken before the new daemon binds it. The restart then fails with the words above, and an update's way back returns to
+the old address if that is free. Declared GAP: `fy daemon start` after a crash, and the daemon a first command starts on
+its own, do not read the old record: they still choose the port by the daemon's own rule.
+
 Homebrew keeps no previous cask version, so a failed Homebrew update cannot be rolled back
 automatically. That is a declared GAP: the outcome says so and names `fy daemon logs`.
 
