@@ -2,9 +2,9 @@ import type { CommonMarkFence } from './fence-boundaries.ts';
 
 /**
  * WHAT A `fy-render` BLOCK IS AS DATA, with nothing that reads one: the name, what the parser hands the component, and the keys
- * the code slot matches a body by. The page imports only this (a message's first load carries no `fy-render` grammar); the
- * parser (`fy-render-parse.ts`) runs in the Durian worker, and the grammar's reader (`fy-render-read-body.ts`) is fetched
- * by a quoted fence.
+ * the code slot matches a body by. The TRANSCRIPT imports only this (its first load carries no `fy-render` grammar; the whole chat
+ * still loads it through `chat/reference-surface.ts`, whose fences draw a block). The parser (`fy-render-parse.ts`) runs in the Durian
+ * worker with the grammar's reader (`fy-render-read-body.ts`).
  */
 
 export const FY_RENDER_BLOCK_NAME = 'fy-render';

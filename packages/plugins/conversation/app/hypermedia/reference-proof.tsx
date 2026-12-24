@@ -53,6 +53,8 @@ const EMPTY_PATHS: ReadonlyMap<string, string> = new Map();
 
 interface ResolvedPaths {
   readonly key: string;
+  /** The message text the answer was asked for: while it is the same, an older answer still stands for its own `@file` names. */
+  readonly text: string;
   readonly paths: ReadonlyMap<string, string>;
 }
 
@@ -164,16 +166,19 @@ export function ReferenceProofProvider({
     const controller = new AbortController();
     void resolveFilePaths(candidates, controller.signal)
       .then(paths => {
-        if (!controller.signal.aborted) setResolved({ key, paths });
+        if (!controller.signal.aborted) setResolved({ key, text, paths });
       })
       .catch(() => {
         // Resolution is an enhancement, never a reason prose should fail to render.
-        if (!controller.signal.aborted) setResolved({ key, paths: EMPTY_PATHS });
+        if (!controller.signal.aborted) setResolved({ key, text, paths: EMPTY_PATHS });
       });
     return () => controller.abort();
-  }, [candidates, key, onCodeReferenceOpen, resolveFilePaths]);
+  }, [candidates, key, onCodeReferenceOpen, resolveFilePaths, text]);
 
-  const paths = resolved?.key === key ? resolved.paths : EMPTY_PATHS;
+  // The reading of a file's links may arrive after the first listing and add names to ask about: the `@file` links the first listing proved
+  // stay links while the second is on its way, as long as the text is the same (a different text starts from nothing).
+  const paths =
+    resolved === null ? EMPTY_PATHS : resolved.key === key || resolved.text === text ? resolved.paths : EMPTY_PATHS;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the answers key is what makes the chips prove again
   const value = useMemo<ReferenceProof>(() => {
     const canonical = new Set(paths.values());

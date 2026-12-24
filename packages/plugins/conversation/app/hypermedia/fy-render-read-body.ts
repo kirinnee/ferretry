@@ -4,7 +4,7 @@ import type { FyRenderHostData } from './fy-render-data.ts';
 
 /**
  * The body of a fence already decided to be a closed, exactly-`fy-render` one, read by the grammar. Its own file because
- * the grammar is the weight: the parser (a worker) imports it, and the page fetches it only for a quoted fence.
+ * the grammar is the weight: only the parser (a worker) imports it, so the transcript does not.
  */
 export function readBody(body: string, generated: string | null): FyRenderHostData {
   const parsed = parseFyRender(tolerateAuthoringNoise(body));

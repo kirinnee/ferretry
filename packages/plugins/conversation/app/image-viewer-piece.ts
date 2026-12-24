@@ -9,7 +9,11 @@ import { lazyPiece } from './lazy-piece.tsx';
  */
 const loadImageViewer = () => import('@ferretry/app/ui/image-viewer').then(module => ({ default: module.ImageViewer }));
 
-export const LazyImageViewer = lazyPiece<ImageViewerProps>(loadImageViewer, { what: 'the picture viewer' });
+export const LazyImageViewer = lazyPiece<ImageViewerProps>(loadImageViewer, {
+  // The viewer is opened by a tap, so a failed load can be closed again like the fork form.
+  dismiss: props => props.onClose,
+  what: 'the picture viewer',
+});
 
 /** Start fetching the viewer (a picture is on screen: it may be tapped next). Safe to call any number of times. */
 export const prefetchImageViewer = (): void => {

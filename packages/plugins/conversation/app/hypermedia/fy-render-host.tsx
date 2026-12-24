@@ -9,7 +9,6 @@ import {
   FY_RENDER_BLOCK_NAME,
   type FyRenderHostData,
 } from './fy-render-data.ts';
-import { lazyModule } from './lazy-module.ts';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';
 import { HYPERMEDIA_SLOTS, HypermediaCode } from './slots.tsx';
@@ -94,9 +93,6 @@ const DrawableBodies = createContext<DrawableFyRenderBodiesMap>(new Map());
 /** The provider a message hands its drawable bodies through. */
 export const DrawableFyRenderBodies = DrawableBodies.Provider;
 
-/** The grammar's reader (`fy-render-read-body.ts`), fetched the first time a quoted fence asks for it. */
-const useBodyReader = lazyModule(() => import('./fy-render-read-body.ts'), 'the fy-render reader');
-
 /** A text without the newlines that end it: how the renderer ends a fence's text, which the author did not type. */
 const withoutTrailingNewlines = (text: string): string => text.replace(/\n+$/u, '');
 
@@ -151,11 +147,11 @@ function CodeOrFyRender(props: CodeSlotProps) {
     () => (props.lang === FY_RENDER_BLOCK_NAME && props.meta === '' ? bodyFor(drawable, props.text) : undefined),
     [props.lang, props.meta, props.text, drawable],
   );
-  // The grammar that reads the body comes only for a quoted fence that may be a block; until then it is the plain code it is.
-  const reader = useBodyReader(body !== undefined);
+  // The body is CommonMark's own, found in a closed, exactly-`fy-render` fence of this message. `FyRenderBody` draws it through the
+  // surface's fences, which read it with the grammar and answer null for a refusal, and a null is the plain code.
   const data = useMemo(
-    () => (body === undefined || reader === null ? null : reader.readBody(body, null)),
-    [body, reader],
+    () => (body === undefined ? null : { ok: true, body, reason: null, alt: null, generated: null }),
+    [body],
   );
   return data === null ? <HypermediaCode {...props} /> : <FyRenderBody data={data} />;
 }

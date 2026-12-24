@@ -13,11 +13,23 @@ const PLUGIN_TEXT_INLINE = 'fy-plugin-text';
  * asked for the text. Until it is here, and for good if it cannot come, the run is its words exactly as written: the same words the
  * message is drawn with today, so nothing moves when the drawing arrives.
  */
-const LazyRun = lazy(() => import('./plugin-run.tsx'));
+type RunModule = typeof import('./plugin-run.tsx');
+let loadRun = (): Promise<RunModule> => import('./plugin-run.tsx');
+let LazyRun = lazy(() => loadRun());
+
+/** For suites: fetch the drawing from `next` until the returned function gives the real chunk back. */
+export const swapRunLoader = (next: () => Promise<RunModule>): (() => void) => {
+  loadRun = next;
+  LazyRun = lazy(() => loadRun());
+  return () => {
+    loadRun = () => import('./plugin-run.tsx');
+    LazyRun = lazy(() => loadRun());
+  };
+};
 
 /** Fetches the drawing ahead of the first run, so a message a plugin changed does not wait for it. */
 const preloadRun = (): void => {
-  void import('./plugin-run.tsx').catch(() => undefined);
+  void loadRun().catch(() => undefined);
 };
 
 class KeepWords extends Component<
