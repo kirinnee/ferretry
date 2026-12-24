@@ -428,6 +428,51 @@ describe('the composer under an open ask', () => {
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-2', reply: { type: 'choice', choice: 'approve' } }]);
   });
 
+  it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'allow', label: 'Overwrite' },
+        { id: 'deny', label: 'Keep' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda' }, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          request: { match: { yes: 'allow', text: 'garden-plan' } },
+          agenda: {
+            premise: 'A plan.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    const word = root.querySelector('[data-ask-confirm-word]') as HTMLInputElement;
+    await type('do it tonight');
+    // Words in the message box are never taken for the word.
+    await click(root, '[data-answer="allow"]');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    await typeInto(word, 'garden-plan');
+    await click(root, '[data-answer="allow"]');
+    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
+    await typeInto(word, 'garden');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    expect(posts()).toEqual([]);
+    await typeInto(word, 'garden-plan');
+    await click(root, '[data-answer="allow"]');
+    await click(root, { text: 'pick without them' });
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },
+    ]);
+  });
+
   it('holds the answers until the ferret’s notes for THIS version are read, and says when they could not be', async () => {
     const { root, world, posts } = await open(CHOICE, [{ name: 'Where we are', body: 'One copy is safe.' }]);
     expect(root.textContent).toContain('One copy is safe.');
