@@ -251,6 +251,14 @@ const runShell = (command: string, ms: number, tool: string): Promise<{ out: str
     }, ms);
     child.on('close', code => {
       clearTimeout(timer);
+      try {
+        appendFileSync(
+          process.env.MW_STANDIN_RUNLOG ?? join(tmpdir(), 'mw-standin-runs.log'),
+          `${now()} cwd=${cwd} cmd=${command.slice(0, 300)} -> exit ${String(code ?? 1)}: ${out.slice(-600).replace(/\s+/gu, ' ')}\n`,
+        );
+      } catch {
+        /* the log is a help, never a reason to fail */
+      }
       done({ out: out.slice(-4000).trim(), code: code ?? 1 });
     });
     child.on('error', error => {

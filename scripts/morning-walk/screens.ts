@@ -260,6 +260,16 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
           .map(n => n.toFixed(2))
           .join(' ')}; cpus ${String(cpus().length)}`,
       );
+      try {
+        const runs = readFileSync(join(tmpdir(), 'mw-standin-runs.log'), 'utf8')
+          .split('\n')
+          .filter(l => /fy new|fy send/u.test(l))
+          .slice(-8)
+          .join(' || ');
+        rig.log(`DIAG what the lead's shell ran (fy new / fy send) and answered: ${runs.slice(-2400)}`);
+      } catch {
+        rig.log('DIAG the stand-in run log is unreadable');
+      }
       rig.log(
         `DIAG ferrets listed: ${JSON.stringify((await rig.ferrets(m)).map(x => ({ id: x.id, name: x.name, state: x.state, parent: x.parent })))}`,
       );
