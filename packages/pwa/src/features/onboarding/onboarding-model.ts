@@ -681,6 +681,7 @@ const CHANNELS: Readonly<Record<InstallChannelId, InstallChannel>> = Object.free
     id: 'brew' as const,
     label: 'macOS',
     command: [
+      'brew install tmux',
       'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
       'brew install --cask kirinnee/ferretry/ferretry',
     ].join('\n'),

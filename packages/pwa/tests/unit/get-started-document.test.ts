@@ -247,7 +247,7 @@ describe('the page script', () => {
     await Promise.resolve();
     expect(copied).toEqual([
       goldenPrompt,
-      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask kirinnee/ferretry/ferretry\nfy setup',
+      'brew install tmux\nbrew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask kirinnee/ferretry/ferretry\nfy setup',
     ]);
   });
 });
