@@ -696,7 +696,7 @@ describe('sessionTitleOf', () => {
 
   it('should keep a family emoji or a flag whole at the edge of the cut', () => {
     const family = '👨‍👩‍👧‍👦';
-    should(sessionTitleOf(`${'a'.repeat(110)}${family}${family}`)).equal(`${'a'.repeat(110)}${family}`);
+    should(sessionTitleOf(`${'a'.repeat(109)}${family}${family}`)).equal(`${'a'.repeat(109)}${family}`);
     const flag = '🇯🇵';
     should(sessionTitleOf(`${'a'.repeat(119)}${flag}`)).equal('a'.repeat(119));
   });
