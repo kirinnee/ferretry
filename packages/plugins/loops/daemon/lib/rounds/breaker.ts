@@ -110,6 +110,7 @@ const heldContext = (input: {
       : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`,
     'It needs your choice: use the buttons on the item (More rounds, New spec, Drop it).',
     `Without them, type \`${SHOWN_COMMANDS.taskStageWork(input.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(input.task)}\` to drop it.`,
+    `New spec parks the task; its owner writes the new spec: type \`${SHOWN_COMMANDS.taskSupersede(input.task)}\` yourself, or its owner ferret does.`,
     `Read the rounds with \`${SHOWN_COMMANDS.roundShow(input.task)}\`.`,
   ].join('\n');
 

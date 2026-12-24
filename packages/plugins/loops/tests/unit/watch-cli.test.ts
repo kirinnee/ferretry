@@ -230,9 +230,10 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     return r.out.join('');
   };
 
-  test('waiting with a readable folder: only the owner approves, on his agenda or by typing it himself; never "for him"', async () => {
+  test('waiting with a readable folder (the agenda approval is off): only the owner approves, by typing it himself; never "for him"', async () => {
     const text = await show({ approval: 'pending', folder: '/srv/example/pine' });
-    expect(text).toContain('only he approves this, on its agenda item or by typing fy watch approve F1 --digest');
+    expect(text).toContain('only he approves this, by typing fy watch approve F1 --digest');
+    expect(text).not.toContain('agenda');
     expect(text).toContain('himself');
     expect(text).not.toContain('for him');
     expect(text).toContain('started: ');
