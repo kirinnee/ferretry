@@ -38,6 +38,7 @@ export type LeftWhy =
   | { readonly code: 'parent_stopped' }
   | { readonly code: 'crash_repeat' }
   | { readonly code: 'lease_held' }
+  | { readonly code: 'unrecorded_exit' }
   | { readonly code: 'switched_off' }
   | { readonly code: 'revive_off' }
   | { readonly code: 'resume_not_allowed' }
@@ -283,6 +284,8 @@ const refusal = (why: LeftWhy): string => {
       return 'It crashed by itself after an earlier revive, and the Warden starts a self-crash again only once.';
     case 'lease_held':
       return 'Another writer holds its conversation (`fy history claim` was refused), so starting it would write into one conversation twice.';
+    case 'unrecorded_exit':
+      return "How it ended was not recorded (tmux gave no exit status, even after the Warden waited for it), and an end the owner chose looks the same, so the Warden does not start it again by itself.";
     case 'switched_off':
       return "This machine's Auto-resume after restart is switched off (or could not be read), so the Warden starts nothing by itself.";
     case 'revive_off':
@@ -346,7 +349,9 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
     ? 'It may still be stopped. Have a look at it.'
     : why.code === 'stopped'
       ? 'It was stopped on purpose. Nothing to do.'
-      : why.code === 'lease_held'
+      : why.code === 'unrecorded_exit'
+        ? 'It is stopped, and nobody recorded why. Start it again if it should still run; leave it if it ended on purpose.'
+        : why.code === 'lease_held'
         ? 'It is stopped. Start it again when the other writer is done.'
         : why.code === 'hourly_cap'
           ? 'It is stopped for now. Start it again if it is still stopped in an hour.'

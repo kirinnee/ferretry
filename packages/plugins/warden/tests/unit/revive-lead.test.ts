@@ -319,6 +319,24 @@ describe('a ferret that died and was NOT revived: the lead hears the real reason
     should(h.told[0]?.causeKey).equal('a@lease_held@' + ago(60));
   });
 
+  it('should say an end nobody recorded is NOT started again, and tell the lead (an owner\u2019s /exit looks the same)', async () => {
+    // Arrange: the pane died, tmux gave no exit status and no signal even after the wait
+    const h = harness({
+      a: [{ type: 'session.exited', time: ago(60), data: { status: 'failed', pane: 'dead', exitCode: null, signal: null } }],
+    });
+
+    // Act
+    await h.run([view('a')]);
+    await h.run([view('a')]);
+
+    // Assert
+    should(h.resumed).eql([]);
+    should(h.told).have.length(1);
+    should(why(h.told)).eql({ code: 'unrecorded_exit' });
+    should(h.told[0]?.cause).containEql({ dying: 'ended and how it ended was not recorded, so it was not started again' });
+    should(h.told[0]?.causeKey).equal('a@unrecorded_exit@' + ago(60));
+  });
+
   it('should tell nobody about a death that has no finish time', async () => {
     // Arrange
     const h = harness({ a: [{ type: 'session.stopped', time: ago(30), data: {} }] });

@@ -170,7 +170,7 @@ type DiedOutcome = Extract<LeadCause, { kind: 'died' }>['outcome'];
 interface EndedDeath {
   readonly id: string;
   readonly key: string;
-  readonly code: 'stopped' | 'lease_held';
+  readonly code: 'stopped' | 'lease_held' | 'unrecorded_exit';
   readonly at: string | undefined;
 }
 
@@ -435,7 +435,9 @@ export class WardenReviveService {
           dying:
             death.code === 'stopped'
               ? 'was stopped and is not running'
-              : 'exited because another writer holds its conversation, so its launch was refused',
+              : death.code === 'unrecorded_exit'
+                ? 'ended and how it ended was not recorded, so it was not started again'
+                : 'exited because another writer holds its conversation, so its launch was refused',
           ...(death.at === undefined ? {} : { diedAt: death.at }),
           outcome: { status: 'left', why: { code: death.code } },
         },
@@ -474,7 +476,7 @@ export class WardenReviveService {
       if (armed !== undefined && finished !== undefined && finished < armed) continue;
       const verdict = classifyEnd(view.state.status, await this.ports.events.read(view.config.id));
       if (verdict.kind === 'leave') {
-        if (verdict.why === 'lease_held' || verdict.why === 'stopped')
+        if (verdict.why === 'lease_held' || verdict.why === 'stopped' || verdict.why === 'unrecorded_exit')
           ended.push({
             id: view.config.id,
             key: `${view.config.id}@${verdict.why}@${view.state.finishedAt}`,
