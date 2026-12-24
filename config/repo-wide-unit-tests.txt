@@ -2,6 +2,7 @@
 # (scripts/ci/repo-wide-unit.ts says how one is found). The preflight runs all of them on every diff.
 # scripts/ci/repo-wide-unit.test.ts keeps this list true both ways.
 packages/app/tests/unit/layout/required-parts.test.ts
+packages/app/tests/unit/shell/nix-update-lines.test.ts
 packages/app/tests/unit/theme-axes.test.ts
 packages/cli/tests/unit/update/composition.test.ts
 packages/core/asks/tests/unit/ask-reference-sigil.test.ts
