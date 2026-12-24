@@ -71,6 +71,7 @@ import {
   type EvaluatedConfig,
   defaultsOf,
   evaluateConfig,
+  configNameOf,
 } from './evaluate.ts';
 import { assertDistinctSchemaNames, schemaModeline, schemaPublications } from './schemas.ts';
 import { type ConfigTreeEvents, watchConfigFiles } from './watcher.ts';
@@ -443,7 +444,41 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
    */
   const judgeWrite = (def: ConfigDef, path: string, text: string, prior: string | undefined): Checked => {
     const checked = check(def, path, text);
-    return checked.ok ? (writeRefusal(path, text, checked.written, prior, binary) ?? checked) : checked;
+    if (!checked.ok) return checked;
+    return (
+      writeRefusal(path, text, checked.written, prior, binary) ?? refusedByDef(def, path, checked, prior) ?? checked
+    );
+  };
+  /** What the def itself refuses to see newly written (`ConfigDef.refuses`): one issue per sentence, never a throw. */
+  const refusedByDef = (
+    def: ConfigDef,
+    path: string,
+    checked: Checked & { ok: true },
+    prior: string | undefined,
+  ): Checked | undefined => {
+    if (def.refuses === undefined) return undefined;
+    try {
+      const was = prior === undefined ? undefined : check(def, path, prior);
+      // A text on disk that does not check has no value: what is IN EFFECT is the "before" then, so repairing a broken file that has
+      // always held the key is no new key.
+      const before = was?.ok === true ? was.value : settled.get(path)?.evaluated.value;
+      const found = def.refuses(before, checked.value, configNameOf(path));
+      if (found.length === 0) return undefined;
+      return {
+        ok: false,
+        reason: 'schema',
+        issues: found.map(note => ({
+          path,
+          severity: 'error' as const,
+          message: typeof note === 'string' ? note : note.message,
+          fix: typeof note === 'string' ? 'save it without this key' : note.fix,
+        })),
+      };
+    } catch {
+      // A rule that stops working must not do so silently: the save goes on unjudged by it, and this says so.
+      log.warn(`config ${path}: the def's \`refuses\` failed; this save was not judged by it`);
+      return undefined;
+    }
   };
   /** A check inside a load: kept, since this load settles the file. */
   const checkInLoad = (def: ConfigDef, path: string, text: string): Checked => {
@@ -1277,6 +1312,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     }
     // What the disk holds afterwards: the patched text, unless it could not carry the patch (or the patch made it no YAML
     // at all, over the size cap say); `undefined` for the file a held removal took away.
+    // (A broken disk text holding a DIFFERENT value of a key a def refuses is carried as it is: that key does nothing either way, and the
+    // warning on the file says so right after the save.)
     const heldText =
       carried !== undefined && (checkedHeld?.ok === true || checkedHeld?.reason !== 'yaml') ? carried : existing;
     // Both passed: the load after the write is handed their checks.

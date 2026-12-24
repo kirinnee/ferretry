@@ -428,6 +428,51 @@ describe('the composer under an open ask', () => {
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-2', reply: { type: 'choice', choice: 'approve' } }]);
   });
 
+  it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'allow', label: 'Overwrite' },
+        { id: 'deny', label: 'Keep' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda' }, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          request: { match: { yes: 'allow', text: 'garden-plan' } },
+          agenda: {
+            premise: 'A plan.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    const word = root.querySelector('[data-ask-confirm-word]') as HTMLInputElement;
+    await type('do it tonight');
+    // Words in the message box are never taken for the word.
+    await click(root, '[data-answer="allow"]');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    await typeInto(word, 'garden-plan');
+    await click(root, '[data-answer="allow"]');
+    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
+    await typeInto(word, 'garden');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    expect(posts()).toEqual([]);
+    await typeInto(word, 'garden-plan');
+    await click(root, '[data-answer="allow"]');
+    await click(root, { text: 'pick without them' });
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },
+    ]);
+  });
+
   it('holds the answers until the ferret’s notes for THIS version are read, and says when they could not be', async () => {
     const { root, world, posts } = await open(CHOICE, [{ name: 'Where we are', body: 'One copy is safe.' }]);
     expect(root.textContent).toContain('One copy is safe.');
@@ -576,5 +621,112 @@ describe('the composer under an open ask', () => {
     await interact(() => (box.props.onReplied as () => void)());
     expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('This stays open until you answer it.');
     expect(posts()).toEqual([]);
+  });
+});
+
+describe('the words left in the message box, named before the press (read 2, block 4)', () => {
+  const todo = (table: ReturnType<typeof tableOf>) => {
+    table.world.daemon.agendas.A1 = {
+      id: 'A1',
+      etag: 'etag-1',
+      state: 'open',
+      waiting: 'owner',
+      topic: 'A7',
+      agenda: {
+        title: 'Garden chores',
+        topic: 'A7',
+        premise: 'Two chores.',
+        context: '',
+        whereWeAre: 'Both are open.',
+        links: { tasks: [], artifacts: [] },
+        rounds: [{ action: { type: 'got-it' }, after: 'Done.' }],
+      },
+      action: { type: 'got-it' },
+      page: {
+        type: 'todo',
+        need: 'Do the chore.',
+        leftOut: [],
+        tabs: [],
+        steps: [{ id: 'water', text: 'Water the ferns' }],
+        ticks: { round: 1, done: {} },
+      },
+    };
+  };
+
+  it('a to-do says so the moment words are typed in the real box, and not before', async () => {
+    const { root, type } = await open(
+      { type: 'agenda', about: { kind: 'machine' }, raiser: 'board' } as never,
+      undefined,
+      {
+        before: todo,
+      },
+    );
+    expect(root.querySelector('[data-item-words]')).toBeNull();
+    await type('the third depends on the price');
+    expect(root.querySelector('[data-item-words]')).not.toBeNull();
+    await type('');
+    expect(root.querySelector('[data-item-words]')).toBeNull();
+  });
+});
+
+describe('an ask approved from outside while its page is open', () => {
+  const approve = async (world: ReturnType<typeof askWorld>, over: Parameters<typeof full>[1] = {}) => {
+    world.daemon.asks.A1 = full(1, {
+      from: FERRET,
+      title: 'Allow the invented commands',
+      state: 'dismissed',
+      closeReason: 'approved',
+      ...over,
+    });
+    await interact(() => world.changed());
+    await spin();
+  };
+
+  it('leaves by itself when nothing is unsent, and says Approved where it goes back to', async () => {
+    const { box, world } = await open({ title: 'Allow the invented commands' });
+    await approve(world);
+    expect(box.closed).toBe(1);
+  });
+
+  it('stays, says Approved on itself and keeps the real composer’s words, when words stand unsent', async () => {
+    const { root, box, world, type } = await open({ title: 'Allow the invented commands' });
+    await type('Ask me again on Monday');
+    await approve(world);
+    expect(box.closed).toBe(0);
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved: Allow the invented commands');
+    expect(box.draft).toBe('Ask me again on Monday');
+    // It never leaves later by itself, not even when the box gets empty.
+    await type('');
+    await interact(() => world.changed());
+    await spin();
+    expect(box.closed).toBe(0);
+  });
+
+  it('stays when the page cannot know the draft: the message box belongs on it but has not said it is usable', async () => {
+    const { root, box, world } = await open({ title: 'Allow the invented commands' }, undefined, { usable: null });
+    await approve(world);
+    expect(box.closed).toBe(0);
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved: Allow the invented commands');
+  });
+
+  it('stays when a file stands unsent in the composer', async () => {
+    const { box, world } = await open({ title: 'Allow the invented commands' });
+    box.more = true;
+    await approve(world);
+    expect(box.closed).toBe(0);
+  });
+
+  it('stays and keeps the words of the page’s own box, drawn though the ask is closed', async () => {
+    const { root, box, world } = await open({ type: 'review', title: 'Allow the invented commands' }, undefined, {
+      usable: false,
+    });
+    const own = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]');
+    expect(own).not.toBeNull();
+    await typeInto(own as HTMLTextAreaElement, 'Ask me again on Monday');
+    await approve(world, { type: 'review' });
+    expect(box.closed).toBe(0);
+    expect(root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]')?.value).toBe(
+      'Ask me again on Monday',
+    );
   });
 });

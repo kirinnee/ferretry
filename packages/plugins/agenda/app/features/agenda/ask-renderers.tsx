@@ -40,6 +40,7 @@ const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 
   accounts: { key: SIGN_IN_APPROVAL_RENDERER, slot: 'plan' },
   vault: { key: INPUT_RENDERER, slot: 'input' },
   mcp: { key: 'ask:overnight-sign-ins', slot: 'details' },
+  loops: { key: 'ask:loops', slot: 'plan' },
 };
 
 /** The raise-key prefix of MCP's repository-files approval asks (`mcp.repo-files:<hash>`). */
@@ -51,6 +52,9 @@ const MCP_EVENING_PREFIX = 'mcp.evening:';
 /** The raise-key prefix of Accounts' "link a site to a browser identity again" ask (accounts/contract/sign-in-approval-keys.ts `identityRelinkKey`). */
 const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
 
+/** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
+const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
+
 /** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick it, or none. */
 const slotFor = (
   raiser: string,
@@ -59,6 +63,7 @@ const slotFor = (
 ): 'plan' | 'input' | 'details' | undefined => {
   // Accounts' link-again ask is informational: the list says Open, so its page keeps the ordinary Approve, Reject and Not needed beside the card.
   if (raiser === 'accounts' && raiseKey.startsWith(ACCOUNTS_RELINK_PREFIX)) return 'details';
+  if (raiser === 'loops') return LOOPS_CARD_PREFIXES.some(prefix => raiseKey.startsWith(prefix)) ? 'plan' : undefined;
   if (raiser !== 'mcp') return slot;
   if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';
   return raiseKey.startsWith(MCP_EVENING_PREFIX) ? slot : undefined;
@@ -147,7 +152,21 @@ export const askFormFor = (
 ): { readonly inputForm?: ReactNode; readonly planForm?: ReactNode; readonly details?: ReactNode } => {
   const owned = askRendererFor(ask, from);
   if (owned === undefined) return {};
-  const drawn = <RendererView daemon={daemon} rendererKey={owned.key} value={{ ...owned.value, daemon }} />;
+  // Loops' item says what to type in its own words: when its renderer is hidden or not there, those stored words are shown (the generic
+  // controls still cannot approve the watch or lift the hold: the page treats the card as the answer).
+  const fallback =
+    ask.raiser === 'loops' ? (
+      <div data-ask-fallback="loops">
+        {[ask.why, ...(ask.context ?? '').split('\n')]
+          .filter((line): line is string => line !== undefined && line.trim() !== '')
+          .map(line => (
+            <p key={line}>{line}</p>
+          ))}
+      </div>
+    ) : undefined;
+  const drawn = (
+    <RendererView daemon={daemon} rendererKey={owned.key} value={{ ...owned.value, daemon }} fallback={fallback} />
+  );
   return owned.slot === 'input'
     ? { inputForm: drawn }
     : owned.slot === 'details'
