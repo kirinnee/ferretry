@@ -32,9 +32,9 @@ import manifest from '../manifest.ts';
  * Settings › ‹machine› › Devices: add a device, and every paired device with its grants (today's Add Device). Built per
  * machine: its client reaches that machine only.
  */
-export function devicesTab(client: PluginClient) {
+export function devicesTab(client: PluginClient, useMachine: typeof useMachineOf = useMachineOf) {
   return function DevicesTab() {
-    const connection = useMachineOf();
+    const connection = useMachine();
     return connection === undefined ? null : (
       <AddDeviceSurface connection={connection} createClient={async () => pairingClientOf(client)} />
     );
