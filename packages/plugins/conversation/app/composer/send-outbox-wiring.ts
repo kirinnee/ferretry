@@ -8,6 +8,7 @@
  * daemon's entries. A composer reaches it with {@link useSendOutbox} inside a {@link SendOutboxProvider}.
  */
 
+import { documentTabRest, type TabRest } from '@ferretry/app';
 import type { PluginFeed } from '@ferretry/kernel/manifest';
 import { createElement, type ReactNode, useContext, useEffect, useMemo, createContext } from 'react';
 import { uploadAttachment } from './attachment-upload.ts';
@@ -91,6 +92,25 @@ const browserOnline: OutboxWatchEnvironment['onOnline'] = listener => {
   return () => globalThis.removeEventListener?.('online', listener);
 };
 
+/** Keeps the tab awake while a message waits to leave. One the machine refused waits for a person, who has to show the tab first. */
+const keepWhileUnsent = (outbox: SendOutbox, tab: Pick<TabRest, 'keep'>): (() => void) => {
+  let release: (() => void) | undefined;
+  const look = (): void => {
+    if (outbox.snapshot().some(entry => entry.refused !== true)) {
+      release ??= tab.keep();
+      return;
+    }
+    release?.();
+    release = undefined;
+  };
+  const leave = outbox.subscribe(look);
+  look();
+  return () => {
+    leave();
+    release?.();
+  };
+};
+
 /** One daemon's outbox, and the senders the composers drawn for that daemon offer it. */
 export interface DaemonOutbox {
   readonly outbox: SendOutbox;
@@ -113,6 +133,8 @@ export interface DaemonOutboxOptions {
   readonly random?: () => number;
   readonly setTimer?: (run: () => void, ms: number) => unknown;
   readonly clearTimer?: (handle: unknown) => void;
+  /** Kept awake while a message waits to be sent; the page's by default. */
+  readonly tab?: Pick<TabRest, 'keep'>;
 }
 
 /**
@@ -142,7 +164,12 @@ export const createDaemonOutbox = (options: DaemonOutboxOptions): DaemonOutbox =
     ...(options.clearTimer === undefined ? {} : { clearTimer: options.clearTimer }),
   });
   void outbox.load().then(() => outbox.drainAll());
-  const stop = watchOutbox(outbox, environment);
+  const stopWatch = watchOutbox(outbox, environment);
+  const letRest = keepWhileUnsent(outbox, options.tab ?? documentTabRest());
+  const stop = (): void => {
+    letRest();
+    stopWatch();
+  };
   return {
     outbox,
     offer: (sender, feed) => {

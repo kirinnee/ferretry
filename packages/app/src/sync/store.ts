@@ -132,6 +132,8 @@ export class SyncStore {
   #disposed = false;
   #lifecycle = 0;
   #cancelLoad: (() => void) | undefined;
+  /** Whether the device's copy has been read into memory. */
+  #read = false;
 
   constructor(private readonly deps: SyncStoreDeps) {
     this.echo = new EchoLedger(deps.now);
@@ -165,7 +167,20 @@ export class SyncStore {
     this.#watchWipes();
     const lifecycle = ++this.#lifecycle;
     const generation = this.#generation;
-    await new Promise<void>(resolve => {
+    // Started again, what the device holds is in memory already: the link is dialled in this very moment.
+    if (!this.#read) await this.#load(lifecycle, generation);
+    if (!this.#started || lifecycle !== this.#lifecycle) return;
+    this.#cancelLoad = undefined;
+    if (this.#keeper.state === 'stopped') {
+      this.#connection = 'connecting';
+      this.#keeper.start();
+      this.#changed();
+    }
+  }
+
+  /** Reads the device's copy, for at most {@link CACHE_READ_MS}; one that comes later is still taken. */
+  #load(lifecycle: number, generation: number): Promise<void> {
+    return new Promise<void>(resolve => {
       const cancel = this.deps.timers.after(CACHE_READ_MS, resolve);
       const finish = (): void => {
         cancel();
@@ -175,19 +190,15 @@ export class SyncStore {
       void this.deps.cache
         .load(this.deps.daemonId)
         .then(held => {
-          if (this.#started && lifecycle === this.#lifecycle && generation === this.#generation) this.#hydrate(held);
+          if (!this.#started || lifecycle !== this.#lifecycle || generation !== this.#generation) return;
+          this.#read = true;
+          this.#hydrate(held);
         })
         .catch(() => {
           // A cache that will not read is an empty one: the daemon answers with a reset.
         })
         .finally(finish);
     });
-    if (!this.#started || lifecycle !== this.#lifecycle) return;
-    this.#cancelLoad = undefined;
-    if (this.#keeper.state === 'stopped') {
-      this.#connection = 'connecting';
-      this.#keeper.start();
-    }
   }
 
   #hydrate(held: readonly HeldObject[]): void {

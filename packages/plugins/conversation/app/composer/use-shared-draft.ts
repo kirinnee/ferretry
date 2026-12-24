@@ -15,6 +15,9 @@
  * shown, nothing is lost, and the draft stays this device's own (still saved locally by the composer)
  * until a stream opens — the first snapshot then reconciles the two (`./shared-draft-sync.ts`).
  *
+ * A RESTING TAB HOLDS NO STREAM (`useKeepTab`'s rule, `@ferretry/app`). Words or files in the box keep the tab awake, and so
+ * does a change the machine has not answered; an empty box lets its stream go and takes it back when the tab is shown.
+ *
  * The stream reconnects on its own with a growing wait. GAP(app-shell): a reconnect reads the whole draft, since the
  * client socket cannot say where this copy stood (`./seam-drafts.ts`).
  */
@@ -31,6 +34,7 @@ import {
   textOpBaseLength,
   transformTextOps,
 } from '../../contract/index.ts';
+import { documentTabRest, type TabRest, useKeepTab } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type DaemonDraftStore, documentRestoreStore, MAX_DRAFT_LEN } from './drafts.ts';
 import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
@@ -164,6 +168,8 @@ export interface UseSharedDraftInput {
   readonly ids?: SharedDraftIdSource;
   /** Where words waiting to be restored are kept across reloads; the browser's by default. */
   readonly restoreStore?: Pick<DaemonDraftStore, 'load' | 'save' | 'clear'>;
+  /** Whether the tab rests; the page's own by default. */
+  readonly tab?: TabRest;
 }
 
 export interface SharedDraft {
@@ -228,6 +234,7 @@ export function useSharedDraft({
   timers = browserTimers,
   ids = randomId,
   restoreStore = documentRestoreStore,
+  tab = documentTabRest(),
 }: UseSharedDraftInput): SharedDraft {
   const scopeKey = daemonFerretKey(scope);
   /** The ferret showing NOW: a send completes long after the render that pressed it. */
@@ -261,6 +268,7 @@ export function useSharedDraft({
   }, []);
   const [live, setLive] = useState(false);
   const [items, setItems] = useState<readonly DraftItem[]>(state.current.items);
+  useKeepTab(text !== '' || items.length > 0, tab);
   /** What this device last told the others, so a report about typing does not drop the uploads. */
   const presence = useRef<{ typing: boolean; uploading: readonly string[] }>({ typing: false, uploading: [] });
   /**
@@ -430,6 +438,9 @@ export function useSharedDraft({
     let stopped = false;
     let attempt = 0;
     let cancelRetry: (() => void) | undefined;
+    /** Moves when a rest lets the stream go: what the one before still says or opens is nobody's. */
+    let turn = 0;
+    let resting = false;
     /**
      * EVERY CALLBACK OF THIS RUN IS FENCED BY `stopped`. The refs above are shared by every ferret the
      * composer shows, and a stream opened for the ferret the person just LEFT can still answer — even
@@ -512,6 +523,13 @@ export function useSharedDraft({
       };
       for (const frame of late.splice(0)) leaving?.(frame);
     };
+    /** The stream is gone: what was not answered is kept, and sent again by the next one. */
+    const lost = (next: SharedDraftSyncState): void => {
+      queued.current = [];
+      state.current = next;
+      setLive(false);
+      setPeers(new Map());
+    };
     const retry = (): void => {
       if (stopped) return;
       const wait = Math.min(1_000 * 2 ** attempt, SHARED_DRAFT_RECONNECT_MAX_MS);
@@ -520,22 +538,22 @@ export function useSharedDraft({
     };
     const connect = async (): Promise<void> => {
       const current = state.current;
+      const mine = turn;
+      const over = (): boolean => stopped || mine !== turn;
       try {
         const opened = await openSharedDraftStream(client, scope, current.resyncing ? undefined : current.position, {
-          onFrame: handle,
+          onFrame: frame => {
+            if (mine === turn) handle(frame);
+          },
           onClosed: (code: number) => {
-            if (stopped) return;
+            if (over()) return;
             if (link.current === opened) link.current = null;
-            queued.current = [];
             // A frame no record could carry: the next stream starts from the whole draft, in parts.
-            state.current =
-              code === DRAFT_STREAM_RESYNC_CLOSE ? applyResync(state.current) : applyDisconnect(state.current);
-            setLive(false);
-            setPeers(new Map());
+            lost(code === DRAFT_STREAM_RESYNC_CLOSE ? applyResync(state.current) : applyDisconnect(state.current));
             retry();
           },
         });
-        if (stopped) {
+        if (over()) {
           opened.close();
           return;
         }
@@ -545,17 +563,41 @@ export function useSharedDraft({
         if (presence.current.uploading.length > 0) tell({});
         setLive(true);
       } catch {
-        if (stopped) return;
-        queued.current = [];
-        state.current = applyDisconnect(state.current);
+        if (over()) return;
+        lost(applyDisconnect(state.current));
         retry();
       }
     };
+    const rest = (): void => {
+      if (client.socket === undefined) return;
+      if (!tab.resting()) {
+        if (!resting) return;
+        resting = false;
+        attempt = 0;
+        void connect();
+        return;
+      }
+      // A change on its way is waited for: the machine must not go on holding words that were sent.
+      if (resting || state.current.inflight !== undefined || state.current.buffer !== undefined) return;
+      resting = true;
+      turn += 1;
+      cancelRetry?.();
+      const stream = link.current;
+      link.current = null;
+      lost(applyDisconnect(state.current));
+      stream?.close();
+    };
+    const waiting = settled.current;
+    waiting.add(rest);
+    const leaveTab = tab.subscribe(rest);
+    rest();
     // No socket opens no stream; the draft stays this device's own, as it is whenever no stream is open. An item's own
     // draft streams like the chat's, named in the stream's query.
-    if (client.socket !== undefined) void connect();
+    if (client.socket !== undefined && !resting) void connect();
     return () => {
       stopped = true;
+      leaveTab();
+      waiting.delete(rest);
       cancelRetry?.();
       if (state.current.position !== undefined) leftCopies.set(copyKey, applyDisconnect(state.current));
       // Frames this ferret's composer queued are this ferret's, never the next one's.
@@ -574,7 +616,7 @@ export function useSharedDraft({
     };
     // `scope` is memoised by the composer, and `timers` and `ids` are fixed for its life, so this runs
     // once per ferret the composer shows.
-  }, [client, enabled, ids, offer, publish, run, scope, tell, timers]);
+  }, [client, enabled, ids, offer, publish, run, scope, tab, tell, timers]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new text is what this answers; `publish` reads the newest itself
   useEffect(publish, [publish, text]);

@@ -6,7 +6,8 @@
  * LIFE. Made, not started. The first screen that wants it ({@link DeviceSync.acquire}) starts it: the sealed copy is read and is
  * on screen before the machine says a word, then the link is dialled. When the last screen lets go it stops after a short
  * grace, so a quick switch between machines keeps the link. A wipe of the machine's held store (a refusal, a standing that
- * moved) reaches the store through `wiped`; an unpair forgets it.
+ * moved) reaches the store through `wiped`; an unpair forgets it. While the tab rests (`./tab-rest.ts`) the link is let go, and
+ * dialled again the moment it is shown: every copy is resumed from the version held, so what was missed comes once.
  *
  * ONE CHOICE, MADE ONCE: {@link SyncMode}. A machine that cannot serve the stream (an older daemon, a device without
  * `fleet.use`) refuses it; the mode then becomes `polled` for as long as this page lives, so a screen asks the way it
@@ -22,6 +23,7 @@ import type { DaemonClient } from '../client/daemon-client.ts';
 import { IndexedDbSyncCache, MemorySyncCache, type SyncCache } from '../sync/cache.ts';
 import type { SyncTransport, TimerPort, WakePort } from '../sync/resume.ts';
 import { SyncStore } from '../sync/store.ts';
+import { documentTabRest, type TabRest } from './tab-rest.ts';
 
 /** Where a screen reads from: the sync stream, or the requests it always made. */
 export type SyncMode = 'sync' | 'polled';
@@ -34,6 +36,8 @@ export interface SyncPorts {
   readonly cache: SyncCache;
   readonly timers: TimerPort;
   readonly wake: WakePort;
+  /** Whether the tab rests. Absent, the link is kept however long the tab is hidden. */
+  readonly tab?: Pick<TabRest, 'resting' | 'subscribe'>;
   readonly now: () => number;
   readonly random: () => number;
 }
@@ -114,9 +118,17 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
   store.subscribe(() => {
     if (store.link() === 'refused') setMode('polled');
   });
+  const { tab } = deps.ports;
+  const resting = (): boolean => tab?.resting() === true;
   const start = (): void => {
-    started ??= store.start();
+    started ??= resting() ? Promise.resolve() : store.start();
   };
+  // `started` says that a screen wants the stream, resting or not: what a rest let go comes back for whoever still wants it.
+  const leaveTab = tab?.subscribe(() => {
+    if (started === undefined) return;
+    if (!resting()) started = store.start();
+    else void started.then(() => (resting() ? store.stop() : undefined));
+  });
   return {
     store,
     register: (kind, validate) => {
@@ -167,14 +179,17 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
     },
     forget: async () => {
       cancelGrace?.();
+      leaveTab?.();
       await store.forget();
     },
     stop: async () => {
       cancelGrace?.();
+      leaveTab?.();
       await store.stop();
     },
     dispose: async () => {
       cancelGrace?.();
+      leaveTab?.();
       await store.dispose();
     },
   };
@@ -219,6 +234,7 @@ export function browserSyncPorts(
       : new MemorySyncCache();
   return {
     cache,
+    tab: documentTabRest(),
     now,
     random: Math.random,
     timers: {

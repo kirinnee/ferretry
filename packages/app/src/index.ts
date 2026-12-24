@@ -253,6 +253,8 @@ export {
   useHarnessPromptCards,
   useReportHarnessPromptCard,
 } from './shell/harness-prompt-cards.ts';
+/** When a hidden tab gives back its streams, and what keeps it awake (`shell/tab-rest.ts`). */
+export { documentTabRest, type TabRest, useKeepTab } from './shell/tab-rest.ts';
 /** @public §14: what a screen reads of Device Sync — the machine's sealed copy and stream, and where the screen reads from (`shell/device-sync.ts`). */
 export type { DeviceSync, SyncMode } from './shell/device-sync.ts';
 export type { Connection, ObjectView } from './sync/store.ts';

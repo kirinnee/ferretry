@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
+import { documentTabRest } from '@ferretry/app';
 import { ON_DEVICE_MODELS, onDeviceModel } from '../../../app/lib/stt/model-catalog.ts';
 import type { OnDeviceVoice } from '../../../app/lib/stt/on-device-voice.ts';
 import { OnDeviceVoices } from '../../../app/lib/stt/on-device-voices.ts';
@@ -92,6 +93,27 @@ describe('dictationTriggerStartsFresh', () => {
 });
 
 describe('<DictationControl>', () => {
+  it('keeps the tab awake while words are being spoken, and lets it rest again', async () => {
+    let kept = 0;
+    const keep = spyOn(documentTabRest(), 'keep').mockImplementation(() => {
+      kept += 1;
+      return () => {
+        kept -= 1;
+      };
+    });
+    try {
+      const provider = promptRecognition();
+      const view = await mount(<DictationControl {...controlProps({ recognition: provider })} />);
+      expect(kept).toBe(0);
+      await openAndBegin(view.container, provider);
+      expect(kept).toBe(1);
+      await view.unmount();
+      expect(kept).toBe(0);
+    } finally {
+      keep.mockRestore();
+    }
+  });
+
   it('stays visible in a browser without recognition, and says why when opened', async () => {
     const view = await mount(<DictationControl {...controlProps({ recognition: unsupportedRecognitionProvider() })} />);
     // Hiding the control would read as a broken click path, not as absence.

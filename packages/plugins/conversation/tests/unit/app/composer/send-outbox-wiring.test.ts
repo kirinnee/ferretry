@@ -7,6 +7,7 @@ import {
   outboxSender,
   watchOutbox,
 } from '../../../../app/composer/send-outbox-wiring.ts';
+import { handTab } from '../../../support/hand-tab.ts';
 
 const daemon = daemonConnection('up');
 const attachment = {
@@ -145,6 +146,45 @@ describe('one outbox per daemon', () => {
     );
     first.stop();
     second.stop();
+  });
+
+  test('a message that waits to be sent keeps the tab awake, until it left or the machine said no', async () => {
+    const tab = handTab();
+    let answer: 'down' | 'no' | 'yes' = 'down';
+    let n = 0;
+    const daemonOutbox = createDaemonOutbox({
+      daemonId: 'd1',
+      backend: new MemoryOutboxBackend(),
+      environment: quiet,
+      mintId: () => `m${++n}`,
+      setTimer: () => undefined,
+      clearTimer: () => undefined,
+      tab,
+    });
+    daemonOutbox.offer({
+      send: async () => {
+        if (answer === 'down') throw new TypeError('Failed to fetch');
+        if (answer === 'no') throw Object.assign(new Error('no'), { status: 400 });
+        return { disposition: 'queued' as const };
+      },
+      upload: async () => 'att',
+    });
+    tab.rest();
+    expect(tab.resting()).toBe(true);
+    await daemonOutbox.outbox.submit({ daemonId: 'd1', ferretId: 's', message: 'first' });
+    expect(tab.resting()).toBe(false);
+    answer = 'yes';
+    await daemonOutbox.outbox.drainDaemon('d1');
+    expect(tab.resting()).toBe(true);
+    answer = 'no';
+    await daemonOutbox.outbox.submit({ daemonId: 'd1', ferretId: 's', message: 'refused' });
+    expect(daemonOutbox.outbox.snapshot()).toHaveLength(1);
+    expect(tab.resting()).toBe(true);
+    answer = 'down';
+    await daemonOutbox.outbox.submit({ daemonId: 'd1', ferretId: 'other', message: 'waits' });
+    expect(tab.resting()).toBe(false);
+    daemonOutbox.stop();
+    expect(tab.kept()).toBe(0);
   });
 
   describe('when the machine answers again', () => {

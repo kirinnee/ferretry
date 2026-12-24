@@ -26,6 +26,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { DaemonDraftStore } from '../../../../app/composer/drafts.ts';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { openSharedDraftStream, SHARED_DRAFT_STREAM_ROUTE } from '../../../../app/composer/shared-draft-stream.ts';
+import { handTab } from '../../../support/hand-tab.ts';
 
 ensureDom();
 
@@ -236,6 +237,8 @@ const mountDevices = (
     readonly open?: DaemonStreamOpener | null;
     /** Each device's own browser storage for words waiting to be restored; fresh ones unless given. */
     readonly restore?: Readonly<Record<string, DaemonDraftStore>>;
+    /** Each device's own tab: awake unless a test puts it to rest. */
+    readonly tabs?: Readonly<Record<string, ReturnType<typeof handTab>>>;
   } = {},
 ) => {
   const timers = new ManualTimers();
@@ -249,6 +252,7 @@ const mountDevices = (
     const ids = () => `${name}-${++id}`;
     const restoreStore = options.restore?.[name] ?? new DaemonDraftStore(new MemoryStorage(), 'restore');
     restores[name] = restoreStore;
+    const tab = options.tabs?.[name] ?? handTab();
     // One client per device for its life, as the half hands one to every surface: `null` is a client with no socket.
     const client = options.open === null ? {} : clientOf(options.open ?? daemonSide.open);
     const Device = () => {
@@ -266,6 +270,7 @@ const mountDevices = (
         timers,
         ids,
         restoreStore,
+        tab,
       });
       return null;
     };
@@ -1456,5 +1461,117 @@ describe('a send and the files beside it (review H1, phase 3)', () => {
     expect(daemonSide.items).toEqual([later]);
     expect(devices.hooks.laptop?.items).toEqual([later]);
     devices.unmount();
+  });
+});
+
+describe('the message box of a tab nobody looks at', () => {
+  const streamsHeld = (daemonSide: FakeDaemon): number => daemonSide.streams.filter(stream => stream.alive).length;
+  const pair = async (words = '') => {
+    const daemonSide = new FakeDaemon();
+    const tab = handTab();
+    const devices = mountDevices(daemonSide, { laptop: words, phone: '' }, { tabs: { laptop: tab } });
+    await settle();
+    expect(streamsHeld(daemonSide)).toBe(2);
+    const rest = async (): Promise<void> => {
+      run(tab.rest);
+      await settle();
+    };
+    const show = async (): Promise<void> => {
+      run(tab.show);
+      await settle();
+    };
+    return { daemonSide, tab, devices, rest, show };
+  };
+
+  test('empty, it gives its place back; shown again it takes it at once, with what the phone typed meanwhile, once', async () => {
+    const { daemonSide, devices, rest, show } = await pair();
+    await rest();
+    expect(streamsHeld(daemonSide)).toBe(1);
+    expect(devices.hooks.laptop?.live).toBe(false);
+    run(() => devices.timers.advance(60_000));
+    devices.type('phone', 'typed on the phone');
+    await settle();
+    expect(devices.texts.laptop).toBe('');
+    expect(streamsHeld(daemonSide)).toBe(1);
+
+    // No clock moved between the two.
+    await show();
+    expect(streamsHeld(daemonSide)).toBe(2);
+    expect(devices.texts.laptop).toBe('typed on the phone');
+    expect(daemonSide.text).toBe('typed on the phone');
+    expect(devices.hooks.laptop?.conflict).toBeNull();
+    devices.unmount();
+  });
+
+  test('words half written keep it, here or from the phone; when they are gone it rests', async () => {
+    const { daemonSide, tab, devices, rest } = await pair();
+    devices.type('phone', 'half a');
+    await settle();
+    await rest();
+    expect(tab.resting()).toBe(false);
+    expect(streamsHeld(daemonSide)).toBe(2);
+    devices.type('phone', '');
+    await settle();
+    expect(devices.texts.laptop).toBe('');
+    expect(streamsHeld(daemonSide)).toBe(1);
+    devices.unmount();
+  });
+
+  test('a file in the box keeps it as words do', async () => {
+    const { daemonSide, devices, rest } = await pair();
+    const shot = { kind: 'attachment' as const, id: 'att_1', name: 'shot.png', mime: 'image/png', bytes: 4 };
+    run(() => devices.hooks.laptop?.changeItems({ add: [shot] }));
+    await settle();
+    await rest();
+    expect(streamsHeld(daemonSide)).toBe(2);
+    devices.unmount();
+  });
+
+  test('an empty box whose emptying the machine has not answered stays until it has', async () => {
+    const { daemonSide, tab, devices } = await pair('sent words');
+    expect(daemonSide.text).toBe('sent words');
+    // In one breath: the box is emptied and the tab is put to rest, before any answer.
+    devices.type('laptop', '');
+    run(tab.rest);
+    expect(tab.resting()).toBe(true);
+    expect(streamsHeld(daemonSide)).toBe(2);
+    await settle();
+    expect(daemonSide.text).toBe('');
+    expect(devices.texts.phone).toBe('');
+    expect(streamsHeld(daemonSide)).toBe(1);
+    devices.unmount();
+  });
+
+  test('a dial that is still under way when the tab rests is let go when it opens', async () => {
+    const daemonSide = new FakeDaemon();
+    const tab = handTab();
+    const devices = mountDevices(daemonSide, { laptop: '' }, { tabs: { laptop: tab } });
+    run(tab.rest);
+    await settle();
+    expect(streamsHeld(daemonSide)).toBe(0);
+    run(() => devices.timers.advance(60_000));
+    await settle();
+    expect(daemonSide.streams).toHaveLength(1);
+    run(tab.show);
+    await settle();
+    expect(streamsHeld(daemonSide)).toBe(1);
+    devices.unmount();
+  });
+
+  test('a box drawn in a resting tab dials when the tab is shown, and one that was left does not', async () => {
+    const daemonSide = new FakeDaemon();
+    const tab = handTab();
+    tab.rest();
+    const devices = mountDevices(daemonSide, { laptop: '' }, { tabs: { laptop: tab } });
+    await settle();
+    expect(daemonSide.streams).toHaveLength(0);
+    run(tab.show);
+    await settle();
+    expect(streamsHeld(daemonSide)).toBe(1);
+    run(tab.rest);
+    devices.unmount();
+    run(tab.show);
+    await settle();
+    expect(streamsHeld(daemonSide)).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { AttachmentView, DraftItem as SharedDraftItem } from '../../../../contract/index.ts';
-import { DaemonCallError } from '@ferretry/app';
+import { DaemonCallError, documentTabRest } from '@ferretry/app';
 import { type CallHandler, fakeClient } from '../../../support/app/fake-client.ts';
 import type { Instant } from '@ferretry/std';
 import { useState } from 'react';
@@ -129,6 +129,30 @@ const mount = (
 const download = (id: string) => ({ attachment: view(id), base64: 'aGk=' });
 
 describe('useSharedComposerItems', () => {
+  test('a file on its way up, or one that could not go, keeps the tab awake until it is gone', async () => {
+    let kept = 0;
+    const keep = spyOn(documentTabRest(), 'keep').mockImplementation(() => {
+      kept += 1;
+      return () => {
+        kept -= 1;
+      };
+    });
+    try {
+      const { world, root } = mount();
+      await settle();
+      expect(kept).toBe(0);
+      run(() => world.setEntries?.([entry('l1', 'uploading')]));
+      expect(kept).toBe(1);
+      run(() => world.setEntries?.([entry('l1', 'failed')]));
+      expect(kept).toBe(1);
+      run(() => world.setEntries?.([]));
+      expect(kept).toBe(0);
+      root.unmount();
+    } finally {
+      keep.mockRestore();
+    }
+  });
+
   test("puts this device's finished upload into the shared draft, once", async () => {
     const { world, changes, root } = mount({ entries: [entry('l1', 'uploading')] });
     await settle();

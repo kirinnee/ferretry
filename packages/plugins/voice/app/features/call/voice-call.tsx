@@ -7,7 +7,7 @@
  * that node is put where the composer asks for it, and otherwise it is held off the page (its state is kept) and the call
  * bar is drawn instead.
  */
-import { useAppHook } from '@ferretry/app';
+import { useAppHook, useKeepTab } from '@ferretry/app';
 import {
   CONVERSATION_FOLLOW_FERRET_HOOK,
   CONVERSATION_PROVIDED_APP_HOOKS,
@@ -54,6 +54,8 @@ export function VoiceCall({ board, call, session }: VoiceCallProps) {
   const view = useCall(board, b => b?.view(ferretId));
   const name = useCallName(board, ferretId);
   useBackgroundVoice(store, ferretId, name);
+  // A call goes on in a hidden tab, and is fed by the chat's own streams.
+  useKeepTab(true);
   // The name follows a rename for as long as the call is on.
   useEffect(() => board.followName(ferretId, client), [board, ferretId, client]);
 
