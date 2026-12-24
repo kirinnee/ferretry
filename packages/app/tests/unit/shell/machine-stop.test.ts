@@ -304,7 +304,7 @@ describe('the words of each page', () => {
     expect(stop.primary.action).toBe('reload');
     // The name hint is small, below the command, in front of the reference line, and only beside the nix command.
     expect(stop.reference).toBe(
-      'Is the entry called something else in nix profile list? Use that name in place of v5 (the test build: preview). Set up with the preview installer? Run the installer again. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
+      'Is the entry called something else in nix profile list? Use that name in place of v5 (the test build: preview). Set up with the preview installer? Copy the folder ~/.ferretry first. Run the installer again. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
     );
   });
 
@@ -325,7 +325,7 @@ describe('the words of each page', () => {
     expect(older.command).toBe(nixUpdateWithCopy('v5'));
     expect(older.next).toBe('This keeps a copy of your data first. Run this in a terminal on laptop:');
     expect(older.reference).toContain(
-      'Is the entry called something else in nix profile list? Use that name in place of v5 (the test build: preview). Set up with the preview installer? Run the installer again.',
+      'Is the entry called something else in nix profile list? Use that name in place of v5 (the test build: preview). Set up with the preview installer? Copy the folder ~/.ferretry first. Run the installer again.',
     );
     const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
     expect(plain.command).toBe('fy update');

@@ -111,7 +111,7 @@ export function nixUpdatePart(name: string, entry: string): { readonly next: str
 
 /** Small, in front of the reference line, and only beside the nix command: the entry's name can differ, and a test build's is preview. */
 const ENTRY_NAME_HINT =
-  'Is the entry called something else in nix profile list? Use that name in place of v5 (the test build: preview). Set up with the preview installer? Run the installer again.';
+  'Is the entry called something else in nix profile list? Use that name in place of v5 (the test build: preview). Set up with the preview installer? Copy the folder ~/.ferretry first. Run the installer again.';
 
 /**
  * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The words make
