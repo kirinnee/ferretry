@@ -1,7 +1,7 @@
 import type { WardenAutoMoveTrigger, WardenConfig } from './protocol.ts';
 import type { AgentJob } from './foreign.ts';
 import type { AutoMoveSubject } from './auto-move.ts';
-import { pacificOf } from './time.ts';
+import { dayTimeOf } from './time.ts';
 
 /** Reasons that end an episode: nothing is tried again until the ferret is on another login or off its limit. */
 export const STICKY_REASONS = ['failed', 'survivors', 'error'] as const;
@@ -31,11 +31,11 @@ const commandList = (jobs: readonly AgentJob[]): string =>
 export function stayPutWords(subject: AutoMoveSubject, config: WardenConfig, nowMs: number): string {
   // An interactive ferret is a person's own terminal: the Warden never hands it a turn, so it promises none.
   if (subject.mode === 'interactive' && subject.resetAt !== undefined)
-    return `It stays where it is; you can resume it yourself after ${pacificOf(subject.resetAt)}.`;
+    return `It stays where it is; you can resume it yourself after ${dayTimeOf(subject.resetAt)}.`;
   if (subject.resetAt === undefined || !config.mayActAlone.resume)
     return 'It stays where it is; resume it yourself when the limit is over.';
   return subject.resetAt > nowMs
-    ? `It stays where it is and resumes on its own at ${pacificOf(subject.resetAt)}.`
+    ? `It stays where it is and resumes on its own at ${dayTimeOf(subject.resetAt)}.`
     : 'It stays where it is and is being resumed now, its limit has reset.';
 }
 

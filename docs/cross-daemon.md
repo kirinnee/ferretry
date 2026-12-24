@@ -103,7 +103,7 @@ summary is [security.md](security.md).
 - **Bounded.** A settings or hooks document too deep or too large to walk key by key (64 levels, 2,000
   values) is said to be so and shown whole; the walk never recurses.
 - **3d. Copying B into A shows B's setup to A — said out loud.** The Clone source step now says the
-  target receives the source's instructions, skills, settings and hooks. Logins and secret values
+  target receives the source's instructions, skills and settings. Logins and secret values
   never travel.
 
 ## 4. Push notifications

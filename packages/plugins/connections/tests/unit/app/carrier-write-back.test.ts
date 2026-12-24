@@ -319,7 +319,7 @@ describe('the background view writes back after the daemon answers, with no Conn
     expect(fake.calls).toEqual([]);
     expect(fake.listeners()).toBe(0);
     // A drawn panel watches (one set of listeners); closing it releases them.
-    const Panel = halves[0]!.panels.carrier;
+    const Panel = halves[0]!.settings.connection;
     const mounted = render(createElement(Panel));
     await settle();
     expect(fake.calls).toEqual(['GET /v1/carriers']);

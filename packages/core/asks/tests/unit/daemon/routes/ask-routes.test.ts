@@ -124,6 +124,25 @@ describe('the list is the snapshot the app reads', () => {
     expect([shown?.state, shown?.answeredBy]).toEqual(['answered', 'host']);
   });
 
+  test('an option keeps the words the command line gave it (optionDetails), for the page to draw', async () => {
+    const made = await send(FERRET, agentIn(FERRET), {
+      ...ADD,
+      subject: 'Which login?',
+      ask: { kind: 'multiple-choice', options: [{ label: 'Work' }, { label: 'Home' }] },
+      optionDetails: [{ label: 'Work', detail: 'The company plan.\nBilled monthly.' }],
+    });
+    expect(made.status).toBe(200);
+    const id = AgendaSnapshotSchema.parse(jsonBody(made)).items.find(item => item.subject === 'Which login?')?.id;
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.options).toEqual([
+      { label: 'Work', description: 'The company plan. Billed monthly.' },
+      { label: 'Home' },
+    ]);
+  });
+
   test('a device answers as itself, a snoozed ask is parked, unsnooze brings it back, and a ferret withdraws its own', async () => {
     const added = AgendaSnapshotSchema.parse(
       jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Second' })),

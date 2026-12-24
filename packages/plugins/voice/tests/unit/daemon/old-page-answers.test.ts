@@ -153,14 +153,14 @@ describe('a reply voice answer for a page that did not ask for the newer fields'
 describe('the reasons kept for the (i)', () => {
   test('a home folder is a ~, whoever it is, and the rest of the reason stays', () => {
     const reason = detailOf([
-      'Failed to open library "/home/erng/.ferretry/state/voice/libmediapipe": libEGL.so.1: cannot open shared object file',
+      'Failed to open library "/home/ada/.ferretry/state/voice/libmediapipe": libEGL.so.1: cannot open shared object file',
       'C:\\Users\\Ada\\AppData\\x failed',
       'read /Users/ada/Library/y and /root/z',
     ]).detail;
     expect(reason).toContain('"~/.ferretry/state/voice/libmediapipe": libEGL.so.1');
     expect(reason).toContain('~\\AppData\\x failed');
     expect(reason).toContain('read ~/Library/y and ~/z');
-    expect(reason).not.toMatch(/erng|Ada|\/Users\/ada|\/root/u);
+    expect(reason).not.toMatch(/\/home\/ada|Ada|\/Users\/ada|\/root/u);
   });
 
   test('nothing found is no detail at all', () => {

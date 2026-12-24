@@ -58,7 +58,7 @@ export function decidedLine(
     case 'reject':
       return `You refused it.${typed}`;
     case 'good':
-      return 'You said it was good.';
+      return `You said it was good.${typed}`;
     case 'clarify':
       return answer.text === undefined ? 'You replied.' : `You replied: ${answer.text}`;
     case 'done': {

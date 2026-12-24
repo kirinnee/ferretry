@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ChangeMark, Statement } from '@ferretry/kernel/worker-db';
+import { HELD_ANSWER_REFUSED, isHeldChangeRow } from './held-change.ts';
 import {
   type AgendaCreate,
   AgendaCreateSchema,
@@ -223,7 +224,12 @@ interface StoredAgenda {
 interface CreateOptions {
   readonly wake?: number | undefined;
   readonly raiseKey?: string | undefined;
-  readonly near?: { readonly reason: string | undefined; readonly sentence: () => Promise<string | undefined> };
+  readonly near?: {
+    readonly reason: string | undefined;
+    readonly sentence: () => Promise<string | undefined>;
+    /** What else is compared with it besides the writer's own items: the topic an agenda is on. Creates on it go one at a time. */
+    readonly scope?: string;
+  };
   /** The caller already holds this ferret's create queue (an item with a new topic compares and writes both inside it): do not queue again. */
   readonly queued?: boolean;
 }
@@ -286,29 +292,36 @@ export class TopicsService {
     return await this.nearOpen(by, 'topic', undefined);
   }
 
-  /** The open topics or agendas `by` raised (agendas: only on the topic named), newest first, at most 50. */
+  /**
+   * What a new topic or agenda of `by` may repeat. Topics: its own open ones. Agendas: the open ferret-made agendas of ANY ferret on the topic
+   * (the topic is in the query, so nothing is cut before the topic is looked at). A plugin's or the machine's agenda is never compared.
+   */
   async nearOpen(by: string, kind: 'topic' | 'agenda', topic: string | undefined): Promise<readonly NearCandidate[]> {
     const rows = await this.deps.store.rows<{
       id: number;
       title: string;
       why: string;
       raiser: string;
-      topic_id: number | null;
       has_page: number | null;
-    }>({
-      sql: "SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page FROM asks a LEFT JOIN ask_objects o ON o.ask_id = a.id WHERE a.raiser = ? AND a.state = 'open' AND a.kind = ? ORDER BY a.id DESC LIMIT 50",
-      params: [by, kind],
-    });
-    return rows
-      .filter(row => topic === undefined || (row.topic_id !== null && idText(row.topic_id) === topic))
-      .map(row => ({
-        id: idText(row.id),
-        title: row.title,
-        ask: row.why,
-        from: row.raiser,
-        card: topic,
-        ...(row.has_page === 1 ? { page: true } : {}),
-      }));
+    }>(
+      kind === 'agenda' && topic !== undefined
+        ? {
+            sql: "SELECT a.id, a.title, a.why, a.raiser, json_type(o.body_json, '$.page') IS NOT NULL AS has_page FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE (o.topic_id = ? OR a.raiser = ?) AND a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL ORDER BY a.id DESC LIMIT 50",
+            params: [Number(topic.slice(1)), by],
+          }
+        : {
+            sql: "SELECT id, title, why, raiser, 0 AS has_page FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
+            params: [by, kind],
+          },
+    );
+    return rows.map(row => ({
+      id: idText(row.id),
+      title: row.title,
+      ask: row.why,
+      from: row.raiser,
+      card: topic,
+      ...(row.has_page === 1 ? { page: true } : {}),
+    }));
   }
 
   /** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
@@ -372,6 +385,7 @@ export class TopicsService {
         ? {
             near: {
               reason: parsed.newItem?.reason,
+              scope: agenda.topic,
               sentence: async () => {
                 const verdict = nearItem(
                   { title: agenda.title, ask: agenda.premise, from: by, card: agenda.topic },
@@ -515,13 +529,19 @@ export class TopicsService {
     ref: AskRef,
     input: TopicReplace,
     meta: RequestMeta,
+    options: { readonly ferret?: boolean } = {},
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     const parsed = TopicReplaceSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'patch');
     const row = await this.deps.store.ask(numberOf(ref));
     // An existing item is a topic under its own id (its words and tabs written whole through its own patch: no data moves).
-    if (row !== undefined && isExisting(row)) return await this.#replacedExisting(caller, by, ref, parsed, meta);
+    if (row !== undefined && isExisting(row)) {
+      // A ferret rewrites an old item through its own put, which names what stayed as it was; the topic spelling is no way around that.
+      if (options.ferret === true)
+        throw new AskRefusedError(`${ref} is an agenda item: rewrite it with fy agenda put ${ref} --file f`, 'invalid');
+      return await this.#replacedExisting(caller, by, ref, parsed, meta);
+    }
     return await this.#replaced(
       by,
       requestId,
@@ -579,12 +599,53 @@ export class TopicsService {
         // An item with a page is refused for a changed old-shape write further down (naming the `fy agenda` verbs): its still-true sentence would send the ferret in a circle.
         if (options.ferret === true && stored.page === undefined) {
           // A ferret's whole write names what it left as it was: an empty part is "left out" (never compared, never named).
-          const was = { premise: row.why, context: row.context ?? '', whereWeAre: stored.whereWeAre };
+          // The round the ferret is rewriting in place carries options, a recommendation or form fields too: they are compared like the words.
+          const sameRound = parsed.agenda.rounds.length === stored.rounds.length;
+          const shape = (action: unknown) => {
+            const found = action as
+              | { type?: string; options?: unknown[]; recommended?: string; fields?: unknown[] }
+              | undefined;
+            return {
+              options: found?.type === 'choice' ? found.options : undefined,
+              recommendation: found?.type === 'choice' ? found.recommended : undefined,
+              fields: found?.type === 'form' ? found.fields : undefined,
+            };
+          };
+          const was = {
+            premise: row.why,
+            context: row.context ?? '',
+            whereWeAre: stored.whereWeAre,
+            ...(sameRound ? shape((stored.rounds.at(-1) as { action?: unknown } | undefined)?.action) : {}),
+          };
           const now = {
             premise: parsed.agenda.premise,
             context: parsed.agenda.context,
             whereWeAre: parsed.agenda.whereWeAre,
+            ...(sameRound ? shape(parsed.agenda.rounds.at(-1)?.action) : {}),
           };
+          // The owner answered a choice or a form: the same question with the same options is not asked a second time.
+          if (answered && !sameRound) {
+            const before = (
+              stored.rounds.at(-1) as
+                | { action?: { type: string; why?: string; options?: unknown[]; fields?: unknown[] } }
+                | undefined
+            )?.action;
+            const next = parsed.agenda.rounds.at(-1)?.action as
+              | { type: string; why?: string; options?: unknown[]; fields?: unknown[] }
+              | undefined;
+            if (
+              before !== undefined &&
+              next !== undefined &&
+              askedAgain(
+                { type: before.type, question: before.why, options: before.options ?? before.fields },
+                { type: next.type, question: next.why, options: next.options ?? next.fields },
+              )
+            )
+              throw new AskRefusedError(
+                'the owner already answered this question with these options: change the question or the options, or finish with a Got it',
+                'invalid',
+              );
+          }
           const unchanged = unchangedFields(was, now);
           const changed =
             changedAnything(was, now) ||
@@ -720,7 +781,7 @@ export class TopicsService {
       await this.#itemCreated(caller, parsed, requestId, by, who, meta, near, queued);
     // A new topic is compared with the ferret's own topics, made, and given its item in ONE turn of the ferret's queue: two equal adds at once make one.
     return parsed.item.newTopic !== undefined && near
-      ? await this.#creates.run(by, async () => await make(true))
+      ? await this.#creates.run(`ferret:${by}`, async () => await make(true))
       : await make(false);
   }
 
@@ -827,6 +888,7 @@ export class TopicsService {
         ? {
             near: {
               reason: parsed.newItem?.reason,
+              ...(queued ? {} : { scope: topic }),
               sentence: async () => {
                 const verdict = nearItem(
                   { title: item.title, ask, from: by, card: topic },
@@ -1082,6 +1144,9 @@ export class TopicsService {
     // from the stamp), so every reply that does is to the CURRENT round of an agenda that is still open, at the version it was read at.
     const check = async (row: AskDb): Promise<void> => {
       if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+      // A held change is opened, never answered: only a Later (it stays open) is taken.
+      if (parsed.reply.type !== 'later' && isHeldChangeRow(row))
+        throw new AskRefusedError(HELD_ANSWER_REFUSED, 'invalid');
       if (parsed.etag !== etagOf(idText(row.id), row.version))
         throw new AskRefusedError('the agenda changed since you read it: read it again, then reply', 'ask_changed');
       const object = await this.#object(row.id);
@@ -1091,7 +1156,11 @@ export class TopicsService {
       // reply's shape. (An expiry moves the etag, so a yes read before it is refused above as changed, never recorded after the default.)
       if (request !== undefined && ownerOnly(request, object.expired_at) && !isOwner(by))
         throw new AskForbiddenError(LEAD_CANNOT_ANSWER);
-      const problem = replyProblem((stored.rounds.at(-1) as AgendaRound).action, parsed.reply);
+      // Only the OWNER's Later fits every open round (2026-12-23). A lead keeps today's rule: its later must fit a round that asks for it.
+      const asked = (stored.rounds.at(-1) as AgendaRound).action;
+      if (parsed.reply.type === 'later' && asked.type !== 'later' && !isOwner(by))
+        throw new AskRefusedError(`this round asks for ${asked.type}; the reply is later`, 'invalid');
+      const problem = replyProblem(asked, parsed.reply);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
       // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.
       const unmatched = matchProblem(
@@ -1643,7 +1712,10 @@ export class TopicsService {
         return made;
       })) as { id: AskId; etag: string };
     // A ferret's creates go one at a time, so two at once cannot both pass the near check before either is written.
-    return options.near === undefined || options.queued === true ? await run() : await this.#creates.run(by, run);
+    const near = options.near;
+    if (near === undefined || options.queued === true) return await run();
+    const byFerret = async () => await this.#creates.run(`ferret:${by}`, run);
+    return near.scope === undefined ? await byFerret() : await this.#creates.run(`topic:${near.scope}`, byFerret);
   }
 
   /** The one INSERT of an object; `undefined` when a statement's guard refused it (the ferret's cap, or a key somebody took first). */

@@ -25,7 +25,7 @@
  *
  * A home the person moved with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is reachable only if the caller names it (GAP(kernel): the person's shell variables are not readable by a plugin).
  */
-import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { isSignInName } from '../lib/account/credentials.ts';
 import type { LoginsApi } from '@ferretry/plugin-logins/contract';
 import type { RuntimesHarnessKit } from '../../contract/index.ts';
@@ -82,6 +82,9 @@ class NotASkill extends Error {
 
 const DEFAULT_MAX_SKILL_FILES = 2_000;
 
+/** How many entries one count looks through before it gives up: far above any real commands or agents folder. */
+const COUNTED_ENTRIES_LIMIT = 2_000;
+
 /** The largest skill file a scan or an import reads whole; a larger one is told apart by a marker and skipped by the import. */
 export const MAX_SKILL_FILE_BYTES = 256 * 1024;
 /** The most bytes one skill's digest reads in all; the files after it are hashed by name only. */
@@ -125,6 +128,7 @@ export class HostHarnessScanner {
               read: (home, path) => this.#read(home, path),
               readUserMcp: () => this.#readUserClaudeJson(),
               skills: (home, directory) => this.#skills(ownedSkillEntriesOf(kit), home, directory),
+              countMarkdown: (home, directory) => this.#countMarkdown(home, directory),
               login: () => this.#login(harness),
               projectInstructions: mcp => this.#projectInstructions(kit, mcp),
             })),
@@ -295,6 +299,36 @@ export class HostHarnessScanner {
     const info = await this.deps.files.lstat(path);
     if (info?.kind === 'link') throw new Error(LINK_REFUSED);
     return info;
+  }
+
+  /**
+   * How many `.md` files lie in one folder of a harness home, at any depth. NAMES AND KINDS ONLY: no file is opened and no link
+   * is followed. `undefined` when the number could not be established: the folder may not be looked into, it holds more than
+   * {@link COUNTED_ENTRIES_LIMIT} entries (a huge folder never holds up the scan), or it holds a link that may be such a file or a
+   * folder of them. A setup kept by a dotfiles tool is links and nothing else, so "none" would be false there.
+   */
+  async #countMarkdown(home: string, directory: string): Promise<number | undefined> {
+    try {
+      if ((await this.#inspect(home, directory))?.kind !== 'directory') return 0;
+      let count = 0;
+      let looked = 0;
+      const folders = [directory];
+      for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
+        const names = (await this.deps.files.list(folder)) ?? [];
+        looked += names.length;
+        if (looked > COUNTED_ENTRIES_LIMIT) return undefined;
+        for (const name of names) {
+          const path = join(folder, name);
+          const kind = (await this.deps.files.lstat(path))?.kind;
+          if (kind === 'link' && ['', '.md'].includes(extname(name))) return undefined;
+          if (kind === 'directory') folders.push(path);
+          else if (kind === 'file' && name.endsWith('.md')) count += 1;
+        }
+      }
+      return count;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Every skill folder: one per item, each with a digest of its whole content. */
