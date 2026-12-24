@@ -20,7 +20,17 @@ const rowsOf = (ferrets: AgendaFerretStore, daemon: AgendaRuntime['connection'][
   const machine = ferrets.getSnapshot().daemons.get(daemon);
   if (machine === undefined || machine.sessions === null || machine.listFailed === true) return undefined;
   return machine.sessions.flatMap(({ config, state }) =>
-    state.lastActivityAt === undefined ? [] : [{ id: config.id, state: state.status, stateAt: state.lastActivityAt }],
+    state.lastActivityAt === undefined
+      ? []
+      : [
+          {
+            id: config.id,
+            state: state.status,
+            stateAt: state.lastActivityAt,
+            // A helper's question goes to its lead first: the reading leaves it out while that lead runs.
+            ...(config.parent === undefined ? {} : { parent: config.parent }),
+          },
+        ],
   );
 };
 

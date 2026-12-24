@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { type AsksApiV2, AskIdSchema, clipLines } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, AskIdSchema, clipLines, ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import type { PromptAskRef, PromptWaitRecord } from '../../../contract/wire-prompt.ts';
 import {
   nameOfFerret,
@@ -13,6 +13,25 @@ import {
   type PromptRead,
   UNREAD_WAIT,
 } from '../lib/prompt-wait.ts';
+
+/** A helper whose question has stood past its hold, as its lead's task needs it. */
+interface Due {
+  readonly lead: string;
+  readonly name: string | undefined;
+  /** The helper's callsign, the reference to its chat; none for a ferret known only by its id. */
+  readonly callsign: string | undefined;
+  readonly ref: PromptAskRef;
+  readonly words: string;
+  readonly stand: string | undefined;
+}
+
+/** A lead's one task, as this process raised it. */
+interface Group {
+  readonly ref: string;
+  readonly text: string;
+  readonly members: number;
+  readonly buzzedAt: number;
+}
 
 /** What every prompt card's raise key starts with (Asks' chat panel reads `conversation.prompt:p:<kind>:` to skip a card the chat already has). */
 const PROMPT_KEY_PREFIX = 'conversation.prompt:';
@@ -36,6 +55,19 @@ export const LOOK_AGAIN_MS = 60_000;
  * when the turn watch recorded the question (`turnStateAt`), so a restart does not start it again.
  */
 export const HOLD_MS = 60_000;
+
+/**
+ * The hold of a HELPER whose lead is live and not itself waiting: its lead can answer, so the owner is asked only after five
+ * minutes. It is judged again at every look: a lead that ends (or cannot be read, or starts waiting itself) meanwhile makes it
+ * {@link HOLD_MS} from then on, so a question that has stood for a minute is told at once. The cap for a screen that flips counts
+ * from the END of this hold (5 + 3 minutes).
+ */
+export const HELPER_HOLD_MS = 300_000;
+
+/** A helper joining a group of its lead's helpers makes the group buzz again only when this long has passed since its last buzz. */
+export const GROUP_BUZZ_AGAIN_MS = 600_000;
+/** What a group of helpers' raise key starts with: one task per lead. */
+const GROUP_KEY_PREFIX = 'conversation.prompt:g:';
 
 /**
  * How long a ferret may stand in ONE needs-input (the turn watch's stored instant unchanged) before it is told whichever question
@@ -71,6 +103,8 @@ export interface PromptRoster {
   /** Ferrets' own word that `name` is the ferret's id, not a name (`FerretSummary.unnamed`). */
   readonly unnamed?: true | undefined;
   readonly state: 'starting' | 'working' | 'idle' | 'stopped';
+  /** The ferret's lead (the ferret that started it), when it is a helper. */
+  readonly parent?: string | undefined;
 }
 
 /**
@@ -106,6 +140,16 @@ export class PromptAsks {
   /** The stored instant of the needs-input a ferret's raised task was raised for (this process): the same stand keeps its one task. */
   readonly #raisedFor = new Map<string, string>();
   #records: Map<string, PromptWaitRecord> | undefined;
+  /** The roster of the sweep running now: a helper's hold depends on its lead. */
+  #roster = new Map<string, PromptRoster>();
+  /** The helpers whose question has stood past its hold: their task is settled with their siblings' (one task per lead when several wait). */
+  readonly #due = new Map<string, Due>();
+  /** The one task of a lead's several waiting helpers, as this process raised it. */
+  readonly #groups = new Map<string, Group>();
+  /** The leads whose last settling failed (said once, asked again by the next sweep). */
+  readonly #groupFailing = new Set<string>();
+  /** The leads whose group task was looked for once after boot (a restart forgets which was open). */
+  readonly #groupsChecked = new Set<string>();
 
   constructor(
     private readonly asks: PromptAsksPort,
@@ -135,6 +179,7 @@ export class PromptAsks {
   async sweep(roster: readonly PromptRoster[]): Promise<void> {
     const records = await this.#loaded();
     if (records === undefined) return;
+    this.#roster = new Map(roster.map(ferret => [ferret.id, ferret]));
     const live = new Map(roster.map(ferret => [ferret.id, ferret.state]));
     const names = new Map(roster.map(ferret => [ferret.id, nameOfFerret(ferret)]));
     const owed = [...records].filter(([, record]) => record.waiting || record.ask !== undefined).map(([id]) => id);
@@ -168,6 +213,7 @@ export class PromptAsks {
         this.#fail(id, `conversation could not follow the prompt of ${id}: ${String(error)}`);
       }
     }
+    await this.#settleGroups();
   }
 
   /** The records, read once after boot: what the last run left is what this one reconciles. */
@@ -227,9 +273,36 @@ export class PromptAsks {
       record = { format: 1, key, occurrence: (record?.occurrence ?? 0) + 1, waiting: true };
       await this.#save(id, record);
     }
-    if (record.ask !== undefined) return true;
-    // Held: the wait is recorded (so every tick looks again) but nothing is raised until it has stood for {@link HOLD_MS}.
-    if (this.now() - since < HOLD_MS && !this.#stoodTooLong(stand)) return true;
+    const lead = this.#roster.get(id)?.parent;
+    if (record.ask !== undefined && lead === undefined) return true;
+    // Held: the wait is recorded (so every tick looks again) but nothing is raised until it has stood for its hold.
+    const hold = this.#holdOf(id);
+    if (record.ask === undefined && this.now() - since < hold && !this.#stoodTooLong(stand, hold)) {
+      this.#due.delete(id);
+      return true;
+    }
+    if (lead !== undefined) {
+      // A helper's task is settled with its siblings' at the end of the sweep: one task per lead when several wait.
+      const named = this.#roster.get(id);
+      this.#due.set(id, { lead, name, callsign: named?.unnamed === true ? undefined : named?.name, ref, words, stand });
+      return true;
+    }
+    await this.#raiseOwn(id, { name, ref, words, stand }, record);
+    return true;
+  }
+
+  /** The ferret's own task for its wait (a task of one). */
+  async #raiseOwn(
+    id: string,
+    wait: {
+      readonly name: string | undefined;
+      readonly ref: PromptAskRef;
+      readonly words: string;
+      readonly stand: string | undefined;
+    },
+    record: PromptWaitRecord,
+  ): Promise<void> {
+    const { name, ref, words, stand } = wait;
     const entry = promptEntry(id, ref, record.occurrence);
     const raise = {
       kind: 'task' as const,
@@ -248,13 +321,128 @@ export class PromptAsks {
     });
     await this.#save(id, { ...record, ask: { id: raised, entry } });
     if (stand !== undefined) this.#raisedFor.set(id, stand);
-    return true;
   }
 
-  /** The ferret has stood in the same needs-input for {@link STAND_CAP_MS}: told, whichever question the pane shows now. */
-  #stoodTooLong(stand: string | undefined): boolean {
+  /** Settles the task of every lead that has helpers waiting, or had a group task. A failure is said once and asked again by the next sweep. */
+  async #settleGroups(): Promise<void> {
+    const leads = new Set([...[...this.#due.values()].map(due => due.lead), ...this.#groups.keys()]);
+    for (const lead of leads) {
+      try {
+        await this.#settleLead(lead);
+        this.#groupFailing.delete(lead);
+      } catch (error) {
+        if (!this.#groupFailing.has(lead))
+          this.warn(`conversation could not settle the task of the helpers of ${lead}: ${String(error)}`);
+        this.#groupFailing.add(lead);
+      }
+    }
+  }
+
+  /**
+   * ONE lead's helpers whose question has stood past its hold. One helper alone keeps its own task. Two or more are ONE task for the
+   * lead: it names the lead and the number, its context names every helper with its question (one line each, each a reference to
+   * the helper's chat), and it buzzes once when it opens. A later helper changes its wording in place (silently) unless ten minutes
+   * have passed since the last buzz; a helper whose question ended leaves the list at once; with the last gone it closes.
+   */
+  async #settleLead(lead: string): Promise<void> {
+    const members = [...this.#due].filter(([, due]) => due.lead === lead).sort(([a], [b]) => (a < b ? -1 : 1));
+    const group = this.#groups.get(lead);
+    if (members.length < 2) {
+      if (group !== undefined) {
+        await this.#closeGroup(group.ref);
+        this.#groups.delete(lead);
+      } else if (!this.#groupsChecked.has(lead)) {
+        // A restart forgets which group was open: its task is found by its key once.
+        for (const task of (await this.asks.find({ key: `${GROUP_KEY_PREFIX}${lead}`, state: ['open'] })).rows)
+          await this.#closeGroup(task.id);
+      }
+      this.#groupsChecked.add(lead);
+      const only = members[0];
+      if (only === undefined) return;
+      const record = this.#records?.get(only[0]);
+      if (record !== undefined && record.ask === undefined) await this.#raiseOwn(only[0], only[1], record);
+      return;
+    }
+    this.#groupsChecked.add(lead);
+    // Their own tasks give way to the group's; a task that is closed this way is never reopened (a new occurrence is its own).
+    for (const [id] of members) {
+      const record = this.#records?.get(id);
+      if (record?.ask === undefined) continue;
+      await this.#close(record.ask);
+      const { ask: _ask, ...rest } = record;
+      await this.#save(id, { ...rest, occurrence: record.occurrence + 1 });
+      this.#raisedFor.delete(id);
+    }
+    const wording = this.#groupWording(lead, members);
+    const text = JSON.stringify(wording);
+    const now = this.now();
+    if (group !== undefined && text === group.text) return;
+    const more = group !== undefined && members.length > group.members;
+    if (group !== undefined && more && now - group.buzzedAt >= GROUP_BUZZ_AGAIN_MS) {
+      await this.#closeGroup(group.ref);
+      this.#groups.delete(lead);
+    }
+    const reopened = this.#groups.get(lead) === undefined;
+    const ref = await this.asks.raise(
+      {
+        kind: 'task',
+        ...wording,
+        urgency: 2,
+        about: { kind: 'ferret', ref: lead },
+        from: lead,
+        raisedBy: 'daemon',
+      },
+      { requestId: `p-group-${lead}-${now}`, raiseKey: `${GROUP_KEY_PREFIX}${lead}`, mode: 'standing' },
+    );
+    this.#groups.set(lead, {
+      ref,
+      text,
+      members: members.length,
+      buzzedAt: reopened || group === undefined ? now : group.buzzedAt,
+    });
+  }
+
+  /** What the lead's one task says: the lead and the number in the title, every helper with its question in the context. */
+  #groupWording(
+    lead: string,
+    members: readonly (readonly [string, Due])[],
+  ): { title: string; why: string; howToResolve: string; context: string } {
+    const leadName = ferretInTitle(nameOfFerret(this.#roster.get(lead) ?? {}));
+    const lines = members.map(([id, due]) => {
+      const first = due.words.split('\n').find(line => line.trim() !== '') ?? '';
+      return `- :${due.callsign ?? id}${first === '' ? '' : ` — ${first.trim().slice(0, 160)}`}`;
+    });
+    return {
+      title: `${leadName} has ${members.length} helpers waiting for you`,
+      why: 'They cannot go on until they get an answer.',
+      howToResolve:
+        'Open each helper’s chat and answer there. A helper leaves this list when its question is answered.',
+      context: clipLines(lines.join('\n'), MAX_CONTEXT),
+    };
+  }
+
+  async #closeGroup(ref: string): Promise<void> {
+    const id = AskIdSchema.parse(ref);
+    await this.asks.close(id, { reason: 'withdrawn' }, { requestId: closeRequest(id) });
+  }
+
+  /**
+   * How long this ferret's question is held before the owner is told. A helper whose lead is live and not itself waiting is held
+   * for {@link HELPER_HOLD_MS} (the lead can answer); a lead that is stopped, gone from the roster (it cannot be read) or itself
+   * parked on the owner cannot, so the helper is held only {@link HOLD_MS}, like any other ferret.
+   */
+  #holdOf(id: string): number {
+    const parent = this.#roster.get(id)?.parent;
+    if (parent === undefined) return HOLD_MS;
+    const lead = this.#roster.get(parent);
+    if (lead === undefined || lead.state === 'stopped') return HOLD_MS;
+    return this.#records?.get(parent)?.waiting === true ? HOLD_MS : HELPER_HOLD_MS;
+  }
+
+  /** The ferret has stood in the same needs-input for {@link STAND_CAP_MS} past its hold: told, whichever question the pane shows now. */
+  #stoodTooLong(stand: string | undefined, hold: number): boolean {
     const began = stand === undefined ? Number.NaN : Date.parse(stand);
-    return !Number.isNaN(began) && this.now() - began >= STAND_CAP_MS;
+    return !Number.isNaN(began) && this.now() - began >= (hold === HELPER_HOLD_MS ? hold : 0) + STAND_CAP_MS;
   }
 
   /**
@@ -275,7 +463,7 @@ export class PromptAsks {
     }
     const parsed = stored === undefined ? Number.NaN : Date.parse(stored);
     const another = record?.waiting === true && record.key !== key;
-    const told = record?.ask !== undefined || (held !== undefined && now - held.ms >= HOLD_MS);
+    const told = record?.ask !== undefined || (held !== undefined && now - held.ms >= this.#holdOf(id));
     const carried = another && told ? held?.ms : undefined;
     const ms = carried ?? (another || Number.isNaN(parsed) ? now : Math.min(parsed, now));
     this.#since.set(id, { key, ms });
@@ -289,6 +477,7 @@ export class PromptAsks {
     await this.#withdraw(id, record);
     this.#since.delete(id);
     this.#raisedFor.delete(id);
+    this.#due.delete(id);
     if (gone) {
       await this.store.remove(id);
       this.#records?.delete(id);

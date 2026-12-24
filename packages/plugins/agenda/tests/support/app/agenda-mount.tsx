@@ -22,7 +22,7 @@ export interface AgendaTable {
   /** What the outbox has stored on this device. */
   readonly backend: MemoryAgendaOutboxBackend;
   /** The ferrets `GET /v1/ferrets` answers. */
-  ferrets: { id: string; name?: string; folder?: string; state?: string; stateAt?: string }[];
+  ferrets: { id: string; name?: string; folder?: string; state?: string; stateAt?: string; parent?: string }[];
   /** While set, the ferret list refuses with this status. */
   refuseFerrets?: number;
   /** The files the ferret's folder lists (`GET /v1/ferrets/:ferretId/fs`). */
@@ -73,6 +73,7 @@ export const tableOf = (
           name: f.name ?? f.id,
           ...(f.state === undefined ? {} : { state: f.state }),
           ...(f.stateAt === undefined ? {} : { stateAt: f.stateAt }),
+          ...(f.parent === undefined ? {} : { parent: f.parent }),
           ...(f.folder === undefined ? {} : { folder: f.folder }),
         }));
         return { status: 200, etag: '"ferrets"', body };
