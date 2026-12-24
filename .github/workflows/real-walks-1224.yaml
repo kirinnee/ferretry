@@ -1,0 +1,465 @@
+name: Real walks
+
+# THROWAWAY (branch test/real-walks-1224, never a pull request, never landed). Walks Homebrew on a macOS runner and Linux on ARM
+# with the 5.0.0 build of this commit. No tag is pushed, nothing is published, no secret, no environment. `publish.sh` runs only
+# with --snapshot; the one tag (v5.0.0) exists only inside the build job's own checkout.
+on:
+  push:
+    branches: [test/real-walks-1224]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build 5.0.0 files
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/install-nix
+        with:
+          shell: .#releaser
+      # Compile and pack as rolling-preview.yaml does, as a real 5.0.0 build (no test switch). --snapshot: nothing is published.
+      - name: Compile and pack (snapshot)
+        env:
+          FY_RELEASE_TAG: v5.0.0
+        run: nix develop .#releaser -c ./scripts/release/publish.sh --snapshot
+      # A snapshot names its files "5.0.0-SNAPSHOT-..."; the casks must say 5.0.0. So GoReleaser runs once more over the SAME compiled
+      # files with a tag that exists only in this checkout, and with publishing skipped (the generated casks are written to dist/).
+      - name: Pack again as 5.0.0 (local tag, publish skipped)
+        env:
+          FY_RELEASE_TAG: v5.0.0
+          FY_RELEASE_HELD: 'false'
+          FY_RELEASE_SUPERSEDED: 'false'
+        run: |
+          set -euo pipefail
+          git -c user.name=walk -c user.email=walk@example.invalid tag v5.0.0
+          export GORELEASER_CURRENT_TAG=v5.0.0
+          nix develop .#releaser -c goreleaser release --clean --skip=publish,validate,announce
+          echo "---- dist"
+          find dist -maxdepth 3 | sort
+      - name: Gather
+        run: |
+          set -euo pipefail
+          mkdir -p out/casks
+          cp dist/fy_darwin_arm64.tar.gz dist/fy_linux_arm64.tar.gz dist/checksums.txt out/
+          cp dist/*.deb out/ || true
+          cp dist/*.rpm out/ || true
+          find dist -name '*.rb' -exec cp {} out/casks/ \;
+          cp scripts/release/install.sh out/install.sh
+          cat >out/walk.sh <<'WALK_EOF'
+          #!/usr/bin/env bash
+          # walk.sh <case>   (real walks, throwaway branch; prints what a person sees, with exit codes)
+          set -uo pipefail
+          WALK="${WALK:-$HOME/walk}"
+          H="$HOME/.ferretry"
+          FAILS=0
+          export PATH="$HOME/.local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:$PATH"
+          export HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 NONINTERACTIVE=1
+          
+          say() { printf '\n######## %s ########\n' "$*"; }
+          # run: the command as a person types it, in a fresh shell, its words, then its exit code.
+          run() {
+            local out rc
+            printf '\n$ %s\n' "$*"
+            out="$(mktemp)"
+            perl -e 'alarm shift; exec @ARGV' "${T:-240}" bash -c "$*" >"${out}" 2>&1
+            rc=$?
+            cat "${out}"
+            rm -f "${out}"
+            printf '[exit %s]\n' "${rc}"
+            LAST_RC=${rc}
+            return 0
+          }
+          pids() { pgrep -x fyd 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
+          sums() {
+            if [ -d "${H}" ]; then
+              (cd "${H}" && find . -type f ! -path './logs/*' ! -path './run/*' ! -name '*.log' | LC_ALL=C sort | while read -r f; do shasum -a 256 "${f}"; done)
+            else
+              echo "(no folder ${H})"
+            fi
+          }
+          snap() {
+            say "STATE: $1"
+            run 'fy --version'
+            run 'fy daemon status'
+            echo
+            echo "daemon pid(s) (fyd): [$(pids)]"
+            ps -axo pid=,etime=,command= | grep -E '[/ ]fyd( |$)' || echo "(no fyd process)"
+            if command -v brew >/dev/null 2>&1; then run 'brew list --cask --versions'; fi
+            echo "fy is: $(command -v fy || echo 'not found')"
+            echo "--- ~/.ferretry files (sha256; no logs, no run files)"
+            sums
+            echo "--- end"
+          }
+          check() {
+            local label="$1"
+            shift
+            if "$@" >/dev/null 2>&1; then echo "CHECK PASS: ${label}"; else echo "CHECK FAIL: ${label}"; FAILS=$((FAILS + 1)); fi
+          }
+          v_is() { fy --version 2>&1 | grep -q "$1"; }
+          daemon_up() { fy daemon status 2>&1 | grep -qiE 'running|serving|up'; }
+          note() { echo "NOTE: $*"; }
+          not_run() { echo "NOT RUN: $*"; }
+          
+          # ---------------------------------------------------------------- Homebrew helpers
+          tapdir() { brew --repo kirinnee/ferretry; }
+          install4() {
+            say "START: real tap, real 4.297.4 from its cask, fy daemon install"
+            run 'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            run 'fy --version'
+            run 'fy daemon install'
+            sleep 10
+            snap "4.297.4 installed, daemon install run"
+            check "start: fy says 4.297.4" v_is 4.297.4
+            check "start: a daemon process exists" test -n "$(pids)"
+            not_run "a terminal open in the daemon: not tried (needs a login of a paired device)"
+          }
+          # localize <generated cask> <out> : only the darwin url changes (sha256 stays: it is the real archive's)
+          localize() {
+            sed -E "s|url \"https://[^\"]*/fy_darwin_arm64\.tar\.gz\"|url \"file://${WALK}/fy_darwin_arm64.tar.gz\"|" "$1" >"$2"
+            echo "--- diff of the generated $(basename "$1") (-) and the one tested (+): ONLY url"
+            diff -u "$1" "$2" || true
+            echo "--- sha256 line of the tested cask (unchanged), and the archive's real sha256:"
+            grep -n 'sha256' "$2" | head -3
+            shasum -a 256 "${WALK}/fy_darwin_arm64.tar.gz"
+          }
+          # localtap name:src ... : local copy of the tap with these casks put in (a commit the tap's origin now holds)
+          localtap() {
+            local src="${RUNNER_TEMP:-/tmp}/tapsrc" spec name file
+            rm -rf "${src}"
+            git clone -q "$(tapdir)" "${src}"
+            mkdir -p "${src}/Casks"
+            for spec in "$@"; do
+              name="${spec%%:*}"
+              file="${spec#*:}"
+              localize "${file}" "${src}/Casks/${name}.rb"
+            done
+            git -C "${src}" add Casks
+            git -C "${src}" -c user.name=walk -c user.email=walk@example.invalid commit -q -m "local tap copy"
+            git -C "$(tapdir)" remote set-url origin "${src}"
+            git -C "$(tapdir)" fetch -q origin
+            git -C "$(tapdir)" checkout -q -B "$(git -C "${src}" rev-parse --abbrev-ref HEAD)" FETCH_HEAD
+            echo "local tap now: $(ls "$(tapdir)/Casks" | tr '\n' ' ')"
+            head -3 "$(tapdir)/Casks/ferretry.rb" | tail -2
+            grep -n '^  version' "$(tapdir)/Casks/"*.rb
+          }
+          
+          case_a() {
+            install4
+            local p0
+            p0="$(pids)"
+            run 'brew update && brew upgrade'
+            snap "after: brew update && brew upgrade"
+            run 'brew upgrade --cask --greedy'
+            snap "after: brew upgrade --cask --greedy"
+            check "a: still 4.297.4" v_is 4.297.4
+            check "a: same PID" test "$(pids)" = "${p0}"
+          }
+          case_b() {
+            install4
+            local p0
+            p0="$(pids)"
+            localtap "ferretry@5:${WALK}/casks/ferretry@5.rb"
+            run 'brew outdated --cask --greedy'
+            run 'brew update && brew upgrade'
+            snap "after: brew update && brew upgrade (tap holds ferretry@5, ferretry still 4.297.4)"
+            run 'brew upgrade --cask --greedy'
+            snap "after: brew upgrade --cask --greedy"
+            check "b: still 4.297.4" v_is 4.297.4
+            check "b: same PID" test "$(pids)" = "${p0}"
+            check "b: ferretry@5 not installed" bash -c '! brew list --cask --versions | grep -q "ferretry@5"'
+          }
+          case_c() {
+            install4
+            local p0
+            p0="$(pids)"
+            sums >"${RUNNER_TEMP:-/tmp}/sums.c.before"
+            ls -l /opt/homebrew/bin/fy /opt/homebrew/bin/fyd /opt/homebrew/bin/fyd-browser-worker 2>&1
+            ls -la /opt/homebrew/Caskroom/ferretry 2>&1
+            localtap "ferretry:${WALK}/casks/ferretry.rb"
+            run 'brew update && brew upgrade'
+            snap "after: brew update && brew upgrade (plain ferretry cask is now the generated 5.0.0)"
+            echo "--- programs and links after the failed upgrade"
+            ls -l /opt/homebrew/bin/fy /opt/homebrew/bin/fyd /opt/homebrew/bin/fyd-browser-worker 2>&1
+            ls -la /opt/homebrew/Caskroom/ferretry 2>&1
+            ls -la /opt/homebrew/Caskroom/ferretry/* 2>&1 | head -30
+            run 'brew list --cask'
+            check "c: fy says 4.297.4 after the stop" v_is 4.297.4
+            check "c: brew list says ferretry 4.297.4" bash -c 'brew list --cask --versions ferretry | grep -q 4.297.4'
+            check "c: fy, fyd, fyd-browser-worker are linked and run" bash -c 'test -x /opt/homebrew/bin/fy && test -x /opt/homebrew/bin/fyd && test -x /opt/homebrew/bin/fyd-browser-worker'
+            check "c: same daemon PID" test "$(pids)" = "${p0}"
+            check "c: daemon status says it serves" daemon_up
+            run 'brew upgrade --cask --greedy'
+            snap "after: brew upgrade --cask --greedy"
+            say "STATE: after closing the shell (every command above already ran in its own new shell); one more, new shell"
+            run 'fy --version && fy daemon status'
+            run 'fy daemon restart'
+            sleep 10
+            snap "after fy daemon restart"
+            check "c: fy still 4.297.4 after restart" v_is 4.297.4
+            check "c: daemon serves after restart" daemon_up
+            echo "--- ~/.ferretry before/after (live state files may differ; names that appear/disappear matter):"
+            sums | diff -u "${RUNNER_TEMP:-/tmp}/sums.c.before" - || true
+          }
+          case_d() {
+            install4
+            sums >"${RUNNER_TEMP:-/tmp}/sums.d.before"
+            localtap "ferretry@5:${WALK}/casks/ferretry@5.rb"
+            run 'brew install --cask kirinnee/ferretry/ferretry@5'
+            snap "after: brew install --cask ferretry@5 beside ferretry (Homebrew's own conflict)"
+            check "d: version 4 still installed after the conflict" v_is 4.297.4
+            run 'brew uninstall --cask ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry@5'
+            snap "after: uninstall 4, install ferretry@5 with the folder still there (the person now has NO Ferretry?)"
+            check "d: the check stopped ferretry@5 (not installed)" bash -c '! brew list --cask --versions | grep -q "ferretry@5"'
+            run 'ls -la /opt/homebrew/Caskroom'
+            run 'command -v fy || echo "fy: not found"'
+            say "THE WAY BACK: install ferretry@4, fy daemon restart"
+            run 'brew install --cask kirinnee/ferretry/ferretry@4'
+            run 'fy daemon restart'
+            sleep 10
+            snap "after: ferretry@4 and fy daemon restart"
+            check "d: 4.297.4 again" v_is 4.297.4
+            check "d: daemon serves" daemon_up
+            echo "--- ~/.ferretry before/after:"
+            sums | diff -u "${RUNNER_TEMP:-/tmp}/sums.d.before" - || true
+          }
+          case_e() {
+            install4
+            localtap "ferretry@5:${WALK}/casks/ferretry@5.rb"
+            sums >"${RUNNER_TEMP:-/tmp}/sums.e.before"
+            say "docs/migration/v4-to-v5-prompt.md, Replace 4 by 5 on this machine, word for word"
+            note "step 1 (finish work): nothing running that is ours."
+            run 'fy daemon which'
+            run 'fy daemon uninstall'
+            not_run "step 4: restart the computer (a runner cannot). Stand-in, said plainly: the daemon and its helpers are ended by their own PIDs"
+            ps -axo pid=,command= | grep -E '[/ ](fyd|fyd-browser-worker)( |$)' || echo "(no fyd left after uninstall)"
+            for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do echo "stand-in: kill -TERM ${pid} ($(ps -p "${pid}" -o command=))"; kill -TERM "${pid}" 2>/dev/null || true; done
+            sleep 3
+            run 'fy daemon status'
+            run 'ls -d ~/.ferretry-v4-saved'
+            run 'mv ~/.ferretry ~/.ferretry-v4-saved'
+            run 'brew list --cask'
+            run 'brew uninstall --cask ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry@5'
+            run 'fy daemon which'
+            run 'fy daemon install'
+            sleep 10
+            snap "5.0.0 after step 7"
+            check "e: fy says 5.0.0" v_is 5.0.0
+            check "e: daemon serves" daemon_up
+            echo "--- is 5.0.0 empty? files in ~/.ferretry:"
+            sums | head -40
+            say "THE WAY BACK, same page"
+            run 'fy daemon uninstall'
+            not_run "restart of the computer; stand-in as above"
+            for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do kill -TERM "${pid}" 2>/dev/null || true; done
+            sleep 3
+            run 'fy daemon status'
+            run 'ls -d ~/.ferretry-v5-saved'
+            run 'mv ~/.ferretry ~/.ferretry-v5-saved'
+            run 'mv ~/.ferretry-v4-saved ~/.ferretry'
+            run 'brew uninstall --cask ferretry@5'
+            run 'brew install --cask kirinnee/ferretry/ferretry@4'
+            run 'fy daemon which'
+            run 'fy daemon install'
+            sleep 10
+            snap "4 again after the way back"
+            check "e: fy says 4.297.4" v_is 4.297.4
+            check "e: daemon serves" daemon_up
+            echo "--- ~/.ferretry before the replace vs now:"
+            sums | diff -u "${RUNNER_TEMP:-/tmp}/sums.e.before" - && echo "IDENTICAL"
+          }
+          
+          # ---------------------------------------------------------------- Linux helpers
+          linux_prep() {
+            say "PREP (not a walk step): tools a bare machine may lack, and the user systemd"
+            run 'sudo apt-get update -qq && sudo apt-get install -y -qq tmux git curl'
+            run 'sudo loginctl enable-linger "$USER"; sudo systemctl start "user@$(id -u).service"; sleep 2; ls -la /run/user/$(id -u)/ | head'
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+            export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+            run 'systemctl --user is-system-running; systemctl --user list-units --no-pager | head -5'
+            if ! systemctl --user is-system-running >/dev/null 2>&1; then note "systemd --user answered as shown above; if it did not work, the service steps are LEFT OUT and say so"; fi
+          }
+          linux_files() {
+            mkdir -p "${WALK}/releases/download/v5.0.0"
+            cp "${WALK}/fy_linux_arm64.tar.gz" "${WALK}/checksums.txt" "${WALK}/releases/download/v5.0.0/"
+            grep -c . "${WALK}/releases/download/v5.0.0/checksums.txt"
+          }
+          FOUR_LINE='curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v4.297.4/install.sh | VERSION=v4.297.4 FY_INSTALL_YES=1 bash'
+          FIVE_LINE() { echo "FY_INSTALL_RELEASES_URL=file://${WALK}/releases VERSION=v5.0.0 FY_INSTALL_YES=1 bash ${WALK}/install.sh"; }
+          
+          case_linux_script() {
+            linux_prep
+            linux_files
+            say "START: 4.297.4 from the install line (real, from GitHub)"
+            run "${FOUR_LINE}"
+            sleep 8
+            snap "4.297.4 installed by the install line"
+            check "L1: fy says 4.297.4" v_is 4.297.4
+            local p0
+            p0="$(pids)"
+            sums >"${RUNNER_TEMP:-/tmp}/sums.l1.before"
+            say "5.0.0 over the 4 folder (the install line, local files)"
+            run "$(FIVE_LINE)"
+            snap "after the 5.0.0 install line over the 4 folder"
+            check "L1: 5.0.0 refused, fy still 4.297.4" v_is 4.297.4
+            check "L1: same daemon PID" test "$(pids)" = "${p0}"
+            say "THE RIGHT WAY: uninstall, move the folder, 5.0.0 over empty"
+            run 'fy daemon uninstall'
+            not_run "restart of the computer (stand-in: end the daemon's processes by PID)"
+            for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do kill -TERM "${pid}" 2>/dev/null || true; done
+            sleep 3
+            run 'fy daemon status'
+            run 'ls -d ~/.ferretry-v4-saved'
+            run 'mv ~/.ferretry ~/.ferretry-v4-saved'
+            run "$(FIVE_LINE)"
+            sleep 8
+            snap "5.0.0 over an empty machine"
+            check "L1: fy says 5.0.0" v_is 5.0.0
+            check "L1: 5.0.0 serves" daemon_up
+            say "THE WAY BACK"
+            run 'fy daemon uninstall'
+            not_run "restart of the computer (stand-in)"
+            for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do kill -TERM "${pid}" 2>/dev/null || true; done
+            sleep 3
+            run 'ls -d ~/.ferretry-v5-saved'
+            run 'mv ~/.ferretry ~/.ferretry-v5-saved'
+            run 'mv ~/.ferretry-v4-saved ~/.ferretry'
+            run "${FOUR_LINE}"
+            sleep 8
+            snap "4 again after the way back"
+            check "L1: fy says 4.297.4" v_is 4.297.4
+            check "L1: 4 serves" daemon_up
+            sums | diff -u "${RUNNER_TEMP:-/tmp}/sums.l1.before" - && echo "IDENTICAL to before"
+          }
+          case_linux_deb() {
+            linux_prep
+            local d4="fy_4.297.4_linux_arm64.deb" d5="fy_5.0.0_linux_arm64.deb"
+            run "cd ${WALK} && curl -fsSL -O https://github.com/kirinnee/ferretry/releases/download/v4.297.4/${d4} && ls -l ${d4}"
+            say "START: the 4.297.4 arm64 deb"
+            run "sudo apt-get install -y ${WALK}/${d4}"
+            run 'fy daemon install'
+            sleep 8
+            snap "4.297.4 deb installed"
+            check "L2: fy says 4.297.4" v_is 4.297.4
+            local p0
+            p0="$(pids)"
+            say "the 5.0.0 arm64 deb over it"
+            run "sudo apt-get install -y ${WALK}/${d5}"
+            snap "after the 5.0.0 deb over 4"
+            check "L2: 5.0.0 deb refused, fy still 4.297.4" v_is 4.297.4
+            check "L2: same daemon PID" test "$(pids)" = "${p0}"
+            run 'dpkg -l fy | tail -2'
+            say "THE RIGHT WAY, page: uninstall, move, remove the 4 package, install the 5 package"
+            run 'fy daemon uninstall'
+            not_run "restart of the computer (stand-in)"
+            for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do kill -TERM "${pid}" 2>/dev/null || true; done
+            sleep 3
+            run 'fy daemon status'
+            run 'ls -d ~/.ferretry-v4-saved'
+            run 'mv ~/.ferretry ~/.ferretry-v4-saved'
+            run 'sudo apt-get remove -y fy'
+            run "sudo apt-get install -y ${WALK}/${d5}"
+            run 'fy daemon which'
+            run 'fy daemon install'
+            sleep 8
+            snap "5.0.0 deb over an empty machine"
+            check "L2: fy says 5.0.0" v_is 5.0.0
+            check "L2: 5.0.0 serves" daemon_up
+            say "THE WAY BACK"
+            run 'fy daemon uninstall'
+            not_run "restart of the computer (stand-in)"
+            for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do kill -TERM "${pid}" 2>/dev/null || true; done
+            sleep 3
+            run 'mv ~/.ferretry ~/.ferretry-v5-saved'
+            run 'mv ~/.ferretry-v4-saved ~/.ferretry'
+            run 'sudo apt-get remove -y fy'
+            run "sudo apt-get install -y ${WALK}/${d4}"
+            run 'fy daemon which'
+            run 'fy daemon install'
+            sleep 8
+            snap "4 again after the way back"
+            check "L2: fy says 4.297.4" v_is 4.297.4
+            check "L2: 4 serves" daemon_up
+          }
+          
+          "case_$1"
+          echo
+          echo "RESULT: ${FAILS} check(s) failed"
+          [ "${FAILS}" -eq 0 ]
+          WALK_EOF
+          ls -l out out/casks
+          grep -n '^  version' out/casks/*.rb
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: walk-files
+          path: out/
+          retention-days: 5
+          if-no-files-found: error
+
+  mac:
+    name: Homebrew case ${{ matrix.case }}
+    needs: build
+    timeout-minutes: 45
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [c, a, b, d, e]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: walk-files
+          path: ${{ github.workspace }}/../walk
+      - name: Walk
+        run: |
+          set -o pipefail
+          export WALK="${GITHUB_WORKSPACE}/../walk"
+          mkdir -p "$HOME/walk-logs"
+          bash "$WALK/walk.sh" "${{ matrix.case }}" 2>&1 | tee "$HOME/walk-logs/mac-${{ matrix.case }}.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: log-mac-${{ matrix.case }}
+          path: ~/walk-logs/
+          if-no-files-found: warn
+
+  linux:
+    name: Linux ARM ${{ matrix.case }}
+    needs: build
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [linux_script, linux_deb]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: walk-files
+          path: ${{ github.workspace }}/../walk
+      - name: Walk
+        run: |
+          set -o pipefail
+          export WALK="${GITHUB_WORKSPACE}/../walk"
+          mkdir -p "$HOME/walk-logs"
+          bash "$WALK/walk.sh" "${{ matrix.case }}" 2>&1 | tee "$HOME/walk-logs/${{ matrix.case }}.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: log-${{ matrix.case }}
+          path: ~/walk-logs/
+          if-no-files-found: warn
