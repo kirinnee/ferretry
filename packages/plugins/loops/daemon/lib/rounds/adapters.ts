@@ -5,7 +5,7 @@
  */
 import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -20,6 +20,7 @@ import {
   type ProjectLoopSettings,
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
+import { leadStandingOf } from '../lead-standing.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -29,7 +30,6 @@ import type {
   RoundCommands,
   RoundFerrets,
   RoundGit,
-  RoundInbox,
   RoundLimits,
   RoundMakers,
   RoundWake,
@@ -52,6 +52,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
   const deadline = work?.deadline === undefined ? undefined : Date.parse(work.deadline);
   return {
     task: view.id,
+    title: view.title,
     project: view.projectId,
     stage: work?.stage,
     kind: work?.kind,
@@ -109,37 +110,26 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const moved = await roundWork(board()).roundTripped(task as never, trip);
       return moved.ok ? { moved: true } : { moved: false, reason: moved.error.message };
     },
+    hold: async task => {
+      const view = await present('the Board', board()).card(task as never);
+      if (view === undefined) return undefined;
+      const held = view.work?.ownerHold;
+      // What the owner's answer wrote lives in the reason of the newest move or drop (`more rounds: <his words>`).
+      const moved = [...view.history].reverse().find(event => event.type === 'staged' || event.type === 'dropped');
+      return {
+        stage: view.work?.stage,
+        hold: held === undefined ? undefined : { ask: held.ask, words: held.words },
+        lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
+        lastBy: moved?.actor,
+        title: view.title,
+        owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
+      };
+    },
     note: async (task, by, text) => {
-      await board()?.act(by as FerretId, task as never, { action: 'note', text: text.slice(0, 2000) });
+      await board()?.act(by as FerretId, task as never, { action: 'note', text: clipLines(text, 2000) });
     },
   };
 }
-
-// ── the owner's Inbox ───────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * ONE choice ask per breaker trip, raised by the daemon (`raisedBy: 'daemon'`), about the task, under the trip's own key: a retry or
- * a restart is the same ask. The options are the owner's four choices. A refusal or a missing Asks throws, so the outbox row stays
- * owed and is tried again.
- */
-export const inboxAdapter = (asks: () => AsksApiV2 | undefined): RoundInbox => ({
-  raise: async ask => {
-    const requestId = `loops.raise:${createHash('sha256').update(ask.key).digest('hex').slice(0, 24)}`;
-    await present('Asks', asks()).raise(
-      {
-        kind: 'choice',
-        title: ask.title,
-        why: ask.why,
-        context: ask.context,
-        options: ask.options.map(({ label, description }) => ({ label, description })),
-        urgency: 2,
-        about: { kind: 'task', ref: ask.task },
-        raisedBy: 'daemon',
-      },
-      { requestId, raiseKey: ask.key },
-    );
-  },
-});
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -169,7 +159,7 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
     },
-    leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
+    leadStanding: lead => leadStandingOf(ferrets, lead),
   };
 }
 

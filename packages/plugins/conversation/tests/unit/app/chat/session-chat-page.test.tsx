@@ -18,14 +18,17 @@ import type { ReactTestInstance } from 'react-test-renderer';
 import { CONVERSATION_ABOVE_COMPOSER_SLOT, CONVERSATION_COMPOSER_SLOT } from '../../../../contract/index.ts';
 import { HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
 import { unreadChatSession } from '../../../../app/chat/chat-session.ts';
+import { AboutAskChip } from '../../../../app/chat/about-ask-chip.tsx';
 import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { TranscriptUnboundNotice } from '../../../../app/chat/transcript-unbound-notice.tsx';
 import { LazyNoticeHost } from '../../../../app/lazy-notice-host.tsx';
 import { Composer } from '../../../../app/composer/composer.tsx';
+import { referencesOf } from '../../../../app/composer/seam.ts';
 import { QuestionDrawer } from '../../../../app/questions/question-drawer.tsx';
 import { QuestionForm } from '../../../../app/questions/question-form.tsx';
+import { ModesMenu } from '../../../../app/toolbar/modes-menu.tsx';
 import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/composer-host.tsx';
 import { ferretView } from '../../../support/app/ferret-view.ts';
@@ -492,6 +495,43 @@ describe('SessionChatPage', () => {
     // The route's answer is not this test's subject: the request it was given is.
     await composer.props.api.send('shared', { message: 'hi' }).catch(() => undefined);
     expect(sentBodies.join('')).toContain('^A3');
+  });
+
+  test('under an open ask only the composer is drawn: the ask is the view of the conversation, and its X leads to the whole one', () => {
+    const page = draw({ ask: { id: 'A3' }, embedded: true, refreshError: 'Could not read it.' });
+    expect(page.root.findAllByType(Composer)).toHaveLength(1);
+    expect(page.root.findAllByType(Transcript)).toHaveLength(0);
+    expect(JSON.stringify(page.toJSON())).not.toContain('Could not read it.');
+    expect(draw().root.findAllByType(Transcript)).toHaveLength(1);
+  });
+
+  test('the box says which item a reply goes to; taken off, one message is plain, then the chip is back', () => {
+    const page = draw({ ask: { id: 'A3', topic: 'Holiday photos', answerForm: () => undefined } });
+    const chip = () => page.root.findByType(AboutAskChip).props;
+    const about = () => [chip().about, referencesOf(page.root.findByType(Composer).props.api)];
+    expect(chip().topic).toBe('Holiday photos');
+    expect(about()).toEqual([true, ['A3']]);
+    expect(page.root.findByType(Composer).props.onFormSend).toBeDefined();
+    run(() => chip().onChange(false));
+    expect(about()).toEqual([false, []]);
+    // A plain message is never the answer to the item.
+    expect(page.root.findByType(Composer).props.onFormSend).toBeUndefined();
+    // From the press on, before any receipt, the next message names the item again.
+    // What the press holds, as the composer keeps it until that message has landed or failed.
+    const { onSendFailed } = page.root.findByType(Composer).props;
+    run(() => page.root.findByType(Composer).props.onSending());
+    expect(about()).toEqual([true, ['A3']]);
+    // It did not go: the words come back as the plain message they were, never where Send answers.
+    // Another message landing meanwhile changes nothing about that.
+    run(() => page.root.findByType(Composer).props.onSent({ words: 'other' }));
+    run(() => onSendFailed());
+    expect(about()).toEqual([false, []]);
+    // The draft is still that plain message when the page is closed and opened again.
+    const again = draw({ ask: { id: 'A3', topic: 'Holiday photos', answerForm: () => undefined } });
+    expect(again.root.findByType(Composer).props.onFormSend).toBeUndefined();
+    expect(page.root.findByType(Composer).props.onFormSend).toBeUndefined();
+    run(() => chip().onChange(true));
+    expect(draw().root.findAllByType(AboutAskChip)).toHaveLength(0);
   });
 
   test('without an ask the composer is the ferret’s own chat box: no item draft, no prefix', () => {
@@ -968,10 +1008,49 @@ describe('the issue line', () => {
     expect(textOf(page.root.findByProps({ 'data-composer-unread': '' }))).toContain('could not be read');
   });
 
+  test('tells an agenda item nothing about the box while the ferret is being opened, then the truth of the first read', () => {
+    const told: boolean[] = [];
+    const ask = { id: 'A6', onUsable: (usable: boolean) => void told.push(usable) };
+    const base = { client: fakeClient({}), daemonId: 'alpha', entries: [], ask };
+    const unread = unreadChatSession('shared');
+    const page = render(<SessionChatPage {...base} opening session={unread} />);
+    mounted.push(page);
+    expect(page.root.findByType(Composer).props.disabled).toBe(true);
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Opening this ferret…');
+    expect(page.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(0);
+    expect(told).toEqual([]);
+
+    run(() => page.update(<SessionChatPage {...base} session={ferretView('shared')} />));
+    expect(told).toEqual([true]);
+
+    // A first read that really failed says so, to the reader and to the item.
+    const failed = render(
+      <SessionChatPage {...base} refreshError="Conversation issue: Session: no" session={unread} />,
+    );
+    mounted.push(failed);
+    expect(told).toEqual([true, false]);
+    expect(failed.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(1);
+  });
+
   test('leaves the composer on, with no such note, for a ferret that was read', () => {
     const page = draw();
     expect(page.root.findByType(Composer).props.disabled).toBe(false);
     expect(page.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(0);
+  });
+});
+
+describe('a ferret that moves to another machine while its chat is open', () => {
+  test('keeps the Options menu mounted and hidden, so the Move dialog it opened keeps its receipt', () => {
+    const base = { client: fakeClient({}), daemonId: 'alpha', entries: [] };
+    const session = ferretView('shared');
+    const page = render(<SessionChatPage {...base} session={session} />);
+    mounted.push(page);
+    expect(page.root.findByType(ModesMenu).props.moved).toBe(false);
+
+    const movedTo = { daemonId: `fy_daemon_${'B'.repeat(43)}`, ferretId: 'g9', machine: 'Example computer' };
+    run(() => page.update(<SessionChatPage {...base} session={{ ...session, movedTo }} />));
+
+    expect(page.root.findByType(ModesMenu).props.moved).toBe(true);
   });
 });
 

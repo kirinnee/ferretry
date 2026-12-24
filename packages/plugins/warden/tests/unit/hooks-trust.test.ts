@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import should from 'should';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { WatchedDialog } from '../../daemon/lib/dialog-watch.ts';
 import {
   apartFromHooksReview,
@@ -83,15 +84,35 @@ describe('the notice about hooks in Codex that are not Ferretry’s', () => {
 
   it('should say the yes counts for that one Codex session, and that the notice stays until it is dismissed', () => {
     const ask = hooksTrustAsk('me@x');
-    should(ask.why).match(/that one Codex session only/u);
-    should(ask.why).match(/Look at the hooks Codex shows before you trust them/u);
-    // The screen can only be about somebody else's hooks now: the notice must never ask for a yes in Ferretry's name.
-    should(ask.title).match(/not Ferretry's/u);
-    should(ask.why).match(/Ferretry's own hooks are not in this question/u);
+    // The screen can only be about somebody else's hooks: the notice must never ask for a yes in Ferretry's name.
+    should(ask.title).equal("Codex found commands that are not Ferretry's");
+    should(ask.context).match(/Ferretry's own hooks are not in this question/u);
+    should(ask.context).match(/Ferretry never answers that screen with a yes for you/u);
+    should(ask.context).match(/that one Codex session only/u);
+    should(ask.context).match(/Look at the hooks Codex shows before you trust them/u);
+    should(ask.context).match(/stays until you dismiss it/u);
+    should(ask.context).not.match(/closes by itself/u);
     should(ask.howToResolve).match(/read each one\. Trust only a hook you know/u);
     should(ask.howToResolve).not.match(/press 2/u);
-    should(ask.howToResolve).match(/stays until you dismiss it/u);
-    should(ask.howToResolve).not.match(/closes by itself/u);
+    // A start WITH a task gives up on that screen after half a minute.
+    should(ask.howToResolve).match(/drive yourself, without a task/u);
+    should(`${ask.why} ${ask.context}`).not.match(/cannot hear|are lost/u);
+    checkNoticeWords({
+      title: ask.title ?? '',
+      why: ask.why,
+      context: [ask.subject, ask.context].join('\n\n'),
+      howToResolve: ask.howToResolve,
+    });
+    const worst = hooksTrustAsk('a-very-long-login-name-that-keeps-going@example.test-and-more-and-more');
+    checkNoticeWords({
+      title: worst.title ?? '',
+      why: worst.why,
+      context: [worst.subject, worst.context].join('\n\n'),
+      howToResolve: worst.howToResolve,
+    });
+    // The whole login is the first line of the details, however long it is.
+    const login = 'a-very-long-login-name-that-keeps-going@example.test-and-more-and-more';
+    should(worst.context?.split('\n')[0]).equal(`Login: \`${login}\``);
     should(hooksTrustRef('a b/c')).equal('warden:hooks-trust:a_b_c');
   });
 

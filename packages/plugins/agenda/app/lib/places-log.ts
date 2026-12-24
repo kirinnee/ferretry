@@ -11,6 +11,7 @@
 import { z } from 'zod';
 import type { AskRow } from '../../contract/index.ts';
 import { boardOf } from './ask-answer.ts';
+import { closedWord } from './closed-words.ts';
 
 type LogKind = 'closed' | 'archived' | 'audit' | 'task';
 
@@ -40,7 +41,8 @@ export const closedEntry = (row: AskRow): LogEntry => ({
   kind: 'closed',
   at: row.at,
   title: row.title,
-  detail: row.state === 'answered' ? 'Answered' : row.state === 'dismissed' ? 'Dismissed' : 'Closed',
+  // A row has no close reason (only the whole item does): without an answer it reads plain "Closed", true in every case.
+  detail: row.state === 'answered' ? closedWord(row) : 'Closed',
   open: { ask: row.id, ferret: boardOf(row) },
 });
 

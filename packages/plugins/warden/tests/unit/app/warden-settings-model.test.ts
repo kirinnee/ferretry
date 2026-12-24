@@ -371,7 +371,7 @@ describe('moving a ferret that hit a limit', () => {
     // Assert
     expect(asked).toContain('No AI runs and nothing is spent.');
     expect(asked).toEndWith(
-      ' When its login hits a usage limit or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are not stopped by the Warden yet: it names them and waits until they have ended.',
+      ' When its login hits a usage limit or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are not stopped by the Warden yet: it names them and does not move the ferret while background jobs that block the move are running.',
     );
     expect(forced).toContain('the first ready one of claude-b → glm-a');
     expect(forced).toContain('at most 2 times an hour');

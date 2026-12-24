@@ -62,7 +62,7 @@ beforeAll(async () => {
   model = asked;
   const fresh = await startFreshDaemon({
     withoutClaude: true,
-    prepare: async ({ bin, userHome, project }) => {
+    seed: async ({ bin, userHome, project }) => {
       // A link, never a chmod through it: the file is shared, and a new ctime makes it a new Codex to every daemon that uses it.
       await symlink(codex, join(bin, 'codex'));
       const bash = Bun.which('bash');

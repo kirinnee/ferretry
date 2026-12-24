@@ -8,14 +8,16 @@ import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { testHost } from '@ferretry/kernel/testing';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { ok } from '@ferretry/std';
 import { type AnalyticsResponse, LiveCostSchema } from '../../contract/index.ts';
+import { sessionMoney } from '../../app/features/analytics/session-live-money.ts';
 import usage from '../../daemon/index.ts';
-import { message, turn, usage as usageEvent } from '../support/context-fixtures.ts';
+import { message, T0, turn, usage as usageEvent } from '../support/context-fixtures.ts';
 
 const PAGE: ContextEventPage = {
   v: 1,
@@ -30,7 +32,37 @@ const PAGE: ContextEventPage = {
 
 const RUNNING = 60;
 
-async function boot(running: number, ended: number) {
+/** The one model the invented transcript names, priced: $3 per million uncached input, $15 per million output. */
+const PRICES: readonly ModelPriceCatalog[] = [
+  {
+    id: 'anthropic',
+    claude: {
+      models: [
+        {
+          id: 'sonnet-x',
+          price: {
+            provider: 'anthropic',
+            input: 3,
+            output: 15,
+            cacheRead: 0.3,
+            cacheWrite5m: 3.75,
+            cacheWrite1h: 6,
+            source: 'https://prices.example.test/catalog',
+            verified: '2026-01-01',
+          },
+        },
+      ],
+    },
+  },
+];
+
+async function boot(
+  running: number,
+  ended: number,
+  config: Record<string, unknown> = {},
+  priced = false,
+  clock?: ReturnType<typeof fixedClock>,
+) {
   const ferrets = new FakeFerrets();
   for (let n = 0; n < running; n += 1)
     ferrets.add({ id: ferretId(`run-${String(n)}`), state: 'working', login: 'work' });
@@ -43,9 +75,13 @@ async function boot(running: number, ended: number) {
       return ok(options?.from === undefined || options.from === 0 ? PAGE : { ...PAGE, from: options.from, events: [] });
     },
   };
+  const logins = fakeLogins([sampleLogin('work')]);
+  if (priced) logins.setModelPrices(PRICES);
   const h = await testHost({
     plugins: [usage],
-    fakes: { ferrets, conversation, logins: fakeLogins([sampleLogin('work')]), vault: new FakeVault() },
+    fakes: { ferrets, conversation, logins, vault: new FakeVault() },
+    ...(Object.keys(config).length === 0 ? {} : { config }),
+    ...(clock === undefined ? {} : { clock }),
   });
   return { h, ferrets, reads };
 }
@@ -242,4 +278,138 @@ describe('a ferret that stops while idle', () => {
     expect(answer.index.sessions).toBe(1);
     await w.h.stop();
   });
+});
+
+describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&running=true)", () => {
+  const own = async (w: World, id: string, running = true) => {
+    const answer = await w.h.request('GET', '/v1/usage/insights', {
+      query: { q: `{id="${id}"}`, session: id, ...(running ? { running: 'true' } : {}) },
+    });
+    return answer.json<{ results: { id: string; state?: string; equivalentApiCostUsdMicros: number | null }[] }>();
+  };
+
+  test('shows the SAME number as the Info panel (the cost route) and the budget for the same ferret at the same moment', async () => {
+    const w = await boot(
+      1,
+      0,
+      { 'usage.yaml': { budgets: { work: { daily: { trigger: 5000, hard: 10000 } } }, timeZone: 'UTC' } },
+      true,
+      // The invented transcript is stamped 2026-12-20 09:00 UTC: a daily budget sees it only when the clock stands on that day.
+      fixedClock(new Date(T0 + 3_600_000).toISOString()),
+    );
+    await costRead(w);
+    // The budget tick only asks for a ferret's figures the first time: tick until the background reader has read it.
+    for (let round = 0; round < 200; round += 1) {
+      await w.h.runJob('usage-budget');
+      const standing = (await w.h.request('GET', '/v1/usage/budgets')).json<{
+        budgets: { budget: { measured: boolean; daily?: { spentUsd: number } } }[];
+      }>().budgets[0]?.budget;
+      if (standing?.measured === true && (standing.daily?.spentUsd ?? 0) > 0) break;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+
+    const row = (await own(w, 'run-0')).results.find(each => each.id === 'run-0');
+    const cost = LiveCostSchema.parse(
+      (await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } })).json(),
+    );
+    const info = cost.sessions.find(each => String(each.id) === 'run-0');
+    const budget = (await w.h.request('GET', '/v1/usage/budgets')).json<{
+      budgets: { budget: { daily?: { spentUsd: number } } }[];
+    }>().budgets[0]?.budget.daily?.spentUsd;
+
+    expect(row?.state).toBe('running');
+    expect(row?.equivalentApiCostUsdMicros).not.toBeNull();
+    expect(row?.equivalentApiCostUsdMicros).toBe(info?.total?.usdMicros);
+    // The budget page shows spent money rounded to cents; it is that figure of the same fold.
+    expect(budget).toBeCloseTo((row?.equivalentApiCostUsdMicros ?? 0) / 1_000_000, 2);
+    await w.h.stop();
+  });
+
+  test("NAMES the children of a parent with two children (one ended) and the page's sum is the cost route's, to the micro-dollar", async () => {
+    const w = await boot(0, 0, {}, true);
+    w.ferrets.add({ id: ferretId('lead'), state: 'working', login: 'work' });
+    w.ferrets.add({ id: ferretId('kid-a'), state: 'working', login: 'work', parent: ferretId('lead') });
+    w.ferrets.add({ id: ferretId('kid-b'), state: 'stopped', login: 'work', parent: ferretId('lead') });
+    await costRead(w);
+    const raw = (await w.h.request('GET', '/v1/usage/cost', { query: { under: 'lead' } })).json();
+    const cost = LiveCostSchema.parse(raw);
+    expect(cost.sessions.map(each => String(each.id)).sort()).toEqual(['kid-a', 'kid-b', 'lead']);
+    const money = sessionMoney(cost, 'lead');
+    const sum = cost.sessions.reduce((total, each) => total + (each.total?.usdMicros ?? 0), 0);
+    expect(money?.children).toBe(2);
+    expect(money?.totalMicros).toBe(sum);
+    expect(money?.running).toBe(true);
+    await w.h.stop();
+  });
+
+  /**
+   * What the page's WHOLE poll costs the daemon: its own row (running=true), the tree of ended rows, and the cost route, against the
+   * Time panel's read, at the page's rhythm (10 s from the END of a read: 6 polls a minute). A measurement: it prints, and only bounds.
+   */
+  const measure = async (running: number, ended: number): Promise<void> => {
+    const w = await boot(running, ended);
+    // The index takes the ended ferrets pass by pass (it reads a bounded number each time).
+    for (let pass = 0; pass < 60; pass += 1) {
+      await w.h.runJob('usage-ingest');
+      if ((await insights(w, 'sum(tokens)', false)).scope.indexed >= ended) break;
+    }
+    await costRead(w);
+    const chain = async (): Promise<number> => {
+      const started = performance.now();
+      await own(w, 'run-0', true);
+      await w.h.request('GET', '/v1/usage/insights', { query: { q: '{tree=="run-0"}' } });
+      await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } });
+      return performance.now() - started;
+    };
+    // The page keeps the ended rows between looks (asked again on an event, a changed member, or every 2 minutes): an ordinary poll is its own row
+    // and the cost route only; the full chain above is the worst case, one look in twelve at most.
+    const cachedChain = async (): Promise<number> => {
+      const started = performance.now();
+      await own(w, 'run-0', true);
+      await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } });
+      return performance.now() - started;
+    };
+    const ownOnly = async (): Promise<number> => {
+      const started = performance.now();
+      await own(w, 'run-0', true);
+      return performance.now() - started;
+    };
+    const costOnly = async (): Promise<number> => {
+      const started = performance.now();
+      await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } });
+      return performance.now() - started;
+    };
+    const timeRead = async (): Promise<number> => {
+      const started = performance.now();
+      await w.h.request('GET', '/v1/ferrets/run-0/time');
+      return performance.now() - started;
+    };
+    const median = async (read: () => Promise<number>): Promise<number> => {
+      const times: number[] = [];
+      for (let n = 0; n < 21; n += 1) times.push(await read());
+      return [...times].sort((a, b) => a - b)[10] ?? -1;
+    };
+    const indexed = (await insights(w, 'sum(tokens)', false)).scope.indexed;
+    const page = await median(chain);
+    const time = await median(timeRead);
+    const cached = await median(cachedChain);
+    const ownMs = await median(ownOnly);
+    const costMs = await median(costOnly);
+    console.log(
+      `@@ ${String(running)} running + ${String(indexed)} ended rows, CACHED poll (own row + cost route): ${cached.toFixed(1)} ms per poll = ${(cached * 6).toFixed(0)} ms per minute; with the full read every 2 minutes ${(cached * 6 + page / 2).toFixed(0)} ms per minute (the full read alone is the worst case: ${page.toFixed(1)} ms; own row alone ${ownMs.toFixed(1)} ms, cost route alone ${costMs.toFixed(1)} ms)`,
+    );
+    console.log(
+      `@@ ${String(running)} running + ${String(indexed)} ended rows, 10 s rhythm: the page's chain ${page.toFixed(1)} ms per poll = ${(page * 6).toFixed(0)} ms per minute; Time's read ${time.toFixed(1)} ms per poll = ${(time * 6).toFixed(0)} ms per minute (medians of 21)`,
+    );
+    expect(page).toBeLessThan(2_000);
+    await w.h.stop();
+  };
+
+  test("measures the daemon's cost of the page's WHOLE chain with 60 running ferrets, beside the Time panel's", async () => {
+    await measure(RUNNING, 0);
+  });
+
+  test('measures the same with 60 running AND 3,000 ended rows in the index', async () => {
+    await measure(RUNNING, 3_000);
+  }, 600_000);
 });

@@ -110,9 +110,10 @@ export const heldKeyOf = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): string =
 
 const MAX_SENTENCES = 12;
 /**
- * The longest held sentence one line carries. READABLE WORDS, NOT SAFETY: the owner's Allow acts only where `pending.changes` is drawn
- * whole, so a sentence cut short must never hide the end of what it says. 320 holds the longest sentence a plugin writes today (the
- * ElevenLabs cost sentence, 286 characters); the safety rules of the line (control characters, credential-looking text) are separate.
+ * The longest a held sentence is drawn in a PREVIEW: the details of a Request (`context`) and its bullet list. READABLE WORDS, NOT
+ * SAFETY, and NOT WHAT THE OWNER APPROVES: the page that carries Allow (`pending.changes` of the status) and the premise above the
+ * button use {@link safeSentence}, whole, so a sentence is never cut where the owner decides. 320 holds the longest sentence a
+ * plugin writes today (the ElevenLabs cost sentence, 286 characters).
  */
 const MAX_SENTENCE = 320;
 const MAX_PAGES = 25;
@@ -124,12 +125,64 @@ const MAX_CLAIMS = 200;
 /** What a sentence that might carry a credential is replaced by: the fact that something did, never the value. */
 export const HIDDEN_SENTENCE = 'a change that involves a credential (its value is not shown)';
 
-/** One daemon sentence as one safe line: control characters gone, bounded, and no credential-looking text. */
-export function heldSentence(sentence: string): string {
+/** One daemon sentence as a PREVIEW line: {@link safeSentence}, then cut at a word when it is longer than a preview holds. */
+function heldSentence(sentence: string): string {
+  return cutAtWord(safeSentence(sentence), MAX_SENTENCE);
+}
+
+/**
+ * One daemon sentence as one safe line, WHOLE: control characters gone, a line that says nothing replaced, and anything that looks
+ * like a credential replaced by {@link HIDDEN_SENTENCE} (judged on the whole line, however long). Never cut: this is what the
+ * owner reads where they allow or refuse.
+ */
+export function safeSentence(sentence: string): string {
   const line = sentence.replaceAll(/[\p{C}\s]+/gu, ' ').trim();
   if (line === '') return 'a change this machine did not describe';
   if (rawTextHoldsSecret(line) || hiddenValue('', line, 'words')) return HIDDEN_SENTENCE;
-  return line.length > MAX_SENTENCE ? `${line.slice(0, MAX_SENTENCE - 1)}…` : line;
+  return line;
+}
+
+/** A line that fits `limit`, cut at a word with a `…` when it does not (the kernel is a leaf: it cannot take `clipAtWord` from Asks). */
+function cutAtWord(line: string, limit: number): string {
+  if (line.length <= limit) return line;
+  const room = line.slice(0, limit - 1);
+  const space = room.lastIndexOf(' ');
+  return `${(space >= limit / 2 ? room.slice(0, space) : room).trimEnd()}…`;
+}
+
+/** The longest line the premise's first line may be: what a list shows of it (Asks' `NOTICE_LINE_LENGTH`; the kernel imports no plugin). */
+const PREMISE_LINE = 160;
+
+/** At most this many changes are said above the button; the rest are "listed below". */
+const PREMISE_CHANGES = 3;
+
+/** The closing line of every premise: nothing is in effect yet, whatever the sentences above say. */
+const PREMISE_CLOSING = 'Nothing changes until you allow it.';
+
+/** One change as a line of the premise: a capital when it starts with a plain lowercase word, and a full stop. */
+const premiseLine = (sentence: string): string => {
+  const said = safeSentence(sentence);
+  const line = /^[a-z]+\s/u.test(said) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
+  return /[.!?…]$/u.test(line) ? line : `${line}.`;
+};
+
+/**
+ * What the card says ABOVE the button: the first changes that fit a line, each whole on its own line, then that nothing changes
+ * until the owner allows it. NOTHING IS SHORTENED: a change whose line does not fit is not shown here but counted in "and N
+ * more, listed below" (the whole of it is in the details), so no id and no amount is ever cut and two logins never look alike.
+ */
+export function heldPremise(sentences: readonly string[]): string {
+  const fits = sentences.map(premiseLine).filter(line => line.length <= PREMISE_LINE);
+  const shown = fits.slice(0, PREMISE_CHANGES);
+  const left = sentences.length - shown.length;
+  // The first line always passes the limit: when no change fits, it is the count.
+  const more =
+    left === 0
+      ? []
+      : shown.length === 0
+        ? [`${String(left)} ${left === 1 ? 'change' : 'changes'}, listed below.`]
+        : [`and ${String(left)} more, listed below.`];
+  return [...shown, ...more, PREMISE_CLOSING].join('\n');
 }
 
 /** The lines of the bulleted list: at most {@link MAX_SENTENCES}, the rest counted. */
@@ -174,6 +227,15 @@ function heldAuthorLine(author: HeldAuthor, callsign?: string): string {
   return extras.length === 0 ? `${named}.` : `${named}, and ${extras.join(', and ')}.`;
 }
 
+/**
+ * The file a title names: its last segment (`limits.yaml`) when that is short, else `undefined`: the title then says "a settings
+ * file" and the whole path stays in the details. Never cut.
+ */
+const fileInTitle = (path: string): string | undefined => {
+  const name = path.split('/').at(-1) || path;
+  return name.length <= 28 ? name : undefined;
+};
+
 /** The Request for one held edit, in the daemon's words only. `key` is the raise key this Request is made under. */
 export function heldRequestOf(
   edit: HeldConfigEdit,
@@ -182,11 +244,15 @@ export function heldRequestOf(
   callsign?: string,
 ): HeldRequestInput {
   const changes = heldChanges(edit.sentences);
-  const what = edit.removal ? `the removal of ${edit.path}` : `a change to ${edit.path}`;
+  const file = fileInTitle(edit.path);
+  const what = edit.removal ? `The removal of \`${edit.path}\`` : `A change to \`${edit.path}\``;
   return {
-    title: `Held change to ${edit.path}`,
-    premise: `${what[0]?.toUpperCase() ?? ''}${what.slice(1)} loosens what this machine allows, so it is held. The earlier version stays in effect until you decide.`,
+    title: edit.removal
+      ? `Allow removing ${file ?? 'a settings file'}?`
+      : `Allow a change to ${file ?? 'a settings file'}?`,
+    premise: heldPremise(edit.sentences),
     context: [
+      `${what} is held.`,
       'What it changes:',
       ...changes,
       '',
@@ -203,10 +269,7 @@ export function heldRequestOf(
           { id: 'refuse', label: 'Refuse', detail: 'Drop the change; the earlier version stays.' },
         ],
         recommended: 'refuse',
-        why: `It loosens what this machine allows (${edit.sentences.slice(0, 3).map(heldSentence).join('; ')}). Allow it only if you meant it.`.slice(
-          0,
-          2_000,
-        ),
+        why: 'Allow it only if you meant it.',
       },
       after:
         'Allow puts the change into effect; Refuse drops it. Only the Requests screen or Settings › Files does either: this answer changes nothing.',
@@ -219,7 +282,7 @@ export function heldRequestOf(
       default: 'wait-for-reset',
       problemKey: key,
       yes: ['allow'],
-      unlocks: `Puts the change to ${edit.path} into effect.`.slice(0, 240),
+      unlocks: `Puts the change to ${file ?? 'the settings file'} into effect.`,
     },
     raiseKey: key,
   };

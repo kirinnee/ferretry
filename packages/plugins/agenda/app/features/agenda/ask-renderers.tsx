@@ -12,7 +12,11 @@
  * - `accounts` → `ask:sign-in-approval` (its cards are read from the key by Accounts' own renderer).
  * - `vault` → `ask:input`: the owner of input requests draws the form; where Vault is not installed an input card shows its
  *   words and the answer row only.
- * - `mcp` → `ask:overnight-sign-ins`: supplemental rows; Agenda keeps its ordinary Done, Skip and Snooze controls.
+ * - `mcp` → `ask:overnight-sign-ins`: supplemental rows; Agenda keeps its ordinary Done, Skip and Snooze controls. Within raiser
+ *   `mcp` and only there, the raise key chooses the SLOT: a key of the repository-files approval (`mcp.repo-files:`) is drawn in the
+ *   `plan` slot, which replaces the generic answer row (its Approve and Reject would approve nothing: the approval is MCP's own
+ *   route). The renderer key stays the one; MCP's half dispatches on the raise key it is handed. Its other asks ("Sign in again")
+ *   have no card: their own words say what to do, so nothing is claimed for them.
  *
  * An ask whose raiser draws nothing keeps the page's own words and buttons: nothing extra is drawn.
  */
@@ -36,6 +40,33 @@ const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 
   accounts: { key: SIGN_IN_APPROVAL_RENDERER, slot: 'plan' },
   vault: { key: INPUT_RENDERER, slot: 'input' },
   mcp: { key: 'ask:overnight-sign-ins', slot: 'details' },
+  loops: { key: 'ask:loops', slot: 'plan' },
+};
+
+/** The raise-key prefix of MCP's repository-files approval asks (`mcp.repo-files:<hash>`). */
+const MCP_REPO_FILES_PREFIX = 'mcp.repo-files:';
+
+/** The raise-key prefix of MCP's evening list of sign-ins (`mcp.evening:<day>`). */
+const MCP_EVENING_PREFIX = 'mcp.evening:';
+
+/** The raise-key prefix of Accounts' "link a site to a browser identity again" ask (accounts/contract/sign-in-approval-keys.ts `identityRelinkKey`). */
+const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
+
+/** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
+const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
+
+/** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick it, or none. */
+const slotFor = (
+  raiser: string,
+  slot: 'plan' | 'input' | 'details',
+  raiseKey = '',
+): 'plan' | 'input' | 'details' | undefined => {
+  // Accounts' link-again ask is informational: the list says Open, so its page keeps the ordinary Approve, Reject and Not needed beside the card.
+  if (raiser === 'accounts' && raiseKey.startsWith(ACCOUNTS_RELINK_PREFIX)) return 'details';
+  if (raiser === 'loops') return LOOPS_CARD_PREFIXES.some(prefix => raiseKey.startsWith(prefix)) ? 'plan' : undefined;
+  if (raiser !== 'mcp') return slot;
+  if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';
+  return raiseKey.startsWith(MCP_EVENING_PREFIX) ? slot : undefined;
 };
 
 /** An input request's id: 32 hex digits, the id the input form routes by. */
@@ -91,10 +122,12 @@ export const askRendererFor = (
   const renderer = raiser === undefined ? undefined : RENDERERS[raiser];
   // An unknown raiser draws nothing, and so does a plugin's renderer for an ask of the wrong kind (only Vault's raise inputs).
   if (renderer === undefined || (renderer.slot === 'input' && ask.type !== 'input')) return undefined;
+  const slot = slotFor(raiser ?? '', renderer.slot, ask.raiseKey);
+  if (slot === undefined) return undefined;
   const request = renderer.slot === 'input' ? inputRequestOf(ask.raiseKey) : undefined;
   return {
     key: renderer.key,
-    slot: renderer.slot,
+    slot,
     value: {
       ask: ask.id,
       ref: { kind: renderer.slot === 'input' ? 'input' : 'ask', ...(request === undefined ? {} : { request }) },
@@ -119,7 +152,21 @@ export const askFormFor = (
 ): { readonly inputForm?: ReactNode; readonly planForm?: ReactNode; readonly details?: ReactNode } => {
   const owned = askRendererFor(ask, from);
   if (owned === undefined) return {};
-  const drawn = <RendererView daemon={daemon} rendererKey={owned.key} value={{ ...owned.value, daemon }} />;
+  // Loops' item says what to type in its own words: when its renderer is hidden or not there, those stored words are shown (the generic
+  // controls still cannot approve the watch or lift the hold: the page treats the card as the answer).
+  const fallback =
+    ask.raiser === 'loops' ? (
+      <div data-ask-fallback="loops">
+        {[ask.why, ...(ask.context ?? '').split('\n')]
+          .filter((line): line is string => line !== undefined && line.trim() !== '')
+          .map(line => (
+            <p key={line}>{line}</p>
+          ))}
+      </div>
+    ) : undefined;
+  const drawn = (
+    <RendererView daemon={daemon} rendererKey={owned.key} value={{ ...owned.value, daemon }} fallback={fallback} />
+  );
   return owned.slot === 'input'
     ? { inputForm: drawn }
     : owned.slot === 'details'

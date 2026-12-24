@@ -4,62 +4,19 @@
  * approve button. Nothing here is a second gate: the daemon refused the start and approves only the digest the person saw.
  */
 import { useRead } from '@ferretry/app';
-import { Button, cn, type PlainFailure, plainFailure } from '@ferretry/app/ui';
+import { Button, cn } from '@ferretry/app/ui';
 import { useState } from 'react';
-import {
-  REPO_FILES_CONTENT_BOUNDARY,
-  type RepoFileEntry,
-  type RepoFilesApproved,
-  type RepoFilesRead,
-} from '../../contract/index.ts';
+import type { RepoFilesApproved } from '../../contract/index.ts';
 import { PlainFailureText } from './server-row.tsx';
-import { approveRepoFiles, type McpClient, readRepoFiles } from '../lib/client.ts';
-import { changeRefusalSentence } from '../lib/refusal.ts';
+import { type McpClient, readRepoFiles } from '../lib/client.ts';
 import {
-  REPO_FILE_KIND_WORD,
-  repoFileGroups,
   repoFilesApprovedWords,
   repoFilesApproveLabel,
+  repoFilesCountWords,
   repoFilesNeedsYou,
 } from '../lib/repo-files-model.ts';
-
-function Entry({ entry }: { readonly entry: RepoFileEntry }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5" data-repo-file-entry={entry.label}>
-      <span className="break-words text-meta text-muted">
-        {entry.label} · {REPO_FILE_KIND_WORD[entry.kind]}
-      </span>
-      <code className="block whitespace-pre-wrap break-all font-mono text-2xs text-fg">{entry.text}</code>
-    </div>
-  );
-}
-
-function Changes({ changes }: { readonly changes: NonNullable<RepoFilesRead['changes']> }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1" data-repo-files-changes="">
-      <p className="m-0 text-meta font-medium text-fg">What changed since you approved</p>
-      {changes.added.map(entry => (
-        <div key={`a:${entry.file}:${entry.label}`} data-repo-files-added={entry.label}>
-          <span className="text-meta text-muted">Added in {entry.file}</span>
-          <Entry entry={entry} />
-        </div>
-      ))}
-      {changes.changed.map(entry => (
-        <div key={`c:${entry.file}:${entry.label}`} data-repo-files-rewritten={entry.label}>
-          <span className="text-meta text-muted">Rewritten in {entry.file}: it now says</span>
-          <Entry entry={entry} />
-        </div>
-      ))}
-      {changes.removed.map(entry => (
-        <div key={`r:${entry.file}:${entry.label}`} data-repo-files-removed={entry.label}>
-          <span className="text-meta text-muted">
-            Gone from {entry.file}: {entry.label} · {REPO_FILE_KIND_WORD[entry.kind]}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
+import { useRepoFilesApprove } from '../lib/use-repo-files-approve.ts';
+import { RepoFilesReview } from './repo-files-review.tsx';
 
 export interface RepoFilesBannerProps {
   readonly client: McpClient;
@@ -85,9 +42,13 @@ export function RepoFilesBanner({
     refresh,
   } = useRead(call => readRepoFiles(client, ferretId, call), [client, ferretId]);
   const [open, setOpen] = useState(false);
-  const [writing, setWriting] = useState(false);
-  const [failure, setFailure] = useState<PlainFailure | undefined>(undefined);
-  const [done, setDone] = useState<RepoFilesApproved | undefined>(undefined);
+  const { writing, failure, done, approve } = useRepoFilesApprove({
+    client,
+    ferretId,
+    machineName,
+    refresh,
+    onApproved,
+  });
 
   if (done !== undefined)
     return (
@@ -97,27 +58,6 @@ export function RepoFilesBanner({
     );
   // Nothing to decide, or not read yet: the panel draws no banner (a failed read is the servers list's to report).
   if (unread !== undefined || read === undefined || !repoFilesNeedsYou(read)) return null;
-  const approve = async (): Promise<void> => {
-    if (read.digest === undefined) return;
-    setWriting(true);
-    setFailure(undefined);
-    try {
-      const approved = await approveRepoFiles(client, ferretId, read.digest);
-      setDone(approved);
-      onApproved?.(approved);
-    } catch (error) {
-      setFailure(
-        plainFailure(
-          error instanceof Error && error.message.trim() !== '' ? error.message : changeRefusalSentence(error),
-          machineName,
-          'approve these files',
-        ),
-      );
-      void refresh();
-    } finally {
-      setWriting(false);
-    }
-  };
   return (
     <section
       className={cn('flex min-w-0 flex-col gap-xs rounded-md border p-sm', 'border-warn-border bg-warn-bg')}
@@ -135,34 +75,12 @@ export function RepoFilesBanner({
           onClick={() => setOpen(!open)}
           type="button"
         >
-          {open
-            ? 'Hide what they run'
-            : `Review ${read.entries.length} ${read.entries.length === 1 ? 'item' : 'items'}…`}
+          {open ? 'Hide what they run' : `Review ${repoFilesCountWords(read.entries)}…`}
         </button>
       )}
       {open ? (
-        <div className="flex min-w-0 flex-col gap-sm" data-repo-files-review="">
-          {read.changes === undefined ? null : <Changes changes={read.changes} />}
-          {repoFileGroups(read.entries).map(group => (
-            <div key={group.file} className="flex min-w-0 flex-col gap-1">
-              <p className="m-0 break-all font-mono text-meta text-fg">{group.file}</p>
-              {group.entries.map(entry => (
-                <Entry key={entry.label} entry={entry} />
-              ))}
-            </div>
-          ))}
-          {read.warning === undefined ? null : (
-            <p className="m-0 text-meta text-muted" data-repo-files-masked="">
-              {read.warning}
-            </p>
-          )}
-          <p className="m-0 text-meta text-faint">
-            This covers the repository: every branch and worktree, until one of these files changes. A ferret waiting
-            for it starts by itself.
-          </p>
-          <p className="m-0 text-meta text-faint" data-repo-files-boundary="">
-            {REPO_FILES_CONTENT_BOUNDARY}
-          </p>
+        <div className="flex min-w-0 flex-col gap-sm">
+          <RepoFilesReview read={read} />
           {failure === undefined ? null : <PlainFailureText failure={failure} spot="repo-files" />}
           {canControl && read.digest !== undefined ? (
             <div className="flex flex-wrap gap-xs">
@@ -171,12 +89,12 @@ export function RepoFilesBanner({
                 busyLabel="Approving…"
                 data-repo-files-approve=""
                 disabled={writing}
-                onClick={() => void approve()}
+                onClick={() => void approve(read)}
                 size="sm"
                 type="button"
                 variant="primary"
               >
-                {repoFilesApproveLabel(read.entries.length)}
+                {repoFilesApproveLabel(read.entries)}
               </Button>
             </div>
           ) : null}

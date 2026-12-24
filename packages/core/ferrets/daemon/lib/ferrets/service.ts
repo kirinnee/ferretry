@@ -27,6 +27,7 @@ import {
   launchFastOf,
   launchOptions,
   movedLaunchOptions,
+  unusedCompactAtDetails,
 } from './launch-options.ts';
 import { launchRecordOf, type LaunchFileSize } from './launch-record.ts';
 import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
@@ -52,7 +53,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
-import { paneEnvironment } from './pane-env.ts';
+import { paneEnvironment, partEnvironment, pathBehindShell } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
@@ -69,6 +70,7 @@ import {
   originIsAgent,
   RUNTIME_START_DEADLINE_MS,
   START_EXPLAINED_MAX,
+  runnerDeliveryFailure,
 } from '../../../contract/index.ts';
 import type {
   FerretChangedPayload,
@@ -277,6 +279,11 @@ export interface FerretsPorts {
   launchParts(): readonly LaunchPartSource[];
   /** The daemon's own `PATH` (asked only when a part prepends and the pane has none of its own), the base a `pane-env` `pathPrepend` is put in front of (r9 B10). Unbound: the system folders. */
   daemonPath?(): string | undefined;
+  /**
+   * Said once when a launch fails on a thrown error: the STEP it was in and the error's CLASS (`Error`, `TypeError`…), nothing
+   * else. A port's error can hold launch values, so its message is never passed here. Unbound in a unit fixture.
+   */
+  launchFailed?(step: LaunchStep, errorClass: string): void;
   /** The ONE provider that plans the files a start was given (`start -f`); unbound or none: a start that carries attachments is refused. */
   openingAttachments?(): OpeningAttachmentsSource | undefined;
   /**
@@ -434,6 +441,8 @@ export interface FerretsPorts {
   loginHint?(login: string): void;
   /** Keeps why a start's first turn did not get into its pane, in closed words (`untyped-start.ts`): never a pane's or an error's text. */
   untyped?(fields: UntypedStart['fields']): void;
+  /** Says, in a closed word and the ferret's id only, what a resume did about a first task a refused start left owed. */
+  owedFirst?(ferret: FerretId, outcome: OwedFirstTask): void;
   vault: Pick<VaultApi, 'childEnvironment' | 'stillAdmitted'>;
   asks: Pick<AsksApiV2, 'find'>;
 }
@@ -604,6 +613,11 @@ interface LaunchExtras {
   readonly notInWardenTree?: true | undefined;
   readonly fast?: DecidedFast | undefined;
   readonly relocated?: StartRequest['relocated'];
+  /**
+   * A resume of a ferret whose start was refused (`start_failed`, no pane ever kept): its assigned task may still be owed.
+   * Only a hint — `firstTaskOwed` proves it against the record and the effect ledger before anything is typed.
+   */
+  readonly owesFirst?: 'refused' | 'stopped' | undefined;
 }
 
 /** What a revive's turn is made from: the message (none: the mode's default), the ferret's mode and who asked. */
@@ -623,15 +637,24 @@ export interface ReviveTurn {
 
 /** What a launch types into the new pane once it is up: a start's assigned task, or a revive's new turn. */
 type PendingTurn =
-  | { readonly kind: 'first'; readonly prompt: string; readonly instruction: string }
+  | {
+      readonly kind: 'first';
+      readonly prompt: string;
+      readonly instruction: string;
+      /** A resume that was refused before its first task was ever typed: the person's message of its own follows the task, once. */
+      readonly afterwards?: ReviveTurnRequest;
+      /** Typed by a resume that was refused first (said once in the log), not by a start. */
+      readonly owed?: true;
+    }
   | { readonly kind: 'revive'; readonly turn: ReviveTurn };
 
 /**
  * What a restart did about one ferret's possibly lost first task: `typed` it, `failed` to (the admission or the pane refused),
  * found it `settled` already, `begun` and never settled (never typed again), `too-old`, `not-first` (a resume, revive or
  * fork), `unreadable` (the read threw), `no-task` (no first task of the start's own to recover: none, a later turn, or a turn
- * with an author), `stopping` (the daemon is stopping, nothing typed), or `skipped` (not a working
- * ferret with a pane, or no recovery port bound).
+ * with an author), `stopping` (a stop was seen before the write boundary, nothing typed), `not-running` (the
+ * record is gone or is neither `working` nor `idle`), `no-pane` (no pane to type into), or `unavailable` (no recovery port
+ * bound).
  */
 export type FirstTaskRecovery =
   | 'typed'
@@ -643,9 +666,19 @@ export type FirstTaskRecovery =
   | 'unreadable'
   | 'no-task'
   | 'stopping'
-  | 'skipped';
+  | 'not-running'
+  | 'no-pane'
+  | 'unavailable';
 
-/** How long after the `working` write a restart may still finish a first turn the ledger never began (the harness start-up is seconds; a crash and a restart are minutes). */
+/** What a resume did about the first task a refused start left owed (closed words: never the task, never a path). */
+export type OwedFirstTask = 'typed' | 'failed' | 'begun' | 'doubt' | 'stopped-by-hand' | 'ran-before';
+
+const AFTER_FIRST_NOT_HANDED =
+  'the ferret started and has its first task, but this message was not handed to it; send it again';
+const AFTER_FIRST_TYPED =
+  'the ferret started and has its first task, but this message may be waiting in its input box; look at its input box';
+
+/** How long after the LAUNCH a restart may still finish a first turn the ledger never began (the harness start-up is seconds; a crash and a restart are minutes). */
 const FIRST_TURN_RECOVERY_WINDOW_MS = 15 * 60_000;
 
 /** The ledger did not admit the first turn's write; thrown from `beforeWrite`, so the runner types no key. */
@@ -688,6 +721,9 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
   const code = StartRefusalCodeSchema.safeParse(decision.code);
   return failed(code.success && code.data !== 'fast_unverified' ? code.data : 'refused', decision.reason);
 };
+
+/** The closed list of places a launch can throw from: what the one log line of a failed launch names. */
+type LaunchStep = 'session' | 'runner' | 'prepare' | 'runner-start' | 'pane-open' | 'history' | 'first-turn' | 'revive';
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
@@ -1934,7 +1970,19 @@ export class FerretsService
             mode: launchMode(starting.mode),
             ...(author === undefined ? {} : { by: author }),
           },
-          { carried: options.onCarried, bound: bound.value, fast: { value: fast }, prepared },
+          {
+            carried: options.onCarried,
+            bound: bound.value,
+            fast: { value: fast },
+            prepared,
+            ...(found.handle !== undefined || found.cause === undefined
+              ? {}
+              : found.cause.kind === 'start_failed'
+                ? { owesFirst: 'refused' as const }
+                : found.cause.kind === 'stopped'
+                  ? { owesFirst: 'stopped' as const }
+                  : {}),
+          },
         );
         if (resumed.ok) {
           const text = message?.trim();
@@ -2414,27 +2462,32 @@ export class FerretsService
     revive?: ReviveTurnRequest,
     extras: LaunchExtras = {},
   ): Promise<Result<FerretId, StartFailure>> {
-    const { attached = [], carried, notInWardenTree, bound, fast, prepared, relocated } = extras;
+    const { attached = [], carried, notInWardenTree, bound, fast, prepared, relocated, owesFirst } = extras;
     const created = new Set<RunnerHandle>();
     let runner: Runner | undefined;
     let failure: StartFailure;
     let turn: PendingTurn | undefined;
+    let step: LaunchStep = 'session';
     // A START that names a conversation is an explicit continue: it never falls back to a fresh conversation.
     const said: LaunchSaid = kind === 'start' ? { requireConversation: true } : {};
     if (relocated !== undefined) said.relocated = relocated;
     try {
       const session = extras.relocated?.pending
         ? ok(undefined)
-        : await this.sessionStep(record, kind, prompt, revive, attached, notInWardenTree);
+        : await this.sessionStep(record, kind, prompt, revive, attached, notInWardenTree, owesFirst);
       if (!session.ok) return await this.abandon(record, session.error.code, session.error.reason);
       turn = session.value;
+      step = 'runner';
       runner = this.ports.runner(record.id);
       if (runner === undefined) return await this.abandon(record, 'runner_unavailable', 'no runner plugin is on');
       const tracked = new Proxy(runner, {
         get(target, property) {
           if (property === 'start' || property === 'resume')
             return async (...args: Parameters<Runner['resume']>) => {
+              step = 'runner-start';
               const result = property === 'start' ? await target.start(args[0]) : await target.resume(...args);
+              // The runner has answered: a throw from here on is after the pane is open, not in starting it.
+              step = 'pane-open';
               if (result.ok) created.add(result.value.handle);
               return result;
             };
@@ -2442,10 +2495,13 @@ export class FerretsService
           return typeof value === 'function' ? value.bind(target) : value;
         },
       });
+      step = 'prepare';
       const result = await this.launchAttempt(record, prompt, conversation, tracked, bound, said, fast, prepared);
+      step = 'history';
       // A RESUME with no conversation to resume starts a new one just as a missing one does, and is said the same way: a
       // ferret that silently forgot everything (proof run 8, a converted Codex ferret) is the defect this names.
-      if (kind === 'resume' && conversation === undefined) said.conversationUnknown = true;
+      // (An owed first task opens a NEW conversation on purpose, as the start it is: nothing was forgotten.)
+      if (kind === 'resume' && conversation === undefined && turn?.kind !== 'first') said.conversationUnknown = true;
       if (result.ok && said.conversationNotFound !== undefined)
         // A history that cannot be written never undoes a launch that started (this is inside the launch's cleanup).
         await this.ports
@@ -2457,7 +2513,8 @@ export class FerretsService
           .catch(() => undefined);
       if (!result.ok) failure = result.error;
       else if (turn === undefined) return result;
-      else if (turn.kind === 'revive')
+      else if (turn.kind === 'revive') {
+        step = 'revive';
         return await this.deliverTurn(
           record.id,
           runner,
@@ -2468,15 +2525,33 @@ export class FerretsService
               : turn.turn,
           carried,
         );
-      else {
+      } else {
         // Today's `deliverFirstTurn`: a start whose task never arrives is an agent sitting at an idle prompt, so a
         // first turn that does not land fails the start (the pane is stopped and the credential revoked below).
+        step = 'first-turn';
         const first = await this.deliverFirstTurn(record.id, runner, turn, said);
-        if (first.ok) return first;
-        failure = first.error;
+        if (turn.owed === true) this.ports.owedFirst?.(record.id, first.ok ? 'typed' : 'failed');
+        if (!first.ok) failure = first.error;
+        else if (turn.afterwards === undefined) return first;
+        else {
+          // A resume's own message follows the task it was refused ahead of (written only now: a refusal leaves turn 1 alone).
+          let after: ReviveTurn | undefined;
+          try {
+            after = await this.ports.session?.revive?.(record.id, turn.afterwards);
+          } catch {
+            return failed('failed', AFTER_FIRST_NOT_HANDED);
+          }
+          return after === undefined ? first : await this.handAfterFirst(record.id, runner, after, carried);
+        }
       }
-    } catch {
-      // Port errors can contain launch environment values: never return their text to a caller.
+    } catch (cause) {
+      // Port errors can contain launch environment values: never return their text to a caller, and never log it. The
+      // log line is the step and the error's class, nothing else (a failed launch used to leave no trace at all).
+      try {
+        this.ports.launchFailed?.(step, cause instanceof Error ? cause.constructor.name : typeof cause);
+      } catch {
+        // A logger that fails must not change what the launch answers.
+      }
       failure = { code: 'failed', reason: 'a launch dependency failed before the ferret could start' };
     }
     if (this.tokens.revoke(record.id, this.ports.now())) {
@@ -2795,6 +2870,8 @@ export class FerretsService
         : { harnessConversation: started.value.harnessConversation }),
       stateAt: this.ports.now(),
     };
+    // The ferret runs either way: words that could not be kept never fail its launch.
+    await this.updateDetails(record.id, current => unusedCompactAtDetails(current, spec)).catch(() => undefined);
     await this.write(working, record.state, 'state');
     return ok(record.id);
   }
@@ -2819,6 +2896,7 @@ export class FerretsService
     revive: ReviveTurnRequest | undefined,
     attached: readonly OpeningFile[] = [],
     notInWardenTree?: true,
+    owesFirst?: 'refused' | 'stopped',
   ): Promise<Result<PendingTurn | undefined, StartFailure>> {
     const session = this.ports.session;
     if (session === undefined) return ok(undefined);
@@ -2868,6 +2946,17 @@ export class FerretsService
         .carry(record.id)
         .then(async label => await this.carryLabel(record.id, label))
         .catch(() => undefined);
+      // A start refused before it ever typed its task still owes it: it is the first turn of this launch, not a revive.
+      const owed = owesFirst === undefined ? undefined : await this.firstTaskOwed(record, owesFirst);
+      if (owed !== undefined) {
+        const message = revive?.message?.trim();
+        return ok({
+          kind: 'first',
+          ...owed,
+          owed: true,
+          ...(revive === undefined || !message ? {} : { afterwards: revive }),
+        });
+      }
       // The new turn is durable and the old turn's markers are gone BEFORE the relaunch (today's revive): a `done` left
       // by the previous turn would end the new one the moment it started.
       if (revive !== undefined && session.revive !== undefined)
@@ -2879,6 +2968,98 @@ export class FerretsService
         }
     }
     return ok(undefined);
+  }
+
+  /**
+   * The assigned task a refused start never typed, or `undefined` (a doubt types nothing). POSITIVE proof only: no launch
+   * ever opened a pane for this record (`launchCount` none, no launch kept, no conversation), and the effect ledger says the
+   * task is `unclaimed` with turn 1 — written by no author — the only turn there is. A task that BEGAN is never typed again.
+   */
+  private async firstTaskOwed(
+    record: FerretRecord,
+    left: 'refused' | 'stopped',
+  ): Promise<{ readonly prompt: string; readonly instruction: string } | undefined> {
+    const recovery = this.ports.session?.firstTurnRecovery;
+    if (recovery === undefined) return undefined;
+    const say = (outcome: OwedFirstTask) => this.ports.owedFirst?.(record.id, outcome);
+    // A record with no launch evidence is not yet one that never ran (a build before the evidence has none either): the ledger
+    // must ALSO say the task was never begun, and a record that names a conversation is one that ran.
+    if (
+      (record.launchCount ?? 0) !== 0 ||
+      (record.launches?.length ?? 0) !== 0 ||
+      record.harnessConversation !== undefined
+    ) {
+      // A refused fork, or a refused start that names a conversation, is not a start that never ran: said once, closed.
+      if (left === 'refused') say('ran-before');
+      return undefined;
+    }
+    try {
+      const found = await recovery.call(this.ports.session, record.id);
+      if (found === undefined) return undefined;
+      if (found.standing === 'settled') return undefined;
+      if (found.standing !== 'unclaimed') {
+        say('begun');
+        return undefined;
+      }
+      // Stopped by hand before it ever ran: today's revive stands, and the log says the task was not typed and why.
+      if (left === 'stopped') {
+        say('stopped-by-hand');
+        return undefined;
+      }
+      return { prompt: found.prompt, instruction: found.instruction };
+    } catch {
+      say('doubt');
+      return undefined;
+    }
+  }
+
+  /**
+   * A resume's own message AFTER the first task: the ferret is now busy with that task, so the message goes the way a send
+   * to a busy pane goes (the runner's own queue), never through `deliver`, which refuses a busy pane and holds this
+   * ferret's lane while it waits. `held` and `left` are handed over; `typed` is still in the input box (never typed again,
+   * said so); only a pane that was not ready, or a runner with no queue, tries `deliver`. The ferret runs whatever this
+   * says, so a failure never says it was not relaunched.
+   */
+  private async handAfterFirst(
+    ferret: FerretId,
+    runner: Runner,
+    turn: ReviveTurn,
+    carried: ResumeOptions['onCarried'],
+  ): Promise<Result<FerretId, StartFailure>> {
+    const handle = this.registry.get(ferret)?.handle as RunnerHandle | undefined;
+    if (handle === undefined) return failed('failed', AFTER_FIRST_NOT_HANDED);
+    // Only a `not_ready` refusal proves that nothing was typed; `unconfirmed`, or a failure of no known kind, may have typed it.
+    const said = (error: unknown) => {
+      const kind = runnerDeliveryFailure(error)?.kind;
+      return failed(
+        'failed',
+        kind === undefined || kind === 'unconfirmed' ? AFTER_FIRST_TYPED : AFTER_FIRST_NOT_HANDED,
+      );
+    };
+    if (runner.queue !== undefined) {
+      try {
+        const outcome = await runner.queue(handle, turn.instruction, ferret);
+        if (outcome === 'typed') return failed('failed', AFTER_FIRST_TYPED);
+        tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+        return ok(ferret);
+      } catch (error) {
+        if (runnerDeliveryFailure(error)?.kind !== 'not_ready') return said(error);
+      }
+    }
+    try {
+      await typePointer(
+        runner,
+        handle,
+        turn.instruction,
+        () => this.registry.get(ferret)?.handle === handle,
+        ms => this.pause(ms),
+        ferret,
+      );
+    } catch (error) {
+      return said(error);
+    }
+    tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+    return ok(ferret);
   }
 
   /**
@@ -2932,8 +3113,11 @@ export class FerretsService
   ): Promise<FirstTaskRecovery> {
     const record = this.registry.get(ferret);
     const recovery = this.ports.session?.firstTurnRecovery;
-    if (record === undefined || record.state !== 'working' || record.handle === undefined || recovery === undefined)
-      return 'skipped';
+    // `working` or `idle`: the turn watch (first tick 2 s after it arms) may have read the prompt-idle pane as `idle` before this
+    // ran; a first task that never began is lost all the same, and the ledger below is what proves it never began.
+    if (record === undefined || (record.state !== 'working' && record.state !== 'idle')) return 'not-running';
+    if (record.handle === undefined) return 'no-pane';
+    if (recovery === undefined) return 'unavailable';
     // Positive proof that this record is the ONE launch that opened a NEW conversation for this task: a resume or revive
     // is a later launch (its task was a numbered turn of its own), a fork continues a conversation that already ran its
     // inherited turn one. Neither may be handed a first task by inference.
@@ -2948,15 +3132,30 @@ export class FerretsService
     if (found === undefined) return 'no-task';
     if (found.standing === 'settled') return 'settled';
     if (found.standing !== 'unclaimed') return 'begun';
-    const since = Date.parse(record.stateAt);
+    // From the LAUNCH, not from the last state change: a ferret that worked for hours and only just went idle has a fresh
+    // `stateAt` and an old launch, and it is not one that lost its task.
+    const since = Date.parse(record.launches?.[0]?.at ?? '');
     if (!Number.isFinite(since) || Date.parse(this.ports.now()) - since > FIRST_TURN_RECOVERY_WINDOW_MS)
       return 'too-old';
     // Asked again at the write boundary (after the pane's readiness wait, right before the ledger admits): a send that landed
     // meanwhile, or provenance that cannot be read now, refuses the typing and leaves the ledger untouched.
     // A daemon that is stopping never starts the typing: a stop between the ledger's admission and the settle would leave the
     // first task begun and never typed, and nothing types a begun one again.
-    const stillUntouched = async (): Promise<boolean> =>
-      !stopping() && (await recovery.call(this.ports.session, ferret).catch(() => undefined))?.standing === 'unclaimed';
+    // A stop is looked for before the re-look AND after it (the look is an await), and said as seen: `stopping` is only claimed
+    // for a refusal made here, before the write boundary, never for a failure that came after the ledger began.
+    let stopSeen = false;
+    const stillUntouched = async (): Promise<boolean> => {
+      if (stopping()) {
+        stopSeen = true;
+        return false;
+      }
+      const look = await recovery.call(this.ports.session, ferret).catch(() => undefined);
+      if (stopping()) {
+        stopSeen = true;
+        return false;
+      }
+      return look?.standing === 'unclaimed';
+    };
     const typed = await this.deliverFirstTurn(
       ferret,
       runner,
@@ -2965,7 +3164,7 @@ export class FerretsService
       stillUntouched,
     );
     if (typed.ok) return 'typed';
-    return stopping() ? 'stopping' : 'failed';
+    return stopSeen ? 'stopping' : 'failed';
   }
 
   /**
@@ -3293,7 +3492,18 @@ export class FerretsService
     >
   > {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
-    for (const part of parts) if (part.kind === 'env' || part.kind === 'shell') Object.assign(env, part.env);
+    for (const part of parts) {
+      if (part.kind !== 'env' && part.kind !== 'shell') continue;
+      // A shell's `PATH` goes in FRONT of the pane's, never in its place: its tools win, and `fy` (the daemon's own
+      // folders) stays found behind them. A shell that sets none leaves the pane's as it was.
+      // An `env` part that comes after a shell and sets `PATH` still replaces it whole.
+      const set = partEnvironment(part);
+      const own = part.kind === 'shell' ? set['PATH'] : undefined;
+      const had = env['PATH'];
+      Object.assign(env, set);
+      if (own !== undefined && own !== '')
+        env['PATH'] = pathBehindShell(own, had === undefined || had === '' ? this.ports.daemonPath?.() : had);
+    }
     // What a plugin gives THIS pane (the Git account's ssh-agent and git settings): judged by name, refused naming the plugin.
     // A `pathPrepend` goes in front of the PATH this pane ALREADY has (a login's, or a shell part's: the devshell's tools), and only
     // when it has none, in front of the daemon's own.
@@ -3322,7 +3532,9 @@ export class FerretsService
     // Feature pane variables are last; refuse an incompletely registered launch.
     const steps = this.ports.launchSteps;
     if (steps !== undefined && !steps.sealed()) return err(LAUNCH_STEPS_UNSEALED);
-    Object.assign(env, await paneVariables(steps?.stores() ?? [], ferret));
+    const located = await paneVariables(steps?.stores() ?? [], ferret);
+    if (!located.ok) return located;
+    Object.assign(env, located.value);
     reserveForLogin(env, login, loginOwnedEnv); // the login's value or none, whoever wrote it above
     await this.ports.recordLaunchSecrets?.(ferret, secretReferencesIn(JSON.stringify([parts, env])));
     // THE PROGRAM THIS LAUNCH RUNS, told to the Vault so a secret a reference resolves to is asked its own program limit.

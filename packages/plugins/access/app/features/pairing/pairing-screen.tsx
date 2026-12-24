@@ -32,6 +32,7 @@ import { type DaemonPath, describeDaemonPath } from '@ferretry/plugin-connection
 import { type DaemonConnectionRecord, type DaemonId, RelayPairingRefusedError } from '../../shell-pairing.ts';
 import { detectDeviceKind, type DeviceKind } from '../../lib/device-kind.ts';
 import { detectInstallChannel } from '../../lib/install-facts.ts';
+import { builtInstallTag } from '../../lib/install-tag.ts';
 import { normalizedDeviceName } from '../../lib/device-name.ts';
 import { DeviceKeyUnsupportedError } from '../../lib/device-keys.ts';
 import { rememberPairedToast } from '../../lib/paired-toast.ts';
@@ -89,6 +90,8 @@ export interface PairingScreenProps {
   readonly sameMachine?: boolean;
   /** What this device is, for the one thing it changes: a phone's primary is the camera, a computer's is Continue. */
   readonly device?: DeviceKind;
+  /** The install tag the install lines are for (`vX.Y.Z`, else the preview); the build's own unless a suite plants one. */
+  readonly installTag?: string | undefined;
   readonly onSelect: (daemonId: DaemonId) => void;
   readonly onRemove: (daemonId: DaemonId) => void;
   /**
@@ -200,6 +203,7 @@ export function PairingScreen({
   onContinue,
   sameMachine = pageIsLocal(),
   onClose,
+  installTag = builtInstallTag(),
 }: PairingScreenProps) {
   const [stage, setStage] = useState<Stage>(() => initialStage(arrival));
   // Text arrives after the paired screen (and its status region) is on screen, so a screen reader reads it once.
@@ -300,7 +304,7 @@ export function PairingScreen({
   };
 
   const write = useMemo(() => browserClipboardWriter(), []);
-  const channel = useMemo(() => detectInstallChannel(globalThis.navigator?.userAgent), []);
+  const channel = useMemo(() => detectInstallChannel(globalThis.navigator?.userAgent, installTag), [installTag]);
 
   if (stage.kind === 'paired') {
     return (
@@ -399,11 +403,16 @@ export function PairingScreen({
               {target.address === undefined ? (
                 // No address means a loopback address seen from another device (never shown). Nothing has been measured yet (the
                 // path is only known once the exchange ran, and it can turn out direct), so the line names the target and claims
-                // neither this device nor a carrier.
-                'Connecting to the machine.'
+                // neither this device nor a carrier. Before the press nothing is connecting, so the line does not say it is.
+                busy ? (
+                  'Connecting to the machine.'
+                ) : (
+                  'You will connect to the machine that made this link.'
+                )
               ) : (
                 <>
-                  Pairing directly with <span className="break-all font-mono font-semibold">{target.address}</span>
+                  {busy ? 'Pairing directly with ' : 'You will connect to '}
+                  <span className="break-all font-mono font-semibold">{target.address}</span>
                 </>
               )}
             </LineWithDetails>
@@ -514,7 +523,7 @@ export function PairingScreen({
               <button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
             </form>
           ) : null}
-          {scanner.scanning ? null : <InstallDisclosure write={write} channel={channel} />}
+          {scanner.scanning ? null : <InstallDisclosure write={write} channel={channel} tag={installTag} />}
         </div>
       </StepPageFrame>
     </PairingMain>

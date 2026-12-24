@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
-import type { AskFull, AskRow, AskRowsPage } from '../../../contract/index.ts';
+import type { AskFull, AskRow, AskRowsPage, AskTabsPage } from '../../../contract/index.ts';
 import type { AgendaCall } from '../../../app/lib/agenda-call.ts';
 
 /** One ask row, overridable field by field. */
@@ -43,6 +43,16 @@ export const page = (
   version: 1,
   indexedAt: '2026-12-09T10:00:00.000Z',
   ...extra,
+});
+
+/** One page of an ask's tabs. */
+export const tabsPage = (rows: AskTabsPage['rows'], next: string | null = null): AskTabsPage => ({
+  v: 1,
+  entity: 'ask',
+  rows: [...rows],
+  next,
+  version: 1,
+  indexedAt: '2026-12-09T10:00:00.000Z',
 });
 
 interface Asked {
@@ -145,6 +155,8 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
         const key = `${init.params?.ask}/${init.params?.child}`;
         const cursor = init.query?.cursor;
         const body = daemon.children[cursor === undefined ? key : `${key}/${cursor}`];
+        // An ask with no tabs answers an empty page, as the machine does.
+        if (body === undefined && init.params?.child === 'tabs') return tabsPage([]);
         if (body === undefined) throw Object.assign(new Error('not found'), { status: 404, code: 'not-found' });
         return body;
       }
@@ -153,6 +165,7 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
         if (agenda === undefined) throw Object.assign(new Error('not found'), { status: 404, code: 'not-found' });
         return agenda;
       }
+      if (route === 'PUT /v1/agendas/:id/ticks') return { changed: true };
       if (route === 'POST /v1/agendas/:id/answer') {
         if (daemon.answer.status >= 400)
           throw Object.assign(new Error(daemon.answer.message ?? 'refused'), {

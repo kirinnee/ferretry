@@ -1,5 +1,6 @@
 import type { LoginShellPort } from '../../lib/terminal/login-shell.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../lib/tmux/contracts.ts';
+import { executeThroughServerExit } from '../../lib/tmux/server-race.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import type { JobRuntimePort, RunningJob } from '../../lib/jobs/contracts.ts';
 import {
@@ -100,22 +101,13 @@ export class TmuxJobRuntime implements JobRuntimePort {
     return jobs;
   }
 
-  /**
-   * The server lives only while a session does, so the moment the last job ends it exits — and a listing that reached it
-   * as it went answers `server exited unexpectedly`. That is a race, not a failure: asked again, the server is gone and
-   * holds nothing. A few tries, each a moment apart, settle it; a server that keeps saying it is still a real failure.
-   */
+  /** The last job ending can make the server exit as the listing asks: see {@link executeThroughServerExit}. */
   private async listSessions(): Promise<TmuxCommandResult> {
-    let result: TmuxCommandResult;
-    for (let attempt = 0; ; attempt += 1) {
-      result = await this.tmux.execute([
-        'list-sessions',
-        '-F',
-        ['#{session_name}', `#{${JOB_OWNER_OPTION}}`, `#{${JOB_ID_OPTION}}`].join(SEPARATOR),
-      ]);
-      if (result.code === 0 || !/server exited unexpectedly/iu.test(result.stderr) || attempt >= 4) return result;
-      await this.pause(40);
-    }
+    return await executeThroughServerExit(
+      this.tmux,
+      ['list-sessions', '-F', ['#{session_name}', `#{${JOB_OWNER_OPTION}}`, `#{${JOB_ID_OPTION}}`].join(SEPARATOR)],
+      this.pause,
+    );
   }
 
   async kill(job: RunningJob): Promise<void> {

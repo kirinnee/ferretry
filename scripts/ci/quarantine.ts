@@ -46,6 +46,7 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mergeLcov, parseJunit, summaryOf, type TestResult } from './test-report.ts';
 
 const QUARANTINE_FILE = 'config/test-quarantine.json';
 const ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/u;
@@ -61,17 +62,20 @@ interface Entry {
   readonly added: string;
 }
 
-interface TestResult {
-  readonly file: string;
-  /** `describe > … > it`, exactly as Bun prints it after `(fail)`. */
-  readonly name: string;
-  readonly failed: boolean;
-}
-
 const fail = (message: string): never => {
   process.stderr.write(`❌ ${message}\n`);
   process.exit(2);
 };
+
+function readJunit(path: string): TestResult[] {
+  if (!existsSync(path)) fail(`no JUnit report at ${path}`);
+  return parseJunit(readFileSync(path, 'utf8'));
+}
+
+function readSummary(path: string): { fail: number; errors: number } {
+  if (!existsSync(path)) fail(`no console log at ${path}`);
+  return summaryOf(readFileSync(path, 'utf8'));
+}
 
 const keyOf = (file: string, name: string): string => `${file}\u0000${name}`;
 
@@ -101,121 +105,7 @@ function readQuarantine(tier: string): Entry[] {
   return entries.filter(entry => entry.tier === tier);
 }
 
-const decode = (text: string): string =>
-  text
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replaceAll('&amp;', '&');
-
-const attribute = (tag: string, name: string): string | undefined => {
-  const match = new RegExp(`\\s${name}="([^"]*)"`, 'u').exec(tag);
-  return match?.[1] === undefined ? undefined : decode(match[1]);
-};
-
-/**
- * Bun's JUnit report: one `<testsuite>` per file, a nested `<testsuite>` per `describe`, and a
- * `<testcase>` per `it` with a `<failure>` child when it failed. The full name is rebuilt from the
- * describe nesting, NOT from `classname` — Bun writes that one double-escaped and in reverse order.
- */
-function readJunit(path: string): TestResult[] {
-  if (!existsSync(path)) fail(`no JUnit report at ${path}`);
-  const xml = readFileSync(path, 'utf8');
-  const results: TestResult[] = [];
-  const suites: string[] = [];
-  let open: { file: string; name: string; failed: boolean } | null = null;
-  for (const match of xml.matchAll(/<(\/?)(testsuite|testcase|failure|error)\b([^>]*?)(\/?)>/gu)) {
-    const [, closing, tag, body = '', selfClosing] = match;
-    if (tag === 'testsuite') {
-      if (closing) suites.pop();
-      else if (!selfClosing) suites.push(attribute(body, 'name') ?? '');
-    } else if (tag === 'testcase') {
-      if (closing) {
-        if (open) results.push(open);
-        open = null;
-        continue;
-      }
-      const name = [...suites.slice(1), attribute(body, 'name') ?? ''].join(' > ');
-      const file = attribute(body, 'file') ?? '';
-      if (selfClosing) results.push({ file, name, failed: false });
-      else open = { file, name, failed: false };
-    } else if (!closing && open) {
-      open.failed = true;
-    }
-  }
-  return results;
-}
-
 /** The two numbers Bun prints at the end of a run: ` 3 fail` and ` 2 errors`. */
-function readSummary(path: string): { fail: number; errors: number } {
-  if (!existsSync(path)) fail(`no console log at ${path}`);
-  const log = readFileSync(path, 'utf8');
-  const count = (pattern: RegExp): number => {
-    const all = [...log.matchAll(pattern)];
-    return all.length === 0 ? 0 : Number(all.at(-1)?.[1]);
-  };
-  return { fail: count(/^\s*(\d+) fail$/gmu), errors: count(/^\s*(\d+) errors?$/gmu) };
-}
-
-/**
- * Merge the rerun's ledger into the first run's. The FIRST run owns the line set; the rerun can only
- * turn lines to hit, and adds a line only when it hit it.
- *
- * Not a plain union, and the reason was measured: Bun 1.3.13 reports a function that a run loaded but
- * never called COARSELY — every line of its range as `DA:n,0`, comments and blanks included. A rerun of
- * one or two files loads many modules it never exercises, so a union would add those coarse zeros to
- * files the full run measured finely, and a rescue would turn red at the ledger for lines that are not
- * code. A rerun line that is 0 and absent from the first run is such an artefact and is dropped.
- *
- * The residual, said out loud: a function ONLY the quarantined test reaches appears coarsely in the
- * first run (its test died), and the coarse report can omit that function's last line. The rerun hits
- * it but the first run never listed it, so it is added as hit — the ledger may then count one line the
- * fine report would not have. It can never hide a line the first run listed as missed and nothing hit.
- */
-function mergeLcov(first: string, second: string): string {
-  type Record = { lines: Map<number, number>; fnf: number; fnh: number };
-  const parse = (text: string): Map<string, Record> => {
-    const records = new Map<string, Record>();
-    let current: Record | null = null;
-    for (const line of text.split('\n')) {
-      if (line.startsWith('SF:')) {
-        current = { lines: new Map(), fnf: 0, fnh: 0 };
-        records.set(line.slice(3), current);
-      } else if (current && line.startsWith('DA:')) {
-        const [number, hits] = line.slice(3).split(',').map(Number);
-        if (number !== undefined && hits !== undefined) current.lines.set(number, hits);
-      } else if (current && line.startsWith('FNF:')) {
-        current.fnf = Number(line.slice(4));
-      } else if (current && line.startsWith('FNH:')) {
-        current.fnh = Number(line.slice(4));
-      } else if (line === 'end_of_record') {
-        current = null;
-      }
-    }
-    return records;
-  };
-  const merged = parse(first);
-  for (const [file, rerun] of parse(second)) {
-    const record = merged.get(file);
-    if (record === undefined) {
-      // A file the full run never loaded cannot be in its ledger; keep only what the rerun hit.
-      merged.set(file, { ...rerun, lines: new Map([...rerun.lines].filter(([, hits]) => hits > 0)) });
-      continue;
-    }
-    for (const [number, hits] of rerun.lines)
-      if (hits > 0) record.lines.set(number, Math.max(record.lines.get(number) ?? 0, hits));
-    record.fnh = Math.min(record.fnf, Math.max(record.fnh, rerun.fnh));
-  }
-  const out: string[] = [];
-  for (const [file, record] of merged) {
-    const lines = [...record.lines].sort(([a], [b]) => a - b);
-    out.push('TN:', `SF:${file}`, `FNF:${record.fnf}`, `FNH:${record.fnh}`);
-    for (const [number, hits] of lines) out.push(`DA:${number},${hits}`);
-    out.push(`LF:${lines.length}`, `LH:${lines.filter(([, hits]) => hits > 0).length}`, 'end_of_record');
-  }
-  return `${out.join('\n')}\n`;
-}
 
 const daysSince = (date: string): number => Math.floor((Date.now() - Date.parse(`${date}T00:00:00Z`)) / 86_400_000);
 

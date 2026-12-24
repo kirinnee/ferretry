@@ -5,6 +5,7 @@
  */
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
+import { launchText } from '../support/launch-text.ts';
 import { launchWorld, until } from '../support/launch-world.ts';
 import { binary, skipSit } from '../support/sit-binary.ts';
 
@@ -33,6 +34,10 @@ for (const { channel, shell } of LAUNCHES.filter(each => existsSync(each.shell))
       };
       try {
         expect(await world.start()).toBe(true);
+        // A protocol start's script, our hooks in it, is a file: its line only names it (a resume opens the normal window).
+        const line = world.commands[0] ?? [];
+        expect(launchText(line)).toContain('trusted_hash');
+        if (channel === 'protocol') expect(line.join(' ')).not.toMatch(/app-server|trusted_hash|hook-event/u);
         await takesWords(WORDS);
         expect(await world.resume()).toBe(true);
         await takesWords(`${WORDS}_AGAIN`);

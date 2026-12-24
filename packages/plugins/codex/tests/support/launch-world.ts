@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
+import { launchText } from './launch-text.ts';
 import { realClock } from './ports.ts';
 import { selectEverything } from './selected.ts';
 
@@ -119,6 +120,8 @@ export function launchWorld({
   symlinkSync(shell, join(root, 'bin', 'sh'));
   const { asked, server } = loopbackModel();
   writeFileSync(join(home, 'config.toml'), loopbackConfig(server.port ?? 0));
+  // What `prepareHome` leaves: with it the launch names the file, and a window that stopped on that would never reach the model.
+  writeFileSync(join(home, 'fy-compact-prompt.md'), 'summarise');
   for (const [name, text] of Object.entries(homeFiles(root))) writeFileSync(join(home, name), text);
   // The daemon's own socket, as the report hooks find it: what each report said, and whether it came with the credential.
   const reports: string[] = [];
@@ -143,11 +146,13 @@ export function launchWorld({
     resolve: (relative: string) =>
       ok((relative.startsWith('/') ? relative : relative === '' ? home : `${home}/${relative}`) as FencedPath),
     list: async () => [],
-    lstat: async () => undefined,
+    lstat: async (path: string) => (existsSync(path) ? { kind: 'file' } : undefined),
     makeDirectory: async () => undefined,
     entries: async () => [],
     stat: async () => undefined,
-    writeText: async () => undefined,
+    // A protocol start runs the script it writes here, so a write that does nothing would start nothing.
+    writeText: async (path: string, text: string, options?: { mode?: number }) =>
+      writeFileSync(path, text, { mode: options?.mode ?? 0o600 }),
     ensurePrivateDirectory: async () => undefined,
   } as unknown as RootHandle;
   const kernel = {
@@ -176,8 +181,13 @@ export function launchWorld({
     channel: async () => channel,
     ...(signalHooksTrusted === undefined ? {} : { signalHooksTrusted }),
   });
+  /** The command line of each launch, as everybody on the computer can read it. */
+  const commands: (readonly string[])[] = [];
   const open = async (spec: RunSpec) => {
     launches += 1;
+    commands.push(spec.command);
+    if (!launchText(spec.command).includes('experimental_compact_prompt_file='))
+      throw new Error('the launch does not name the compaction prompt file');
     const made = tmux(
       ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
       ...['-e', 'FAKE_KEY=x', '-e', 'OTEL_SDK_DISABLED=true', '-e', 'DO_NOT_TRACK=1'],
@@ -217,6 +227,7 @@ export function launchWorld({
     work,
     version,
     asked,
+    commands,
     reports,
     pane,
     send,

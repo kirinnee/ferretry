@@ -46,6 +46,10 @@ const ConfigFilePutResultSchema = z.looseObject({
 });
 export type ConfigFilePutResult = z.infer<typeof ConfigFilePutResultSchema>;
 
+/** What a removal did: `removed` (gone now), or `pending` (still in effect, held for the owner's confirmation). */
+const ConfigFileRemoveResultSchema = z.looseObject({ path: NonEmpty, outcome: z.enum(['removed', 'pending']) });
+export type ConfigFileRemoveResult = z.infer<typeof ConfigFileRemoveResultSchema>;
+
 const ConfigConfirmResultSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
 
 /** The body of a `422 config_invalid` refusal: its sentence and the located issues. */
@@ -55,6 +59,13 @@ type ConfigInvalidBody = z.infer<typeof ConfigInvalidBodySchema>;
 export async function readConfigFile(client: RuntimesClient, path: string): Promise<ConfigFileView> {
   return ConfigFileViewSchema.parse(await client.call('GET /v1/config/file', { query: { path } }));
 }
+
+/**
+ * Whether the machine says that nothing is there: no file on disk AND nothing of it in effect. A removal that waits, and a
+ * file that cannot be read, are off the disk too, while the last good version stays in effect (`pending`, `invalid`).
+ */
+export const nothingThere = (file: Pick<ConfigFileView, 'exists' | 'state'>): boolean =>
+  !file.exists && file.state === 'ok';
 
 /**
  * What a save comes to when the text on disk already says what was asked, so nothing is written: in effect only when the
@@ -71,6 +82,15 @@ export async function writeConfigFile(
   etag: string,
 ): Promise<ConfigFilePutResult> {
   return ConfigFilePutResultSchema.parse(await client.call('PUT /v1/config/file', { body: { path, text, etag } }));
+}
+
+/** Removes one file at the version it was read at; the daemon refuses one that moved since, and a removal that loosens is held. */
+export async function removeConfigFile(
+  client: RuntimesClient,
+  path: string,
+  etag: string,
+): Promise<ConfigFileRemoveResult> {
+  return ConfigFileRemoveResultSchema.parse(await client.call('DELETE /v1/config/file', { query: { path, etag } }));
 }
 
 /** What an error says, as one sentence — or that the machine did not answer. */
@@ -106,6 +126,10 @@ export const configInvalidBody = (error: unknown): ConfigInvalidBody | undefined
   const parsed = ConfigInvalidBodySchema.safeParse((error as { readonly body?: unknown } | null)?.body);
   return parsed.success ? parsed.data : undefined;
 };
+
+/** Whether a read was refused because no plugin that is on has such a file (the kernel's 400 for an undeclared path). */
+export const noSuchFile = (error: unknown): boolean =>
+  callFailure(error)?.status === 400 && configErrorCode(error) === 'bad_request';
 
 /** The daemon's refusal code on an error, when it gave one. */
 export const configErrorCode = (error: unknown): string | undefined => {
