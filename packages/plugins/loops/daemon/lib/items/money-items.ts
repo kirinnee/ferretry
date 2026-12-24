@@ -1,6 +1,6 @@
 /** One durable question for a money scope. Day holds never disappear automatically at midnight. */
-import { clipAtWord, NOTICE_LINE_LENGTH, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { zonedWords } from '@ferretry/std';
+import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { moneyDayRecovery } from '../../../contract/money-words.ts';
 import type { MoneyStop } from '../rounds/money-store.ts';
 import { SPEC_MONEY_RECOVERY } from '../rounds/money-words.ts';
 
@@ -19,14 +19,19 @@ export function moneyItems(input: {
           continue;
         const day = stop.scope.endsWith('-day');
         const unknown = stop.scope === 'unknown';
+        const count = new Set(stop.runs.map(run => run.task)).size;
+        const suffix = unknown
+          ? ' stopped: its spend could not be read'
+          : day
+            ? ' stopped: day limit reached'
+            : ' reached its money limit';
+        const title =
+          count > 1
+            ? `${count} tasks ${unknown ? 'stopped: spend could not be read' : day ? 'stopped: day limit reached' : 'reached a money limit'}`
+            : `${clipAtWord(stop.runs[0]?.title ?? 'A task', NOTICE_TITLE_LENGTH - suffix.length)}${suffix}`;
         const context = [
           stop.sentence,
           ...stop.runs.map(run => `Task ${run.task}: work is kept in \`${run.folder}\`.`),
-          ...(day
-            ? [
-                `The day turns ${zonedWords(stop.resetsAtMs, input.displayZone() ?? stop.timeZone, true)}. It stays stopped until you choose.`,
-              ]
-            : []),
           ...(stop.setBy === 'spec'
             ? [SPEC_MONEY_RECOVERY]
             : unknown
@@ -35,7 +40,8 @@ export function moneyItems(input: {
                 ]
               : day
                 ? [
-                    'Raise the day limit in Settings, or wait until the day turns, then allow more money from the app on a paired device.',
+                    moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
+                    'It stays stopped until you choose.',
                   ]
                 : ['Allow more money from the app on a paired device, or approve a new spec with a higher amount.']),
           'Or choose New spec or Drop it on the task. More rounds keeps the money already used today.',
@@ -43,7 +49,7 @@ export function moneyItems(input: {
         await asks.raise(
           {
             kind: 'reply',
-            title: unknown ? 'Loops stopped: spend could not be read' : 'Loops stopped at their money limit',
+            title,
             why: clipAtWord(stop.sentence, NOTICE_LINE_LENGTH),
             context,
             urgency: 2,

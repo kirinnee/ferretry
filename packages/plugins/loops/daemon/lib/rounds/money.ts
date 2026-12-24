@@ -1,6 +1,7 @@
 /** Money admission is a pure read of membership and Usage's figures. It never maintains a running total. */
 import type { EffectiveLimits, Limit } from '../../../contract/effective.ts';
 import type { LoopMoneyRefusal } from '@ferretry/core-ferrets/contract';
+import { moneyLimitSentence } from '../../../contract/money-words.ts';
 
 export const MONEY_UNKNOWN_GRACE_MS = 5 * 60_000;
 /** Opus 5.6: measured p95 $1.109472 per rolling minute, rounded up. Capped below for small limits. */
@@ -41,7 +42,7 @@ interface MoneyBound {
 }
 
 export type MoneyDecision =
-  | { readonly kind: 'allow'; readonly unknownForMs: 0 }
+  | { readonly kind: 'allow'; readonly unknownForMs: 0; readonly leftUsd?: number }
   | {
       readonly kind: 'refuse' | 'stop';
       readonly sentence: string;
@@ -69,19 +70,6 @@ export interface MoneyInput {
 const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
 const sameRun = (a: Pick<MoneyRun, 'task' | 'generation'>, b: Pick<MoneyRun, 'task' | 'generation'>): boolean =>
   a.task === b.task && a.generation === b.generation;
-
-const scopeWords = (scope: MoneyScope): string => {
-  switch (scope) {
-    case 'run':
-      return 'this run may use';
-    case 'task-day':
-      return 'this task may use a day';
-    case 'project-day':
-      return 'this project may use a day';
-    case 'machine-day':
-      return 'all loops on this machine may use a day';
-  }
-};
 
 /** Whole cost on every local day the session overlaps: a midnight crossing never undercounts. */
 const moneyOnDay = (session: MoneySession, day: NonNullable<MoneyInput['day']>): boolean =>
@@ -154,10 +142,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       refusal: spent.scope.endsWith('-day')
         ? { kind: 'later', scope: spent.scope, laterAtMs: day!.endMs }
         : { kind: 'needs-yes', scope: spent.scope },
-      sentence:
-        spent.limit.setBy === 'spec'
-          ? `This task has used ${dollars(spent.usedUsd)} of the ${dollars(spent.limit.value)} its spec allows.`
-          : `Stopped at ${dollars(spent.usedUsd)} of the ${dollars(spent.limit.value)} ${scopeWords(spent.scope)}.`,
+      sentence: moneyLimitSentence(spent.scope, spent.usedUsd, spent.limit.value, spent.limit.setBy),
     };
   if (unknown !== undefined)
     return {
@@ -193,7 +178,15 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
         };
   const near = bounds.find(bound => bound.usedUsd + bound.reservedUsd >= bound.limit.value);
   return near === undefined
-    ? { kind: 'allow', unknownForMs: 0 }
+    ? {
+        kind: 'allow',
+        unknownForMs: 0,
+        // New-run capacity includes today's older generations. Consent still names the total approved amount.
+        leftUsd: Math.max(
+          0,
+          Math.round(Math.min(...bounds.map(bound => bound.limit.value - bound.usedUsd)) * MICROS) / MICROS,
+        ),
+      }
     : {
         kind: 'refuse',
         bound: near,
@@ -201,6 +194,6 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
         refusal: near.scope.endsWith('-day')
           ? { kind: 'later', scope: near.scope, laterAtMs: day.endMs }
           : { kind: 'needs-yes', scope: near.scope },
-        sentence: `No new ferret may start: ${dollars(near.usedUsd)} used and ${dollars(near.reservedUsd)} kept for late spend reach the ${dollars(near.limit.value)} ${scopeWords(near.scope)} (${near.limit.setBy} setting).`,
+        sentence: `${moneyLimitSentence(near.scope, near.usedUsd, near.limit.value, near.limit.setBy)} No new ferret may start: ${dollars(near.reservedUsd)} kept for late spend reaches that limit (${near.limit.setBy} setting).`,
       };
 }

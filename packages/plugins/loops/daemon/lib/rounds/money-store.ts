@@ -28,11 +28,20 @@ export interface MoneyStop {
   readonly dayStart: number;
   readonly sentence: string;
   readonly at: number;
-  readonly runs: readonly { readonly task: string; readonly generation: number; readonly folder: string }[];
+  readonly runs: readonly {
+    readonly task: string;
+    readonly generation: number;
+    readonly folder: string;
+    readonly title?: string;
+  }[];
   readonly resetsAtMs: number;
   readonly timeZone: string;
   readonly setBy?: LimitLevel;
+  readonly usedUsd?: number;
+  readonly limitUsd?: number;
 }
+
+type StopDetails = Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' | 'usedUsd' | 'limitUsd'>;
 
 const RUN_COLUMNS = `task, generation, project, started_at AS startedAt, ended_at AS endedAt,
   spec_digest AS specDigest, spec_version AS specVersion, unknown_ms AS unknownMs, stop_key AS stopKey`;
@@ -348,6 +357,8 @@ export class MoneyStore {
               resetsAtMs: stop.resetsAtMs,
               timeZone: stop.timeZone,
               setBy: stop.setBy,
+              usedUsd: stop.usedUsd,
+              limitUsd: stop.limitUsd,
             }),
           ],
         },
@@ -365,17 +376,15 @@ export class MoneyStore {
     let after = '';
     for (;;) {
       const rows = unwrap(
-        await this.db.page<
-          Omit<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy'> & { readonly details: string }
-        >(`SELECT ${STOP_COLUMNS} FROM round_money_stops WHERE cleared_at IS NULL AND key > ? ORDER BY key LIMIT ?`, [
-          after,
-          PAGE,
-        ]),
+        await this.db.page<Omit<MoneyStop, keyof StopDetails> & { readonly details: string }>(
+          `SELECT ${STOP_COLUMNS} FROM round_money_stops WHERE cleared_at IS NULL AND key > ? ORDER BY key LIMIT ?`,
+          [after, PAGE],
+        ),
       );
       out.push(
         ...rows.map(({ details, ...row }) => ({
           ...row,
-          ...(JSON.parse(details) as Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy'>),
+          ...(JSON.parse(details) as StopDetails),
         })),
       );
       const last = rows.at(-1);
@@ -387,14 +396,14 @@ export class MoneyStore {
   /** One item's saved decision, including after allowance, so an interrupted second step remains recoverable. */
   async stopSnapshot(key: string): Promise<MoneyStop | undefined> {
     const row = unwrap(
-      await this.db.read<Omit<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy'> & { details: string }>(
+      await this.db.read<Omit<MoneyStop, keyof StopDetails> & { details: string }>(
         `SELECT ${STOP_COLUMNS} FROM round_money_stops WHERE key = ?`,
         [key],
       ),
     )[0];
     if (row === undefined) return undefined;
     const { details, ...rest } = row;
-    return { ...rest, ...(JSON.parse(details) as Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy'>) };
+    return { ...rest, ...(JSON.parse(details) as StopDetails) };
   }
 
   async clearStop(run: MoneyRun, at: number): Promise<void> {

@@ -71,14 +71,14 @@ test('R9: a run limit offers more money or a new spec', async () => {
 test('R18: a spec limit names new spec, paired-device allow and More rounds in order', async () => {
   const item = await raised({ ...stop('run'), setBy: 'spec' });
   expect(item?.context).toContain(
-    'Approve a new spec with a higher amount, then allow the run again on this page, then choose More rounds. What this task used today counts toward it.',
+    '1. Press New spec.\n2. Approve it with a higher amount.\n3. Come back here and press Go on.\nWhat this task used today counts toward the new amount.',
   );
   expect(item?.context).not.toContain('Allow more money');
 });
-test('R9: a day limit names Settings and reset, with no invented task reference', async () => {
+test('R9: a day limit names the confirmed file raise and reset, with no invented task reference', async () => {
   const item = await raised(stop('machine-day', []));
-  expect(item?.context).toContain('Settings');
-  expect(item?.context).toContain('The day turns');
+  expect(item?.context).toContain('ask a ferret to raise the limit: you confirm it here in the app.');
+  expect(item?.context).toContain('The day starts again');
   expect(item).not.toHaveProperty('about');
 });
 

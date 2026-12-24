@@ -1,7 +1,7 @@
 import type { MoneyStop } from './money-store.ts';
 
-export const SPEC_MONEY_RECOVERY =
-  'Approve a new spec with a higher amount, then allow the run again on this page, then choose More rounds. What this task used today counts toward it.';
+import { SPEC_MONEY_RECOVERY } from '../../../contract/money-words.ts';
+export { SPEC_MONEY_RECOVERY } from '../../../contract/money-words.ts';
 
 /** One way on for the saved cause; older stops without a source keep their former reading. */
 export function moneyHoldSentence(stop: MoneyStop | undefined, fallback = 'This run stopped for money.'): string {

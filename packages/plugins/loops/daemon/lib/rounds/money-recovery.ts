@@ -1,8 +1,8 @@
 /** Live recovery of one saved stop. Item words never supply a task, amount, member, or launch request. */
 import { ApiError } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import { zonedWords } from '@ferretry/std';
 import type { MoneyRecovery, MoneyRecoveryRun } from '../../../contract/money-recovery.ts';
+import { moneyDayRecovery, moneyLimitSentence } from '../../../contract/money-words.ts';
 import type { MoneyService } from './money-service.ts';
 import type { MoneyStore, MoneyStop } from './money-store.ts';
 import type { RunStore } from './run-store.ts';
@@ -48,7 +48,15 @@ export function moneyRecovery(input: {
       const members = await input.store.members(null, stop.runs);
       const runs = await Promise.all(
         stop.runs.map(async (run): Promise<MoneyRecoveryRun> => {
-          const base = { ...run, title: run.task, sentence: stop.sentence, members: [] };
+          const base = {
+            ...run,
+            title: run.title ?? 'A task',
+            sentence: stop.sentence,
+            stoppedAt: stop.at,
+            ...(stop.usedUsd === undefined ? {} : { usedUsd: stop.usedUsd }),
+            ...(stop.limitUsd === undefined ? {} : { limitUsd: stop.limitUsd }),
+            members: [],
+          };
           try {
             const [latest, board, facts, saved] = await Promise.all([
               input.runs.get(run.task),
@@ -64,7 +72,7 @@ export function moneyRecovery(input: {
                   name: (await input.ferrets.get(member.id as FerretId).catch(() => undefined))?.name ?? 'A ferret',
                 })),
             );
-            const named = { ...base, title: board?.title ?? facts?.title ?? run.task, members: names };
+            const named = { ...base, title: board?.title ?? facts?.title ?? base.title, members: names };
             if (await settled(run))
               return {
                 ...named,
@@ -97,20 +105,45 @@ export function moneyRecovery(input: {
                   ? { kind: 'start' as const, request: { lead: latest.lead, ...latest.config } }
                   : undefined;
             let sentence = stop.sentence;
-            if (continuation === undefined)
-              sentence = `The task is ${board.stage ?? 'not available'}. Approve its new spec before continuing, or leave it stopped.`;
-            else if (!money.allowAvailable) {
+            let recovery: MoneyRecoveryRun['recovery'];
+            if (continuation === undefined) {
+              recovery = facts.specApproved ? 'task' : 'waiting-spec';
+              sentence = !facts.specApproved
+                ? 'Waiting for a new spec. When it is approved, press Go on here.'
+                : `The task is ${board.stage ?? 'not available'}. Leave it stopped.`;
+            } else if (!money.allowAvailable) {
               sentence = money.sentence;
-              if (money.refusal?.kind === 'unknown')
-                sentence += ' Open Usage and check the transcript and model price, then try again.';
-              else if (money.refusal?.kind === 'later')
-                sentence += ` Raise the day limit in Settings, or come back after ${zonedWords(money.refusal?.laterAtMs ?? stop.resetsAtMs, stop.timeZone, true)}.`;
+              if (money.refusal?.kind === 'unknown') {
+                recovery = 'unknown';
+                sentence =
+                  'We could not read what this task spent, so it stopped. Open Usage to see why, then press Read again.';
+              } else if (money.refusal?.kind === 'later') {
+                recovery = 'day';
+                const used = money.refusal.usedUsd ?? stop.usedUsd;
+                const limit = money.refusal.limitUsd ?? stop.limitUsd;
+                if (used !== undefined && limit !== undefined)
+                  sentence = moneyLimitSentence(money.refusal.scope ?? 'task-day', used, limit, money.refusal.setBy);
+                sentence += ` ${moneyDayRecovery(money.refusal.laterAtMs ?? stop.resetsAtMs, stop.timeZone)}`;
+              } else if (money.refusal?.setBy === 'spec') {
+                recovery = 'spec';
+                const used = money.refusal.usedUsd ?? stop.usedUsd;
+                if (used !== undefined)
+                  sentence = moneyLimitSentence(
+                    money.refusal.scope ?? 'run',
+                    used,
+                    money.refusal.limitUsd ?? money.amountUsd,
+                    'spec',
+                  );
+              }
             }
             return {
               ...named,
               state,
               sentence,
               money,
+              ...(recovery === undefined ? {} : { recovery }),
+              ...(money.refusal?.usedUsd === undefined ? {} : { usedUsd: money.refusal.usedUsd }),
+              ...(money.refusal?.limitUsd === undefined ? {} : { limitUsd: money.refusal.limitUsd }),
               ...(continuation === undefined ? {} : { continuation }),
               ...(hold === undefined ? {} : { hold }),
               canChangeTask: board.stage === 'work' || hold !== undefined,

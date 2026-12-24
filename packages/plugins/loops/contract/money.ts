@@ -2,11 +2,10 @@ import { endpoint, endpoints, MAX_TEXT_BODY_BYTES } from '@ferretry/kernel/contr
 import { z } from 'zod';
 import { RoundTaskSchema } from './rounds.ts';
 
-const Amount = z
-  .number()
-  .positive()
-  .max(1_000_000)
-  .refine(value => Number.isSafeInteger(value * 1_000_000), 'whole USD micros');
+// A valid USD representation such as 1.000001 can multiply back to 1000000.9999999999.
+// Compare its canonical whole-micro round trip, for both consent and the read-only remainder.
+const wholeUsdMicros = (value: number): boolean => value === Math.round(value * 1_000_000) / 1_000_000;
+const Amount = z.number().positive().max(1_000_000).refine(wholeUsdMicros, 'whole USD micros');
 const MoneyConsentSchema = z.strictObject({
   generation: z.number().int().positive(),
   version: z.number().int().positive(),
@@ -29,11 +28,16 @@ export const MoneySnapshotSchema = z.strictObject({
   sentence: z.string(),
   /** A read of current capacity, never approval. Missing on an older response means do not offer Allow. */
   allowAvailable: z.boolean().optional(),
+  /** Capacity of the new run after all overlapping day spend; independent of the consent amount. */
+  leftUsd: z.number().nonnegative().max(1_000_000).refine(wholeUsdMicros, 'whole USD micros').optional(),
   refusal: z
     .strictObject({
       kind: z.enum(['later', 'unknown', 'needs-yes']),
       scope: z.enum(['run', 'task-day', 'project-day', 'machine-day']).optional(),
       laterAtMs: z.number().optional(),
+      setBy: z.enum(['loop', 'project', 'machine', 'spec']).optional(),
+      usedUsd: z.number().nonnegative().optional(),
+      limitUsd: z.number().positive().optional(),
     })
     .optional(),
 });

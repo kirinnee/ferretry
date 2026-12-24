@@ -38,8 +38,8 @@ for (const [name, project, machine, spec, scope, kind] of [
     expect(decision.kind).toBe('stop');
     if (decision.kind === 'allow') throw new Error('must stop');
     expect(decision.refusal).toMatchObject({ scope, kind });
-    if (name === 'spec') expect(decision.sentence).toContain('its spec allows');
-    else if (scope === 'run') expect(decision.sentence).toContain('this run may use');
+    if (name === 'spec') expect(decision.sentence).toContain('The spec allows');
+    else if (scope === 'run') expect(decision.sentence).toContain('The limit for one run');
   });
 
 test('R16: a detached helper is never re-stamped and passes no membership to a new helper', async () => {

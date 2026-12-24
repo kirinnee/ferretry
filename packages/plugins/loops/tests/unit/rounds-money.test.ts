@@ -59,7 +59,7 @@ describe('money admission and the live stop', () => {
     expect(decideMoney(input({ start: false, sessions: [session({ usdMicros: 2_900_000 })] })).kind).toBe('allow');
     const result = decideMoney(input({ start: false, sessions: [session({ usdMicros: 3_120_000 })] }));
     expect(result.kind).toBe('stop');
-    if (result.kind !== 'allow') expect(result.sentence).toBe('Stopped at $3.12 of the $3.00 this run may use.');
+    if (result.kind !== 'allow') expect(result.sentence).toBe('Used $3.12. The limit for one run is $3.00.');
   });
   test('two tasks share project and machine day spend', () => {
     const project = { ...DEFAULT_PROJECT_LOOP_SETTINGS, usdPerDay: 4 };
@@ -80,7 +80,8 @@ describe('money admission and the live stop', () => {
       input({ sessions: [session({ generation: 0, endedAt: 900, live: false, usdMicros: 5_120_000 })] }),
     );
     expect(result.kind).toBe('stop');
-    if (result.kind !== 'allow') expect(result.sentence).toContain('$5.12 of the $5.00 this task may use a day');
+    if (result.kind !== 'allow')
+      expect(result.sentence).toContain('This task used $5.12 today. Its limit is $5.00 a day.');
   });
   test('a session crossing midnight counts whole on both days; earlier ended sessions do not', () => {
     const crossing = session({ task: 'F13', startedAt: -1000, usdMicros: 40_100_000 });

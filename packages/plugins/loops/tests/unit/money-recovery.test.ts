@@ -140,8 +140,8 @@ test('R19: current spec refusal replaces the old stop’s cause and never offers
       ownerMoneyApproved: false,
     });
   const current = (await w.recovery.read(w.stop.key)).runs[0];
-  expect(current?.sentence).toContain('its spec allows.');
-  expect(current?.sentence).toContain('Approve a new spec with a higher amount');
+  expect(current?.sentence).toContain('The spec allows');
+  expect(current?.recovery).toBe('spec');
   expect(current?.sentence).not.toContain('Settings');
   expect(current?.money?.allowAvailable).toBe(false);
 });

@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** Shared by the approval and recovery views; a raise is a held file change. */
+export const MONEY_CHANGE_USUAL = 'To change the usual amount, ask a ferret: you confirm it.';
+
 /** One shared sentence for the approval item, task page and Spec tab. */
 export const ROUNDS_STOPS = 'Rounds stop after 5 rounds, or after 2 that did not finish.';
 export const RoundMoneyAllowanceSchema = z.strictObject({

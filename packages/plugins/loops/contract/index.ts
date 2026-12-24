@@ -2,6 +2,7 @@
 export * from './ask-keys.ts';
 export * from './config.ts';
 export * from './money-recovery.ts';
+export * from './money-words.ts';
 export * from './decisions.ts';
 export * from './effective.ts';
 export * from './endpoints.ts';

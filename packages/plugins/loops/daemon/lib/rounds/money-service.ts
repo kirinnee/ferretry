@@ -312,10 +312,21 @@ export class MoneyService implements RoundMoney {
           dayStart: day?.startMs ?? 0,
           sentence: decision.sentence,
           at: now,
-          runs: affected.map(each => ({ task: each.task, generation: each.generation, folder: each.config.folder })),
+          runs: affected.map(each => ({
+            task: each.task,
+            generation: each.generation,
+            folder: each.config.folder,
+            ...(each.task === run.task ? { title: facts.title } : {}),
+          })),
           resetsAtMs: day?.endMs ?? now,
           timeZone: zone ?? this.deps.hostTimeZone(),
-          ...(decision.bound === undefined ? {} : { setBy: decision.bound.limit.setBy }),
+          ...(decision.bound === undefined
+            ? {}
+            : {
+                setBy: decision.bound.limit.setBy,
+                usedUsd: decision.bound.usedUsd,
+                limitUsd: decision.bound.limit.value,
+              }),
         },
         affected,
       );
@@ -479,6 +490,7 @@ export class MoneyService implements RoundMoney {
     let allowAvailable = false;
     let sentence = stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`;
     let refusal: MoneySnapshot['refusal'];
+    let leftUsd: number | undefined;
     if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
     else if (stop !== undefined || (run.state !== 'active' && run.reason?.startsWith('budget-used'))) {
       const reading = await this.readMoney(await this.deps.runs.active());
@@ -493,11 +505,21 @@ export class MoneyService implements RoundMoney {
         unknownForMs: 0,
       });
       allowAvailable = preview.kind === 'allow';
+      if (preview.kind === 'allow') leftUsd = preview.leftUsd;
       if (preview.kind !== 'allow') {
-        refusal = preview.refusal;
+        refusal = {
+          ...preview.refusal,
+          ...(preview.bound === undefined
+            ? {}
+            : {
+                setBy: preview.bound.limit.setBy,
+                usedUsd: preview.bound.usedUsd,
+                limitUsd: preview.bound.limit.value,
+              }),
+        };
         sentence = `${preview.sentence}${preview.bound?.limit.setBy === 'spec' ? ` ${SPEC_MONEY_RECOVERY}` : ''}`;
       } else if (stop?.setBy === 'spec')
-        sentence = `May use up to $${amountUsd.toFixed(2)}. Allow the run again on this page, then choose More rounds. What this task used today counts toward it.`;
+        sentence = `May use up to $${leftUsd?.toFixed(2)} more. Press Go on here. What this task used today counts toward the new amount.`;
     }
     return {
       task,
@@ -507,6 +529,7 @@ export class MoneyService implements RoundMoney {
       settingUsd,
       sentence,
       allowAvailable,
+      ...(leftUsd === undefined ? {} : { leftUsd }),
       ...(refusal === undefined ? {} : { refusal }),
     };
   }

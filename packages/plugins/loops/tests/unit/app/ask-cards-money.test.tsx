@@ -22,13 +22,14 @@ const row = (extra: Record<string, unknown> = {}) => ({
   title: 'Sort the pine ledger',
   folder: '/work/pine-ridge',
   state: 'held',
-  sentence: 'Stopped at $3.12 of the $3.00 this run may use.',
+  sentence: 'Used $3.12. The limit for one run is $3.00.',
   hold: { ask: hold },
   money: {
     task: 'F12',
     generation: 1,
     version: 2,
     amountUsd: 5,
+    leftUsd: 5,
     settingUsd: 3,
     allowAvailable: true,
     sentence: 'More money is available.',
@@ -80,7 +81,8 @@ test('R19 day: a reached day limit offers the reset time and no go-on button', a
         [
           row({
             money: { ...row().money, allowAvailable: false },
-            sentence: 'Raise the day limit in Settings, or come back after Friday, 12:00 AM Pacific.',
+            sentence:
+              'The day starts again at midnight. Then press Go on here. Or ask a ferret to raise the limit: you confirm it here in the app.',
           }),
         ],
         { scope: 'project-day' },
@@ -88,24 +90,26 @@ test('R19 day: a reached day limit offers the reset time and no go-on button', a
   });
   const root = await draw(client);
   shown(root);
-  expect(root.textContent).toContain('Raise the day limit in Settings');
+  expect(root.textContent).toContain('ask a ferret to raise the limit');
   expect(root.querySelector('[data-money-go]')).toBeNull();
 });
 
 test('R19 spec: a spec limit gives the new-spec steps and no false allow button', async () => {
-  const sentence =
-    'Approve a new spec with a higher amount, then allow the run again on this page, then choose More rounds. What this task used today counts toward it.';
+  const sentence = 'Used $1.12. The spec allows $1.00.';
   const { client } = fakeClient({
-    [READ]: () => snapshot([row({ money: { ...row().money, allowAvailable: false }, sentence })], { setBy: 'spec' }),
+    [READ]: () =>
+      snapshot([row({ recovery: 'spec', money: { ...row().money, allowAvailable: false }, sentence })], {
+        setBy: 'spec',
+      }),
   });
   const root = await draw(client);
   shown(root);
-  expect(root.textContent).toContain('Approve a new spec with a higher amount');
+  expect(root.textContent).toContain('Approve it with a higher amount.');
   expect(root.querySelector('[data-money-go]')).toBeNull();
   expect(root.querySelector('[data-money-choice="new-spec"]')).not.toBeNull();
 });
 
-test('R19 unknown: unread spend offers Try again, which rereads without a write', async () => {
+test('R19 unknown: unread spend offers Read again, which rereads without a write', async () => {
   const { client, calls } = fakeClient({
     [READ]: () =>
       snapshot(
@@ -132,9 +136,9 @@ test('R19 half done: a refused second call keeps money allowed and retries only 
   const root = await draw(client);
   shown(root);
   await press(root, '[data-money-go="F12"]');
-  expect(root.textContent).toContain('More money is allowed');
+  expect(root.textContent).toContain('The money is allowed');
   expect(root.textContent).toContain('An open wait must be settled.');
-  expect(root.querySelector('[data-money-go="F12"]')?.textContent).toContain('More rounds');
+  expect(root.querySelector('[data-money-go="F12"]')?.textContent).toContain('Start the rounds again');
   await press(root, '[data-money-go="F12"]');
   expect(sent(ALLOW)).toHaveLength(1);
   expect(sent(HOLD)).toHaveLength(2);
@@ -240,7 +244,7 @@ test('R19 unreadable after allowance: saved outcome and words survive a failed r
   shown(root);
   await typeInto(root, '[data-money-words="F12"]', 'keep the pine notes');
   await press(root, '[data-money-go="F12"]');
-  expect(root.textContent).toContain('More money is allowed');
+  expect(root.textContent).toContain('The money is allowed');
   expect(root.textContent).toContain('keep the pine notes');
   expect(root.textContent).toContain('The task could not be read.');
 });

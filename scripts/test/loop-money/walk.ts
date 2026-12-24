@@ -9,6 +9,7 @@ import { MoneyService } from '../../../packages/plugins/loops/daemon/lib/rounds/
 import type { PluginClient } from '../../../packages/core/kernel/manifest/index.ts';
 import { MoneyRecoverySchema } from '../../../packages/plugins/loops/contract/money-recovery.ts';
 import { continueMoneyRun, moneyPress } from '../../../packages/plugins/loops/app/lib/money-recovery.ts';
+import { leaveMoneyStopped, moneySnoozeAt } from '../../../packages/plugins/loops/app/lib/money-snooze.ts';
 import { moneyDaemon, TALK_FERRET, WITNESS_LEAD } from './daemon.ts';
 
 const until = async <T>(read: () => Promise<T | undefined>, what: string): Promise<T> => {
@@ -80,11 +81,26 @@ async function main() {
         }, 'the ordinary background Usage reading before another start');
       const projectLimit = async (usd: number) => {
         const path = 'loop-projects/unfiled.yaml';
+        const previous = (await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay;
         const before = await ok('GET', `/v1/config/file?path=${encodeURIComponent(path)}`);
         await ok('PUT', '/v1/config/file', { path, text: `usdPerDay: ${usd}\n`, etag: before.etag });
         const status = await ok('GET', '/v1/config/status');
         const pending = (status.pending ?? []).find((row: { path: string }) => row.path === path);
+        if (usd > previous) {
+          assert(pending, 'raising the temporary project day limit must be held');
+          assert.equal(
+            (await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay,
+            previous,
+            'the effective day limit must stay at its old amount before confirm',
+          );
+        }
+        // Existing config confirmation accepts the temporary admin token. This is not a person/passkey proof.
         if (pending !== undefined) await ok('POST', '/v1/config/confirm', { path, etag: pending.etag });
+        assert.equal((await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay, usd);
+        if (usd > previous)
+          console.log(
+            `   Project day raise $${previous} -> $${usd}: HELD at the old amount, then effective; confirmed at the machine, not by passkey.`,
+          );
       };
       await w.confirmLogin();
       console.log('1. Real daemon, temporary home, offline fake model priced at $1 per million input tokens.');
@@ -292,7 +308,7 @@ async function main() {
         async () => (await w.items()).find(row => row.why.includes('$1.12 of the $1.00')),
         'the owner money item',
       );
-      assert(item.why.includes('This task has used $1.12 of the $1.00 its spec allows.'), item.why);
+      assert(item.why.includes('Used $1.12. The spec allows $1.00.'), item.why);
       assert(item.context.includes(w.work()));
       console.log(`4. A${item.id}: ${item.why} Builder AND helper stopped; saved file is unchanged.`);
       assert.notEqual(
@@ -314,6 +330,23 @@ async function main() {
       assert(resumed.status >= 400 && /money|\$1.12/u.test(resumed.text), resumed.text);
       console.log(
         '5. Restart repaired a missing member stamp before the listener served; the immediate resume is still refused.',
+      );
+      const askId = `A${item.id}`;
+      const snoozeUntil = moneySnoozeAt(Date.now());
+      await leaveMoneyStopped(cardClient, askId, snoozeUntil, 'walk-leave-stopped');
+      const parked = await person('GET', `/v1/agenda/asks/${askId}`);
+      assert.equal(parked.state, 'open');
+      assert.equal(parked.waiting, 'snoozed');
+      assert.equal(parked.snoozedUntil, new Date(snoozeUntil).toISOString());
+      assert.equal((await w.items()).length, 1);
+      assert.equal((await ferret(builder)).state, 'stopped');
+      await person('POST', '/v1/machine/agenda', { action: 'unsnooze', id: askId });
+      const returned = await person('GET', `/v1/agenda/asks/${askId}`);
+      assert.equal(returned.raiseKey, parked.raiseKey);
+      assert.equal(returned.state, 'open');
+      assert.notEqual(returned.waiting, 'snoozed');
+      console.log(
+        '   Leave it stopped uses the same Agenda snooze at 9 AM: one open item, no launch or allowance. The existing unsnooze returns that same item.',
       );
       for (const phase of [
         { version: 2, amount: 2, limit: 1.6, spend: 550_000 },
@@ -344,6 +377,8 @@ async function main() {
             ? current
             : undefined;
         }, 'the item to offer its real paired-device recovery after Usage has reread the restarted home');
+        if (phase.version === 2)
+          assert.equal(choice.money?.leftUsd, 0.88, 'the item must report the true new-run capacity');
         const press = moneyPress(choice, 'Keep the invented work and start the approved generation.');
         assert.equal(
           await continueMoneyRun(cardClient, press, async () => {
@@ -393,7 +428,7 @@ async function main() {
           'the distinct stop item',
         );
         if (phase.version === 2) {
-          const shared = (await w.items()).find(row => row.why.includes('this project may use a day'));
+          const shared = (await w.items()).find(row => row.why.includes('This project used'));
           assert(
             shared?.context.includes(task) && shared.context.includes(witness),
             'one project item must name both affected runs',

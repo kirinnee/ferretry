@@ -9,6 +9,7 @@ import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import {
   ROUNDS_STOPS,
+  MONEY_CHANGE_USUAL,
   roundsStops,
   type RoundMoneyAllowance,
   type BoardResult,
@@ -131,8 +132,7 @@ export function ApproveSpec({
       {lift ? (
         <p className="fy-work-approve__note">
           The spec asks for ${money.requestedUsd?.toFixed(2)}, more than the usual ${money.settingUsd.toFixed(2)}:
-          confirm with your passkey. The day limits still apply. Raise the usual amount in Settings and you are not
-          asked each time.
+          confirm with your passkey. The day limits still apply. {MONEY_CHANGE_USUAL}
         </p>
       ) : null}
       {money === undefined && note === undefined ? null : (

@@ -32,7 +32,7 @@ test('R18/F3: a spec stop remembers its source and names the task day, not a new
   const w = await specWorld();
   expect((await w.store.stops())[0]).toMatchObject({
     setBy: 'spec',
-    sentence: 'This task has used $1.12 of the $1.00 its spec allows.',
+    sentence: 'Used $1.12. The spec allows $1.00.',
   });
 });
 
@@ -47,7 +47,7 @@ test('R18: the old spec offers a new spec first; a lead’s new approval alone n
   });
   expect(answer.allow).toBe(false);
   if (answer.allow) throw new Error('must refuse');
-  expect(answer.sentence).toContain('Approve a new spec with a higher amount, then allow the run again');
+  expect(answer.sentence).toContain('Come back here and press Go on.');
   expect(answer.sentence).not.toContain('Allow more money');
   const nextFacts = w.newer();
   expect(await w.money.snapshot('F12')).toMatchObject({ allowAvailable: true });
@@ -92,7 +92,7 @@ test('R18: the old spec offers a new spec first; a lead’s new approval alone n
   expect((await w.money.check(next, false)).kind).toBe('allow');
   w.spends.set('next-builder', { ...spend, cost: { usdMicros: 880_000, unpricedCalls: 0 } });
   const decision = await w.money.check(next, false);
-  expect(decision).toMatchObject({ kind: 'stop', sentence: 'This task has used $2.00 of the $2.00 its spec allows.' });
+  expect(decision).toMatchObject({ kind: 'stop', sentence: 'Used $2.00. The spec allows $2.00.' });
 });
 
 test('S6: a timed-out member settlement stays single until its underlying work ends; then it may retry', async () => {
