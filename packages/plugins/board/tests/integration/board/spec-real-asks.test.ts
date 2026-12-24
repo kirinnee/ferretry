@@ -92,6 +92,7 @@ const rigged = async (
     id: TaskId;
     askedBy: 'person' | 'agent';
     owner?: string;
+    assignee?: string;
     waitsOn?: readonly TaskId[];
     done?: boolean;
   }[],
@@ -112,6 +113,7 @@ const rigged = async (
         id: task.id,
         askedBy: task.askedBy,
         ...(task.owner === undefined ? {} : { owner: task.owner }),
+        ...(task.assignee === undefined ? {} : { assignee: task.assignee }),
         ...(task.waitsOn === undefined
           ? {}
           : { dependsOn: task.waitsOn.map(on => ({ task: { id: on }, until: 'done-after' })) as never }),
@@ -743,6 +745,64 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(told).toHaveLength(1);
     expect(told[0]?.text).toBe('The owner approved the spec of &F70 (version 1): go on with it.');
   });
+
+  /** EVERYTHING Asks was told to deliver, unfiltered: to whom, and the exact words. */
+  const wholeOutbox = async () => {
+    const read = await rig
+      .db()
+      .read<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'deliver' ORDER BY rowid");
+    if (!read.ok) throw new Error('the outbox could not be read');
+    return read.value.map(row => {
+      const sent = JSON.parse(row.payload) as { ferret: string; text: string };
+      return { ferret: sent.ferret, text: sent.text };
+    });
+  };
+
+  // lizzette's condition for `board` among the tellers (PR 4744): the board tells the ONE lead of the ONE task the owner answered,
+  // that one sentence, and nobody and nothing else. The outbox is read whole: a line to another ferret, to a helper or to a parent, or an
+  // extra line with other words (even one that names no task), cannot be filtered away unseen. The tests of this file share one Asks
+  // database, so "whole" is everything written since this test began (the outbox only grows: what stood before it is checked unchanged).
+  const WHOLE = [
+    {
+      choice: 'approve',
+      first: 81,
+      text: 'The owner approved the spec of &F81 (version 1): go on with it.',
+      words: undefined,
+    },
+    {
+      choice: 'change',
+      first: 85,
+      text: 'The owner wants changes to the spec of &F85 (version 1): make the lid round. Write a new version.',
+      words: 'make the lid round',
+    },
+    {
+      choice: 'not-now',
+      first: 89,
+      text: 'The owner parked &F89 for now: do not go on with it until the owner asks for it.',
+      words: undefined,
+    },
+  ] as const;
+  for (const each of WHOLE) {
+    test(`the whole outbox after ${each.choice}: exactly one row, to that task's own lead, with that exact sentence (bystanders with their own lead and helper hear nothing)`, async () => {
+      const older = await wholeOutbox();
+      const [target, bystander, helped] = [id(each.first), id(each.first + 1), id(each.first + 2)];
+      const set = await rigged([
+        { id: target, askedBy: 'person', owner: `lead-${each.first}`, assignee: `helper-${each.first}` },
+        { id: bystander, askedBy: 'person', owner: `lead-${each.first + 1}` },
+        { id: helped, askedBy: 'person', owner: `lead-${each.first + 2}`, assignee: `helper-${each.first + 2}` },
+      ]);
+      for (const task of [target, bystander, helped]) await set.wiring.service.write(task, { markdown: spec() }, OWNER);
+      expect(await wholeOutbox()).toEqual(older);
+
+      await set.reply(await set.agendaOf(`board.spec:${target}:v1`), each.choice, each.words);
+      await set.drain();
+      await set.drain();
+
+      const now = await wholeOutbox();
+      expect(now.slice(0, older.length)).toEqual(older);
+      expect(now.slice(older.length)).toEqual([{ ferret: `lead-${each.first}`, text: each.text }]);
+    });
+  }
 
   test('a yes that leaves the task blocked names only what is still open (one dependency done long ago, one not)', async () => {
     const set = await rigged([
