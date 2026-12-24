@@ -107,7 +107,8 @@ const writes = async (page: Page, prefix: string): Promise<number> =>
   );
 
 describe('Settings forms: one save model, said out loud', () => {
-  it('Security: typing a value and leaving the field writes nothing; Save lands, and the saved value is read back after a reload; a locked switch stays locked and says why', async () => {
+  // Every case opens its OWN context and page (`open`), and the fake machine lives in that context's localStorage, so no case reads what another writes: their waits run beside each other.
+  it.concurrent('Security: typing a value and leaving the field writes nothing; Save lands, and the saved value is read back after a reload; a locked switch stays locked and says why', async () => {
     const { page, close } = await open(1_280, 1_000, 'access', 'security');
     try {
       const input = page.locator('[data-security-input="deviceKeyRotationDays"]');
@@ -154,7 +155,7 @@ describe('Settings forms: one save model, said out loud', () => {
   } as const;
   for (const [key, type] of Object.entries(TYPED)) {
     const [plugin, tab] = key.split('/') as [string, string];
-    it(`390: ${key}: Back with an unsaved change asks first; Stay keeps it; Leave leaves`, async () => {
+    it.concurrent(`390: ${key}: Back with an unsaved change asks first; Stay keeps it; Leave leaves`, async () => {
       const { page, close } = await open(390, 844, plugin, tab);
       try {
         await page.locator('[data-setting-savebar]').first().waitFor();
@@ -184,7 +185,7 @@ describe('Settings forms: one save model, said out loud', () => {
       'mode: headless\nproxy:\n  url: http://old-proxy.example.test:3128\n  username: ${secret:PROXY_USER}\n  password: ${secret:PROXY_PASSWORD}\n',
     'fyFake.secrets': JSON.stringify(['PROXY_USER', 'PROXY_PASSWORD']),
   } as const;
-  it('1280: Browser proxy: replacing a stored password is refused up front, and a URL-only change saves once and keeps its result', async () => {
+  it.concurrent('1280: Browser proxy: replacing a stored password is refused up front, and a URL-only change saves once and keeps its result', async () => {
     const { page, close } = await open(1_280, 1_000, 'browsers', 'browser', SAVED_PROXY);
     try {
       await page.locator('[data-browser-proxy-current]').waitFor();

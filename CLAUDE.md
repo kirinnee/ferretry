@@ -155,6 +155,9 @@ one click behaviour. The authoring and implementation contract is
 [docs/reference-standard.md](docs/reference-standard.md) — implement against that document, and
 extend the grammar there rather than adding a second one.
 
+A computer's first page (`/d/<daemon>`) is laid out by the app and filled by plugins through five `home.*` places; what each holds, and
+the rules for a line in "Needs you", are [docs/home-page.md](docs/home-page.md).
+
 A fenced `fy-render` block renders an illustration inline in an assistant's own chat message (and in a
 closed top-level block of a ferret's queued message). The chat reads a message as Durian hypermedia
 (`HypermediaProse`), and `fy-render` is one of its fences, drawn only where a surface lends the fence

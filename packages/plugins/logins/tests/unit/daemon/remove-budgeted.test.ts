@@ -1,8 +1,6 @@
 /**
- * Removing a BUDGETED login end to end through the host's real config port. Removing the login lifts its budget, which
- * the kernel's judge lets in for the owner (or a confirmed step-up) and holds for a caller it governs. Logins removes
- * with `refuseIfHeld`, so the owner removes in ONE step and a governed caller is refused with the budget-first sentence
- * — file untouched, nothing held, the judge asked once. The held rule lives in the kernel only; this proves the wiring.
+ * Removing a login whose file carries a `budget` end to end through the host's real config port. That limit is measured by nobody (Usage reads
+ * config/usage.yaml only), so taking it out loosens nothing: the login is removed in ONE step for any caller and the judge is never asked.
  */
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { describe, expect, test } from 'bun:test';
@@ -12,9 +10,6 @@ import { owner, standInAdmission, testHost } from '@ferretry/kernel/testing';
 import { LoginsUsedBy } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import { emptyVault } from '../../support/fake-vault.ts';
-
-const BUDGET_FIRST =
-  'This login has a budget, so it was not removed: first drop its budget (you confirm that), then remove the login.';
 
 const runtimes = implementDaemon(
   definePlugin({
@@ -48,45 +43,22 @@ async function world(verdict: 'apply' | 'hold', files: Record<string, unknown>) 
   return { host, asked };
 }
 
-describe('removing a budgeted login', () => {
-  test('the owner (the judge lets the loosening in) removes it in ONE step: applied, gone, nothing held', async () => {
-    const { host, asked } = await world('apply', { work: budgeted });
-    try {
-      const staged = await host.request('POST', '/v1/logins/changes', { body: { kind: 'login.remove', id: 'work' } });
-      expect(staged.status).toBe(200);
-      const applied = await host.request('POST', `/v1/logins/changes/${staged.json<{ id: string }>().id}/apply`);
-      expect(applied.status).toBe(200);
-      expect(applied.json<{ outcome: string }>().outcome).toBe('applied');
-      expect(await host.request('GET', '/v1/logins').then(r => r.body)).not.toContain('"work"');
-      expect(asked).toHaveLength(1);
-      expect(asked[0]).toMatchObject({ plugin: 'logins', removal: true });
-    } finally {
-      await host.stop();
-    }
-  });
-
-  test('a governed caller (the judge holds it) is refused with the budget-first sentence: login in effect, nothing held, judge asked once', async () => {
-    const { host, asked } = await world('hold', { work: budgeted });
-    try {
-      const staged = await host.request('POST', '/v1/logins/changes', { body: { kind: 'login.remove', id: 'work' } });
-      expect(staged.status).toBe(200);
-      const applied = await host.request('POST', `/v1/logins/changes/${staged.json<{ id: string }>().id}/apply`);
-      expect(applied.status).toBe(409);
-      expect(applied.json<{ code: string; error: string }>()).toMatchObject({
-        code: 'login_change_refused',
-        error: BUDGET_FIRST,
-      });
-      expect(await host.request('GET', '/v1/logins').then(r => r.body)).toContain('"work"');
-      expect(asked).toHaveLength(1);
-      // Nothing was held: the next change gets the next handle and the login can still be edited.
-      const next = await host.request('POST', '/v1/logins/changes', {
-        body: { kind: 'login.label', id: 'work', label: 'Work' },
-      });
-      expect(next.status).toBe(200);
-    } finally {
-      await host.stop();
-    }
-  });
+describe('removing a login whose file carries a limit', () => {
+  for (const verdict of ['apply', 'hold'] as const)
+    test(`a login whose file carries a limit nothing measures is removed in ONE step whatever the judge would say (${verdict}): applied, gone, the judge never asked`, async () => {
+      const { host, asked } = await world(verdict, { work: budgeted });
+      try {
+        const staged = await host.request('POST', '/v1/logins/changes', { body: { kind: 'login.remove', id: 'work' } });
+        expect(staged.status).toBe(200);
+        const applied = await host.request('POST', `/v1/logins/changes/${staged.json<{ id: string }>().id}/apply`);
+        expect(applied.status).toBe(200);
+        expect(applied.json<{ outcome: string }>().outcome).toBe('applied');
+        expect(await host.request('GET', '/v1/logins').then(r => r.body)).not.toContain('"work"');
+        expect(asked).toEqual([]);
+      } finally {
+        await host.stop();
+      }
+    });
 
   test('an unbudgeted login is removed without the judge being asked, whoever asks', async () => {
     const { host, asked } = await world('hold', { home: plain });

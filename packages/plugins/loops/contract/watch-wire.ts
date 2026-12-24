@@ -9,7 +9,7 @@ import { defineConfig } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { settingsLoosens } from './loosens.ts';
-import { type WatchSpec, WatchSpecSchema } from './watch/index.ts';
+import { type WatchSpec, WatchSpecSchema } from './watch/spec.ts';
 
 /** `owner/repo` or `owner/repo#12`: GitHub's own name rules (an owner of 1-39 letters, digits or `-`; a repo of 1-100). */
 const GITHUB_TARGET = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}(?:#[1-9][0-9]{0,8})?$/u;
@@ -63,6 +63,14 @@ export type WatchStartRequest = z.infer<typeof WatchStartRequestSchema>;
 export const WatchApproveRequestSchema = z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u) });
 export type WatchApproveRequest = z.infer<typeof WatchApproveRequestSchema>;
 
+/** What a stop may name: the digest of the start the owner was shown, so a card that is out of date stops nothing. */
+export const WatchStopRequestSchema = z.strictObject({
+  digest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
+});
+
 export const WATCH_STATES = ['active', 'stopped', 'ended'] as const;
 export type WatchState = (typeof WATCH_STATES)[number];
 
@@ -96,8 +104,10 @@ export const WatchRowSchema = z.strictObject({
   state: z.enum(WATCH_STATES),
   /** `approved` is the only state a probe runs in. */
   approval: z.enum(['approved', 'pending']),
-  /** The sha-256 of the stored spec: what `approve` must name. */
+  /** The sha-256 binding the spec, the lead, the lead's folder and this start of the watch: what `approve` must name. */
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  /** The folder the lead's probes run in, which the approval is bound to; absent when it cannot be read. */
+  folder: z.string().optional(),
   lead: z.string().min(1),
   creator: z.string().min(1),
   spec: WatchSpecSchema,

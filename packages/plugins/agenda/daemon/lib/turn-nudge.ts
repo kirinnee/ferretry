@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract/v2';
+import { ANSWER_ON_ITEM, ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract/v2';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 
 /**
@@ -49,9 +49,10 @@ export interface FinishedTurn {
 
 /**
  * A tool call that raises, edits, answers or notifies: a shell command running `agenda add` / `edit` / `answer` /
- * `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
+ * `topic agenda new` / `put` / `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
  */
-const RAISING_COMMAND = /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|notify)\b/u;
+const RAISING_COMMAND =
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|notify)\b/u;
 const RAISING_TOOL = /(?:^|_)ask_owner$|^AskUserQuestion$/u;
 
 export const raisesAgendaItem = (event: TranscriptEvent): boolean => {
@@ -61,12 +62,13 @@ export const raisesAgendaItem = (event: TranscriptEvent): boolean => {
   return RAISING_COMMAND.test(JSON.stringify(event.call.input));
 };
 
-/** A command that answers, rests, edits, closes or surfaces the item: `agenda answer|rest|edit|done|dismiss|surface` naming it. */
+/** A command that answers, rests, edits, closes or surfaces the item: `agenda answer|rest|edit|done|dismiss|surface` or `topic agenda put` naming it. */
 const handles = (event: TranscriptEvent, id: string): boolean =>
   event.kind === 'tool-call' &&
-  new RegExp(`\\b(?:attention|agenda)\\W+(?:answer|rest|edit|done|dismiss|surface)\\b.{0,400}?\\b!?${id}\\b`, 'u').test(
-    JSON.stringify(event.call.input),
-  );
+  new RegExp(
+    `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
+    'u',
+  ).test(JSON.stringify(event.call.input));
 
 /** The items an owner chat message was about: the opener the daemon words for one, `[re ^A5 «title», ^A7 «title»] …`. */
 const discussedIn = (opener: string): string[] => {
@@ -168,7 +170,7 @@ export function discussionNudgeMessage(ids: readonly string[], binary: string): 
   const named = ids.map(id => `${ASK_REFERENCE_SIGIL}${id}`).join(', ');
   const first = ids[0] as string;
   const off = ids.length === 1 ? 'it rests, waiting on you' : 'they rest, waiting on you';
-  return `${AGENDA_NUDGE_MARK} Owner replied about ${named}; ${off}. Answer on it: \`${binary} agenda answer ${first} "<text>"\` (back on their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
+  return `${AGENDA_NUDGE_MARK} Owner replied about ${named}; ${off}. Rewrite it and answer in it: \`${binary} agenda show ${first} --yaml\`, then \`${binary} agenda put ${first} --file f\` ${ANSWER_ON_ITEM} (back on their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
 }
 
 /** How long after a turn ends the transcript is read: the pane shows the end before the last words reach the file (as v4). */

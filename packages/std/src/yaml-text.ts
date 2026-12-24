@@ -34,6 +34,12 @@ import {
 } from 'yaml';
 
 /**
+ * A text as a YAML key or plain value, quoted when it would not read back as the same string (`001`, `0x10`, `1e5`, `true`, `null`):
+ * the library decides, never a list of ours.
+ */
+export const yamlKey = (text: string): string => stringify(text).trimEnd();
+
+/**
  * The `yaml` library has two environment switches that print what it parses: `LOG_TOKENS` prints every token of a
  * parsed text and `LOG_STREAM` dumps every token the composer sees, and a configuration text may carry a credential.
  * They are read at parse time, so every entry point (`fy`, `fyd`, the converter) calls this before anything is parsed.

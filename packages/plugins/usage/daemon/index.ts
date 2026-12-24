@@ -730,7 +730,13 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
-        'logins.changed': () => inner.invalidate(),
+        'logins.changed': ({ loginId, change }) => {
+          inner.invalidate();
+          quota.keysChanged();
+          // Its quota is known before anybody looks or works on it (docs/provider-quotas.md).
+          if (change === 'added') void quota.readAdded(loginId);
+        },
+        'vault.secrets-changed': () => void quota.readNewKeys(),
         // A ferret stopped while idle starts no `turn.ended`, so the index would wait for the 15 minute backstop to take its row: its
         // end is the signal. A revive (state not stopped, row held) is owed a pass too, to drop the old row.
         'ferrets.changed': change => ingestion.ferretChanged(change.ferret, change.state === 'stopped'),

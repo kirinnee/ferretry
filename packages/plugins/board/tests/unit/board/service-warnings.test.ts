@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { CardActionRequestSchema, CardCreateRequestSchema, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import { type BoardCaller, BoardService } from '../../../daemon/lib/board/index.ts';
-import { boardTask, FakeFocus, FakeParents, FakeProjects, MemoryBoardStore, world } from './support.ts';
+import { AGENT_ASK, boardTask, FakeFocus, FakeParents, FakeProjects, MemoryBoardStore, world } from './support.ts';
 
 /** A write that lands is never failed by what follows it: the announcement, the focus, the adoption each say so and go on. */
 const ferret = (name: string): BoardCaller => ({ kind: 'ferret', ferret: name });
@@ -14,7 +14,7 @@ const DIRECTORY = {
 };
 
 /** A task the lead holds that nobody triaged: claiming it takes the quick path, which moves its lane. */
-const untriaged = () => boardTask({ owner: 'lead' });
+const untriaged = () => boardTask({ owner: 'lead', ask: AGENT_ASK });
 
 /** One the lead already triaged, waiting for a worker: claiming it only assigns it. */
 const ready = () => boardTask({ owner: 'lead', assignee: null, laneId: 'ready' });

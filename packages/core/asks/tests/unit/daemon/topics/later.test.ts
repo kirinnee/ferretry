@@ -19,7 +19,7 @@ beforeAll(async () => {
     publish: { changed: () => undefined },
     activity: () => 'unavailable',
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 
@@ -90,7 +90,7 @@ describe('a later reply', () => {
     expect(jsonBody(again)).toEqual(jsonBody(first));
   });
 
-  test('a later that does not fit the round is still refused, with no time or with one', async () => {
+  test('a later fits a round of any type (the owner, 2026-12-23): it parks a got-it round too', async () => {
     const topic = jsonBody(
       await send('POST', '/v1/topics', { topic: { title: 'T', premise: 'P', context: '', tabs: [] } }),
     ) as { id: string };
@@ -107,6 +107,6 @@ describe('a later reply', () => {
     ) as { id: string; etag: string };
     expect(
       (await send('POST', `/v1/agendas/${made.id}/answer`, { etag: made.etag, reply: { type: 'later' } })).status,
-    ).toBe(400);
+    ).toBe(200);
   });
 });

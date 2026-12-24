@@ -8,6 +8,7 @@ import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } 
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { descriptionTextTarget } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
@@ -63,6 +64,12 @@ const posts = (table: ReturnType<typeof tableOf>) =>
 const open = async (table: ReturnType<typeof tableOf>, id = 'A1', onBack: () => void = () => {}) => {
   mounted = await mountShell(<AskPage ask={id} onBack={onBack} runtime={table.runtime} />);
   return mounted.container;
+};
+
+/** Opens the "…" menu on top of the page and presses one of its items. */
+const fromMenu = async (root: ParentNode, text: string): Promise<void> => {
+  await click(root, '[data-ask-more]');
+  await click(document.body, { text });
 };
 
 const labels = (root: ParentNode): string[] =>
@@ -159,8 +166,15 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'answered' });
     const root = await open(tableOf(world));
-    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('answered');
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Answered');
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
+  });
+
+  it('says Approved for an ask its writer closed with the owner’s yes, never Dismissed', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved');
   });
 });
 
@@ -171,13 +185,21 @@ describe('answering an ask', () => {
     return tableOf(world);
   };
 
-  it('offers the answers its kind offers, with the primary one marked', async () => {
+  it('offers the answers its kind offers, all the same, with the clock and "…" on top and no row under them', async () => {
     const root = await open(setup({ type: 'yesno' }));
     expect(labels(root)).toEqual(['Yes', 'No']);
-    expect(root.querySelector('.fy-ask-page__answers button[data-primary]')?.textContent).toBe('Yes');
-    expect([...root.querySelectorAll('.fy-ask-page__tools button')].map(b => b.textContent)).toEqual([
+    expect(root.querySelector('[data-primary]')).toBeNull();
+    expect(root.querySelector('.fy-ask-page__tools')).toBeNull();
+    expect(root.querySelector('.fy-ask-head [data-ask-later]')).not.toBeNull();
+    expect(root.querySelector('.fy-ask-head [data-ask-more]')).not.toBeNull();
+    await click(root, '[data-ask-more]');
+    expect([...document.body.querySelectorAll('[role="menu"] button')].map(b => b.textContent)).toEqual([
       'Skip',
-      'Later',
+      'Later: 1 hour',
+      'Later: 4 hours',
+      'Later: Tomorrow 9 AM',
+      'Later: my own time…',
+      'Copy link',
       'Not needed',
     ]);
   });
@@ -186,7 +208,7 @@ describe('answering an ask', () => {
     const root = await open(setup({ type: 'choice' }));
     expect(labels(root)).toEqual([]);
     expect(root.querySelector('textarea')).toBeNull();
-    expect(root.querySelector('.fy-ask-page__tools')).not.toBeNull();
+    expect(root.querySelector('[data-ask-more]')).not.toBeNull();
   });
 
   it('offers one button per option for a choice', async () => {
@@ -194,19 +216,41 @@ describe('answering an ask', () => {
     expect(labels(root)).toEqual(['Red', 'Blue']);
   });
 
+  it('offers a held change only Open in Settings, never Allow or Refuse, and keeps Skip, Later and Not needed', async () => {
+    const options = [{ label: 'Allow' }, { label: 'Refuse' }];
+    const held = await open(
+      setup({ type: 'choice', options, raiser: 'kernel', raiseKey: 'config-held:0a1b2c' } as never),
+    );
+    expect(labels(held)).toEqual(['Open in Settings']);
+    await click(held, '[data-ask-more]');
+    const menu = [...document.body.querySelectorAll('[role="menu"] button')].map(b => b.textContent);
+    expect(menu).toEqual(expect.arrayContaining(['Skip', 'Later: 1 hour', 'Not needed']));
+  });
+
+  it('keeps Allow and Refuse on a choice that only looks like a held change', async () => {
+    const options = [{ label: 'Allow' }, { label: 'Refuse' }];
+    const other = await open(setup({ type: 'choice', options, title: 'Held change to x.yaml' } as never));
+    expect(labels(other)).toEqual(['Allow', 'Refuse']);
+  });
+
   it('sends an answer once through the machine’s answer route, and says Sent', async () => {
     const table = setup({ from: 'ferret-1' });
-    const root = await open(table);
+    let left = 0;
+    const root = await open(table, 'A1', () => {
+      left += 1;
+    });
     await click(root, { text: 'Done' });
+    // The machine has it: the page leaves by itself, and what it says goes to the place it returns to.
+    expect(left).toBe(1);
     expect(posts(table)).toHaveLength(1);
     expect(posts(table)[0]?.params).toEqual({ ferretId: 'ferret-1' });
     expect(posts(table)[0]?.body).toEqual({ action: 'resolve', id: 'A1', askVersion: 1 });
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
     expect(root.querySelector('[data-ask-refused]')).toBeNull();
-    // Once sent, the buttons are held so it cannot be sent twice. Skip stays: it sends nothing and only goes on.
+    // Once sent, the buttons are held so it cannot be sent twice.
     expect(posts(table)).toHaveLength(1);
     const able = [...root.querySelectorAll<HTMLButtonElement>('[data-ask-answer] button')].filter(b => !b.disabled);
-    expect(able.map(b => b.textContent)).toEqual(['Skip']);
+    expect(able.map(b => b.textContent)).toEqual([]);
   });
 
   it('sends a machine’s own ask to the machine’s route', async () => {
@@ -304,16 +348,77 @@ describe('answering an ask', () => {
     });
   });
 
-  it('snoozes until a time ahead from the one Later menu', async () => {
+  it('snoozes until a time ahead from Later in the "…" menu', async () => {
     const snoozed = setup({ from: 'ferret-1' });
     const root = await open(snoozed);
     const before = Date.now();
-    await click(root, { text: 'Later' });
-    await click(document.body, { text: 'In 4 hours' });
+    await fromMenu(root, 'Later: 4 hours');
     const body = posts(snoozed)[0]?.body as { action: string; id: string; until: string };
     expect([body.action, body.id]).toEqual(['snooze', 'A1']);
     expect(Date.parse(body.until) - before).toBeGreaterThanOrEqual(4 * 3_600_000 - 1_000);
     expect(Date.parse(body.until) - before).toBeLessThan(4 * 3_600_000 + 60_000);
+  });
+
+  it('the clock is one press: Later at 9 AM tomorrow, sent at once, with Change and Undo that go on the page', async () => {
+    const table = setup({ from: 'ferret-1' });
+    let left = 0;
+    const root = await open(table, 'A1', () => {
+      left += 1;
+    });
+    const before = Date.now();
+    await click(root, '[data-ask-later]');
+    const body = posts(table)[0]?.body as { action: string; until: string };
+    expect(body.action).toBe('snooze');
+    const until = new Date(body.until);
+    expect(until.getHours()).toBe(9);
+    expect(until.getTime()).toBeGreaterThan(before);
+    expect(until.getTime() - before).toBeLessThan(48 * 3_600_000);
+    // The page stays, and says when it is back.
+    expect(left).toBe(0);
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toMatch(
+      /^Back at 9:00 AM (tomorrow|today).*Change.*Undo/u,
+    );
+    await click(root, '[data-ask-undo]');
+    expect(posts(table).map(each => (each.body as { action: string }).action)[1]).toBe('unsnooze');
+    expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
+    // Change is one more snooze.
+    await click(root, '[data-ask-later]');
+    await click(root, '[data-ask-change]');
+    await click(root, { text: '1 hour' });
+    expect(posts(table).map(each => (each.body as { action: string }).action)[3]).toBe('snooze');
+    expect(posts(table)).toHaveLength(4);
+  });
+
+  it('says "Back at" only after a definite yes: a Later nobody knows about keeps the page, with its sentence', async () => {
+    const table = setup({ from: 'ferret-1' });
+    table.world.daemon.answer = { status: 409, code: 'outcome_unknown', message: 'maybe' };
+    let left = 0;
+    const root = await open(table, 'A1', () => {
+      left += 1;
+    });
+    await click(root, '[data-ask-later]');
+    expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
+    expect(root.querySelector('[data-ask-later-note]')?.textContent).toContain('Not sure');
+    // An answer nobody knows about does not take the owner away either.
+    await click(root, { text: 'Done' });
+    expect(left).toBe(0);
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toContain('may already have had it');
+  });
+
+  it('"Why" stands under the pick: directly under a short row, naming it, and inside its button in a list', async () => {
+    const row = await open(setup({ type: 'yesno', recommendation: 'Yes — it is cheaper.' }));
+    expect(row.querySelector('[data-ask-recommend]')?.textContent).toBe('Yes, because it is cheaper');
+    expect(row.querySelector('.fy-ask-page__answers [data-ask-recommend]')).toBeNull();
+    const list = await open(
+      setup({
+        type: 'choice',
+        options: [{ label: 'Blue', description: 'A calm colour.' }, { label: 'Red' }],
+        recommendation: 'Blue — it reads best.',
+      }),
+    );
+    expect(list.querySelector('.fy-ask-page__answers button[data-recommended] [data-ask-recommend]')?.textContent).toBe(
+      'it reads best.',
+    );
   });
 
   it('reads the ask again after an answer is given', async () => {
@@ -354,6 +459,96 @@ it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret s
   expect(mounted.container.querySelector('.fy-ask-page__meta')).toBeNull();
 });
 
+it('keeps the ordinary Approve and Reject beside Accounts’ informational link-again card', async () => {
+  const world = askWorld();
+  world.daemon.asks.A1 = full(1, {
+    type: 'permission',
+    raiser: 'accounts',
+    raiseKey: 'accounts.identity-relink:s1:id1:2026-12-23T00:00:00.000Z',
+  } as never);
+  const table = tableOf(world);
+  const drawn: Record<string, unknown>[] = [];
+  mounted = await mount(
+    <ShellContext.Provider value={shellWithInputOwner(drawn, 'accounts', 'ask:sign-in-approval')}>
+      <RouterProvider>
+        <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+      </RouterProvider>
+    </ShellContext.Provider>,
+  );
+  await spin();
+  expect(mounted.container.querySelector('[data-probe-input-form]')).not.toBeNull();
+  expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
+});
+
+describe('Loops’ cards on the page', () => {
+  const loopsAsk = (over: Record<string, unknown> = {}) =>
+    full(1, {
+      type: 'task',
+      raiser: 'loops',
+      from: undefined,
+      about: { kind: 'task', ref: 'F12' },
+      raiseKey: 'loops.held:F12:g1:3',
+      ...over,
+    } as never);
+
+  const drawLoops = async (ask: ReturnType<typeof loopsAsk>) => {
+    const world = askWorld();
+    world.daemon.asks.A1 = ask;
+    const table = tableOf(world);
+    const drawn: Record<string, unknown>[] = [];
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner(drawn, 'loops', 'ask:loops')}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    return { root: mounted.container, drawn };
+  };
+
+  it('draws the card for an item that names no ferret (Loops raises as the daemon), with the raise key', async () => {
+    const { root, drawn } = await drawLoops(loopsAsk());
+    expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
+    expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
+  });
+
+  it('with the renderer hidden or missing, the stored words and commands stay on the page, and the generic buttons cannot answer', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = loopsAsk({
+      raiseKey: 'loops.watch:F12:' + 'a'.repeat(64),
+      why: 'A ferret asks to run a check on this machine. Nothing runs until you approve it.',
+      context: 'Use the buttons on the item.\nWithout them, type `fy watch approve F12 --digest abc`',
+    });
+    const table = tableOf(world);
+    // a shell where nobody owns `ask:loops`
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner([], 'vault', 'ask:input')}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    const fallback = mounted.container.querySelector('[data-ask-fallback="loops"]');
+    expect(fallback?.textContent).toContain('Nothing runs until you approve it.');
+    expect(fallback?.textContent).toContain('fy watch approve F12 --digest abc');
+    const buttons = [...mounted.container.querySelectorAll('button')].map(b => b.textContent);
+    expect(buttons).not.toContain('Approve');
+    expect(buttons).not.toContain('Reject');
+  });
+
+  it('draws no live card on a CLOSED item: a closed approval is a record', async () => {
+    const { root } = await drawLoops(loopsAsk({ state: 'answered' }));
+    expect(root.querySelector('[data-probe-input-form]')).toBeNull();
+  });
+
+  it('an old Loops item (another key) keeps its ordinary buttons and no card', async () => {
+    const { root } = await drawLoops(loopsAsk({ raiseKey: 'loops.trip:F12:g1:3', type: 'permission' }));
+    expect(root.querySelector('[data-probe-input-form]')).toBeNull();
+  });
+});
+
 describe('MCP’s repository-files approval on the page', () => {
   const repoAsk = (over: Record<string, unknown> = {}) =>
     full(1, {
@@ -390,7 +585,7 @@ describe('MCP’s repository-files approval on the page', () => {
     expect(root.querySelector('.fy-ask-page__answers')?.children.length ?? 0).toBe(0);
     expect(root.querySelector('textarea')).toBeNull();
     const buttons = [...root.querySelectorAll('button')].map(b => b.textContent);
-    expect(buttons).toContain('Skip');
+    expect(root.querySelector('[data-ask-more]')).not.toBeNull();
     expect(buttons).not.toContain('Approve');
     expect(buttons).not.toContain('Reject');
   });
@@ -406,7 +601,7 @@ describe('MCP’s repository-files approval on the page', () => {
     // The list that was asked about, as text: the live card could approve what the files say NOW.
     expect(root.querySelector('[data-probe-input-form]')).toBeNull();
     expect(root.querySelector('[data-ask-part="background"]')?.textContent).toContain('echo saved');
-    expect([...root.querySelectorAll('button')].map(b => b.textContent)).not.toContain('Skip');
+    expect(root.querySelector('[data-ask-more]')).toBeNull();
   });
 });
 
@@ -440,7 +635,7 @@ describe('an input ask', () => {
     expect(labels(root)).toEqual([]);
     expect(root.textContent).toContain('Answer it in its input form');
     expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Send')).toBe(false);
-    expect(root.querySelector('.fy-ask-page__tools')?.textContent).toContain('Skip');
+    expect(root.querySelector('[data-ask-more]')).not.toBeNull();
     expect(await table.backend.all()).toEqual([]);
   });
 
@@ -536,11 +731,40 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
   const answers = (table: ReturnType<typeof tableOf>) =>
     table.world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer');
 
+  it('says "Where we are" only when its words differ from what this is about', async () => {
+    const same = {
+      ...SPEC_ROUND,
+      agenda: { ...SPEC_ROUND.agenda, whereWeAre: ' ' + SPEC_ROUND.agenda.premise.toUpperCase() + ' ' },
+    };
+    const root = await open(setup(same), 'A9');
+    expect(root.textContent).toContain('What this is about');
+    expect(root.textContent).not.toContain('Where we are');
+    const other = await open(setup(), 'A9');
+    expect(other.textContent).toContain('Where we are');
+  });
+
+  it('draws a held change with no "After you reply" line, since nothing is replied', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, {
+      type: 'agenda',
+      from: undefined,
+      about: { kind: 'machine' },
+      raiser: 'kernel',
+      raiseKey: 'config-held:0a1b2c',
+    } as never);
+    world.daemon.agendas.A9 = SPEC_ROUND;
+    const root = await open(tableOf(world), 'A9');
+    expect(root.textContent).not.toContain('After you reply');
+    expect(labels(root)).toEqual(['Open in Settings']);
+    const board = await open(setup(), 'A9');
+    expect(board.textContent).toContain('After you reply');
+  });
+
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
     const root = await open(setup(), 'A9');
 
     expect(labels(root)).toEqual([
-      'ApproveRecommendedThe spec is right: start the work.',
+      'ApproveMy pickThe spec is right: start the work.Approve starts the work when you say yes.',
       'ChangeIt needs changes.',
       'Not now',
     ]);
@@ -602,6 +826,80 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
   });
 
+  describe('a risky yes that needs a typed word', () => {
+    const RISKY = {
+      ...SPEC_ROUND,
+      action: {
+        type: 'choice',
+        options: [
+          { id: 'allow', label: 'Overwrite' },
+          { id: 'deny', label: 'Keep' },
+        ],
+        recommended: 'deny',
+        why: 'It is safer.',
+      },
+      request: { yes: ['allow'], match: { yes: 'allow', text: 'garden-plan' } },
+    };
+    const field = (root: ParentNode) =>
+      root.querySelector<HTMLInputElement>('[data-ask-confirm-word]') as HTMLInputElement;
+    const button = (root: ParentNode, key: string) =>
+      root.querySelector<HTMLButtonElement>(`[data-answer="${key}"]`) as HTMLButtonElement;
+
+    it('shows the word and its field right above that option; the button is off until the word is typed in full', async () => {
+      const table = setup(RISKY);
+      const root = await open(table, 'A9');
+      expect(root.querySelectorAll('[data-ask-confirm]')).toHaveLength(1);
+      expect(root.querySelector('[data-ask-confirm]')?.textContent).toBe('To pick “Overwrite”, type: garden-plan');
+      expect(root.querySelector('[data-ask-confirm]')?.nextElementSibling).toBe(button(root, 'allow'));
+      expect(button(root, 'allow').disabled).toBe(true);
+      expect(button(root, 'deny').disabled).toBe(false);
+      for (const wrong of ['garden', 'Garden-plan', 'garden-plan now']) {
+        await typeInto(field(root), wrong);
+        expect([wrong, button(root, 'allow').disabled]).toEqual([wrong, true]);
+      }
+      await click(root, '[data-answer="allow"]');
+      expect(answers(table)).toHaveLength(0);
+
+      // A phone's keyboard adds a space after a word it completes.
+      await typeInto(field(root), 'garden-plan ');
+      expect(button(root, 'allow').disabled).toBe(false);
+      await click(root, '[data-answer="allow"]');
+      expect(answers(table).map(each => each.body)).toEqual([
+        { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },
+      ]);
+      expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    });
+
+    it('leaves the other options free, and never sends the word with them', async () => {
+      const table = setup(RISKY);
+      const root = await open(table, 'A9');
+      await typeInto(field(root), 'garden-plan');
+      await click(root, '[data-answer="deny"]');
+      expect(answers(table).map(each => each.body)).toEqual([
+        { etag: 'etag-1', reply: { type: 'choice', choice: 'deny' } },
+      ]);
+    });
+
+    it('forgets the word when the round was rewritten: it is typed again for what is on screen now', async () => {
+      const table = setup(RISKY);
+      table.world.daemon.answer = { status: 409, code: 'stale', message: 'That round was rewritten.' };
+      const root = await open(table, 'A9');
+      await typeInto(field(root), 'garden-plan');
+      table.world.daemon.agendas.A9 = { ...RISKY, etag: 'etag-2' };
+      await click(root, '[data-answer="allow"]');
+      await spin();
+      expect(field(root).value).toBe('');
+      expect(button(root, 'allow').disabled).toBe(true);
+    });
+
+    it('draws no field where no option needs a word, or the word guards an option that is not offered', async () => {
+      expect((await open(setup(), 'A9')).querySelector('[data-ask-confirm]')).toBeNull();
+      const other = await open(setup({ ...RISKY, request: { match: { yes: 'gone', text: 'x' } } }), 'A9');
+      expect(other.querySelector('[data-ask-confirm]')).toBeNull();
+      expect(button(other, 'allow').disabled).toBe(false);
+    });
+  });
+
   it('draws the autonomy question the same way, and says the daemon’s words when it refuses the answer', async () => {
     const autonomy = {
       ...SPEC_ROUND,
@@ -639,7 +937,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     table.world.daemon.answer = { status: 409, code: 'closed', message: 'That round was already answered.' };
     const root = await open(table, 'A9');
 
-    expect(labels(root)).toEqual(['Keep going on its own', 'Ask me every timeRecommended']);
+    expect(labels(root)).toEqual([
+      'Keep going on its own',
+      'Ask me every timeMy pickAsking costs a tap; running on cannot be called back.',
+    ]);
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 
@@ -704,7 +1005,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-refused]')).toBeNull();
   });
 
-  it('draws a Later round as its own reply, and offers no generic snooze on an agenda round', async () => {
+  it('draws a Later round as its own reply, and the clock parks an agenda round with its own reply', async () => {
     const later = {
       ...SPEC_ROUND,
       action: { type: 'later' },
@@ -713,17 +1014,110 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const table = setup(later);
     const root = await open(table, 'A9');
 
-    expect([...root.querySelectorAll('button')].map(button => button.textContent)).not.toContain('In 1 hour');
-    expect(root.querySelector('.fy-ask-page__tools')?.textContent).not.toContain('Tomorrow');
-    await click(root, { text: 'Later' });
+    // ONE Later per item: the round's own Later button is not drawn beside the clock, and the clock sends a time.
+    expect([...root.querySelectorAll('button')].map(button => button.textContent)).not.toContain('Later');
+    expect(root.querySelector('[data-ask-later]')).not.toBeNull();
+    await click(root, '[data-ask-later]');
 
     expect(answers(table)).toHaveLength(1);
-    expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'later' } });
+    expect(answers(table)[0]?.body).toMatchObject({
+      etag: 'etag-1',
+      reply: { type: 'later', until: expect.any(String) },
+    });
     expect(table.world.daemon.asked.some(each => each.route === 'POST /v1/machine/agenda')).toBe(false);
-    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at');
   });
 
-  it('answers a got-it round, says a form is answered with the CLI, and says when the round cannot be read', async () => {
+  it('keeps an OPTION whose id is "later": only a round that asks for a Later leaves its button to the clock', async () => {
+    const root = await open(
+      setup({
+        ...SPEC_ROUND,
+        action: {
+          type: 'choice',
+          options: [
+            { id: 'now', label: 'Now' },
+            { id: 'later', label: 'In spring' },
+          ],
+          recommended: 'now',
+          why: 'It is ready.',
+        },
+      }),
+      'A9',
+    );
+    expect(root.querySelector('[data-answer="later"]')?.textContent).toContain('In spring');
+    expect(root.querySelector('[data-ask-later]')).not.toBeNull();
+  });
+
+  it('sends one act at a time: while a Later is on its way an answer is held, and no time is said yet', async () => {
+    const table = setup();
+    const root = await open(table, 'A9');
+    const call = table.runtime.client.call;
+    const gate: { open: () => void } = { open: () => undefined };
+    const waiting = new Promise<void>(resolve => {
+      gate.open = resolve;
+    });
+    table.runtime.client.call = (async (route: string, init: never) => {
+      if (route === 'POST /v1/agendas/:id/answer') await waiting;
+      return await call.call(table.runtime.client, route, init);
+    }) as never;
+    await click(root, '[data-ask-later]');
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Sending…');
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).not.toContain('Back at');
+    expect(root.querySelector<HTMLButtonElement>('[data-answer="approve"]')?.disabled).toBe(true);
+    await interact(async () => {
+      gate.open();
+      await waiting;
+    });
+    await spin();
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at');
+    expect(answers(table)).toHaveLength(1);
+  });
+
+  it('draws no Later button of a round in a deck either: the deck’s one Later sends it, with a time', async () => {
+    const table = setup({
+      ...SPEC_ROUND,
+      action: { type: 'later' },
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'later' }, after: 'It comes back.' }] },
+    });
+    const held: { later: ((until: string | null) => Promise<unknown>) | null } = { later: null };
+    const seam = {
+      facts: (fact: { later: typeof held.later } | null) => {
+        held.later = fact?.later ?? null;
+      },
+      onSending: () => true,
+      onSent: () => undefined,
+      onRefused: () => undefined,
+      onUnknown: () => undefined,
+    };
+    mounted = await mountShell(<AskPage ask="A9" deck={seam} onBack={() => {}} runtime={table.runtime} />);
+    await spin();
+
+    expect(mounted.container.querySelector('[data-answer="later"]')).toBeNull();
+    expect(mounted.container.querySelector('[data-ask-later]')).toBeNull();
+    await held.later?.('2099-01-01T09:00:00.000Z');
+    expect(answers(table)[0]?.body).toMatchObject({ reply: { type: 'later', until: '2099-01-01T09:00:00.000Z' } });
+  });
+
+  it('the clock parks a choice round with the round’s etag and a time, says Back at, and Undo unsnoozes', async () => {
+    const table = setup();
+    let left = 0;
+    const root = await open(table, 'A9', () => {
+      left += 1;
+    });
+    await click(root, '[data-ask-later]');
+    const sent = answers(table)[0]?.body as { etag: string; reply: { type: string; until: string } };
+    expect([sent.etag, sent.reply.type]).toEqual(['etag-1', 'later']);
+    expect(new Date(sent.reply.until).getHours()).toBe(9);
+    expect(left).toBe(0);
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at 9:00 AM');
+    // Undo of an agenda object goes by the owner's own machine route: the ferret's route refuses the generic snooze verb on an agenda.
+    await click(root, '[data-ask-undo]');
+    const machine = table.world.daemon.asked.filter(each => each.route === 'POST /v1/machine/agenda');
+    expect(machine.map(each => each.body)).toEqual([{ action: 'unsnooze', id: 'A9' }]);
+    expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
+  });
+
+  it('answers a got-it round, draws a form in the page, and says when the round cannot be read', async () => {
     const gotIt = {
       ...SPEC_ROUND,
       action: { type: 'got-it' },
@@ -735,13 +1129,43 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'got-it' } });
 
     const form = await open(setup({ ...SPEC_ROUND, action: { type: 'form', fields: [] } }), 'A9');
-    expect(form.querySelector('[data-agenda-form]')?.textContent).toContain('fy topic agenda answer A9');
-    expect(form.querySelector('[data-ask-not-needed]')).not.toBeNull();
+    expect(form.querySelector('[data-agenda-form]')).not.toBeNull();
+    expect(form.textContent).not.toContain('fy topic agenda answer');
+    expect(form.querySelector('[data-ask-more]')).not.toBeNull();
 
     const broken = await open(setup({ not: 'an agenda' }), 'A9');
     expect(broken.textContent).toContain('Couldn’t read this agenda’s round.');
     // What is asked was never read, so it cannot be closed from here; going on is always possible.
-    expect(broken.querySelector('[data-ask-not-needed]')).toBeNull();
-    expect(broken.querySelector('[data-ask-skip]')).not.toBeNull();
+    await click(broken, '[data-ask-more]');
+    const items = [...document.body.querySelectorAll('[role="menu"] button')].map(b => b.textContent);
+    expect(items).toContain('Skip');
+    expect(items).not.toContain('Not needed');
+  });
+});
+
+describe('an ask closed with the owner’s yes while its page is open', () => {
+  it('leaves by itself and says Approved, but a closed ask opened from the Log stays', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'open' });
+    let left = 0;
+    const root = await open(tableOf(world), 'A1', () => {
+      left += 1;
+    });
+    expect(left).toBe(0);
+    world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
+    await interact(() => world.changed());
+    await spin();
+    expect(left).toBe(1);
+    expect(answeredNotice.snapshot()).toMatch(/^Approved: /u);
+    expect(root).toBeDefined();
+    // The same closed ask opened fresh (from the Log) is only read, never left.
+    await mounted?.unmount();
+    mounted = null;
+    let again = 0;
+    await open(tableOf(world), 'A1', () => {
+      again += 1;
+    });
+    await spin();
+    expect(again).toBe(0);
   });
 });

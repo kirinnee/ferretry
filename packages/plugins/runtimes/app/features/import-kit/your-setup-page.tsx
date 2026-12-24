@@ -8,8 +8,6 @@
  *   - Nothing is written on a pick. Next runs the imports through the ordinary change path (`step.commit`, rule 8), once per
  *     tool (a tool already brought in is not sent again when a later tool's import is retried).
  *   - "Copy from <machine>" is the first row, only when a paired machine has runtimes; the copy is its own reviewed change.
- *     While no copy is offered (`copy-offered.ts`) one line stands there instead, and another machine alone is no reason to
- *     show the page.
  */
 import { ChoiceList, type ChoiceListOption, daemonOfClient, type DaemonReach, useEveryDaemon } from '@ferretry/app';
 import { useBusyAction } from '@ferretry/app/ui';
@@ -18,7 +16,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type ImportItemId, PAST_CONVERSATIONS_LINE } from '../../../contract/index.ts';
 import type { LiveRuntimesClient } from '../../lib/client.ts';
 import { Button } from '../../ui.ts';
-import { COPY_LATER, COPY_OFFERED } from '../fleet/setup/copy-offered.ts';
 import { CopySettings } from '../fleet/setup/copy-settings.tsx';
 import { type AccountChanges, useAccountChanges } from '../fleet/shell/apply-change-panel.tsx';
 import { readMachine } from '../fleet/shell/apply-change.ts';
@@ -155,11 +152,9 @@ export interface YourSetupProps {
   readonly step: StepHost | undefined;
   /** The machines to copy from, where the shell is not the one to say (a test); absent: every paired machine the shell lists. */
   readonly reaches?: readonly DaemonReach[];
-  /** Whether a copy is offered; a test says so itself. */
-  readonly offerCopy?: boolean;
 }
 
-export function YourSetup({ client, machineName, hasSetup, step, reaches, offerCopy = COPY_OFFERED }: YourSetupProps) {
+export function YourSetup({ client, machineName, hasSetup, step, reaches }: YourSetupProps) {
   const { read: currentRead, models, look } = useScan(client, { run: SETUP_RUN });
   const beforeLook = useRef(currentRead);
   const looking = useBusyAction(() => {
@@ -190,11 +185,11 @@ export function YourSetup({ client, machineName, hasSetup, step, reaches, offerC
   useEffect(() => {
     if (decided.current || step === undefined || reading || copySources === null) return;
     decided.current = true;
-    if (read.kind === 'ready' && asked.length === 0 && (!offerCopy || copySources.length === 0)) {
+    if (read.kind === 'ready' && asked.length === 0 && copySources.length === 0) {
       setPassedOver(true);
       step.notNeeded();
     } else step.ready();
-  }, [reading, read.kind, asked.length, copySources, offerCopy, step]);
+  }, [reading, read.kind, asked.length, copySources, step]);
 
   // Next runs the imports (rule 8). Registered again whenever a pick changes; Back and Later never run it.
   useEffect(() => {
@@ -250,12 +245,7 @@ export function YourSetup({ client, machineName, hasSetup, step, reaches, offerC
   const copyLabel = copySources.length === 1 ? `Copy from ${copySources[0] ?? ''}` : 'Copy from another machine';
   return (
     <div className="flex min-w-0 flex-col gap-6" data-your-setup="">
-      {copySources.length === 0 || offerCopy ? null : (
-        <p className="m-0 text-cell leading-base text-muted" data-your-setup-copy-later="">
-          {COPY_LATER}
-        </p>
-      )}
-      {copySources.length === 0 || !offerCopy ? null : (
+      {copySources.length === 0 ? null : (
         <section className="flex min-w-0 flex-col gap-2" data-your-setup-copy="">
           <ChoiceList
             label="Copy from another machine"

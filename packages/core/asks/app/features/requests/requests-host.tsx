@@ -24,6 +24,8 @@
  *   `TAP_WAIT.boot` (10 s) gives it up; a tap made while the app runs is also given up once every registered kind has
  *   listed since it without the card, or after `TAP_WAIT.ms`.
  * - A STALE CARD (older than the kind says) is observed by its kind the moment it opens, and then read again.
+ * - A DONE CARD stays to say what happened until Next or Close; one with `leaveAfterMs` closes by itself after that long, and
+ *   only while nothing else waits (the owner is never moved to another card by a timer).
  * - A LOCKED MACHINE says so on the card and points at the Unlock on that machine's page: its reads wait for the
  *   unlock, and a card that quietly never refreshes is a failure nobody sees.
  * - NOTHING SECRET is read or kept here: a card is facts and a drawing, and the value is typed into the card's own form,
@@ -40,6 +42,7 @@ import {
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { listKind } from './kind-reads.ts';
 import { chooseCard, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
@@ -128,7 +131,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
    * one. A kind that cannot be read keeps what it last listed.
    */
   const read = useCallback(
-    function readKind(kind: RequestKind): void {
+    function readKind(kind: RequestKind, fresh = true): void {
       const now = live.current;
       let state = now.states.get(kind);
       if (state === undefined) {
@@ -146,7 +149,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       void (async () => {
         let list: readonly RequestCard[] | undefined;
         try {
-          list = await kind.list();
+          list = await listKind(kind, { fresh });
         } catch {
           list = undefined;
         }
@@ -158,7 +161,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
           if (tap === now.tapGen) now.reported.add(kind);
           publish();
         }
-        if (own.dirty) readKind(kind);
+        if (own.dirty) readKind(kind, true);
       })();
     },
     [publish],
@@ -191,7 +194,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     for (const kind of [...now.states.keys()]) if (!kinds.includes(kind)) now.states.delete(kind);
     publish();
     const cancels = kinds.map(kind => kind.subscribe?.(() => read(kind)));
-    for (const kind of kinds) read(kind);
+    // Opening: another reader (the first page's Needs you) may already have the answer.
+    for (const kind of kinds) read(kind, false);
     return () => {
       for (const cancel of cancels) cancel?.();
     };
@@ -279,6 +283,22 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     setCurrentKey(undefined);
     reselect(now.cards);
   };
+  // A done card that asked for it leaves by itself, the way Close does, unless another card waits.
+  const leaveAfter = open && settled && waiting.length === 0 ? card?.leaveAfterMs : undefined;
+  const leaveKey = leaveAfter === undefined ? undefined : card?.key;
+  const leave = useRef(next);
+  leave.current = next;
+  useEffect(() => {
+    if (leaveKey === undefined || leaveAfter === undefined) return;
+    const timer = setTimeout(() => {
+      // Looked at again as it fires: a card or a tap that came in this very moment must never be closed for the done one.
+      const now = live.current;
+      const waits = orderCards(now.cards).some(each => each.key !== leaveKey && !now.dismissed.has(each.key));
+      if (now.currentKey === leaveKey && now.settledKey === leaveKey && now.pinnedAsk === undefined && !waits)
+        leave.current();
+    }, leaveAfter);
+    return () => clearTimeout(timer);
+  }, [leaveKey, leaveAfter]);
   const later = (): void => {
     const now = live.current;
     for (const each of now.cards) now.dismissed.add(each.key);

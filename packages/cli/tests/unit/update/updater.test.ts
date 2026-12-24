@@ -170,7 +170,7 @@ describe('DaemonUpdater — artifact binding', () => {
       await h.run({ yes: true, major: true, report: '/r.json', ...(explicit ? { to: '5.0.0' } : {}) });
       should(h.report().outcome).equal('failed');
       should(h.report().message).equal(
-        'The ferretry@4 package stays on v4. To move to 5.0 after preparing the home, run: brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry',
+        'The ferretry@4 package stays on v4. To move to 5.0 after preparing the home, run: brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry@5',
       );
       should(h.host.trail).deepEqual([]);
       should(h.prompt.asked).deepEqual([]);
@@ -281,6 +281,78 @@ describe('DaemonUpdater — artifact binding', () => {
     should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd']);
   });
 
+  it('never starts brew for a cask OLDER than what runs: a plain cask on 5.x that holds 4.x is pointed at ferretry@5', async () => {
+    const h = harness('homebrew', {
+      version: '5.0.0',
+      latest: new FakeLatest({ kind: 'found', release: { version: '5.0.1', url: 'https://example.com/v5.0.1' } }),
+    });
+    h.packages.sourceVersion = '4.297.4';
+    await h.run({ yes: true, report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).startWith(
+      'kirinnee/ferretry/ferretry holds 4.297.4, which is older than the 5.0.0 that runs. Nothing was changed.',
+    );
+    should(h.report().message).containEql('brew install --cask kirinnee/ferretry/ferretry@5');
+    should(h.host.trail).deepEqual([BREW_REFRESH]);
+  });
+
+  it('sends the pinned @4 cask to the release notes for a later major, with no cask named (--to 6.0.0)', async () => {
+    const h = harness('homebrew-v4', { version: '4.291.9' });
+    await h.run({ yes: true, major: true, to: '6.0.0', report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).equal(
+      'The ferretry@4 package stays on v4. To move to 6.0 after preparing the home, read the release notes first: https://github.com/kirinnee/ferretry/releases/tag/v6.0.0',
+    );
+    should(h.report().message).not.containEql('brew install');
+    should(h.host.trail).deepEqual([]);
+  });
+
+  it('names no cask for a running plain 6.x whose cask metadata is older: the way to @5 is for 5.x only', async () => {
+    const h = harness('homebrew', {
+      version: '6.0.1',
+      latest: new FakeLatest({ kind: 'found', release: { version: '6.0.2', url: 'https://example.com/v6.0.2' } }),
+    });
+    h.packages.sourceVersion = '5.0.9';
+    await h.run({ yes: true, report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).equal(
+      'kirinnee/ferretry/ferretry holds 5.0.9, which is older than the 6.0.1 that runs. Nothing was changed.',
+    );
+    should(h.host.trail).deepEqual([BREW_REFRESH]);
+  });
+
+  it('names no way back for a homebrew install of a major with no pinned cask (6.x)', async () => {
+    const h = harness('homebrew', {
+      version: '6.0.1',
+      latest: new FakeLatest({ kind: 'found', release: { version: '6.0.2', url: 'https://example.com/v6.0.2' } }),
+    });
+    h.packages.upgradeTo = '7.0.0';
+    h.packages.sourceVersion = '6.0.2';
+    await h.run({ yes: true, report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql(
+      'brew uninstall --cask ferretry, then install 6.0.1 again from https://github.com/kirinnee/ferretry/releases/tag/v6.0.1',
+    );
+    h.packages.sourceVersion = '7.0.0';
+    const refused = harness('homebrew', {
+      version: '6.0.1',
+      latest: new FakeLatest({ kind: 'found', release: { version: '7.0.0', url: 'https://example.com/v7' } }),
+    });
+    refused.packages.sourceVersion = '7.0.0';
+    await refused.run({ yes: true, report: '/r.json' });
+    should(refused.report().message).containEql('7.0.0 is the next major version');
+    should(refused.report().message).not.containEql('brew install --cask');
+  });
+
+  it('refuses a cask older than the version asked for with --to, and starts no upgrade', async () => {
+    const h = harness('homebrew-v4', { version: '4.291.9' });
+    h.packages.sourceVersion = '4.291.10';
+    await h.run({ yes: true, to: '4.292.0', report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('holds 4.291.10, which is older than the 4.292.0 asked for');
+    should(h.host.trail).deepEqual([BREW_REFRESH]);
+  });
+
   it('updates the pinned @4 cask through its full name even when latest is v5', async () => {
     const h = harness('homebrew-v4', {
       version: '4.291.9',
@@ -379,7 +451,7 @@ describe('DaemonUpdater — artifact binding', () => {
       should(h.host.trail.some(step => step === 'restart' || step.startsWith('install:'))).be.false();
       should(h.report().message).containEql(
         kind === 'homebrew'
-          ? 'brew uninstall --cask ferretry, then install 5.0.9 again from https://github.com/kirinnee/ferretry/releases/tag/v5.0.9 and run fy daemon restart'
+          ? 'brew uninstall --cask ferretry && brew install --cask kirinnee/ferretry/ferretry@5 && fy daemon restart'
           : 'nix profile rollback',
       );
     });
@@ -410,7 +482,8 @@ describe('DaemonUpdater — major versions', () => {
   for (const kind of ['homebrew', 'nix-profile', 'nix-shell']) {
     // Only v4 has a pinned cask, so a v5 Homebrew install is told no way to stay; nix can pin any release.
     const stay = (message: string, nix: string) => {
-      if (kind === 'homebrew') should(message).not.containEql('brew install --cask');
+      // 5.x has a pinned cask of its own, so the way back names it (while 5.x is held the plain cask is version 4).
+      if (kind === 'homebrew') should(message).containEql('brew install --cask kirinnee/ferretry/ferretry@5');
       else should(message).containEql(nix);
     };
 
@@ -1214,7 +1287,7 @@ describe('DaemonUpdater — methods that cannot update themselves', () => {
     const h = harness('system-package');
     await h.run();
     should(h.host.trail).be.empty();
-    should(h.report().message).match(/needs sudo[\s\S]*sudo apt-get update/u);
+    should(h.report().message).match(/needs sudo[\s\S]*sudo apt-get install \.\/fy_/u);
     should(h.out.exitCode).equal(1);
   });
 

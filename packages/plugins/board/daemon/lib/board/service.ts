@@ -80,6 +80,7 @@ import type {
   FerretNames,
   FerretParents,
 } from './ports.ts';
+import { heldInNewIn, type NewHold } from '../work/triage-first.ts';
 import { githubUpdated, prUpdateRequestName } from '../work/github-moves.ts';
 import type { PrBatch, PrUpdate, PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
@@ -346,6 +347,12 @@ export class BoardService {
 
   async snapshotOf(ids: readonly TaskId[]): Promise<Snapshot> {
     return await this.reads.snapshotOf(ids);
+  }
+
+  /** Whether the task is still in New (before work), why and what to do: {@link heldInNewIn}, read from the store. */
+  async heldInNew(id: TaskId): Promise<NewHold | undefined> {
+    const [task] = await this.ports.store.many([id]);
+    return task === undefined ? undefined : await heldInNewIn(this.ports.store, task);
   }
 
   async snapshotAround(id: TaskId): Promise<Snapshot> {

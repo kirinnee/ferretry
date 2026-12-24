@@ -28,4 +28,4 @@ export type { ConfigRouteSources } from './routes.ts';
 export { configRoutes } from './routes.ts';
 export { CONFIG_FILE_READ, configFrameShown } from './bus-frame.ts';
 export type { HeldRequestAsks, HeldRequestInput, HeldRequests } from './held-requests.ts';
-export { heldRequestOf, heldRequests } from './held-requests.ts';
+export { HELD_KEY_PREFIX, heldRequestOf, heldRequests } from './held-requests.ts';
