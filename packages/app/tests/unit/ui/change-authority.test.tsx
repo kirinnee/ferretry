@@ -17,7 +17,9 @@ import {
   type ChangeAuthority,
   changeAuthorityFrom,
   changeAuthorityOf,
+  answersRefused,
   changeRefusalExplanation,
+  LIMITED_DEVICE_LINE,
   readChangeAuthority,
   useChangeAuthority,
 } from '../../../src/ui/change-authority.ts';
@@ -183,5 +185,21 @@ describe('the grants reading itself', () => {
       },
     };
     expect(await readChangeAuthority(failing)).toEqual({ kind: 'unreadable' });
+  });
+});
+
+describe('a limited device: the answer buttons go, once, with one line', () => {
+  it('is refused only when the grant was READ and says refused; loading, unreadable and a passkey to come keep the buttons', () => {
+    expect(answersRefused({ kind: 'refused', refusal: 'device-not-granted' })).toBe(true);
+    expect(answersRefused({ kind: 'refused', refusal: 'not-granted' })).toBe(true);
+    expect(answersRefused({ kind: 'refused', refusal: 'undetermined' })).toBe(true);
+    expect(answersRefused(null)).toBe(false);
+    expect(answersRefused({ kind: 'open' })).toBe(false);
+    expect(answersRefused({ kind: 'step-up' })).toBe(false);
+    expect(answersRefused({ kind: 'unreadable' })).toBe(false);
+  });
+
+  it('says the sentence the owner asked for', () => {
+    expect(LIMITED_DEVICE_LINE).toBe('This device can read and chat. Answer on another one.');
   });
 });

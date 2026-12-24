@@ -14,7 +14,7 @@ import {
   useOptionalRouter,
   useScreenHref,
 } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { answersRefused, Button, useChangeAuthority } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { useState } from 'react';
 import { CircleHelp, HardDrive, ShieldAlert } from 'lucide-react';
@@ -53,6 +53,8 @@ export function wardenNeedsAnswer(read: WardenHomeRead, drawn: number): NeedsAns
 /** Closes one notice about a ferret, as Agenda's "Got it" does (here "Got it" would sound as if the prompt were answered), and reads the status again. A refusal stays on the button, never silent. */
 function Dismiss({ client, ferret, notice }: { client: PluginClient; ferret: string; notice: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  // A limited device reads and chats and closes nothing: no Dismiss (the need's own page says why).
+  const limited = answersRefused(useChangeAuthority(client));
   const press = async (): Promise<void> => {
     setState('busy');
     try {
@@ -66,6 +68,7 @@ function Dismiss({ client, ferret, notice }: { client: PluginClient; ferret: str
       setState('failed');
     }
   };
+  if (limited) return null;
   return (
     <Button busy={state === 'busy'} busyLabel="Closing…" onClick={() => void press()} variant="quiet">
       {state === 'failed' ? 'Try again' : 'Dismiss'}

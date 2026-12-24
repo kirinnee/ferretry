@@ -353,6 +353,7 @@ function DetailBody({
           </DetailSection>
         )}
         <WorkSections
+          daemon={String(machine.connection.daemonId)}
           onApprove={version => store.approveSpec(machine.connection, task.id, version)}
           spec={work.spec}
           task={task}

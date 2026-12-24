@@ -26,7 +26,17 @@ import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
-import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
+import {
+  answersRefused,
+  Button,
+  LIMITED_DEVICE_LINE,
+  PanelSlot,
+  RouteLink,
+  useChangeAuthority,
+  useOptionalRouter,
+  useSlotHasUsablePanels,
+  WorkProse,
+} from '../../shell.ts';
 
 type Phase =
   | { readonly kind: 'idle' }
@@ -113,6 +123,8 @@ function Decision({
   const [claimed, setClaimed] = useState<readonly string[]>([]);
   const claim = useCallback((ids: readonly string[]) => setClaimed(ids), []);
   const hasPanel = useSlotHasUsablePanels(runtime.connection.daemonId, AGENDA_DECISION_ACTION_SLOT);
+  /** A limited device reads and chats and answers nothing: no answer buttons, the one line stands in their place. */
+  const limited = answersRefused(useChangeAuthority(runtime.client));
   const pressing = useRef(false);
   const router = useOptionalRouter();
   // A held configuration change is opened, never answered here: who raised it is read from the ask itself, and nothing is offered until that is known.
@@ -272,6 +284,11 @@ function Decision({
           </Button>
         </div>
       ) : null}
+      {limited ? (
+        <p className="fy-topic__muted" data-ask-limited="" role="status">
+          {LIMITED_DEVICE_LINE}
+        </p>
+      ) : (
       <div className="fy-topic__answers">
         {choices.map(choice => (
           <Button
@@ -287,7 +304,8 @@ function Decision({
           </Button>
         ))}
       </div>
-      {guarded === undefined ? null : (
+      )}
+      {limited || guarded === undefined ? null : (
         <p className="fy-topic__muted" data-needs-word="">
           “{guarded.label}” needs a word typed first.{' '}
           <RouteLink data-open-page="" onNavigate={itemTo.go} to={itemTo.to}>
@@ -295,7 +313,7 @@ function Decision({
           </RouteLink>
         </p>
       )}
-      {wordy === undefined ? null : (
+      {limited || wordy === undefined ? null : (
         <p className="fy-topic__muted" data-needs-words="">
           “{wordy.label}” needs your words.{' '}
           <RouteLink data-open-page="" onNavigate={itemTo.go} to={itemTo.to}>

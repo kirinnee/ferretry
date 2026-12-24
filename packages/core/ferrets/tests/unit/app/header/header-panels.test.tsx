@@ -33,6 +33,8 @@ interface Harness {
   ferret: FerretSummary;
   /** Routes that refuse, by key. */
   readonly refuse: Map<string, Error>;
+  /** What `GET /v1/grants` answers; none: the ferret (which is no grants view, so the grant reads as unreadable and every button stays). */
+  grants: unknown;
   /** Fires `ferrets.changed` for a ferret. */
   readonly announce: (ferret: string) => void;
 }
@@ -42,6 +44,7 @@ const harness = (ferret: FerretSummary): Harness => {
   const state: Harness = {
     calls: [],
     ferret,
+    grants: undefined,
     refuse: new Map(),
     announce: id => {
       for (const listener of listeners) listener({ ferret: id });
@@ -51,6 +54,7 @@ const harness = (ferret: FerretSummary): Harness => {
         state.calls.push({ route, body: init?.body });
         const refusal = state.refuse.get(route);
         if (refusal !== undefined) throw refusal;
+        if (route === 'GET /v1/grants' && state.grants !== undefined) return state.grants as Answer;
         return state.ferret as Answer;
       },
       subscribe: ((_event: unknown, listener: (payload: { ferret: string }) => void) => {
@@ -94,7 +98,7 @@ describe('the name and status panels', () => {
     expect(root.querySelector('[data-ferret-name]')?.getAttribute('title')).toBe('Fix the sign-in — Hadi');
     expect(root.querySelector('.fy-ferret-status__word')?.textContent).toBe('working');
     expect(root.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('active — working');
-    expect(h.calls.every(call => call.route === GET)).toBe(true);
+    expect(h.calls.every(call => call.route === GET || call.route === 'GET /v1/grants')).toBe(true);
   });
 
   it('on a phone draw the "Your turn" word once, and leave every other word to screen readers', async () => {
@@ -130,6 +134,27 @@ describe('the name and status panels', () => {
     expect(h.calls.map(call => call.route)).not.toContain('POST /v1/ferrets/:ferretId/stop');
     await click(root, '[data-ferret-stop-confirm]');
     expect(h.calls.map(call => call.route)).toContain('POST /v1/ferrets/:ferretId/stop');
+  });
+
+  it('offer neither Resume nor Stop to a LIMITED device (it reads and chats), and keep both for a full one', async () => {
+    const grants = (configure: boolean) => ({
+      capabilities: [{ capability: 'fleet', configure, configureRefusal: configure ? 'granted' : 'device-not-granted' }],
+    });
+    for (const configure of [false, true]) {
+      for (const [state, selector] of [
+        ['stopped', '[data-ferret-start]'],
+        ['working', '[data-ferret-stop]'],
+      ] as const) {
+        const h = harness(ferretSummary('a1', { state }));
+        h.grants = grants(configure);
+        const Status = createStatusPanel(h.client) as ComponentType<PanelProps>;
+        mounted = await mount(<Status subject="a1" />);
+        await settle();
+        expect(mounted.container.querySelector(selector) === null).toBe(!configure);
+        await mounted.unmount();
+        mounted = undefined;
+      }
+    }
   });
 
   it('on a phone keep Resume but leave Stop to the menu (one toolbar line has no room for two buttons)', async () => {
@@ -187,7 +212,7 @@ describe('the actions panel', () => {
     // The rows are in the ferret's one menu already: there is no button of the panel's own to open.
     return mounted.container;
   };
-  const writes = (h: Harness): string[] => h.calls.filter(call => call.route !== GET).map(call => call.route);
+  const writes = (h: Harness): string[] => h.calls.filter(call => call.route !== GET && call.route !== 'GET /v1/grants').map(call => call.route);
 
   it('stops a ferret only after the in-menu confirm, then reads the ferret again', async () => {
     const h = harness(ferretSummary('a1', { name: 'hadi' }));
