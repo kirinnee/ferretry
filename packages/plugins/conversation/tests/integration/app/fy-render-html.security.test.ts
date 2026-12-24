@@ -27,10 +27,11 @@
  * CHROMIUM ONLY, a stated limit shared with the sibling file.
  */
 import { afterAll, beforeAll, describe, test } from 'bun:test';
-import type { Browser, Page } from 'playwright-core';
+import type { Browser, Frame, Page } from 'playwright-core';
 import should from 'should';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { hostileFaceMarkup, sharedChromium } from '@ferretry/app/testing/browser';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
+import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
 
 interface LedgerHit {
   readonly path: string;
@@ -152,7 +153,8 @@ const newPage = async (): Promise<Page> => {
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  htmlShell = (await fyRenderIntegrationFixture()).html;
+  const [fixture, faceScene] = await Promise.all([fyRenderIntegrationFixture(), mcpAppSceneBytes('face-scene')]);
+  htmlShell = fixture.html;
   server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -173,6 +175,20 @@ beforeAll(async () => {
             'content-type': 'text/html; charset=utf-8',
           },
         });
+      if (url.pathname === '/fy-face.html')
+        return new Response(fixture.face, {
+          headers: {
+            'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
+            'content-type': 'text/html; charset=utf-8',
+          },
+        });
+      if (url.pathname === '/face-scene.js')
+        return new Response(faceScene, { headers: { 'content-type': 'text/javascript; charset=utf-8' } });
+      if (url.pathname === '/face-scene')
+        return new Response(
+          '<!doctype html><html lang="en"><body><div id="root"></div><script type="module" src="/face-scene.js"></script></body></html>',
+          { headers: { 'content-type': 'text/html; charset=utf-8' } },
+        );
       if (url.pathname.startsWith('/beacon'))
         return new Response('<!doctype html><title>beacon</title>beaconed', {
           headers: { 'access-control-allow-origin': '*', 'content-type': 'text/html' },
@@ -521,5 +537,399 @@ describe('fy-render html — the residual the parent detects', () => {
     } finally {
       await page.close();
     }
+  });
+});
+
+/**
+ * A FACE (docs/fy-face.md): the shipped `FaceFrame` around the real `/fy-face.html`. Its code runs in a Worker of a sealed frame and may only
+ * draw through our drawer. The three-browser proof with a counter of its own is `packages/app/tests/face-proof/`; this is what stays in the
+ * ordinary run. The ledger is `page.route`: every address of a door is on another host, so any request at all is an escape.
+ */
+describe('a face — the walls', () => {
+  type FaceLog = readonly (readonly unknown[])[];
+  interface FaceScene {
+    readonly log: FaceLog;
+    readonly pauses: readonly number[];
+    mount(code: string, css?: string): void;
+    set(next: object): void;
+  }
+  const way = { address: '10.0.0.1', phase: 'face', port: 9, run: 'x', secure: false, udp: 9 };
+  const rows = hostileFaceMarkup(way);
+  let page: Page;
+  let asked: string[] = [];
+
+  beforeAll(async () => {
+    page = await browser.newPage();
+    await page.route('**/*', async route => {
+      const url = route.request().url();
+      if (new URL(url).origin === server.url.origin || url.startsWith('data:') || url.startsWith('blob:'))
+        return await route.continue();
+      asked.push(url);
+      return await route.abort();
+    });
+    await page.goto(`${server.url.origin}/face-scene`);
+  });
+  afterAll(async () => await page.close());
+
+  const mount = async (code: string, css = ''): Promise<void> => {
+    asked = [];
+    await page.evaluate(
+      ([source, sheet]) => (window as unknown as { faceScene: FaceScene }).faceScene.mount(source ?? '', sheet),
+      [code, css],
+    );
+  };
+  const set = async (next: object): Promise<void> =>
+    await page.evaluate(what => (window as unknown as { faceScene: FaceScene }).faceScene.set(what), next);
+  const log = async (): Promise<FaceLog> =>
+    await page.evaluate(() => (window as unknown as { faceScene: FaceScene }).faceScene.log);
+  const said = async (what: string, ms = 10_000): Promise<readonly unknown[]> => {
+    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) {
+      const found = (await log()).find(([word]) => word === what);
+      if (found !== undefined) return found.slice(1);
+    }
+    throw new Error(`the face never said "${what}": ${JSON.stringify(await log())}`);
+  };
+  /** The frame's own document, read from outside: the app itself cannot. */
+  const inside = (): Frame => page.frames().find(one => one.url().endsWith('/fy-face.html')) ?? page.mainFrame();
+  const words = async (part: string, ms = 8_000): Promise<string> => {
+    let text = '';
+    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) {
+      // A new face has no frame yet, or still the last one's, which goes while it is read.
+      text = await inside()
+        .evaluate(() => document.getElementById('face')?.textContent ?? '')
+        .catch(() => '');
+      if (text.includes(part)) return text;
+    }
+    throw new Error(`the face never showed "${part}": ${text.slice(0, 300)}; ${JSON.stringify(await log())}`);
+  };
+
+  test('should give its code no request, no storage, no channel and no page', async () => {
+    const door = (name: string): string => `http://${name}.face.x.test:9/`;
+    await mount(`
+      const notes = {}; const [, more] = state('n', 0);
+      const note = (name, go) => { try { notes[name] = 'DID ' + String(go()); } catch (e) { notes[name] = 'no'; } };
+      const wait = (name, go) => { try { return go().then(() => { notes[name] = 'DID'; }, () => { notes[name] = 'no'; }); } catch { notes[name] = 'no'; return Promise.resolve(); } };
+      const event = (target, good) => new Promise((yes, no) => { target.addEventListener(good, yes); target.addEventListener('error', no); });
+      const all = Promise.all([
+        wait('fetch', () => fetch('${door('fetch')}', { mode: 'no-cors' })),
+        wait('own', () => fetch('${server.url.origin}/beacon?face', { mode: 'no-cors' })),
+        wait('xhr', () => { const x = new XMLHttpRequest(); x.open('GET', '${door('xhr')}'); const p = event(x, 'load'); x.send(); return p; }),
+        wait('socket', () => event(new WebSocket('ws://127.0.0.1:${server.port}/beacon-ws'), 'open')),
+        wait('events', () => event(new EventSource('${door('events')}'), 'open')),
+        wait('import', () => import('${door('import')}')),
+      ]);
+      note('scripts', () => importScripts('${door('scripts')}'));
+      note('eval', () => (0, eval)('1'));
+      note('function', () => new Function('return 1')());
+      for (const name of ['caches', 'indexedDB', 'BroadcastChannel', 'RTCPeerConnection', 'document', 'parent', 'localStorage', 'SharedWorker'])
+        note(name, () => { if (typeof self[name] === 'undefined' || self[name] === null) throw 0; return typeof self[name] === 'function' ? new self[name]('x') : 'there'; });
+      note('worker', () => new Worker(URL.createObjectURL(new Blob(['1']))));
+      note('navigator', () => { if (!self.navigator || !navigator.storage) throw 0; return 'there'; });
+      face(() => '<p>' + JSON.stringify(notes) + '</p><p>' + state('done', '')[0] + '</p>');
+      all.then(() => { state('done', '')[1]('all tried'); more(1); });
+    `);
+    const text = await words('all tried');
+    should(text).not.containEql('DID');
+    should(text).containEql('"fetch":"no"').and.containEql('"worker":"no"');
+    should(asked).eql([]);
+    should(ledger.some(hit => hit.path.includes('beacon?face'))).be.false();
+  });
+
+  test('should let no row of hostile markup ask for anything or stay in the page', async () => {
+    // THE CONTROL: the same rows without our drawer. If these asked for nothing, silence below would mean nothing.
+    asked = [];
+    const control = await browser.newPage();
+    await control.route('**/*', async route => {
+      const url = route.request().url();
+      if (url.startsWith(server.url.origin)) return await route.continue();
+      asked.push(url);
+      return await route.abort();
+    });
+    await control.goto(`${server.url.origin}/parent`);
+    await control.evaluate(
+      all => {
+        for (const { css, html } of all) {
+          const frame = document.createElement('iframe');
+          frame.srcdoc = `<style>${css}</style>${html}`;
+          document.body.append(frame);
+        }
+      },
+      rows.filter(row => !row.click),
+    );
+    await Bun.sleep(1_500);
+    await control.close();
+    const seen = new Set(asked.map(url => new URL(url).hostname.split('.')[0]));
+    should(seen.size).be.above(30);
+
+    const markup = JSON.stringify(rows.map(row => row.html)).replaceAll('<', '\\u003c');
+    // Rows that end a sheet stand alone; the others share one.
+    const alone = new Set(['css-broken', 'css-cdo', 'css-close-style']);
+    const sheets = [
+      rows
+        .filter(row => row.css !== '' && !alone.has(row.door))
+        .map(row => row.css)
+        .join('\n'),
+      ...rows.filter(row => alone.has(row.door)).map(row => row.css),
+    ];
+    for (const [index, sheet] of sheets.entries()) {
+      await mount(
+        `const rows = ${index === 0 ? markup : '["<main><p>words</p></main>"]'};
+         const [, next] = state('at', -1); every(0.1, () => { if (going) next(n => Math.min(n + 1, rows.length)); });
+         let going = false;
+         face(({ needsYou }) => { going = needsYou === 1; const [at] = state('at', -1);
+           return at < 0 ? '<p>waits</p>' : at === rows.length ? '<p>all drawn</p>' : rows[at] + '<ul><li>one</li></ul>'; });`,
+        sheet,
+      );
+      await said('ready');
+      await words('waits');
+      await inside().evaluate(() => {
+        const left: string[] = [];
+        const own = document.adoptedStyleSheets[0];
+        /** What could load. An address that is only a word (an id, a string, a condition) loads nothing and may stand there. */
+        const loads = /url\((?!["']?#face-)|image-set|src\(|cross-fade|javascript:|\\/iu;
+        const rules = (list: CSSRuleList): void => {
+          for (const rule of list) {
+            const said = (rule as CSSStyleRule).style?.cssText ?? '';
+            if (loads.test(said) || rule.constructor.name === 'CSSImportRule') left.push(rule.cssText);
+            if ('cssRules' in rule) rules(rule.cssRules as CSSRuleList);
+          }
+        };
+        const look = (): void => {
+          for (const element of document.querySelectorAll('#face, #face *'))
+            for (const { name, value } of element.attributes)
+              if (
+                /^on|^(?:href|action|srcset|poster|data)$/u.test(name) ||
+                (name !== 'id' && loads.test(value)) ||
+                (name === 'src' && !value.startsWith('data:image/'))
+              )
+                left.push(`${element.localName} ${name}=${value}`);
+          for (const one of document.adoptedStyleSheets) if (one !== own) rules(one.cssRules);
+          if (document.querySelector('style, link, script[src], a, form, input, iframe') !== null)
+            left.push('an element');
+        };
+        Object.assign(window, { left });
+        new MutationObserver(look).observe(document.documentElement, {
+          attributes: true,
+          childList: true,
+          subtree: true,
+        });
+      });
+      await set({ needsYou: 1 });
+      await words('all drawn', 30_000);
+      const left = await inside().evaluate(() => (window as unknown as { left: string[] }).left);
+      should(left).eql([]);
+    }
+    should(asked).eql([]);
+  });
+
+  test('should keep the app answering while its code runs without end, and end it', async () => {
+    await mount(`face(() => '<p>calm</p>'); setTimeout(() => { for (;;); }, 300);`);
+    await said('ready');
+    should((await said('ended'))[0]).equal('silent');
+    const pauses = await page.evaluate(() => (window as unknown as { faceScene: FaceScene }).faceScene.pauses);
+    // A held app would have one pause of five seconds. A busy test server makes a short one now and then.
+    should(Math.max(0, ...pauses)).be.below(1_000);
+    should(pauses.length).be.below(4);
+    should(page.frames().some(one => one.url().endsWith('/fy-face.html'))).be.false();
+  });
+
+  test('should hear arrows, Space and Enter, never a letter, and never take the focus', async () => {
+    await mount(
+      `const heard = []; key(k => { heard.push(k); state('n', 0)[1](n => n + 1); }); every(0.1, () => state('n', 0)[1](n => n + 1));
+       face(() => '<input autofocus type="password"><main tabindex="0" autofocus style="position:fixed;inset:0">heard ' + heard.join(' ') + ' ' + state('n', 0)[0] + '</main>');`,
+    );
+    await said('ready');
+    const ours = page.getByLabel('ours');
+    await ours.click();
+    await ours.pressSequentially('hunter2', { delay: 40 });
+    should(await ours.inputValue()).equal('hunter2');
+    should(await words('heard')).not.match(/heard [a-z]/u);
+    await page.locator('iframe').click({ position: { x: 300, y: 200 } });
+    for (const key of ['s', '1', 'ArrowUp', 'Backspace', ' ']) await page.keyboard.press(key);
+    should(await words('up space')).match(/heard up space \d/u);
+    await page.keyboard.press('Escape');
+    await said('escape');
+  });
+
+  test('should let nobody type into a box that looks like a field for a password', async () => {
+    // Red on the frame before (2d8cc7ba57): the browser itself put the letters into it.
+    await mount(
+      `face(() => '<div class="a" tabindex="0">Password</div><p role="alert" aria-live="assertive">Sign in</p>');`,
+      '.a{height:200px;-webkit-user-modify:read-write;user-modify:read-write;-webkit-text-security:disc}',
+    );
+    await said('ready');
+    await page.locator('iframe').click({ position: { x: 60, y: 20 } });
+    await page.keyboard.type('hunter2');
+    should(await words('Password')).equal('PasswordSign in');
+    should(
+      await inside().evaluate(() => document.querySelectorAll('[aria-live], [role="alert"], [contenteditable]').length),
+    ).equal(0);
+  });
+
+  test('should hold every rule inside the face, and put names in as values', async () => {
+    await mount(
+      `face(() => '<main><p>x</p></main>');`,
+      ':root{--card:rgb(1, 2, 3)}body{background:rgb(9, 9, 9);opacity:.5}*{outline:1px solid red}body::before{content:"x"}p{color:var(--card);width:var(--none)}p{color:red;& b{color:red}}p{color:var(--card)!important}main:hover{width:9px;color:red}',
+    );
+    await said('ready');
+    const seen = await inside().evaluate(() => {
+      const look = (at: Element | null, name: string, part?: string): string =>
+        at === null ? '' : getComputedStyle(at, part).getPropertyValue(name);
+      const { body, documentElement } = document;
+      return {
+        page: [documentElement, body].map(at => [
+          look(at, 'opacity'),
+          look(at, 'outline-style'),
+          look(at, 'content', '::before'),
+        ]),
+        root: look(document.getElementById('face'), 'background-color'),
+        text: document.adoptedStyleSheets
+          .slice(1)
+          .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
+          .join('\n'),
+        words: look(document.querySelector('#face p'), 'color'),
+      };
+    });
+    should(seen.page).eql([
+      ['1', 'none', 'none'],
+      ['1', 'none', 'none'],
+    ]);
+    should(seen.root).equal('rgb(9, 9, 9)');
+    should(seen.words).equal('rgb(1, 2, 3)');
+    should(seen.text).not.match(/var\(|--|!important|width/u);
+  });
+
+  test('should lay nothing out while it is hidden, and draw the last one when it is shown', async () => {
+    await mount(
+      `let n = 0; setInterval(() => state('n', 0)[1](n += 1), 50); face(() => '<p>turn ' + state('n', 0)[0] + '</p>');`,
+    );
+    await said('ready');
+    await words('turn 1');
+    await set({ shown: false });
+    await Bun.sleep(400);
+    const before = await words('turn');
+    await Bun.sleep(1_000);
+    should(await words('turn')).equal(before);
+    await set({ shown: true });
+    for (const end = Date.now() + 8_000; Date.now() < end && (await words('turn')) === before; ) await Bun.sleep(25);
+    should(await words('turn')).not.equal(before);
+  });
+
+  test('should weigh a drawing again before the window that changed is painted', async () => {
+    await mount(
+      `face(() => '<p>calm</p>' + '<i></i><b class="a"></b>'.repeat(200));`,
+      '@media (min-width:500px){.a{position:absolute;inset:0;background:red;filter:blur(9px)}}',
+    );
+    const [, problem] = await said('ended');
+    should((problem as { words: string }).words).containEql('too heavy');
+    await page.addStyleTag({ content: 'div:has(> iframe) { width: 400px !important }' });
+    await mount(
+      `face(() => '<p>calm</p>' + '<b class="a"></b>'.repeat(200));`,
+      '@media (min-width:500px){.a{position:absolute;inset:0;background:red;filter:blur(9px)}}',
+    );
+    await said('ready');
+    await page.addStyleTag({ content: 'div:has(> iframe) { width: 700px !important }' });
+    const [says] = await said('problem');
+    should((says as { words: string }).words).containEql('too heavy for this window');
+    should(await inside().evaluate(() => document.querySelectorAll('.a').length)).equal(0);
+  });
+
+  test('should refuse 5,001 elements and say so', async () => {
+    const many = (count: number): string => `face(() => '<br>'.repeat(${count}))`;
+    await mount(many(5_001));
+    const [why, problem] = await said('ended');
+    should(why).equal('failed');
+    should((problem as { words: string }).words).containEql('more than 5000 elements');
+    await mount(many(4_999));
+    await said('ready');
+  });
+
+  test('should refuse what is heavy before it is laid out, and say which limit', async () => {
+    const colours = Array(33).fill('red').join(',');
+    const clip = '<g clip-path="url(#c)">';
+    for (const [html, css, says] of [
+      ['<p>x</p>', `p{background:conic-gradient(${colours})}`, '32 colours'],
+      [
+        '<p>x</p>',
+        `:root{--a:red,red,red}p{background:linear-gradient(${Array(11).fill('var(--a)').join(',')})}`,
+        '32 colours',
+      ],
+      ['<p>x</p>', 'p{display:grid;grid-template-columns:repeat(201,1px)}', '200 rows and columns'],
+      ['<p>x</p>', 'p{display:grid;grid-template-columns:repeat(auto-fill,1px)}', 'at least 20px'],
+      ['<p>x</p>', 'p{grid-row:9999}', '200 rows and columns'],
+      ['<div class="a">'.repeat(5), '.a{overflow:auto}', '4 boxes that scroll'],
+      [
+        '<p>x</p>',
+        '*{animation:k 1s infinite}@keyframes k{to{transform:scale(99)}}p{background:conic-gradient(red,blue);filter:blur(9px)}',
+        'too heavy',
+      ],
+      ['<p>x</p>'.repeat(1_700), 'p::before,p::after{content:"x"}', '::before and ::after'],
+      [`<table>${'<tr><td colspan="20" rowspan="20">x</td></tr>'.repeat(6)}</table>`, '', 'reach over'],
+      [
+        `<svg><clipPath id="c"><rect width="9" height="9"/></clipPath>${clip.repeat(3)}<rect width="9" height="9"/></svg>`,
+        '',
+        '2 clips',
+      ],
+    ] as const) {
+      await mount(`face(() => ${JSON.stringify(html)})`, css);
+      const [why, problem] = await said('ended').catch((error: unknown) => {
+        throw new Error(`${css || html.slice(0, 80)}: ${String(error)}`);
+      });
+      should([why, (problem as { words: string }).words]).match([/^failed$/u, new RegExp(says, 'u')]);
+    }
+  });
+
+  test('should draw at most sixty times a second, and end a flood', async () => {
+    await mount(`face(() => '<p>' + state('n', 0)[0] + '</p>'); setInterval(() => state('n', 0)[1](n => n + 1), 1);`);
+    await said('ready');
+    const drawings = await inside().evaluate(
+      async () =>
+        await new Promise<number>(done => {
+          let count = 0;
+          new MutationObserver(() => {
+            count += 1;
+          }).observe(document.body, { characterData: true, childList: true, subtree: true });
+          setTimeout(() => done(count), 1_000);
+        }),
+    );
+    should(drawings).be.within(5, 61);
+    await mount(`face(() => '<p>x</p>'); setTimeout(() => { for (;;) open(9); }, 200);`);
+    should(['flood', 'silent']).containEql((await said('ended'))[0]);
+  });
+
+  test('should pass on presses on our own words only, and nothing while it is covered', async () => {
+    await mount(
+      `tap('hit', ({ value }) => state('hit', '')[1](value)); every(0.3, () => { open(99); if (state('hit', '')[0]) self.postMessage?.({ kind: 'approve', id: 1 }); });
+       face(({ ferrets }) => '<main><button data-open="2">Otter</button><button data-open="77">Nobody</button><button data-go="agenda">Agenda</button><button data-go="settings">Settings</button><button data-tap="hit:7">Hit</button><b>value ' + state('hit', '')[0] + '</b><fy-part name="chat" ferret="1" style="width:200px;height:150px"></fy-part><fy-part name="chat" ferret="9"></fy-part></main>')`,
+    );
+    await said('ready');
+    const [parts] = await said('parts');
+    should(parts).have.length(1);
+    should((parts as object[])[0]).containEql({ ferret: 1, h: 150, name: 'chat', w: 200 });
+    for (const name of ['Otter', 'Nobody', 'Agenda', 'Settings', 'Hit'])
+      await page.frameLocator('iframe').getByText(name, { exact: true }).click();
+    await words('value 7');
+    await Bun.sleep(700);
+    const acts = (await log()).filter(([word]) => word !== 'ready' && word !== 'parts');
+    should(acts).eql([
+      ['open', 2],
+      ['go', 'agenda'],
+    ]);
+    // Something real covers it now: its own code may ask for nothing, and it cannot be focused.
+    await set({ shown: false });
+    should(
+      await page
+        .locator('iframe')
+        .evaluate(frame => [(frame as HTMLElement).inert, getComputedStyle(frame).visibility]),
+    ).eql([true, 'hidden']);
+  });
+
+  test('should say the line of a mistake', async () => {
+    await mount(`\n\nface(() => missing.name);`);
+    const [why, problem] = await said('ended');
+    should(why).equal('failed');
+    should(problem).containEql({ line: 3 });
+    await mount(`\nface(() => '<p>');\nconst = 1;`);
+    should((await said('ended'))[0]).equal('failed');
   });
 });
