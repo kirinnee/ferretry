@@ -15,15 +15,15 @@ They do not read this chat. Every answer, result and question for them, and all 
 ## Items
 
 - One thing, one item, and only a handful open at once: before a new one, close or join what is settled. New: `fy agenda add --file f`, for example:
-  ```yaml
+  ```text
   type: got-it
-  newTopic: 'Small questions'
-  title: 'The bus to the museum'
-  about: 'Short answers to your questions.'
-  where: 'Bus 12, every 20 minutes from the station.'
-  need: 'Press Got it.'
+  newTopic: "Small questions"
+  title: "The bus to the museum"
+  about: "Short answers to your questions."
+  where: "Bus 12, every 20 minutes from the station."
+  need: "Press Got it."
   tabs: not-needed
-  after: 'Nothing more.'
+  after: "Nothing more."
   ```
 - There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Truly another question: `add --new --reason "<why>"`.
 - The file: `type`, `topic: A12` or `newTopic: "<title>"`, `title`, `about`, `where`, `need`, `tabs: [{id, title, body}]`, `after` (what happens once they reply), and what its type owns:

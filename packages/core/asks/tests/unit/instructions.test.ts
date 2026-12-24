@@ -24,7 +24,7 @@ They do not read this chat. Every answer, result and question for them, and all 
 ## Items
 
 - One thing, one item, and only a handful open at once: before a new one, close or join what is settled. New: \`fy agenda add --file f\`, for example:
-  \`\`\`yaml
+  \`\`\`text
   type: got-it
   newTopic: "Small questions"
   title: "The bus to the museum"

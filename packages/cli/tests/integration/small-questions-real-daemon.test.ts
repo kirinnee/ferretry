@@ -37,9 +37,9 @@ const file = async (name: string, text: string): Promise<string> => {
 };
 const idOf = (out: string): string => /\b(A[1-9][0-9]*)\b/u.exec(out)?.[1] ?? '';
 
-/** The example of the text, between its ```yaml fences: the first message's file, word for word. */
+/** The example of the text, between its ```text fence: the first message's file, word for word. */
 const exampleOf = (rule: string): string => {
-  const start = rule.indexOf('```yaml');
+  const start = rule.indexOf('```text');
   const end = rule.indexOf('```', start + 7);
   return rule
     .slice(start + 7, end)
