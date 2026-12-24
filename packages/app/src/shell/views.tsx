@@ -1,6 +1,7 @@
 import { skeletonSentence } from '@ferretry/kernel/contract';
 import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, useSyncExternalStore } from 'react';
-import type { PanelRef, ScreenRef } from '../layout/engine.ts';
+import { insertInDeclaredOrder, type PanelRef, type ScreenRef } from '../layout/engine.ts';
+import { isRequiredPanel, REQUIRED_WHOLE_SLOTS } from '../layout/required-parts.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
 import { Reported } from '../ui/reported.tsx';
@@ -442,9 +443,19 @@ export function useSlotPanels(slot: string, daemon?: string): readonly PanelRef[
     const placed = shell.plan.panels(slot);
     if (walled.length === 0) return placed;
     const named = shell.plan.named(slot);
-    return named === undefined
-      ? [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin))
-      : inListOrder(named, placed, walled);
+    if (named === undefined)
+      return [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin));
+    const listed = inListOrder(named, placed, walled);
+    // A part a person is waited on for is never left out (`layout/required-parts.ts`): the plan already put back the compiled
+    // ones; a panel this machine serves joins them in a slot that is required whole, whether or not the layout invites it.
+    const owed = [...placed, ...walled].filter(
+      panel =>
+        !listed.includes(panel) &&
+        (panel.walled === true
+          ? REQUIRED_WHOLE_SLOTS[slot] !== undefined
+          : isRequiredPanel(slot, panel.plugin, panel.id)),
+    );
+    return insertInDeclaredOrder(listed, owed);
   }, [shell, slot, walled]);
 }
 const NO_PANELS: readonly PanelRef[] = [];

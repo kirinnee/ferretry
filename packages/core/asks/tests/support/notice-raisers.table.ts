@@ -51,8 +51,8 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/git-accounts/daemon/features/signed-out/notices.ts`]: {
     tests: [`${P}plugins/git-accounts/tests/unit/signed-out.test.ts`],
   },
-  [`${P}plugins/loops/daemon/lib/rounds/adapters.ts`]: {
-    tests: [`${P}plugins/loops/tests/unit/rounds-e11-pure.test.ts`],
+  [`${P}plugins/loops/daemon/lib/items/owner-items.ts`]: {
+    tests: [`${P}plugins/loops/tests/unit/owner-items.test.ts`],
   },
   [`${P}plugins/mcp/daemon/adapters/repo-files-asks.ts`]: {
     tests: [`${P}plugins/mcp/tests/integration/repo-files-adapters.test.ts`],
@@ -195,10 +195,6 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/conversation/daemon/features/questions.feature.ts`]: {
     to: `${P}plugins/conversation/daemon/questions/adapters/question-asks.ts`,
     reason: 'hands the question to QuestionAsks, which makes the card',
-  },
-  [`${P}plugins/loops/daemon/lib/rounds/runner.ts`]: {
-    to: `${P}plugins/loops/daemon/lib/rounds/adapters.ts`,
-    reason: 'hands the stopped loop’s item (made by tripAsk) to the inbox adapter',
   },
   [`${P}plugins/plugin-host/daemon/lib/service.ts`]: {
     to: `${P}plugins/plugin-host/daemon/lib/review.ts`,

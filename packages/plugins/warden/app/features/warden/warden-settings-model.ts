@@ -131,7 +131,8 @@ export const autoMoveSummary = (config: WardenConfig): string => {
       ? `at most ${moving.maxMovesPerHour === 1 ? 'once' : `${moving.maxMovesPerHour} times`} an hour`
       : '(fix) times an hour';
   // The forced stop is not built (a declared GAP): both settings read the same, so the summary never promises it.
-  const jobs = 'Its background jobs are not stopped by the Warden yet: it names them and waits until they have ended.';
+  const jobs =
+    'Its background jobs are not stopped by the Warden yet: it names them and does not move the ferret while background jobs that block the move are running.';
   return ` When ${when}, a ferret is moved to ${where} — same chat, same task — ${often}. ${jobs}`;
 };
 
