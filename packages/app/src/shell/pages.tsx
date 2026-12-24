@@ -214,6 +214,7 @@ export function DaemonSettingsPage({
   const back = useReopenedPage(
     active === undefined || scopeOf(active) === 'device' ? '' : `${daemon}/${active.plugin}/${active.id}`,
     online,
+    away,
   );
   // A tab the address NAMES (a click on its link, or a deep link) takes focus (a screen reader says its name) and the
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings

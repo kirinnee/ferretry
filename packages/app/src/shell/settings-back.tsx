@@ -18,17 +18,27 @@ const OPENS = 'summary,[role=tab],[aria-expanded],select,input,textarea,label,[c
  *
  * `touch` goes on the page's section and notes a doing inside the page; the shell's own lines do not count, nor does a Tab key.
  */
-export function useReopenedPage(pageKey: string, online: boolean) {
-  const state = useRef<{ page: string; openedAway: boolean; touched: boolean } | null>(null);
-  if (state.current === null || state.current.page !== pageKey) {
-    state.current = { page: pageKey, openedAway: !online, touched: false };
-  }
+export function useReopenedPage(pageKey: string, online: boolean, away: boolean) {
+  const state = useRef<{ page: string; openedAway: boolean; shown: boolean; touched: boolean } | null>(null);
   const [round, setRound] = useState(0);
   const [asked, setAsked] = useState<string | undefined>(undefined);
+  if (state.current === null || state.current.page !== pageKey) {
+    // Another page (or this one again after another): nothing of the last one is asked, and what happened there is not this page's.
+    state.current = { page: pageKey, openedAway: !online, shown: false, touched: false };
+    if (asked !== undefined) setAsked(undefined);
+  }
+  useEffect(() => {
+    // The away line was REALLY shown for this page (the held 3 s): a healthy start, still dialling, is never "opened while away".
+    if (away && state.current !== null) state.current.shown = true;
+  }, [away]);
   useEffect(() => {
     const now = state.current;
-    if (!online || now === null || !now.openedAway) return;
+    if (!online || now === null || now.page === '') return;
+    // The first time the machine is there the page is no longer "opened while away"; only a line that was SHOWN makes it one.
+    const reopened = now.openedAway && now.shown;
     now.openedAway = false;
+    now.shown = false;
+    if (!reopened) return;
     if (now.touched) setAsked(now.page);
     else setRound(count => count + 1);
   }, [online]);
@@ -81,7 +91,7 @@ export function SettingsLines({
   return (
     <>
       {away ? <SettingsOfflineLine machine={machine} onLookAgain={retry} /> : null}
-      {back.ask ? <SettingsBackLine machine={machine} onRead={back.readAgain} /> : null}
+      {back.ask && !away ? <SettingsBackLine machine={machine} onRead={back.readAgain} /> : null}
     </>
   );
 }
