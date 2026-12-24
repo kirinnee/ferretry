@@ -45,7 +45,8 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
   computed from Ferretry's own text, never copied from what Codex reports. Codex needs both to match, so another hook at that
   place, or our text changed by one character, is asked about as ever. A new Ferretry version that changes the text sends the
   new hash with it; there is no old approval to clean up.
-- **In that one ferret's command only.** Nothing is written to a `config.toml` or a login's folder, so a `codex` the person
+- **In that one ferret's command only.** (On a Live start that command stands in `fy-pane.sh`, in the ferret's own home, written
+  anew for each such start.) Nothing is written to a `config.toml` or a login's folder, so a `codex` the person
   starts never sees it. Codex takes trust entries from the user's own `config.toml` and from launch flags, never from a project.
 - **The person's own answer stays.** Only the hash is sent, never `enabled`, so an "off" of theirs for one of the four holds.
   An "off" set in `/hooks` is written into the ferret's home, which every launch writes anew, so it lasts until the next
