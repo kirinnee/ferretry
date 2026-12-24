@@ -53,6 +53,7 @@ export const heldItemContext = (facts: HeldItemFacts): string =>
     facts.words,
     'It needs your choice: use the buttons on the item (More rounds, New spec, Drop it).',
     `Without them, type \`${SHOWN_COMMANDS.taskStageWork(facts.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(facts.task)}\` to drop it.`,
+    `New spec parks the task; its owner writes the new spec: type \`${SHOWN_COMMANDS.taskSupersede(facts.task)}\` yourself, or its owner ferret does.`,
     `Read the rounds with \`${SHOWN_COMMANDS.roundShow(facts.task)}\`.`,
   ].join('\n');
 

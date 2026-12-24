@@ -358,6 +358,8 @@ describe('the owner items: a stopped loop that ends in other ways', () => {
     const context = String(r.raised[0]?.input.context);
     expect(context).toContain('fy task drop F12 --reason "<why>"');
     expect(context).toContain('fy task stage F12 work');
+    // the person is told who writes the new spec, and with what
+    expect(context).toContain('its owner writes the new spec: type `fy task supersede F12 --words "<what changed>"` yourself');
   });
 });
 
