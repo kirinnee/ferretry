@@ -9,6 +9,9 @@ import type { FormField } from './form-values.ts';
 
 const ITEM = 'GET /v1/ferrets/:ferretId/agenda/:id';
 
+/** Where this device keeps the picks of an older form: under the machine and the ask alone (it has no round), never under a round's key. */
+export const olderFormKeptKey = (daemon: string, id: string): string => `${daemon}/${id}/form`;
+
 /** The fields of one form ask at EXACTLY this version, as the ferret holds them; rejects when there are none, one does not parse or the version moved. */
 export async function readOlderFormFields(
   client: AgendaCall,

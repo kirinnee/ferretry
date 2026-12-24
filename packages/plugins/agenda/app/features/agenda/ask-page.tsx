@@ -101,10 +101,13 @@ import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { EarlierWords } from './left-words.tsx';
+import { answeredLead } from './answered-by.ts';
+import { GivenAnswers } from './given-answers.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
+import { olderFormKeptKey } from '../../lib/older-form.ts';
 
 /** Where an answer stands on this page. */
 type Phase =
@@ -381,6 +384,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const wordsNow = useRef(words);
   wordsNow.current = words;
   // Words kept on this device for this item (under Change, or a half-filled form) are unsent too; read when the ask closes, so a late render never misses them.
+  // An answer of this device for this ask that still waits in the outbox (a dropped line, a reload): "not sent" is untrue while it does.
+  const outbox = runtime.answers.outbox;
+  const standing = useSyncExternalStore(outbox.subscribe, outbox.snapshot, outbox.snapshot);
+  const outboxHolds = standing.some(entry => entry.daemonId === daemon && entry.itemId === id);
   const keptNow = useRef((): boolean => false);
   keptNow.current = (): boolean =>
     changeWords.trim() !== '' ||
@@ -431,7 +438,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       }
       if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
       // An older form's kept picks (its key is the form's own) go the same way, once the machine has said yes.
-      if (outcome === 'sent') forgetKept(runtime.store, `${daemon}/${id}/form`);
+      if (outcome === 'sent') forgetKept(runtime.store, olderFormKeptKey(daemon, id));
       // Not needed, Skip and every other act the machine took also ends the round for good: what was kept for it leaves this device.
       if (outcome === 'sent' && readyRound !== undefined) {
         forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(readyRound)));
@@ -993,7 +1000,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
-            {open && readyRound !== undefined && readyRound.state === 'open' ? (
+            {readyRound !== undefined && !owned && subject.type !== 'input' ? (
               <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
             ) : null}
             {open ? null : (
@@ -1001,6 +1008,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 daemon={daemon}
                 hidden={
                   owned ||
+                  outboxHolds ||
                   subject.type === 'input' ||
                   phase.kind === 'sending' ||
                   phase.kind === 'sent' ||
@@ -1013,6 +1021,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 closedHere={sawItOpen.current}
                 typing={typedWords || text.trim() !== ''}
               />
+            )}
+            {open ||
+            owned ||
+            subject.type === 'input' ||
+            readyRound === undefined ||
+            readyRound.state === 'open' ||
+            itemPageOf(readyRound)?.type === 'long-form' ? null : (
+              <GivenAnswers lead={answeredLead(readyRound, names)} round={readyRound} />
             )}
             {read.kind === 'ready' && read.lost === true ? (
               <div className="fy-ask-page__error" data-ask-lost="" role="alert">
@@ -1071,6 +1087,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
                 onAsk={onAsk}
+                answeredLead={answeredLead(readyRound, names)}
                 onRefresh={() => setRoundTurn(turn => turn + 1)}
                 onWorking={working}
                 wordsStay={text.trim() !== '' || typedWords}
@@ -1117,7 +1134,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {need === undefined || owned ? null : (
+                {need === undefined || owned || itemPage !== undefined ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
                 <div className="fy-ask-page__after">{note}</div>
@@ -1191,7 +1208,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                     disabled={!sendable}
                     fields={olderForm.fields}
                     key={`${id}@${shown.version}`}
-                    keptKey={`${daemon}/${id}/form`}
+                    keptKey={olderFormKeptKey(daemon, id)}
                     onSend={reply => {
                       if (composer()?.holdsMore?.() === true) {
                         setHint(HOLDS_MORE);
@@ -1229,7 +1246,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 )}
               </AskNeed>
             )}
-            {after === undefined ? null : (
+            {after === undefined || !open ? null : (
               <p className="fy-ask-page__line" data-agenda-after="">
                 After you reply: {after}
               </p>
