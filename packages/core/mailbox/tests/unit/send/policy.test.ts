@@ -93,7 +93,7 @@ describe('authorizeSend', () => {
 
 describe('routeSend', () => {
   it('revives a terminal session rather than typing into whatever pane survived it', () => {
-    for (const status of ['failed', 'stopped', 'completed'] as const)
+    for (const status of ['failed', 'stopped', 'completed', 'login_ended'] as const)
       should(routeSend(target({ status }), pane({ promptReady: true }))).equal('revive');
   });
 

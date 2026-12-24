@@ -1,6 +1,6 @@
 import type { Log } from '@ferretry/kernel/contract';
 import type { FerretId } from '../../../contract/index.ts';
-import type { FirstTaskRecovery } from './service.ts';
+import type { FirstTaskRecovery, OwedFirstTask } from './service.ts';
 
 /**
  * The one line a restart says about a ferret's possibly lost first task: fixed words naming the reason, the ferret's id and
@@ -42,4 +42,32 @@ export function logFirstTaskRecovery(
 ): void {
   const said = WORDS[recovered];
   if (said !== null) log[said[0]](said[1], { ferret, recovered });
+}
+
+/**
+ * The one line a RESUME says about the first task a refused start left owed (a repository's files waited for an approval):
+ * a closed word and the ferret's id, never the task, a path or a prompt. `typed` is the ordinary good case; the others say the
+ * task was NOT typed by this resume, and why.
+ */
+const OWED_WORDS: Readonly<Record<OwedFirstTask, readonly ['info' | 'warn', string]>> = {
+  typed: ['info', 'a resume typed the first task a refused start had left untyped'],
+  failed: [
+    'warn',
+    'a resume could not finish typing the first task; the next start types it only if it was never begun',
+  ],
+  begun: ['warn', 'a resume found the first task begun but never settled, so it was not typed again'],
+  doubt: ['warn', 'a resume left the first task alone: whether it was ever typed could not be read'],
+  'ran-before': [
+    'info',
+    'a resume did not type the first task: this ferret had launched before, or names a conversation',
+  ],
+  'stopped-by-hand': [
+    'info',
+    'a resume did not type the first task: the owner stopped this ferret before it ever ran, so it is not told what it was asked',
+  ],
+};
+
+export function logOwedFirstTask(log: Pick<Log, 'info' | 'warn'>, ferret: FerretId, outcome: OwedFirstTask): void {
+  const [level, words] = OWED_WORDS[outcome];
+  log[level](words, { ferret, outcome });
 }
