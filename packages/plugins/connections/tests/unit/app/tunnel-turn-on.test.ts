@@ -134,15 +134,20 @@ async function page(options: {
   start?: TunnelStatusView;
   /** The machine has not answered which carriers it publishes. */
   silent?: boolean;
+  /** How many questions about the tunnel find no way to the machine first. */
+  lost?: number;
 }) {
   clock = installManualClock();
   let last = options.start ?? OFF;
   const asked: string[] = [];
   let held = options.held === true;
+  let lost = options.lost ?? 0;
   let approved = false;
   const tunnelSwitch = new TunnelSwitchStore({
     control: async (_daemon, _url, init) => {
       asked.push(init.method ?? 'GET');
+      lost -= 1;
+      if (lost >= 0) throw new Error('no free place');
       if (init.method === 'PUT' && held) return Response.json({ held: ['x'], view: OFF }, { status: 202 });
       if (init.method === 'PUT' || last.enabled || approved) last = options.answers.shift() ?? last;
       return Response.json(last);
@@ -290,6 +295,19 @@ test('a tunnel switched off at the machine while the page is on it: back on the 
   expect(p.asked.length).toBe(asks + 1);
   expect(text(p.mounted)).not.toContain('The tunnel is on');
   expect(buttonIn(p.mounted, 'Turn on')).toBeDefined();
+  await p.mounted.unmount();
+});
+
+test('a first question that found no way to the machine is asked again, and the offer comes', async () => {
+  const p = await page({ answers: [], lost: 2 });
+  expect(buttonIn(p.mounted, 'Turn on')).toBeUndefined();
+  await p.later(10_000);
+  expect(buttonIn(p.mounted, 'Turn on')).toBeUndefined();
+  await p.later(10_000);
+  expect(buttonIn(p.mounted, 'Turn on')).toBeDefined();
+  expect(p.asked.length).toBe(3);
+  await p.later(20_000);
+  expect(p.asked.length).toBe(3);
   await p.mounted.unmount();
 });
 
