@@ -197,7 +197,7 @@ setInterval(() => acts.redraw(), 16);`;
 
 const calmCode = `let n = 0; const acts = face(() => '<p>' + n++ + '</p>'); setInterval(() => acts.redraw(), 100);`;
 export const loopCode = `${calmCode} setTimeout(() => { for (;;); }, 1000);`;
-export const floodCode = `${calmCode} setTimeout(() => { for (;;) postMessage({ kind: 'draw', html: '<p>x</p>'.repeat(9999) }); }, 1000);`;
+export const floodCode = `${calmCode} setTimeout(() => { for (;;) open(9); }, 1000);`;
 export const memoryCode = `${calmCode} setTimeout(() => { const all = []; for (;;) all.push(new Array(1e6).fill(1.5)); }, 1000);`;
 
 /** Ten levels of masks in masks, ten each. And a drawing that is only heavy. */
