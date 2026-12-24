@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, type ReactElement } from 'react';
-import { specBytes, type TaskView } from '../../../contract/index.ts';
+import { ROUNDS_STOPS, specBytes, type TaskView } from '../../../contract/index.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
@@ -153,6 +153,19 @@ describe('the spec tab', () => {
       interact,
     );
     expect(w.approvals).toEqual([{ id: 'F1', version: 2 }]);
+  });
+
+  it('says beside Approve, for a make task only, that rounds have no money limit yet (as the task page and the agenda ask do)', async () => {
+    const make = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
+    expect(make.querySelector('.fy-work-approve__note')?.textContent).toBe(ROUNDS_STOPS);
+    await view?.unmount();
+    const findOut = specTask(
+      { id: 'F1', lastTouchedAt: '2026-08-01T09:02:00.000Z' },
+      { kind: 'find-out', spec: { version: 2, bytes: specBytes(V2), markdown: V2 } },
+    );
+    const other = await show(world([findOut]), { task: 'F1', kind: 'spec' });
+    expect(approve(other)).not.toBeNull();
+    expect(other.querySelector('.fy-work-approve__note')).toBeNull();
   });
 
   it('draws no Approve when the daemon says this caller’s yes would not be taken', async () => {
