@@ -22,6 +22,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const HELPER = `
 _h_sync() {
+  [ -n "\${_H_ASK-}" ] && return 0
   _h_d=$PWD; _h_r=
   while [ -n "$_h_d" ]; do if [ -f "$_h_d/.envrc" ]; then _h_r=$_h_d; break; fi; _h_d=\${_h_d%/*}; done
   [ "$_h_r" = "\${_H_LOADED-}" ] && return 0
@@ -29,7 +30,7 @@ _h_sync() {
   [ -z "$_h_r" ] && return 0
   _H_BASE=$PATH
   _h_c="$_H_CACHE/\${_h_r##*/}"
-  if [ "$(cat "$_h_c" 2>/dev/null)" != "$PATH" ]; then echo reload >> "$_H_COUNT"; printf %s "$PATH" > "$_h_c"; fi
+  if [ "$(cat "$_h_c" 2>/dev/null)" != "$PATH" ]; then echo reload >> "$_H_COUNT"; _H_ASK=1; ( cd "$_h_r" && printf %s "$PATH" ) > "$_h_c"; _H_ASK=; fi
   PATH="$_h_r/bin:$PATH"; export PATH; _H_LOADED=$_h_r
 }
 _h_sync
@@ -87,10 +88,20 @@ function hook(w: World, name: string, before: string, folder = w.ours): string {
 }
 
 function run(shell: string, w: World, files: readonly string[], command: string, path?: string, cwd?: string) {
-  const source = files.map(file => `. ${JSON.stringify(file)}`).join('\n');
+  const modules =
+    shell === 'zsh' && process.env.MODULE_PATH !== undefined
+      ? `module_path=(${JSON.stringify(process.env.MODULE_PATH)} $module_path)\n`
+      : '';
+  const source = modules + files.map(file => `. ${JSON.stringify(file)}`).join('\n');
   const result = Bun.spawnSync([Bun.which(shell) ?? shell, '-c', `${source}\n${command}`], {
     cwd: cwd ?? w.a,
-    env: { PATH: path ?? `${join(w.dir, 'wrapper')}:/usr/bin:/bin`, _H_COUNT: w.count, _H_CACHE: w.cache },
+    env: {
+      PATH: path ?? `${join(w.dir, 'wrapper')}:/usr/bin:/bin`,
+      _H_COUNT: w.count,
+      _H_CACHE: w.cache,
+      // a zsh unpacked outside /usr (a test server without zsh) finds its modules through this
+      ...(process.env.MODULE_PATH === undefined ? {} : { MODULE_PATH: process.env.MODULE_PATH }),
+    },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -170,7 +181,7 @@ for (const shell of shells) {
             );
           counts.push(first, reloads(w) - first);
         }
-        expect(counts.slice(0, 2)).toEqual(counts.slice(2));
+        expect(JSON.stringify({ withUs: counts.slice(2) })).toBe(JSON.stringify({ withUs: counts.slice(0, 2) }));
         expect(counts[1]).toBe(0); // five more such commands refill nothing
       },
     );
@@ -245,6 +256,54 @@ for (const shell of shells) {
         expect(out).toEqual(['OURS', 'OURS']);
       },
     );
+
+    const CD_FORMS = [
+      ['( cd B && … )', (b: string, c: string) => `( cd ${JSON.stringify(b)} && ${c} )`],
+      ['x=$( cd B && … )', (b: string, c: string) => `x=$( cd ${JSON.stringify(b)} && ${c} ); printf %s "$x"`],
+      [
+        'a function of the ferret’s own that cds',
+        (b: string, c: string) => `f() { cd ${JSON.stringify(b)}; ${c}; }; f`,
+      ],
+      ['an eval’d cd', (b: string, c: string) => `eval "cd '${b.replaceAll("'", "'\\\\''")}' && ${c}"`],
+    ] as const;
+
+    test.skipIf(shell !== 'zsh')(
+      'a ferret’s own cd in a subshell, a substitution, its own function or an eval takes ours',
+      () => {
+        for (const [name, form] of CD_FORMS) {
+          const w = world();
+          const file = hook(w, 'env.sh', HELPER);
+          for (const command of ['./bash.sh', WORD]) {
+            const got = run(shell, w, [file], form(w.b, command));
+            expect(JSON.stringify({ name, command, out: got.out.at(-1), err: got.err })).toBe(
+              JSON.stringify({ name, command, out: 'OURS', err: '' }),
+            );
+          }
+        }
+      },
+    );
+
+    test.skipIf(shell !== 'zsh')('the same cds reload exactly as often as the helper alone', () => {
+      for (const [name, form] of CD_FORMS) {
+        const counts: number[][] = [];
+        for (const withUs of [false, true]) {
+          const w = world();
+          const file = join(w.dir, 'env.sh');
+          if (withUs) hook(w, 'env.sh', HELPER);
+          else writeFileSync(file, HELPER);
+          run(shell, w, [file], 'true'); // a warm start in project A
+          run(shell, w, [file], form(w.b, 'true')); // and B's cache filled once
+          const row: number[] = [];
+          for (const command of [form(w.b, 'true'), form(w.a, 'true'), form(w.dir, 'true')]) {
+            writeFileSync(w.count, '');
+            for (let i = 0; i < 3; i += 1) run(shell, w, [file], command);
+            row.push(reloads(w));
+          }
+          counts.push(row);
+        }
+        expect(JSON.stringify({ name, withUs: counts[1] })).toBe(JSON.stringify({ name, withUs: counts[0] }));
+      }
+    });
 
     test('a PATH that anyone changed since is never touched by the giving back', () => {
       const w = world();
