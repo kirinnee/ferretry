@@ -70,3 +70,35 @@ export const ran = (words: string, more: Partial<ConversationRowFyCommand> = {})
   state: 'ended',
   ...more,
 });
+
+/** Settings of the computer, as the app lists them: no binding. */
+export const AT_ONCE: SettingHere = {
+  owner: 'Packs',
+  decl: settable('helpers.at-once', {
+    where: 'computer',
+    title: 'Helpers at once',
+    says: [],
+    value: { kind: 'number', min: 0, max: 100, step: 1, less: 'fewer', more: 'more' },
+    stored: { file: 'packs.yaml', key: ['limits', 'interactiveChildren'], unset: '20' },
+  }),
+};
+export const DEPTH: SettingHere = {
+  owner: 'Packs',
+  decl: settable('helpers.depth', {
+    where: 'computer',
+    title: 'Helpers of helpers',
+    says: [],
+    value: { kind: 'number', min: 1, max: 4, step: 1 },
+    stored: { file: 'packs.yaml', key: ['limits', 'maxDepth'], unset: '2' },
+  }),
+};
+export const ROUTING: SettingHere = {
+  owner: 'Packs',
+  decl: settable('helpers.routing', {
+    where: 'computer',
+    title: 'Which model helpers use',
+    says: [],
+    value: { kind: 'text', maxLength: 1200 },
+    stored: { file: 'packs.yaml', key: ['routing', 'prompt'] },
+  }),
+};

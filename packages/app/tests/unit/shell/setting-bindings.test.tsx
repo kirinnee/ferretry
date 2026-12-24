@@ -26,7 +26,7 @@ import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 const valuesOf = ({ value }: SettableDecl): readonly string[] => {
   if (value.kind === 'switch') return ['on', 'off'];
   if (value.kind === 'choice') return value.options.map(option => option.id);
-  if (value.kind === 'named') return [];
+  if (value.kind === 'named' || value.kind === 'text') return [];
   const digits = (String(value.step).split('.')[1] ?? '').length;
   const count = Math.round((value.max - value.min) / value.step);
   return Array.from({ length: count + 1 }, (_, index) => (value.min + index * value.step).toFixed(digits));
@@ -60,7 +60,9 @@ const bindingsOf = (entry: SurfaceEntry): Readonly<Record<string, SettingBinding
     : (registeredSettingBindings(generated.surfaces, entry.id)?.({ client, daemon: 'd1' }) ?? {});
 
 describe('the settings the compiled packages declare', () => {
-  const declaring = generated.surfaces.filter(entry => (entry.manifest.ui?.settables ?? []).length > 0);
+  /** The settings of a device; the computer's are keys of its files and bind nothing here. */
+  const ofDevice = (entry: SurfaceEntry) => (entry.manifest.ui?.settables ?? []).filter(decl => decl.where === 'device');
+  const declaring = generated.surfaces.filter(entry => ofDevice(entry).length > 0);
 
   test('are there: the look and the voice', () => {
     expect(declaring.map(entry => entry.id).sort()).toEqual(['kernel', 'voice']);
@@ -69,7 +71,7 @@ describe('the settings the compiled packages declare', () => {
   test.each(declaring.map(entry => [entry.id, entry] as const))(
     '%s binds exactly what it declares, and each takes every value it is said to take',
     (_id, entry) => {
-      const decls = entry.manifest.ui?.settables ?? [];
+      const decls = ofDevice(entry);
       const bindings = bindingsOf(entry);
       expect(Object.keys(bindings).sort()).toEqual(decls.map(decl => decl.name).sort());
       for (const decl of decls) {
@@ -91,8 +93,8 @@ describe('the settings the compiled packages declare', () => {
     },
   );
 
-  test('a device setting’s page is a page that exists', () => {
-    for (const entry of declaring) {
+  test('a setting’s page is a page that exists', () => {
+    for (const entry of generated.surfaces) {
       const tabs = (entry.manifest.ui?.settings ?? []).map(tab => tab.id);
       for (const decl of entry.manifest.ui?.settables ?? [])
         if (decl.page !== undefined) expect(tabs).toContain(decl.page.tab);

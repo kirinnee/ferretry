@@ -41,6 +41,7 @@ export function allowedValues(decl: SettableDecl): string {
   const { value } = decl;
   if (value.kind === 'switch') return 'on, off';
   if (value.kind === 'named') return `a name of at most ${String(value.maxLength)} characters`;
+  if (value.kind === 'text') return `the whole text, at most ${String(value.maxLength)} characters`;
   const values =
     value.kind === 'choice'
       ? value.options.map(option => option.id)
@@ -69,6 +70,12 @@ const readNumber = (value: NumberValue, word: string): SettingChange | undefined
   return amount < value.min || amount > value.max ? undefined : { kind: 'value', value: numberText(value, amount) };
 };
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: a name with a control character is what is refused here
+const CONTROL = /[\u0000-\u001f\u007f]/u;
+/** A text may have lines and tabs, and no other control character. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the same, for a text of several lines
+const CONTROL_BUT_LINES = /[\u0000-\u0008\u000b-\u001f\u007f]/u;
+
 /** One word or line as a change of `decl`, or `undefined` when the setting does not take it. */
 const readChange = (decl: SettableDecl, word: string): SettingChange | undefined => {
   const { value } = decl;
@@ -81,11 +88,9 @@ const readChange = (decl: SettableDecl, word: string): SettingChange | undefined
     const option = value.options.find(each => each.id === lower || each.label.toLowerCase() === lower);
     return option === undefined ? undefined : { kind: 'value', value: option.id };
   }
-  const name = word.trim();
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: a name with a control character is what is refused here
-  return name === '' || name.length > value.maxLength || /[\u0000-\u001f\u007f]/u.test(name)
-    ? undefined
-    : { kind: 'value', value: name };
+  const text = word.trim();
+  const refused = value.kind === 'text' ? CONTROL_BUT_LINES : CONTROL;
+  return text === '' || text.length > value.maxLength || refused.test(text) ? undefined : { kind: 'value', value: text };
 };
 
 /** Where a step from `current` ends: inside the range or the list. `current` is what the device holds. */
