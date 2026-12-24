@@ -1,0 +1,221 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import type { CarrierSocketEvents } from '../../../src/session/session-transport.ts';
+import { SessionTransport } from '../../../src/session/session-transport.ts';
+import { decodeFrame, FRAME_KINDS, RELAY_CLOSE_CODES, SESSION_PROTOCOL_ID } from '../../../src/session/wire/index.ts';
+import {
+  LEASE_ENDS,
+  newDaemonIdentity,
+  readyFrame,
+  relayCrypto,
+  ScriptedDaemon,
+  settle,
+  testDevice,
+  testSessionId,
+} from '../../support/relay.ts';
+
+/**
+ * Pages of one machine over a relay with EIGHT places, each session a real sealed one. Two chats want ten: the second page
+ * was left without its rows (`/v1/sync`) and stood still in silence.
+ */
+
+const device = await testDevice('fy_dev_places');
+const open: SessionTransport[] = [];
+afterEach(() => {
+  for (const transport of open.splice(0)) transport.close();
+});
+
+async function relay(limit: number) {
+  const identity = await newDaemonIdentity();
+  /** Who holds a place, as `<page>:<path>`. */
+  const held = new Map<number, string>();
+  const refused: string[] = [];
+  let dialled = 0;
+  const page = (name: string) => {
+    const dial = (events: CarrierSocketEvents) => {
+      dialled += 1;
+      const id = dialled;
+      const nothing = { send() {}, sendText() {}, close() {} };
+      if (held.size >= limit) {
+        refused.push(name);
+        queueMicrotask(() => events.onClose(RELAY_CLOSE_CODES.rendezvousBusy, 'the relay is full'));
+        return nothing;
+      }
+      held.set(id, `${name}:opening`);
+      const daemon = new ScriptedDaemon(identity, testSessionId(id));
+      let queue = Promise.resolve();
+      const deliver = (bytes: Uint8Array): void => {
+        if (held.has(id)) events.onBinary(bytes);
+      };
+      queueMicrotask(() => deliver(readyFrame(testSessionId(id))));
+      return {
+        send(bytes: Uint8Array) {
+          const copy = Uint8Array.from(bytes);
+          queue = queue.then(async () => {
+            const decoded = decodeFrame(copy);
+            if (!decoded.ok || !held.has(id)) return;
+            if (decoded.frame.kind === FRAME_KINDS.handshake) return deliver(await daemon.answer(copy));
+            if (decoded.frame.kind !== FRAME_KINDS.data) return;
+            const record = (await daemon.receive(copy)) as Record<string, unknown>;
+            if (record.t === 'auth' || record.t === 'stream') {
+              held.set(id, `${name}:${record.t === 'auth' ? 'requests' : String(record.path)}`);
+              deliver(
+                await daemon.record({
+                  t: record.t === 'auth' ? 'authenticated' : 'stream-opened',
+                  protocol: SESSION_PROTOCOL_ID,
+                  accessExpiresAt: LEASE_ENDS,
+                }),
+              );
+            }
+            // A stream left politely: the daemon ends the session, and only then is its place free.
+            if (record.t === 'stream-close') {
+              held.delete(id);
+              events.onClose(1000, 'the stream was closed');
+            }
+            if (record.t === 'req')
+              deliver(await daemon.record({ t: 'res', id: record.id, status: 200, headers: {}, body: '"ok"' }));
+          });
+        },
+        sendText() {},
+        close: () => void held.delete(id),
+      };
+    };
+    const transport = new SessionTransport({
+      crypto: relayCrypto,
+      daemonId: identity.daemonId,
+      device: device.claim,
+      dial,
+    });
+    open.push(transport);
+    const closes: string[] = [];
+    const stream = (path: string, extra?: 'wait' | 'ask') =>
+      transport.socket(path, {
+        ...(extra === undefined ? {} : { extra }),
+        onFrame: () => {},
+        onClose: (_reason, code) => closes.push(`${path} ${code}`),
+      });
+    return {
+      transport,
+      closes,
+      stream,
+      read: () => transport.request({ method: 'GET', path: '/v1/health' }),
+      press: () => transport.request({ method: 'POST', path: '/v1/messages', body: {} }),
+    };
+  };
+  return {
+    page,
+    refused,
+    dialled: () => dialled,
+    holds: (name: string) =>
+      [...held.values()]
+        .filter(entry => entry.startsWith(`${name}:`))
+        .map(entry => entry.slice(name.length + 1))
+        .sort(),
+  };
+}
+
+const NEEDED = ['/v1/bus', '/v1/sync', 'requests'];
+
+/** What a chat page asks for, the extras FIRST: the order nobody chose is the one that left a page without its rows. */
+const chat = (page: Awaited<ReturnType<typeof relay>>['page'] extends (name: string) => infer P ? P : never) => {
+  void page.read().catch(() => {});
+  page.transport.events(
+    () => {},
+    () => {},
+  );
+  page.stream('/v1/events', 'wait');
+  page.stream('/v1/drafts', 'ask');
+  page.stream('/v1/sync');
+};
+
+describe('pages of one machine over a relay with eight places', () => {
+  test('the page that comes first takes five places, and the second gets what it needs', async () => {
+    const { page, holds, refused } = await relay(8);
+    const one = page('one');
+    chat(one);
+    await settle();
+    // The message box is told at once that it is not its turn; its owner asks again.
+    expect(one.closes).toEqual(['/v1/drafts 4429']);
+    one.stream('/v1/drafts', 'ask');
+    await settle();
+    expect(holds('one')).toEqual(['/v1/bus', '/v1/drafts', '/v1/events', '/v1/sync', 'requests']);
+    chat(page('two'));
+    await settle();
+    expect(holds('two')).toEqual(NEEDED);
+    expect(holds('one')).toHaveLength(5);
+    // The extra of the second page asked once and stays away.
+    expect(refused).toEqual(['two']);
+  });
+
+  test('a reload of the second page beside a full first one gets the same three again', async () => {
+    const { page, holds } = await relay(8);
+    const one = page('one');
+    chat(one);
+    await settle();
+    one.stream('/v1/drafts', 'ask');
+    await settle();
+    for (const load of ['first', 'reload']) {
+      const two = page(load);
+      chat(two);
+      await settle();
+      expect(holds('one')).toHaveLength(5);
+      expect(holds(load)).toEqual(NEEDED);
+      two.transport.close();
+      await settle();
+      expect(holds(load)).toEqual([]);
+    }
+  });
+
+  test('a page that finds no place for its rows gives its own extra up for them, and the extra ends as a drop', async () => {
+    const { page, holds } = await relay(4);
+    const one = page('one');
+    void one.read();
+    one.transport.events(
+      () => {},
+      () => {},
+    );
+    const rows = one.stream('/v1/sync');
+    await settle();
+    rows.close();
+    await settle();
+    one.stream('/v1/events', 'wait');
+    one.stream('/v1/drafts', 'ask');
+    await settle();
+    expect(holds('one')).toEqual(['/v1/bus', '/v1/drafts', '/v1/events', 'requests']);
+    one.stream('/v1/sync');
+    await settle(80);
+    expect(holds('one')).toEqual(['/v1/bus', '/v1/drafts', '/v1/sync', 'requests']);
+    expect(one.closes).toEqual(['/v1/events 4429']);
+  });
+
+  test('requests take the place of an extra too', async () => {
+    const { page, holds } = await relay(3);
+    const one = page('one');
+    one.stream('/v1/bus');
+    one.stream('/v1/sync');
+    one.stream('/v1/events', 'wait');
+    await settle();
+    expect(holds('one')).toEqual(['/v1/bus', '/v1/events', '/v1/sync']);
+    expect((await one.read()).body).toBe('ok');
+    expect(holds('one')).toEqual(NEEDED);
+  });
+
+  test('without any place a read fails at once for a while, with no dial, and a press still asks', async () => {
+    const { page, dialled } = await relay(0);
+    const one = page('one');
+    await expect(one.read()).rejects.toMatchObject({ code: RELAY_CLOSE_CODES.rendezvousBusy });
+    const before = dialled();
+    await expect(one.read()).rejects.toMatchObject({ code: RELAY_CLOSE_CODES.rendezvousBusy });
+    expect(dialled()).toBe(before);
+    await expect(one.press()).rejects.toMatchObject({ code: RELAY_CLOSE_CODES.rendezvousBusy });
+    expect(dialled()).toBe(before + 1);
+  });
+
+  test('an extra closed while it waits is never dialled', async () => {
+    const { page, dialled } = await relay(8);
+    const one = page('one');
+    void one.read();
+    one.stream('/v1/events', 'wait').close();
+    await settle();
+    expect(dialled()).toBe(1);
+  });
+});
