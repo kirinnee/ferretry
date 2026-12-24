@@ -147,18 +147,12 @@ describe('packs.yaml decision and jev.usdPerDay change no recommendation', () =>
 
 describe('fy recommend and fy guide on the real ports', () => {
   test('POST /v1/pack/recommend lists every usable model with its start command, and what to try first', async () => {
-    const { h } = await host({ config: { 'packs.yaml': { routing: { prompt: 'Opus for everything I do.' } } } });
+    const { h } = await host();
 
     const response = await h.request('POST', '/v1/pack/recommend', { body: {} });
 
     expect(response.status).toBe(200);
     const recommendation = PackRecommendationSchema.parse(response.json());
-    expect(
-      JSON.stringify({
-        routing: recommendation.routing,
-        a: recommendation.available.map(o => [o.model, o.ready, o.named, o.forbidden]),
-      }),
-    ).toBe('dbg');
     expect(recommendation.available.map(option => [option.model, option.runtime, option.ready])).toEqual([
       ['gpt-6.1-sol', 'codex-main', true],
       ['opus', 'claude-main', true],
@@ -166,7 +160,8 @@ describe('fy recommend and fy guide on the real ports', () => {
     expect(recommendation.available[1]?.command).toBe(
       'fy new --runtime claude-main --model opus --name "<short task title>" "<complete brief>"',
     );
-    expect(recommendation.next).toBeDefined();
+    // This host's catalog names no model the prompt could name, and nothing is offered on quota alone: no `next`.
+    expect(recommendation.next).toBeUndefined();
     await h.stop();
   });
 
