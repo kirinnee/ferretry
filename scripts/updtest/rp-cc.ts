@@ -57,6 +57,9 @@ const server = Bun.serve({
     else if (compaction) { kind = 'compact'; reply = '<analysis>none</analysis><summary>SYNTHETIC-SUMMARY</summary>'; }
     else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
     else if (/PERMD/.test(prompt)) { kind = 'PERMD'; if (k === 0) command = 'echo made-up-text >> notes.txt'; }
+    else if (/PERMT/.test(prompt)) { kind = 'PERMT'; if (k === 0) command = 'echo first-made-up-line >> notes.txt\necho second-made-up-line that is long enough to run past the right edge of a narrow screen for sure >> notes.txt'; }
+    else if (/PERML/.test(prompt)) { kind = 'PERML'; if (k === 0) command = 'echo aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa >> notes.txt'; }
+    else if (/PERME/.test(prompt)) { kind = 'PERME'; if (k === 0) command = 'echo one >> notes.txt\n\necho two >> notes.txt'; }
     else if (/PERMS/.test(prompt)) { kind = 'PERMS'; if (k === 0) command = 'echo made-up-text >> notes.txt'; }
     else if (/PERMM/.test(prompt)) { kind = 'PERMM'; if (k === 0) command = 'echo first-made-up-line >> notes.txt\necho second-made-up-line that is long enough to run past the right edge of a narrow screen for sure >> notes.txt\necho third >> notes.txt'; }
     else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
@@ -359,6 +362,41 @@ if (ROWS.includes('k2')) {
   out('  files in ' + dir);
   await setHarness('skip');
   await setWarden(true);
+}
+
+// ================= k3: the same screens in other permission modes (tip line, plain dialog), long single line, real blank line
+if (ROWS.includes('k3')) {
+  out('\n=== K3: raw capture-pane of Bash permission questions by mode; widths 45 and 100');
+  await settle();
+  await setWarden(false);
+  const dir = join(process.env.UT_ROOT ?? '.', 'perm-card'); mkdirSync(dir, { recursive: true });
+  const scrub = (s: string): string => [PROJ, process.env.UT_ROOT ?? '@@', USER_HOME, HOME].filter(x => x.length > 3).reduce((acc, p) => acc.split(p).join('/work/project'), s).replace(/\/home\/[a-z0-9_-]+/g, '/home/user');
+  const variants: [string, string, boolean][] = [['manual-norule', 'manual', false], ['manual-rule', 'manual', true], ['accept-norule', 'acceptEdits', false], ['auto-norule', 'auto', false]];
+  for (const [vname, mode, rule] of variants) {
+    const cur = await call('GET', '/v1/config/file?path=harness-claude-code.yaml');
+    const put = await call('PUT', '/v1/config/file', { path: 'harness-claude-code.yaml', text: 'permissionMode: ' + mode + '\n', etag: cur.json?.etag ?? '' });
+    await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+    out('  [' + vname + '] permissionMode ' + mode + ' -> HTTP ' + put.status + (put.status >= 300 ? ' ' + put.text.slice(0, 200) : '') + '; project rule ' + rule);
+    mkdirSync(join(PROJ, '.claude'), { recursive: true });
+    writeFileSync(join(PROJ, '.claude', 'settings.json'), JSON.stringify(rule ? { permissions: { ask: ['Bash(echo *)'] } } : {}));
+    for (const [pname, prompt] of [['short', 'PERMS MK-a'], ['two', 'PERMT MK-b'], ['long', 'PERML MK-c'], ['blank', 'PERME MK-d']] as const) {
+      const id = await startCC('K3-' + vname + '-' + pname, prompt);
+      let seen = false;
+      for (let i = 0; i < 22 && !seen; i++) { await sleep(2000); seen = /Do you want to|proceed\?|1\. Yes|Yes, and/i.test(shot(paneOf(id))); }
+      const p = paneOf(id);
+      for (const w of [45, 100]) {
+        if (p !== undefined) Bun.spawnSync(['tmux', '-S', p.sock, 'resize-window', '-t', p.target, '-x', String(w), '-y', '50']);
+        await sleep(3500);
+        const raw = p === undefined ? '' : Bun.spawnSync(['tmux', '-S', p.sock, 'capture-pane', '-p', '-t', p.target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
+        writeFileSync(join(dir, vname + '-' + pname + '-' + w + 'col.txt'), scrub(raw));
+        if (w === 100) out('  [' + vname + ' ' + pname + '] question seen=' + seen + '; tip line=' + /Tip: auto mode/i.test(raw) + '; auto row=' + /switch to auto mode/i.test(raw) + '; plain=' + /requires approval/i.test(raw) + '; ran ' + (existsSync(join(PROJ, 'notes.txt')) ? 'notes.txt exists' : 'nothing written'));
+      }
+      keyPane(id, 'Escape'); await sleep(2500);
+    }
+  }
+  await setHarness('skip');
+  await setWarden(true);
+  out('  files in ' + dir);
 }
 
 // ================= row 11: /clear, a prompt, /resume of the OLD conversation, a prompt, Restart CLI
