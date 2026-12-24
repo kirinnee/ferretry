@@ -7767,6 +7767,97 @@ async function s69(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S70 TRAIN G G7 (4665): a layout file that lists NOTHING at three places still shows what a person is waited on for ──
+async function s70(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S70',
+    'TRAIN G G7 4665: the ordinary layout, then a layout that lists nothing for Needs you / above the message box / the chat head / the nav: the open question, the ferret name and state, why it is stopped and the way to Settings stay; Settings > Layout says so',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const waiting = await newFerret(rig, m, 'Waiter', 'ASK: Which of the two made-up options should the walk take?');
+      await sleep(20_000);
+      const look = async (phase: 'ordinary' | 'empty'): Promise<void> => {
+        for (const p of [w.phone, w.desk]) {
+          const wd = p.tag.includes('1280') ? '1280' : '390';
+          const shot = async (name: string): Promise<void> => {
+            const f = join(dir, `${sha}-G7-${phase}-${name}-${wd}.jpg`);
+            await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+            rig.log(`picture ${f}`);
+            api.picture(f);
+          };
+          await go(p, m, '', 5000);
+          await dismissNotNow(p);
+          const first = flat(await bodyText(p));
+          api.seen(
+            `[${p.tag}] ${phase}: first page: ${/Needs you/u.test(first) ? 'has Needs you' : 'NO Needs you'}; the question ${/Which of the two made-up options/u.test(first) ? 'IS there' : 'is NOT there'}; "Nothing needs you" ${/Nothing needs you/iu.test(first) ? 'SAID (wrong)' : 'not said'}; text: ${first.slice(0, 300)}`,
+          );
+          await shot('first-page');
+          await go(p, m, chatPath(waiting), 4500);
+          await dismissNotNow(p);
+          const chat = flat(await bodyText(p));
+          const settingsEntries = await p.page
+            .getByRole('link', { name: /^Settings$/u })
+            .count()
+            .catch(() => 0);
+          const settingsButtons = await p.page
+            .getByRole('button', { name: /^Settings$/u })
+            .count()
+            .catch(() => 0);
+          api.seen(
+            `[${p.tag}] ${phase}: chat: ferret name ${/Waiter/u.test(chat) ? 'IS' : 'is NOT'} there; its state ${/working|waiting|idle|stopped|Needs you/iu.test(chat.slice(0, 400)) ? 'is there' : 'NOT found in the head'}; the open question above the box ${/Which of the two made-up options/u.test(chat) ? 'IS there' : 'is NOT there'}; Settings entries: ${String(settingsEntries)} links, ${String(settingsButtons)} buttons; text: ${chat.slice(0, 320)}`,
+          );
+          await shot('chat');
+        }
+      };
+      await look('ordinary');
+      // the layout file: three places that list nothing + an empty nav
+      const layout = [
+        'id: walk-empty',
+        'nav:',
+        '  side: left',
+        '  style: rail',
+        '  items: []',
+        'panels:',
+        "  'home.needs': []",
+        "  'conversation.above-composer': []",
+        "  'ferret.toolbar': []",
+        'density: comfortable',
+        '',
+      ].join('\n');
+      mkdirSync(join(m.home, 'config', 'layouts'), { recursive: true });
+      writeFileSync(join(m.home, 'config', 'layouts', 'walk-empty.yaml'), layout, { mode: 0o600 });
+      const use = await rig.fy(m, ['layout', 'use', 'walk-empty']);
+      rig.log(`fy layout use walk-empty: exit ${String(use.code)} ${flat(use.out + use.err).slice(0, 240)}`);
+      api.seen(`fy layout use walk-empty: exit ${String(use.code)} ${flat(use.out + use.err).slice(0, 240)}`);
+      await sleep(4000);
+      await look('empty');
+      for (const p of [w.phone, w.desk]) {
+        const wd = p.tag.includes('1280') ? '1280' : '390';
+        await go(p, m, 'settings', 4500);
+        await p.page
+          .getByText(/^Layout$/u)
+          .first()
+          .click({ timeout: 3000 })
+          .catch(() => undefined);
+        await sleep(1500);
+        const inUse = p.page.locator('[data-layout-in-use]').first();
+        await inUse.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+        api.seen(
+          `[${p.tag}] Settings, Layout in use: ${flat(await inUse.innerText().catch(() => '(no line)')).slice(0, 500)}`,
+        );
+        const f = join(dir, `${sha}-G7-empty-settings-layout-in-use-${wd}.jpg`);
+        await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        api.picture(f);
+      }
+      await rig.fy(m, ['layout', 'use', 'default']);
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -7816,6 +7907,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S67')) await s67(rig, w);
     if (only?.includes('S68')) await s68(rig, w);
     if (only?.includes('S69')) await s69(rig, w);
+    if (only?.includes('S70')) await s70(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7866,6 +7958,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S67')) await s67(rig, w);
     if (only?.includes('S68')) await s68(rig, w);
     if (only?.includes('S69')) await s69(rig, w);
+    if (only?.includes('S70')) await s70(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
