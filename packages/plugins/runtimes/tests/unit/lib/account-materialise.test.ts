@@ -393,7 +393,7 @@ describe('materialiseFleet', () => {
     });
   });
 
-  it("should link a host Codex runtime to the person's own auth.json", () => {
+  it("should sign a host Codex wrapper in through the person's own auth.json, and publish no link to it", () => {
     // Arrange
     const model = modelOf({
       credentials: {
@@ -406,7 +406,8 @@ describe('materialiseFleet', () => {
     const result = plan(model);
 
     // Assert
-    should(only(result, `${HOME_B}/auth.json`)).match({ source: '/home/person/.codex/auth.json', dangling: true });
+    should(wrapperOf(result, 'codex-default')).containEql("_fy_auth_target='/home/person/.codex/auth.json'");
+    should(at(result, `${HOME_B}/auth.json`)).be.empty();
     should(at(result, '/fy/fleet/credentials/codex-work')).be.empty();
   });
 

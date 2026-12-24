@@ -228,10 +228,11 @@
           export FY_HOME='/fy'
           export FY_RUNTIME='codex-golden'
 
-          # Codex's sign-in is the file Logins keeps: link this home's auth.json to it (a link already right is left alone).
+          # Codex's sign-in is one file: link this home's auth.json to it (a link already right is left alone).
           _fy_auth='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/auth.json'
           _fy_auth_target='/fy/state/logins/credentials/codex-ferretry/auth.json'
           if [ -L "$_fy_auth" ] || [ ! -e "$_fy_auth" ]; then
+            (umask 077 && mkdir -p "${_fy_auth_target%/*}") 2>/dev/null
             [ "$(readlink "$_fy_auth" 2>/dev/null)" = "$_fy_auth_target" ] || ln -sfn "$_fy_auth_target" "$_fy_auth" 2>/dev/null ||
               echo 'ferretry: could not link this runtime to its Codex sign-in; sign in when Codex asks' >&2
           fi
