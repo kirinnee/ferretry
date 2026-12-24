@@ -171,6 +171,7 @@ export function configService(
     declarations: readonly { readonly plugin: string; readonly def: ConfigDef }[],
     judge?: ConfigJudge,
     etagKey?: Uint8Array,
+    settingFiles?: ReadonlySet<string>,
   ): HostConfig => {
     const service = createConfigFiles({
       home,
@@ -181,6 +182,7 @@ export function configService(
       binary,
       ...(judge === undefined ? {} : { judge }),
       ...(etagKey === undefined ? {} : { etagKey }),
+      ...(settingFiles === undefined ? {} : { settingFiles }),
     });
     return {
       port: plugin => service.port(plugin),
