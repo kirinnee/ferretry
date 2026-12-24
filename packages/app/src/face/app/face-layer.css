@@ -52,6 +52,8 @@
   inset: 0;
   border: 0;
   border-radius: 0;
+  /* The corner's three buttons stand at the top right (8 to 52 px, CORNER_ROOM_PX = 60): the name line and Back start below them. */
+  padding-top: calc(var(--inset-top, 0px) + 60px);
 }
 
 .fy-face__chat[inert],
