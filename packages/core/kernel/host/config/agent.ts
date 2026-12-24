@@ -219,6 +219,7 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
         // `byAgent`: a `${secret:NAME}` it adds is held too, and nothing can confirm that (NN2).
         confirmedLoosening: false,
         byAgent: true,
+        ...(ferret === undefined ? {} : { ferret }),
         ...(etag === undefined ? {} : { ifMatch: etag }),
       });
     } finally {

@@ -269,6 +269,8 @@ export interface HostAdapters {
     judge?: ConfigJudge,
     /** The key of every config etag, derived from the daemon's identity (`config/etag.ts`); absent, a per-service one. */
     etagKey?: Uint8Array,
+    /** The files that hold a declared setting (`config/before.ts`); absent, of none is the version before kept. */
+    settingFiles?: ReadonlySet<string>,
   ) => HostConfig;
   /** Starts the hosted processes (the Tail host) at boot; absent, none starts. */
   readonly hosted?: HostedAdapters;
@@ -648,6 +650,7 @@ async function bootLocked(
   const privateFiles = composePrivateFiles(manifests);
   // Config: every declared file of every known plugin, so a plugin turned on later finds its file checked.
   phases.mark('config');
+  const settables = manifests.flatMap(manifest => manifest.ui?.settables ?? []);
   // Gate's judge is read live: Admission is bound after build, and an absent or throwing one holds the edit.
   const judgeAdmission: { current?: Admission } = {};
   const config = adapters.config(
@@ -666,6 +669,7 @@ async function bootLocked(
       }
     },
     await configEtagKey(identity),
+    new Set(settables.flatMap(decl => decl.stored?.file ?? [])),
   );
   await config.reload();
   // The modeline of every file points an editor at its schema, so the schemas are there once a daemon serves.
@@ -1516,6 +1520,7 @@ async function bootLocked(
     config: {
       writer: () => configWriter,
       admission: () => bound.admission,
+      settables,
       home,
       binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
       held,
