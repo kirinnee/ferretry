@@ -18,7 +18,14 @@ const OPENS = 'summary,[role=tab],[aria-expanded],select,input,textarea,label,[c
  *
  * `touch` goes on the page's section and notes a doing inside the page; the shell's own lines do not count, nor does a Tab key.
  */
-export function useReopenedPage(pageKey: string, online: boolean, away: boolean) {
+export function useReopenedPage(
+  daemon: string,
+  active: { readonly plugin: string; readonly id: string; readonly scope?: SettingsScope } | undefined,
+  online: boolean,
+) {
+  // A machine page of an away machine: the shell's one line stands once the machine has been gone a moment (`shell.css` hides the loaders under it).
+  const away = useHeldTrue(!online && active !== undefined && scopeOf(active) !== 'device');
+  const pageKey = active === undefined || scopeOf(active) === 'device' ? '' : `${daemon}/${active.plugin}/${active.id}`;
   const state = useRef<{ page: string; openedAway: boolean; shown: boolean; touched: boolean } | null>(null);
   const [round, setRound] = useState(0);
   const [asked, setAsked] = useState<string | undefined>(undefined);
@@ -61,6 +68,7 @@ export function useReopenedPage(pageKey: string, online: boolean, away: boolean)
     if (state.current !== null && state.current.page !== '') state.current.touched = true;
   }, []);
   return {
+    away,
     round,
     ask: asked === pageKey,
     readAgain,
