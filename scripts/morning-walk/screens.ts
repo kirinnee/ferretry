@@ -8777,11 +8777,11 @@ async function s90d(rig: Rig, w: World): Promise<void> {
   });
 }
 
-// ── S91 NEVER-PRESSED, DEVICES + PAIRING (rows 18-21, 64, 63, 66): Add a device, Revoke the open code, That was me / Remove it, Revoke a paired device, the refused page ──
+// ── S91 NEVER-PRESSED, DEVICES + PAIRING (rows 18-21, 64, 66): Add a device, the code's own Revoke / Done, That was me / Remove it, Revoke a paired device, the refused page ──
 async function s91(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S91',
-    'PRESSED: Settings > Devices (Add a device, Revoke/Done of a code, Revoke a device), the new-device notice (That was me / Remove it), the refused page',
+    'PRESSED: Settings > Devices (Add a device, the code Revoke/Done, Revoke a device), the new-device notice (That was me / Remove it), the refused page',
     async api => {
       api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
       const { m } = w;
@@ -8792,21 +8792,24 @@ async function s91(rig: Rig, w: World): Promise<void> {
         for (let i = 0; i < Math.min(Math.max(t.length, 1), 1500); i += 290)
           api.seen(`${label}${i === 0 ? '' : ' (cont.)'}: ${t.slice(i, i + 290)}`);
       };
-      const audit = async (label: string): Promise<void> => {
-        const r = await rig.fy(m, ['daemon', 'audit'], { timeoutMs: 30_000 });
-        say(`audit ${label}`, `${r.out}`.split('\n').slice(-8).join(' | '));
-      };
-      const devicesPage = async (label: string): Promise<string> => {
-        await go(p, m, 'settings/access/devices', 4000);
-        const t = await bodyText(p);
-        say(`devices page ${label}`, t.slice(t.indexOf('Devices') >= 0 ? t.indexOf('Add a device') : 0));
-        return t;
-      };
-      // THEO'S TWO NUMBERS: the app's build stamp (read out of the bundle the page loaded) and 'build' of the daemon's /v1/health
+      const hide = (t: string): string =>
+        t.replace(/[A-Z0-9]{4}-[A-Z0-9]{4}/gu, '<code>').replace(/fp=[^\s]+/gu, 'fp=<hidden>');
+      const mainText = async (): Promise<string> =>
+        flat(
+          await p.page
+            .locator('main, body')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+      // a ferret first, so the first page draws its cards and notices
+      await newFerret(rig, m, 'Lead Lou', 'Wait for instructions.');
+      await sleep(12000);
+      // THEO'S TWO NUMBERS
       {
-        await go(p, m, '', 3000);
         const health = await rig.api(m, 'GET', '/v1/health');
         const daemonBuild = /"build":\s*(\d+)/u.exec(health.text)?.[1] ?? '?';
+        await go(p, m, '', 3000);
         const stamps = await p.page.evaluate(async () => {
           const urls = [...document.scripts].map(s => s.src).filter(u => u.length > 0);
           const seen: Record<string, number> = {};
@@ -8818,136 +8821,198 @@ async function s91(rig: Rig, w: World): Promise<void> {
           }
           return seen;
         });
+        await go(p, m, 'settings/updates/updates', 4000);
         api.seen(
-          `THEO: daemon /v1/health build = ${daemonBuild}; numbers shaped like a build stamp in the app's scripts: ${JSON.stringify(stamps)}`,
+          `THEO: daemon /v1/health build = ${daemonBuild}; stamps in the app's scripts: ${JSON.stringify(stamps)}; ${(await mainText()).match(/Match.{0,90}/u)?.[0] ?? '?'}`,
         );
-        const standing = await (async () => {
-          await go(p, m, 'settings/updates/updates', 4000);
-          return flat(await bodyText(p)).match(/Match.{0,80}/u)?.[0] ?? '?';
-        })();
-        api.seen(`THEO: the page says: ${standing}`);
       }
-      // (A) 18 + 20: Add a device -> a code; Revoke it; then again and Done
-      await devicesPage('start');
+      // (A) 18 + 20: Add a device -> a code; the code's own buttons
+      await go(p, m, 'settings/access/devices', 4000);
       const add = p.page.getByRole('button', { name: /^Add a device$/i }).first();
-      if ((await add.count()) === 0) {
-        row(18, 'NOT PRESSED: no "Add a device" button');
-      } else {
-        await add.click({ timeout: 5000 }).catch(() => undefined);
-        await sleep(4000);
-        const panel = flat(await bodyText(p));
-        const hasCode = /[A-Z0-9]{4}-[A-Z0-9]{4}/u.test(panel);
-        row(
-          18,
-          `pressed "Add a device": ${hasCode ? 'a pairing code stands on the page (value not copied here)' : 'NO code seen'}; words: ${panel.replace(/[A-Z0-9]{4}-[A-Z0-9]{4}/gu, '<code>').slice(panel.indexOf('Add a device'), panel.indexOf('Add a device') + 260)}`,
-        );
-        api.picture(await rig.shot(p, 'S91-add-a-device-code-w1280'));
-        const revoke = p.page.getByRole('button', { name: /^Revoke$/i });
-        const n = await revoke.count();
-        api.seen(`buttons named Revoke on the page now: ${String(n)}`);
-        const done = p.page.getByRole('button', { name: /^Done$/i }).first();
-        if ((await done.count()) > 0) {
-          await done.click({ timeout: 4000 }).catch(() => undefined);
-          await sleep(2500);
-          row(20, `pressed "Done" of the open code: ${flat(await bodyText(p)).slice(0, 200)}`);
-        }
-        await add.click({ timeout: 5000 }).catch(() => undefined);
-        await sleep(3000);
-        const rev = p.page.getByRole('button', { name: /^Revoke$/i }).first();
-        if ((await rev.count()) > 0) {
-          await rev.click({ timeout: 5000 }).catch(() => undefined);
-          await sleep(2500);
-          api.picture(await rig.shot(p, 'S91-revoke-code-w1280'));
-          const confirm = p.page.getByRole('button', { name: /revoke|yes|confirm/i }).last();
-          say('after Revoke of the code', await bodyText(p));
-          row(20, 'pressed "Revoke" of an open code (see the page words above)');
-        } else row(20, 'NOT PRESSED: no Revoke button after minting a code');
-        void rig;
-      }
-      await audit('after Add + Revoke code');
-      // (B) 21 + 64 + 19 + 66: two more devices pair; the first page shows the notice
-      const d3 = await rig.openApp(m, 'phone');
-      await sleep(3000);
-      const d4 = await rig.openApp(m, 'phone');
-      await sleep(3000);
-      await go(p, m, '', 5000);
-      const home = flat(await bodyText(p));
-      say('first page with two new devices', home.slice(0, 700));
-      const wasMe = p.page.getByRole('button', { name: /^That was me$/i });
-      const removeIt = p.page.getByRole('button', { name: /^Remove it$/i });
-      api.seen(
-        `notice buttons: That was me x${String(await wasMe.count())}, Remove it x${String(await removeIt.count())}`,
+      const devRows = (flat(await mainText()).match(/Chrome on Linux · [A-Z0-9]{4}/gu) ?? []).join(', ');
+      api.seen(`devices listed before: ${devRows}`);
+      await add.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(4000);
+      const codeBox = p.page.locator('div, section').filter({ hasText: 'Read the code below' }).last();
+      const boxButtons = await codeBox
+        .getByRole('button')
+        .allInnerTexts()
+        .catch(() => []);
+      const panel = await mainText();
+      row(
+        18,
+        `pressed "Add a device": ${/[A-Z0-9]{4}-[A-Z0-9]{4}/u.test(panel) ? 'a pairing code stands on the page' : 'NO code seen'}; buttons in the code box: ${flat(boxButtons.join(' | '))}; words: ${hide(panel).slice(panel.indexOf('Read the code below'), panel.indexOf('Read the code below') + 200)}`,
       );
-      api.picture(await rig.shot(p, 'S91-new-device-notices-w1280'));
-      if ((await wasMe.count()) > 0) {
-        await wasMe
-          .first()
-          .click({ timeout: 5000 })
-          .catch(() => undefined);
+      api.picture(await rig.shot(p, 'S91-add-a-device-code-w1280'));
+      const codeRevoke = codeBox.getByRole('button', { name: /revoke|cancel|stop/i }).first();
+      if ((await codeRevoke.count()) > 0) {
+        await codeRevoke.click({ timeout: 5000 }).catch(() => undefined);
         await sleep(3000);
-        const after = flat(await bodyText(p));
+        const t = await mainText();
         row(
-          21,
-          `pressed "That was me": notice buttons left: That was me x${String(await wasMe.count())}, Remove it x${String(await removeIt.count())}; page: ${after.slice(0, 200)}`,
+          20,
+          `pressed the code's own "${flat(await codeRevoke.innerText().catch(() => '?'))}" button: the code box ${t.includes('Read the code below') ? 'STILL stands' : 'is gone'}; ${hide(t).slice(0, 160)}`,
         );
-      } else row(21, 'NOT PRESSED: no "That was me" on the first page');
-      if ((await removeIt.count()) > 0) {
-        await removeIt
-          .first()
-          .click({ timeout: 5000 })
-          .catch(() => undefined);
-        await sleep(3500);
-        const after = flat(await bodyText(p));
-        row(64, `pressed "Remove it": ${after.slice(0, 220)}`);
-        api.picture(await rig.shot(p, 'S91-after-remove-it-w1280'));
-      } else row(64, 'NOT PRESSED: no "Remove it" left to press');
-      await audit('after That was me / Remove it');
-      // what the removed device sees (row 66, the refused page)
-      for (const [label, d] of [
-        ['device 3', d3],
-        ['device 4', d4],
-      ] as const) {
-        await d.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
-        await sleep(6000);
-        const t = flat(await bodyText(d));
-        say(`${label} after a reload`, t.slice(0, 420));
-        const main = d.page.getByRole('button', { name: /pair again|use another|connection settings/i });
-        api.seen(
-          `${label}: refused-page buttons: ${flat((await main.allInnerTexts().catch(() => [])).join(' | ')) || 'none'}`,
+        api.picture(await rig.shot(p, 'S91-code-revoked-w1280'));
+      } else
+        row(
+          20,
+          `NOT PRESSED: no revoke/cancel button inside the code box (its buttons: ${flat(boxButtons.join(' | '))})`,
         );
-        if (/refus|removed|no longer|pair again/iu.test(t)) {
-          api.picture(await rig.shot(d, `S91-refused-page-${label.replace(' ', '')}-w390`));
-          const btn = d.page.getByRole('button', { name: /pair again/i }).first();
-          if ((await btn.count()) > 0) {
-            await btn.click({ timeout: 4000 }).catch(() => undefined);
-            await sleep(3000);
-            row(66, `pressed "Pair again" on the refused page: ${flat(await bodyText(d)).slice(0, 220)}`);
-          }
-        }
-      }
-      // 19: Revoke a paired device in Settings > Devices (+ confirm)
-      const t = await devicesPage('before the revoke');
-      const revokeButtons = p.page.getByRole('button', { name: /^Revoke$/i });
-      const count = await revokeButtons.count();
-      api.seen(`paired-device Revoke buttons: ${String(count)}`);
-      if (count > 0) {
-        await revokeButtons
-          .last()
-          .click({ timeout: 5000 })
-          .catch(() => undefined);
+      await add.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(3000);
+      const done = p.page
+        .locator('div, section')
+        .filter({ hasText: 'Read the code below' })
+        .last()
+        .getByRole('button', { name: /^done$/i })
+        .first();
+      if ((await done.count()) > 0) {
+        await done.click({ timeout: 4000 }).catch(() => undefined);
         await sleep(2500);
-        say('after pressing Revoke on a device', await bodyText(p));
-        api.picture(await rig.shot(p, 'S91-revoke-device-ask-w1280'));
-        const yes = p.page.getByRole('button', { name: /^(revoke|yes|confirm|remove)/i }).last();
-        if ((await yes.count()) > 0) {
-          await yes.click({ timeout: 5000 }).catch(() => undefined);
+        row(
+          20,
+          `pressed the code's "Done": the code box ${(await mainText()).includes('Read the code below') ? 'STILL stands' : 'is gone'}`,
+        );
+      }
+      // (B) two new devices pair; the first page shows the notices
+      const d3 = await rig.openApp(m, 'phone');
+      await sleep(4000);
+      const d4 = await rig.openApp(m, 'phone');
+      await sleep(4000);
+      await go(p, m, '', 6000);
+      const home = await mainText();
+      const added = [...home.matchAll(/Chrome on Linux · ([A-Z0-9]{4}) was added/gu)].map(x => x[1] ?? '');
+      api.seen(`first page notices name these devices: ${added.join(', ') || 'none'}`);
+      say('first page', home.slice(0, 600));
+      api.picture(await rig.shot(p, 'S91-new-device-notices-w1280'));
+      const cardOf = (id: string): ReturnType<typeof p.page.locator> =>
+        p.page
+          .locator('div, li, section')
+          .filter({ hasText: `Chrome on Linux · ${id} was added` })
+          .last();
+      const [idA, idB] = [added[0], added[1]];
+      if (idA !== undefined) {
+        const btn = cardOf(idA)
+          .getByRole('button', { name: /^That was me$/i })
+          .first();
+        if ((await btn.count()) > 0) {
+          await btn.click({ timeout: 5000 }).catch(() => undefined);
           await sleep(3500);
-          row(19, `pressed Revoke on a device and its confirm: ${flat(await bodyText(p)).slice(0, 220)}`);
-        } else row(19, 'pressed Revoke; no further confirm button found (see the words above)');
-      } else row(19, `NOT PRESSED: no Revoke on a paired device (page: ${t.slice(0, 80)})`);
-      await audit('after the device revoke');
-      const stillIn = await rig.fy(m, ['--version']);
-      api.seen(`fy --version at the end: ${flat(stillIn.out)}`);
+          const t = await mainText();
+          row(
+            21,
+            `pressed "That was me" on the notice of ${idA}: that notice is ${t.includes(`${idA} was added`) ? 'STILL there' : 'gone'}`,
+          );
+        } else row(21, `NOT PRESSED: no "That was me" in the notice of ${idA}`);
+      } else row(21, 'NOT PRESSED: no new-device notice on the first page');
+      if (idB !== undefined) {
+        const btn = cardOf(idB)
+          .getByRole('button', { name: /^Remove it$/i })
+          .first();
+        if ((await btn.count()) > 0) {
+          api.picture(await rig.shot(p, 'S91-before-remove-it-w1280'));
+          await btn.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(4000);
+          const t = await mainText();
+          row(
+            64,
+            `pressed "Remove it" on the notice of ${idB}: that notice is ${t.includes(`${idB} was added`) ? 'STILL there' : 'gone'}; ${hide(t).slice(0, 160)}`,
+          );
+          api.picture(await rig.shot(p, 'S91-after-remove-it-w1280'));
+        } else row(64, `NOT PRESSED: no "Remove it" in the notice of ${idB}`);
+      } else row(64, 'NOT PRESSED: only one new-device notice on the first page');
+      const look = async (label: string, d: Phone): Promise<string> => {
+        await d.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(6500);
+        const t = flat(
+          await d.page
+            .locator('main, body')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        say(`${label} after a reload`, t.slice(0, 380));
+        return t;
+      };
+      const t3 = await look('device 3', d3);
+      const t4 = await look('device 4', d4);
+      const refused = /refus|removed|no longer|pair again|not allowed|revoked/iu;
+      const which = refused.test(t3) ? d3 : refused.test(t4) ? d4 : undefined;
+      if (which !== undefined) {
+        api.picture(await rig.shot(which, 'S91-refused-page-w390'));
+        const btns = which.page.getByRole('button');
+        api.seen(`refused page buttons: ${flat((await btns.allInnerTexts().catch(() => [])).join(' | '))}`);
+        const again = which.page
+          .getByRole('button', { name: /pair again|use another|connection settings|try again/i })
+          .first();
+        if ((await again.count()) > 0) {
+          const label = flat(await again.innerText().catch(() => '?'));
+          await again.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(3000);
+          row(66, `refused page: pressed "${label}": ${flat(await bodyText(which)).slice(0, 220)}`);
+        }
+      } else row(66, 'NOT SEEN: neither device showed a refused page after "Remove it"');
+      // 19: Revoke the accepted device (idA) in its row, then look at it
+      await go(p, m, 'settings/access/devices', 4000);
+      if (idA !== undefined) {
+        const idx = await p.page.evaluate((id: string) => {
+          const buttons = [...document.querySelectorAll('button')].filter(
+            b => (b.textContent ?? '').trim() === 'Revoke',
+          );
+          let best = -1;
+          let bestLen = Infinity;
+          buttons.forEach((b, i) => {
+            let el: HTMLElement | null = b.parentElement;
+            while (el !== null && !(el.textContent ?? '').includes(`· ${id}`)) el = el.parentElement;
+            if (el !== null && (el.textContent ?? '').length < bestLen) {
+              best = i;
+              bestLen = (el.textContent ?? '').length;
+            }
+          });
+          return best;
+        }, idA);
+        const revs = p.page.getByRole('button', { name: /^Revoke$/i });
+        api.seen(`Revoke buttons: ${String(await revs.count())}; the one in the row of ${idA}: index ${String(idx)}`);
+        if (idx >= 0) {
+          await revs
+            .nth(idx)
+            .click({ timeout: 5000 })
+            .catch(() => undefined);
+          await sleep(2500);
+          say('after pressing Revoke on the row', await mainText());
+          api.picture(await rig.shot(p, 'S91-revoke-device-ask-w1280'));
+          const yes = p.page.getByRole('button', { name: /^(revoke|yes|confirm|remove)/i }).last();
+          if ((await yes.count()) > 0 && (await yes.isVisible().catch(() => false))) {
+            const lab = flat(await yes.innerText().catch(() => '?'));
+            await yes.click({ timeout: 5000 }).catch(() => undefined);
+            await sleep(3500);
+            const t = await mainText();
+            row(
+              19,
+              `pressed Revoke on the row of ${idA} and then "${lab}": that device is ${t.includes(`· ${idA}`) ? 'STILL listed' : 'gone from the list'}`,
+            );
+          } else
+            row(
+              19,
+              `pressed Revoke on the row of ${idA}; no extra confirm button; the device ${(await mainText()).includes(`· ${idA}`) ? 'is STILL listed' : 'is gone from the list'}`,
+            );
+          const ta = await look('device 3 (after the revoke)', d3);
+          const tb = await look('device 4 (after the revoke)', d4);
+          api.seen(
+            `after the revoke: device 3 ${refused.test(ta) ? 'shows a refusal' : 'still works'}; device 4 ${refused.test(tb) ? 'shows a refusal' : 'still works'}`,
+          );
+        } else row(19, `NOT PRESSED: no Revoke button found in the row of ${idA}`);
+      } else row(19, 'NOT PRESSED: no device id known');
+      const r = await rig.fy(m, ['daemon', 'audit'], { timeoutMs: 30_000 });
+      say(
+        'audit (last lines)',
+        r.out
+          .split('\n')
+          .filter(l => /pair|revok|device/iu.test(l))
+          .slice(-8)
+          .join(' | '),
+      );
     },
   );
 }
