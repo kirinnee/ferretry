@@ -178,7 +178,14 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
       ...judgeLoosening(def, previous?.value, checked.value),
       ...addedSecretReferenceSentences(previous?.value, checked.value),
     ];
-    if (sentences.length > 0) return kept('pending', previous, [], { etag, sentences });
+    if (sentences.length > 0) {
+      // No yes may be given beside a silent dead setting: the notes of the waiting text stay on it, and when only the text in
+      // effect still names such a key, that one's notes do.
+      const waiting = notesOf(def, path, checked.written);
+      const inEffect = previous === undefined ? undefined : checkOf(input, previous.text);
+      const notes = waiting.length > 0 || inEffect?.ok !== true ? waiting : notesOf(def, path, inEffect.written);
+      return kept('pending', previous, notes, { etag, sentences });
+    }
   }
   return {
     state: 'ok',

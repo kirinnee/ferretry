@@ -452,7 +452,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     if (def.refuses === undefined) return undefined;
     try {
       const was = prior === undefined ? undefined : check(def, path, prior);
-      const found = def.refuses(was?.ok === true ? was.value : undefined, checked.value, configNameOf(path));
+      // A text on disk that does not check has no value: what is IN EFFECT is the "before" then, so repairing a broken file that has
+      // always held the key is no new key.
+      const before = was?.ok === true ? was.value : settled.get(path)?.evaluated.value;
+      const found = def.refuses(before, checked.value, configNameOf(path));
       if (found.length === 0) return undefined;
       return {
         ok: false,
@@ -1302,6 +1305,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     }
     // What the disk holds afterwards: the patched text, unless it could not carry the patch (or the patch made it no YAML
     // at all, over the size cap say); `undefined` for the file a held removal took away.
+    // (A broken disk text holding a DIFFERENT value of a key a def refuses is carried as it is: that key does nothing either way, and the
+    // warning on the file says so right after the save.)
     const heldText =
       carried !== undefined && (checkedHeld?.ok === true || checkedHeld?.reason !== 'yaml') ? carried : existing;
     // Both passed: the load after the write is handed their checks.

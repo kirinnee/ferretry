@@ -111,4 +111,73 @@ describe('config files: a def that refuses a save', () => {
       }),
     ]);
   });
+
+  test('R6: a broken text on disk has no value, so what is IN EFFECT is the before: repairing a file that always held the key is accepted, changing it is not', async () => {
+    const h = make();
+    h.fs.seed(h.path('things/walk.yaml'), 'cap: 5\nmodel: x\n');
+    await h.files.reload();
+    h.fs.seed(h.path('things/walk.yaml'), 'cap: [broken\n');
+    await h.files.reload();
+    expect((await h.files.write('things', def, 'walk', 'cap: 6\nmodel: x\n')).kind).toBe('refused');
+    expect((await h.files.write('things', def, 'walk', 'cap: 5\nmodel: y\n')).kind).toBe('applied');
+  });
+});
+
+const flagged = defineConfig({
+  collection: 'flagged',
+  name: /^[a-z0-9-]{1,40}$/,
+  schema: z.strictObject({ cap: z.number().optional(), flag: z.boolean().optional() }),
+  axis: 'configure',
+  loosens: (before, after) => (after.flag === true && before?.flag !== true ? ['flag goes on'] : []),
+  notes: written =>
+    (written as { cap?: number }).cap === undefined ? [] : [{ message: 'cap is not in effect', fix: 'move it' }],
+});
+
+describe('config files: a hand edit that waits for the owner still carries the warnings of a dead key (R5)', () => {
+  const world = () => {
+    const fs = createMemoryHostFs();
+    const files = createConfigFiles({
+      home: HOME,
+      fs,
+      clock: manualClock(),
+      log: captureLog(),
+      binary: 'fy',
+      etagKey: TEST_ETAG_KEY,
+      defs: [{ plugin: 'flagged', def: flagged }],
+    });
+    return { fs, files, path: (relative: string) => `${HOME}/config/${relative}` };
+  };
+  const warnings = (files: ReturnType<typeof world>['files']) =>
+    files
+      .status()
+      .issues.filter(issue => issue.severity === 'warning')
+      .map(issue => issue.message);
+
+  test('the waiting text holds the dead key: its warning shows while it waits', async () => {
+    const h = world();
+    h.fs.seed(h.path('flagged/walk.yaml'), 'cap: 5\n');
+    await h.files.reload();
+    h.fs.seed(h.path('flagged/walk.yaml'), 'cap: 5\nflag: true\n');
+    await h.files.reload();
+    expect(h.files.held()).toHaveLength(1);
+    expect(warnings(h.files)).toEqual(['cap is not in effect']);
+  });
+
+  test('only the text in effect still holds it: that text’s warning shows while the other waits', async () => {
+    const h = world();
+    h.fs.seed(h.path('flagged/walk.yaml'), 'cap: 5\n');
+    await h.files.reload();
+    h.fs.seed(h.path('flagged/walk.yaml'), 'flag: true\n');
+    await h.files.reload();
+    expect(h.files.held()).toHaveLength(1);
+    expect(warnings(h.files)).toEqual(['cap is not in effect']);
+  });
+
+  test('a waiting first file with no text in effect and no dead key says nothing', async () => {
+    const h = world();
+    h.fs.seed(h.path('flagged/walk.yaml'), 'flag: true\n');
+    await h.files.reload();
+    expect(h.files.held()).toHaveLength(1);
+    expect(warnings(h.files)).toEqual([]);
+  });
 });
