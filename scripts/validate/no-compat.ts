@@ -18,7 +18,7 @@ export const BANNED_WORDS = /legacy|deprecat|migrat|retired|compat(?!ib)/i;
 export const ALLOWED: ReadonlyMap<string, string> = new Map([
   [
     'packages/cli/src/adapters/daemon/foreign-home.ts#FOUR_TO_FIVE_PAGE',
-    'The address of the 4-to-5 page, docs/migration/v4-to-v5-prompt.md: a path every Ferretry 4 from 4.291.10 on already links, so it cannot be renamed',
+    'The address of the 4-to-5 page, docs/migration/v4-to-v5-prompt.md: a path every Ferretry 4 from 4.291.10 on already links, so it cannot be renamed; lead decision 2026-12-24 (lizzette)',
   ],
   [
     'packages/plugins/codex/daemon/lib/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt5_1_migration_prompt',
