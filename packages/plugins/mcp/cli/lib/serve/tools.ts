@@ -834,7 +834,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
 const CONFIG_PATH = {
   type: 'string',
   description:
-    'A config file: machine.yaml, warden.yaml, learning.yaml, voice.yaml, account-defaults.yaml, logins/<id>.yaml, profiles/<name>.yaml, runtimes/<name>.yaml or components/<kind>/<name>.yaml.',
+    'A config file, relative to the config directory: voice.yaml, packs.yaml, runtimes/<name>.yaml, … config_read with no path lists the ones that exist.',
 };
 const CONFIG_TEXT = {
   type: 'string',
