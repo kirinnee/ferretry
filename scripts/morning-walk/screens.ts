@@ -10808,12 +10808,27 @@ async function s100(rig: Rig, w: World): Promise<void> {
           answer: 'deny',
         },
       ];
-      for (const cols of [40, 120]) {
-        const id = await newFerret(rig, m, `Card ${String(cols)}`, 'Wait for my next message.');
+      for (const [cols, rows] of [
+        [40, 45],
+        [120, 45],
+        [40, 28],
+        [120, 28],
+      ] as const) {
+        const id = await newFerret(rig, m, `Card ${String(cols)}x${String(rows)}`, 'Wait for my next message.');
         await sleep(8000);
         const pane = paneOfFerret(id);
         if (pane !== undefined) {
-          spawnSync('tmux', ['-S', pane.sock, 'resize-window', '-t', pane.target, '-x', String(cols), '-y', '45']);
+          spawnSync('tmux', [
+            '-S',
+            pane.sock,
+            'resize-window',
+            '-t',
+            pane.target,
+            '-x',
+            String(cols),
+            '-y',
+            String(rows),
+          ]);
           await sleep(1500);
           row(
             `W${String(cols)}`,
@@ -10821,7 +10836,7 @@ async function s100(rig: Rig, w: World): Promise<void> {
           );
         } else row(`W${String(cols)}`, 'NOT SEEN: pane not found');
         for (const c of CASES) {
-          const tag = `${String(cols)}-${c.key}`;
+          const tag = `${String(cols)}x${String(rows)}-${c.key}`;
           const before = marked().length;
           await rig.sayAs(m, id, `PERMIT: ${c.command} ## ${c.reason}`, 'owner');
           const asked = modelLog().length;
@@ -10857,7 +10872,7 @@ async function s100(rig: Rig, w: World): Promise<void> {
               `${tag}-card${label}`,
               `buttons: Allow once ${String(hasAllow)}, Deny ${String(hasDeny)}, a terminal way named ${String(hasTerm)}; card text: ${at >= 0 ? body.slice(Math.max(0, at - 30), at + 900) : body.slice(-500)}`,
             );
-            api.picture(await rig.shot(p, `S100-${c.key}-pane${String(cols)}-w${label}`));
+            api.picture(await rig.shot(p, `S100-${c.key}-pane${String(cols)}x${String(rows)}-w${label}`));
           }
           const press = async (): Promise<void> => {
             const b = w.desk.page
