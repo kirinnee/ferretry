@@ -15,7 +15,7 @@ task's agenda, and the owner's answer there moves the task ([board.md](board.md#
 
 **A question the owner asks is answered on the agenda too.** The owner reads the agenda, not every reply, so an answer
 given only in chat can be missed. When the owner asks a question ABOUT an open item ("[re ^A163 …] what is X?"), the
-ferret answers ON that item, in the same `put` that rewrites it (`answer:` in the file, `fy agenda put A163 --file f`), which brings it back to the owner's list, in its old place, with an "Answer to your
+ferret answers ON that item, in the same `put` that rewrites it (the answer in `where`, or in `why` for a `-k info` item, or in `context`, plus an `answer:` line, for an item without `type:`; `fy agenda put A163 --file f`), which brings it back to the owner's list, in its old place, with an "Answer to your
 question" block above its own options, which stay visible and answerable. **A question item keeps its own answer shape
 until the ferret closes it with `done`**: the owner's answer rests it, waiting on the ferret ([States](#states)), and
 never closes it. The owner's reply never turns
@@ -548,7 +548,7 @@ fields. **A chat reply is not a turn at all: it rests the item** (stored as `par
 ## Handing it back
 
 On the ferret's turn there are two ways out. An item RESTING on the owner's reply or answer (see [States](#states))
-is off their list: a `fy agenda put` with an `answer:` brings it back to its old place. **Neither way pings the owner.**
+is off their list: a `fy agenda put` with the answer in `where` (a `-k info` item: `why`; an item without `type:`: in `context`, plus an `answer:` line) brings it back to its old place. **Neither way pings the owner.**
 
 - `fy agenda put <id> --file f` with `answer: <text>` in the file — answer the owner on it, and rewrite what changed in the same write: it is theirs again, in its old place.
 - `fy agenda done <id> --result "<what came out>"` — finish it: it becomes a Got it. `done <id>` on an item the owner answered and `dismiss <id>` close it, once nothing more is expected.

@@ -3,7 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { readConfigText } from '@ferretry/std/yaml';
 import manifest from '../manifest.ts';
 import { MAX_OBJECT_FILE_BYTES } from '../contract/v2/index.ts';
-import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
+import { ANSWER_ON_ITEM, callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
@@ -142,7 +142,7 @@ export default implementCli(manifest, {
             ? await addWithFlags(invocation)
             : await topics((c, v) => c.addItem(word(v, 'file'), v.options.new === true, word(v, 'reason')))(invocation),
         'agenda answer <id> <text...>': goneVerb(
-          '`fy agenda answer` is gone: answer the owner by rewriting the item. Put `answer: "<text>"` in the file: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f',
+          `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         ),
         'agenda show <id>': async invocation => {
           if (
