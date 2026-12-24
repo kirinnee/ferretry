@@ -32,6 +32,8 @@ export class KeptChanges {
   readonly #storage: KeyValueStore | null;
   readonly #listeners = new Set<() => void>();
   #snapshot: readonly KeptChange[] | undefined;
+  /** The last write was refused (a full storage may still be read): what this page knows is then more than what is stored. */
+  #refused = false;
 
   constructor(storage: KeyValueStore | null) {
     this.#storage = storage;
@@ -47,7 +49,7 @@ export class KeptChanges {
     this.#listeners.add(listener);
     const target = typeof window === 'undefined' ? undefined : window;
     const onStorage = (event: StorageEvent): void => {
-      if (event.key === null || event.key === KEPT_CHANGES_KEY) this.#commit(this.#load() ?? []);
+      if (event.key === null || event.key === KEPT_CHANGES_KEY) this.#commit(this.#current([]));
     };
     target?.addEventListener('storage', onStorage);
     return () => {
@@ -70,9 +72,17 @@ export class KeptChanges {
 
   /** Over what storage holds NOW: another tab may have written since this one read. */
   #write(change: (all: readonly KeptChange[]) => readonly KeptChange[]): void {
-    const next = change(this.#load() ?? this.snapshot()).slice(-LIMIT);
-    writeRecord(this.#storage, KEPT_CHANGES_KEY, next);
+    const next = change(this.#current(this.snapshot())).slice(-LIMIT);
+    this.#refused = !writeRecord(this.#storage, KEPT_CHANGES_KEY, next);
     this.#commit(next);
+  }
+
+  /** What storage holds now (`otherwise` when that is nothing), under what this page could not store. */
+  #current(otherwise: readonly KeptChange[]): readonly KeptChange[] {
+    const stored = this.#load();
+    if (!this.#refused) return stored ?? otherwise;
+    const mine = this.snapshot();
+    return [...(stored ?? []).filter(each => !mine.some(line => sameLine(line, each))), ...mine];
   }
 
   #commit(next: readonly KeptChange[]): void {

@@ -38,6 +38,8 @@ export interface SettingBinding {
   readonly kept?: () => boolean;
   /** Turns a name only this device can check into its value, or `undefined` when the device has none like it. */
   readonly resolve?: (name: string) => string | undefined;
+  /** `false` while the device is still finding out what names it has: not found is then not yet an answer. */
+  readonly ready?: () => boolean;
   /** How a value is called, when its words are not the declaration's (a voice's name for its id). */
   readonly label?: (value: string) => string;
   /** What a person must know BEFORE taking this value (a voice that sends the text away). */
@@ -71,23 +73,29 @@ const LOOK_OWNER = 'kernel';
 
 /** The look of this device: the names the Kernel's manifest declares under `look.`. */
 export const lookBindings = (
-  theme: Pick<ThemePreferenceStore, 'snapshot' | 'subscribe' | 'setMode' | 'setTextScale'>,
-  controls: Pick<ReturnType<typeof deviceControls>, 'snapshot' | 'subscribe' | 'setDeviceControls'> = deviceControls(),
+  theme: Pick<ThemePreferenceStore, 'snapshot' | 'subscribe' | 'setMode' | 'setTextScale' | 'persisted'>,
+  controls: Pick<
+    ReturnType<typeof deviceControls>,
+    'snapshot' | 'subscribe' | 'setDeviceControls' | 'persisted'
+  > = deviceControls(),
 ): Readonly<Record<string, SettingBinding>> => ({
   'look.mode': {
     read: () => theme.snapshot().mode,
     write: value => void theme.setMode(value as ThemeMode),
     subscribe: theme.subscribe,
+    kept: () => theme.persisted,
   },
   'look.text-size': {
     read: () => theme.snapshot().textScale,
     write: value => void theme.setTextScale(value as TextScale),
     subscribe: theme.subscribe,
+    kept: () => theme.persisted,
   },
   'look.motion': {
     read: () => controls.snapshot().device.motion,
     write: value => void controls.setDeviceControls({ motion: value as MotionPreference }),
     subscribe: controls.subscribe,
+    kept: () => controls.persisted,
   },
 });
 

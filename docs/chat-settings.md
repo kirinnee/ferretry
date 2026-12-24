@@ -55,6 +55,8 @@ A step exists because a ferret does not know the value on the person's device, a
 - **Several settings, one press.** A line can be switched off first. All are written or none.
 - **A second step is never offered.** The device remembers a press (`fy:conversation:setting-changes`: setting names, old and
   new values and times; the newest 50), so a box drawn again after a reload shows what was kept, and Undo still works.
+- **A double press is one press.** "Undo" stands where "Use" stood, so the box takes no second press for half a second.
+- **A name the device is still looking for** (a browser lists its voices late) is "still looking", never "none".
 - **Changed since?** Then there is no Undo, and the box says why.
 - **Old requests fold.** A newer box for the same setting, or 12 hours without a press, leaves one line with "Open again".
 - **A command that failed, or that the app cannot read whole, draws nothing.**

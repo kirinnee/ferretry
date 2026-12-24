@@ -25,6 +25,8 @@ type LineState =
   | { readonly kind: 'kept'; readonly now: string; readonly record: KeptChange }
   /** Pressed here, and changed again since by something else: there is nothing left to undo. */
   | { readonly kind: 'changed'; readonly now: string }
+  /** The device is still finding out what names it has. */
+  | { readonly kind: 'looking' }
   /** The device has no value by that name. */
   | { readonly kind: 'unknown' }
   /** The plugin that owns it is not running here. */
@@ -77,6 +79,17 @@ const targetOf = ({ here, change }: AskedSetting, now: string): string | undefin
   return value.kind === 'number' || value.kind === 'choice' ? steppedValue(value, now, change.by) : undefined;
 };
 
+/** Everything of the device a line is drawn from, as one comparable string: a card draws again when it differs. */
+export const deviceState = (asked: readonly AskedSetting[]): string =>
+  JSON.stringify(
+    asked.map(each => {
+      const { binding } = each.here;
+      if (binding === undefined) return null;
+      const now = binding.read();
+      return [now, binding.ready?.() ?? true, targetOf(each, now) ?? null];
+    }),
+  );
+
 /** `picked`: the value the person moved the card to with − and +, before pressing. */
 export function lineOf(asked: AskedSetting, record: KeptChange | undefined, picked: string | undefined): CardLine {
   const { binding } = asked.here;
@@ -87,7 +100,7 @@ export function lineOf(asked: AskedSetting, record: KeptChange | undefined, pick
     return say(record.value === now ? { kind: 'kept', now, record } : { kind: 'changed', now });
   // Once pressed, the value is the pressed one for good: "one step slower" is a step from the value it was asked at.
   const target = picked ?? record?.value ?? targetOf(asked, now);
-  if (target === undefined) return say({ kind: 'unknown' });
+  if (target === undefined) return say({ kind: binding.ready?.() === false ? 'looking' : 'unknown' });
   return say(
     target === now
       ? { kind: 'already', now, target, end: asked.change.kind === 'step' && picked === undefined }
