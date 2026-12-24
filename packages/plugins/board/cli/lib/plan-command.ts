@@ -24,14 +24,17 @@ export function planLines(report: WorkPlanReport): readonly string[] {
     ...(plan === null ? [] : planOnly(plan)),
     ...report.continues.map(each => `would continue ${ref(each.task)} with ${each.ferret} (its unit's agent)`),
     ...report.failed.map(id => `would fail ${ref(id)}: deadline passed`),
-    ...report.intents.map(each => `would commit the ${each.kind} of ${ref(each.task)}`),
+    ...report.intents.map(
+      each => `would ${each.kind === 'rounds' ? 'start' : 'commit'} the ${each.kind} of ${ref(each.task)}`,
+    ),
+    ...report.waits.map(each => `rounds of ${ref(each.task)} wait: ${each.why}`),
     ...report.stalled.map(id => `would stall ${ref(id)}`),
     ...report.resumed.map(id => `would resume ${ref(id)}`),
     ...report.refused.map(each => `${ref(each.task)} refused: ${each.why}`),
     ...report.kept.map(id => `${ref(id)} stays stalled: spend unknown`),
   ];
   return [
-    `dispatch: ${report.dispatchMode}${report.dispatchMode === 'off' ? ' (set work.dispatch: on in board.yaml to start, stop and order ferrets; this is what the scheduler would do)' : ''}`,
+    `dispatch: ${report.dispatchMode}${report.dispatchMode === 'off' ? ' (set work.dispatch in board.yaml to rounds to start the rounds of approved tasks, or to on to start, stop and order every ferret; this is what the scheduler would do)' : ''}`,
     ...(plan === null
       ? [`no plan: ${report.problem ?? 'the board could not be read'}`]
       : report.problem === undefined

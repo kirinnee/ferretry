@@ -9,6 +9,7 @@ import type { UsageApi } from '@ferretry/plugin-usage/contract';
 import {
   BoardChanged,
   type WorkDispatchTaker,
+  type AskRef,
   type BoardConfig,
   DEFAULT_WORK_CONFIG,
   type RoundRole,
@@ -16,6 +17,8 @@ import {
   type RoundRolesSource,
   type Task,
   type TaskId,
+  type WorkConfig,
+  type WorkDispatchMode,
 } from '../contract/index.ts';
 import type { ConversationMessages } from './adapters/messages.ts';
 import { UNIT_READ_STAGES } from './lib/work/units.ts';
@@ -31,10 +34,12 @@ import { configDigestOf } from './lib/work/intent.ts';
 import { idleHolder } from './lib/work/occupancy.ts';
 import { Reconciler } from './lib/work/reconciler.ts';
 import { startAuthorityRefusal } from './lib/work/start-authority.ts';
+import { ROUNDS_START_BY_THEMSELVES } from './lib/work/rounds-orders.ts';
 import { effectiveTopicOf } from './lib/work/view-facts.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
 import { isWorkTask } from './lib/work/to-scheduler.ts';
+import { type RoundsNeeds, roundsParts } from './rounds-wiring.ts';
 
 export interface WorkPlannerNeeds {
   readonly kernel: KernelPorts;
@@ -54,7 +59,7 @@ export interface WorkPlannerNeeds {
 export interface WorkDispatchNeeds {
   readonly ferrets: Pick<
     FerretsApi,
-    'list' | 'start' | 'stop' | 'resume' | 'get' | 'reservationOf' | 'reservationsWith'
+    'list' | 'start' | 'stop' | 'resume' | 'get' | 'causes' | 'reservationOf' | 'reservationsWith'
   >;
   /** Makes the ferret's focus the task (its anchor). */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
@@ -64,6 +69,8 @@ export interface WorkDispatchNeeds {
   readonly handOver?: HandOver;
   /** Who takes the orders for work no single ferret holds (Loops, through Board's `board.work-dispatch` hook), asked afresh each time. */
   readonly takers: () => readonly WorkDispatchTaker[];
+  /** What rounds that start by themselves need. Absent: none does. */
+  readonly rounds?: RoundsNeeds;
   readonly bin: string;
 }
 
@@ -84,7 +91,12 @@ const MAX_HELD_PAGES = 20;
 /** The most parents a topic lookup climbs: a task tree is never this deep, and a loop in `parent` ends the walk long before. */
 const MAX_TOPIC_DEPTH = 64;
 
-export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeeds): WorkPlanJob => {
+/** `roundsAllowed` is the code's own word on rounds that start by themselves; nothing but a test gives another. */
+export const workPlanner = (
+  needs: WorkPlannerNeeds,
+  dispatch?: WorkDispatchNeeds,
+  roundsAllowed: boolean = ROUNDS_START_BY_THEMSELVES,
+): WorkPlanJob => {
   const { kernel } = needs;
   const diagnostics = { warn: (message: string): void => kernel.log.warn(message) };
   const shared = {
@@ -106,7 +118,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     write: async (id, decide) => await needs.store.write(id, decide),
   });
   // The lead of the topic the task's TOP task carries: the chain is read up to the top, one point read each. The planner and the dispatcher ask the SAME rule.
-  const leadOfTask = async (task: Task): Promise<string | undefined> => {
+  const topicOfTask = async (task: Task): Promise<AskRef | null> => {
     const chain: Task[] = [task];
     for (let current = task; current.parent !== null && chain.length < MAX_TOPIC_DEPTH; ) {
       const parent: Task | undefined = await needs.store.get(current.parent.id);
@@ -114,8 +126,23 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       chain.push(parent);
       current = parent;
     }
-    return effectiveTopicOf(task, new BoardIndex(chain, needs.machineId() ?? ''))?.ferret;
+    return effectiveTopicOf(task, new BoardIndex(chain, needs.machineId() ?? ''));
   };
+  const leadOfTask = async (task: Task): Promise<string | undefined> => (await topicOfTask(task))?.ferret;
+  const work = (): WorkConfig => needs.config()?.work ?? DEFAULT_WORK_CONFIG;
+  const rounds =
+    dispatch?.rounds === undefined || !roundsAllowed
+      ? undefined
+      : roundsParts({
+          ...dispatch.rounds,
+          store: needs.store,
+          ferrets: dispatch.ferrets,
+          takers: dispatch.takers,
+          topicOf: topicOfTask,
+          work,
+          now: shared.now,
+          machineId: needs.machineId,
+        });
   const folderOfTask = async (task: Task): Promise<string | undefined> => {
     const project = ProjectIdSchema.safeParse(task.projectId);
     return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
@@ -140,8 +167,10 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
         // cannot answer for the whole roster throws, and the planner then plans nothing.
         const cards = [...snapshot.cards, ...(await rosterHolds(needs.store, live, snapshot.cards))];
 
-        const on = dispatch !== undefined && (needs.config()?.work ?? DEFAULT_WORK_CONFIG).dispatch === 'on';
-        if (on && snapshot.quarantined.length > 0) throw new Error('the open board contains unreadable tasks');
+        const on = dispatch !== undefined && work().dispatch === 'on';
+        const mode = on ? 'on' : rounds !== undefined && work().dispatch === 'rounds' ? 'rounds' : 'off';
+        if (mode !== 'off' && snapshot.quarantined.length > 0)
+          throw new Error('the open board contains unreadable tasks');
         const completed = on
           ? (await needs.store.workAt(['done'], { requireWhole: true })).filter(
               task => task.assignee !== null && live.has(task.assignee),
@@ -159,7 +188,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
           tasks: whole,
           index: new BoardIndex(whole, needs.machineId() ?? ''),
           revision,
-          dispatchMode: on ? ('on' as const) : ('off' as const),
+          dispatchMode: mode as WorkDispatchMode,
           live,
           ...(on
             ? {
@@ -184,6 +213,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       ? {}
       : {
           dispatching: true,
+          ...(rounds === undefined ? {} : { rounds: rounds.plan }),
           // The units of the plan are W2's own: its eligible set, read on the same store (dropped and archived tasks left out).
           // The unit's idle agent may take the next step only as a live helper, never the topic's lead (Ferrets' lineage proves a helper).
           mayContinue: async (step, ferret) =>
@@ -200,7 +230,11 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
                 return (await folderOfTask(task)) !== undefined;
               case 'no-authority':
                 return startAuthorityRefusal(task) === undefined;
+              case 'rounds-lead':
+                return (await rounds?.leadRuns(task)) === true;
               case 'start-refused':
+              case 'rounds-later':
+              case 'rounds-ask':
                 return false;
             }
           },
@@ -254,6 +288,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       reservationsWith: async prefix => await dispatch.ferrets.reservationsWith(prefix),
     },
     ...(dispatch.handOver === undefined ? {} : { handOver: dispatch.handOver }),
+    ...(rounds === undefined ? {} : { rounds: rounds.orders }),
     told: dispatch.tell,
     focus: dispatch.focus,
     // ONE observation of a carrier, for a hand-over and a release alike: the task and EVERY page of what the ferret holds are read at one stable

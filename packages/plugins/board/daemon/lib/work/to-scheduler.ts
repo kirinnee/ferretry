@@ -74,6 +74,11 @@ export interface PlanFacts {
    */
   readonly startFerrets?: ReadonlyMap<string, number>;
   /**
+   * The make tasks whose rounds may start by themselves, each with how many ferrets that launches (`rounds-plan.ts` alone gives it). Such a
+   * task waits for places like any other, also while its lead holds it: the lead keeps the place it has, and the task is not running yet.
+   */
+  readonly starts?: ReadonlyMap<string, number>;
+  /**
    * Whether a dispatcher acts on this plan (see the planner's `dispatching`): the plan then pauses nothing and a make or watch task
    * nobody holds waits, taking no place. Absent: a plain reading.
    */
@@ -240,9 +245,11 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
   // A holding is placed in the project it works in (the round runner's, else its task's). Its task is a card when the board shows
   // that task in that project; otherwise (closed, archived, unmarked) the ferret still holds its slot there, as a stand-in card.
   const projectOf = new Map(workTasks.map(task => [task.id, task.projectId]));
-  const strays = facts.holdings.filter(row => projectOf.get(row.task) !== row.project);
+  const strays = facts.holdings.filter(
+    row => projectOf.get(row.task) !== row.project || facts.starts?.has(row.task) === true,
+  );
   const held = new Map<TaskId, Holding[]>();
-  for (const row of facts.holdings.filter(each => projectOf.get(each.task) === each.project))
+  for (const row of facts.holdings.filter(each => !strays.includes(each)))
     held.set(row.task, [...(held.get(row.task) ?? []), row]);
   const cards = workTasks.map(task => {
     const leaf = !parents.has(task.id);
@@ -279,7 +286,9 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
       // A make or watch task nobody holds that is to be started by a helper: nothing here can act on that until the wave starter.
+      ...(facts.starts?.has(task.id) === true ? { ferrets: facts.starts.get(task.id) as number } : {}),
       ...(facts.dispatching === true &&
+      facts.starts?.has(task.id) !== true &&
       leaf &&
       holders.length === 0 &&
       task.assignee === null &&
@@ -292,7 +301,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       ...(facts.units?.order.has(task.id) === true ? { unitOrder: facts.units.order.get(task.id) as number } : {}),
       ...(facts.units?.carriers.has(task.id) === true ? { carrier: facts.units.carriers.get(task.id) as string } : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
-        ? { costMicros: toMicros(work.minCostUsd) }
+        ? { costMicros: toMicros(work.minCostUsd) * (facts.starts?.get(task.id) ?? 1) }
         : {}),
     };
   });

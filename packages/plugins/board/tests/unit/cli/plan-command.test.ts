@@ -14,6 +14,7 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   dispatchMode: 'off',
   continues: [],
   intents: [],
+  waits: [],
   ...over,
 });
 
@@ -23,7 +24,7 @@ const body = (value: WorkPlanReport): readonly string[] => planLines(value).slic
 describe('fy board plan', () => {
   test('says whether dispatch is on or off, first, and what the plan is while it is off', () => {
     expect(planLines(report())[0]).toContain('dispatch: off');
-    expect(planLines(report())[0]).toContain('work.dispatch: on');
+    expect(planLines(report())[0]).toContain('work.dispatch in board.yaml');
     expect(planLines(report())[0]).toContain('what the scheduler would do');
     expect(planLines(report({ dispatchMode: 'on' }))[0]).toBe('dispatch: on');
   });
@@ -47,6 +48,12 @@ describe('fy board plan', () => {
 
   test('names each intent the pass would commit, as a reference', () => {
     expect(body(report({ intents: [{ task: 'F7', kind: 'start' }] }))).toContain('would commit the start of &F7');
+  });
+
+  test('names the rounds that would start, and why the others wait', () => {
+    const waits = [{ task: 'F8', why: 'a question about it is open' }];
+    const lines = body(report({ dispatchMode: 'rounds', intents: [{ task: 'F7', kind: 'rounds' }], waits }));
+    expect(lines).toEqual(['would start the rounds of &F7', 'rounds of &F8 wait: a question about it is open']);
   });
 
   test('says there is nothing to do when the plan is empty', () => {

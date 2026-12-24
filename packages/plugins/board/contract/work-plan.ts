@@ -33,7 +33,7 @@ export const WorkPlanReportSchema = z.strictObject({
   /** When the plan was made (the daemon's clock). */
   at: z.string(),
   /** Whether the planning tick acts on this plan (`work.dispatch` in board.yaml): `off` is the default, and a tick then starts, stops and orders nothing. */
-  dispatchMode: z.enum(['off', 'on']).default('off'),
+  dispatchMode: z.enum(['off', 'rounds', 'on']).default('off'),
   /** `null` when the board could not be read as a schedule: the sentence is in `problem`. */
   plan: WorkPlanSchema.nullable(),
   problem: z.string().optional(),
@@ -50,8 +50,15 @@ export const WorkPlanReportSchema = z.strictObject({
   refused: z.array(z.strictObject({ task: CardIdSchema, why: z.string() })),
   /** The dispatcher's decisions this pass committed (a tick) or would commit (a preview): one durable intent per task, each executed by the reconciler (E6h-v2). */
   intents: z
-    .array(z.strictObject({ task: CardIdSchema, kind: z.enum(['start', 'continue', 'lead', 'stop', 'hand-back']) }))
+    .array(
+      z.strictObject({
+        task: CardIdSchema,
+        kind: z.enum(['start', 'continue', 'lead', 'stop', 'rounds', 'hand-back']),
+      }),
+    )
     .default([]),
+  /** Make tasks at work whose rounds do not start by themselves now, each with why; empty while the board starts none. */
+  waits: z.array(z.strictObject({ task: CardIdSchema, why: z.string() })).default([]),
   /** A ready step whose unit's idle agent takes it (W1): no new ferret and no new place. */
   continues: z.array(z.strictObject({ task: CardIdSchema, ferret: z.string().min(1) })).default([]),
   /** Projects this pass left alone (nothing started, stalled or resumed there; the sweep still fails an overdue task there), each with why: one project never stops the others. */

@@ -82,7 +82,7 @@ export function occupancyOf(
   for (const task of tasks.filter(isWorkTask)) {
     const intent = task.work.intent;
     if (!isOpen(intent) || intent.kind === 'stop') continue;
-    const ferret = intent.kind === 'start' ? intent.key : intent.ferret;
+    const ferret = intent.kind === 'start' || intent.kind === 'rounds' ? intent.key : intent.ferret;
     if (ferret === undefined) continue;
     const key = `${ferret}\u0000${task.id}\u0000${task.projectId}`;
     if (!rows.has(key)) rows.set(key, { ferret, task: task.id, project: task.projectId, round: false, intent: true });

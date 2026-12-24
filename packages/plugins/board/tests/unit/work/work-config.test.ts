@@ -18,6 +18,7 @@ describe('the Work settings', () => {
       capacity: { machine: { maxRunning: 12 }, defaultProject: { maxRunning: 6 }, projects: {} },
       minCostUsd: 0.5,
       dispatch: 'off',
+      roundsAtOnce: 2,
     });
     expect(BoardConfigSchema.parse({}).work).toEqual(DEFAULT_WORK_CONFIG);
   });
@@ -96,6 +97,15 @@ describe('what an edit of the Work settings loosens (held for the owner)', () =>
     expect(loose({ dispatch: 'on' }, { dispatch: 'off' })).toEqual([]);
     expect(loose({}, { dispatch: 'off' })).toEqual([]);
     expect(WorkConfigSchema.safeParse({ dispatch: 'maybe' }).success).toBe(false);
+  });
+
+  test('each step of the switch that starts more loosens, and so do more tasks with rounds at once', () => {
+    expect(loose({}, { dispatch: 'rounds' })).toHaveLength(1);
+    expect(loose({ dispatch: 'rounds' }, { dispatch: 'on' })).toHaveLength(1);
+    expect(loose({ dispatch: 'on' }, { dispatch: 'rounds' })).toEqual([]);
+    expect(loose({ dispatch: 'rounds' }, {})).toEqual([]);
+    expect(loose({}, { roundsAtOnce: 3 })).toHaveLength(1);
+    expect(loose({}, { roundsAtOnce: 1 })).toEqual([]);
   });
 
   test('raising a cap loosens; lowering one tightens', () => {

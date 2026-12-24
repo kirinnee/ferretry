@@ -42,7 +42,7 @@ const leadKeyOf = (task: string, id: number): string => `work-lead:${task}:${Str
 const stopKeyOf = (task: string, id: number): string => `work-stop:${task}:${String(id)}`;
 
 /** The key an intent of `kind` and `id` on `task` carries. */
-export const keyOf = (kind: WorkIntent['kind'], task: string, id: number): string => {
+export const keyOf = (kind: Exclude<WorkIntent['kind'], 'rounds'>, task: string, id: number): string => {
   switch (kind) {
     case 'start':
       return startKeyOf(task, id);
@@ -67,8 +67,11 @@ const canonical = (value: unknown): string => {
   return JSON.stringify(value) ?? 'null';
 };
 
-/** The digest of the work config a decision reads: the switch, the caps, the spend limits, everything the plan stands on. */
-export const configDigestOf = (work: WorkConfig): string =>
+/**
+ * The digest of the work config a decision reads: the switch, the caps, the spend limits, everything the plan stands on. How many tasks have
+ * rounds at once is left out: it voids no decision that was made, and a digest it changed would undo the helper starts an update finds open.
+ */
+export const configDigestOf = ({ roundsAtOnce: _bound, ...work }: WorkConfig): string =>
   createHash('sha256').update(canonical(work)).digest('hex').slice(0, 16);
 
 /** The next intent a task gets after `previous` (the one it holds now, if any): the next id, never a reuse. */

@@ -28,7 +28,7 @@ import {
   SPEC_NOT_NOW,
 } from './adapters/spec-asks.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
-import { BoardError, BoardUnavailableError } from './lib/board/index.ts';
+import { type BoardCaller, BoardError, BoardUnavailableError } from './lib/board/index.ts';
 import {
   SpecService,
   parseAutonomyEntry,
@@ -59,6 +59,8 @@ export interface SpecWiringPorts {
 }
 
 const OWNER = { kind: 'owner' } as const;
+/** The computer's own key proves nobody: a ferret that leaves its credential out answers as `host` too. The board's routes record it the same way. */
+const ownerOf = (by: string): BoardCaller => (by === 'host' ? { kind: 'owner', via: 'admin-token' } : OWNER);
 const SPEC_CHOICES: readonly string[] = [SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW];
 const AUTONOMY_CHOICES: readonly string[] = [AUTONOMY_OWN, AUTONOMY_ASK];
 
@@ -187,10 +189,15 @@ export function specWiring(wiring: SpecWiringPorts) {
     try {
       const choice = answer.answer.choice;
       if (choice === SPEC_APPROVE)
-        await service.approve(id, { version: spec.version }, OWNER, `board.spec-approve.${at}`);
+        await service.approve(id, { version: spec.version }, ownerOf(answer.by), `board.spec-approve.${at}`);
       else if (choice === SPEC_CHANGE)
-        await service.change(id, { version: spec.version, text: answer.answer.text }, OWNER, `board.spec-change.${at}`);
-      else await service.park(id, { version: spec.version }, OWNER, `board.spec-park.${at}`);
+        await service.change(
+          id,
+          { version: spec.version, text: answer.answer.text },
+          ownerOf(answer.by),
+          `board.spec-change.${at}`,
+        );
+      else await service.park(id, { version: spec.version }, ownerOf(answer.by), `board.spec-park.${at}`);
       return 'applied';
     } catch (error) {
       return failed(error);

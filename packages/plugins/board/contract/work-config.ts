@@ -9,7 +9,8 @@
  *       projects:
  *         <board project id>: { maxRunning: 4, usdPerDay: 10 }
  *     minCostUsd: 0.5
- *     dispatch: off                                        # off (the default) | on
+ *     dispatch: off                                        # off (the default) | rounds | on
+ *     roundsAtOnce: 2                                      # tasks whose rounds the board starts by itself
  *
  * WHY EVERY PROJECT HAS A LIMIT: a project with no entry would otherwise be "no capacity", and its tasks would wait for
  * ever (B13). `defaultProject` is what a project with no entry holds, so the scheduler never meets a project it has no
@@ -24,6 +25,10 @@
  * and runs agents, so turning it on is a loosening, held for the owner (the off value stays in force meanwhile). The known gaps that must be
  * fixed before it defaults on are listed in docs/board.md (E6h).
  *
+ * `rounds` IS THE STEP BETWEEN: the board starts the rounds of a make task whose plan has the owner's own yes, as soon as nothing
+ * blocks it, and stops those of one that failed. No helper is started and no step is handed over. `roundsAtOnce` counts every task
+ * whose rounds run on the machine, the ones started by hand too, and never refuses a start by hand.
+ *
  * WHAT THE OWNER MUST CONFIRM (docs/config-files.md): a setting that lets more run, or more be spent, is a loosening and
  * is held until the owner says yes (the tighter value stays in force meanwhile). Setting or lowering a limit is a
  * tightening and applies at once. {@link workLoosenings} says which is which, in words.
@@ -33,6 +38,7 @@ import { z } from 'zod';
 export const DEFAULT_MACHINE_MAX_RUNNING = 12;
 export const DEFAULT_PROJECT_MAX_RUNNING = 6;
 export const DEFAULT_MIN_COST_USD = 0.5;
+export const DEFAULT_ROUNDS_AT_ONCE = 2;
 
 /**
  * THE ONE BOUND on every money figure of the settings (USD): the most a spend limit or a task's minimum cost may be. The
@@ -69,8 +75,17 @@ export const WorkCapacitySchema = z.strictObject({
   projects: z.record(z.string().min(1), WorkProjectCapacitySchema).default({}),
 });
 
-/** Whether the planning tick acts on its plan (starts, stops and orders ferrets): `off` plans and reports only. */
-export const WorkDispatchModeSchema = z.enum(['off', 'on']);
+/** Whether the planning tick acts on its plan: `off` plans and reports only, `rounds` starts approved rounds only, `on` does everything. */
+export const WorkDispatchModeSchema = z.enum(['off', 'rounds', 'on']);
+export type WorkDispatchMode = z.infer<typeof WorkDispatchModeSchema>;
+
+/** What each step of the switch lets the board do that the one before did not, in words the owner confirms. */
+const DISPATCH_STEPS: readonly WorkDispatchMode[] = ['off', 'rounds', 'on'];
+const DISPATCH_WORDS: Readonly<Record<WorkDispatchMode, string>> = {
+  off: 'the board starts nothing on its own',
+  rounds: 'the board will start the rounds of tasks you approved on its own',
+  on: 'the board will start and stop ferrets on its own',
+};
 
 export const WorkConfigSchema = z.strictObject({
   capacity: WorkCapacitySchema.default({
@@ -80,6 +95,7 @@ export const WorkConfigSchema = z.strictObject({
   }),
   minCostUsd: UsdPerDaySchema.default(DEFAULT_MIN_COST_USD),
   dispatch: WorkDispatchModeSchema.default('off'),
+  roundsAtOnce: z.number().int().min(1).default(DEFAULT_ROUNDS_AT_ONCE),
 });
 export type WorkConfig = z.infer<typeof WorkConfigSchema>;
 
@@ -139,9 +155,10 @@ export const workLoosenings = (before: WorkConfig | undefined, after: WorkConfig
         projectUsdPerDay(after, id),
       ),
     ]),
-    ...(after.dispatch === 'on' && was.dispatch !== 'on'
-      ? ['work.dispatch goes from off to on: the board will start and stop ferrets on its own']
+    ...(DISPATCH_STEPS.indexOf(after.dispatch) > DISPATCH_STEPS.indexOf(was.dispatch)
+      ? [`work.dispatch goes from ${was.dispatch} to ${after.dispatch}: ${DISPATCH_WORDS[after.dispatch]}`]
       : []),
+    ...raised('work.roundsAtOnce', was.roundsAtOnce, after.roundsAtOnce),
     ...(after.minCostUsd < was.minCostUsd
       ? [`work.minCostUsd goes down from ${money(was.minCostUsd)} to ${money(after.minCostUsd)}`]
       : []),
