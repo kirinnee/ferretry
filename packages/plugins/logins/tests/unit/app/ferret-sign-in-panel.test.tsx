@@ -7,7 +7,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { goOnId } from '../../../app/lib/ferret-login.ts';
 import { HomeLogins } from '../../../app/lib/home-logins-store.ts';
 import { FerretSignInPanel, needsInputOf } from '../../../app/views/ferret-sign-in-panel.tsx';
-import { LoginSignedIn } from '../../../contract/index.ts';
+import { LoginChanged, LoginSignedIn } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, type Mounted, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
@@ -38,6 +38,7 @@ const ENDED = {
   explanation: 'The sign-in ended.',
   lastCheckInconclusive: false,
 };
+const CHECKING = { ...ENDED, word: 'checking', label: 'Checking', reason: 'check_in_flight' };
 const good = (extra: Record<string, unknown> = {}) =>
   login({ id: 'claude-work', label: 'work', email: undefined, usedBy: ['work'], ...extra });
 const ended = (extra: Record<string, unknown> = {}) => good({ status: ENDED, ...extra });
@@ -109,6 +110,10 @@ const world = (ferret: Record<string, unknown> = {}, first = ended()) => {
     ferretMoved: async (over: Record<string, unknown>, id = 'f1') => {
       put(id, over);
       await tell(FerretsChanged.name, { ferret: id, generation: 1 });
+    },
+    loginMoved: async (next: ReturnType<typeof good>) => {
+      at.list = loginList(next);
+      await tell(LoginChanged.name, { loginId: 'claude-work', change: 'status' });
     },
     signedIn: async (next = good()) => {
       at.list = loginList(next);
@@ -234,6 +239,33 @@ describe('the sign-in card above a chat’s message box', () => {
     await w.ferretMoved({ state: 'working' });
     await w.ferretMoved({ state: 'idle' });
     expect(card(view)).toBeNull();
+  });
+
+  it('a check of the login keeps the open box and what was typed in it, and calls nothing signed in', async () => {
+    const w = world({}, ended({ signInCounter: 1 }));
+    const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };
+    w.at.routes = { [START]: flow, [FLOW]: flow };
+    const view = await show(w);
+    await press(view, 'Sign in');
+    const field = must(view.container.querySelector('input'), 'the code field');
+    await typeInto(field, 'half a code');
+    await w.loginMoved(good({ status: CHECKING, signInCounter: 1 }));
+    expect(kind(view)).toBe('needs');
+    expect(view.container.querySelector('input')).toBe(field);
+    expect(field.value).toBe('half a code');
+    // Signed in, and checked once more right after it: that one is known to work, so the card goes straight on.
+    await w.signedIn(good({ status: CHECKING, signInCounter: 2 }));
+    expect(kind(view)).toBe('go-on');
+  });
+
+  it('says nothing about a login that is checked when the chat opens, and looks again until it is known', async () => {
+    const stopped = { state: 'stopped', cause: { kind: 'login_ended' } };
+    const w = world(stopped, good({ status: CHECKING }));
+    const view = await show(w);
+    expect(card(view)).toBeNull();
+    w.at.list = loginList(ended());
+    await until(() => kind(view) === 'needs', 'the card, without an event');
+    expect(w.writes()).toEqual([]);
   });
 
   it('opens the small form: the card’s own title is the only one on screen, and what the sign-in covers comes last', async () => {

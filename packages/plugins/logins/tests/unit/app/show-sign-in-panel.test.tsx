@@ -10,6 +10,7 @@ import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, type Mounted, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { claudeFlow } from './support/harness-login.ts';
+import { typeInto } from './support/typing.ts';
 
 const START = 'POST /v1/logins/sign-in';
 const FLOW = 'GET /v1/logins/sign-in/:flowId';
@@ -24,6 +25,7 @@ const ENDED = {
   explanation: 'The sign-in ended.',
   lastCheckInconclusive: false,
 };
+const CHECKING = { ...ENDED, word: 'checking', label: 'Checking', reason: 'check_in_flight' };
 const good = (id = 'claude-work') => login({ id, label: id, email: undefined });
 const ended = (id = 'claude-work') => login({ id, label: id, email: undefined, status: ENDED });
 
@@ -155,6 +157,49 @@ describe('the sign-in card a ferret asked for', () => {
     await press(old, 'Open again');
     expect(labels(old)).toEqual(['Sign in']);
     expect(w.writes()).toEqual([]);
+  });
+
+  it('a card in use keeps its box, and what was typed in it, when the ferret asks again', async () => {
+    const w = world();
+    const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };
+    w.at.routes = { [START]: flow, [FLOW]: flow };
+    const used = await w.draw(row(command('old', ['show', 'sign-in'], 1)));
+    await press(used, 'Sign in');
+    const field = must(used.container.querySelector('input'), 'the code field');
+    await typeInto(field, 'half a code');
+    const fresh = await w.draw(row(command('new', ['show', 'sign-in'], 2)));
+    expect([kind(used), kind(fresh)]).toEqual(['open', 'open']);
+    expect(used.container.querySelector('input')).toBe(field);
+    // Nor does a check of the login that runs in between.
+    await w.change(loginList(login({ id: 'claude-work', email: undefined, status: CHECKING })));
+    expect(used.container.querySelector('input')).toBe(field);
+    expect(field.value).toBe('half a code');
+    expect(used.container.textContent).toContain('needs signing in again');
+  });
+
+  it('says that a login is switched off and where to turn it on, with no button, also when its sign-in ended', async () => {
+    for (const status of [good().status, ENDED]) {
+      const off = login({ id: 'claude-work', email: undefined, status, disabled: { source: 'login' } });
+      const view = await world(loginList(off)).draw(row(command('a', ['show', 'sign-in', 'claude-work'])));
+      expect(view.container.textContent).toContain('is switched off');
+      expect(view.container.textContent).toContain('Turn it on in Settings › Logins.');
+      expect(view.container.textContent).not.toContain('signed in');
+      expect(labels(view)).toEqual([]);
+    }
+  });
+
+  it('claims nothing about a login that is still being checked, and looks again until it knows', async () => {
+    for (const named of [['claude-work'], []]) {
+      const w = world(loginList(login({ id: 'claude-work', email: undefined, status: CHECKING })));
+      const view = await w.draw(row(command('a', ['show', 'sign-in', ...named])));
+      expect(view.container.textContent).toContain('Still checking');
+      expect(labels(view)).toEqual([]);
+      // No event comes for a check that changed nothing: the card asks by itself.
+      w.at.list = loginList(ended());
+      await settle();
+      await settle();
+      expect(labels(view)).toEqual(['Sign in']);
+    }
   });
 
   it('signs in here, then “Done, go on” sends one ordinary message naming the login, the same one however often', async () => {

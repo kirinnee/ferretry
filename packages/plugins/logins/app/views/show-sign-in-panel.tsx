@@ -15,6 +15,7 @@ import { goOnId, goOnMessage, recoveryOf } from '../lib/ferret-login.ts';
 import { readFerretFacts, tellFerret } from '../lib/ferret-login-api.ts';
 import { type HomeLogins, homeLoginsOf, useHomeLogins } from '../lib/home-logins-store.ts';
 import { loginExplanation, loginTitles } from '../lib/logins-view.ts';
+import { settledLogins, useLookAgain } from '../lib/settled-logins.ts';
 import { newestSignInOf, type SignInCommand, signInCommandsOf } from '../lib/show-sign-in.ts';
 import { Button } from '../ui.ts';
 
@@ -63,7 +64,8 @@ function OneCommand(props: CardProps): ReactNode {
   useEffect(() => {
     chat.announce();
   }, [chat]);
-  if (newest || again) return <OpenCard {...props} />;
+  // A card somebody signs in on stays open when the ferret asks again: what was typed there is not lost.
+  if (newest || again) return <OpenCard {...props} onUse={() => setAgain(true)} />;
   return (
     <div className="fy-lg-chat fy-lg-chat--old" data-show-sign-in="old">
       <div className="fy-lg-chat__line">
@@ -76,15 +78,26 @@ function OneCommand(props: CardProps): ReactNode {
   );
 }
 
-function OpenCard({ client, command, ferret, store, pollMs }: CardProps): ReactNode {
+function OpenCard({
+  client,
+  command,
+  ferret,
+  onUse,
+  store,
+  pollMs,
+}: CardProps & { readonly onUse: () => void }): ReactNode {
   const read = useHomeLogins(client, store);
   /** The logins this card has shown waiting: one that was signed in since stays, to say so and to offer what is next. */
   const waited = useRef(new Set<string>());
   if (read.kind !== 'ready') return null;
-  const asked = signInAsked(command.named, read.list.logins);
+  const { list, checking, unsure } = settledLogins(store, read.list);
+  const asked = signInAsked(command.named, list.logins);
   const meant = asked.kind === 'logins' ? asked.logins : [];
   for (const login of meant) if (loginNeed(login) !== undefined) waited.current.add(login.id);
-  const shown = read.list.logins.filter(login => meant.includes(login) || waited.current.has(login.id));
+  // With no name, a login nobody knows about yet may be one that waits.
+  const maybe = (login: LoginView): boolean =>
+    command.named === '' && login.disabled === undefined && unsure.has(login.id);
+  const shown = list.logins.filter(login => meant.includes(login) || waited.current.has(login.id) || maybe(login));
   if (shown.length === 0)
     return asked.kind === 'none' ? (
       <div className="fy-lg-chat" data-show-sign-in="none">
@@ -99,10 +112,13 @@ function OpenCard({ client, command, ferret, store, pollMs }: CardProps): ReactN
           commandKey={command.key}
           ferret={ferret}
           key={login.id}
-          list={read.list}
+          checking={checking.has(login.id)}
+          list={list}
           login={login}
+          onUse={onUse}
           pollMs={pollMs}
           store={store}
+          unsure={unsure.has(login.id)}
         />
       ))}
     </div>
@@ -110,17 +126,26 @@ function OpenCard({ client, command, ferret, store, pollMs }: CardProps): ReactN
 }
 
 function OneLogin({
+  checking,
   client,
   commandKey,
   ferret,
   list,
   login,
+  onUse,
   pollMs,
   store,
+  unsure,
 }: Omit<CardProps, 'command'> & {
   readonly commandKey: string;
   readonly list: LoginList;
   readonly login: LoginView;
+  /** The machine checks this login now. */
+  readonly checking: boolean;
+  /** And nothing is known about it yet, so nothing is claimed and nothing is offered. */
+  readonly unsure: boolean;
+  /** The person opened the sign-in or key box here. */
+  readonly onUse: () => void;
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const [sent, setSent] = useState<'no' | 'sending' | 'yes'>('no');
@@ -129,7 +154,9 @@ function OneLogin({
   const titleId = useId();
   // The card above the message box is about this very login: it is signed in there, and never offered twice.
   const above = useHarnessPromptCards(ferret).shows('sign-in', login.id);
+  const off = login.disabled !== undefined;
   const need = loginNeed(login);
+  useLookAgain(store, checking && !off, pollMs);
   // It works now, whoever signed it in: the open box has nothing left to do.
   const lastNeed = useRef(need);
   useEffect(() => {
@@ -140,7 +167,7 @@ function OneLogin({
   }, [need]);
   const keyed = login.store === 'environment';
   const name = loginTitles(list).get(login.id) ?? login.id;
-  const fixable = canFixHere(login) && !above && (need !== undefined || !keyed);
+  const fixable = !off && canFixHere(login) && !above && (need !== undefined || !keyed);
 
   const done = async (): Promise<void> => {
     if (pressing.current) return;
@@ -162,23 +189,34 @@ function OneLogin({
     }
   };
 
-  const title =
-    need === 'sign-in'
-      ? `${name} needs signing in again`
-      : need === 'key'
-        ? `${name} needs a key`
-        : keyed
-          ? `${name} has its key`
-          : `${name} is signed in`;
-  const why = above
-    ? 'Sign in above the message box.'
-    : need === 'key'
-      ? loginExplanation(login)
-      : !keyed && !login.signIn.available
-        ? login.signIn.reason
-        : sent === 'yes'
-          ? 'Told the ferret to go on.'
-          : undefined;
+  const title = off
+    ? `${name} is switched off`
+    : unsure
+      ? `Still checking ${name}`
+      : need === 'sign-in'
+        ? `${name} needs signing in again`
+        : need === 'key'
+          ? `${name} needs a key`
+          : keyed
+            ? `${name} has its key`
+            : `${name} is signed in`;
+  const why = off
+    ? 'Turn it on in Settings › Logins.'
+    : unsure
+      ? undefined
+      : above
+        ? 'Sign in above the message box.'
+        : need === 'key'
+          ? loginExplanation(login)
+          : !keyed && !login.signIn.available
+            ? login.signIn.reason
+            : sent === 'yes'
+              ? 'Told the ferret to go on.'
+              : undefined;
+  const fix = (): void => {
+    setOpen(true);
+    onUse();
+  };
   return (
     <section aria-labelledby={titleId} className="fy-lg-chat__login" data-show-sign-in-login={login.id}>
       <div className="fy-lg-chat__line">
@@ -190,7 +228,7 @@ function OneLogin({
             {why}
           </p>
         </div>
-        {need === undefined && !above && sent !== 'yes' && !open ? (
+        {need === undefined && !off && !unsure && !above && sent !== 'yes' && !open ? (
           <Button
             type="button"
             variant="primary"
@@ -202,8 +240,8 @@ function OneLogin({
             Done, go on
           </Button>
         ) : null}
-        {fixable && !open ? (
-          <Button type="button" variant={need === undefined ? 'ghost' : 'primary'} onClick={() => setOpen(true)}>
+        {fixable && !unsure && !open ? (
+          <Button type="button" variant={need === undefined ? 'ghost' : 'primary'} onClick={fix}>
             {need === undefined ? 'Sign in again' : keyed ? 'Add key' : 'Sign in'}
           </Button>
         ) : null}

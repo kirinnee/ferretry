@@ -95,6 +95,8 @@ const SAYS_IT_ENDED = 'claude-code';
 export interface ChatSignInFacts {
   readonly ferret: FerretFacts | undefined;
   readonly list: LoginList | undefined;
+  /** The logins that are being checked and that nothing is known about yet: nothing is said about them. */
+  readonly unsure?: ReadonlySet<string> | undefined;
   /** This page saw the ferret's login wait for the person, by the login's id. */
   readonly sawNeed: string | undefined;
   /** The ferret's tool shows its own "sign-in ended" line now, as the daemon reads its pane. */
@@ -112,7 +114,7 @@ export const chatSignInOf = (facts: ChatSignInFacts): ChatSignIn => {
   if (login === undefined) return NONE;
   const need = loginNeed(login);
   if (need !== undefined) return { kind: 'needs', login, need };
-  if (login.disabled !== undefined) return NONE;
+  if (login.disabled !== undefined || facts.unsure?.has(login.id) === true) return NONE;
   if (ferret.state === 'stopped') {
     if (wentOn && ferret.endedWithLogin) return { kind: 'stuck', login, way: 'sign-in' };
     return ferret.endedWithLogin || sawNeed === login.id ? { kind: 'go-on', login, way: 'resume' } : NONE;

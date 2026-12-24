@@ -54,6 +54,27 @@ describe('fy show sign-in', () => {
     );
   });
 
+  it('never calls a login that is switched off, or still being checked, signed in', async () => {
+    const off = 'claude-you is switched off. The person can turn it on in Settings › Logins.';
+    const disabled = { source: 'login' };
+    expect((await run(['claude-you'], login({ disabled }))).said).toBe(off);
+    expect((await run(['claude-you'], login({ disabled, status: ENDED }))).said).toBe(off);
+    const status = { ...ENDED, word: 'checking', label: 'Checking', reason: 'check_in_flight' };
+    expect((await run(['claude-you'], login({ status }))).said).toBe(
+      'Still checking claude-you. This chat shows it when a sign-in is needed.',
+    );
+    // Nor is it said that none needs one.
+    expect((await run([], login({ status }), login({ id: 'b' }))).said).toStartWith('Still checking claude-you.');
+  });
+
+  it('of several that fit and wait for nothing, says how each one stands', async () => {
+    const label = 'Studio';
+    const both = [login({ label, disabled: { source: 'login' } }), login({ id: 'b', label })];
+    expect((await run(['studio'], ...both)).said).toBe(
+      'claude-you is switched off. The person can turn it on in Settings › Logins. b is signed in. This chat now shows where to sign it in again.',
+    );
+  });
+
   it('refuses a name nobody has, naming the logins there are, and no email', async () => {
     const { refused, said } = await run(['gemini'], login());
     expect(refused).toBeInstanceOf(LoginsCommandError);
