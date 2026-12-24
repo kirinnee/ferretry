@@ -89,6 +89,8 @@ type Bar =
   | {
       readonly kind: 'later';
       readonly id: string;
+      /** The title of the card that went, so the line names it while the NEXT card is already on screen. */
+      readonly title: string;
       readonly at: Date;
       readonly later: LaterAct;
       /** The Change row is open. */
@@ -283,7 +285,14 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       () => act(at.toISOString()),
       () => {
         pass(now.id, true);
-        setBar({ kind: 'later', id: now.id, at, later: act, changing: false });
+        setBar({
+          kind: 'later',
+          id: now.id,
+          title: rows.find(each => each.id === now.id)?.title.trim() ?? '',
+          at,
+          later: act,
+          changing: false,
+        });
       },
       failure => {
         // Nobody knows: the card stays until the owner looks and moves on.
@@ -407,7 +416,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       ) : (
         <div data-deck-later="" role="status">
           <p className="fy-deck__bar-note">
-            <span>Back at {backAt(bar.at, new Date())}</span>
+            <span className="fy-deck__bar-text">
+              {bar.title === '' ? null : <span className="fy-deck__bar-title">{bar.title}</span>}
+              <span className="fy-deck__bar-when">
+                {bar.title === '' ? 'Back at' : ': back at'} {backAt(bar.at, new Date())}
+              </span>
+            </span>
             <Button
               data-deck-change=""
               disabled={busy || fresh}
