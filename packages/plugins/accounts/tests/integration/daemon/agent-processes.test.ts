@@ -50,6 +50,8 @@ describe.skipIf(process.platform !== 'linux')('Linux reads the real /proc and ru
     cleanup.push(() => mine.kill('SIGKILL'));
     const found = await waitFor(async () => (await table.list())?.some(entry => entry.pid === mine.pid) === true);
     expect(found).toBe(true);
+    // Between fork and exec the child still carries its PARENT's command line: wait until the line IS the program's.
+    expect(await waitFor(async () => (await table.read(mine.pid))?.args === 'sleep 300')).toBe(true);
     const entry = await table.read(mine.pid);
     expect(entry).toEqual({ pid: mine.pid, uid: process.getuid?.() ?? -1, args: 'sleep 300' });
     expect((await table.list())?.every(each => Number.isInteger(each.pid) && each.args !== '')).toBe(true);
@@ -112,8 +114,11 @@ describe('elsewhere (macOS) the ABSOLUTE system ps is run through the real spawn
   test('lists the table and reads one pid back from the real ps', async () => {
     const table = psAgentProcesses(spawn, { platform: 'darwin', systemPs: real });
     const mine = child('sleep', '301');
-    const listed = await table.list();
-    expect(listed?.some(entry => entry.pid === mine.pid && entry.args === 'sleep 301')).toBe(true);
+    // Not before the child has exec'd: until then its row is the parent's command line (the same wait as the Linux case).
+    const listed = await waitFor(async () =>
+      ((await table.list()) ?? []).some(entry => entry.pid === mine.pid && entry.args === 'sleep 301'),
+    );
+    expect(listed).toBe(true);
     expect(await table.read(mine.pid)).toMatchObject({ pid: mine.pid, args: 'sleep 301' });
     expect(await table.read(2 ** 22 + 12345)).toBeUndefined();
   });
