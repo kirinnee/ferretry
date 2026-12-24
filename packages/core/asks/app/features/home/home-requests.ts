@@ -57,7 +57,7 @@ export function homeRequestLines(cards: readonly RequestCard[]): readonly HomeRe
         {
           key: 'requests-more',
           tone: 'accent',
-          title: `${plural(rest.length, 'more request', 'more requests')} wait for you`,
+          title: `${plural(rest.length, 'more request', 'more requests')} ${rest.length === 1 ? 'waits' : 'wait'} for you`,
           why: 'They open one after the other.',
           ask: next.ask,
           act: 'Answer',
