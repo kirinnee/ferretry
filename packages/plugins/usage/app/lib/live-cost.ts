@@ -8,13 +8,8 @@ import { useEffect, useState } from 'react';
 import { type CostFigure, type CostSession, costWords, type LiveCost, LiveCostSchema } from '../../contract/index.ts';
 import { usdText } from '../features/context/format.ts';
 import { feedConnected, listenFor, PacedLoop, readFailed, readOk, restingWait } from '../features/live/paced-loop.ts';
+import { sameAnswer } from '../features/live/same-answer.ts';
 import type { UsageClient } from '../shell.ts';
-
-/**
- * What an answer SAYS, without the moment it was computed: `computedAt` differs on every read, so comparing whole answers called every
- * read "changed" and no confirm read ever followed an event read that found the old number.
- */
-export const costContent = (cost: LiveCost): string => JSON.stringify({ ...cost, computedAt: null });
 
 /** How often the figures are read again while the card is open and the event feed is not connected. */
 const LIVE_COST_POLL_MS = 10_000;
@@ -51,7 +46,7 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
     if (subject === undefined) return;
     setSpend({ kind: 'loading' });
     let running = true;
-    let lastText: string | undefined;
+    let lastCost: LiveCost | undefined;
     // One loop reads for this card: the daemon's "something moved" event brings the next read forward (at most one per 2.5 s). Events only make it faster: the timer is today's 10 s while a ferret runs, and a
     // minute only where nothing runs and the feed is connected.
     // One small answer from a table already held: the read is not costly, and what it took on the wire (a relay can add 100 ms) must not
@@ -74,9 +69,10 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
           const cost = await fetchLiveCost(client, subject, signal);
           if (signal.aborted) return readOk(false, false);
           running = cost.sessions.some(session => session.state !== 'stopped');
-          const text = costContent(cost);
-          changed = text !== lastText;
-          lastText = text;
+          // `computedAt` differs on every read: it is not a change (comparing whole answers called every read changed, and no confirm read
+          // ever followed an event read that found the old number).
+          changed = lastCost === undefined || !sameAnswer(lastCost, cost);
+          lastCost = cost;
           setSpend(previous =>
             previous.kind === 'read' && JSON.stringify(previous.cost) === JSON.stringify(cost)
               ? previous

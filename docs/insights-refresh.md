@@ -34,6 +34,11 @@ The daemon says "something a usage page shows moved" with one empty event (`usag
 "Running now" line**: the event reads `GET /v1/usage/cost` and nothing else. **The whole read stays on its 60 s timer and hears no
 event**, never sooner (one whole read is about 32 requests and 583 KB, and `usage.insights-changed` also comes from passes that
 wrote nothing). Events only ever make a page faster: where a ferret on the page runs, the timer keeps today's rhythm, feed or not.
+The "Running now" line is read at once on an event, once more 3 s later when that read found nothing new (the daemon re-reads a
+ferret's file at most every 2.5 s, so the first read can bring the old number: `confirmUnchanged`), and never more than once in 5 s
+(`minGapMs`): at most about 12 reads a minute, about 36 KB each with 60 running ferrets, so about +0.43 MB a minute on top of the whole
+read (583 KB), only while the page is open and a ferret moves (measured: `live-events.test.ts`). A read counts as "nothing new" when the
+answer is the same apart from `computedAt` (`app/features/live/same-answer.ts`).
 The loop, its spacing and the rules a page cannot forget (hidden, failed, partial) are `app/features/live/paced-loop.ts`.
 
 ## Running now

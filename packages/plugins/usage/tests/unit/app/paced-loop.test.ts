@@ -339,6 +339,31 @@ describe('usage#0 the paced loop', () => {
     expect(restingWait({ running: false, connected: false, ...today })).toBe(30_000);
   });
 
+  it('minGapMs: events however often keep a loop to one read in that gap (12 a minute for 5 s), and confirm reads count too', async () => {
+    const m = manual();
+    const r = reads(
+      m,
+      0,
+      Array.from({ length: 400 }, () => false),
+    );
+    const l = new PacedLoop({
+      read: r.read,
+      fallbackMs: () => undefined,
+      confirmUnchanged: true,
+      minGapMs: 5_000,
+      clock: m.clock,
+    });
+    l.listen();
+    for (let at = 0; at < 24; at += 1) {
+      l.event();
+      await m.advance(EVENT_GAP_MS);
+    }
+    // 60 s of events every 2.5 s, none finding anything new: the first read, then one in 5 s at the most, the confirm included.
+    expect(r.starts.length).toBeLessThanOrEqual(13);
+    for (let n = 1; n < r.starts.length; n += 1) expect(r.starts[n]! - r.starts[n - 1]!).toBeGreaterThanOrEqual(5_000);
+    expect(r.starts.length).toBeGreaterThan(6);
+  });
+
   describe('confirmUnchanged: one more read after an event read that found nothing new', () => {
     const confirming = (m: ReturnType<typeof manual>, answers: boolean[]) => {
       const r = reads(m, 0, answers);

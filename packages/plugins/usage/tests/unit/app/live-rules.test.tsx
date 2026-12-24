@@ -238,7 +238,7 @@ describe('usage#0 the Insights overview', () => {
       await page.wait(5_000);
     }
     await view.unmount();
-    // 40 s of events: not one more whole read, and the running line was read again (never more than its allowance).
+    // 40 s of events: not one more whole read, and the running line was read again (at most one read in 5 s, the loop's own gap).
     expect(count(client, 'GET /v1/usage/insights')).toBe(whole);
     expect(count(client, 'GET /v1/usage/cost')).toBeGreaterThan(running);
   });

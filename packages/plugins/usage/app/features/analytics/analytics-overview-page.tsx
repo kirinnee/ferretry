@@ -88,15 +88,11 @@ import {
   UNKNOWN_WORDS,
 } from './overview-words.ts';
 import { addReports, atLeastLine, keepsOldPriceLine, notesSummary, recountLine } from './recount-words.ts';
-import { costContent } from '../../lib/live-cost.ts';
+import { sameAnswer } from '../live/same-answer.ts';
 import { type CostRead, runningCounts, runningEndingLine, runningNow, runningNowLine } from './running-now.ts';
 
 /** How many sessions the overview lists before "See all". */
 export const TOP_SESSIONS_SHOWN = 5;
-
-/** What the running reads say, without the moments they were computed (see `costContent`). */
-const costsContent = (read: readonly CostRead[] | undefined): string =>
-  JSON.stringify(read?.map(item => (item.status === 'answered' ? { ...item, cost: costContent(item.cost) } : item)));
 
 const ORDER_LABELS: Readonly<Record<TopSessionOrder, string>> = {
   tokens: 'Tokens',
@@ -274,7 +270,13 @@ export function AnalyticsOverviewPage({
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
   // What is on screen. A new read replaces it whole, and never clears it first (see `overview-refresh.ts`).
   const [loaded, setLoaded] = useState<Loaded>(EMPTY_LOADED);
-  const [costs, setCosts] = useState<readonly CostRead[] | undefined>(undefined);
+  const [costs, setCostsState] = useState<readonly CostRead[] | undefined>(undefined);
+  // What the running line last said, for the compare of the next read (kept in a ref: an updater may run later).
+  const lastCosts = useRef<readonly CostRead[] | undefined>(undefined);
+  const setCosts = useCallback((read: readonly CostRead[] | undefined): void => {
+    lastCosts.current = read;
+    setCostsState(read);
+  }, []);
   const visible = useDocumentVisible();
   // A page that opens while hidden reads nothing until it is looked at.
   const [seen, setSeen] = useState(visible);
@@ -337,7 +339,7 @@ export function AnalyticsOverviewPage({
     return () => {
       current = false;
     };
-  }, [seen, range, readWindow, readCosts, timeZone]);
+  }, [seen, range, readWindow, readCosts, timeZone, setCosts]);
 
   // Then again while the page is looked at and its period ends today: the old numbers stay until the new ones are all there.
   // ONE read at a time: a read still out when the page is hidden is kept, and coming back waits for it instead of starting a second
@@ -374,20 +376,19 @@ export function AnalyticsOverviewPage({
       });
     inflight.current = { key: refreshKey, done };
     return done;
-  }, [range, readCosts, readWindow, refreshKey, timeZone]);
+  }, [range, readCosts, readWindow, refreshKey, timeZone, setCosts]);
   // "Running now" alone: one cheap read of what the running ferrets cost (/v1/usage/cost), no day of figures.
   const refreshRunning = useCallback(async (): Promise<boolean> => {
     if (requestCost === undefined) return false;
     const key = refreshKeyRef.current;
     const read = await readCosts();
     if (!visibleRef.current || refreshKeyRef.current !== key) return false;
-    let changed = false;
-    setCosts(previous => {
-      changed = costsContent(previous) !== costsContent(read);
-      return changed ? read : previous;
-    });
+    // Compared HERE, not inside the updater (React may run that later, and a new number would be taken for "nothing new"). `computedAt`
+    // differs on every read and is not a change.
+    const changed = lastCosts.current === undefined || !sameAnswer(lastCosts.current, read);
+    if (changed) setCosts(read);
     return changed;
-  }, [readCosts, requestCost]);
+  }, [readCosts, requestCost, setCosts]);
   useEffect(() => {
     if (!ready || !visible) return;
     let stopped = false;
@@ -412,9 +413,11 @@ export function AnalyticsOverviewPage({
       });
       // No timer of its own: the whole read above renews the line every minute. Events only bring it forward.
       const running = new PacedLoop({
-        // The "Running now" read is one small answer, and an event only comes when something moved: it reads at once, at most every
-        // 2.5 s, and once more 3 s later when the first read found nothing new (the daemon may not have re-read the file yet).
+        // The "Running now" read: at once on an event, once more 3 s later when the first read found nothing new (the daemon may not
+        // have re-read the file yet), and never more than one read in 5 s (60 ferrets: one read is about 36 KB, the owner may read
+        // through a tunnel; measured: about 12 reads and 0.43 MB a minute at the most, only while the page is open and ferrets move).
         confirmUnchanged: true,
+        minGapMs: 5_000,
         fallbackMs: () => undefined,
         read: async () => {
           try {

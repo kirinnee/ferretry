@@ -101,6 +101,8 @@ interface PacedLoopOptions {
   readonly costly?: boolean;
   /** An event read that found nothing new is followed by one more read {@link CONFIRM_AFTER_MS} later (see the head of this file). */
   readonly confirmUnchanged?: boolean;
+  /** The least wait between two reads of this loop, whatever the events say (a heavy-ish read the owner may pay for through a tunnel). */
+  readonly minGapMs?: number;
   readonly clock?: LoopClock;
   readonly visibility?: Visibility;
 }
@@ -206,7 +208,9 @@ export class PacedLoop {
   /** The least wait between two reads that an event asked for. */
   #gap(): number {
     const base = this.#quiet >= 2 ? QUIET_GAP_MS : EVENT_GAP_MS;
-    return this.#options.costly === true ? Math.min(MAX_SPACING_MS, Math.max(base, COST_FACTOR * this.#lastMs)) : base;
+    const byCost =
+      this.#options.costly === true ? Math.min(MAX_SPACING_MS, Math.max(base, COST_FACTOR * this.#lastMs)) : base;
+    return Math.max(byCost, this.#options.minGapMs ?? 0);
   }
 
   #clear(): void {
