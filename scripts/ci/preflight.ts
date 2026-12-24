@@ -16,6 +16,9 @@
  *   - the INTEGRATION ledger for each changed `adapters/` file: the int groups that own the integration tests of its package or that
  *     name it run (`scripts/ci/test.sh int <group>`), then `coverage-ledger.sh int` judges THOSE FILES by the real rule (100% in ONE group);
  *   - the UNIT ledger for each changed `lib/` file, the same way (`test.sh unit <group>`, `coverage-ledger.sh unit`);
+ *   - for EVERY changed or deleted file of a package that is not a document or a test (a `lib/` file, a contract, a helper, a fixture, a manifest): ALL the groups, int AND unit, that own a test of that package
+ *     (a package can sit in several groups; one probe path found one, and a `lib/` file ran no int group: train D head 54444fad94 was READY with `ferret-auth.test.ts` red 6 of 6).
+ *     `--plan` prints them as `package groups: ...`.
  *   - when anything under `packages/app/src/ui/` changed (the kit every scene imports): EVERY `*.visual.test.ts` runs, through the int groups that own them (a lazy
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
@@ -65,6 +68,11 @@ export interface Plan {
   readonly visualGroups: ReadonlyMap<string, readonly string[]>;
   /** tier -> group -> the changed or deleted tests it owns: that group runs, so a red changed test is a gap. */
   readonly testGroups: ReadonlyMap<Tier, ReadonlyMap<string, readonly string[]>>;
+  /** package root -> the changed or deleted files that put ALL its groups in the plan, and the groups per tier (`--plan` prints them). */
+  readonly packages: ReadonlyMap<
+    string,
+    { readonly files: readonly string[]; readonly int: readonly string[]; readonly unit: readonly string[] }
+  >;
   /** What this diff touches that the preflight does not judge, said out loud. */
   readonly notes: readonly string[];
   /** Changed repository-tooling tests (and the tests beside a changed script): run directly, a red one is a gap. */
@@ -127,6 +135,20 @@ export const pickGroups = (file: string, tier: Tier, finder: Finder, groups: rea
   return { file, tier, groups: picked };
 };
 
+/**
+ * EVERY group of one tier that owns a test of the package at `root`. A package's tests can sit in several groups (config/test-groups.json splits
+ * `packages/core/ferrets` over four int groups and two unit groups), and the runner gives a test to ONE group, so a probe path
+ * (`<root>/tests/integration/x.test.ts`) finds one of them and misses the rest. The tests themselves are asked, each one's own owner.
+ */
+export const packageGroups = (root: string, tier: Tier, finder: Finder, groups: readonly TestGroup[]): string[] => {
+  const owners = new Set<string>();
+  for (const test of finder.inPackage(root, tier)) {
+    const owner = ownersOf(tier, test, groups)[0];
+    if (owner !== undefined) owners.add(owner);
+  }
+  return [...owners].sort();
+};
+
 export const plan = (
   changed: readonly string[],
   deleted: readonly string[],
@@ -167,25 +189,36 @@ export const plan = (
     /^config\/(test-seconds\.tsv|ci-budget\.json|ci-real-times\.tsv|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(
       f,
     );
-  const pickedFiles = new Set(picks.map(pick => pick.file));
   const testGroups = new Map<Tier, Map<string, string[]>>();
   const addGroup = (tier: Tier, owner: string, why: string): void => {
     const forTier = testGroups.get(tier) ?? new Map<string, string[]>();
     forTier.set(owner, [...(forTier.get(owner) ?? []), why]);
     testGroups.set(tier, forTier);
   };
-  // PACKAGE FILES the ledger rule does not name (a deleted source, contract/, features/, app pages, test helpers and fixtures): the package's own groups
-  // run, so a test left importing a deleted file, or a helper that broke its tests, is red here; no ledger is judged for them.
+  // EVERY FILE OF A PACKAGE (a source file of any folder, a deleted one, a helper, a fixture, a manifest) runs ALL the groups of that package, in BOTH tiers
+  // (train D head 54444fad94 was READY with `ferret-auth.test.ts` red 6 of 6: its changed `lib/` file ran no int group, and a probe path found one of the
+  // package's four). Each group that owns a test of the package runs, so a change that breaks any of them is red here. Other packages' tests that merely
+  // name a file are the ledgers' (`pickGroups`). No ledger is judged for these files. A document and a test file are not: a test runs its own group, below.
+  // The package's groups are asked once per package (a train changes hundreds of files).
+  const packageOf = new Map<string, { int: string[]; unit: string[] }>();
+  const packages = new Map<string, { files: string[]; int: string[]; unit: string[] }>();
   for (const file of touched) {
-    if (!file.startsWith('packages/') || isDoc(file) || pickedFiles.has(file) || testTier(file) !== undefined) continue;
-    if (!/\.(?:ts|tsx|mts|cts|css|json)$/u.test(file) || /\.test\.tsx?$/u.test(file)) continue;
+    if (!file.startsWith('packages/') || isDoc(file) || testTier(file) !== undefined || /\.test\.tsx?$/u.test(file))
+      continue;
     const root = packageRoot(file);
     if (root === undefined) continue;
-    for (const tier of ['unit', 'int'] as const) {
-      const probe = `${root}/tests/${tier === 'int' ? 'integration' : 'unit'}/x.test.ts`;
-      const owner = ownersOf(tier, probe, tier === 'int' ? groups.int : groups.unit)[0];
-      if (owner !== undefined) addGroup(tier, owner, `${deleted.includes(file) ? 'deleted' : 'changed'} ${file}`);
+    let own = packageOf.get(root);
+    if (own === undefined) {
+      own = {
+        int: packageGroups(root, 'int', finder, groups.int),
+        unit: packageGroups(root, 'unit', finder, groups.unit),
+      };
+      packageOf.set(root, own);
     }
+    const why = `${deleted.includes(file) ? 'deleted' : 'changed'} ${file}`;
+    for (const owner of own.int) addGroup('int', owner, why);
+    for (const owner of own.unit) addGroup('unit', owner, why);
+    packages.set(root, { files: [...(packages.get(root)?.files ?? []), file], ...own });
   }
   // REPOSITORY TOOLING: a changed scripts test runs, and so does the test beside a changed script. Anything else outside packages/ and the docs is named.
   const scriptTests: string[] = [];
@@ -223,6 +256,7 @@ export const plan = (
     extraUnit,
     visualGroups,
     testGroups,
+    packages,
     notes,
     scriptTests: [...new Set(scriptTests)].sort(),
     unjudged: [...new Set(unjudged)].sort(),
@@ -250,6 +284,11 @@ export const render = (p: Plan): string => {
     lines.push(
       `app kit changed: every visual test, ${String([...p.visualGroups.values()].flat().length)} file(s), int groups ${[...p.visualGroups.keys()].join(', ')}`,
     );
+  for (const [root, own] of p.packages)
+    if (own.int.length + own.unit.length > 0)
+      lines.push(
+        `package groups: ${root}: int ${own.int.join(', ') || '(none)'}; unit ${own.unit.join(', ') || '(none)'}, because ${String(own.files.length)} file(s) of it changed or were deleted (${own.files.slice(0, 3).join(', ')}${own.files.length > 3 ? ', ...' : ''})`,
+      );
   for (const note of p.notes) lines.push(`note: ${note}`);
   if (p.scriptTests.length > 0) lines.push(`repository tooling tests: ${p.scriptTests.join(', ')}`);
   if (p.unjudged.length > 0) lines.push(`NOT JUDGED (nothing here runs them): ${p.unjudged.join(', ')}`);
