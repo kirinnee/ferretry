@@ -65,6 +65,8 @@ export interface TapDeps {
   readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'proof' | 'skipping' | 'select'>;
   readonly clock: Pick<Clock, 'after' | 'sleep' | 'nowMs'>;
   readonly onIngest: () => void;
+  /** Resolves when a piece that was read may be translated: one piece of ONE tap at a time, with a turn of the loop between two. Absent: at once. */
+  readonly turn?: (() => Promise<void>) | undefined;
 }
 
 export function createTap(deps: TapDeps): Tap {
@@ -157,6 +159,10 @@ export function createTap(deps: TapDeps): Tap {
         from - back,
         back + Math.max(0, end === undefined ? chunk : Math.min(chunk, end - from)),
       );
+      if (deps.turn !== undefined && resultRead.ok && resultRead.value.bytes.length > back) {
+        await deps.turn();
+        if (stopped) return;
+      }
       await bound?.ready;
       if (!resultRead.ok) {
         state = resultRead.error === 'missing' ? 'missing' : 'stuck';

@@ -81,6 +81,8 @@ export interface TailHostDeps {
    */
   readonly readerFormat?: (harness: string, format: string | undefined) => string | undefined;
   readonly masker: Masker;
+  /** One turn-taker for all taps (`TapDeps.turn`). */
+  readonly turn?: (() => Promise<void>) | undefined;
   /** A ferret's registers changed. */
   readonly emit: (event: RegistersWire) => void;
   /**
@@ -367,7 +369,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       ],
       tap:
         rows === undefined || deps.rows === undefined
-          ? createTap({ file: previousFile, files: deps.files, runtime, clock: deps.clock, onIngest })
+          ? createTap({ file: previousFile, files: deps.files, runtime, clock: deps.clock, onIngest, turn: deps.turn })
           : createRowsTap({
               target,
               open: at => (deps.rows as NonNullable<typeof deps.rows>).source(rowsFile(at), rows.descriptor),
