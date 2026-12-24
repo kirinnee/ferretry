@@ -84,14 +84,30 @@ describe('a stopped lead of a task whose rounds may start', () => {
   test('the owner’s "Go on" answers what was before it, and nothing after it', () => {
     const before = '2026-12-20T10:00:00.001Z';
     const same = '2026-12-20T10:00:00.000Z';
-    const stopped = lead({ ended: 'stopped', causes: read(STARTED, OWNER_STOP) });
+    const stopped = lead({ ended: 'stopped', causes: read(STARTED, fact('stop', { kind: 'warden' })) });
     expect(leadResume({ ...stopped, goOn: before })).toEqual({ do: 'resume' });
     expect(leadResume({ ...stopped, goOn: same })).toMatchObject({ do: 'ask' });
     expect(leadResume({ ...stopped, goOn: before, loginOut: LOGIN })).toMatchObject({ do: 'wait' });
     expect(leadResume(lead({ ended: 'stopped', causes: { kind: 'unavailable' }, goOn: before }))).toEqual({
       do: 'resume',
     });
-    expect(leadResume(lead({ ended: 'gone', goOn: before }))).toMatchObject({ do: 'ask', gone: true });
+    expect(leadResume(lead({ ended: 'gone', goOn: before }))).toMatchObject({ do: 'ask', about: 'gone' });
+  });
+
+  test('the owner’s own stop holds whatever came after it, "Go on" and other stops too: only they can start it', () => {
+    const later = '2026-12-20T10:00:00.001Z';
+    for (const causes of [read(STARTED, OWNER_STOP), read(STARTED, OWNER_STOP, OWN_END)])
+      expect(leadResume(lead({ ended: 'stopped', causes, goOn: later }))).toMatchObject({ do: 'ask', about: 'own' });
+  });
+
+  test('"I start it myself" waits for the owner, also when nothing can be read, until they have started it', () => {
+    const said = '2026-12-20T09:59:00.000Z';
+    const wait = { do: 'wait', why: 'it waits for you to start its ferret', open: true };
+    expect(leadResume(lead({ ended: 'stopped', causes: read(OWNER_STOP), mine: said }))).toEqual(wait as never);
+    expect(leadResume(lead({ causes: { kind: 'unavailable' }, mine: said }))).toEqual(wait as never);
+    const started = read(OWNER_STOP, fact('revive', { kind: 'owner' }), OWN_END);
+    expect(leadResume(lead({ causes: started, mine: said }))).toEqual({ do: 'resume' });
+    expect(leadResume(lead({ causes: started, mine: '2026-12-20T10:00:00.000Z' }))).toEqual(wait as never);
   });
 
   test('a login that is out waits and says why, and is not asked about', () => {
@@ -147,6 +163,7 @@ describe('a stopped lead of a task whose rounds may start', () => {
     expect(resumeRefused({ code: 'folder', reason: 'its folder is gone' })).toEqual({
       do: 'ask',
       why: 'its ferret could not be started again: its folder is gone',
+      about: 'own',
     });
   });
 

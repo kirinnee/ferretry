@@ -23,6 +23,13 @@ import type { BoardStore } from './lib/board/index.ts';
 import { pastDeadline } from './lib/work/deadline.ts';
 import { configDigestOf, isOpen } from './lib/work/intent.ts';
 import { endedAs, leadResume } from './lib/work/lead-resume.ts';
+import {
+  ROUNDS_GO_ON,
+  ROUNDS_MINE,
+  type RoundsPick,
+  type RoundsQuestion,
+  stillAsked,
+} from './lib/work/rounds-choice.ts';
 import { type RoundsLead, RoundsOrders } from './lib/work/rounds-orders.ts';
 import type { RoundsLook, RoundsPlanPorts } from './lib/work/rounds-plan.ts';
 import { roundsStart } from './lib/work/rounds-start.ts';
@@ -31,7 +38,7 @@ import { isWorkTask, type WorkTask } from './lib/work/to-scheduler.ts';
 /** What starting rounds needs besides what the dispatcher has. */
 export interface RoundsNeeds {
   readonly switched: Pick<RoundsSwitch, 'since' | 'follow'>;
-  readonly asks: Pick<RoundsAsks, 'ask' | 'answered'>;
+  readonly asks: Pick<RoundsAsks, 'ask' | 'closeOver'>;
   /** How many open questions name the task; `undefined` when they could not all be read. */
   readonly questions: (task: Task) => Promise<number | undefined>;
   /** Why a login may not run now (its budget), or nothing. */
@@ -115,6 +122,9 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     if ((await liveNow()).has(ferret)) return { ferret, state: 'running' };
     const id = FerretIdSchema.safeParse(ferret);
     const pick = task.work.selfStart?.pick;
+    // A "Try again" was asked about the start: it says nothing about who stopped the ferret since.
+    const saidAt = (said: RoundsPick): string | undefined =>
+      pick?.version === version && pick.said === said && pick.about !== 'start' ? pick.at : undefined;
     const record = id.success ? await needs.ferrets.get(id.data) : undefined;
     return {
       ferret,
@@ -122,7 +132,8 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
         version,
         resumed: task.work.selfStart?.leadResumed,
         ended: record === undefined ? 'gone' : endedAs(record.cause?.kind),
-        goOn: pick?.version === version && pick.said === 'go-on' ? pick.at : undefined,
+        goOn: saidAt(ROUNDS_GO_ON),
+        mine: saidAt(ROUNDS_MINE),
         // A read that fails tells nothing, as a record that cannot be read does: the owner is asked, once.
         causes: (id.success ? await needs.ferrets.causes?.(id.data).catch(() => undefined) : undefined) ?? {
           kind: 'unavailable',
@@ -158,11 +169,17 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     if (!may.start) return err(may.why);
     return may.version === order.version ? ok(true) : err('its plan has a newer version');
   };
+  /** Nothing starts by its answer any more: another plan, a run that is there (by hand too), a task that is done or gone, or the switch is off. */
+  const over = async ({ task, version }: RoundsQuestion): Promise<boolean> =>
+    !on() || !stillAsked(await needs.store.get(task), version) || (await taker()?.ran(task, version)) === 'had';
   const orders = new RoundsOrders({
     now: () => Date.parse(needs.now()),
     enabled: on,
     config: () => configDigestOf(needs.work()),
-    follow: async () => await needs.switched.follow(on(), InstantSchema.parse(needs.now())),
+    follow: async () => {
+      await needs.switched.follow(on(), InstantSchema.parse(needs.now()));
+      await needs.asks.closeOver(over);
+    },
     look: async id => await look(id, await liveNow()),
     ran: async (task, version) => (await taker()?.ran(task, version)) ?? 'unknown',
     lead,
@@ -185,7 +202,6 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
       if (topic === null) throw new Error('it has no topic');
       await needs.asks.ask(task, version, topic, why, about);
     },
-    answered: async (task, version) => await needs.asks.answered(task, version),
   });
   return {
     plan: {

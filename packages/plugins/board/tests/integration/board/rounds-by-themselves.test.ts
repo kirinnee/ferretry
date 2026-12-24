@@ -14,10 +14,11 @@ import {
   type WorkBlock,
   workSpecOf,
 } from '../../../contract/index.ts';
-import { RoundsPicks } from '../../../daemon/lib/work/rounds-choice.ts';
+import { type RoundsPick, RoundsPicks } from '../../../daemon/lib/work/rounds-choice.ts';
 import { whoGoesOn, ROUNDS_START_BY_THEMSELVES } from '../../../daemon/lib/work/rounds-orders.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { NOW } from '../../support/board.ts';
+import { roundsAgenda } from '../../support/rounds-agenda.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
 
 afterEach(disposeRigs);
@@ -61,7 +62,16 @@ const play = async (
     causes: async (id: string) => causes.get(id) ?? { kind: 'absent' },
     // As Ferrets does it: nobody is started again before the line that says so is written.
     resume: async (id: string) => {
-      const before = (causes.get(id) ?? { kind: 'absent' }) as { kind: string; causes?: readonly unknown[] };
+      const before = (causes.get(id) ?? { kind: 'absent' }) as {
+        kind: string;
+        causes?: readonly { act: string; actor: { kind: string } }[];
+      };
+      // The owner's stop holds until the owner starts it: everybody else is refused.
+      if (before.causes?.findLast(each => each.actor.kind === 'owner')?.act === 'stop')
+        return {
+          ok: false,
+          error: { code: 'refused', reason: 'you stopped this ferret: only you can start it again' },
+        };
       if (before.kind === 'read' || before.kind === 'absent')
         causes.set(id, {
           kind: 'read',
@@ -74,9 +84,6 @@ const play = async (
   const seen = {
     stops: [] as string[],
     orders: [] as RoundsOrder[],
-    asked: [] as string[],
-    about: [] as string[],
-    answered: [] as string[],
     may: [] as string[],
   };
   const set = {
@@ -104,6 +111,13 @@ const play = async (
     /** What happens while the one who starts rounds makes a checkout, before it asks whether it may still. */
     meanwhile: (): void => undefined,
   };
+  const agenda = roundsAgenda({
+    raising: () => {
+      if (set.askFails === 0) return;
+      set.askFails -= 1;
+      throw new Error('Asks is off');
+    },
+  });
   const rounds: RoundsTaker = {
     ran: async (task, version) =>
       set.unreadable ? 'unknown' : set.runs.has(`${task}:${String(version)}`) ? 'had' : 'none',
@@ -150,20 +164,18 @@ const play = async (
         },
       },
       asks: {
-        ask: async (task: Task, version: number, _topic: unknown, why: string, about: string) => {
-          if (set.askFails > 0) {
-            set.askFails -= 1;
-            throw new Error('Asks is off');
-          }
-          seen.asked.push(`${task.id}:${String(version)} ${why}`);
-          seen.about.push(about);
+        ask: async (...asked: Parameters<typeof agenda.asks.ask>) => {
+          await agenda.asks.ask(...asked);
           await set.onAsk();
         },
-        answered: async (task: Task, version: number) => void seen.answered.push(`${task.id}:${String(version)}`),
+        closeOver: async (over: never) => await agenda.asks.closeOver(over),
       },
+      // As the board counts them: every open item that names the task, but not its own questions about rounds.
       questions: async ({ id }: Task) => {
         set.onQuestions();
-        return set.questions.has(id) ? set.questions.get(id) : 0;
+        const own = await agenda.asks.open(id);
+        const open = agenda.open().filter(each => each.asked.task === id && !own.has(each.id as never)).length;
+        return set.questions.has(id) ? set.questions.get(id) : open;
       },
       paused: () => set.paused,
     },
@@ -199,9 +211,20 @@ const play = async (
       afterWrite: async () => undefined,
     } as never,
   );
-  const pick = async (said: 'go-on' | 'leave', nth = 1, version = 1) =>
-    await picks.apply({ task: 'F2' as TaskId, version, nth }, said, clock.now as never, { kind: 'owner' });
-  return { ...w, planner, make, seen, set, started, waits, later, causes, pick };
+  const pick = async (said: RoundsPick, nth = 1, version = 1) => {
+    const item = agenda.items.find(each => each.asked.nth === nth && each.asked.version === version);
+    if (item?.state === 'open') item.state = 'answered';
+    const asked = item?.asked ?? { task: 'F2' as TaskId, version, nth, about: 'lead' as const, why: '0' };
+    return await picks.apply(asked, said, clock.now as never, { kind: 'owner' });
+  };
+  /** Every question the owner got so far: about what, and why. */
+  const asked = (): string[] =>
+    agenda.items.map(
+      ({ asked: { task, version }, agenda: { context } }) =>
+        `${task}:${String(version)} ${String(/Why: (.*)\.$/u.exec(context ?? '')?.[1])}`,
+    );
+  const about = (): string[] => agenda.items.map(each => each.asked.about);
+  return { ...w, planner, make, seen, set, started, waits, later, causes, pick, agenda, asked, about };
 };
 
 const OLD = '2026-10-30T10:00:10.000Z';
@@ -529,6 +552,48 @@ describe('an order that is out', () => {
   });
 });
 
+describe('a wait nobody can see the end of', () => {
+  test('is told to the owner once after a day, and the rounds still start by themselves when it is over', async () => {
+    const w = await play([top(), approved('F2')]);
+    const away = 'the folder of its project is away';
+    w.set.answer = () => ({ said: 'later', why: away });
+    const hours = async (count: number): Promise<void> => {
+      for (let hour = 0; hour < count; hour += 1) {
+        await w.planner.tick();
+        w.later(3_600_000);
+      }
+    };
+    await hours(24);
+    expect(w.asked()).toEqual([]);
+    // the first time the agenda does not take it: it is told at the next look
+    w.set.askFails = 1;
+    await hours(72);
+    expect(w.asked()).toEqual([`F2:1 ${away}, for a day now`]);
+    expect(w.about()).toEqual(['start']);
+    // the hour since the last look is over, so it is looked at once more before the plan is read
+    await w.planner.tick();
+    expect(await w.waits('F2')).toBe(away);
+    w.later(3_600_000);
+    w.set.answer = () => ({ said: 'started' });
+    await w.planner.tick();
+    expect((await stored(w.rig, 'F2'))?.work?.selfStart).toMatchObject({ ran: 1 });
+    await w.planner.tick();
+    expect(w.agenda.open()).toEqual([]);
+  });
+
+  test('is counted anew after something else held it back, and one with a time of its own is never told', async () => {
+    const w = await play([top(), approved('F2')]);
+    const open = { said: 'later', why: 'the folder of its project is away' } as const;
+    for (let hour = 0; hour < 96; hour += 1) {
+      const until = Date.parse(clock.now) + 600_000;
+      w.set.answer = () => (hour % 20 === 0 ? { said: 'later', until, why: 'the money of today is spent' } : open);
+      await w.planner.tick();
+      w.later(3_600_000);
+    }
+    expect(w.asked()).toEqual([]);
+  });
+});
+
 describe('what Loops says', () => {
   test('not now: it waits for the time, and takes no place meanwhile', async () => {
     const w = await play([top(), approved('F2')], { config: { roundsAtOnce: 1 } });
@@ -555,7 +620,7 @@ describe('what Loops says', () => {
     w.set.answer = () => ({ said: 'needs-yes', why: 'it may cost more than was agreed' });
     for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
     expect(w.started()).toEqual(['F2']);
-    expect(w.seen.asked).toEqual(['F2:1 it may cost more than was agreed']);
+    expect(w.asked()).toEqual(['F2:1 it may cost more than was agreed']);
   });
 
   test('it cannot be reached: five tries, then the question, also when the question fails first', async () => {
@@ -569,7 +634,7 @@ describe('what Loops says', () => {
       w.later(3_600_000);
     }
     expect(w.started()).toHaveLength(5);
-    expect(w.seen.asked).toEqual(['F2:1 its rounds could not be started']);
+    expect(w.asked()).toEqual(['F2:1 its rounds could not be started']);
   });
 
   test('whether it had rounds cannot be read any more: its place is free for the next, and nothing starts blind', async () => {
@@ -628,7 +693,19 @@ describe('a lead that is stopped', () => {
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
     expect(w.started()).toEqual(['F2']);
-    expect(w.seen.asked).toEqual([]);
+    expect(w.asked()).toEqual([]);
+  });
+
+  test('that is gone for good: one item without a choice, and the task keeps saying the same reason', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.ferrets.live.delete('lead');
+    for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
+    expect(w.about()).toEqual(['gone']);
+    const why = w.asked()[0]?.replace('F2:1 ', '') as string;
+    expect(await w.waits('F2')).toBe(why);
+    const notes = (await stored(w.rig, 'F2'))?.history.filter(each => each.type === 'note') ?? [];
+    expect(notes.map(each => each.text)).toEqual([why]);
+    expect(w.ferrets.calls.resumes).toEqual([]);
   });
 
   test('that was left in its own terminal is asked about, once', async () => {
@@ -638,9 +715,7 @@ describe('a lead that is stopped', () => {
     w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'start', actor: { kind: 'owner' } }] });
     for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual([]);
-    expect(w.seen.asked).toEqual([
-      'F2:1 its ferret was closed in its own terminal, maybe by you, so it needs your word',
-    ]);
+    expect(w.asked()).toEqual(['F2:1 its ferret was closed in its own terminal, maybe by you, so it needs your word']);
   });
 
   test('two looks at the same moment resume it once', async () => {
@@ -660,7 +735,7 @@ describe('a lead that is stopped', () => {
     await w.planner.tick();
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual([]);
-    expect(w.seen.asked).toHaveLength(1);
+    expect(w.asked()).toHaveLength(1);
   });
 
   test('takes a place of its own when it is started again', async () => {
@@ -683,7 +758,7 @@ describe('a lead that is stopped', () => {
     await w.planner.tick();
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
-    expect(w.seen.asked).toHaveLength(1);
+    expect(w.asked()).toHaveLength(1);
   });
 
   test('stopped by the owner: asked about, and once it runs again the rounds start by themselves', async () => {
@@ -691,11 +766,12 @@ describe('a lead that is stopped', () => {
     await w.planner.tick();
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual([]);
-    expect(w.seen.asked).toEqual(['F2:1 you stopped its ferret, so it is not started again without you']);
+    expect(w.asked()).toEqual(['F2:1 you stopped its ferret, so it is not started again without you']);
     w.ferrets.live.add('lead');
     await w.planner.tick();
     expect(w.started()).toEqual(['F2']);
-    expect(w.seen.answered).toEqual(['F2:1']);
+    await w.planner.tick();
+    expect(w.agenda.open()).toEqual([]);
   });
 
   test('stopped by its budget, and the day has too little left for it and its rounds: it stays stopped', async () => {
@@ -707,7 +783,7 @@ describe('a lead that is stopped', () => {
     await w.planner.tick();
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual([]);
-    expect(w.seen.asked).toEqual([]);
+    expect(w.asked()).toEqual([]);
     expect(await w.waits('F2')).toContain('spend limit');
   });
 
@@ -731,15 +807,155 @@ describe('a lead that is stopped', () => {
 });
 
 describe('the owner’s own choice', () => {
-  const braked = async () => {
+  const braked = async (kind: 'warden' | 'owner' = 'warden') => {
     const w = await play([top(), approved('F2')]);
     w.ferrets.live.delete('lead');
     w.ferrets.ends.set('lead', 'stopped');
-    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'owner' } }] });
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind } }] });
     await w.planner.tick();
-    expect(w.seen.about).toEqual(['lead']);
+    expect(w.about()).toEqual([kind === 'owner' ? 'own' : 'lead']);
     return w;
   };
+
+  test('their own stop: no "Go on" that Ferrets would refuse; once they start it, the rounds follow', async () => {
+    const w = await braked('owner');
+    const [round] = w.agenda.items[0]?.agenda.rounds ?? [];
+    expect(round?.action).toMatchObject({ type: 'choice', options: [{ id: 'mine' }, { id: 'leave' }] });
+    expect(await w.pick('mine')).toBe('open');
+    for (let tick = 0; tick < 5; tick += 1) {
+      await w.planner.tick();
+      w.later(600_000);
+    }
+    await w.planner.tick();
+    expect(await w.waits('F2')).toBe('it waits for you to start its ferret');
+    expect(w.asked()).toHaveLength(1);
+    expect(w.started()).toEqual([]);
+    w.causes.set('lead', { kind: 'read', causes: [{ at: clock.now, act: 'revive', actor: { kind: 'owner' } }] });
+    w.ferrets.live.add('lead');
+    w.later(600_000);
+    await w.planner.tick();
+    expect(w.started()).toEqual(['F2']);
+    expect(w.ferrets.calls.resumes).toEqual([]);
+  });
+
+  test('they said they start it and did not: told once after a day, no more', async () => {
+    const w = await braked('owner');
+    await w.pick('mine');
+    for (let hour = 0; hour < 72; hour += 1) {
+      await w.planner.tick();
+      w.later(3_600_000);
+    }
+    expect(w.about()).toEqual(['own', 'start']);
+  });
+
+  test('"Go on", and Ferrets refuses all the same: the next question offers no second one', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'stopped');
+    w.causes.set('lead', { kind: 'unavailable' });
+    w.ferrets.refusals.set('lead', 'you stopped this ferret: only you can start it again');
+    await w.planner.tick();
+    await w.pick('go-on');
+    for (let tick = 0; tick < 4; tick += 1) await w.planner.tick();
+    expect(w.about()).toEqual(['lead', 'own']);
+    await w.pick('mine', 2);
+    for (let tick = 0; tick < 4; tick += 1) await w.planner.tick();
+    expect(w.about()).toEqual(['lead', 'own']);
+    expect(w.ferrets.calls.resumes).toHaveLength(1);
+  });
+
+  test('"Try again" says nothing about the ferret: a stop by the Warden since then is a question of its own', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.set.answer = () => ({ said: 'refused', why: 'there is no second maker' });
+    await w.planner.tick();
+    expect(w.about()).toEqual(['start']);
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'stopped');
+    w.causes.set('lead', { kind: 'read', causes: [{ at: clock.now, act: 'stop', actor: { kind: 'warden' } }] });
+    w.later(60_000);
+    await w.pick('go-on');
+    for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
+    expect(w.ferrets.calls.resumes).toEqual([]);
+    expect(w.about()).toEqual(['start', 'lead']);
+  });
+
+  test('"Got it" picks nothing, and the next question still reaches them', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.ferrets.live.delete('lead');
+    await w.planner.tick();
+    expect(w.about()).toEqual(['gone']);
+    for (const item of w.agenda.items) item.state = 'answered';
+    w.ferrets.live.add('lead');
+    w.set.answer = () => ({ said: 'needs-yes', why: 'it may cost more than was agreed' });
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.about()).toEqual(['gone', 'start']);
+    expect(w.agenda.open()).toHaveLength(1);
+  });
+
+  test('another reason closes the old question, so its words and buttons are never the wrong ones', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.ferrets.live.delete('lead');
+    await w.planner.tick();
+    w.ferrets.live.add('lead');
+    w.set.answer = () => ({ said: 'needs-yes', why: 'it may cost more than was agreed' });
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.agenda.open().map(each => each.asked.about)).toEqual(['start']);
+  });
+
+  test('a new version is not held back by the question about the old one, which is closed', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.set.answer = () => ({ said: 'refused', why: 'there is no second maker' });
+    await w.planner.tick();
+    expect(w.agenda.open()).toHaveLength(1);
+    w.set.answer = () => ({ said: 'started' });
+    w.later(60_000);
+    await w.rig.store.write('F2' as TaskId, async current => {
+      const task = current as Task;
+      const event = {
+        seq: (task.history.at(-1)?.seq ?? 0) + 1,
+        at: clock.now,
+        actor: { kind: 'owner' },
+        type: 'spec-approved',
+        version: 2,
+        via: 'owner',
+        by: 'owner',
+      };
+      const spec = workSpecOf({
+        version: 2,
+        markdown: '## Goal\nMake it better.\n',
+        approved: { via: 'owner', at: clock.now, by: 'owner' },
+      } as never);
+      const written = { ...task, history: [...task.history, event], work: { ...task.work, spec } } as unknown as Task;
+      return { task: written, result: undefined };
+    });
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.seen.orders.map(each => each.version)).toEqual([1, 2]);
+    expect(w.agenda.open()).toEqual([]);
+  });
+
+  test('started by hand meanwhile, done, or the switch goes off: the question is closed by the next look', async () => {
+    const ends: readonly ((w: Awaited<ReturnType<typeof braked>>) => Promise<void>)[] = [
+      async w => void w.set.runs.add('F2:1'),
+      async w => {
+        w.set.mode = 'off';
+      },
+      async w => {
+        await w.rig.store.write('F2' as TaskId, async current => {
+          const task = current as Task;
+          return { task: { ...task, work: { ...task.work, stage: 'done' } } as Task, result: undefined };
+        });
+      },
+    ];
+    for (const end of ends) {
+      const w = await braked();
+      await end(w);
+      await w.planner.tick();
+      expect(w.agenda.open()).toEqual([]);
+    }
+  });
 
   test('Go on: the same ferret runs again, then the rounds; the same answer twice is one', async () => {
     const w = await braked();
@@ -751,14 +967,14 @@ describe('the owner’s own choice', () => {
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
     expect(w.started()).toEqual(['F2']);
-    expect(w.seen.asked).toHaveLength(1);
+    expect(w.asked()).toHaveLength(1);
   });
 
   test('Go on answered in the very moment it was asked is not lost', async () => {
     const w = await play([top(), approved('F2')]);
     w.ferrets.live.delete('lead');
     w.ferrets.ends.set('lead', 'stopped');
-    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'owner' } }] });
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'warden' } }] });
     w.set.onAsk = async () => void (await w.pick('go-on'));
     for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
@@ -782,16 +998,15 @@ describe('the owner’s own choice', () => {
     w.causes.set('lead', { kind: 'read', causes: [{ at: clock.now, act: 'stop', actor: { kind: 'owner' } }] });
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual([]);
-    expect(w.seen.asked).toHaveLength(2);
+    expect(w.asked()).toHaveLength(2);
     // the old answer moves nothing any more, the new question takes its own
     expect(await w.pick('leave')).toBe('answered');
-    expect(await w.pick('go-on', 2)).toBe('open');
+    expect(await w.pick('mine', 2)).toBe('open');
   });
 
-  test('an answer for another version, or one nobody asked yet, moves nothing', async () => {
+  test('an answer for another version moves nothing', async () => {
     const w = await braked();
     expect(await w.pick('go-on', 1, 2)).toBe('over');
-    expect(await w.pick('go-on', 2)).toBe('over');
     expect((await stored(w.rig, 'F2'))?.work?.selfStart?.pick).toBeUndefined();
   });
 
@@ -804,7 +1019,7 @@ describe('the owner’s own choice', () => {
       await w.planner.tick();
       w.later(3_600_000);
     }
-    expect(w.seen.about).toEqual(['start']);
+    expect(w.about()).toEqual(['start']);
     await w.pick('go-on');
     w.set.answer = () => ({ said: 'started' });
     w.set.questions.set('F2', 1);
@@ -841,11 +1056,24 @@ describe('Loops is asked before a stopped ferret is woken', () => {
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
     expect(w.started()).toEqual(['F2']);
-    expect(w.seen.asked).toEqual([]);
+    expect(w.asked()).toEqual([]);
   });
 });
 
 describe('who goes on after a yes', () => {
+  const at = (dispatch: 'off' | 'rounds' | 'on', since: string | undefined = OLD) => ({ dispatch, since });
+
+  test('a yes the start rule finds too old, or a task with others under it, is its ferret’s: nobody waits for the other', () => {
+    const task = approved('F2');
+    expect(Date.parse(YES)).toBeGreaterThan(Date.parse(OLD));
+    for (const mode of ['rounds', 'on'] as const) {
+      // the switch went on a moment ago and its time is not kept yet
+      expect(whoGoesOn(task, { dispatch: mode }, true)).toBe('lead');
+      expect(whoGoesOn(task, at(mode, YES), true)).toBe('lead');
+      expect(whoGoesOn(task, { ...at(mode), parent: true }, true)).toBe('lead');
+    }
+  });
+
   const by = (task: Task, via: string): Task => ({
     ...task,
     history: task.history.map(each =>
@@ -856,23 +1084,24 @@ describe('who goes on after a yes', () => {
   test('the board only when it does so on this very yes; else its ferret', () => {
     const task = approved('F2');
     // the code keeps it off: its ferret goes on, whatever the settings say about rounds
-    expect(whoGoesOn(task, 'rounds')).toBe('lead');
-    expect(whoGoesOn(task, 'on')).toBe('board');
-    expect(whoGoesOn(task, 'rounds', true)).toBe('board');
-    expect(whoGoesOn(task, 'off', true)).toBe('lead');
-    for (const mode of ['rounds', 'on'] as const) expect(whoGoesOn(by(task, 'admin-token'), mode, true)).toBe('lead');
-    expect(whoGoesOn(child('F3'), 'rounds', true)).toBe('lead');
-    expect(whoGoesOn(child('F3'), 'on', true)).toBe('board');
+    expect(whoGoesOn(task, at('rounds'))).toBe('lead');
+    expect(whoGoesOn(task, at('on'))).toBe('board');
+    expect(whoGoesOn(task, at('rounds'), true)).toBe('board');
+    expect(whoGoesOn(task, at('off'), true)).toBe('lead');
+    for (const mode of ['rounds', 'on'] as const)
+      expect(whoGoesOn(by(task, 'admin-token'), at(mode), true)).toBe('lead');
+    expect(whoGoesOn(child('F3'), at('rounds'), true)).toBe('lead');
+    expect(whoGoesOn(child('F3'), at('on'), true)).toBe('board');
   });
 
   test('a yes that starts nothing is held, and only where the board would have started it', () => {
     const task = by(approved('F2'), 'limited-device');
-    expect(whoGoesOn(task, 'on')).toBe('held');
-    expect(whoGoesOn(task, 'rounds', true)).toBe('held');
-    expect(whoGoesOn(task, 'rounds')).toBe('lead');
-    expect(whoGoesOn(task, 'off', true)).toBe('lead');
+    expect(whoGoesOn(task, at('on'))).toBe('held');
+    expect(whoGoesOn(task, at('rounds'), true)).toBe('held');
+    expect(whoGoesOn(task, at('rounds'))).toBe('lead');
+    expect(whoGoesOn(task, at('off'), true)).toBe('lead');
     const other = by(approved('F4', { kind: 'act' }), 'limited-device');
-    expect(whoGoesOn(other, 'on', true)).toBe('held');
-    expect(whoGoesOn(other, 'rounds', true)).toBe('lead');
+    expect(whoGoesOn(other, at('on'), true)).toBe('held');
+    expect(whoGoesOn(other, at('rounds'), true)).toBe('lead');
   });
 });

@@ -15,12 +15,14 @@ import type { RoundsStart } from './rounds-start.ts';
 /** How long a start waits when nobody can say until when. */
 export const LOOK_AGAIN_MS = 5 * 60_000;
 
-/** What cannot be done or read now is looked at again after the usual wait. */
-export const lookLater = (why: string, now: number): SettledStep => ({
-  step: 'later',
-  until: now + LOOK_AGAIN_MS,
-  why,
-});
+/** How long a wait with no end of its own may stand before the owner is told, once. */
+export const TELL_AFTER_MS = 24 * 60 * 60_000;
+
+/** What ends by itself (a login that comes back) is looked at again after the usual wait. */
+export const lookAgain = (why: string, now: number): LaterStep => ({ step: 'later', until: now + LOOK_AGAIN_MS, why });
+
+/** What cannot be done or read now is looked at again too, but nothing says that it ever ends. */
+export const lookLater = (why: string, now: number): LaterStep => ({ ...lookAgain(why, now), open: true });
 
 export interface RoundsFacts {
   readonly now: number;
@@ -37,8 +39,16 @@ export interface RoundsFacts {
   readonly lead: 'running' | LeadResume;
 }
 
-/** What the owner is asked about: the lead (one that runs again answers it), a lead that is gone, or the start itself. */
-export type AskedAbout = 'lead' | 'gone' | 'start';
+/** What the owner is asked about: the lead (one that runs again answers it), one only they can start, one that is gone, or the start itself. */
+export type AskedAbout = 'lead' | 'own' | 'gone' | 'start';
+
+/** Close the order until `until`: it takes no place meanwhile. `open`: the wait has no end of its own, so a day of it is told. */
+export interface LaterStep {
+  readonly step: 'later';
+  readonly until: number;
+  readonly why: string;
+  readonly open?: true;
+}
 
 export type RoundsStep =
   /** Write down that this version had its rounds, and close the order. */
@@ -49,8 +59,7 @@ export type RoundsStep =
   | { readonly step: 'resume' }
   /** Close the order: the task no longer wants it. */
   | { readonly step: 'cancel'; readonly why: string }
-  /** Close the order until `until`: it takes no place meanwhile. */
-  | { readonly step: 'later'; readonly until: number; readonly why: string }
+  | LaterStep
   /** Close the order and ask the owner, in one item. */
   | { readonly step: 'ask'; readonly why: string; readonly about: AskedAbout };
 
@@ -70,9 +79,9 @@ export const roundsStep = (facts: RoundsFacts): RoundsStep => {
     case 'resume':
       return { step: 'resume' };
     case 'wait':
-      return lookLater(facts.lead.why, facts.now);
+      return (facts.lead.open === true ? lookLater : lookAgain)(facts.lead.why, facts.now);
     case 'ask':
-      return { step: 'ask', why: facts.lead.why, about: facts.lead.gone === true ? 'gone' : 'lead' };
+      return { step: 'ask', why: facts.lead.why, about: facts.lead.about };
   }
 };
 
@@ -82,9 +91,11 @@ export const afterBegin = (answer: RoundsAnswer, now: number): SettledStep => {
     case 'started':
       return { step: 'record' };
     case 'later':
-      return { step: 'later', until: Math.max(answer.until ?? 0, now + LOOK_AGAIN_MS), why: answer.why };
+      return answer.until === undefined
+        ? lookLater(answer.why, now)
+        : { ...lookAgain(answer.why, now), until: Math.max(answer.until, now + LOOK_AGAIN_MS) };
     case 'unknown':
-      return { step: 'later', until: now + LOOK_AGAIN_MS, why: answer.why };
+      return lookLater(answer.why, now);
     case 'needs-yes':
     case 'refused':
       return { step: 'ask', why: answer.why, about: 'start' };

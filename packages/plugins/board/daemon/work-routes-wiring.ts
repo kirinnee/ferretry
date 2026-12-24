@@ -79,8 +79,7 @@ export const buildWorkReadings = (input: {
       rounds: {
         switched: new RoundsSwitch(kernel.state, input.roundsSwitch, { warn: message => kernel.log.warn(message) }),
         asks: roundsAsks,
-        questions: async task =>
-          await world.askLinks.openOn(task.id, async () => await roundsAsks.open(task, task.work?.spec?.version ?? 0)),
+        questions: async task => await world.askLinks.openOn(task.id, async () => await roundsAsks.open(task.id)),
         paused: login =>
           ctx.uses.usage
             .current()

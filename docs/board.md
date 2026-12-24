@@ -1753,11 +1753,16 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
   order, the version and everything above, read afresh.
 - **Once for each version.** The order's key is the task and the version (`work-rounds:<task>:v<version>`), so an order twice is one run. What ended
   never starts again: a new version with a yes does, or a person. A run that is there is written down as `work.selfStart.ran`.
-- **Not now.** An answer with a time closes the order until then, so a waiting task holds no place; what cannot be read closes it the same way. An order that is out is judged again from the start right before it acts,
+- **Not now.** An answer with a time closes the order until then, so a waiting task holds no place; what cannot be read closes it the same way. A wait
+  with no end of its own (a folder that is gone, a figure nobody can read) is told to the owner once after a day (`TELL_AFTER_MS`, `work.selfStart.stood`), and is looked at
+  all the same, so it still starts by itself. An order that is out is judged again from the start right before it acts,
   and ends when the task wants it no more or the switch went off. An answer that needs the owner raises ONE question.
 - **The question is a choice** (`lib/work/rounds-choice.ts`, `rounds-answers.ts`). "Go on" (or "Try again") ends the wait and the planner looks at the
-  task as at any other; "Leave it" holds for this version of the plan. "Go on" starts ferrets, so it counts only from a device that may, and never with the
-  computer's own key. The questions of a version are numbered: an answer that arrives twice counts once. A ferret that is gone cannot go on: that item
+  task as at any other; "Leave it" holds for this version of the plan: its ferret can still start the rounds by hand. "Go on" starts ferrets, so it counts only from a device that may, and never with the
+  computer's own key. The questions of a version are numbered: an answer that arrives twice counts once. A "Try again" was asked about the start, so it answers no stop of the ferret. A
+  ferret the owner stopped is never offered "Go on", because Ferrets lets only the owner start it again: "I start it myself" waits for that, and the rounds follow. What is asked, and why, is part of the
+  question's key, so another reason closes the old question and asks a new one. A question of an older version, of a version that had its run (by hand too), of a task that is over, or one left when
+  the switch went off is closed by the next look. A ferret that is gone cannot go on: that item
   only says so ("Got it"), and the task keeps saying why it waits. The board's own question does not hold the rounds back.
 - **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes (and once more for each "Go on"), when it finished (`fy signal done`), crashed, or another ferret, the daemon or a restart ended it: the
   ordinary case, and nobody is asked. Out of its
@@ -1770,6 +1775,10 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
 **Declared gaps.** In `on`, rounds take their places before helpers whatever the priority. The Warden's reason for a stop is not readable here, so a Warden stop is always asked about.
 A switch turned off and on again between two looks (or while the daemon is down) reads as never off. An older build cannot read a task that holds
 `work.selfStart` or a `rounds` order: it sets the task aside; nothing writes either while it is off in the code.
+
+**Who is told to go on.** After a yes the task's ferret hears "the board starts it" only when the start rule will agree: the yes is newer than the KEPT time of the switch, and no
+tasks stand under it. OPEN, and a must of the change that turns the
+switch on: when the owner turns it off while approved tasks wait, the answer to that press names them in one list. Until then only the tasks say why they wait.
 
 **Before it goes on.** Asks passes on whether the answering device may start ferrets (`mayStartFerrets`); while Gate does not tell Asks what a device
 may do, that is not known for any device, and then no yes from a device starts anything by itself.

@@ -49,12 +49,12 @@ describe('the next step of an order to start rounds', () => {
       until: NOW + LOOK_AGAIN_MS,
       why: 'out',
     });
-    expect(roundsStep(facts({ lead: { do: 'ask', why: 'you stopped it' } }))).toEqual({
+    expect(roundsStep(facts({ lead: { do: 'ask', why: 'you stopped it', about: 'lead' } }))).toEqual({
       step: 'ask',
       why: 'you stopped it',
       about: 'lead',
     });
-    expect(roundsStep(facts({ lead: { do: 'ask', why: 'gone', gone: true } }))).toMatchObject({ about: 'gone' });
+    expect(roundsStep(facts({ lead: { do: 'ask', why: 'gone', about: 'gone' } }))).toMatchObject({ about: 'gone' });
   });
 });
 
@@ -69,6 +69,21 @@ describe('what Loops answered', () => {
     for (const early of [undefined, NOW - 1, NOW])
       expect(afterBegin({ said: 'later', until: early, why: 'w' }, NOW)).toMatchObject({ until: NOW + LOOK_AGAIN_MS });
     expect(afterBegin({ said: 'unknown', why: 'w' }, NOW)).toMatchObject({ step: 'later', until: NOW + LOOK_AGAIN_MS });
+  });
+
+  test('a wait says whether it has an end of its own', () => {
+    const open = [
+      afterBegin({ said: 'later', why: 'w' }, NOW),
+      afterBegin({ said: 'unknown', why: 'w' }, NOW),
+      roundsStep(facts({ run: 'unknown' })),
+      roundsStep(facts({ lead: { do: 'wait', why: 'w', open: true } })),
+    ];
+    for (const each of open) expect(each).toMatchObject({ step: 'later', open: true });
+    for (const each of [
+      afterBegin({ said: 'later', until: NOW - 1, why: 'w' }, NOW),
+      roundsStep(facts({ lead: { do: 'wait', why: 'w' } })),
+    ])
+      expect(each).not.toHaveProperty('open');
   });
 
   test('what only the owner can lift, and any other no, is one question', () => {

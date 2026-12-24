@@ -4,7 +4,7 @@ import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import type { RoundsPicks } from '../../../daemon/lib/work/rounds-choice.ts';
 import { roundsAnswers } from '../../../daemon/rounds-answers.ts';
 
-const ENTRY = 'rounds:F2:v3:n1';
+const ENTRY = 'rounds:F2:v3:n1:lead:ab12';
 const DEVICE = { by: 'device:phone', mayStartFerrets: true };
 
 const played = (was: 'open' | 'answered' | 'over' | Error = 'open') => {
@@ -41,7 +41,7 @@ describe('the owner’s pick about rounds that did not start', () => {
     expect(await p.say('go-on')).toBe('applied');
     expect(p.written).toEqual([
       {
-        asked: { task: 'F2', version: 3, nth: 1 },
+        asked: { task: 'F2', version: 3, nth: 1, about: 'lead', why: 'ab12' },
         said: 'go-on',
         at: '2026-10-30T10:00:00.000Z',
         caller: { kind: 'owner' },
@@ -55,9 +55,10 @@ describe('the owner’s pick about rounds that did not start', () => {
       for (const who of [{ by: 'host' }, { by: 'device:phone', mayStartFerrets: false }, { by: 'device:phone' }])
         expect(await p.say('go-on', who, committed)).toMatchObject({ kind: 'final' });
     expect(p.written).toEqual([]);
-    // leaving it starts nothing, so any device of the owner may say it
-    expect(await p.say('leave', { by: 'device:phone', mayStartFerrets: false })).toBe('applied');
-    expect(p.written).toHaveLength(1);
+    // the others start nothing, so any device of the owner may say them
+    for (const said of ['leave', 'mine'])
+      expect(await p.say(said, { by: 'device:phone', mayStartFerrets: false })).toBe('applied');
+    expect(p.written).toHaveLength(2);
   });
 
   test('from anyone else, or with another word, it moves nothing', async () => {

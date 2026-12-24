@@ -1,40 +1,29 @@
 import { expect, test } from 'bun:test';
-import { AgendaCreateSchema } from '@ferretry/core-asks/contract/v2';
 import type { StateFileDef } from '@ferretry/kernel/contract';
 import type { RoundsSwitchFile, Task } from '../../../contract/index.ts';
-import { RoundsAsks } from '../../../daemon/adapters/rounds-asks.ts';
 import { parseRoundsEntry } from '../../../daemon/lib/work/rounds-choice.ts';
 import { RoundsSwitch } from '../../../daemon/adapters/store/rounds-switch.ts';
-import { entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { TaskAskLinks } from '../../../daemon/lib/board/ask-links.ts';
+import { roundsAgenda } from '../../support/rounds-agenda.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
 const NOW = '2026-10-30T10:01:00.000Z' as never;
 
-test('the question is one Asks takes, names the task and the reason, and has one key for each version', async () => {
-  const raised: { input: unknown; meta: { requestId: string; raiseKey: string } }[] = [];
-  const closed: unknown[] = [];
-  const asks = new RoundsAsks({
-    raiseAgenda: async (input: unknown, meta: never) => void raised.push({ input, meta }),
-    find: async (query: { key: string }) => ({
-      rows: raised.some(each => each.meta.raiseKey === query.key) ? [{ id: 'A9' }] : [],
-    }),
-    close: async (...all: unknown[]) => void closed.push(all),
-  } as never);
-  const task = {
-    ...workTask({}, { title: 'A long name of a task that goes on and on and on, far past any line' }),
-    id: 'F2',
-  } as Task;
-  await asks.ask(task, 3, TOPIC, 'you stopped its lead', 'lead');
-  await asks.ask(task, 3, TOPIC, 'you stopped its lead', 'lead');
-  const [first] = raised;
-  if (first === undefined) throw new Error('nothing was raised');
-  const { input, meta } = first;
-  const parsed = AgendaCreateSchema.parse(input);
-  expect(parsed.agenda.context).toContain('you stopped its lead');
-  expect(parsed.agenda.links.tasks).toEqual(['F2']);
-  expect(raised[1]?.meta).toEqual(meta);
-  expect(parsed.agenda.rounds[0]?.action).toMatchObject({
+const task = {
+  ...workTask({}, { title: 'A long name of a task that goes on and on and on, far past any line' }),
+  id: 'F2',
+} as Task;
+
+test('the question is one Asks takes, names the task and the reason, and is asked once', async () => {
+  const { asks, items } = roundsAgenda();
+  await asks.ask(task, 3, TOPIC, 'the Warden stopped its ferret', 'lead');
+  await asks.ask(task, 3, TOPIC, 'the Warden stopped its ferret', 'lead');
+  expect(items).toHaveLength(1);
+  const [first] = items;
+  expect(first?.agenda.context).toContain('the Warden stopped its ferret');
+  expect(first?.agenda.links.tasks).toEqual(['F2']);
+  expect(first?.agenda.rounds[0]?.after).toContain('Its ferret can still start them');
+  expect(first?.agenda.rounds[0]?.action).toMatchObject({
     type: 'choice',
     options: [
       { id: 'go-on', label: 'Go on' },
@@ -42,22 +31,44 @@ test('the question is one Asks takes, names the task and the reason, and has one
     ],
     recommended: 'go-on',
   });
-  expect(parseRoundsEntry(entryOfKey(meta.raiseKey))).toEqual({ task: 'F2' as never, version: 3, nth: 1 });
-  for (const other of ['spec:F2:v3', 'rounds:F2:v3', 'rounds:F2:v0:n1', 'rounds:F2:v3:n1:x'])
+  expect(first?.asked).toMatchObject({ task: 'F2', version: 3, nth: 1, about: 'lead' });
+  for (const other of ['spec:F2:v3', 'rounds:F2:v3:n1', 'rounds:F2:v0:n1:lead:ab', 'rounds:F2:v3:n1:other:ab'])
     expect(parseRoundsEntry(other)).toBeUndefined();
-  await asks.answered(task, 2);
-  expect(closed).toEqual([]);
-  await asks.answered(task, 3);
-  expect(closed).toHaveLength(1);
-  // an answered question is never asked again under its old name
-  const pick = { version: 3, nth: 1, said: 'go-on', at: NOW } as const;
-  const asked = { ...task, work: { ...task.work, selfStart: { pick } } } as Task;
-  await asks.ask(asked, 3, TOPIC, 'its rounds could not be started', 'start');
-  await asks.ask(asked, 3, TOPIC, 'its ferret is gone', 'gone');
-  const [, , again, gone] = raised.map(each => AgendaCreateSchema.parse(each.input).agenda.rounds[0]?.action);
-  expect(parseRoundsEntry(entryOfKey(raised[2]?.meta.raiseKey ?? ''))?.nth).toBe(2);
-  expect(again).toMatchObject({ options: [{ id: 'go-on', label: 'Try again' }, { id: 'leave' }] });
-  expect(gone).toEqual({ type: 'got-it' });
+});
+
+test('what each kind offers: only a ferret somebody else may start again has a "Go on"', async () => {
+  const { asks, items } = roundsAgenda();
+  for (const about of ['lead', 'own', 'start', 'gone'] as const) await asks.ask(task, 3, TOPIC, 'w', about);
+  const options = items.map(each => {
+    const action = each.agenda.rounds[0]?.action;
+    return action?.type === 'choice' ? action.options.map(option => option.id) : action?.type;
+  });
+  expect(options).toEqual([['go-on', 'leave'], ['mine', 'leave'], ['go-on', 'leave'], 'got-it']);
+});
+
+test('one open question for each version: another reason closes the old one, and a closed one is never handed back', async () => {
+  const { asks, items, open } = roundsAgenda();
+  await asks.ask(task, 3, TOPIC, 'one reason', 'start');
+  await asks.ask(task, 3, TOPIC, 'another reason', 'start');
+  expect(open().map(each => each.asked.nth)).toEqual([2]);
+  for (const each of items) each.state = 'answered';
+  await asks.ask(task, 3, TOPIC, 'another reason', 'start');
+  expect(open().map(each => each.asked.nth)).toEqual([3]);
+  // also when Asks holds the answered ones no more: the last pick is on the task
+  const other = roundsAgenda();
+  const pick = { version: 3, nth: 4, about: 'start', said: 'go-on', at: NOW } as const;
+  await other.asks.ask({ ...task, work: { ...task.work, selfStart: { pick } } } as Task, 3, TOPIC, 'w', 'start');
+  expect(other.open().map(each => each.asked.nth)).toEqual([5]);
+});
+
+test('its questions of every version are its own, a task with a longer number is another one, and those that are over are closed', async () => {
+  const { asks, open } = roundsAgenda();
+  await asks.ask(task, 1, TOPIC, 'w', 'start');
+  await asks.ask(task, 2, TOPIC, 'w', 'start');
+  await asks.ask({ ...task, id: 'F21' } as Task, 1, TOPIC, 'w', 'start');
+  expect(await asks.open('F2' as never)).toHaveLength(2);
+  await asks.closeOver(async each => each.version === 1);
+  expect(open().map(each => `${each.asked.task}:${String(each.asked.version)}`)).toEqual(['F2:2']);
 });
 
 test('since when: kept from the first look, forgotten when it goes off, taken anew when the file is damaged', async () => {

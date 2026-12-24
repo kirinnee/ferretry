@@ -24,10 +24,13 @@ import { ownersYes, roundsKeyOf, roundsStart } from './rounds-start.ts';
 import {
   afterBegin,
   type AskedAbout,
+  type LaterStep,
+  lookAgain,
   lookLater,
   type RoundsStep,
   roundsStep,
   type SettledStep,
+  TELL_AFTER_MS,
 } from './rounds-step.ts';
 import { yesIsFromLimitedDevice } from './start-authority.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
@@ -41,13 +44,21 @@ export const ROUNDS_START_BY_THEMSELVES: boolean = false;
 /** Who goes on with a task the owner just approved. `held`: the lead, because this yes starts nothing by itself although the settings would. */
 export type GoesOn = 'board' | 'lead' | 'held';
 
+export interface GoesOnFacts {
+  readonly dispatch: 'off' | 'rounds' | 'on';
+  /** The KEPT time the switch went on, the one the start rule compares the yes with. Not kept yet: this yes will be older than it. */
+  readonly since?: string | undefined;
+  /** Whether other tasks stand under it: its work is theirs, and no rounds of its own start. */
+  readonly parent?: boolean;
+}
+
 /**
  * Whether the board starts this approved task itself, so that its lead is not told to: two starts for one yes, or none. While the code keeps rounds
  * from starting by themselves, `rounds` starts nothing and the lead goes on as before.
  */
 export const whoGoesOn = (
   task: Task,
-  dispatch: 'off' | 'rounds' | 'on',
+  { dispatch, since, parent }: GoesOnFacts,
   allowed: boolean = ROUNDS_START_BY_THEMSELVES,
 ): GoesOn => {
   if (dispatch === 'off' || !isWorkTask(task)) return 'lead';
@@ -56,7 +67,9 @@ export const whoGoesOn = (
   if (yesIsFromLimitedDevice(task)) return 'held';
   if (!byRounds) return 'board';
   const markdown = task.work.spec?.markdown;
-  return ownersYes(task).start && markdown !== undefined && !saysRepeats(markdown) ? 'board' : 'lead';
+  const yes = ownersYes(task);
+  const counts = yes.start && since !== undefined && Date.parse(yes.at) > Date.parse(since);
+  return counts && parent !== true && markdown !== undefined && !saysRepeats(markdown) ? 'board' : 'lead';
 };
 
 export interface RoundsLead {
@@ -69,7 +82,7 @@ export interface RoundsOrdersPorts {
   /** Whether the switch lets rounds start RIGHT NOW. */
   readonly enabled: () => boolean;
   readonly config: () => string;
-  /** Notes since when the switch is on: the start of a yes that counts. */
+  /** Notes since when the switch is on (the start of a yes that counts), and closes the questions that are over. */
   readonly follow: () => Promise<void>;
   readonly look: (id: TaskId) => Promise<RoundsLook | undefined>;
   /** Whether a run of the ORDERED version was ever there: the task may hold a newer one by now. */
@@ -88,8 +101,6 @@ export interface RoundsOrdersPorts {
   readonly loginOut: (lead: string) => Promise<string | undefined>;
   /** Asks the owner, once for each task and version however often it is asked. */
   readonly ask: (task: WorkTask, version: number, why: string, about: AskedAbout) => Promise<void>;
-  /** The rounds run: the question asked about them, if there was one, is over. */
-  readonly answered: (task: WorkTask, version: number) => Promise<void>;
 }
 
 /** What the reconciler lends: its guarded writes and its last look before an effect. */
@@ -125,6 +136,16 @@ const NOT_STARTED: SettledStep = { step: 'ask', why: 'its rounds could not be st
 const unmarked = (current: WorkTask): WorkTask => {
   const { leadResumed: _unused, ...kept } = current.work.selfStart ?? {};
   return { ...current, work: { ...current.work, selfStart: kept } };
+};
+
+type Stood = NonNullable<NonNullable<WorkTask['work']['selfStart']>['stood']>;
+
+/** Keeps since when it waits with no end in sight, or forgets it: any other step is an end of that wait. */
+const withStood = (current: WorkTask, stood?: Stood): WorkTask => {
+  const { stood: was, ...kept } = current.work.selfStart ?? {};
+  return was === undefined && stood === undefined
+    ? current
+    : { ...current, work: { ...current.work, selfStart: { ...kept, ...(stood === undefined ? {} : { stood }) } } };
 };
 
 /** Loops was reached and answered: what failed before is over. */
@@ -253,9 +274,9 @@ export class RoundsOrders {
     if (refused === undefined) return 'resumed';
     const means = resumeRefused(refused, await this.ports.loginOut(lead));
     if (means.do !== 'wait')
-      return await this.settle(task, version, { step: 'ask', why: means.why, about: 'lead' }, hands);
+      return await this.settle(task, version, { step: 'ask', why: means.why, about: means.about }, hands);
     // It never ran, so the one resume of this yes is still there.
-    return await this.settle(task, version, lookLater(means.why, this.ports.now()), hands, unmarked);
+    return await this.settle(task, version, lookAgain(means.why, this.ports.now()), hands, unmarked);
   }
 
   private async settle(
@@ -271,17 +292,12 @@ export class RoundsOrders {
           ...current,
           work: { ...current.work, selfStart: { ...current.work.selfStart, ran: version } },
         });
-        if (!(await hands.close({ kind: 'done' }, ran))) return 'waits';
-        await this.ports.answered(task, version);
-        return 'started';
+        return (await hands.close({ kind: 'done' }, ran)) ? 'started' : 'waits';
       }
       case 'cancel':
         return await this.cancel(hands, step.why);
-      case 'later': {
-        const until = new Date(step.until).toISOString();
-        await hands.close({ kind: 'refused', code: 'rounds-later', why: step.why, after: 0, until }, also);
-        return 'closed';
-      }
+      case 'later':
+        return await this.later(task, version, step, hands, also);
       case 'ask':
         // The question first: an order that closed without one would wait for nobody. One that cannot be asked now is asked at the next look.
         try {
@@ -301,8 +317,34 @@ export class RoundsOrders {
     }
   }
 
+  /** Closes the order until its time. A wait with no end of its own is told to the owner once, after a day; it is looked at all the same. */
+  private async later(
+    task: WorkTask,
+    version: number,
+    step: LaterStep,
+    hands: OrderHands,
+    also: (current: WorkTask) => WorkTask = current => current,
+  ): Promise<OrderDone> {
+    const kept = task.work.selfStart?.stood;
+    const before = kept?.version === version ? kept : undefined;
+    const since = before?.since ?? InstantSchema.parse(new Date(this.ports.now()).toISOString());
+    let told = before?.told === true;
+    if (step.open === true && !told && this.ports.now() - Date.parse(since) >= TELL_AFTER_MS)
+      told = await this.ports.ask(task, version, `${step.why}, for a day now`, 'start').then(
+        () => true,
+        // Not told yet, so it is tried again at the next look.
+        () => false,
+      );
+    const stood = step.open === true ? { version, since, ...(told ? { told: true as const } : {}) } : undefined;
+    const until = new Date(step.until).toISOString();
+    await hands.close({ kind: 'refused', code: 'rounds-later', why: step.why, after: 0, until }, current =>
+      withStood(also(current), stood),
+    );
+    return 'closed';
+  }
+
   private async cancel(hands: OrderHands, why: string): Promise<OrderDone> {
-    await hands.close({ kind: 'cancelled', why });
+    await hands.close({ kind: 'cancelled', why }, withStood);
     return 'closed';
   }
 }

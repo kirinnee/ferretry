@@ -72,6 +72,7 @@ import { ownNoteLine } from './lib/board/own-note-line.ts';
 import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
+import { RoundsSwitch } from './adapters/store/rounds-switch.ts';
 import { RoundsPicks } from './lib/work/rounds-choice.ts';
 import { whoGoesOn } from './lib/work/rounds-orders.ts';
 import { StackKeeper } from './lib/work/index.ts';
@@ -342,7 +343,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asks,
     projectName: async project => (await projectBoards.project(project))?.name ?? project,
     // What the owner decided about a plan is told to the task's lead, and that the board starts it only when it does so on this very yes.
-    goesOn: task => whoGoesOn(task, kernel.config.file(defs.config)?.work.dispatch ?? 'off'),
+    goesOn: async task =>
+      whoGoesOn(task, {
+        dispatch: kernel.config.file(defs.config)?.work.dispatch ?? 'off',
+        since: await new RoundsSwitch(kernel.state, defs.roundsSwitch, diagnostics).since(),
+        parent: (await store.childrenOf([task.id])).length > 0,
+      }),
     note: async (task, text, requestId) => {
       await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
     },

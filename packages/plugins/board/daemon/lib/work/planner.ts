@@ -290,6 +290,9 @@ interface Pass {
 }
 
 export class WorkPlanner {
+  /** Why the runs could not be read the last time: said once, not at every tick. */
+  private runsUnread: string | undefined;
+
   constructor(private readonly ports: PlannerPorts) {}
 
   /**
@@ -759,10 +762,13 @@ export class WorkPlanner {
       .map(task => task.id);
     if (makes.length === 0) return new Map();
     try {
-      return await ask(makes);
+      const read = await ask(makes);
+      this.runsUnread = undefined;
+      return read;
     } catch (error) {
       const why = wordsOf(error);
-      say.warn(`the planner could not read how many ferrets a task's rounds run: ${why}`);
+      if (this.runsUnread !== why) say.warn(`the planner could not read how many ferrets a task's rounds run: ${why}`);
+      this.runsUnread = why;
       return { problem: `start weights unknown, so nothing was planned: ${why}` };
     }
   }

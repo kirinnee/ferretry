@@ -135,7 +135,7 @@ describe('may the rounds of a task start by themselves', () => {
 
   test('the owner’s "Leave it" holds for its version only, and "Go on" holds nothing back', () => {
     const pick = (version: number, said: 'leave' | 'go-on') =>
-      task({ work: { selfStart: { pick: { version, nth: 1, said, at: NOW as never } } } });
+      task({ work: { selfStart: { pick: { version, nth: 1, about: 'start', said, at: NOW as never } } } });
     expect(why(pick(2, 'leave'))).toContain('you chose to leave it');
     expect(why(pick(1, 'leave'))).toBe('starts version 2');
     expect(why(pick(2, 'go-on'))).toBe('starts version 2');

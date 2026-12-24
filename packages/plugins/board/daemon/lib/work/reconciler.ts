@@ -231,7 +231,9 @@ export class Reconciler {
       return tally.report();
     }
     await this.ports.rounds?.follow().catch((error: unknown) => {
-      this.ports.diagnostics.warn(`since when rounds start by themselves could not be kept: ${wordsOf(error)}`);
+      this.ports.diagnostics.warn(
+        `the switch of the rounds, or the questions about them, could not be kept: ${wordsOf(error)}`,
+      );
     });
     for (const row of [...rows].sort((left, right) => left.id.localeCompare(right.id))) {
       if (!isWorkTask(row) || !isOpen(row.work.intent)) continue;

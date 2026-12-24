@@ -2,7 +2,8 @@
  * The spec's yes and a topic's word through the REAL Asks (a real `asks.sqlite` on a real worker thread, the real `TopicsService`
  * and `TopicFieldsService`, the real answers feed): no substitute port stands in for Asks here. What the reviewers' probes found
  * (the owner's answer to the topic question could never be saved; a second task on the same unanswered topic could not raise its
- * yes; a replayed answer stranded Approve and wrote Change twice) is proved on the stores themselves.
+ * yes; a replayed answer stranded Approve and wrote Change twice) is proved on the stores themselves. So are the questions about rounds that
+ * did not start: Asks hands back the item it knows for a key, open or closed.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
@@ -22,11 +23,12 @@ import {
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { entryOfKey } from '../../../daemon/adapters/asks.ts';
+import { RoundsAsks } from '../../../daemon/adapters/rounds-asks.ts';
 import { actorOf } from '../../../daemon/lib/board/service.ts';
 import { NOT_STARTED_BY_ITSELF, startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, PROJECT } from '../../support/board.ts';
-import { workWorld } from '../../support/work.ts';
+import { workTask, workWorld } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 
 const NOW = '2026-12-19T17:00:00.000Z';
@@ -1013,5 +1015,60 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await wiring.service.write(id(72), { markdown: spec() }, OWNER);
     await drain();
     expect(await toldAbout(id(72))).toEqual([]);
+  });
+});
+
+describe('a question about rounds that did not start, through real Asks', () => {
+  const GONE = 'its ferret is gone and cannot go on';
+  const asked = async () => {
+    const { made } = await rigged([]);
+    const asks = new RoundsAsks(boardView());
+    const ask = async (n: number, version: number, why: string, about: 'gone' | 'start') =>
+      await asks.ask({ ...workTask(), id: id(n) }, version, { ferret: 'lead', id: made.id }, why, about);
+    const openOf = async (n: number): Promise<readonly string[]> => [...(await asks.open(id(n)))];
+    return { asks, ask, openOf };
+  };
+
+  test.each([
+    [201, 'the same reason', GONE, 'gone'],
+    [202, 'another reason', 'it may cost more than was agreed', 'start'],
+  ] as const)(
+    'answered with "Got it", it is not handed back for the next one: &F%i, %s',
+    async (n, _when, why, about) => {
+      const { ask, openOf } = await asked();
+      await ask(n, 1, GONE, 'gone');
+      await ask(n, 1, GONE, 'gone');
+      const [first, ...more] = await openOf(n);
+      expect(more).toEqual([]);
+      const read = await topics.readAgenda(first as never, { existing: false });
+      if (read === undefined) throw new Error('no agenda');
+      const reply = { etag: read.etag, reply: { type: 'got-it' } } as const;
+      await topics.answerAgenda('asks', first as never, reply, { ...meta(), by: 'host' });
+      expect(await openOf(n)).toEqual([]);
+      await ask(n, 1, why, about);
+      const [second] = await openOf(n);
+      expect(second).toBeDefined();
+      expect(second).not.toBe(first as string);
+    },
+  );
+
+  test('another reason replaces the open one', async () => {
+    const { ask, openOf } = await asked();
+    await ask(203, 1, GONE, 'gone');
+    const before = await openOf(203);
+    await ask(203, 1, 'it may cost more than was agreed', 'start');
+    expect(await openOf(203)).toHaveLength(1);
+    expect(await openOf(203)).not.toEqual(before);
+  });
+
+  test('one of an older version is found with the task, and closed when it is over', async () => {
+    const { asks, ask, openOf } = await asked();
+    await ask(20, 1, 'w', 'start');
+    await ask(20, 2, 'w', 'start');
+    await ask(204, 1, 'w', 'start');
+    expect(await openOf(20)).toHaveLength(2);
+    await asks.closeOver(async each => each.task === id(20) && each.version === 1);
+    expect(await openOf(20)).toHaveLength(1);
+    expect(await openOf(204)).toHaveLength(1);
   });
 });

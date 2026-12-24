@@ -12,12 +12,17 @@ export const WorkSelfStartSchema = z.strictObject({
   ran: PositiveIntegerSchema.optional(),
   /** The version its stopped lead is resumed for, and when that was written down: before the resume, so whether it came to it is read from Ferrets. */
   leadResumed: z.strictObject({ version: PositiveIntegerSchema, at: InstantSchema }).optional(),
-  /** What the owner picked last when they did not start: for which version, which question about it, and when. */
+  /** Since when a wait with no end of its own holds this version back, and whether the owner was told. */
+  stood: z
+    .strictObject({ version: PositiveIntegerSchema, since: InstantSchema, told: z.literal(true).optional() })
+    .optional(),
+  /** What the owner picked last when they did not start: for which version, which question about it and what it was about, and when. */
   pick: z
     .strictObject({
       version: PositiveIntegerSchema,
       nth: PositiveIntegerSchema,
-      said: z.enum(['go-on', 'leave']),
+      about: z.enum(['lead', 'own', 'gone', 'start']),
+      said: z.enum(['go-on', 'mine', 'leave']),
       at: InstantSchema,
     })
     .optional(),

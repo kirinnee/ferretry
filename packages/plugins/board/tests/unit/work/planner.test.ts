@@ -268,6 +268,26 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
   });
 });
 
+test('with dispatch off, runs that cannot be read stall and resume nothing, and the log says it once', async () => {
+  const down = {
+    dispatching: true,
+    startFerrets: async () => {
+      throw new Error('the runs store is down');
+    },
+  };
+  const r = rig(
+    [named('F1', { kind: 'make' }), named('F2'), named('F3', { stage: 'stalled', resumeTo: 'work' })],
+    { dispatch: 'off', capacity: { defaultProject: { maxRunning: 1 } } },
+    down,
+  );
+  for (let tick = 0; tick < 3; tick += 1) {
+    const report = await r.planner.tick();
+    expect([report.stalled, report.resumed]).toEqual([[], []]);
+  }
+  expect([stageOf(r, 'F1'), stageOf(r, 'F2'), stageOf(r, 'F3')]).toEqual(['work', 'work', 'stalled']);
+  expect(r.warnings.filter(each => each.includes('the runs store is down'))).toHaveLength(1);
+});
+
 describe('over capacity: stalled, not failed', () => {
   const crowded = () => [named('F1'), named('F2'), named('F3')];
 

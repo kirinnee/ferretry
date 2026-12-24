@@ -52,7 +52,7 @@ export interface SpecWiringPorts {
   > &
     Partial<Pick<AsksApiV2, 'tell'>>;
   /** Whether the board itself starts THIS task on this yes: its lead is then not asked to do what is started without it. Absent: the lead goes on. */
-  readonly goesOn?: (task: Task) => GoesOn;
+  readonly goesOn?: (task: Task) => GoesOn | Promise<GoesOn>;
   /** A note on a task by the board, once per `requestId`: where the owner's word is written when no lead can be told. */
   readonly note?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   /** A project's name, for the title of its standing approvals topic (its id when none is known). */
@@ -120,7 +120,7 @@ export function specWiring(wiring: SpecWiringPorts) {
    * or an Asks that cannot tell, is never silent: the word is noted on the task, where the page already says to write the lead a line.
    */
   const told = async (event: SpecTold): Promise<void> => {
-    const line = leadLine(event, wiring.goesOn?.(event.task) ?? 'lead');
+    const line = leadLine(event, (await wiring.goesOn?.(event.task)) ?? 'lead');
     const lead = event.task.owner;
     const tell = wiring.asks.tell;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {

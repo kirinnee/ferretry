@@ -1,10 +1,16 @@
 /**
  * The owner's pick on a question about rounds that did not start. As with a spec's yes, the hook only CHECKS (it runs before the answer is recorded) and
- * the committed answer writes. "Go on" starts ferrets, so it counts only from a device that may; "Leave it" starts nothing and is taken from any.
+ * the committed answer writes. "Go on" starts ferrets, so it counts only from a device that may; the others start nothing and are taken from any.
  */
 import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
 import { BoardUnavailableError } from './lib/board/index.ts';
-import { parseRoundsEntry, ROUNDS_GO_ON, ROUNDS_LEAVE, type RoundsPicks } from './lib/work/rounds-choice.ts';
+import {
+  parseRoundsEntry,
+  ROUNDS_GO_ON,
+  ROUNDS_LEAVE,
+  ROUNDS_MINE,
+  type RoundsPicks,
+} from './lib/work/rounds-choice.ts';
 import { ownerOf, type SpecApplied } from './spec-wiring.ts';
 
 const refused = (words: string, kind: 'gone' | 'transient' | 'final'): SpecApplied => ({ refused: words, kind });
@@ -28,7 +34,7 @@ export const roundsAnswers =
     if (answer.answer.effect !== 'choose') return 'applied';
     if (!isOwner(answer.by)) return refused('only the owner says whether its rounds go on', 'final');
     const said = answer.answer.choice;
-    if (said !== ROUNDS_GO_ON && said !== ROUNDS_LEAVE)
+    if (said !== ROUNDS_GO_ON && said !== ROUNDS_MINE && said !== ROUNDS_LEAVE)
       return refused('that is not one of the answers this question offers', 'final');
     const no = said === ROUNDS_GO_ON ? mayNot(answer) : undefined;
     if (no !== undefined) return refused(no, 'final');
