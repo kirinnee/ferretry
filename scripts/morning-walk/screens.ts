@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { cpus, loadavg, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
   APP as PRODUCTION_APP,
@@ -246,6 +246,30 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
       90_000,
       2000,
     );
+    if (fresh === undefined) {
+      // THE HELPER DID NOT START: what the machine knew at that moment (dominik's (D) list)
+      const dump = async (what: string, args: string[]): Promise<void> => {
+        const r = await rig.fy(m, args);
+        rig.log(`DIAG ${what}: exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 900)}`);
+      };
+      await dump('fy ps', ['ps']);
+      await dump('fy queue lead', ['queue', lead]);
+      await dump('fy status lead', ['status', lead]);
+      rig.log(
+        `DIAG load average (1/5/15 min): ${loadavg()
+          .map(n => n.toFixed(2))
+          .join(' ')}; cpus ${String(cpus().length)}`,
+      );
+      rig.log(
+        `DIAG ferrets listed: ${JSON.stringify((await rig.ferrets(m)).map(x => ({ id: x.id, name: x.name, state: x.state, parent: x.parent })))}`,
+      );
+      try {
+        const tail = readFileSync(m.logFile, 'utf8').split('\n').slice(-40).join(' | ');
+        rig.log(`DIAG daemon log tail: ${tail.slice(-1800)}`);
+      } catch {
+        rig.log('DIAG daemon log tail: unreadable');
+      }
+    }
     return fresh;
   };
   w.helperA = await make('helper-a');
