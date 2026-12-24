@@ -24,13 +24,6 @@ test('(b) any maxMinersPerRun and any gap start the very same four miners', asyn
   expect(loose).toEqual(tight);
 });
 
-test('enabled and intervalMinutes are named too: only the status view reads them, nothing mines by itself', () => {
-  const said = JSON.stringify(LESSONS_FILE.notes?.({ enabled: false, intervalMinutes: 5 }));
-  expect(said).toContain('whether lesson mining runs by itself (enabled)');
-  expect(said).toContain('the minutes between lesson runs (intervalMinutes)');
-  expect(LESSONS_FILE.notes?.({ enabled: true, intervalMinutes: 60 })).toEqual([]);
-});
-
 test('the file warns once, naming only the keys that are not at their default', () => {
   const both = LESSONS_FILE.notes?.({ maxMinersPerRun: 5, minSpawnGapMinutes: 0, batchSize: 3 }) ?? [];
   expect(both).toHaveLength(1);

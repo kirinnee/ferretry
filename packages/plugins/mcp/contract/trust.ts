@@ -22,13 +22,14 @@ export type McpTrustConfig = z.infer<typeof McpTrustConfigSchema>;
 
 /**
  * The sentence the kernel holds an organization's addition under: what widened, by name (the held list is told apart by it).
- * It says ALL of what the yes does: EVERY repository of the organization (every repository whose GitHub remote is under it, now or
- * later) may run the servers approved in any of its
- * siblings AND load its own skills, agents and commands into Claude ferrets (a command can run shell lines, a skill can allow
- * tools without asking), because "covered by an approval" is "trusted" for both.
+ * It says ALL of what the yes does: EVERY FOLDER whose GitHub remote names the organization, now or later (the remote is read as
+ * written in the folder, never checked against GitHub: a ferret can write one with a single git command, which is why the sentence
+ * says "folder" and not "repository"), may run the servers approved in one of them AND load its own skills, agents and commands into
+ * Claude ferrets (a command can run shell lines, a skill can allow tools without asking), because "covered by an approval" is
+ * "trusted" for both.
  */
 export const orgLoosening = (org: string): string =>
-  `every repository of the GitHub organization ${org}, now and later, may run the MCP servers approved in one of them and load its own skills, agents and commands into Claude ferrets`;
+  `every folder whose GitHub remote names the organization ${org}, now and later, may run the MCP servers approved in one of them and load its own skills, agents and commands into Claude ferrets`;
 
 /**
  * The sentence an addition was held under BEFORE it said all of this. A change that was already waiting when a build with the

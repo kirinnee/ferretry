@@ -174,8 +174,8 @@ describe('fy config confirm <file> at a terminal: shows first, asks, No is the d
       // The etag that was SENT is the one that was PRINTED, before the question.
       const sent = t.daemon.posts()[0]?.etag as string;
       should(t.io.stdout().indexOf(sent)).be.above(-1);
-      should(t.io.stdout().indexOf(sent)).be.below(t.io.stdout().indexOf('It is in effect now'));
-      should(t.io.stdout()).containEql('It is in effect now');
+      should(t.io.stdout().indexOf(sent)).be.below(t.io.stdout().indexOf('It is saved'));
+      should(t.io.stdout()).containEql('It is saved; what it names');
     });
   }
 
@@ -292,14 +292,14 @@ describe('a held REMOVAL: every removal has the etag "absent", so the sentences 
     'usage.yaml': { removal: true, etag: 'absent', changes },
   });
 
-  it('says it was REMOVED, that everything goes back to its defaults, and asks to go back to the defaults', async () => {
+  it('says it was REMOVED, that its defaults apply or it is gone, and asks to confirm the removal', async () => {
     const t = rig(REMOVED('login "a"\'s daily hard limit is removed'), { answers: ['n'] });
     await runFy(['config', 'confirm', 'usage.yaml'], t.world);
     should(t.io.stdout()).containEql(
-      'usage.yaml was REMOVED. Confirming that puts everything in it back to its defaults. That loosens this:',
+      'usage.yaml was REMOVED. Confirming that takes it away: where the file has defaults they apply, and where it has none it is gone. That loosens this:',
     );
     should(t.io.stdout()).not.containEql('Read it:');
-    should(t.asked).eql(['Go back to the defaults? [y/N]']);
+    should(t.asked).eql(['Confirm the removal? [y/N]']);
   });
 
   it('THE REMOVAL ATTACK: one sentence shown, three waiting after the yes (same etag "absent"): nothing is confirmed', async () => {
@@ -340,11 +340,11 @@ describe('a removal whose etag is "absent:<digest>" (a real etag) keeps its word
     'usage.yaml': { removal: true, etag: DIGESTED, changes: ['one'] },
   });
 
-  it('is said as a removal, and the question is "Go back to the defaults?"', async () => {
+  it('is said as a removal, and the question is "Confirm the removal?"', async () => {
     const t = rig(REMOVED(), { answers: ['n'] });
     await runFy(['config', 'confirm', 'usage.yaml'], t.world);
     should(t.io.stdout()).containEql('usage.yaml was REMOVED.');
-    should(t.asked).eql(['Go back to the defaults? [y/N]']);
+    should(t.asked).eql(['Confirm the removal? [y/N]']);
   });
 
   it('--etag with the full "absent:<digest>" confirms it with no terminal; a wrong one is refused', async () => {
@@ -461,5 +461,29 @@ describe('the key paths of 4223, when the answer has them', () => {
     const old = rig({ 'usage.yaml': { etag: ETAG_A, changes: ['a limit goes up'] } }, { answers: ['n'] });
     should(await runFy(['config', 'confirm', 'usage.yaml'], old.world)).not.equal(0);
     should(old.io.stdout()).containEql('a limit goes up');
+  });
+});
+
+describe('fy config confirm <file> shows the same notes as the app card', () => {
+  const NOTE = 'Not in effect yet, so a change does nothing: the minutes between lesson runs (intervalMinutes).';
+
+  it('prints the warning of the waiting file under its sentences, before the question, and no other file’s', async () => {
+    const t = rig(
+      { 'lessons.yaml': { etag: ETAG_A, changes: ['lesson mining may now spend on ferrets'] } },
+      { answers: ['n'] },
+    );
+    t.daemon.issues = [
+      { path: 'lessons.yaml', severity: 'warning', message: NOTE, fix: 'Nothing else needs doing.' },
+      { path: 'voice.yaml', severity: 'warning', message: 'another file’s warning', fix: 'x' },
+      { path: 'lessons.yaml', severity: 'error', message: 'an error is not a note', fix: 'x' },
+    ];
+
+    await runFy(['config', 'confirm', 'lessons.yaml'], t.world);
+
+    const out = t.io.stdout();
+    should(out).containEql(`  note: ${NOTE}`);
+    should(out.indexOf(NOTE)).be.above(out.indexOf('lesson mining may now spend on ferrets'));
+    should(out).not.containEql('another file’s warning');
+    should(out).not.containEql('an error is not a note');
   });
 });

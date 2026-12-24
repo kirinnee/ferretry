@@ -227,10 +227,10 @@ describe('launchFlagsLoosen: only a permission switch the item did not already c
         ],
       ),
     ).toEqual([
-      'the launch flag --sandbox is saved, but the launch drops it, so it changes nothing today',
-      'the launch flag --full-auto is saved, but the launch drops it, so it changes nothing today',
-      'the launch flag -c approval_policy is saved, but the launch drops it, so it changes nothing today',
-      'the launch flag -c sandbox_mode is saved, but the launch drops it, so it changes nothing today',
+      'the launch flag --sandbox is not used: Ferretry drops it at every start',
+      'the launch flag --full-auto is not used: Ferretry drops it at every start',
+      'the launch flag -c approval_policy is not used: Ferretry drops it at every start',
+      'the launch flag -c sandbox_mode is not used: Ferretry drops it at every start',
     ]);
     expect(
       launchFlagsLoosen([], ['--dangerously-bypass-approvals-and-sandbox', '-a', 'never', '-s', 'x']),
@@ -252,12 +252,12 @@ describe('launchFlagsLoosen: only a permission switch the item did not already c
         ],
       ),
     ).toEqual([
-      'the launch flag -s is saved, but the launch drops it, so it changes nothing today',
-      'the launch flag -a is saved, but the launch drops it, so it changes nothing today',
-      'the launch flag --yolo is saved, but the launch drops it, so it changes nothing today',
-      'the launch flag -p is saved, but the launch drops it, so it changes nothing today',
-      'the launch flag -c mcp_servers is saved, but the launch drops it, so it changes nothing today',
-      'the launch flag -c mcp_servers.ferretry.enabled is saved, but the launch drops it, so it changes nothing today',
+      'the launch flag -s is not used: Ferretry drops it at every start',
+      'the launch flag -a is not used: Ferretry drops it at every start',
+      'the launch flag --yolo is not used: Ferretry drops it at every start',
+      'the launch flag -p is not used: Ferretry drops it at every start',
+      'the launch flag -c mcp_servers is not used: Ferretry drops it at every start',
+      'the launch flag -c mcp_servers.ferretry.enabled is not used: Ferretry drops it at every start',
     ]);
     expect(launchFlagsLoosen([], ['--profile=x', '-c', 'profile="x"'])).toHaveLength(2);
   });
@@ -385,9 +385,7 @@ describe('through the real writer', () => {
       call({ tool: 'config.write', path: PATH, text: `${BASE}flags:\n  - --sandbox\n  - danger-full-access\n` }),
       ferret,
     );
-    expect(answer.summary).toContain(
-      'the launch flag --sandbox is saved, but the launch drops it, so it changes nothing today',
-    );
+    expect(answer.summary).toContain('the launch flag --sandbox is not used: Ferretry drops it at every start');
     expect(answer.summary).toContain(`fy config confirm ${PATH}`);
     expect(answer.summary).not.toContain('--confirms');
     expect(inEffect()?.flags).toBeUndefined();

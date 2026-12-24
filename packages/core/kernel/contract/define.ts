@@ -378,13 +378,12 @@ export type LoosensWithRemoval<Shape> = (before: Shape | undefined, after: Shape
  * `undefined`) is a loosening that waits for the owner, never an unjudged edit.
  */
 export function judgeLoosening<Shape>(
-  def: { loosens(before: Shape | undefined, after: Shape | undefined, name?: string): readonly string[] },
+  def: { loosens(before: Shape | undefined, after: Shape | undefined): readonly string[] },
   before: Shape | undefined,
   after: Shape | undefined,
-  name?: string,
 ): readonly string[] {
   try {
-    return def.loosens(before, after, name);
+    return def.loosens(before, after);
   } catch {
     return [
       after === undefined
@@ -448,12 +447,8 @@ interface ConfigBase<Shape> {
   readonly schema: z.ZodType<Shape>;
   /** The grant axis a remote editor needs; Gate applies it to `fy config write` and the app's editor. */
   readonly axis: CapabilityAxis;
-  /**
-   * Method syntax on purpose: bivariant, so a typed `defineConfig` result is a `ConfigDef` (lead decision 4). A collection's rule is
-   * given the item's own NAME as a third argument (a file's has none), so a sentence can say which one it is about; a rule that
-   * does not take it is unchanged.
-   */
-  loosens(before: Shape | undefined, after: Shape | undefined, name?: string): readonly string[];
+  /** Method syntax on purpose: bivariant, so a typed `defineConfig` result is a `ConfigDef` (lead decision 4). */
+  loosens(before: Shape | undefined, after: Shape | undefined): readonly string[];
   /**
    * What an AGENT's write of this file, or a text that arrived on disk and nobody acknowledged (a hand edit, a copied
    * file), is HELD for the owner for, in words; empty when it holds nothing. Asked ONLY for those: the owner's own write
@@ -539,7 +534,7 @@ export function defineConfig<Shape>(spec: {
   readonly itemKind?: ItemKind;
   readonly schema: z.ZodType<Shape>;
   readonly axis: CapabilityAxis;
-  loosens(before: Shape | undefined, after: Shape, name?: string): readonly string[];
+  loosens(before: Shape | undefined, after: Shape): readonly string[];
   heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];

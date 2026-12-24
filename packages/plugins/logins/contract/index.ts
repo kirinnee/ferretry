@@ -413,9 +413,12 @@ export function loginLoosening(
   return marked;
 }
 
-/** The `loosens` of the collection: the kernel gives it the login's own name, so the sentence says which login. */
-export const loginFileLoosens = (before: LoginFile | undefined, after: LoginFile, name?: string): readonly string[] =>
-  loginLoosening(name ?? 'this login', before, after);
+/** The `loosens` of the collection: the kernel tells it WHERE the file stands (`place`, its own name among them), so the sentence says which login. */
+export const loginFileLoosens = (
+  before: LoginFile | undefined,
+  after: LoginFile,
+  place?: { readonly name?: string },
+): readonly string[] => loginLoosening(place?.name ?? 'this login', before, after);
 
 /** `config/logins/<id>.yaml`. `configure`-axis: a remote editor needs `fleet.configure`. */
 export const LOGINS_CONFIG = configDef(

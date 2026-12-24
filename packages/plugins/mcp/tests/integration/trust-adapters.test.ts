@@ -11,6 +11,7 @@ import {
   orgLooseningBefore,
 } from '../../contract/index.ts';
 import { gitRepoFacts } from '../../daemon/adapters/git-repo-facts.ts';
+import { coversOf } from '../../daemon/lib/catalog/trust.ts';
 import { ConfigTrustOrgs } from '../../daemon/adapters/trust-orgs.ts';
 import { repoIdentity } from '../../daemon/lib/catalog/repo-identity.ts';
 import { McpCatalog } from '../../daemon/lib/catalog/service.ts';
@@ -70,6 +71,20 @@ afterAll(async () => {
 });
 
 describe('what git says about a folder', () => {
+  test('FINDING (open, for the owner of the trust rule): a folder with a MADE-UP remote that names a trusted organization is covered by it', async () => {
+    // Nobody checks the remote against GitHub: `git init` and one `git remote add` is all it takes, so the organization's yes reaches
+    // a folder the organization never owned. The held sentence says so ("every folder whose GitHub remote names O").
+    const made = join(scratch, 'made-up');
+    await mkdir(made);
+    await run(['init', '-b', 'main'], made);
+    await run(['remote', 'add', 'origin', 'https://github.com/Example-Org/not-theirs.git'], made);
+
+    const identity = repoIdentity(await gitRepoFacts(spawn, realpath)(made));
+
+    expect(coversOf({}, identity, ['example-org']).map(cover => cover.scope)).toEqual(['org']);
+    expect(coversOf({}, identity, ['acme'])).toEqual([]);
+  });
+
   test('a clone is its common directory, its origin and its branch; a worktree shares the first two', async () => {
     const facts = gitRepoFacts(spawn, realpath);
     const main = await facts(join(scratch, 'app'));
@@ -300,7 +315,7 @@ describe('the organization allowlist through the config port', () => {
 
     expect(orgs.held('third')).toBe(true);
     expect(orgs.held('Third')).toBe(true);
-    expect(orgs.held('liftoff')).toBe(false);
+    expect(orgs.held('acme')).toBe(false);
   });
 
   test('taking an organization out is a write of the narrower list', async () => {

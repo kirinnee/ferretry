@@ -79,7 +79,7 @@ export function projectSettingsLoosens(
   return [
     ...(rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
       ? [
-          'the merge setting of this project goes up (it allows no merge by itself: each merge still needs the judge and a yes or a topic grant)',
+          `merging pull requests of this project goes from ${mergeConsentOf(before)} to ${mergeConsentOf(after)}; each merge still needs its own approval`,
         ]
       : []),
     ...(secureBrowserOf(before) && !secureBrowserOf(after)

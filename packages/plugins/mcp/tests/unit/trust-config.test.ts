@@ -19,8 +19,8 @@ describe('the organization allowlist file', () => {
   });
 
   test('adding an organization is a loosening that waits for the owner; removing one, or changing nothing, is not', () => {
-    expect(mcpTrustLoosens({}, { orgs: ['liftoff'] })).toEqual([
-      'every repository of the GitHub organization liftoff, now and later, may run the MCP servers approved in one of them and load its own skills, agents and commands into Claude ferrets',
+    expect(mcpTrustLoosens({}, { orgs: ['acme'] })).toEqual([
+      'every folder whose GitHub remote names the organization acme, now and later, may run the MCP servers approved in one of them and load its own skills, agents and commands into Claude ferrets',
     ]);
     expect(mcpTrustLoosens({ orgs: ['a'] }, { orgs: ['a', 'B'] })).toHaveLength(1);
     expect(mcpTrustLoosens({ orgs: ['Liftoff'] }, { orgs: ['liftoff'] })).toEqual([]);
@@ -29,10 +29,10 @@ describe('the organization allowlist file', () => {
   });
 
   test('the sentence says ALL the yes does: now and later, the servers AND its own skills, agents and commands', () => {
-    const said = orgLoosening('liftoff');
-    for (const part of ['liftoff', 'now and later', 'MCP servers', 'skills', 'agents', 'commands', 'Claude ferrets'])
+    const said = orgLoosening('acme');
+    for (const part of ['acme', 'now and later', 'MCP servers', 'skills', 'agents', 'commands', 'Claude ferrets'])
       expect(said).toContain(part);
-    expect(orgLoosening('liftoff')).not.toBe(orgLooseningBefore('liftoff'));
+    expect(orgLoosening('acme')).not.toBe(orgLooseningBefore('acme'));
   });
 
   test('is declared by the manifest as a file of its own, never inside config/mcp/ (every file there is one server)', () => {

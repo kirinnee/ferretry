@@ -55,12 +55,7 @@ export function lessonsLoosens(before: LessonsFile | undefined, after: LessonsFi
 const NOT_IN_EFFECT_WORDS = {
   maxMinersPerRun: 'how many lesson miners one run may start (maxMinersPerRun)',
   minSpawnGapMinutes: 'the minutes between two lesson miners (minSpawnGapMinutes)',
-  // Read only by the status view (routes.ts): nothing mines by itself, and a scan a person starts works with it on or off.
-  enabled: 'whether lesson mining runs by itself (enabled)',
-  intervalMinutes: 'the minutes between lesson runs (intervalMinutes)',
 } as const;
-
-const NOT_IN_EFFECT_KEYS = ['maxMinersPerRun', 'minSpawnGapMinutes', 'enabled', 'intervalMinutes'] as const;
 
 /**
  * `lessons.yaml` picks a schedule, the miner's agent and a default; a hand edit that loosens what mining may spend
@@ -71,15 +66,14 @@ export const LESSONS_CONFIG = defineConfig({
   schema: LessonsFileSchema,
   axis: 'configure',
   loosens: lessonsLoosens,
-  // Nothing reads these four (a scan starts one miner per batch and never waits between them, and nothing starts one by itself:
-  // `enabled` and `intervalMinutes` reach only the status view; docs/learning.md), so naming a value that is not the default
-  // promises a limit or a schedule that is not there.
+  // Nothing reads these two (a scan starts one miner per batch and never waits between them; docs/learning.md), so naming a
+  // value that is not the default promises a limit that is not there.
   notes: written => {
-    const file = (written ?? {}) as Partial<Record<(typeof NOT_IN_EFFECT_KEYS)[number], unknown>>;
+    const file = (written ?? {}) as Partial<Record<'maxMinersPerRun' | 'minSpawnGapMinutes', unknown>>;
     return notInEffectYet(
-      NOT_IN_EFFECT_KEYS.filter(key => file[key] !== undefined && file[key] !== DEFAULT_LESSONS_CONFIG[key]).map(
-        key => NOT_IN_EFFECT_WORDS[key],
-      ),
+      (['maxMinersPerRun', 'minSpawnGapMinutes'] as const)
+        .filter(key => file[key] !== undefined && file[key] !== DEFAULT_LESSONS_CONFIG[key])
+        .map(key => NOT_IN_EFFECT_WORDS[key]),
       'What limits a scan today: how many ferrets one run reads (maxFerretsPerRun) and how many go into one batch (batchSize).',
     );
   },
