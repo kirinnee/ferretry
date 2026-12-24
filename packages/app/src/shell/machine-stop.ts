@@ -78,11 +78,14 @@ export interface MachineStop {
 }
 
 /**
- * The repair for a machine on the same version number but an older build. `fy update` cannot do it: with equal versions
- * it answers "already up to date" (`updater.ts` `#refreshDefinition`). The preview installs as the nix profile entry
- * `preview` (`nix profile install …#preview`), which a refreshed upgrade moves to the newest build; then the daemon restarts.
+ * The second way, only for a machine that follows a branch with Nix. `fy update` does it there (it compares revisions),
+ * but an OLDER fy on that machine still answers "already up to date" on equal versions, and this app also talks to such
+ * machines. The page cannot know how the machine was installed, so the line is a CONDITION, never offered as a plain
+ * install's fix. The entry is named as `nix profile list` shows it (it comes from the attribute the machine was
+ * installed with, e.g. `#v5`), never a name fixed here. That route does not check major versions, and says so.
  */
-const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh preview && fy daemon restart';
+const NIX_SECOND_WAY =
+  'If this machine was installed from a branch with Nix and its fy is older (it says it is already up to date), run nix profile upgrade --refresh <the name nix profile list shows>, then fy daemon restart. That older route does not check major versions.';
 
 const the = (machine: string | undefined): string => machine ?? 'that machine';
 
@@ -166,8 +169,9 @@ export function describeStop(facts: StopFacts): MachineStop {
         kind: 'needs-update',
         headline: `Update ${name} to keep using it`,
         why: `This app is newer than ${name}. Run the command below on that machine, then reload here.`,
-        // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
-        command: facts.sameVersion === undefined ? UPDATE_DAEMON_COMMAND : UPDATE_SAME_VERSION_COMMAND,
+        command: UPDATE_DAEMON_COMMAND,
+        // On one version number an older fy says "already up to date": the build stamp is what showed it is older.
+        ...(facts.sameVersion === undefined ? {} : { next: NIX_SECOND_WAY }),
         primary: { action: 'reload', label: 'Reload' },
         reference: buildReference(facts.detail),
       };
@@ -184,8 +188,9 @@ export function describeStop(facts: StopFacts): MachineStop {
         return {
           kind: 'needs-reload',
           headline: `This app and ${name} are different builds`,
-          why: `Both say version ${facts.sameVersion}, so the app cannot tell which one is older. Reload once to get the newest app. If this page comes back, ${name} is the older one: run the command below on it, then reload here. (\`fy update\` would say it is already up to date, because the version number is the same. If \`nix profile list\` shows the Ferretry entry under another name than "preview", use that name.)`,
-          command: UPDATE_SAME_VERSION_COMMAND,
+          why: `Both say version ${facts.sameVersion}, so the app cannot tell which one is older. Reload once to get the newest app. If this page comes back, ${name} is the older one: run the command below on it, then reload here.`,
+          next: NIX_SECOND_WAY,
+          command: UPDATE_DAEMON_COMMAND,
           primary: { action: 'reload', label: 'Reload' },
           reference: buildReference(facts.detail),
         };

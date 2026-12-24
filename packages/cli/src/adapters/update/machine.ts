@@ -1,8 +1,11 @@
 /** Production composition copied from today's bin/program.ts: package managers, verified releases and lifecycle. */
+import { realpathSync } from 'node:fs';
+import { readlink, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { z } from 'zod';
 import { createInterface } from 'node:readline/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { DAEMON_RELEASE_KEYS } from '@ferretry/plugin-updates/contract';
+import { DAEMON_RELEASE_KEYS, storePathHops, symlinkHops } from '@ferretry/plugin-updates/contract';
 import { resolveDaemonBinaryPath } from '../../lib/daemon/binary.ts';
 import { resolveDaemonLayout } from '../../lib/daemon/layout.ts';
 import type { IStateHomeClaimPort } from '../../lib/daemon/ports.ts';
@@ -10,6 +13,7 @@ import { DirectSupervisor, LaunchdSupervisor, SystemdSupervisor } from '../../li
 import type { Environment } from '../../lib/credential.ts';
 import { daemonRunPath, explicitHome } from '../../lib/home.ts';
 import { parseDaemonRun, resolveDaemonUrl } from '../../lib/address.ts';
+import { programRoot } from '../../lib/update/branch-follow.ts';
 import { UpdateLifecycle } from '../../lib/update/lifecycle.ts';
 import type { IDaemonUpdateViewPort } from '../../lib/update/ports.ts';
 import { NixProfileSwitch } from '../../lib/update/profile-switch.ts';
@@ -30,6 +34,9 @@ import { GitHubLatestRelease } from './latest-release.ts';
 import { CommandPackageManagers } from './package-managers.ts';
 import { StandaloneRelease } from './standalone-release.ts';
 import { verifyIsolatedDaemon } from './isolated-probe.ts';
+
+/** What `GET /v1/health` says of the build: the commit time it was built from. */
+const BuildSchema = z.object({ build: z.number().int().nonnegative() }).strip();
 
 export interface UpdateMachineInputs {
   readonly environment: Environment;
@@ -113,6 +120,23 @@ export function buildUpdateMachine(
       : layout.manager === 'launchd'
         ? new LaunchdSupervisor(layout, processes, files, claims)
         : undefined;
+  // Always this home's own listener, as the kernel recorded it. FY_URL may name a forwarded or remote daemon.
+  const ownUrl = async (): Promise<string> =>
+    resolveDaemonUrl(
+      '',
+      parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
+      await readHomePort(inputs.home),
+      explicitHome(environment, inputs.home, inputs.clientName),
+    );
+  const ownHealth = async () => {
+    try {
+      const response = await fetch(`${await ownUrl()}/healthz`, { signal: AbortSignal.timeout(3_000) });
+      if (!response.ok) return undefined;
+      return ServingSchema.parse(await response.json());
+    } catch {
+      return undefined;
+    }
+  };
   const lifecycle = new UpdateLifecycle({
     layout,
     service,
@@ -133,18 +157,40 @@ export function buildUpdateMachine(
     executable,
     verifyIsolated: (path, version, timeoutMs) =>
       verifyIsolatedDaemon(path, version, timeoutMs, environment.PATH ?? ''),
-    health: async () => {
+    health: ownHealth,
+    // The program a path resolves into, and the one the serving process runs (Linux only: `/proc/<pid>/exe`).
+    program: path => {
       try {
-        // Always this home's own listener, as the kernel recorded it. FY_URL may name a forwarded or remote daemon.
-        const url = resolveDaemonUrl(
-          '',
-          parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
-          await readHomePort(inputs.home),
-          explicitHome(environment, inputs.home, inputs.clientName),
-        );
-        const response = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(3_000) });
+        return programRoot(realpathSync(path));
+      } catch {
+        return undefined;
+      }
+    },
+    readsPrograms: (inputs.platform ?? process.platform) === 'linux',
+    // The chain the launched path leads through, as `fy daemon status` reads it (the same two helpers).
+    launched: async path => {
+      try {
+        const hops = await symlinkHops(path, file => readlink(file).catch(() => undefined));
+        return [await realpath(path), ...storePathHops(hops)];
+      } catch {
+        return [];
+      }
+    },
+    servingProgram: async () => {
+      if ((inputs.platform ?? process.platform) !== 'linux') return undefined;
+      try {
+        const serving = await ownHealth();
+        return serving === undefined ? undefined : programRoot(await readlink(`/proc/${String(serving.pid)}/exe`));
+      } catch {
+        return undefined;
+      }
+    },
+    // `/healthz` does not say it; `GET /v1/health` does (the commit time of the build). Asked only when a branch update needs it.
+    build: async () => {
+      try {
+        const response = await fetch(`${await ownUrl()}/v1/health`, { signal: AbortSignal.timeout(3_000) });
         if (!response.ok) return undefined;
-        return ServingSchema.parse(await response.json());
+        return BuildSchema.parse(await response.json()).build;
       } catch {
         return undefined;
       }
@@ -155,7 +201,9 @@ export function buildUpdateMachine(
     homeDirectory: userHome,
     platform: inputs.platform ?? process.platform,
   });
-  const packages = new CommandPackageManagers((argv, onLine) => processes.runStreaming(argv, onLine));
+  const packages = new CommandPackageManagers((argv, onLine) => processes.runStreaming(argv, onLine), {
+    homeDirectory: userHome,
+  });
   return {
     deps: {
       home: inputs.home,

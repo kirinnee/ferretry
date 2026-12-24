@@ -12,6 +12,9 @@ import type {
   IUpdateLifecyclePort,
   LatestReleaseAnswer,
   LockedNixTarget,
+  NixBranchFollow,
+  NixBranchMove,
+  NixGeneration,
   PackageVersion,
   StagedRelease,
   StandaloneRefusal,
@@ -104,6 +107,28 @@ export class FakeHost {
   /** What the next restart serves instead of the installed version, once. */
   serveOnce: Array<string | undefined> = [];
   restartFailures = 0;
+  /** The serving process: every restart that really starts a daemon gives it a new one. */
+  pid = 100;
+  /** A restart that leaves the old process serving, as a daemon that never stopped does. */
+  restartKeepsProcess = false;
+  /** The commit time the serving daemon says it was built from; `undefined` when it does not say. */
+  runningBuild: number | undefined;
+  /** The commit time of the executable the definition now names: what the next restart serves. */
+  installedBuild: number | undefined;
+  /** The program (store package) the definition's executable resolves into; `undefined` where it cannot be read (macOS). */
+  installedProgram: string | undefined;
+  /** The program the serving process runs; `undefined` where it cannot be read. */
+  runningProgram: string | undefined;
+  /** A restart that brings up another program than the installed one (a daemon started from elsewhere). */
+  restartProgram: string | undefined;
+  /** Whether this host can read the program a serving process runs (Linux); otherwise the weaker build time proves it. */
+  readsPrograms = false;
+  /** The program each executable path resolves into, where it differs from the installed one (a built bundle's `bin/fyd`). */
+  readonly programs = new Map<string, string>();
+  /** The store paths the launched daemon path leads through; `undefined` is just the installed program. */
+  launched: readonly string[] | undefined;
+  /** The serving process's program cannot be read although the host could (`/proc` denied). */
+  programUnreadable = false;
   readonly trail: string[] = [];
 
   constructor(daemonPath: string, version: string, running: boolean) {
@@ -118,7 +143,11 @@ export class FakeHost {
       this.running = undefined;
       throw new Error('fyd started but its process exited during startup');
     }
+    if (this.restartKeepsProcess) return;
+    this.pid += 1;
     this.running = this.serveOnce.length > 0 ? this.serveOnce.shift() : this.versions.get(this.definition);
+    this.runningBuild = this.installedBuild;
+    this.runningProgram = this.restartProgram ?? this.installedProgram;
   }
 }
 
@@ -130,6 +159,31 @@ export class FakePackages implements IPackageManagerPort {
   failures = new Set<string>();
   /** What each command tells an observer, in order, before it finishes. */
   activities: UpdateActivity[] = [];
+  /** What the branch questions were asked, in order; apart from `host.trail`, which is what changed. */
+  readonly asked: string[] = [];
+  /** What `nixFollowed` answers: a branch the element follows, why it cannot be judged, or nothing. */
+  followed: NixBranchFollow | { readonly failure: string } | undefined;
+  /** The newest commit of the followed branch, or why it is not known. */
+  branchHead: string | { readonly failure: string } = 'b'.repeat(40);
+  /** The version the built daemon reports; otherwise the usual source version. `null`: it does not answer `--version`. */
+  branchVersion: string | null | undefined;
+  /** Why the build fails, when it does. */
+  buildFailure: string | undefined;
+  /** The commit time of the judged revision (and of the held one, when that is asked): `undefined` when unreadable. */
+  commitTime: number | undefined = 2_000;
+  /** The program a move installs; `undefined` leaves the program as it was. */
+  moveProgram: string | undefined;
+  /** A move that leaves the old executable named: the restart serves the old build again. */
+  moveKeepsBuild = false;
+  /** What the move says when it fails (the adapter's own sentence), when it does. */
+  moveFailure: string | undefined;
+  /** The generation numbers a move makes. */
+  generation: NixGeneration = { link: `${USER_HOME}/.local/state/nix/profiles/profile`, before: 7, after: 8 };
+  /** The program the build step gives; `undefined` follows `moveProgram`, else a path of the revision. */
+  builtProgram: string | undefined;
+  /** The build the profile held before a move, for the way back. */
+  #priorBuild: number | undefined;
+  #priorProgram: string | undefined;
 
   constructor(
     private readonly host: FakeHost,
@@ -150,6 +204,8 @@ export class FakePackages implements IPackageManagerPort {
   }
 
   #upgrade(): void {
+    this.#priorBuild = this.host.installedBuild;
+    this.#priorProgram = this.host.installedProgram;
     this.#previous = this.host.versions.get(this.daemonPath);
     if (this.upgradeTo !== undefined) this.host.versions.set(this.daemonPath, this.upgradeTo);
   }
@@ -178,6 +234,56 @@ export class FakePackages implements IPackageManagerPort {
     );
   }
 
+  nixFollowed(): Promise<NixBranchFollow | { readonly failure: string } | undefined> {
+    this.asked.push('followed');
+    return Promise.resolve(this.followed);
+  }
+
+  nixBranchHead(): Promise<{ readonly revision: string } | { readonly failure: string }> {
+    this.asked.push('head');
+    return Promise.resolve(typeof this.branchHead === 'string' ? { revision: this.branchHead } : this.branchHead);
+  }
+
+  nixBranchBuild(
+    _follow: NixBranchFollow,
+    revision: string,
+    observer?: UpdateObserver,
+  ): Promise<{ readonly outPath: string } | { readonly failure: string }> {
+    this.asked.push(`build:${revision.slice(0, 1)}`);
+    this.#tell(observer);
+    if (this.buildFailure !== undefined) return Promise.resolve({ failure: this.buildFailure });
+    // The build output is a bundle that links to the program, as on a real machine: two different store paths.
+    const outPath = `/nix/store/${revision.slice(0, 8)}-ferretry-v5`;
+    const built = this.builtProgram ?? this.moveProgram;
+    if (built !== undefined) this.host.programs.set(`${outPath}/bin/fyd`, built);
+    const version =
+      this.branchVersion === undefined ? (this.sourceVersion ?? this.upgradeTo ?? '1.3.0') : this.branchVersion;
+    this.host.versions.set(`${outPath}/bin/fyd`, version ?? undefined);
+    return Promise.resolve({ outPath });
+  }
+
+  nixBranchCommitTime(): Promise<number | undefined> {
+    this.asked.push('time');
+    return Promise.resolve(this.commitTime);
+  }
+
+  nixBranchUpgrade(element: string, _target: LockedNixTarget, observer?: UpdateObserver): Promise<NixBranchMove> {
+    this.#tell(observer);
+    if (this.moveFailure !== undefined) {
+      this.host.trail.push(`nix-branch-upgrade:${element}`);
+      return Promise.resolve({ code: 1, stdout: '', stderr: this.moveFailure });
+    }
+    return this.#ran(`nix-branch-upgrade:${element}`, () => {
+      this.#upgrade();
+      if (!this.moveKeepsBuild) this.host.installedBuild = this.commitTime;
+      if (this.moveProgram !== undefined) this.host.installedProgram = this.moveProgram;
+    }).then(outcome => ({ ...outcome, generation: this.generation }));
+  }
+
+  nixBranchRollback(_generation: NixGeneration): Promise<CommandOutcome> {
+    return this.nixProfileRollback();
+  }
+
   brewUpgrade(cask: string, observer?: UpdateObserver): Promise<CommandOutcome> {
     this.#tell(observer);
     return this.#ran(`brew:${cask}`, () => this.#upgrade());
@@ -193,7 +299,11 @@ export class FakePackages implements IPackageManagerPort {
   }
 
   nixProfileRollback(): Promise<CommandOutcome> {
-    return this.#ran('nix-rollback', () => this.host.versions.set(this.daemonPath, this.#previous));
+    return this.#ran('nix-rollback', () => {
+      this.host.versions.set(this.daemonPath, this.#previous);
+      this.host.installedBuild = this.#priorBuild;
+      this.host.installedProgram = this.#priorProgram;
+    });
   }
 
   nixProfileInstall(flake: string, _observer?: UpdateObserver, _target?: LockedNixTarget): Promise<CommandOutcome> {
@@ -323,8 +433,33 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
     return Promise.resolve(this.stale);
   }
 
-  probe(): Promise<Health | undefined> {
-    return Promise.resolve(this.host.running === undefined ? undefined : health({ version: this.host.running }));
+  servingBuild(): Promise<number | undefined> {
+    return Promise.resolve(this.host.running === undefined ? undefined : this.host.runningBuild);
+  }
+
+  programOf(path: string): string | undefined {
+    return this.host.programs.get(path) ?? (path === this.daemonPath ? this.host.installedProgram : undefined);
+  }
+
+  launchedStorePaths(): Promise<readonly string[]> {
+    const installed = this.host.installedProgram;
+    return Promise.resolve(this.host.launched ?? (installed === undefined ? [] : [installed]));
+  }
+
+  servingProgram(): Promise<string | undefined> {
+    return Promise.resolve(
+      this.host.running === undefined || this.host.programUnreadable ? undefined : this.host.runningProgram,
+    );
+  }
+
+  readsPrograms(): boolean {
+    return this.host.readsPrograms;
+  }
+
+  probe(): Promise<(Health & { readonly pid?: number }) | undefined> {
+    return Promise.resolve(
+      this.host.running === undefined ? undefined : { ...health({ version: this.host.running }), pid: this.host.pid },
+    );
   }
 }
 

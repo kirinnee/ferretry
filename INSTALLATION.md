@@ -365,8 +365,8 @@ nix profile install github:kirinnee/ferretry/rebuild/preview#v5
   The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
 - Do not use plain `github:kirinnee/ferretry` yet: it still links to the version 4 app, which cannot talk to a 5.0 daemon.
 - `#v5` keeps existing: if a tree has no preview app, `#v5` is the production build, so the name `#v5` keeps working.
-- **fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
-- How this machine updates, and how it moves to the main branch later: _the command is not written here yet; it follows from the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
+- **`fy update` (the same as `fy daemon update`) updates an install that follows a branch, by commit:** it asks git for the newest commit, builds it first, moves the entry and restarts the daemon. A version number is not used, because the branch can hold a new build under the same `5.0.0`. See [docs/updating.md](docs/updating.md#the-real-50-by-nix).
+- How this machine moves to the main branch later: _the command is not written here yet; it follows from the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
 
 ## Daemon credential
 

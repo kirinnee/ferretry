@@ -1453,6 +1453,16 @@ describe('DaemonUpdater — --check', () => {
     should(h.reports.written.size).equal(0);
   });
 
+  it('says the newest release is older than yours instead of "up to date" when a newer build runs', async () => {
+    const h = harness('homebrew', {
+      version: '5.0.0',
+      latest: new FakeLatest({ kind: 'found', release: { version: '4.297.4', url: 'https://example.com/v4' } }),
+    });
+    await h.run({ check: true });
+    should(h.out.text).containEql('newest release: 4.297.4, older than yours');
+    should(h.out.text).not.containEql('up to date (latest is');
+  });
+
   it('says up to date, and names a failed check', async () => {
     const h = harness('homebrew', { version: '1.3.0' });
     await h.run({ check: true });

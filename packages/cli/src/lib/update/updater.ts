@@ -31,8 +31,10 @@ import type {
   IStandaloneReleasePort,
   IUpdateLifecyclePort,
   LockedNixTarget,
+  NixBranchFollow,
   StandalonePendingState,
 } from './ports.ts';
+import { revisionReference, shortRevision } from './branch-follow.ts';
 import { isYes, lastLine, lastLines, type NixProfileSwitch } from './profile-switch.ts';
 import { stepObserver } from './step-observer.ts';
 
@@ -105,7 +107,45 @@ interface UpdateIntent {
   readonly artifact?: { readonly version: string; readonly nix?: LockedNixTarget };
   /** When the command began, for the time the finished update reports. */
   readonly startedAt: number;
+  /** Set when the install follows a branch: which one, the revision judged and the revision it held. */
+  readonly branch?: {
+    /**
+     * The program (the store package the built `fyd` resolves into) of the build step's own output, captured BEFORE
+     * the move: the program that must be in the profile and serve after it. Absent only where programs cannot be read.
+     */
+    readonly program?: string;
+    readonly ref: string;
+    readonly revision: string;
+    readonly held: string;
+    /** The commit time of the judged revision: what the new daemon must report as its `build`. */
+    readonly builtAt: number;
+  };
+  /** The process that served before the update, when one did: after a restart it is what tells the new daemon from the old. */
+  readonly priorPid?: number;
+  /** The build that served before the update, when it said: a rolled-back daemon must report it again. */
+  readonly priorBuild?: number;
+  /** The program the profile held BEFORE the move: after a way back, that program must serve again. */
+  readonly priorProgram?: string;
 }
+
+/** What identifies the daemon a restart must bring up: the program (where it can be read), else the build's commit time. */
+interface ServingProof {
+  readonly notPid?: number;
+  readonly program?: string;
+  readonly build?: number;
+}
+
+/** Whether the running daemon was built from the commit the profile holds. */
+type ServingBuild =
+  | { readonly kind: 'current' }
+  | { readonly kind: 'stale'; readonly proof: Pick<ServingProof, 'program' | 'build'> }
+  | { readonly kind: 'unknown'; readonly why: string };
+
+/** What asking a followed branch came to. */
+type BranchJudgement =
+  | { readonly kind: 'same'; readonly follow: NixBranchFollow }
+  | { readonly kind: 'moved'; readonly follow: NixBranchFollow; readonly revision: string }
+  | { readonly kind: 'failed'; readonly reason: string };
 
 /** How one method's upgrade went, and how to undo it. */
 type Applied =
@@ -226,6 +266,30 @@ export class DaemonUpdater {
         throw new DaemonUpdateRefusedError(`cannot tell which version ${daemon.path} is; it did not answer --version`);
       }
       from = current;
+      // An install that FOLLOWS A BRANCH is judged by revision, not by release: the release list is never asked.
+      const followed =
+        method.kind === 'nix-profile' && options.to === undefined
+          ? await this.deps.packages.nixFollowed(
+              releaseFlakeReference(),
+              method.element,
+              await this.deps.lifecycle.launchedStorePaths(daemon.path),
+            )
+          : undefined;
+      if (followed !== undefined) {
+        const base = {
+          daemon,
+          method,
+          plan,
+          current,
+          running: health !== undefined,
+          startedAt,
+          ...(health?.pid === undefined ? {} : { priorPid: health.pid }),
+        };
+        await this.#updateBranch(base, followed, options, version => {
+          target = version;
+        });
+        return;
+      }
       const latest = await this.#latest(options.to, current);
       // What the update would install decides whether this install can verify it (a test build is unsigned).
       const planned = 'release' in latest ? latest.release.version : undefined;
@@ -331,6 +395,297 @@ export class DaemonUpdater {
     return { ...intent, artifact, target: options.to === undefined ? artifact.version : intent.target };
   }
 
+  /**
+   * `fy update` for a nix profile element that follows a branch (`github:<owner>/<repo>/<branch>` or
+   * `git+https://github.com/<owner>/<repo>?ref=<branch>`).
+   *
+   * The newest commit of the branch is asked of git (which also proves the name is a branch) and compared with the
+   * revision the element holds. The same revision is "up to date": but a daemon still running another build (the entry
+   * was moved by hand, or an update stopped before its restart) is restarted, with proof. A different revision is
+   * BUILT first, without touching the profile, and its version read (a newer major is refused as ever, an older major
+   * always); then the usual questions and guards; then the element is moved by one `nix profile upgrade`, which keeps
+   * its branch source and attribute. The restart is proved by a new serving process of the judged build, because the
+   * version number may be the same before and after.
+   */
+  async #updateBranch(
+    base: Omit<UpdateIntent, 'target'>,
+    followed: NixBranchFollow | { readonly failure: string },
+    options: DaemonUpdateOptions,
+    settle: (target: string) => void,
+  ): Promise<void> {
+    const { current, method } = base;
+    const packages = this.deps.packages;
+    settle(current);
+    const judged = await this.#judgeBranch(followed);
+    const serving =
+      judged.kind === 'same' && base.running
+        ? await this.#servingBuild(base.daemon.path, judged.follow, judged.follow.held)
+        : undefined;
+    this.progress.succeed();
+    if (options.check === true) {
+      this.#reportBranchCheck(base, judged, serving, options.json === true);
+      return;
+    }
+    if (judged.kind === 'failed') throw this.#branchRefusal(current, judged.reason);
+    const { follow } = judged;
+    const { ref, held } = follow;
+    if (judged.kind === 'same') {
+      const intent: UpdateIntent = { ...base, target: current };
+      if (serving?.kind === 'stale') {
+        await this.#finish(options, {
+          from: current,
+          target: current,
+          ...(await this.#restartStale(intent, follow, serving.proof, options)),
+        });
+        return;
+      }
+      // What serves could not be proved to be what the profile holds: that is not a success.
+      if (serving?.kind === 'unknown') {
+        await this.#finish(options, {
+          from: current,
+          target: current,
+          outcome: 'failed',
+          message: `${this.deps.daemonName} ${current}: your profile holds ${ref} ${shortRevision(held)}, but ${serving.why}, so it could not be proved that the running daemon is that build; run ${this.deps.clientName} daemon restart`,
+        });
+        return;
+      }
+      const said = `${this.deps.daemonName} ${current} is up to date with ${ref} (${shortRevision(held)})`;
+      await this.#finish(options, {
+        from: current,
+        target: current,
+        ...(await this.#refreshDefinition(intent, options, said)),
+      });
+      return;
+    }
+    // BUILD FIRST: a build that fails, or yields no readable version, changes nothing.
+    const revision = judged.revision;
+    this.progress.start(`Building ${ref} ${shortRevision(revision)}`);
+    // A build never switches the profile or prepares one: those steps are told once, by the move.
+    const buildSteps = stepObserver(this.progress, shortRevision(revision));
+    const built = await packages.nixBranchBuild(follow, revision, activity => {
+      if (activity.phase !== 'preparing' && activity.phase !== 'switching') buildSteps(activity);
+    });
+    if ('failure' in built) throw this.#branchRefusal(current, built.failure);
+    const target = this.deps.lifecycle.versionOf(`${built.outPath}/bin/${this.deps.daemonName}`);
+    if (target === undefined || !VersionSchema.safeParse(target).success)
+      throw this.#branchRefusal(
+        current,
+        `could not read the version of the built ${this.deps.daemonName}; nothing was changed`,
+      );
+    // The program the built `fyd` resolves into: the build output may be a bundle that only links to it, so the
+    // resolved executable is the identity, the same one the profile and /proc are read as.
+    const program = this.deps.lifecycle.programOf(`${built.outPath}/bin/${this.deps.daemonName}`);
+    if (program === undefined && this.deps.lifecycle.readsPrograms())
+      throw this.#branchRefusal(
+        current,
+        `could not resolve the program of the built ${this.deps.daemonName}, so it could not be proved after the restart; nothing was changed`,
+      );
+    const builtAt = await packages.nixBranchCommitTime(follow, revision);
+    if (builtAt === undefined)
+      throw this.#branchRefusal(
+        current,
+        `could not read the commit time of ${shortRevision(revision)}, so the new build could not be proved after the restart; nothing was changed`,
+      );
+    this.progress.succeed();
+    settle(target);
+    if (isNewerMajorVersion(target, current))
+      throw this.#branchRefusal(
+        current,
+        `${ref} now holds ${target}, an older major than the ${current} you run, and this install never moves back to an older major`,
+      );
+    if (options.major !== true && isNewerMajorVersion(current, target))
+      throw new DaemonUpdateRefusedError(this.#majorUpdateMessage(current, target));
+    const locked: LockedNixTarget = {
+      source: follow.source,
+      reference: revisionReference(follow, revision),
+      version: target,
+      profile: follow.profile,
+      branch: {
+        kind: follow.kind,
+        base: follow.base,
+        ref,
+        revision,
+        held,
+        link: follow.link,
+        launched: follow.launched,
+      },
+    };
+    const priorBuild = await this.deps.lifecycle.servingBuild();
+    const priorProgram = this.deps.lifecycle.programOf(base.daemon.path);
+    // A daemon that does not run the program the profile holds would make a way back ambiguous: reconcile first. Where
+    // programs can be read (Linux) one that cannot be read is not proved either.
+    if (base.running && this.deps.lifecycle.readsPrograms()) {
+      const running = await this.deps.lifecycle.servingProgram();
+      if (priorProgram === undefined || running === undefined)
+        throw this.#branchRefusal(
+          current,
+          `could not read which program the running ${this.deps.daemonName} is, so a way back could not be proved; run ${this.deps.clientName} daemon restart, then update again; nothing was changed`,
+        );
+      if (running !== priorProgram)
+        throw this.#branchRefusal(
+          current,
+          `the running ${this.deps.daemonName} is not the program your profile holds now (the profile was changed without a restart); run ${this.deps.clientName} daemon restart first, then update again; nothing was changed`,
+        );
+    }
+    const intent: UpdateIntent = {
+      ...base,
+      target,
+      artifact: { version: target, nix: locked },
+      // The program the BUILD STEP gave, captured before the move: it is never derived again from the profile afterwards.
+      branch: { ref, revision, held, builtAt, ...(program === undefined ? {} : { program }) },
+      ...(priorBuild === undefined ? {} : { priorBuild }),
+      ...(priorProgram === undefined ? {} : { priorProgram }),
+    };
+    if (intent.running) await this.#passMidTurn(options);
+    await this.#ask(
+      `Update ${this.deps.daemonName} to ${ref} ${shortRevision(revision)} (version ${target}, now at ${shortRevision(held)}) via ${describeInstallMethod(method)}?`,
+      options,
+    );
+    const applied = await this.#upgradeStepped(intent, options);
+    const outcome =
+      applied.kind === 'failed'
+        ? ({ outcome: 'failed', message: applied.message } as const)
+        : await this.#prove(intent, applied, options);
+    await this.#finish(options, { from: current, target, ...outcome });
+  }
+
+  #branchRefusal(current: string, reason: string): DaemonUpdateRefusedError {
+    return new DaemonUpdateRefusedError(`${reason}${reason.endsWith('.') ? '' : '.'} Your daemon stays on ${current}.`);
+  }
+
+  /** Ask git for the branch's newest commit, and say whether it is the one the element holds. Reads no VERSION, builds nothing. */
+  async #judgeBranch(followed: NixBranchFollow | { readonly failure: string }): Promise<BranchJudgement> {
+    if ('failure' in followed) return { kind: 'failed', reason: followed.failure };
+    const head = await this.deps.packages.nixBranchHead(followed);
+    if ('failure' in head) return { kind: 'failed', reason: head.failure };
+    if (head.revision === followed.held) return { kind: 'same', follow: followed };
+    return { kind: 'moved', follow: followed, revision: head.revision };
+  }
+
+  /**
+   * Whether the running daemon is the one the profile holds. IDENTITY IS THE PROGRAM: the store package the installed
+   * `fyd` resolves into against the one the serving process runs (Linux: `/proc/<pid>/exe`). Where that cannot be read
+   * (macOS) it falls back to the build's commit time, which is weaker (two commits can share a second, and `#preview` and
+   * `#v5` of one commit share it too). Neither readable: unknown, which is not a success.
+   */
+  async #servingBuild(path: string, follow: NixBranchFollow, revision: string): Promise<ServingBuild> {
+    const installed = this.deps.lifecycle.programOf(path);
+    if (this.deps.lifecycle.readsPrograms()) {
+      // Where programs can be read, a timestamp is never the identity: unreadable is unproved, not "up to date".
+      const running = await this.deps.lifecycle.servingProgram();
+      if (installed === undefined || running === undefined)
+        return {
+          kind: 'unknown',
+          why: `the program that runs (${running === undefined ? 'the serving process' : 'the installed one'}) cannot be read`,
+        };
+      return installed === running ? { kind: 'current' } : { kind: 'stale', proof: { program: installed } };
+    }
+    const builtAt = await this.deps.packages.nixBranchCommitTime(follow, revision);
+    if (builtAt === undefined)
+      return {
+        kind: 'unknown',
+        why: `the program that runs cannot be read and the commit time of ${shortRevision(revision)} cannot either`,
+      };
+    const serving = await this.deps.lifecycle.servingBuild();
+    if (serving === undefined)
+      return {
+        kind: 'unknown',
+        why: 'the program that runs cannot be read and the running daemon does not say which build it is',
+      };
+    return serving === builtAt ? { kind: 'current' } : { kind: 'stale', proof: { build: builtAt } };
+  }
+
+  /** The entry is at the branch's newest commit but another build serves: restart it, after the usual questions, and prove the build. */
+  async #restartStale(
+    intent: UpdateIntent,
+    follow: NixBranchFollow,
+    identity: Pick<ServingProof, 'program' | 'build'>,
+    options: DaemonUpdateOptions,
+  ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
+    const name = this.deps.daemonName;
+    await this.#passMidTurn(options);
+    await this.#ask(
+      `Restart ${name}? Your profile already holds ${follow.ref} ${shortRevision(follow.held)}, but the running ${name} is not that build.`,
+      options,
+    );
+    // Majors both ways before ANY restart: a newer one needs `--major`, an older one is refused whatever is passed.
+    const installed = this.#guardInstalled(intent, intent.daemon.path, options);
+    this.#guardOlderMajor(intent, installed);
+    this.#guardRestart(intent, intent.daemon.path, options);
+    const ferretsKeepRunning = await this.#midTurn();
+    try {
+      await this.deps.lifecycle.restart({ ferretsKeepRunning });
+    } catch (error: unknown) {
+      return { outcome: 'failed', message: `the restart of ${name} failed: ${errorText(error)}` };
+    }
+    const proof: ServingProof = { ...identity, ...(intent.priorPid === undefined ? {} : { notPid: intent.priorPid }) };
+    if (installed === undefined || !(await this.#serves(installed, this.deps.lifecycle, proof)))
+      return {
+        outcome: 'failed',
+        message: `${name} was restarted, but it does not serve ${follow.ref} ${shortRevision(follow.held)} (a new process running that program or build) within ${String(Math.round(this.healthTimeoutMs / 1_000))}s; see ${this.deps.clientName} daemon logs`,
+      };
+    return {
+      outcome: 'succeeded',
+      message: `${name} restarted: it ran another build than ${follow.ref} ${shortRevision(follow.held)}, and now serves that build (version ${installed})`,
+    };
+  }
+
+  #reportBranchCheck(
+    base: Omit<UpdateIntent, 'target'>,
+    judged: BranchJudgement,
+    serving: ServingBuild | undefined,
+    json: boolean,
+  ): void {
+    const { daemon, method, plan, current } = base;
+    const moved = judged.kind === 'moved' ? judged : undefined;
+    const restartNeeded = serving?.kind === 'stale';
+    if (json) {
+      this.deps.out.success(
+        JSON.stringify(
+          {
+            daemon: daemon.path,
+            current,
+            method,
+            plan,
+            latest: null,
+            available: moved !== undefined || restartNeeded,
+            ...(judged.kind === 'failed'
+              ? { failure: judged.reason }
+              : {
+                  branch: {
+                    ref: judged.follow.ref,
+                    held: judged.follow.held,
+                    newest: moved === undefined ? judged.follow.held : moved.revision,
+                    ...(restartNeeded ? { restartNeeded: true } : {}),
+                  },
+                }),
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    const lines = [`${this.deps.daemonName} ${current}, installed via ${describeInstallMethod(method)}`];
+    if (judged.kind === 'failed') lines.push(`latest: unknown (${judged.reason})`);
+    else if (moved === undefined) {
+      lines.push(`up to date with ${judged.follow.ref} (${shortRevision(judged.follow.held)})`);
+      if (serving?.kind === 'stale')
+        lines.push(
+          `the running daemon is not the build your profile holds: ${this.deps.clientName} update restarts it`,
+        );
+      else if (serving?.kind === 'unknown')
+        lines.push(`${serving.why}: if it is not that build, run ${this.deps.clientName} daemon restart`);
+    } else
+      lines.push(
+        `update available: ${judged.follow.ref} moved ${shortRevision(judged.follow.held)} → ${shortRevision(moved.revision)} (its version is read by building it, when you update)`,
+      );
+    // Said only when there is something to do: nothing under "up to date", and a restart is called a restart.
+    if (judged.kind !== 'same') lines.push(...renderPlan(plan, this.deps.clientName));
+    else if (serving?.kind === 'stale') lines.push(`to restart: ${this.deps.clientName} update`);
+    this.deps.out.success(lines.join('\n'));
+  }
+
   #reportCheck(
     daemon: InstalledDaemonBinary,
     method: InstallMethod,
@@ -366,6 +721,8 @@ export class DaemonUpdater {
     else if (current !== undefined && isNewerMajorVersion(current, release.version))
       lines.push(this.#majorUpdateMessage(current, release.version));
     else if (available) lines.push(`update available: ${current} → ${release.version} (${release.url})`);
+    else if (current !== undefined && compareVersions(current, release.version) === 1)
+      lines.push(`newest release: ${release.version}, older than yours`);
     else lines.push(`up to date (latest is ${release.version})`);
     if (unfinished !== undefined) {
       const next =
@@ -471,8 +828,9 @@ export class DaemonUpdater {
   async #refreshDefinition(
     intent: UpdateIntent,
     options: DaemonUpdateOptions,
+    said?: string,
   ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
-    const upToDate = `${this.deps.daemonName} ${intent.current} is already up to date`;
+    const upToDate = said ?? `${this.deps.daemonName} ${intent.current} is already up to date`;
     const stale = await this.deps.lifecycle.staleDefinition();
     if (stale === undefined) return { outcome: 'succeeded', message: upToDate };
     if (!intent.running) {
@@ -563,9 +921,34 @@ export class DaemonUpdater {
         };
       }
       case 'nix-profile': {
+        const nix = intent.artifact?.nix;
+        if (intent.branch !== undefined && nix !== undefined) {
+          const moved = await packages.nixBranchUpgrade(
+            method.element,
+            nix,
+            stepObserver(this.progress, shortRevision(intent.branch.revision)),
+          );
+          const generation = moved.generation;
+          // The adapter's own sentences say what state the profile is in, so no "nothing changed" is added here.
+          if (moved.code !== 0 || generation === undefined)
+            return {
+              kind: 'failed',
+              message: `nix profile upgrade ${method.element} failed: ${lastLines(moved.stderr, 4) ?? `exit ${String(moved.code)}`}`,
+            };
+          return {
+            kind: 'applied',
+            daemonPath: daemon.path,
+            undo: async () => {
+              const back = await packages.nixBranchRollback(generation);
+              return back.code === 0
+                ? undefined
+                : `the profile could not be put back (${lastLine(back.stderr) ?? `exit ${String(back.code)}`}); run nix profile rollback --profile ${generation.link} --to ${String(generation.before)}`;
+            },
+          };
+        }
         const outcome = await packages.nixProfileUpgrade(
           method.element,
-          intent.artifact?.nix,
+          nix,
           stepObserver(this.progress, intent.target),
         );
         if (outcome.code !== 0) {
@@ -632,8 +1015,17 @@ export class DaemonUpdater {
   }
 
   /** Check fresh executable bytes immediately before every restart, including definition repair. */
+  /** An installed daemon of an older major than the one that runs is never started on this home, whatever `--major` says. */
+  #guardOlderMajor(intent: UpdateIntent, installed: string | undefined): void {
+    if (installed !== undefined && isNewerMajorVersion(installed, intent.current))
+      throw new DaemonUpdateRefusedError(
+        `The installed ${this.deps.daemonName} is ${installed}, an older major than the ${intent.current} that runs. No restart ran; ${intent.running ? 'the running daemon was left up' : 'the daemon remains stopped'}. An older major is never started on this home.`,
+      );
+  }
+
   #guardInstalled(intent: UpdateIntent, path: string, options: DaemonUpdateOptions): string | undefined {
     const installed = this.deps.lifecycle.versionOf(path);
+    if (intent.branch !== undefined) this.#guardOlderMajor(intent, installed);
     if (installed !== undefined && options.major !== true && isNewerMajorVersion(intent.current, installed)) {
       // Only v4 has a pinned cask (`${product}@4`); for a later major Homebrew keeps no way back, so name the release.
       const pinned = intent.current.split('.')[0] === '4';
@@ -676,6 +1068,15 @@ export class DaemonUpdater {
       );
     }
     const newer = installed === intent.target ? '' : ` (newer than the ${intent.target} release you were offered)`;
+    const { branch } = intent;
+    // On a branch the version may not change, so the message names the revision instead.
+    const moved =
+      branch === undefined
+        ? `${intent.current} → ${installed}${newer}`
+        : `${branch.ref} ${shortRevision(branch.held)} → ${shortRevision(branch.revision)}, version ${installed}`;
+    // Whether the daemon runs or not, the profile must hold the program that was built before this counts as done.
+    const wrongProgram = this.#builtProgramFailure(intent, applied.daemonPath);
+    if (wrongProgram !== undefined) return await this.#rollBack(intent, applied, wrongProgram, options);
     if (!intent.running) {
       if (intent.method.kind === 'standalone') {
         try {
@@ -688,12 +1089,15 @@ export class DaemonUpdater {
         applied.daemonPath === intent.daemon.path
           ? `start it with ${this.deps.clientName} daemon start`
           : `run ${this.deps.clientName} daemon install from a new shell to point the service at ${applied.daemonPath}`;
-      return await this.#commit(applied, `${name} updated to ${installed}${newer}; it was not running — ${next}`);
+      return await this.#commit(
+        applied,
+        `${name} updated to ${branch === undefined ? `${installed}${newer}` : `${branch.ref} ${shortRevision(branch.revision)} (version ${installed})`}; it was not running — ${next}`,
+      );
     }
     const failure = await this.#restartInto(intent, applied.daemonPath, installed, options);
     if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
-    return await this.#commit(applied, `${name} updated ${intent.current} → ${installed}${newer} in ${took}`);
+    return await this.#commit(applied, `${name} updated ${moved} in ${took}`);
   }
 
   /** A healthy set is kept even if its final record fails. Retry once, including a publish whose directory sync failed. */
@@ -717,12 +1121,23 @@ export class DaemonUpdater {
   }
 
   /** Restart onto the new executable and wait for it to report the target; answers why not. */
+  /** Why the profile does not hold the program that was built, or `undefined` when it does (or no program was proved). */
+  #builtProgramFailure(intent: UpdateIntent, daemonPath: string): string | undefined {
+    const expected = intent.branch?.program;
+    if (expected === undefined || this.deps.lifecycle.programOf(daemonPath) === expected) return undefined;
+    return `the profile does not hold the program that was built (${expected}), so ${this.deps.daemonName} was not started on it`;
+  }
+
   async #restartInto(
     intent: UpdateIntent,
     daemonPath: string,
     installed: string,
     options: DaemonUpdateOptions,
   ): Promise<string | undefined> {
+    // The profile must hold the program that was BUILT before anything restarts: another change to it in between would
+    // otherwise start a different revision of the same version and compare it to itself.
+    const wrong = this.#builtProgramFailure(intent, daemonPath);
+    if (wrong !== undefined) return wrong;
     try {
       if (daemonPath === intent.daemon.path) {
         const ferretsKeepRunning = await this.#midTurn();
@@ -736,18 +1151,42 @@ export class DaemonUpdater {
       if (error instanceof DaemonUpdateRefusedError) throw error;
       return `the new ${this.deps.daemonName} did not start: ${errorText(error)}`;
     }
-    return (await this.#serves(installed))
+    // A branch update may keep the version number, so only a new serving process of the judged build proves the restart.
+    const proof: ServingProof =
+      intent.branch === undefined
+        ? {}
+        : {
+            build: intent.branch.builtAt,
+            ...(intent.branch.program === undefined ? {} : { program: intent.branch.program }),
+            ...(intent.priorPid === undefined ? {} : { notPid: intent.priorPid }),
+          };
+    return (await this.#serves(installed, this.deps.lifecycle, proof))
       ? undefined
-      : `the new ${this.deps.daemonName} did not report ${installed} within ${String(Math.round(this.healthTimeoutMs / 1_000))}s`;
+      : `the new ${this.deps.daemonName} did not report ${installed}${intent.branch === undefined ? '' : ` from a new process built at ${String(intent.branch.builtAt)}`} within ${String(Math.round(this.healthTimeoutMs / 1_000))}s`;
   }
 
-  /** Poll `/healthz` until it reports `version`, or the health deadline passes. */
-  async #serves(version: string, lifecycle = this.deps.lifecycle): Promise<boolean> {
+  /**
+   * Poll `/healthz` until it reports `version`, or the health deadline passes. With `notPid` the answer must also come
+   * from another process than that one, and with `build` the daemon must say it was built at that commit time: the
+   * old daemon may report the very same version.
+   */
+  async #serves(version: string, lifecycle = this.deps.lifecycle, proof: ServingProof = {}): Promise<boolean> {
     const deadline = this.deps.clock.now() + this.healthTimeoutMs;
-    if ((await lifecycle.probe())?.version === version) return true;
+    const serving = async (): Promise<boolean> => {
+      const answer = await lifecycle.probe();
+      if (answer?.version !== version) return false;
+      if (proof.notPid !== undefined && (answer.pid === undefined || answer.pid === proof.notPid)) return false;
+      if (proof.program === undefined && proof.build === undefined) return true;
+      // The program is the identity where it can be read, and there an unreadable one is NOT proved. Elsewhere (no
+      // `/proc`) the build's commit time is the weaker proof.
+      if (lifecycle.readsPrograms())
+        return proof.program !== undefined && (await lifecycle.servingProgram()) === proof.program;
+      return proof.build !== undefined && (await lifecycle.servingBuild()) === proof.build;
+    };
+    if (await serving()) return true;
     this.progress.start(`Waiting for ${this.deps.daemonName} to report ${version}`);
     while (true) {
-      if ((await lifecycle.probe())?.version === version) {
+      if (await serving()) {
         this.progress.succeed();
         return true;
       }
@@ -785,7 +1224,15 @@ export class DaemonUpdater {
         message: `${why}; rolled back, but ${intent.current} did not start: ${errorText(error)}`,
       };
     }
-    if (!(await this.#serves(intent.current))) {
+    // A rolled-back branch daemon must serve the build it served before, not only a version number.
+    const back: ServingProof =
+      intent.branch === undefined
+        ? {}
+        : {
+            ...(intent.priorProgram === undefined ? {} : { program: intent.priorProgram }),
+            ...(intent.priorBuild === undefined ? {} : { build: intent.priorBuild }),
+          };
+    if (!(await this.#serves(intent.current, this.deps.lifecycle, back))) {
       return {
         outcome: 'failed',
         message: `${why}; rolled back, but ${intent.current} is not serving — see ${this.deps.clientName} daemon logs`,
