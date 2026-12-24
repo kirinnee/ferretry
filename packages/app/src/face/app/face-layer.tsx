@@ -3,12 +3,12 @@
  *
  *  - the app's own page below stays mounted (one line in `shell/frame.tsx`); only the Normal look, a way back, or something real
  *    asking takes the face off the screen;
- *  - the CORNER BUTTON is ours, 44 px, the first stop for Tab, and never under the face;
+ *  - the CORNER BUTTON is ours, 44 px, drawn at the end of the body, and never under the face;
  *  - OUR REAL CHAT is laid over the face's hole by Conversation's `face.chat` panel; only left, top, width and height of its
  *    box change, it is never moved in the page, and it does not move while a person types;
  *  - SOMETHING REAL ASKS: the face is hidden (not dimmed) until it is answered;
  *  - the FEED (`face.feed`: Ferrets and Asks) is turned into a level-1 world, at most four a second;
- *  - the way back after a freeze: the mark is set before the frame is mounted and taken away 10 s after its first drawing.
+ *  - the way back after a freeze: the mark is set before the frame is mounted, refreshed while a window lives, and taken away at an orderly goodbye.
  *
  * The frame (`frame-link.tsx`) is the only thing that runs a face's code; this file never sees what it says, only the few
  * calls it makes: open a ferret, close, go to one of our places, a hole's place, an end.
@@ -23,7 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { useRouter } from '../../router/router.tsx';
 import { routeDaemon, useNavTargets } from '../../shell/nav-targets.ts';
 import { useShell } from '../../shell/context.tsx';
@@ -42,7 +42,8 @@ import {
 import { CornerMenu } from './corner-menu.tsx';
 import { type FaceFeedFerret, FaceFeedHub } from './feed.ts';
 import { FaceFrame, type FacePaint, facePaint } from './frame-link.tsx';
-import { ARM_MS, CORNER_ROOM_PX, type ChatShown, chooseChat, clampRect, movesChat, settle } from './hole.ts';
+import { MARK_REFRESH_MS } from './look-store.ts';
+import { ARM_MS, CORNER_ROOM_PX, type ChatShown, chooseChat, clampRect, movesChat, settle, tooSmall } from './hole.ts';
 import {
   dropIfComputerGone,
   lookStore,
@@ -58,10 +59,13 @@ import { isTyping } from './typing.ts';
 import { type FaceView, WorldMaker } from './world.ts';
 import './face-layer.css';
 
-/** The most worlds a second the app hands the frame (the frame caps again). */
+/** The pages the app may open on with the face over them. */
+const OPENS_IN_FACE: ReadonlySet<string> = new Set(['home', 'daemon-home', 'device-settings', 'daemon-settings']);
+
 /** The app follows a moving hole at most this often. */
 const CHAT_FOLLOW_MS = 2_000;
 
+/** The most worlds a second the app hands the frame (the frame caps again). */
 const WORLD_GAP_MS = 250;
 /** Under this width the face is told it is on a phone. */
 const PHONE_WIDTH = 640;
@@ -210,7 +214,19 @@ function FaceStage({
   // visible again. A phone that ends the app in the background therefore asks nothing, and a freeze at any second is found.
   useState(() => lookStore.markStarting());
   useEffect(() => {
-    const goodbye = (): void => lookStore.markEnded();
+    // A window that is late by more than a second in the last five has no orderly goodbye: a reload out of a frozen face keeps the mark.
+    let lateAt = Number.NEGATIVE_INFINITY;
+    let tickAt = Date.now();
+    const beat = setInterval(() => {
+      const now = Date.now();
+      if (document.visibilityState !== 'hidden' && now - tickAt > MARK_REFRESH_MS + 1_000) lateAt = now;
+      tickAt = now;
+      if (document.visibilityState !== 'hidden') lookStore.markStarting();
+    }, MARK_REFRESH_MS);
+    const goodbye = (): void => {
+      if (Date.now() - lateAt < 5_000) return;
+      lookStore.markEnded();
+    };
     const changed = (): void => {
       if (document.visibilityState === 'hidden') lookStore.markEnded();
       else lookStore.markStarting();
@@ -219,6 +235,7 @@ function FaceStage({
     window.addEventListener('pageshow', changed);
     document.addEventListener('visibilitychange', changed);
     return () => {
+      clearInterval(beat);
       window.removeEventListener('pagehide', goodbye);
       window.removeEventListener('pageshow', changed);
       document.removeEventListener('visibilitychange', changed);
@@ -227,13 +244,16 @@ function FaceStage({
   }, []);
 
   // The feed, and the world made from it.
-  const hub = useMemo(() => new FaceFeedHub(), []);
+  // One hub per computer in front: the ferrets of the one before are not shown while the new one has not answered.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `daemon` is the key of the hub.
+  const hub = useMemo(() => new FaceFeedHub(), [daemon]);
   const maker = useMemo(() => new WorldMaker(() => false), []);
   const [, tick] = useState(0);
   useEffect(() => hub.subscribe(() => tick(count => count + 1)), [hub]);
   const snapshot = hub.snapshot();
   const [openKey, setOpenKey] = useState<string | undefined>(undefined);
-  const [away, setAway] = useState(false);
+  // An app opened at an address that is not a home page (a notification, a share link) shows that page: the face does not lie over it.
+  const [away, setAway] = useState(() => !OPENS_IN_FACE.has(router.route.kind));
   const [modal, setModal] = useState(false);
   const asking = modal || snapshot.realAsk;
   // Settings are always in the Normal look; and a step the person took in the app below (a link, a notification, Find) is a step away from the face.
@@ -271,11 +291,11 @@ function FaceStage({
       chooseChat(parts, openKey, id => maker.keyOf(id), { width: view.width, height: view.height, minTop: CORNER_ROOM_PX }),
     [parts, openKey, maker, view],
   );
-  useEffect(() => {
-    if (dismissed !== undefined && (rawChat === undefined || rawChat.key !== dismissed)) setDismissed(undefined);
-  }, [rawChat, dismissed]);
   // A hole that moves is followed at most once in 2 s: in between the chat stays where it is (a face cannot keep it moving).
   const followed = useCoalesced<ChatShown>(rawChat, CHAT_FOLLOW_MS);
+  useEffect(() => {
+    if (dismissed !== undefined && (followed === undefined || followed.key !== dismissed)) setDismissed(undefined);
+  }, [followed, dismissed]);
   const wantedChat: ChatShown = followed !== undefined && followed.key === dismissed ? undefined : followed;
   const settleNow = useCallback(() => {
     typing.current = isTyping(chat.current);
@@ -291,7 +311,19 @@ function FaceStage({
     box.addEventListener('focusin', settleNow);
     box.addEventListener('focusout', settleNow);
     box.addEventListener('input', settleNow);
+    box.addEventListener('change', settleNow);
+    box.addEventListener('click', settleNow);
+    // Speaking, an attachment and a chosen answer say so with a mark inside the chat: a change of one is read too.
+    const marks = new MutationObserver(settleNow);
+    marks.observe(box, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-pressed', 'data-voice-phase', 'data-fy-busy', 'checked'],
+    });
     return () => {
+      marks.disconnect();
+      box.removeEventListener('change', settleNow);
+      box.removeEventListener('click', settleNow);
       box.removeEventListener('focusin', settleNow);
       box.removeEventListener('focusout', settleNow);
       box.removeEventListener('input', settleNow);
@@ -339,7 +371,16 @@ function FaceStage({
   }, [visible]);
 
   // Something real asks.
-  useEffect(() => watchRealAsk(document.body, layer.current, setModal), []);
+  // The window is drawn in the same turn the observer saw it (flushSync), so no press can come between: the layout effect puts the cover up.
+  useEffect(() => {
+    let watching = false;
+    const stop = watchRealAsk(document.body, layer.current, open => {
+      if (watching) flushSync(() => setModal(open));
+      else setModal(open);
+    });
+    watching = true;
+    return stop;
+  }, []);
 
   // The face's own calls. While a person types in the chat, a face cannot move it, open another or close it.
   const onOpen = useCallback(
@@ -489,6 +530,8 @@ function DeadCover({ scope, onPress }: { readonly scope: 'stage' | 'window'; rea
     const keys = (event: KeyboardEvent): void => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       if (event.target instanceof Element && event.target.closest('.fy-face__corner') !== null) return;
+      // A blank typed into a field of ours is not a press: it passes.
+      if (event.key === ' ' && event.target instanceof Element && event.target.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), [contenteditable=""], [contenteditable="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
       onPress();
@@ -574,8 +617,10 @@ function ChatHole({
       ? undefined
       : (() => {
           const inside = clampRect(place.rect, bounds.width, bounds.height, CORNER_ROOM_PX) ?? place.rect;
-          return { left: inside.x, top: inside.y, width: inside.w, height: inside.h };
+          // A held place that the window (a phone turned) cut too small to type in is drawn as the whole stage until the typing ends.
+          return tooSmall(inside) ? undefined : { left: inside.x, top: inside.y, width: inside.w, height: inside.h };
         })();
+  const wholeNow = place !== undefined && (place.kind === 'whole' || style === undefined);
   return (
     <div
       ref={boxRef}
@@ -584,7 +629,7 @@ function ChatHole({
       onKeyDownCapture={swallow}
       onPointerDownCapture={swallow}
       onMouseDownCapture={swallow}
-      data-place={place === undefined ? 'none' : place.kind}
+      data-place={place === undefined ? 'none' : wholeNow ? 'whole' : place.kind}
       data-armed={armed ? '' : undefined}
       // Hidden or not yet armed: dead to every press and every key, not only to the pointer.
       inert={!visible || !armed || place === undefined}
@@ -593,7 +638,7 @@ function ChatHole({
       {place === undefined ? null : (
         <>
           <p className="fy-face__name">{name}</p>
-          {place.kind === 'whole' ? (
+          {wholeNow ? (
             <button type="button" className="fy-face__back" onClick={onBack}>
               Back
             </button>

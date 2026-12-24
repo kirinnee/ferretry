@@ -94,7 +94,9 @@ export const samePlace = (left: ChatShown, right: ChatShown): boolean => {
  * a hole that moved, grew, left or changed ferret changes nothing on screen. Returns the place to draw.
  */
 export function settle(current: ChatShown, wanted: ChatShown, typing: boolean): ChatShown {
-  return typing && current !== undefined ? current : wanted;
+  if (typing && current !== undefined) return current;
+  // What counts as not moved does not move: a drift of 2 px at a time adds up against the place on the screen, and the third pixel is a move.
+  return samePlace(current, wanted) ? current : wanted;
 }
 
 /**

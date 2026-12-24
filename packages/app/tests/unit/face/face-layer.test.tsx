@@ -473,6 +473,76 @@ describe('something real asks', () => {
     expect(layer(page)).toBeNull();
   });
 
+  test('a drift of 2 px at a time adds up against the place on the screen: the third pixel is a move, with a cover', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    await interact(() => frame().onParts?.(parts(1, { x: 42 })));
+    await pass(FOLLOW);
+    expect(chatBox(page).style.left).toBe('40px');
+    expect(cover()).toBeNull();
+    await interact(() => frame().onParts?.(parts(1, { x: 44 })));
+    await pass(FOLLOW);
+    await interact(() => frame().onParts?.(parts(1, { x: 46 })));
+    expect(chatBox(page).style.left).toBe('44px');
+  });
+
+  test('Back on a chat in a game, one second later: no chat comes back by itself', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    await interact(() => frame().onOpen(1));
+    await pass(FOLLOW);
+    expect(chatBox(page).getAttribute('data-place')).toBe('whole');
+    await pass(1_000);
+    await interact(() => must(chatBox(page).querySelector<HTMLButtonElement>('.fy-face__back'), 'Back').click());
+    for (let step = 0; step < 5; step += 1) {
+      await pass(500);
+      expect(chatBox(page).getAttribute('data-place')).toBe('none');
+    }
+  });
+
+  test('a window of the app that opens is drawn over at once, with no timer moved', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    document.body.appendChild(sheet);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(frame().shown).toBe(false);
+    expect(cover()?.getAttribute('data-scope')).toBe('window');
+    sheet.remove();
+  });
+
+  test('a blank typed into a field of ours under the window cover passes', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    const field = document.createElement('textarea');
+    sheet.appendChild(field);
+    await interact(() => document.body.appendChild(sheet));
+    await pass(200);
+    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    await interact(() => field.dispatchEvent(space));
+    expect(space.defaultPrevented).toBe(false);
+    sheet.remove();
+  });
+
+  test('an app opened at an address that is not a home page shows that page, not the face', async () => {
+    lookStore.choose(FACE);
+    const page = await open({ path: '/d/d1/no-such-page' });
+    expect(layer(page)?.getAttribute('data-away')).not.toBeNull();
+    expect(frame().shown).toBe(false);
+  });
+
   test('a hole that moves by a pixel or two does not start the wait again', async () => {
     lookStore.choose(FACE);
     await open();
@@ -656,7 +726,7 @@ describe('the way back', () => {
     expect(layer(first)).not.toBeNull();
     // Killed: the page goes without taking the mark away. The next page starts.
     await view?.unmount();
-    window.localStorage.setItem(STARTING_KEY, String(Date.now()));
+    window.localStorage.setItem(STARTING_KEY, String(Date.now() - 20_000));
     resetStartOfPage();
     seen.mounts = 0;
     const second = await open();

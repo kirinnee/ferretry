@@ -1,5 +1,5 @@
 /**
- * THE CORNER BUTTON (piece 7, 1b, item 3): ours, 44 px, drawn by the app above the frame, the first stop for Tab. It opens
+ * THE CORNER BUTTON (piece 7, 1b, item 3): ours, 44 px, drawn by the app above the frame, the last stop for Tab (it stands at the end of the body). It opens
  * Normal look, Settings, Find, and what needs you with its number. No bar across the top (the owner's wish of Nov 18).
  *
  * While the person is somewhere else in the app (Settings, a place the face sent them to) the first row says "Back to <face>".

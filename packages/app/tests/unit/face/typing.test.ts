@@ -63,3 +63,33 @@ describe('isTyping', () => {
     expect(isTyping(chat('<p>x</p>'), outside)).toBe(false);
   });
 });
+
+describe('speaking, an attachment and a chosen answer count as typing', () => {
+  const chatWith = (html: string): HTMLElement => {
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    document.body.appendChild(box);
+    return box;
+  };
+  test('a dictation that records', () => {
+    const box = chatWith('<button aria-pressed="true">Dictate</button>');
+    expect(isTyping(box, null)).toBe(true);
+    box.remove();
+  });
+  test('a voice mode that is not idle, and one that is', () => {
+    const busy = chatWith('<span data-voice-phase="listening"></span>');
+    expect(isTyping(busy, null)).toBe(true);
+    busy.remove();
+    const idle = chatWith('<span data-voice-phase="idle"></span><button aria-pressed="false">Dictate</button>');
+    expect(isTyping(idle, null)).toBe(false);
+    idle.remove();
+  });
+  test('an attachment or a chosen answer that says so', () => {
+    const attached = chatWith('<div data-fy-busy=""></div>');
+    expect(isTyping(attached, null)).toBe(true);
+    attached.remove();
+    const chosen = chatWith('<input type="checkbox" checked />');
+    expect(isTyping(chosen, null)).toBe(true);
+    chosen.remove();
+  });
+});

@@ -10,8 +10,13 @@ const hasWords = (box: Element): boolean => {
   return (box.textContent ?? '').trim() !== '';
 };
 
+/** Speaking, an attachment waiting and a chosen answer: marks inside the chat that say a person is in the middle of something. */
+const BUSY =
+  '[data-fy-busy], [aria-pressed="true"], [data-voice-phase]:not([data-voice-phase="idle"]), input[type="checkbox"]:checked, input[type="radio"]:checked';
+
 export function isTyping(container: Element | null, active: Element | null = document.activeElement): boolean {
   if (container === null) return false;
+  if (container.querySelector(BUSY) !== null) return true;
   if (active !== null && container.contains(active) && active.matches(EDITABLE)) return true;
   for (const box of container.querySelectorAll(EDITABLE)) {
     if (hasWords(box)) return true;

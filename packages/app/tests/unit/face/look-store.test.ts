@@ -107,7 +107,7 @@ describe('the way back after a freeze: the mark at the start', () => {
     expect(first.decideStart('/app/')).toEqual({ mode: 'face', file: GARDEN });
     first.markStarting();
     // The app is killed here: nothing takes the mark away.
-    clock.now = 2_000;
+    clock.now = 20_000;
     const second = storeAt(storage, clock);
     expect(second.decideStart('/app/')).toEqual({ mode: 'normal', note: 'did-not-end-well' });
     expect(second.active()).toBeUndefined();
@@ -279,5 +279,20 @@ describe('the computer of each file', () => {
     store.undo();
     expect(store.look()?.file).toBe(GARDEN);
     expect(store.computers()).toEqual({ file: 'd1' });
+  });
+});
+
+describe('two windows side by side', () => {
+  test('a mark a living window wrote a moment ago is not blamed; an old one still is', () => {
+    const storage = new FakeStorage();
+    const clock = { now: 100_000 };
+    const first = storeAt(storage, clock);
+    first.choose(GARDEN);
+    first.markStarting();
+    clock.now = 102_000;
+    expect(storeAt(storage, clock).decideStart('/app/')).toEqual({ mode: 'face', file: GARDEN });
+    storage.setItem(STARTING_KEY, String(100_000));
+    clock.now = 120_000;
+    expect(storeAt(storage, clock).decideStart('/app/')).toEqual({ mode: 'normal', note: 'did-not-end-well' });
   });
 });

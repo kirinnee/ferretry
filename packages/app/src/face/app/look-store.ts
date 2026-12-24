@@ -18,8 +18,12 @@ import { readFaceFile } from '../../fy-render/bounds.ts';
 
 /** One key, one JSON document, version in the name. */
 export const LOOK_KEY = 'fy.face.look.v1';
-/** The mark "a face is starting": set before the frame is mounted, taken away 10 s after its first drawing stood. */
+/** The mark "a face is on": set before the frame is mounted and refreshed every 2 s by a living window; taken away at an orderly goodbye. */
 export const STARTING_KEY = 'fy.face.starting.v1';
+/** A mark younger than this was written by a window that is alive: a second window must not blame it. */
+export const MARK_ALIVE_MS = 5_000;
+/** A living window writes the mark again this often. */
+export const MARK_REFRESH_MS = 2_000;
 /** The last three starts of the app with a face on, as instants. */
 export const OPENS_KEY = 'fy.face.opens.v1';
 /** The computer (its id in this device's list) the look was chosen on: the look goes when that computer is no longer paired. */
@@ -218,13 +222,17 @@ export class LookStore {
     this.put(STARTING_KEY, String(this.now()));
   }
 
-  /** Taken away: 10 s after the first drawing stood, or when the face ended and the app said so. */
+  /** Taken away at an orderly goodbye: the Normal look, another look, the page going, the app going to the background. */
   markEnded(): void {
     this.drop(STARTING_KEY);
   }
 
+  /** A mark that was never taken away. One that a living window wrote a moment ago is that window's own: no blame (two windows side by side). */
   private marked(): boolean {
-    return this.get(STARTING_KEY) !== null;
+    const raw = this.get(STARTING_KEY);
+    if (raw === null) return false;
+    const at = Number(raw);
+    return !(Number.isFinite(at) && this.now() - at >= 0 && this.now() - at < MARK_ALIVE_MS);
   }
 
   // The opens ────────────────────────────────────────────────────────────────────────────────────────────────────────
