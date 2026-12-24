@@ -115,7 +115,7 @@ export function MoveToAnotherLogin({
               </fieldset>
             )}
             <Check
-              label="Stop its background jobs if they are in the way (not built yet)"
+              label="Stop its background jobs if they are in the way — not in effect yet"
               detail={
                 moving.forceStopBackground
                   ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. It names them and does not move the ferret while background jobs that block the move are running.'

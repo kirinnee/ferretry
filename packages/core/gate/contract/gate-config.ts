@@ -258,8 +258,10 @@ export const GateConfigFile = defineConfig({
   notes: written => {
     const days = (written as { security?: { memberUnlockDays?: unknown } } | null)?.security?.memberUnlockDays;
     return notInEffectYet(
-      days === undefined || days === MEMBER_UNLOCK_DAYS_DEFAULT ? [] : ['security.memberUnlockDays'],
-      'How long a member unlock lasts is set by memberUnlockDays in registries.yaml.',
+      days === undefined || days === MEMBER_UNLOCK_DAYS_DEFAULT
+        ? []
+        : ['how many days a member unlock lasts (security.memberUnlockDays)'],
+      'The value that counts is memberUnlockDays in registries.yaml.',
     );
   },
 });

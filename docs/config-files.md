@@ -954,8 +954,8 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   reason. The sweep prompt lists every candidate with the reason it was or was not usable. When no
   mover is wired in, the move is refused, never done unchecked.
 - **Background jobs.** The Warden does not stop a ferret's background jobs. While jobs that block the move are running, the move
-  is refused and the notice names them; jobs Ferretry keeps running move along and block nothing. After a move you approved, you
-  approve it again once they have ended; a move the Warden may make by itself is checked again at a later sweep. **Not in effect yet:**
+  is refused and the notice names them; jobs Ferretry keeps running move along and block nothing. If a move you approved was
+  refused because of them, approve it again once they have ended; a move the Warden may make by itself is checked again at a later sweep. **Not in effect yet:**
   `waitMinutes` has no reader, and `forceStopBackground` is read but the part that stops a job is not built, so `true`
   and `false` give the same result (one warning says so when either is not at its default).
 - **How the forced stop is meant to work once it is built** (a declared GAP: today nothing stops a job): the Warden stops only the jobs the ferret started from its own
@@ -1056,9 +1056,9 @@ with a degraded banner when a board, the reports or the sweep could not be read.
 
 ## Settings that are saved but not in effect
 
-A few money and authority keys are accepted and kept but **change nothing yet**. Each file that holds one gets ONE warning
-(`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "These settings are not in effect yet:
-a, b." It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
+A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning
+(`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "Not in effect yet, so a
+change does nothing: how many lesson miners one run may start (maxMinersPerRun)." It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
 key goes on this list only with two proofs: the trace of why it has no effect (no code reads it, or what reads it is wired so that it does nothing), and a
 test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `maxMinersPerRun` and
 `minSpawnGapMinutes`; `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the

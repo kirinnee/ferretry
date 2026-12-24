@@ -397,15 +397,17 @@ export function judgeLoosening<Shape>(
 export type ConfigNote = string | { readonly message: string; readonly fix: string };
 
 /**
- * The ONE warning a file gets for settings it may name but nothing acts on yet ("These settings are not in effect yet: a, b."):
- * one per file, however many keys, and nothing at all when `keys` is empty (a key that stands at its default is not named).
- * `instead` says what does hold, when something does. A def's `notes` returns this after it has PROVED that nobody reads the keys.
+ * The ONE warning a file gets for settings it may name but nothing acts on yet. Each is named in the words the
+ * page and the held change use, its key behind it ("how many lesson miners one run may start (maxMinersPerRun)"), so a reader sees that both
+ * mean the same setting:
+ * one per file, however many settings, and nothing at all when `settings` is empty (one that stands at its default is not named).
+ * `instead` says what does hold, when something does. A def's `notes` returns this after it has PROVED that they have no effect.
  */
-export function notInEffectYet(keys: readonly string[], instead?: string): readonly ConfigNote[] {
-  if (keys.length === 0) return [];
+export function notInEffectYet(settings: readonly string[], instead?: string): readonly ConfigNote[] {
+  if (settings.length === 0) return [];
   return [
     {
-      message: `These settings are not in effect yet: ${keys.join(', ')}.${instead === undefined ? '' : ` ${instead}`}`,
+      message: `Not in effect yet, so a change does nothing: ${settings.join('; ')}.${instead === undefined ? '' : ` ${instead}`}`,
       fix: 'They change nothing today, so do not rely on them. Nothing else needs doing; take them out if you do not want this reminder.',
     },
   ];

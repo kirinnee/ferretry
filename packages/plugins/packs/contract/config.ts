@@ -31,10 +31,12 @@ export const PACKS_CONFIG = defineConfig({
     const file = (written ?? {}) as { decision?: unknown; jev?: { usdPerDay?: unknown } };
     return notInEffectYet(
       [
-        ...(file.decision === undefined || file.decision === DEFAULT_PACK_CONFIG.decision ? [] : ['decision']),
+        ...(file.decision === undefined || file.decision === DEFAULT_PACK_CONFIG.decision
+          ? []
+          : ['who picks the model (decision)']),
         ...(file.jev?.usdPerDay === undefined || file.jev.usdPerDay === DEFAULT_PACK_CONFIG.jev.usdPerDay
           ? []
-          : ['jev.usdPerDay']),
+          : ["Jev's daily cap (jev.usdPerDay)"]),
       ],
       'The ferret that asks still picks the model; `fy recommend` shows it which ones are ready.',
     );

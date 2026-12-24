@@ -309,13 +309,7 @@ function PackPanel({
         </li>
       </SettingGroup>
       {config.decision === 'jev' ? (
-        <NumbersForm
-          config={config}
-          settings={[JEV_CAP]}
-          title="Jev cap (not in effect yet)"
-          busy={busy}
-          onSave={commit}
-        />
+        <NumbersForm config={config} settings={[JEV_CAP]} title="Jev cap" busy={busy} onSave={commit} />
       ) : null}
 
       <NumbersForm config={config} settings={LIMITS} title="Limits" busy={busy} onSave={commit} />
