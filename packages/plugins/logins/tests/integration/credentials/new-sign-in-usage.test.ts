@@ -1,12 +1,12 @@
-import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { ChildHandle, RootsPort } from '@ferretry/kernel/contract';
+import type { ChildHandle, FerretId, RootsPort } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { fixedClock, owner, standInAdmission, testHost } from '@ferretry/kernel/testing';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { LoginChanged, LoginListSchema } from '../../../contract/index.ts';
 import { buildLoginsDaemon } from '../../../daemon/index.ts';
@@ -24,17 +24,6 @@ const homes: string[] = [];
 afterEach(async () => {
   await Promise.all(homes.splice(0).map(home => rm(home, { recursive: true, force: true })));
 });
-
-const admission = standInAdmission(() => owner());
-const gate: typeof admission = {
-  ...admission,
-  admit: input => {
-    const decision = admission.admit(input);
-    return decision.outcome === 'refused'
-      ? decision
-      : { ...decision, standing: { ...decision.standing, governance: {} } as never };
-  },
-};
 
 const jwt = (claims: unknown) => `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`;
 const CLAUDE = {
@@ -72,6 +61,13 @@ async function world(logins: Record<string, unknown>, signsIn?: () => Promise<vo
   const fyHome = await mkdtemp(join(tmpdir(), 'logins-new-usage-'));
   homes.push(fyHome);
   const base = join(fyHome, 'state', 'logins', 'credentials');
+  const userHome = `${fyHome}-person`;
+  homes.push(userHome);
+  await mkdir(userHome, { recursive: true });
+  const putAtHome = async (path: string, value: unknown) => {
+    await mkdir(dirname(join(userHome, path)), { recursive: true, mode: 0o700 });
+    await writeFile(join(userHome, path), JSON.stringify(value), { mode: 0o600 });
+  };
   await mkdir(base, { recursive: true, mode: 0o700 });
   const put = async (path: string, value: unknown) => {
     await mkdir(dirname(join(base, path)), { recursive: true, mode: 0o700 });
@@ -82,6 +78,7 @@ async function world(logins: Record<string, unknown>, signsIn?: () => Promise<vo
     { home: fyHome, plugin: 'logins', worktrees: `${fyHome}-worktrees` },
     ['credentials'],
     () => undefined,
+    { harnessFiles: ['.credentials.json', 'auth.json'], ownerHome: () => userHome },
   );
   const asked: string[] = [];
   let said = 0;
@@ -109,12 +106,15 @@ async function world(logins: Record<string, unknown>, signsIn?: () => Promise<vo
       return daemon.build({ ...context, kernel: { ...context.kernel, roots, workers, spawn } });
     },
   });
+  const clock = fixedClock(instantFromEpochMs(NOW));
+  let standing = ownerStanding('ui');
   const host = await testHost({
+    ownerHome: userHome,
     plugins: [wired],
     fakes: { gate: new FakeGate(), vault: emptyVault() },
     config: { logins },
-    gate,
-    clock: fixedClock(instantFromEpochMs(NOW)),
+    gate: new StandInAdmission(() => standing),
+    clock,
     fetch: url => {
       const answer = ANSWERS[url.pathname];
       if (answer === undefined) return new Response('', { status: 404 });
@@ -135,7 +135,10 @@ async function world(logins: Record<string, unknown>, signsIn?: () => Promise<vo
     LoginListSchema.parse((await host.request('GET', '/v1/logins')).json()).logins.find(login => login.id === id)
       ?.usage;
   const announced = (id: string) => statusWords(host.published).filter(word => word.loginId === id).length;
-  return { host, put, asked, saidBefore: () => said, until, usage, announced };
+  const callAs = (next: typeof standing) => {
+    standing = next;
+  };
+  return { host, clock, callAs, put, putAtHome, asked, saidBefore: () => said, until, usage, announced };
 }
 
 describe('the quota of a new sign-in', () => {
@@ -170,19 +173,148 @@ describe('the quota of a new sign-in', () => {
     }
   });
 
-  test('an empty slot, a login that is switched off and a sign-in shared with the terminal ask nobody', async () => {
+  test('an empty slot and a login that is switched off ask nobody, a sign-in shared with the terminal included', async () => {
     const w = await world({});
     try {
       await w.put('off/.credentials.json', CLAUDE);
+      await w.putAtHome('.claude/.credentials.json', CLAUDE);
       w.host.setConfig('logins', {
         empty: { harness: 'claude-code', store: 'ferretry' },
         off: { harness: 'claude-code', store: 'ferretry', disabled: {} },
-        terminal: { harness: 'claude-code', store: 'host' },
+        terminal: { harness: 'claude-code', store: 'host', disabled: {} },
+        'terminal-codex': { harness: 'codex', store: 'host' },
       });
       await w.host.settle();
       await Bun.sleep(50);
       expect(w.asked).toEqual([]);
       expect([w.announced('empty'), w.announced('off'), w.announced('terminal')]).toEqual([0, 0, 0]);
+    } finally {
+      await w.host.stop();
+    }
+  });
+});
+
+/**
+ * A sign-in shared with the person's terminal: the owner allowed its token for this read only ("Yes, only for that"), when
+ * the login is added and on a person's Check now.
+ */
+describe('what is left on a sign-in shared with the terminal', () => {
+  const HOST = {
+    terminal: { harness: 'claude-code', store: 'host' },
+    'terminal-codex': { harness: 'codex', store: 'host' },
+  };
+  const both = async () => {
+    const w = await world({});
+    await w.putAtHome('.claude/.credentials.json', CLAUDE);
+    await w.putAtHome('.codex/auth.json', CODEX);
+    w.host.setConfig('logins', HOST);
+    await w.until(() => w.announced('terminal') === 1 && w.announced('terminal-codex') === 1, 'both numbers');
+    return w;
+  };
+
+  test('is read once when the login is added, for Claude and for Codex, and nothing but numbers is said', async () => {
+    const w = await both();
+    try {
+      expect(w.asked.toSorted()).toEqual(['/api/oauth/usage', '/backend-api/wham/usage']);
+      expect(await w.usage('terminal')).toMatchObject({ fiveHour: { usedPercent: 42 }, weekly: { usedPercent: 11 } });
+      expect((await w.usage('terminal-codex'))?.fiveHour.usedPercent).toBe(37);
+      const said = JSON.stringify([
+        (await w.host.request('GET', '/v1/logins')).json(),
+        w.host.logs,
+        w.host.published.map(({ event, payload }) => [event, payload]),
+      ]);
+      for (const secret of ['a-TESTONLY', 'r-TESTONLY', CODEX.tokens.access_token, 'fixture-account'])
+        expect(said.includes(secret)).toBe(false);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('is not read again by an open list, by time passing or by an edit: only by a person’s Check now', async () => {
+    const w = await both();
+    try {
+      for (let hour = 0; hour < 24; hour += 1) {
+        await w.usage('terminal');
+        await w.clock.advance(3_600_000);
+      }
+      w.host.setConfig('logins', { ...HOST, terminal: { ...HOST.terminal, label: 'Mine' } });
+      await w.host.settle();
+      await Bun.sleep(50);
+      expect(w.asked).toHaveLength(2);
+
+      // A day later the sign-in has run out (an hour of life in the fixture): Check now sends nothing and renews nothing.
+      expect((await w.host.request('POST', '/v1/logins/terminal/check', { body: {} })).status).toBe(200);
+      expect(w.asked).toHaveLength(2);
+
+      const fresh = { ...CLAUDE.claudeAiOauth, expiresAt: NOW + 48 * 3_600_000 };
+      await w.putAtHome('.claude/.credentials.json', { claudeAiOauth: fresh });
+      // A ferret may call the route, but the owner allowed this for a person's press: refused, and nothing is sent.
+      // The second is a ferret on the machine's own access, which Gate lets through to Logins.
+      const byFerret = ferretStanding('f1' as FerretId);
+      for (const standing of [byFerret, { ...ownerStanding(), actor: byFerret.actor }]) {
+        w.callAs(standing);
+        const refused = await w.host.request('POST', '/v1/logins/terminal/check', { body: {} });
+        expect(refused.status).toBe(409);
+        expect(w.asked).toHaveLength(2);
+      }
+      w.callAs(ownerStanding('ui'));
+
+      const checked = await w.host.request('POST', '/v1/logins/terminal/check', { body: {} });
+      expect(checked.status).toBe(200);
+      expect(w.asked.slice(2)).toEqual(['/api/oauth/usage']);
+      expect(JSON.stringify(checked.json()).includes('TESTONLY')).toBe(false);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('login files that come and go ask once in ten minutes: a ferret can write them', async () => {
+    const w = await both();
+    const quiet = async () => {
+      await w.host.settle();
+      await Bun.sleep(50);
+    };
+    try {
+      for (const id of ['terminal', 'again', 'terminal', 'other', 'terminal']) {
+        w.host.setConfig('logins', {});
+        await quiet();
+        w.host.setConfig('logins', { [id]: HOST.terminal });
+        await quiet();
+      }
+      expect(w.asked).toHaveLength(2);
+
+      // The person is not held back by it.
+      expect((await w.host.request('POST', '/v1/logins/terminal/check', { body: {} })).status).toBe(200);
+      expect(w.asked.slice(2)).toEqual(['/api/oauth/usage']);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('a start of the daemon asks nobody, with the logins already there (so neither does an update)', async () => {
+    const w = await both();
+    const again = await w.host.restart();
+    try {
+      await again.settle();
+      await Bun.sleep(100);
+      const list = LoginListSchema.parse((await again.request('GET', '/v1/logins')).json());
+      expect(list.logins.map(login => String(login.id)).toSorted()).toEqual(['terminal', 'terminal-codex']);
+      expect(w.asked).toHaveLength(2);
+      expect((await again.request('POST', '/v1/logins/terminal/check', { body: {} })).status).toBe(200);
+      expect(w.asked).toHaveLength(3);
+    } finally {
+      await again.stop();
+    }
+  });
+
+  test('a number whose window has reset is not shown any more, so an old "100%" never says the login is at its limit', async () => {
+    const w = await both();
+    try {
+      await w.clock.advance(5 * 3_600_000);
+      expect(await w.usage('terminal')).toMatchObject({ fiveHour: {}, weekly: { usedPercent: 11 } });
+      expect((await w.usage('terminal'))?.fiveHour.usedPercent).toBeUndefined();
+      await w.clock.advance(7 * 24 * 3_600_000);
+      expect((await w.usage('terminal'))?.weekly.usedPercent).toBeUndefined();
     } finally {
       await w.host.stop();
     }

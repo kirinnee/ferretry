@@ -17,6 +17,7 @@ import type { ScriptedHost } from '../../support/browser-network.ts';
 import { DIRECT_ACCEPT_CAP_MS } from '../../../app/lib/keepalive-timing.ts';
 import { cryptoSteps } from '../../support/crypto-steps.ts';
 import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
+import { PEER_HOST, scriptedDialer } from '../../support/scripted-dialer.ts';
 
 const RELAY = { kind: 'relay', url: 'wss://relay.example' };
 const RELAY_HOST = 'relay.example';
@@ -36,6 +37,8 @@ async function away(
     read?: boolean;
     /** Nothing has been asked yet, so nobody knows that the machine is away. */
     unknown?: boolean;
+    /** The browser has WebRTC, and this is what its offers meet. */
+    offers?: () => Promise<Response>;
   } = {},
 ) {
   let now = 1_000;
@@ -62,7 +65,7 @@ async function away(
       sockets.push(socket);
       return socket;
     },
-    (_fx, _network, timers) => {
+    (_fx, network, timers) => {
       const health = new DaemonConnectionHealth(
         {
           now: () => now,
@@ -94,7 +97,9 @@ async function away(
           ponged: (_id, kind) => void booked.figures.add(kind),
           carried: (_id, kind) => void booked.figures.add(kind),
         },
+        ...(options.offers === undefined ? {} : { webrtc: scriptedDialer(network, timers, 'needs-introducer').dialer }),
         introduce: () => async (path: string) => {
+          if (options.offers !== undefined) return await options.offers();
           const answer = await transport.request({ method: 'GET', path });
           return new Response(JSON.stringify(answer.body), { status: answer.status });
         },
@@ -419,6 +424,35 @@ describe('while the machine is away', () => {
     w.r.fx.layer.close();
   });
 
+  test('under Auto a stuck walk that follows another onto the relay does not hold the page there: the next session is on WebRTC', async () => {
+    let machine = false;
+    const w = await away({
+      preference: 'auto',
+      offers: async () => {
+        if (!machine) throw new Error('the connection was lost');
+        return new Response('{}');
+      },
+    });
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    w.hosts[PEER_HOST] = { kind: 'carries', carrier: 'webrtc' };
+    const chat = w.stream('/v1/events');
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    back(w);
+    await w.passes(TURN_LASTS_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    expect(chat.seen).toEqual(['open']);
+    expect(await w.ask()).toBe('200');
+
+    machine = true;
+    const bus = w.stream('/v1/bus');
+    await settle();
+    expect(bus.seen).toEqual(['open']);
+    const choice = w.r.router.choice(w.r.fx.daemonId);
+    expect(choice?.ok === true && choice.method.kind).toBe('webrtc');
+    w.r.fx.layer.close();
+  });
+
   test('sessions that joined a silent race before the outage was known go the way of the one that gets in later', async () => {
     const w = await away({
       preference: 'default',
@@ -581,6 +615,36 @@ describe('while the machine is away', () => {
 
     expect(seen).toHaveLength(1);
     expect(w.health.state(w.r.fx.daemonId)).toMatchObject({ kind: 'reconnecting', cause: 'daemon-unreachable' });
+    w.r.fx.layer.close();
+  });
+
+  test('who waits on a race that hangs goes as soon as another walk found the winner, absence or not', async () => {
+    const w = await away({
+      preference: 'default',
+      unknown: true,
+      read: false,
+      carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }],
+    });
+    // The tunnel says its first word, which wins a race, and hangs.
+    w.hosts[TUNNEL_HOST] = { kind: 'impostor', answer: () => new Promise<never>(() => undefined) };
+    let answers = (): void => undefined;
+    w.hosts[RELAY_HOST] = {
+      kind: 'carries',
+      carrier: 'relay',
+      when: new Promise<void>(resolve => (answers = resolve)),
+    };
+    const [first, second, third] = ['/v1/events', '/v1/bus', '/v1/draft'].map(path => w.stream(path));
+    await settle();
+    expect(w.dialled).toEqual([TUNNEL_HOST]);
+    w.sockets.at(-1)?.close(1006, '');
+    await settle();
+    // The first goes on to the relay; the second runs a race of its own, and the third waits on that.
+    expect(w.dialled.toSorted()).toEqual([TUNNEL_HOST, TUNNEL_HOST, RELAY_HOST].toSorted());
+    expect(w.health.state(w.r.fx.daemonId).kind).not.toBe('reconnecting');
+    answers();
+    await settle();
+
+    expect([first?.seen, second?.seen, third?.seen]).toEqual([['open'], [], ['open']]);
     w.r.fx.layer.close();
   });
 

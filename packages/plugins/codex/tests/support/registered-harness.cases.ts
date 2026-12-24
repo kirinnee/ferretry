@@ -91,6 +91,7 @@ export function registeredHarnessCases(): void {
         'codex-fast-catalog',
         'codex-pin-refresh',
         'codex-report-hooks-check',
+        'codex-snapshot-sweep',
       ]);
       const catalog = box.jobs.find(job => job.id === 'codex-fast-catalog');
       expect(catalog).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(5) } });
@@ -99,6 +100,10 @@ export function registeredHarnessCases(): void {
       const refresh = box.jobs.find(job => job.id === 'codex-pin-refresh');
       expect(refresh).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(30) } });
       expect(refresh).not.toHaveProperty('lane');
+      // The old shell snapshots of STOPPED ferrets (they may hold a login's key) go once after boot, also off the worker lane.
+      const sweep = box.jobs.find(job => job.id === 'codex-snapshot-sweep');
+      expect(sweep).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(45) } });
+      expect(sweep).not.toHaveProperty('lane');
     });
 
     const hooksCheckOf = (box: ReturnType<typeof fixture>) => {
