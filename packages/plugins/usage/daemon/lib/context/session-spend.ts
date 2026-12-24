@@ -1,5 +1,5 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
-import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index.ts';
+import type { AnalyticsPricingRate, SessionSpend, SessionSpendOptions } from '../../../contract/index.ts';
 import { costOfFolds } from './figures.ts';
 import { type Budget, type FoldReads, HISTORY_NOT_KNOWN } from './fold-reads.ts';
 import type { FerretFold } from './fold-state.ts';
@@ -11,6 +11,10 @@ import type { FerretFold } from './fold-state.ts';
  */
 /** How many reads pass before the roster and the price list are asked again. */
 const DRAIN_REFRESH = 10;
+/** A figure asked for FIRST goes ahead of the others only when it is older than this (see {@link SessionSpendOptions}). */
+const FIRST_AFTER_MS = 30_000;
+/** How long after the money look last asked for a session it still counts as running. */
+const MONEY_LOOK_MS = 60_000;
 export const SPEND_LIMITS = {
   /** Sessions whose figures are kept in memory (the oldest asked for goes first). */
   kept: 2_000,
@@ -64,6 +68,10 @@ interface Entry {
 export class SessionSpendReader {
   readonly #entries = new Map<string, Entry>();
   readonly #queue = new Set<string>();
+  /** Queued sessions that a caller asked for FIRST (see {@link SessionSpendOptions}); read before every other one. */
+  readonly #first = new Set<string>();
+  /** When a caller last asked for a session FIRST: such a session counts as RUNNING whatever the roster says (see `#next`). */
+  readonly #moneyLook = new Map<string, number>();
   #draining = false;
   #reading: { readonly session: string; invalidated: boolean } | undefined;
 
@@ -80,8 +88,16 @@ export class SessionSpendReader {
    * the session is `pending`: figures read before a fresh relaunch are never served as complete, whatever the old recheck
    * deadline said. Left out, entries are served as read.
    */
-  spend(sessions: readonly string[], generations?: ReadonlyMap<string, string>): ReadonlyMap<string, SessionSpend> {
+  spend(
+    sessions: readonly string[],
+    generations?: ReadonlyMap<string, string>,
+    options?: SessionSpendOptions,
+  ): ReadonlyMap<string, SessionSpend> {
     const now = this.deps.nowMs();
+    const asked = options?.first === true;
+    if (asked) for (const session of sessions) this.#moneyLook.set(session, now);
+    if (this.#moneyLook.size > SPEND_LIMITS.kept)
+      for (const [session, at] of this.#moneyLook) if (now - at > MONEY_LOOK_MS) this.#moneyLook.delete(session);
     const out = new Map<string, SessionSpend>();
     for (const session of sessions) {
       if (out.has(session)) continue;
@@ -94,7 +110,7 @@ export class SessionSpendReader {
         entry = undefined;
       }
       if (entry === undefined) {
-        const queued = this.#enqueue(session);
+        const queued = this.#enqueue(session, asked);
         out.set(session, {
           status: 'pending',
           note: changed
@@ -109,8 +125,15 @@ export class SessionSpendReader {
       this.#entries.delete(session);
       this.#entries.set(session, entry);
       out.set(session, entry.spend);
-      const wait = entry.spend.status === 'unreadable' ? SPEND_LIMITS.retryMs : entry.recheckMs;
-      if (now - entry.checkedAt >= wait) this.#enqueue(session);
+      const wait =
+        entry.spend.status === 'unreadable'
+          ? SPEND_LIMITS.retryMs
+          : asked
+            ? Math.min(entry.recheckMs, SPEND_LIMITS.recheckRunningMs)
+            : entry.recheckMs;
+      // First only when the figure is already older than `FIRST_AFTER_MS`: a fresh one stands in the ordinary order, so lists, pages and the
+      // login budgets do not pay for a figure that is still good.
+      if (now - entry.checkedAt >= wait) this.#enqueue(session, asked && now - entry.checkedAt > FIRST_AFTER_MS);
     }
     this.#kick();
     return out;
@@ -163,7 +186,9 @@ export class SessionSpendReader {
     return this.#draining || this.#queue.size > 0;
   }
 
-  #enqueue(session: string): boolean {
+  #enqueue(session: string, first = false): boolean {
+    // Asked for FIRST while it already waits: it moves up, never is lost or queued twice.
+    if (first && (this.#queue.has(session) || this.#queue.size < SPEND_LIMITS.queued)) this.#first.add(session);
     if (this.#queue.has(session)) return true;
     if (this.#queue.size >= SPEND_LIMITS.queued) return false;
     this.#queue.add(session);
@@ -190,8 +215,11 @@ export class SessionSpendReader {
     const oldest = (list: readonly string[]): string =>
       list.reduce((best, each) => (readAt(each) < readAt(best) ? each : best));
     const queued = [...this.#queue];
+    // Every fourth pick is for everybody, so what is asked for first never starves the rest (nor the running ones the stopped).
+    if (picks % 4 === 3) return oldest(queued);
+    const asked = queued.filter(session => this.#first.has(session));
     const live = queued.filter(running);
-    return live.length === 0 || picks % 4 === 3 ? oldest(queued) : oldest(live);
+    return asked.length > 0 ? oldest(asked) : live.length === 0 ? oldest(queued) : oldest(live);
   }
 
   /** Whether the queue was worked to its end; `false` when something unexpected stopped it. */
@@ -211,9 +239,16 @@ export class SessionSpendReader {
         const running = (session: string): boolean =>
           states.get(session) !== undefined && states.get(session) !== 'stopped';
         const session = this.#next(running, picks);
+        // What the money look asks for counts as RUNNING whatever the roster (read only every few picks) says: a member that started
+        // since is never taken for a stopped ferret and left for minutes.
+        const live =
+          running(session) ||
+          this.#first.has(session) ||
+          this.deps.nowMs() - (this.#moneyLook.get(session) ?? Number.NEGATIVE_INFINITY) <= MONEY_LOOK_MS;
         this.#queue.delete(session);
+        this.#first.delete(session);
         picks += 1;
-        await this.#one(session, catalog, running(session));
+        await this.#one(session, catalog, live);
         await this.deps.yieldToLoop();
       }
       return true;
