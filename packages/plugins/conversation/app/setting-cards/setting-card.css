@@ -23,7 +23,7 @@
   flex-wrap: nowrap;
 }
 .fy-setting-head,
-.fy-setting-row,
+.fy-setting-pair,
 .fy-setting-foot {
   align-items: center;
   display: flex;
@@ -65,7 +65,7 @@
   border-top: var(--divider-width) solid var(--fy-border);
   padding-top: 4px;
 }
-.fy-setting-row {
+.fy-setting-pair {
   flex-wrap: nowrap;
 }
 .fy-setting-words {
