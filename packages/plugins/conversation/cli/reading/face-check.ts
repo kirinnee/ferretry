@@ -14,9 +14,11 @@ import {
   FACE_ATTRIBUTES,
   FACE_CSS_AT_RULES,
   FACE_CSS_FUNCTIONS,
+  FACE_ELEMENT_ATTRIBUTES,
   FACE_FORBIDDEN_ELEMENTS,
   FACE_HTML_ELEMENTS,
   FACE_IMAGE_TYPES,
+  FACE_LIMITS,
   FACE_PART_ATTRIBUTES,
   FACE_PRESS_ATTRIBUTES,
   FACE_PRESS_ELEMENTS,
@@ -50,6 +52,7 @@ export const FACE_CHECK_RULES = [
   'no-needs-you',
   'no-press',
   'wide',
+  'cost',
 ] as const;
 export type FaceCheckRule = (typeof FACE_CHECK_RULES)[number];
 
@@ -366,6 +369,10 @@ const ATTRIBUTE_INSTEAD: Readonly<Record<string, string>> = {
 /** A press attribute is checked against its element: `data-open="3"` is for a button or a shape. */
 const PRESS: ReadonlySet<string> = new Set(FACE_PRESS_ATTRIBUTES);
 const PART_ATTRIBUTES: ReadonlySet<string> = new Set(FACE_PART_ATTRIBUTES);
+/** What single elements take beyond the general list: a canvas's size, a picture's bytes, a cell's span. */
+const ELEMENT_ATTRIBUTES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Object.entries(FACE_ELEMENT_ATTRIBUTES).map(([element, names]) => [element, new Set<string>(names)]),
+);
 const IMAGE_SRC = new RegExp(`^data:image/(?:${FACE_IMAGE_TYPES.join('|')});base64,`, 'iu');
 
 const TAG = /<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gu;
@@ -459,6 +466,8 @@ function markupFindings(piece: Piece): FaceFinding[] {
             message: 'tabindex is 0 or -1, nothing else',
           });
         }
+      } else if (ELEMENT_ATTRIBUTES.get(name)?.has(attributeName) === true) {
+        // On the list for this element alone (canvas width, td colspan, progress value): nothing to say.
       } else if (URL_ATTRIBUTES.has(attributeName) && value.trim().toLowerCase().startsWith('url(')) {
         if (!FACE_URL_REFERENCE.test(value.trim())) {
           found.push({
@@ -521,6 +530,10 @@ const FUNCTION_INSTEAD: Readonly<Record<string, string>> = {
 
 const BODY = /\{([^{}]*)\}/gu;
 const CSS_FUNCTION = /(?<![\w-])(?<name>-?[A-Za-z][\w-]*)\(/gu;
+/** Properties a browser paints slowly: the drawer counts a drawing's cost and refuses a heavy one. */
+const COSTLY_PROPERTY = /(?<![\w-])(?<name>box-shadow|mix-blend-mode|backdrop-filter|mask-image|mask|clip-path)\s*:/gu;
+const costSay = (what: string): string =>
+  `${what} is slow to paint. The drawer counts what a drawing costs (at most ${FACE_LIMITS.cost.weight} ms in Safari) and refuses a heavy one. Use a flat colour or a border`;
 const CSS_WIDTH = /(?:^|[;{\s])(?<property>min-width|width)\s*:\s*(?<number>\d+(?:\.\d+)?)px/giu;
 
 /**
@@ -544,6 +557,20 @@ function cssFindings(css: string, first: number, kind: 'block' | 'attribute'): F
       });
     }
   }
+  let depth = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    if (text[at] === '{') depth += 1;
+    else if (text[at] === '}') depth = Math.max(0, depth - 1);
+    if (depth > FACE_LIMITS.cost.rulesInRules && text[at] === '{') {
+      found.push({
+        line: lineOf(text, at, first),
+        level: 'error',
+        rule: 'cost',
+        message: `rules inside rules more than ${FACE_LIMITS.cost.rulesInRules} deep: the drawer refuses it. Write them side by side`,
+      });
+      break;
+    }
+  }
   const bodies: { text: string; offset: number }[] =
     kind === 'attribute'
       ? [{ text, offset: 0 }]
@@ -552,6 +579,20 @@ function cssFindings(css: string, first: number, kind: 'block' | 'attribute'): F
     for (const call of body.text.matchAll(CSS_FUNCTION)) {
       const name = (call.groups as { name: string }).name.toLowerCase();
       const line = lineOf(text, body.offset + (call.index ?? 0), first);
+      if (name === 'blur' || name === 'drop-shadow') {
+        found.push({ line, level: 'warn', rule: 'cost', message: costSay(`${name}()`) });
+      }
+      if (name === 'repeat') {
+        const tracks = Number.parseInt(body.text.slice((call.index ?? 0) + 7).trim(), 10);
+        if (tracks > FACE_LIMITS.cost.tracks) {
+          found.push({
+            line,
+            level: 'error',
+            rule: 'cost',
+            message: `repeat(${tracks}, ...) has more than ${FACE_LIMITS.cost.tracks} tracks, so the drawer refuses it. Use fewer, or a smaller grid`,
+          });
+        }
+      }
       if (name === 'url') {
         const sky = /^\(\s*["']?#/u.test(body.text.slice((call.index ?? 0) + 3));
         found.push({
@@ -571,6 +612,14 @@ function cssFindings(css: string, first: number, kind: 'block' | 'attribute'): F
           message: `${name}() is not on the list, so the value is dropped.${instead === undefined ? ' Use var(), calc(), min(), max(), clamp(), a colour, a gradient, translate, rotate or scale' : ` ${instead[0]?.toUpperCase()}${instead.slice(1)}`}`,
         });
       }
+    }
+    for (const property of body.text.matchAll(COSTLY_PROPERTY)) {
+      found.push({
+        line: lineOf(text, body.offset + (property.index ?? 0), first),
+        level: 'warn',
+        rule: 'cost',
+        message: costSay((property.groups as { name: string }).name),
+      });
     }
     for (const width of body.text.matchAll(CSS_WIDTH)) {
       if (Number.parseFloat((width.groups as { number: string }).number) > 360) {

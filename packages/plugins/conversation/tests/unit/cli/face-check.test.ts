@@ -40,6 +40,7 @@ const CASES: Readonly<Record<FaceCheckRule, string>> = {
   'no-needs-you': face('face(() => \'<main><button data-open="1">x</button></main>\')'),
   'no-press': face("face(() => '<main>needs-you</main>')"),
   wide: face(GOOD, 'main { width: 500px }'),
+  cost: face(GOOD, '.a { filter: blur(8px) }'),
 };
 
 describe('every rule of the face check has a case that names it', () => {
@@ -174,4 +175,54 @@ describe('the starters', () => {
       expect(readFileSync(new URL(name, dir), 'utf8')).not.toMatch(/https?:|\/\/[a-z]|@import/iu);
     });
   }
+});
+
+describe('what a drawing costs', () => {
+  const costLines = (css: string): string[] =>
+    checkFace(face(GOOD, css))
+      .filter(finding => finding.rule === 'cost')
+      .map(finding => `${finding.level}:${finding.line}`);
+
+  test('a blur, a shadow or a mask is a warning with its line, and the sentence says what to use', () => {
+    const found = checkFace(face(GOOD, 'main { color: red }\n.a { box-shadow: 0 0 9px red; filter: blur(4px) }'));
+    const costs = found.filter(finding => finding.rule === 'cost');
+    expect(costs.map(finding => finding.level)).toEqual(['warn', 'warn']);
+    expect(costs[0]?.message).toContain('flat colour');
+  });
+
+  test('flat paint says nothing about cost', () => {
+    expect(costLines('main { color: red; border: 1px solid red; background: linear-gradient(red, blue) }')).toEqual([]);
+  });
+
+  test('repeat() with more tracks than the drawer allows is an error', () => {
+    expect(costLines('main { display: grid; grid-template-columns: repeat(500, 1fr) }')).toEqual([
+      expect.stringMatching(/^error:/u),
+    ]);
+    expect(costLines('main { display: grid; grid-template-columns: repeat(12, 1fr) }')).toEqual([]);
+    expect(costLines('main { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)) }')).toEqual(
+      [],
+    );
+  });
+
+  test('rules inside rules deeper than the limit are an error', () => {
+    expect(
+      costLines(
+        '@media (min-width: 1px) { @supports (display: grid) { @media (min-width: 2px) { a { color: red } } } }',
+      ),
+    ).toEqual([expect.stringMatching(/^error:/u)]);
+    expect(costLines('@media (min-width: 1px) { a { color: red } }')).toEqual([]);
+  });
+});
+
+describe('the attributes of single elements', () => {
+  test('a canvas size, a cell span and a picture own bytes are on the list; an unlisted one is not', () => {
+    const attribute = (markup: string): string[] =>
+      checkFace(face(`face(() => '${markup}<button data-open="1" class="needs-you">x</button>')`, ''))
+        .filter(finding => finding.rule === 'attribute')
+        .map(finding => finding.message);
+    expect(attribute('<canvas width="100" height="50"></canvas>')).toEqual([]);
+    expect(attribute('<table><tr><td colspan="2">a</td></tr></table>')).toEqual([]);
+    expect(attribute('<progress value="3" max="5"></progress>')).toEqual([]);
+    expect(attribute('<div colspan="2"></div>')).not.toEqual([]);
+  });
 });

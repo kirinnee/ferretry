@@ -58,6 +58,7 @@ All types: \`fy render guide face-types\`.
 - No picture from an address, no link, no sound, no text field.
 - Draw with \`div\`, \`span\`, \`button\`, \`table\`, \`canvas\` and SVG shapes. A real chat goes in a hole: \`<fy-part name="chat" ferret="3"></fy-part>\`.
 - A gradient, clip or mask is named in the attribute, \`fill="url(#sky)"\`, never in \`style\` or CSS.
+- A drawing has a cost. Blur, \`drop-shadow\`, \`box-shadow\`, masks, \`clip-path\` and blend modes are slow to paint, and the drawer refuses a drawing that is too heavy: use flat colours and borders. \`fy render check\` warns where.
 
 ## Phone and laptop
 
