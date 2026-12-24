@@ -399,11 +399,16 @@ export function PairingScreen({
               {target.address === undefined ? (
                 // No address means a loopback address seen from another device (never shown). Nothing has been measured yet (the
                 // path is only known once the exchange ran, and it can turn out direct), so the line names the target and claims
-                // neither this device nor a carrier.
-                'Connecting to the machine.'
+                // neither this device nor a carrier. Before the press nothing is connecting, so the line does not say it is.
+                busy ? (
+                  'Connecting to the machine.'
+                ) : (
+                  'You will connect to the machine that made this link.'
+                )
               ) : (
                 <>
-                  Pairing directly with <span className="break-all font-mono font-semibold">{target.address}</span>
+                  {busy ? 'Pairing directly with ' : 'You will connect to '}
+                  <span className="break-all font-mono font-semibold">{target.address}</span>
                 </>
               )}
             </LineWithDetails>
