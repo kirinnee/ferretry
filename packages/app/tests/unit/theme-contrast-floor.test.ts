@@ -52,7 +52,7 @@ const light: Record<string, string> = {
   'bubble-bg': '#f0f0f8',
   'bubble-fg': '#111111',
   'focus-color': '#0b57d0',
-  'accent-soft': '#e8e8fa',
+  'accent-soft': '#ffffff',
   'accent-strong': '#0a3f99',
   faint: '#6b6b6b',
 };
