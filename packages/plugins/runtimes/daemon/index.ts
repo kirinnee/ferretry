@@ -67,11 +67,13 @@ import { profileInstructionParts } from './lib/profile-instructions.ts';
 import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { presetElsewhere, readsAnotherCatalog } from './lib/launch-model.ts';
 import { modelCatalogSourcesOf } from './adapters/model-sources.ts';
+import { FleetManifestUnreadableError } from './lib/manifest-reading.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import { type RepliesSource, repliesCatalog } from './lib/service/replies-catalog.ts';
 import { startableCatalog } from './lib/service/startable-catalog.ts';
 import { assembleServices, unavailableCatalogDeps, unavailableSetupDeps } from './lib/service/assembly.ts';
 import type { FleetCatalogService } from './lib/service/catalog-service.ts';
+import { autoLaunchCheck } from './lib/service/auto-launch-check.ts';
 import { autoResumeAnswer, autoResumeSwitch, readAutoResume } from './lib/service/auto-resume-answer.ts';
 import { runtimeStartAnswer } from './lib/service/runtime-start-answer.ts';
 import { startByLabel } from './lib/service/start-by-label.ts';
@@ -107,7 +109,12 @@ export interface RuntimesAssembly {
     Partial<
       Pick<
         FleetCatalogService,
-        'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'publishMissing' | 'currentRuntimeName'
+        | 'republish'
+        | 'runtimesAfterLoginChange'
+        | 'publishFromFiles'
+        | 'publishMissing'
+        | 'currentRuntimeName'
+        | 'loginRemoved'
       >
     >;
   /** What the tool install now running is doing, per tool (generic harnesses only). Absent: nothing is running. */
@@ -170,6 +177,8 @@ export interface RuntimesAssembly {
    * published again from the configuration (the manifest is derived data). Absent: nothing to repair.
    */
   readonly manifestUnreadable?: () => Promise<boolean>;
+  /** Every plugin has started. `back` is called when a tool nothing could be said of answers again. */
+  readonly everyPluginStarted?: (back: () => void) => void;
   /** Who owns the manifest repair across its running and backoff states; readers ask through it (see {@link RepairOwner}). */
   readonly repair?: RepairOwner;
 }
@@ -336,6 +345,10 @@ export const hostAssembly: RuntimesAssembler = ctx => {
     hostMcp: hostMcpSource(ctx.kernel),
     checkEnvironment: checkEnvironmentSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
     manifestUnreadable: manifestUnreadableProbe(ctx.kernel, publication),
+    everyPluginStarted: back => {
+      publication.pluginBack = back;
+      publication.everyPluginStarted = true;
+    },
     repair,
     probe: () => {
       assembled();
@@ -557,15 +570,16 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           );
         });
       };
-      // For one who does not wait. Asked again while it runs, it is the same one: whoever still misses a runtime asks again.
-      let asked = false;
-      const publishMissingSoon = (): void => {
-        if (asked) return;
-        asked = true;
-        void publishMissing().finally(() => {
-          asked = false;
+      // Asked again while it runs, it is the same one: whoever still misses a runtime asks again.
+      let asked: Promise<void> | undefined;
+      const publishMissingOnce = async (): Promise<void> => {
+        asked ??= publishMissing().finally(() => {
+          asked = undefined;
         });
+        await asked;
       };
+      /** For one who does not wait. */
+      const publishMissingSoon = (): void => void publishMissingOnce();
       for (const def of [RUNTIME_ITEMS, PROFILE_ITEMS, MODEL_SET_ITEMS, RUNTIMES_CONFIG, INSTRUCTION_ITEMS])
         config.watch(def, fromFiles.soon);
       // A manifest the previous version wrote in a shape this one does not read is derived data: rebuilt (the apply keeps
@@ -576,6 +590,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         id: MANIFEST_REPAIR_JOB,
         schedule: { onceAfterStart: true },
         run: async () => {
+          assembly.everyPluginStarted?.(fromFiles.soon);
           // ONE owner across running and backoff: held from here until the manifest reads (a failure THROWS and stays
           // held, so the runner's retry is the only thing that runs the repair again while it is unreadable).
           assembly.repair?.begin();
@@ -693,6 +708,17 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           login,
           harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
         );
+      // A row that is not there yet (its tool came after its login) is published and waited for, a moment at the most.
+      const checkAutoLaunch = autoLaunchCheck({
+        facts: async runtime => await launchFacts.facts(runtime),
+        unreadable: error => error instanceof FleetManifestUnreadableError,
+        publish: publishMissingOnce,
+        repaired: async () => await assembly.repair?.released,
+        after: (ms, then) => ctx.kernel.clock.after(milliseconds(ms), then),
+        log: sentence => {
+          ctx.kernel.log.warn(sentence);
+        },
+      });
       const launchGate = new LaunchGate({
         source: factsByFormerName(launchFacts, async runtime => {
           const resolved = await api.resolve(runtime as RuntimeId).catch(() => undefined);
@@ -825,13 +851,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
                 autoRefusal: async (runtime, harness) => {
                   // Only a harness offering an Auto check requires the published refusal to be verified too.
                   if (ctx.needs.ferrets.harnessFacts(harness)?.checksAutoLaunch !== true) return undefined;
-                  const found = await launchFacts.facts(runtime);
-                  if (found === undefined) {
-                    // Not published yet (its tool came after its login): asked for now, so that the next try finds it.
-                    publishMissingSoon();
-                    throw new Error('the published runtime could not be checked');
-                  }
-                  return found.autoRefusal;
+                  return await checkAutoLaunch(runtime);
                 },
               }),
             ),
@@ -857,7 +877,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         subscribers: {
           'ferrets.changed': async change => await ending.onChanged(change),
           // A login switched off or on, or its `until` moved: the expiry timer reads the logins again.
-          'logins.changed': async () => {
+          'logins.changed': async ({ loginId, change }) => {
+            if (change === 'removed') assembly.catalog.loginRemoved?.(loginId);
             fromFiles.soon();
             await expiry.rearm();
           },

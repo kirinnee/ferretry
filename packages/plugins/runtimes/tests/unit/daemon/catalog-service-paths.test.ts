@@ -486,8 +486,8 @@ describe('the sessions a runtime change reaches', () => {
   });
   const ids: RuntimeIds = {
     runtimes: {
-      second: { id: 'id-second', formerNames: ['former-second'] },
-      other: { id: 'id-other', formerNames: [] },
+      second: { id: '22222222-2222-4222-8222-222222222222', formerNames: ['former-second'] },
+      other: { id: '33333333-3333-4333-8333-333333333333', formerNames: [] },
     },
   } as unknown as RuntimeIds;
 
@@ -498,7 +498,7 @@ describe('the sessions a runtime change reaches', () => {
         sessionRecords: async () => [
           record('1', 'second'),
           record('2', 'former-second'),
-          record('3', 'id-second'),
+          record('3', '22222222-2222-4222-8222-222222222222'),
           record('4', 'second', 'completed'),
           record('5', 'claude-default'),
         ],
@@ -515,7 +515,7 @@ describe('the sessions a runtime change reaches', () => {
 
     should(await service.currentRuntimeName('former-second')).equal('second');
     should(await service.currentRuntimeName('second')).be.undefined();
-    should(await service.currentRuntimeName('id-second')).be.undefined();
+    should(await service.currentRuntimeName('22222222-2222-4222-8222-222222222222')).be.undefined();
     should(await service.currentRuntimeName('nobody')).be.undefined();
   });
 

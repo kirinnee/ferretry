@@ -25,12 +25,12 @@ export interface HarnessLookupDeps {
   readonly pinned?: (name: string) => Promise<string | undefined> | undefined;
 }
 
-/** The pinned lookup's answer, or `undefined` when this harness has none to ask (no turn is spent then). A throw is a miss. */
+/** The pinned lookup's answer, or `undefined` when this harness has none to ask (no turn is spent then). */
 function pinnedAnswer(deps: HarnessLookupDeps, name: string): Promise<string | undefined> | undefined {
   try {
     return deps.pinned?.(name);
-  } catch {
-    return undefined;
+  } catch (error) {
+    return Promise.reject(error);
   }
 }
 
@@ -39,15 +39,22 @@ export function harnessAwareWhich(deps: HarnessLookupDeps): (name: string) => Pr
     const kind = (supportedKinds() as readonly string[]).includes(name);
     // No pinned source: no extra turn, so the order the kernel is asked in stays exactly the base's.
     const asked = kind ? pinnedAnswer(deps, name) : undefined;
+    let failed: { readonly why: unknown } | undefined;
     if (asked !== undefined) {
-      const own = await asked.catch(() => undefined);
+      const own = await asked.catch((why: unknown) => {
+        failed = { why };
+        return undefined;
+      });
       if (own !== undefined) return own;
     }
     const onPath = await deps.which(name);
     if (onPath !== undefined || !kind) return onPath;
     await deps.platform.prime();
-    return await deps.which(name, {
+    const fallback = await deps.which(name, {
       directories: harnessFallbackDirectories({ home: deps.home(), platform: deps.platform.name() }),
     });
+    // Found nowhere else, and the look for the pinned copy failed: that is no answer, so it is not "not installed".
+    if (fallback === undefined && failed !== undefined) throw failed.why;
+    return fallback;
   };
 }

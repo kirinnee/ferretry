@@ -1,6 +1,6 @@
 /**
  * Ferretry's own pinned copy of a harness is found before anything on PATH, for the two harness commands only, and a pinned
- * lookup that throws is a miss rather than a failure of the whole scan.
+ * lookup that throws is a miss where the tool is found elsewhere, and no answer where it is not.
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
@@ -38,6 +38,18 @@ describe('harnessAwareWhich with a pinned copy', () => {
       throw new Error('disk gone');
     });
     should(await which('claude')).equal('/usr/bin/claude');
+  });
+
+  it('gives no answer when the look for the pinned copy fails and the tool is nowhere else', async () => {
+    const failure = new Error('disk gone');
+    const { which } = lookup(() => {
+      throw failure;
+    });
+    let answered: unknown = 'an answer';
+    await which('codex').catch((error: unknown) => {
+      answered = error;
+    });
+    should(answered).equal(failure);
   });
 
   it('never asks for a pinned copy of a command that is not a harness', async () => {
