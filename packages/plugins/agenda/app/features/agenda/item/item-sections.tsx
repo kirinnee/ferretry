@@ -218,9 +218,7 @@ function SectionsBody({
       ) : null}
       {named.length > 0 && open ? (
         <p className="fy-item__line" data-item-questions-changed="" role="status">
-          {named.length === 1 ? 'A question changed: ' : 'Questions changed: '}
-          {named.map(title => `“${title}”`).join(', ')}. The answer you gave{' '}
-          {named.length === 1 ? 'to it is' : 'to them is'} gone.
+          {named.map(title => `“${title}”`).join(', ')} {named.length === 1 ? 'changed, so the answer you gave to it is' : 'changed, so the answers you gave to them are'} gone.
         </p>
       ) : null}
       {page.sections.map(section => {

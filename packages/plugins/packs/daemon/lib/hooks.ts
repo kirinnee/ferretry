@@ -56,7 +56,15 @@ export async function launchEnvironment(
   config: PackConfig,
   facts: PackLaunchFacts,
   routingLine: () => Promise<string>,
+  warn: (message: string) => void = () => undefined,
 ): Promise<Readonly<Record<string, string>>> {
   const flag = packLaunchDefault(config, facts);
-  return flag === '1' ? { FY_PACK: flag, FY_PACK_ROUTING: await routingLine() } : { FY_PACK: flag };
+  if (flag !== '1') return { FY_PACK: flag };
+  // A routing line that cannot be worked out drops the LINE only: Pack mode stays on, and the ferret is told the line is missing.
+  try {
+    return { FY_PACK: flag, FY_PACK_ROUTING: await routingLine() };
+  } catch {
+    warn("Pack mode's routing line could not be worked out for a launch: Pack mode stays on without it");
+    return { FY_PACK: flag, FY_PACK_ROUTING_FAILED: '1' };
+  }
 }

@@ -51,7 +51,11 @@ export default manifestFragment({
       args: [ID, { name: 'pin-id', help: 'the pinned suggestion id from topic show' }],
       options: [],
     }),
-    verb('topic ls', { summary: 'list the open topics', args: [], options: [] }),
+    verb('topic ls', {
+      summary: 'list the open topics (inside a ferret: yours first with their open items, then how many are others)',
+      args: [],
+      options: [],
+    }),
     verb('topic agenda new', {
       summary: 'create an agenda on a topic: one ask or update, with its first round and action',
       args: [],

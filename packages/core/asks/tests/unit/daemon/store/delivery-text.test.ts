@@ -102,3 +102,27 @@ test('a to-do answer names what he ticked and what is still open, and says "done
   // an ask with no steps reads exactly as before
   expect(deliveryText('^A13', 'T', { effect: 'done' }, 'host')).toBe('The owner answered ^A13 (T): done');
 });
+
+test('a to-do read with the form fields too says the steps once: no "(skipped)" lines, no steps pick said twice', () => {
+  const FIELDS = [
+    {
+      id: 'steps',
+      type: 'many',
+      label: 'Three jobs on the frame',
+      name: 'Steps',
+      options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }],
+    },
+  ] as never;
+  expect(
+    deliveryText('^A13', 'Three jobs', { effect: 'done', values: {} }, 'host', FIELDS, {
+      done: ['A', 'B'],
+      open: ['C'],
+    }),
+  ).toBe('The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «A», «B»\nstill open: «C»');
+  expect(
+    deliveryText('^A13', 'Three jobs', { effect: 'done', values: { steps: ['A', 'B'] } }, 'host', FIELDS, {
+      done: ['A', 'B'],
+      open: ['C'],
+    }),
+  ).toBe('The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «A», «B»\nstill open: «C»');
+});

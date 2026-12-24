@@ -355,6 +355,25 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
     void left;
   });
 
+  it('a REFUSED answer (409) keeps his answers: on the page and on the device', async () => {
+    let left = 0;
+    const { root, world } = await open(photos(), {
+      onBack: () => {
+        left += 1;
+      },
+    });
+    const pick = yes(root);
+    await interact(() => pick?.click());
+    await spin();
+    world.daemon.answer = { status: 409, code: 'ask_changed', message: 'The ask changed.' } as never;
+    await click(root, '[data-item-send]');
+    await spin();
+    flushKept();
+    expect(left).toBe(0);
+    expect(root.querySelector('[data-item-count]')?.textContent).toBe('1 of 1 answered');
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').toContain('photos');
+  });
+
   it('on its own, Send removes what was kept and the page leaves by itself', async () => {
     let left = 0;
     const { root } = await open(photos(), {

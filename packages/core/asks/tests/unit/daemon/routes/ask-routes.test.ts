@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { AgendaListSnapshotSchema, AgendaSnapshotSchema } from '../../../../contract/index.ts';
+import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../../../../contract/index.ts';
 import type { AskDocument } from '../../../../contract/v2/index.ts';
 import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
@@ -679,6 +679,53 @@ describe('every kind of ask is raised and answered in the words the app sends', 
         )?.state,
       ).toBe('answered');
     });
+});
+
+describe('an older form answered as words (what the page sends)', () => {
+  test('ids 1 and Region-a read back with their fields, and the numbered words are stored exactly as the ferret reads them', async () => {
+    const fields = [
+      { id: '1', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+      {
+        id: 'Region-a',
+        type: 'many',
+        label: 'Which alerts?',
+        name: 'Alerts',
+        options: [{ label: 'Page' }, { label: 'Mail' }],
+      },
+      { id: '3', type: 'text', label: 'Anything else?' },
+    ];
+    const subject = 'Older form as words';
+    const { ask: _drop, ...plain } = ADD;
+    const made = await send(FERRET, agentIn(FERRET), {
+      ...plain,
+      ask: { kind: 'open-question' },
+      fields,
+      subject,
+      kind: 'form',
+    });
+    expect(made.status).toBe(200);
+    const id = idOf(made, subject);
+    // The page reads the questions from the ferret's own item, never from the whole ask.
+    const item = jsonBody(await get(FERRET, human, `/${id}`)) as { fields?: { id: string }[] };
+    expect(item.fields?.map(field => field.id)).toEqual(['1', 'Region-a', '3']);
+    const words = formWords(fields as never, [
+      { id: '1', picked: 'EU' },
+      { id: 'Region-a', picked: ['Page', 'Mail'] },
+    ]);
+    expect(words).toBe('1. Which region: EU\n2. Alerts: Page, Mail\n3. Anything else: (skipped)');
+    const answered = await send(FERRET, human, {
+      action: 'resolve',
+      id,
+      response: { kind: 'open-question', answer: words },
+    });
+    expect(answered.status).toBe(200);
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.state).toBe('answered');
+    expect(JSON.stringify(shown?.answer)).toContain(JSON.stringify(words).slice(1, -1));
+  });
 });
 
 describe('what a request must carry, and how a refusal reads', () => {
