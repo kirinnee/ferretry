@@ -55,6 +55,13 @@ export interface EffectiveLimits {
   readonly selfHalt: Limit;
 }
 
+export type MoneyRunLimits = Pick<EffectiveLimits, 'runUsd' | 'loopUsdPerDay'>;
+/** Only the run's two own amounts survive a missing or changed spec. Shared day settings are always live. */
+export const runMoneyLimits = ({ runUsd, loopUsdPerDay }: MoneyRunLimits): MoneyRunLimits => ({
+  runUsd,
+  loopUsdPerDay,
+});
+
 type Candidate = readonly [LimitLevel, number | undefined];
 
 /**
@@ -67,11 +74,11 @@ const tightest = (first: readonly [LimitLevel, number], ...rest: readonly Candid
   return best;
 };
 
-/** Configuration accepts fractional micros. A representable monetary limit can only tighten that amount. */
+/** Round fractional micros down, except a positive sub-micro setting gets the smallest readable amount: one micro. */
 const moneyLimit = (first: readonly [LimitLevel, number], ...rest: readonly Candidate[]): Limit => {
   const limit = tightest(first, ...rest);
   const micros = Math.round(limit.value * 1_000_000);
-  return { ...limit, value: (micros / 1_000_000 <= limit.value ? micros : micros - 1) / 1_000_000 };
+  return { ...limit, value: Math.max(1, micros / 1_000_000 <= limit.value ? micros : micros - 1) / 1_000_000 };
 };
 
 export const effectiveLimits = (

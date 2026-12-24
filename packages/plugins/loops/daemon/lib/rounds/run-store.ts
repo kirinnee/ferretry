@@ -4,6 +4,7 @@
  * the finished row). A run ENDS only through the ledger's decision (`Ledger.decide`), together with the round's close and what it tells. The words of a round itself are the round store's (`round-store.ts`).
  */
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import { runMoneyLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
 import {
   type RoundRunConfig,
   RoundRunConfigSchema,
@@ -82,7 +83,7 @@ export class RunStore {
       readonly at: number;
       readonly specVersion?: number;
       readonly specDigest?: string;
-      readonly allowedLimits?: import('../../../contract/effective.ts').EffectiveLimits;
+      readonly allowedLimits?: MoneyRunLimits;
     },
   ): Promise<boolean> {
     const stamped = await this.store.write(
@@ -111,7 +112,7 @@ export class RunStore {
           params: [
             input.specDigest ?? null,
             input.specVersion ?? null,
-            input.allowedLimits === undefined ? null : JSON.stringify(input.allowedLimits),
+            input.allowedLimits === undefined ? null : JSON.stringify(runMoneyLimits(input.allowedLimits)),
             input.task,
           ],
         },

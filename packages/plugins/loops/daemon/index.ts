@@ -97,7 +97,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         beforeListen: async () => {
           await opening;
           await reconciler.all();
-          await runner.money.tick();
+          await runner.money.boot();
           ownerItems.kick();
         },
       };

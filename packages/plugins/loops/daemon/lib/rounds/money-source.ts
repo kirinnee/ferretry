@@ -41,7 +41,10 @@ export function moneySource(input: {
     latestRaw: ferret => lastKnown.get(ferret),
     read: async members => {
       const wanted = members.filter(
-        member => !member.closed && !member.unlaunched && (member.live || member.finalUsdMicros === undefined),
+        member =>
+          !member.closed &&
+          !member.unlaunched &&
+          (member.live || member.finalUsdMicros === undefined || member.finalPartial),
       );
       let reads: ReadonlyMap<string, SessionSpend> | undefined;
       try {
@@ -53,7 +56,7 @@ export function moneySource(input: {
         members.map(async member => {
           if (member.unlaunched) return { ...member, usdMicros: 0 };
           const baseline = member.startUsdMicros ?? 0;
-          if (member.closed || (!member.live && member.finalUsdMicros !== undefined))
+          if (member.closed || (!member.live && member.finalUsdMicros !== undefined && !member.finalPartial))
             return {
               ...member,
               usdMicros:
@@ -77,7 +80,7 @@ export function moneySource(input: {
             read.readAtMs >= member.endedAt
           )
             await input.rememberFinal(member, cost.usdMicros);
-          const raw = cost.usdMicros ?? lastKnown.get(member.id);
+          const raw = cost.usdMicros ?? lastKnown.get(member.id) ?? member.finalUsdMicros;
           return {
             ...member,
             ...cost,
@@ -85,12 +88,9 @@ export function moneySource(input: {
             ...(!member.live &&
             member.endedAt !== null &&
             raw !== undefined &&
-            !(
-              read?.status === 'read' &&
-              read.readAtMs !== undefined &&
-              read.readAtMs >= member.endedAt &&
-              cost.unknown === undefined
-            )
+            read?.status === 'read' &&
+            cost.unknown === undefined &&
+            (read.readAtMs === undefined || read.readAtMs < member.endedAt)
               ? { finalPending: true, unknown: undefined }
               : {}),
             ...(member.readProblem === undefined ? {} : { unknown: member.readProblem }),

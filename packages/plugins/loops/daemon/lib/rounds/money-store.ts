@@ -4,7 +4,7 @@ import type { RoundRunRow } from '../../../contract/round-run.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 import type { MoneyRun, MoneyScope } from './money.ts';
 import type { MoneyMember } from './money-source.ts';
-import type { EffectiveLimits, LimitLevel } from '../../../contract/effective.ts';
+import { runMoneyLimits, type MoneyRunLimits, type LimitLevel } from '../../../contract/effective.ts';
 
 export interface MoneyRunRow extends MoneyRun {
   readonly endedAt: number | null;
@@ -155,7 +155,7 @@ export class MoneyStore {
     }
   }
 
-  async rememberRun(run: MoneyRun, digest?: string, version?: number, limits?: EffectiveLimits): Promise<void> {
+  async rememberRun(run: MoneyRun, digest?: string, version?: number, limits?: MoneyRunLimits): Promise<void> {
     await this.write(
       `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version, allowed_limits)
       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task, generation) DO UPDATE
@@ -168,7 +168,7 @@ export class MoneyStore {
         run.startedAt,
         digest ?? null,
         version ?? null,
-        limits === undefined ? null : JSON.stringify(limits),
+        limits === undefined ? null : JSON.stringify(runMoneyLimits(limits)),
       ],
     );
   }
@@ -282,7 +282,15 @@ export class MoneyStore {
   /** Only a Usage read made after the stop is final. A resume clears this through admit. */
   async final(member: MoneyMember, usdMicros: number): Promise<void> {
     await this.write(
-      'UPDATE round_money_members SET final_usd_micros = ? WHERE ferret = ? AND task = ? AND generation = ? AND ended_at IS NOT NULL AND final_usd_micros IS NULL',
+      'UPDATE round_money_members SET final_usd_micros = ?, final_partial = 0 WHERE ferret = ? AND task = ? AND generation = ? AND ended_at IS NOT NULL AND closed = 0 AND (final_usd_micros IS NULL OR final_partial = 1)',
+      [usdMicros, member.id, member.task, member.generation],
+    );
+  }
+
+  /** A closing membership's known floor survives a restart; a later whole read replaces it. Never a running sum. */
+  async endingFloor(member: MoneyMember, usdMicros: number): Promise<void> {
+    await this.write(
+      'UPDATE round_money_members SET final_usd_micros = ?, final_partial = 1 WHERE ferret = ? AND task = ? AND generation = ? AND ended_at IS NOT NULL AND closed = 0 AND (final_usd_micros IS NULL OR final_partial = 1)',
       [usdMicros, member.id, member.task, member.generation],
     );
   }
