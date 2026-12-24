@@ -44,17 +44,22 @@ mentions() {
 # `scripts/validate/hosted-app-origin.sh` is left out of the search like this script: it only ASSERTS about the evaluated nix builds (`-preview` has the switch,
 # `-v5` has not) and sets nothing.
 
-# Whether every line of <root>/nix/ferretry.nix that names the switch sits inside its test block: from the line that opens
-# `tryInstanceStep = lib.optionalString testBuild ''` to the first line that closes it (`      '';`). Anywhere else (the shared
-# `definesStep` that the real `-v5` build runs too, a release derivation, a module, a helper) is refused.
+# Whether every line of <root>/nix/ferretry.nix that names the switch sits inside its test block, and the block is well formed: ONE block,
+# opened by a line that is exactly `tryInstanceStep = lib.optionalString testBuild ''` (any indentation, nothing after it) and closed by the
+# first line that is only `'';` (any indentation). Refused: a naming line outside the block (the shared `definesStep` that the real `-v5`
+# build runs too, a release derivation, a module, a helper), a block that is never closed (it would swallow the rest of the file), and a second
+# block (the guard reads the first; a second is somewhere else to hide the switch).
 nix_only_in_preview_block() {
   local file="$1/${nix_file}"
   [[ -f ${file} ]] || return 0
-  awk -v name="${name}" '
-    /tryInstanceStep = lib.optionalString testBuild '"''"'/ { inside = 1; next }
-    inside && /^      '"''"';$/ { inside = 0; next }
+  awk -v name="${name}" -v quote="''" '
+    $0 ~ ("^[ \t]*tryInstanceStep = lib\\.optionalString testBuild " quote "[ \t]*$") {
+      if (inside || opened) bad = 1
+      inside = 1; opened = 1; next
+    }
+    inside && $0 ~ ("^[ \t]*" quote ";[ \t]*$") { inside = 0; next }
     index($0, name) > 0 && !inside { bad = 1 }
-    END { exit bad }
+    END { if (inside) bad = 1; exit bad }
   ' "${file}"
 }
 
@@ -139,5 +144,29 @@ if check "${scratch}/nix-v5" >/dev/null 2>&1; then
   echo "❌ self-test: the switch inside definesStep (which the real -v5 build also runs) was not caught" >&2
   exit 1
 fi
+# The block must be well formed: never left open (it would swallow the rest of the file), never a second one, and a closing line at any indentation counts.
+open="  tryInstanceStep = lib.optionalString testBuild ''\n    export %s=1\n"
+for shape in unclosed second; do
+  clean "${scratch}/nix-${shape}"
+  mkdir -p "${scratch}/nix-${shape}/nix"
+  case ${shape} in
+  unclosed) body="${open}  other = x %s;\n" ;;
+  second) body="${open}      '';\n  other = 1;\n${open}      '';\n" ;;
+  esac
+  # shellcheck disable=SC2059 # the format is built from the shapes above
+  printf "${body}" "${name}" "${name}" >"${scratch}/nix-${shape}/${nix_file}"
+  if check "${scratch}/nix-${shape}" >/dev/null 2>&1; then
+    echo "❌ self-test: a nix test block that is ${shape} was not caught" >&2
+    exit 1
+  fi
+done
+clean "${scratch}/nix-indent"
+mkdir -p "${scratch}/nix-indent/nix"
+# shellcheck disable=SC2059 # the format is the block opener above
+printf "${open}  '';\n" "${name}" >"${scratch}/nix-indent/${nix_file}"
+check "${scratch}/nix-indent" >/dev/null 2>&1 || {
+  echo "❌ self-test: a well formed nix test block with a differently indented closing line was refused" >&2
+  exit 1
+}
 check "${repository}"
 echo "✅ only a test daemon build (try or preview) sets ${name}; no hosted app does"

@@ -243,10 +243,77 @@ workflow_origin() {
   printf '%s\n' "${value}"
 }
 
+# string, a longer command) is not it. A substring test passes on "# export FY_TRY_INSTANCE=1", which builds nothing.
+has_line() {
+  local text="$1" line="$2"
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"${text}" | grep -Fxq -- "${line}"
+}
+
+# Every compile line of <text> passes the defines: there is at least one, and none lacks them.
+every_compile_passes_defines() {
+  local text="$1" total bad
+  total="$(grep -c '^[[:space:]]*bun scripts/release/compile-executable.ts ' <<<"${text}" || true)"
+  # shellcheck disable=SC2016 # the literal text of the derivation's build script
+  bad="$(grep '^[[:space:]]*bun scripts/release/compile-executable.ts ' <<<"${text}" | grep -vc '"${hosted_app_defines\[@\]}"$' || true)"
+  [[ ${total} -ge 1 && ${bad} -eq 0 ]]
+}
+
+# The real build asks the dispatcher for the same app as the preview: check the lines the build runs are the active ones, then run the
+# dispatcher with the environment each phase sets and require the test define in the preview's and none in the real build's.
+check_nix_effective_defines() {
+  local origin="$1" status=0 test_out real_out
+  test_out="$(env FY_HOSTED_APP_ORIGIN="${origin}" FY_TRY_INSTANCE=1 bash ./scripts/ci/hosted-app-origin.sh --defines)" || {
+    fail "scripts/ci/hosted-app-origin.sh --defines failed with the preview's environment (origin ${origin}, FY_TRY_INSTANCE=1)" || true
+    return 1
+  }
+  real_out="$(env -u FY_TRY_INSTANCE FY_HOSTED_APP_ORIGIN="${origin}" bash ./scripts/ci/hosted-app-origin.sh --defines)" || {
+    fail "scripts/ci/hosted-app-origin.sh --defines failed with the real build's environment (origin ${origin}, no test switch)" || true
+    return 1
+  }
+  [[ ${test_out} == *'__FY_TRY_INSTANCE__=true'* ]] ||
+    fail "the preview's environment gives no test define (__FY_TRY_INSTANCE__=true): the -preview build would not be a test build" || status=1
+  [[ ${real_out} != *'__FY_TRY_INSTANCE__'* ]] ||
+    fail "the real build's environment still gives a test define (__FY_TRY_INSTANCE__)" || status=1
+  [[ ${real_out} == *'__FY_HOSTED_APP_ORIGIN__='* && ${real_out} == *'__FY_HOSTED_APP_RELEASE_KEY__='* ]] ||
+    fail "the real build's environment gives no origin and release key define" || status=1
+  return "${status}"
+}
+
+# With no preview workflow in the tree there is no preview origin: the -v5 outputs must then BE the production ones (the same
+# derivations: a machine on #v5 is never stranded) and no preview output exists.
+check_nix_no_preview() {
+  local status=0 system=x86_64-linux pair real production real_path production_path attr
+  for pair in v5:default fy-v5:fy fyd-v5:fyd; do
+    real="${pair%%:*}"
+    production="${pair##*:}"
+    real_path="$(nix eval --raw ".#packages.${system}.${real}.drvPath" 2>/dev/null)" || {
+      fail "with no preview workflow, .#packages.${system}.${real} must still exist (it is the production build)" || true
+      status=1
+      continue
+    }
+    production_path="$(nix eval --raw ".#packages.${system}.${production}.drvPath")" || {
+      fail "could not evaluate .#packages.${system}.${production}.drvPath" || true
+      return 1
+    }
+    [[ ${real_path} == "${production_path}" ]] ||
+      fail "with no preview workflow, ${real} must be the same derivation as ${production} (${real_path} vs ${production_path})" || status=1
+  done
+  for attr in preview fy-preview fyd-preview; do
+    if nix eval --raw ".#packages.${system}.${attr}.name" >/dev/null 2>&1; then
+      fail "with no preview workflow, there must be no ${attr} output" || status=1
+    fi
+  done
+  return "${status}"
+}
+
 check_nix() {
-  local status=0 system=x86_64-linux workflow=.github/workflows/pwa-pages-v5.yaml origin default_phase preview_phase v5_phase attr
+  local status=0 system=x86_64-linux workflow=.github/workflows/pwa-pages-v5.yaml origin default_phase preview_phase v5_phase attr phase name
   if rg -q 'pages\.dev' nix/ferretry.nix; then
     fail "nix/ferretry.nix spells a hosted app origin; it must read the preview's from ${workflow}" || status=1
+  fi
+  if [[ ! -e ${workflow} ]]; then
+    check_nix_no_preview || status=1
+    return "${status}"
   fi
   origin="$(workflow_origin "${workflow}")" || return 1
   [[ ${origin} =~ ^https://[^\ ]+$ ]] || {
@@ -269,30 +336,27 @@ check_nix() {
     if [[ ${default_phase} == *hosted-app-origin* || ${default_phase} == *--define* ]]; then
       fail "the nix ${attr} output must compile with no hosted app define (it is main's default)" || status=1
     fi
-    [[ ${preview_phase} == *"export FY_HOSTED_APP_ORIGIN=${origin}"* ]] ||
-      fail "the nix ${attr}-preview output must set FY_HOSTED_APP_ORIGIN to ${origin} (the preview workflow's)" || status=1
-    # shellcheck disable=SC2016 # the literal text of the derivation's build script
-    [[ ${preview_phase} == *'hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"'* ]] ||
-      fail "the nix ${attr}-preview output must capture scripts/ci/hosted-app-origin.sh --defines in an assignment" || status=1
-    # shellcheck disable=SC2016 # the literal text of the derivation's build script
-    [[ ${preview_phase} == *'"${hosted_app_defines[@]}"'* ]] ||
-      fail "the nix ${attr}-preview output must pass those defines to every compile" || status=1
-    # The preview is the TEST build: it is the one that carries the switch.
-    [[ ${preview_phase} == *"export FY_TRY_INSTANCE=1"* ]] ||
-      fail "the nix ${attr}-preview output must set FY_TRY_INSTANCE=1 (it is the test build)" || status=1
-    # The real build of the same app: the same origin and defines, and NOT the test switch (a passkey stays on).
-    [[ ${v5_phase} == *"export FY_HOSTED_APP_ORIGIN=${origin}"* ]] ||
-      fail "the nix ${attr}-v5 output must set FY_HOSTED_APP_ORIGIN to ${origin} (the preview workflow's)" || status=1
-    # shellcheck disable=SC2016 # the literal text of the derivation's build script
-    [[ ${v5_phase} == *'hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"'* ]] ||
-      fail "the nix ${attr}-v5 output must capture scripts/ci/hosted-app-origin.sh --defines in an assignment" || status=1
-    # shellcheck disable=SC2016 # the literal text of the derivation's build script
-    [[ ${v5_phase} == *'"${hosted_app_defines[@]}"'* ]] ||
-      fail "the nix ${attr}-v5 output must pass those defines to every compile" || status=1
+    # Both builds of the preview's app: the same ACTIVE lines (whole lines, not a mention in a comment).
+    for name in preview v5; do
+      phase="${preview_phase}"
+      [[ ${name} == v5 ]] && phase="${v5_phase}"
+      has_line "${phase}" "export FY_HOSTED_APP_ORIGIN=${origin}" ||
+        fail "the nix ${attr}-${name} output must run 'export FY_HOSTED_APP_ORIGIN=${origin}' as its own line (the preview workflow's origin)" || status=1
+      # shellcheck disable=SC2016 # the literal text of the derivation's build script
+      has_line "${phase}" 'hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"' ||
+        fail "the nix ${attr}-${name} output must capture scripts/ci/hosted-app-origin.sh --defines in an assignment, as its own line" || status=1
+      every_compile_passes_defines "${phase}" ||
+        fail "the nix ${attr}-${name} output must pass those defines to every compile" || status=1
+    done
+    # The preview is the TEST build: it is the one that sets the switch, on a line of its own.
+    has_line "${preview_phase}" "export FY_TRY_INSTANCE=1" ||
+      fail "the nix ${attr}-preview output must run 'export FY_TRY_INSTANCE=1' as its own line (it is the test build)" || status=1
+    # The real build of the same app does not name the switch at all (not even in a comment): a passkey stays on.
     if [[ ${v5_phase} == *FY_TRY_INSTANCE* ]]; then
       fail "the nix ${attr}-v5 output must not carry the test switch FY_TRY_INSTANCE (it is the real build: a passkey stays on)" || status=1
     fi
   done
+  check_nix_effective_defines "${origin}" || status=1
   return "${status}"
 }
 

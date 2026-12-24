@@ -350,17 +350,22 @@ package. Use a fresh machine: nothing carries over from 4.x. The design is [docs
 ### The real 5.0 by Nix (Linux and Apple silicon)
 
 For real use of 5.0 today, not for testing: an empty machine, passkey on, the ordinary port and `~/.ferretry`.
-It works on `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`.
+The output is defined for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. It has been built and run on Intel Linux only; the other two are
+defined, not tried, until somebody has seen them work.
 
 ```bash
-nix profile install github:kirinnee/ferretry/rebuild/5.0-after#v5
+nix profile install github:kirinnee/ferretry/rebuild/preview#v5
 ```
+
+- Use the branch `rebuild/preview`, not `rebuild/5.0-after`: the live app is built from `rebuild/preview` (always the commit the app was built from), and
+  the app refuses a daemon whose plugin contracts differ, so a daemon built from any other commit may not be able to talk to it.
 
 - `#v5` is the same build as the test build `#preview` (the same hosted app), **without** the test switch.
   The test build turns the passkey off and uses port 7457; this one does not.
 - Do not use plain `github:kirinnee/ferretry` yet: it still links to the version 4 app, which cannot talk to a 5.0 daemon.
 - `#v5` keeps existing: if a tree has no preview app, `#v5` is the production build, so a machine on it is never left without an update.
-- How this machine updates, and how it moves to the main branch later: _the command is not written here yet; it is decided by the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
+- **`fy daemon update` cannot update this install.** It reads the version, and both builds say `5.0.0`, so it will say "up to date" when it is not.
+- How this machine updates, and how it moves to the main branch later: _the command is not written here yet; it follows from the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
 
 ## Daemon credential
 
