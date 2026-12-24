@@ -68,20 +68,24 @@ describe('decisionApi in warden.yaml', () => {
 
 describe('what loosens', () => {
   test('turning it on, another address or model, a lower handoff and more asks are each held', () => {
-    expect(decisionApiLoosens(undefined, named)).toEqual(['the decision API may spend the Jev key']);
+    expect(decisionApiLoosens(undefined, named)).toEqual([
+      'The Warden and Work may ask Jev (TypeSafe AI) up to 60 yes/no questions an hour, on top of Jev’s daily amount',
+    ]);
     expect(decisionApiLoosens({}, { enabled: false })).toEqual([]);
     expect(decisionApiLoosens(named, { ...named, endpoint: 'https://example.test/a' })).toEqual([
-      'the decision API is aimed at another address',
+      'Decisions may be sent to another address: example.test',
     ]);
-    expect(decisionApiLoosens(named, { ...named, model: 'other' })).toEqual(['the decision API asks another model']);
+    expect(decisionApiLoosens(named, { ...named, model: 'other' })).toEqual([
+      'Decisions may ask this model: other (was jev-latest)',
+    ]);
     expect(decisionApiLoosens(named, { ...named, cheapModel: 'small' })).toEqual([
-      'the decision API asks another model',
+      'Decisions may ask these models: jev-latest and small (was jev-latest)',
     ]);
     expect(decisionApiLoosens({ ...named, handoffConfidence: 0.9 }, { ...named, handoffConfidence: 0.85 })).toEqual([
-      'the decision API answers at a lower confidence',
+      'An answer counts from 85% confidence (was 90%)',
     ]);
     expect(decisionApiLoosens(named, { ...named, callsPerHour: 61 })).toEqual([
-      'more decision API asks an hour are allowed',
+      'Up to 61 yes/no questions an hour (was 60)',
     ]);
   });
 
@@ -94,7 +98,9 @@ describe('what loosens', () => {
   });
 
   test('the warden’s own loosening list carries them', () => {
-    expect(wardenLoosens({}, { decisionApi: named })).toContain('the decision API may spend the Jev key');
+    expect(wardenLoosens({}, { decisionApi: named })).toContain(
+      'The Warden and Work may ask Jev (TypeSafe AI) up to 60 yes/no questions an hour, on top of Jev’s daily amount',
+    );
     expect(wardenLoosens({ decisionApi: named }, { decisionApi: named })).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import { ownerValueAlert } from './lib/push/owner-value-alert.ts';
-import { CORE_IDS } from '@ferretry/kernel/contract';
+import { ACCEPTED_HOSTED_APP_ORIGINS, CORE_IDS } from '@ferretry/kernel/contract';
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
-import { HOSTED_APP_ORIGIN, StepUpStages, WORKER_KEY_ROTATION_ROUTE } from '../contract/index.ts';
+import { StepUpStages, WORKER_KEY_ROTATION_ROUTE } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { type AccessHost, AccessRuntime } from './runtime.ts';
 import { pairingRedirectBoot } from './adapters/pairing/boot-redirect-sweep.ts';
@@ -16,7 +16,7 @@ import { accessPortFor } from './lib/push/reach.ts';
  * `ctx.kernel.identity` inside the runtime.
  */
 const pendingHost: AccessHost = {
-  allowedOrigins: () => [HOSTED_APP_ORIGIN],
+  allowedOrigins: () => ACCEPTED_HOSTED_APP_ORIGINS,
   ed25519: {
     verifyEd25519: async (publicKeySpki, signature, message) => {
       try {

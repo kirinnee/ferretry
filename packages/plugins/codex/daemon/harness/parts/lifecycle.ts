@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
 import {
+  LaunchRefusal,
   type LaunchSpec,
   type Runner,
   type RunnerHandle,
@@ -13,7 +14,7 @@ import { err, ok, type Result } from '@ferretry/std';
 import { buildCodexLaunchArgv, CODEX_COMPACT_PROMPT_FILE, codexExecChain } from '../../lib/index.ts';
 import {
   appServerSocketPath,
-  protocolPaneCommand,
+  protocolPaneScript,
   protocolWorkspaceArguments,
   remoteAddress,
   shellQuote,
@@ -28,6 +29,8 @@ import {
   shimRefusal,
 } from '../../lib/pane-path.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
+import { providerFlags } from '../../lib/provider-flags.ts';
+import type { CodexLoginProvider } from '@ferretry/plugin-logins/contract';
 import {
   finishLaunchSettings,
   mcpPartsForSettings,
@@ -49,6 +52,7 @@ import { codexSignalArguments } from '../../lib/signal-hook.ts';
 import { codexCorrelationArguments, codexCorrelationServerArguments } from '../../lib/transcript/rollout.ts';
 import { type CodexLaunchRollout, commitLaunchRecord, rolloutPosition } from '../launch-record.ts';
 import type { HarnessPart } from './context.ts';
+import { paneScriptWords } from './pane-script.ts';
 
 /**
  * The servers the launch decides completely (`pin`), by name, as the config each is written with. Never the reserved
@@ -66,6 +70,8 @@ export function pinnedMcpServers(
     ),
   );
 }
+
+type LoginProvider = Extract<CodexLoginProvider, { kind: 'provider' }>;
 
 /** The Vault-resolved environment a launch passes on unopened. */
 type ChildEnvironment = RunSpec['env'];
@@ -168,6 +174,37 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
   };
 
   /**
+   * The model provider this launch's LOGIN has of its own (a key made in the app), read ONCE per launch (a start, a resume, a revive),
+   * fresh: the argv and the launch record are both made from this one answer, so a login edited in between can never make the record
+   * say what the process does not run on. A base URL whose `{VARIABLE}` the login does not set refuses the launch in the provider's own
+   * words. A read that fails starts the ferret as a plain login would, and says so (never a value).
+   */
+  const loginProviderNow = async (spec: LaunchSpec): Promise<LoginProvider | undefined> => {
+    let provider: Awaited<ReturnType<NonNullable<typeof options.loginProvider>>>;
+    try {
+      provider = await options.loginProvider?.(spec.login, spec.runtime);
+    } catch {
+      kernel.log.info("Codex ferret starts without its login's own provider: the login could not be read", {
+        ferret: spec.ferret,
+      });
+      return undefined;
+    }
+    if (provider === undefined) return undefined;
+    if (provider.kind === 'problem') throw new LaunchRefusal(`the ferret was not started: ${provider.problem}`);
+    return provider;
+  };
+
+  /** What that provider adds to this launch beside the profile's settings (pure). */
+  const providerAdds = (
+    login: LoginProvider | undefined,
+    spec: LaunchSpec,
+    items: ReadonlyMap<string, SettingsItem>,
+  ) =>
+    login === undefined
+      ? undefined
+      : providerFlags(login, { document: settingsDocument(items), flags: settingsFlags(items) }, spec.model);
+
+  /**
    * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
    * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
    * Codex keeps its databases: `codex queue` reaches the running TUI only through one of them.
@@ -179,6 +216,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     sqliteHome: string,
     promptFile: string | undefined,
     channel: LaunchChannel,
+    login: LoginProvider | undefined,
     resume?: string,
   ): Promise<readonly string[]> => {
     const items = await settingsForLaunch(context, spec);
@@ -194,11 +232,13 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     } catch {
       /* unknown capability: omit the optional hook overlay */
     }
+    const provider = providerAdds(login, spec, items);
     const pinPath = await pinsPath(spec, executable, items, permissionMode);
     const compactAt = spec.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
       executable,
+      ...(provider === undefined ? {} : { providerFlags: [...provider.args, ...provider.modelArgs] }),
       settingsFlags: settingsFlags(items),
       mcpServers: pinnedMcpServers(spec.parts, items),
       ...(promptFile === undefined ? {} : { compactPromptFile: promptFile }),
@@ -237,13 +277,23 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       ...(pinPath && workspace === undefined ? panePathLaunchPrefix(spec.home) : []),
       ...(workspace === undefined
         ? argv
-        : protocolPaneCommand({
-            argv: workspace.argv,
-            serverArgv: argv,
-            home: spec.home,
-            serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
-            ...(pinPath ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home))) } : {}),
-          })),
+        : await paneScriptWords(
+            async () => await ensureHome(spec),
+            protocolPaneScript({
+              argv: workspace.argv,
+              serverArgv: argv,
+              home: spec.home,
+              serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
+              ...(pinPath ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home))) } : {}),
+            }),
+            why =>
+              kernel.log.warn(
+                `A Codex ferret's start script stands on its command line: its file could not be written (${why})`,
+                {
+                  ferret: spec.ferret,
+                },
+              ),
+          )),
     ];
   };
 
@@ -276,6 +326,8 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     // and the remote TUI refuses explicit permission overrides. Until that path can enforce the CURRENT policy
     // before accepting input, resume/revive uses the Normal TUI, which takes our explicit permission flags.
     const channel = harnessConversation === undefined ? requestedChannel : 'typed';
+    // ONE read of the login's own provider per launch: the argv and the record are made from the same answer.
+    const login = await loginProviderNow(spec);
     const argv = await command(
       spec,
       location.path,
@@ -283,6 +335,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       pooledSqlite ?? spec.home,
       await compactPromptFile(home, spec.ferret),
       channel,
+      login,
       harnessConversation,
     );
     const execChain = codexExecChain(location.path);
@@ -301,6 +354,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       channel,
       rollout,
       launchId,
+      login,
     );
     const running =
       harnessConversation === undefined
@@ -327,8 +381,12 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     channel: LaunchChannel,
     rollout: CodexLaunchRollout | undefined,
     launchId: string,
+    login: LoginProvider | undefined,
   ): Promise<void> => {
     const items = await settingsForLaunch(context, spec);
+    // The same provider the argv was built with (its flags only: the model is a run property, left out of the fingerprint). A launch
+    // with no runtime has none to look the login up by when a later look compares, so its record carries none (never "relaunch needed" for ever).
+    const provider = spec.runtime === undefined ? undefined : providerAdds(login, spec, items);
     const settings = codexLaunchSettingsRecord(
       permissionMode,
       items,
@@ -336,6 +394,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       spec.runtime,
       sqlite,
       channel,
+      provider?.args,
     );
     // `rollout` is the proof a rollout record was written by THIS process, taken before it starts: no clock is in it.
     const record = {

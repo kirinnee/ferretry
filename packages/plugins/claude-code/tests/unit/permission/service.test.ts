@@ -168,6 +168,23 @@ describe('PermissionAnswerService.answer', () => {
     should(pane.writes).eql([]);
   });
 
+  it('refuses an Allow on a command not known whole in true words, and types nothing; Deny still answers', async () => {
+    // Arrange: the title scrolled out, so nobody can say what is asked
+    const UNREAD = ['  rm -rf x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\n');
+    const pane = new ScriptedPane([UNREAD]);
+    const service = new PermissionAnswerService(pane, recordingSleep().sleep, TIMING);
+
+    // Act
+    const error = await refusalOf(service.answer('s1', choice(UNREAD, 1)));
+
+    // Assert
+    should(error.refusal).equal('invalid_choice');
+    should(error.message).equal(
+      'the command could not be read whole, so it can only be denied here; to allow it, answer it at the terminal. Nothing was sent.',
+    );
+    should(pane.writes).eql([]);
+  });
+
   it('refuses an unlisted choice, and types nothing', async () => {
     // Arrange
     const pane = new ScriptedPane([BASH]);

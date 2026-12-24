@@ -178,7 +178,7 @@ So the fix is not "somebody was sloppy". It is:
 ### 2.1 What happens
 
 ```
-https://ferretry.pages.dev/pair#v1;url=http%3A%2F%2F127.0.0.1%3A7431%2F;code=R5MT-2TZZ;fp=fy_daemon_…
+https://ferretry-v5.pages.dev/pair#v1;url=http%3A%2F%2F127.0.0.1%3A7431%2F;code=R5MT-2TZZ;fp=fy_daemon_…
 ```
 
 The owner scans this. The PWA opens on the phone, parses `url=`, and dials the **phone's own

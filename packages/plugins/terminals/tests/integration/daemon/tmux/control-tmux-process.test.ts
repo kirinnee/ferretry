@@ -176,6 +176,36 @@ describe('ControlModeTmuxProcess over a real tmux', () => {
     await should(subject.execute(['-S', '/tmp/elsewhere', 'kill-server'])).be.rejectedWith(/command name/);
   }, 30_000);
 
+  it('should ask again for its attach target when the first listing meets the server exiting, then connect', async () => {
+    // Arrange — the real server holds a session; the first `list-sessions` on the spawn path is answered as a server that is just exiting would.
+    if (TMUX === null) throw new Error('tmux is required for this test and was not found');
+    const { direct, socket } = await server();
+    await direct.execute(['new-session', '-d', '-s', 'work', 'sleep', '600']);
+    const counted = new CountingSpawn(direct);
+    let refused = 0;
+    const flaky: TmuxCommandPort = {
+      execute: async (arguments_, stdin) => {
+        if (arguments_[0] === 'list-sessions' && refused === 0) {
+          refused += 1;
+          counted.commands.push([...arguments_]);
+          return { code: 1, stdout: '', stderr: 'server exited unexpectedly\n' };
+        }
+        return await counted.execute(arguments_, stdin);
+      },
+    };
+    const subject = new ControlModeTmuxProcess(TMUX, socket, flaky, controlOptions({}));
+    cleanups.push(async () => subject.close());
+
+    // Act
+    await subject.execute(['has-session', '-t', 'work']);
+    await waitFor(async () => controlClients(socket).length === 1, 'the control client to attach');
+
+    // Assert
+    should(refused).equal(1);
+    should(counted.commands.filter(command => command[0] === 'list-sessions').length).equal(2);
+    should(controlClients(socket)).have.length(1);
+  }, 30_000);
+
   it('should fall back while no server runs, wait before asking again, and connect once a command makes one', async () => {
     // Arrange
     let now = 1_000;

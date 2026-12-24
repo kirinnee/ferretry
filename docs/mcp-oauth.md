@@ -151,7 +151,7 @@ for HTTP transports, which is OAuth 2.1 with these pieces:
 The PWA sends its callback base, `<PWA origin>/oauth/mcp-callback`, when it starts a sign-in. The
 daemon appends one segment naming the authorization server — the first 16 hex digits of SHA-256 of its
 issuer (`mcpOAuthRedirectPath`) — so the redirect for the hosted PWA looks like
-`https://ferretry.pages.dev/oauth/mcp-callback/3f1a…`. Every path under the base is the same tiny
+`https://ferretry-v5.pages.dev/oauth/mcp-callback/3f1a…`. Every path under the base is the same tiny
 static page (`packages/app/public/oauth/mcp-callback/index.html`, rewritten by `/oauth/mcp-callback/*` in `_redirects`), not
 the app: it does not need the daemon, the pairing store or a service worker to do its job, and it
 holds the code for no longer than it takes to hand it on.

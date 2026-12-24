@@ -29,10 +29,12 @@ function outputOver(io: TerminalIo): IAccountOutput & { readonly exitCode: () =>
 function handler(ctx: CliContext<typeof manifest>, body: VerbBody): VerbHandler {
   return async invocation => {
     const out = outputOver(ctx.io);
+    const { prompt } = ctx;
     const deps: AccountCommandDeps = {
       gateway: new ClientRuntimesGateway(ctx.client),
       out,
       binaryName: BINARY_NAME,
+      ...(prompt === undefined ? {} : { prompt: { ask: async (question: string) => (await prompt(question)) ?? '' } }),
     };
     try {
       await body(deps, invocation);

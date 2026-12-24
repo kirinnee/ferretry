@@ -47,6 +47,17 @@ test('what the kernel builds is a Request Asks accepts: never expiring, defaulti
   expect(parsed.round.action).toMatchObject({ type: 'choice', recommended: 'refuse' });
 });
 
+/** Waits for the row itself (the raiser works on its own turn), never a fixed time: the first answer that is not undefined, or a failure after 10 s. */
+async function eventually<T>(read: () => Promise<T | undefined>): Promise<T> {
+  const until = Date.now() + 10_000;
+  for (;;) {
+    const answer = await read();
+    if (answer !== undefined) return answer;
+    if (Date.now() > until) throw new Error('the Request row did not appear within 10 s');
+    await Bun.sleep(10);
+  }
+}
+
 test('the kernel raises one Request per held edit, finds it after a restart and ends it when the edit is gone', async () => {
   const view = host.provided(AsksPortV2, kernel);
   const edits = [held('e1')];
@@ -59,8 +70,10 @@ test('the kernel raises one Request per held edit, finds it after a restart and 
   // The store opens on real time while this clock is driven: one read first, so the raiser's own calls do not time out.
   await view.find({ state: ['open'], limit: 1 });
   const stop = raiser.start();
-  await Bun.sleep(100);
-  const key = (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows;
+  const key = await eventually(async () => {
+    const rows = (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows;
+    return rows.length > 0 ? rows : undefined;
+  });
   expect(key).toHaveLength(1);
   const id = key[0]?.id as string;
   expect(raiser.about(held('e1')).ask).toBe(id);
@@ -78,7 +91,7 @@ test('the kernel raises one Request per held edit, finds it after a restart and 
     log: { debug() {}, info() {}, warn() {}, error() {}, child: () => undefined as never },
   });
   again.start();
-  await Bun.sleep(100);
+  await eventually(async () => (again.about(held('e1')).ask === id ? true : undefined));
   expect((await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows).toHaveLength(1);
   expect(again.about(held('e1')).ask).toBe(id);
 
@@ -90,7 +103,10 @@ test('the kernel raises one Request per held edit, finds it after a restart and 
     log: { debug() {}, info() {}, warn() {}, error() {}, child: () => undefined as never },
   });
   third.start();
-  await Bun.sleep(100);
+  // One row is open until the restart ends it: wait for that row to go, not for a time.
+  await eventually(async () =>
+    (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows.length === 0 ? true : undefined,
+  );
   expect((await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows).toHaveLength(0);
 });
 
@@ -103,18 +119,16 @@ test('an edit that was decided and is made again is a NEW Request: the one the d
   const edit = held('again');
   const first = make([edit]);
   first.start();
-  await Bun.sleep(100);
-  const firstId = first.about(edit).ask as string;
+  const firstId = (await eventually(async () => first.about(edit).ask)) as string;
   expect(firstId).toBeDefined();
   // Decided elsewhere: the next run's sweep ends it (the daemon ended it, its cause gone).
   make([]).start();
-  await Bun.sleep(100);
+  await eventually(async () => ((await view.show(firstId as never))?.state === 'dismissed' ? true : undefined));
   expect(await view.show(firstId as never)).toMatchObject({ state: 'dismissed', closeReason: 'source-gone' });
   // The same edit again: a NEW Request under the next key, never the closed one.
   const second = make([edit]);
   second.start();
-  await Bun.sleep(100);
-  const secondId = second.about(edit).ask as string;
+  const secondId = (await eventually(async () => second.about(edit).ask)) as string;
   expect(secondId).toBeDefined();
   expect(secondId).not.toBe(firstId);
   expect(await view.show(secondId as never)).toMatchObject({

@@ -523,7 +523,7 @@ export class TaskSearch {
     if (result.ok) return { ok: true, value: result.value };
     if (result.error.kind === 'timeout' || result.error.kind === 'busy' || result.error.kind === 'too-large')
       return { ok: false, kind: result.error.kind };
-    throw new BoardUnavailableError(`the task search could not read the board: ${result.error.kind}`);
+    throw BoardUnavailableError.fromFailure(result.error, 'the task search could not read the board');
   }
 
   /** The candidates, by id, in parallel chunks that are halved while one comes back too large; a chunk that is late is skipped. */

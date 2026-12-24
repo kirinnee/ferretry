@@ -23,6 +23,7 @@ import {
   type DaemonUpdateView,
   DaemonUpdateViewSchema,
   describeInstallMethod,
+  isNoReleaseYet,
   knownLatestRelease,
 } from '../../contract/index.ts';
 import {
@@ -123,14 +124,17 @@ export interface UpdatesViewProps {
 function statusBadge(view: DaemonUpdateView): { readonly tone: 'ok' | 'warn' | 'pend'; readonly text: string } {
   if (view.available) return { tone: 'warn', text: 'Update available' };
   if (view.check.state === 'ok') return { tone: 'ok', text: 'Up to date' };
+  if (isNoReleaseYet(view)) return { tone: 'pend', text: 'No release yet' };
   return { tone: 'pend', text: view.check.state === 'never' ? 'Not checked' : 'Check failed' };
 }
 
 /** When the last check ran, in the reader's own clock; a daemon that has never checked says so. */
-function lastCheckedWords(check: DaemonUpdateView['check']): string {
+function lastCheckedWords(view: DaemonUpdateView): string {
+  const { check } = view;
   if (check.state === 'never') return 'Not checked yet';
   const stamp = viewerTime(check.checkedAt);
-  return check.state === 'failed' ? `${stamp} — the check failed` : stamp;
+  // "No release yet" is an answer, not a failure: the time stands alone.
+  return check.state === 'failed' && !isNoReleaseYet(view) ? `${stamp} — the check failed` : stamp;
 }
 
 /** Settings › Updates, drawn from the daemon's own view: what runs, how it was installed, what is newer, and the switch. */
@@ -157,8 +161,12 @@ export function UpdatesView({ view, appVersion, standing, note, readError, onSta
         />
         <SettingRow
           name="Newest release"
-          hint={`Last checked: ${lastCheckedWords(view.check)}`}
-          control={() => <span className="text-ui text-fg">{latest === undefined ? 'Unknown' : latest.version}</span>}
+          hint={`Last checked: ${lastCheckedWords(view)}`}
+          control={() => (
+            <span className="text-ui text-fg">
+              {latest === undefined ? (isNoReleaseYet(view) ? 'None yet' : 'Unknown') : latest.version}
+            </span>
+          )}
         />
         {offer.kind === 'busy' ? <SettingRow name="Updating" hint={offer.sentence} /> : null}
         {offer.kind === 'update' ? (
