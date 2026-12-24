@@ -1,0 +1,56 @@
+/**
+ * "WHAT SHOULD CHANGE?": the Board's plan and spec question offers Approve, Change and Not now. Change is the only one of them that needs
+ * the owner's words (the lead is told them whole), so on that one question Change opens a box instead of answering at once. Which
+ * question is decided here and nowhere else: raised by the Board, and the option is `change`. Every other raiser's `change` is an
+ * ordinary one-press option; another raiser with the same need is a decision for later, not for this rule.
+ */
+
+import type { AgendaRound } from './agenda-round.ts';
+
+/** The plugin whose question this is. */
+const BOARD_RAISER = 'board';
+/** The option of that question that asks for words. */
+const CHANGE_OPTION = 'change';
+
+/** The longest words an answer carries (the daemon's own limit on `text`). */
+export const MAX_CHANGE_WORDS = 2048;
+
+/** The label of the box. */
+export const CHANGE_LABEL = 'What should change?';
+/** What is said above Send while the box is empty. */
+export const WITHOUT_WORDS = 'Without words, the ferret will ask you what to change.';
+
+/** Whether pressing this option of this ask asks for words first. One pure answer for the page, the rows and the topic's decisions. */
+export const asksForWords = (ask: { readonly raiser?: string | undefined }, option: string): boolean =>
+  ask.raiser === BOARD_RAISER && option === CHANGE_OPTION;
+
+/** The device's key for the words typed in the box of one item on one machine. */
+export const changeWordsKey = (daemon: string, id: string): string => `${daemon}/${id}/change-words`;
+
+/** How many characters over the limit these words are (after the trim that is sent); 0 when they fit. */
+export const overBy = (words: string): number => Math.max(0, words.trim().length - MAX_CHANGE_WORDS);
+
+/** The sentence for words that are too long: by how much, and that nothing was sent or cut. */
+export const tooLong = (words: string): string => {
+  const over = overBy(words);
+  return `These words are ${over.toLocaleString('en-US')} character${over === 1 ? '' : 's'} too long (the limit is ${MAX_CHANGE_WORDS.toLocaleString('en-US')}). Nothing was cut and nothing was sent: shorten them.`;
+};
+
+/** The word of the option that was answered in the round's last reply, from the option's own label; empty when it names none. */
+const answeredLabel = (round: Pick<AgendaRound, 'agenda'>): string => {
+  const last = round.agenda.rounds.at(-1) as
+    | {
+        readonly action?: { readonly type?: string; readonly options?: readonly { id: string; label: string }[] };
+        readonly reply?: { readonly answer?: { readonly choice?: string } };
+      }
+    | undefined;
+  const choice = last?.reply?.answer?.choice;
+  if (choice === undefined) return '';
+  return last?.action?.options?.find(option => option.id === choice)?.label ?? '';
+};
+
+/** The page's words when another device answered the round first: the option's LABEL, never an id; without a label, just "Already answered." */
+export const alreadyAnswered = (round: Pick<AgendaRound, 'agenda'>): string => {
+  const label = answeredLabel(round);
+  return label === '' ? 'Already answered.' : `Already answered on another device: ${label}.`;
+};
