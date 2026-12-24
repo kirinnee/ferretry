@@ -53,6 +53,7 @@ export const heldItemContext = (facts: HeldItemFacts): string =>
     facts.words,
     'It needs your choice: use the buttons on the item (More rounds, New spec, Drop it).',
     `Without them, type \`${SHOWN_COMMANDS.taskStageWork(facts.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(facts.task)}\` to drop it.`,
+    `New spec parks the task; its owner writes the new spec: type \`${SHOWN_COMMANDS.taskSupersede(facts.task)}\` yourself, or its owner ferret does.`,
     `Read the rounds with \`${SHOWN_COMMANDS.roundShow(facts.task)}\`.`,
   ].join('\n');
 
@@ -62,7 +63,7 @@ export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | '
     ? `${task}: your watch is approved by the owner and runs now.`
     : how === 'withdrawn'
       ? `${task}: your watch is stopped (the owner rejected it, or it ended); nothing runs.`
-      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: the owner is asked on his agenda.`;
+      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: only the owner gives it, by typing the approve command himself.`;
 
 /** Who wrote the newest stage move or drop of the task: a person, a ferret by name, or the daemon. */
 export type MovedBy =
