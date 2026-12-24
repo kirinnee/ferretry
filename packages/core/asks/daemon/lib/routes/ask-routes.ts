@@ -26,6 +26,7 @@ import {
   type ResolvedAgendaItem,
 } from '../../../contract/index.ts';
 import { agendaListSnapshot, listedBoard } from '../../../contract/snapshot/agenda-list.ts';
+import { ANSWER_ON_ITEM } from '../../../contract/snapshot/agenda-message.ts';
 import {
   AgendaConversationPageSchema,
   AgendaConversationQuerySchema,
@@ -554,7 +555,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     if (raw.action === 'edit' && typeof (raw as { questionAnswer?: unknown }).questionAnswer === 'string')
       throw new NoEffectError(
         410,
-        '`fy agenda answer` is gone: answer the owner by rewriting the item. Put `answer: "<text>"` in the file: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f',
+        `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         'gone',
       );
     // A removed verb is 410 whatever its body says: an old client's fields must not turn "gone" into "invalid".
