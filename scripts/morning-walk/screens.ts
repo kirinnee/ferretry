@@ -9238,7 +9238,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
         api.seen(
           `secret rows now: ${flat((await p.page.getByRole('button', { name: /^(Replace|Delete) /i }).evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? ''))).join(' | '))}`,
         );
-        const listed = await rig.fy(m, ['secret', 'list']);
+        const listed = await rig.fy(m, ['secret', 'ls']);
         row(
           '57',
           `typed WALK_SCENE_A + a made-up value, pressed Save: fy secret list says: ${flat(listed.out).slice(0, 200)}`,
@@ -9278,7 +9278,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
         const confirm = p.page.getByRole('button', { name: /^(delete|yes|confirm)/i }).last();
         if ((await confirm.count()) > 0) await confirm.click({ timeout: 4000 }).catch(() => undefined);
         await sleep(3000);
-        const after = await rig.fy(m, ['secret', 'list']);
+        const after = await rig.fy(m, ['secret', 'ls']);
         row('58', `pressed Delete WALK_SCENE_A and its confirm: fy secret list now: ${flat(after.out).slice(0, 200)}`);
       });
       // ── SECURITY save bar 55 ──
