@@ -91,6 +91,10 @@ export function refusal(edge: ImportEdge): string | undefined {
     // entry starts the whole shell, which a Web Worker must not carry (`tests/integration/app/durian-worker-bundle.test.ts`
     // holds the Durian worker to it), so these two files of plain data and pure functions have entries of their own.
     if (from === 'app' && ['/fy-render', '/references/grammar'].includes(subpath)) return undefined;
+    // THE PICTURE VIEWER'S OWN ENTRY: a chat fetches the viewer only when a picture is on screen (`conversation/app/image-viewer-piece.ts`).
+    // A dynamic import of the whole `/ui` barrel would make the viewer's chunk share, and so split, half of the shell's first load
+    // (measured: +6 KB gzip), so the one file that is the viewer has an entry of its own.
+    if (from === 'app' && subpath === '/ui/image-viewer') return undefined;
     if (from === 'tests')
       return `${edge.specifier} is not the app shell's public API: tests import ${TESTS_MAY_IMPORT} only`;
     return `${edge.specifier} is imported only by app halves (and @ferretry/app/testing only by tests)`;

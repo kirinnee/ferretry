@@ -57,7 +57,7 @@ const NO_STORES: ReadonlyMap<string, LoginLaunchStore> = new Map();
 const CLAUDE_CREDENTIAL_FILE = '.credentials.json';
 
 /** The file Codex keeps a credential in, inside its home. */
-export const CODEX_CREDENTIAL_FILE = 'auth.json';
+const CODEX_CREDENTIAL_FILE = 'auth.json';
 
 /**
  * The names a harness's sign-in lives in (Claude's, Codex's): the ONE list every reader and copier of a harness home
@@ -100,9 +100,9 @@ interface SecureStorageResolution {
 
 /**
  * A credential shared through a LINK in each runtime's home (Codex's `auth.json`). A `host` one is ONE canonical file every
- * runtime's own file links to (the provisioner places the link). A `ferretry` one has no `canonicalFile`: its file is Logins'
- * private one, which the provisioner may not link, so it names it as `signInFile` (what Logins said, never spelled here) and the
- * runtime's WRAPPER links to it each time a person runs it. Nothing reads, copies or shows the file.
+ * runtime's own file links to. A `ferretry` one has no `canonicalFile`: its file is Logins'
+ * private one, named here as `signInFile` (what Logins said, never spelled here). The runtime's WRAPPER makes the link each time a person
+ * runs it ({@link codexWrapperLink}). Nothing reads, copies or shows the file.
  */
 interface LinkedFileResolution {
   readonly harness: HarnessKind;
@@ -263,26 +263,20 @@ export interface CodexCredentialLink {
   readonly target: string;
 }
 
-/** The link a Codex runtime with this home needs, or `undefined` when its credential is not a file. */
-export function codexCredentialLink(
-  runtimeHome: string,
-  resolution: CredentialStoreResolution,
-): CodexCredentialLink | undefined {
-  if (!('canonicalFile' in resolution) || resolution.canonicalFile === undefined) return undefined;
-  return { path: join(runtimeHome, CODEX_CREDENTIAL_FILE), target: resolution.canonicalFile };
-}
-
 /**
- * The link a Codex runtime's WRAPPER makes when a person runs it: `auth.json` in the runtime home, pointing at the file Logins named
- * for a Ferretry-kept login. The provisioner cannot place it (Logins' file is outside every folder it may link into), so the wrapper
- * does, as the person who is about to run Codex. `undefined` when the credential has no such file.
+ * The link a Codex runtime's WRAPPER makes when a person runs it: `auth.json` in the runtime home, pointing at the person's own
+ * file for a `host` login and at the file Logins named for a Ferretry-kept one. The publish never places it: Logins' file is outside
+ * every folder the provisioner may link into, and a person who never started Codex has no `~/.codex` to link into, where one
+ * refused link would undo the publish of every runtime. The wrapper does, as the person who is about to run Codex. `undefined` when the credential
+ * has no such file.
  */
 export function codexWrapperLink(
   runtimeHome: string,
   resolution: CredentialStoreResolution,
 ): CodexCredentialLink | undefined {
-  if (!('signInFile' in resolution) || resolution.signInFile === undefined) return undefined;
-  return { path: join(runtimeHome, CODEX_CREDENTIAL_FILE), target: resolution.signInFile };
+  if (!('canonicalFile' in resolution || 'signInFile' in resolution)) return undefined;
+  const target = resolution.canonicalFile ?? resolution.signInFile;
+  return target === undefined ? undefined : { path: join(runtimeHome, CODEX_CREDENTIAL_FILE), target };
 }
 
 /**

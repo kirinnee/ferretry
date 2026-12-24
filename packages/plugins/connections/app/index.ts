@@ -68,6 +68,8 @@ export interface ConnectionMeasurements {
   connecting?(daemonId: string): boolean;
   /** Walks this machine's carriers again from the top, for a page that should take a carrier that has just appeared. */
   rewalk?(daemonId: string): void;
+  /** A person asked to retry now: what a carrier answered before that is not believed any more. */
+  dialAgain?(daemonId: string): void;
   /** The line to say while the paired direct address stands in for an unreachable relay; `undefined` otherwise. */
   relayFallback?(daemonId: string): string | undefined;
   subscribe(listener: () => void): () => void;
@@ -166,6 +168,7 @@ export function buildConnect(
   const stats = new ConnectionStatsLog({ now: ports.now, drops });
   const router = new CarrierRouter({
     health,
+    outages: health,
     drops,
     rtt: linkMode.rtt,
     stats,
@@ -207,7 +210,10 @@ export function buildConnect(
   // WebRTC path (R685: no ICE restart; the next dial negotiates afresh over the network the device is on now).
   watchConnectionSignals(signals, {
     reconnecting: () => health.reconnecting(),
-    retryNow: daemonId => health.retryNow(daemonId),
+    retryNow: daemonId => {
+      router.dialAgain(daemonId);
+      health.retryNow(daemonId);
+    },
     networkChanged: () => webrtc?.networkChanged(),
     checkLiveness: () => router.checkLiveness(),
   });
@@ -332,11 +338,13 @@ export function buildConnectionsApp(
     const moves = onRelay && walksTunnel(setting);
     // On the relay although the tunnel was up at the last answer: it may have been switched off at the machine since.
     const doubted = up && moves;
+    // The first question got no answer (no free place on the relay, a locked machine): it is asked again, slowly.
+    const unanswered = tunnel?.kind !== 'known';
     // Nothing tells a page that a tunnel came up, gave up or was switched off, so it is asked for while that is open and on screen.
     useEffect(() => {
-      if (!(coming || doubted) || daemonId === undefined || tunnelSwitch === undefined) return;
+      if (!(coming || doubted || unanswered) || daemonId === undefined || tunnelSwitch === undefined) return;
       if (doubted) void tunnelSwitch.refresh({ daemonId });
-      let asked = doubted ? TUNNEL_QUICK_ASKS : 0;
+      let asked = coming ? 0 : TUNNEL_QUICK_ASKS;
       let timer: ReturnType<typeof setTimeout>;
       const askLater = (): void => {
         asked += 1;
@@ -351,7 +359,7 @@ export function buildConnectionsApp(
         drawn = false;
         clearTimeout(timer);
       };
-    }, [coming, doubted]);
+    }, [coming, doubted, unanswered]);
     // The page's first winner carries it until it reloads, so a tunnel that comes up later is walked to once, by itself.
     const seenDown = useRef(false);
     const [cameUp, setCameUp] = useState(false);
@@ -450,7 +458,14 @@ export function buildConnectionsApp(
       health: outage,
       now,
       // Retry THIS machine's loop at once (the same call a back-online signal makes).
-      ...(health === undefined || daemonId === undefined ? {} : { onRetry: () => health.retryNow(daemonId) }),
+      ...(health === undefined || daemonId === undefined
+        ? {}
+        : {
+            onRetry: () => {
+              measurements.dialAgain?.(daemonId);
+              health.retryNow(daemonId);
+            },
+          }),
       // A relay-only pairing cannot tell a replaced machine from an asleep one, so after a long outage the person is
       // offered pairing again and decides: nothing here changes or removes the stored pairing.
       ...(router === null || daemonId === undefined || !relayOnly(stored?.get(daemonId))

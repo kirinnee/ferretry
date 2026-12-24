@@ -883,9 +883,9 @@ turning it back on from off is held for the owner); with it off the lead is only
 > approval per ferret on your Asks — "Move <ferret> to <login>?" — and makes the move, through the same safety checks
 > below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit or ended login
 > (a hard spend-limit stop is not one: Usage stops that ferret and the Warden does not move it), and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
-> as "is moved once you approve". The approval is also when its background jobs are looked at: with
-> `forceStopBackground` on they are stopped as described below, otherwise the move is refused with the jobs named and the
-> approval stays open. The Warden no longer asks a ferret to stop its jobs and waits, so `waitMinutes` has no effect.
+> as "is moved once you approve". The approval is also when its background jobs are looked at: while
+> jobs that block the move are running, the ferret stays where it is, the notice names the jobs, and you approve again once they have
+> ended. `forceStopBackground` and `waitMinutes` change nothing about that today (see **Background jobs** below).
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
@@ -900,8 +900,8 @@ autoMigrate:
   enabled: true
   when: [rate_limited, login_ended] # a usage limit; the login's sign-in ended
   targets: [] # empty: any ready login of the same harness and provider; or runtimes, in order
-  forceStopBackground: false
-  waitMinutes: 10 # how long the ferret has to stop its own background jobs
+  forceStopBackground: false # not in effect yet: the Warden stops no background job
+  waitMinutes: 10 # not in effect yet: nothing waits this long
   maxMovesPerHour: 1 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
 ```
@@ -953,9 +953,12 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   replaced by the best candidate, and the action says so; with no candidate, the move is refused with the
   reason. The sweep prompt lists every candidate with the reason it was or was not usable. When no
   mover is wired in, the move is refused, never done unchecked.
-- **Background jobs.** Off (`forceStopBackground: false`): the ferret is asked, with `fy migrate`'s own message,
-  to stop the jobs in the way, and given `waitMinutes`; still running after that, the owner is told and the
-  ferret stays. On: the Warden stops only the jobs the ferret started from its own
+- **Background jobs.** The Warden does not stop a ferret's background jobs. While jobs that block the move are running, the move
+  is refused and the notice names them; jobs Ferretry keeps running move along and block nothing. If a move you approved was
+  refused because of them, approve it again once they have ended; a move the Warden may make by itself is checked again at a later sweep. **Not in effect yet:**
+  `waitMinutes` has no reader, and `forceStopBackground` is read but the part that stops a job is not built, so `true`
+  and `false` give the same result (one warning says so when either is not at its default).
+- **How the forced stop is meant to work once it is built** (a declared GAP: today nothing stops a job): the Warden stops only the jobs the ferret started from its own
   tool shell, under its own tmux pane — children first, SIGTERM then SIGKILL. Each one is followed by its pid and
   start time wherever it goes (a child its dying shell left behind included), and signalled only while it is
   still the same process, so a reused pid is never hit; init, the daemon and its parent are never signalled. Any
@@ -1050,6 +1053,17 @@ and the blessing, joins the queue ahead of the sweep's own flags, and still wait
 against today's cap — even with the LLM layer off, because the owner asked. `GET /v1/warden/agenda` (the Warden's notifications route) is
 a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
 with a degraded banner when a board, the reports or the sweep could not be read.
+
+## Settings that are saved but not in effect
+
+A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning
+(`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "Not in effect yet, so a
+change does nothing: how many lesson miners one run may start (maxMinersPerRun)." It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
+key goes on this list only with two proofs: the trace of why it has no effect (no code reads it, or what reads it is wired so that it does nothing), and a
+test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `maxMinersPerRun` and
+`minSpawnGapMinutes`; `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
+registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` (the Warden stops no background job and does not move a ferret while background jobs that block the move are running). A page that draws one of them says "not in
+effect yet" beside it. No stored value is dropped.
 
 ## Copy and Export
 
@@ -1182,7 +1196,7 @@ mode (docs/harness-dialogs.md). Not reached yet, each a declared GAP:
 write them, but **every add and every change is held** for the owner (each file's rule holds all of them, not only a
 loosening), because instructions are what a ferret is told and a hook is a shell command. The owner's write through `fy`, the app or
 `PUT /v1/config/file` is never held (a paired device confirms it with a passkey: saving or deleting an instructions item in the app
-asks for it before anything is written, because a change that is held is not written at all); a hand edit or a file copied onto disk is held like any unacknowledged edit until
+asks for it before anything is written, because a change that is held is not written at all; so does a change that takes a runtime off its login: moving it to another login, removing it, or removing a login with its runtimes moved or removed, one passkey bound to that staged change); a hand edit or a file copied onto disk is held like any unacknowledged edit until
 `fy config confirm`.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It

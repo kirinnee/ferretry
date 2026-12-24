@@ -118,7 +118,8 @@ interface RetryAfter {
 }
 
 export class RestartService {
-  readonly #remembered = new Map<string, RestartResult>();
+  /** Kept from the moment a request is taken, so the same id sent twice at once runs once too. */
+  readonly #remembered = new Map<string, Promise<RestartResult>>();
   /** The queue as it was last read or written; `undefined` until the first read. */
   #queue: readonly RestartQueueEntry[] | undefined;
   readonly #retries = new Map<string, RetryAfter>();
@@ -185,14 +186,19 @@ export class RestartService {
     requestedBy?: string,
   ): Promise<RestartResult> {
     const known = requestId === undefined ? undefined : this.#remembered.get(requestId);
-    if (known !== undefined) return known;
-    const result = await this.#locked(async () => await this.#run(request, origin, requestedBy));
-    if (requestId !== undefined) {
-      this.#remembered.set(requestId, result);
-      const oldest = this.#remembered.keys().next();
-      if (this.#remembered.size > REMEMBERED_REQUESTS && !oldest.done) this.#remembered.delete(oldest.value);
+    if (known !== undefined) return await known;
+    const result = this.#locked(async () => await this.#run(request, origin, requestedBy));
+    if (requestId === undefined) return await result;
+    this.#remembered.set(requestId, result);
+    const oldest = this.#remembered.keys().next();
+    if (this.#remembered.size > REMEMBERED_REQUESTS && !oldest.done) this.#remembered.delete(oldest.value);
+    try {
+      return await result;
+    } catch (error) {
+      // One that failed did nothing to remember: the same id may ask again.
+      this.#remembered.delete(requestId);
+      throw error;
     }
-    return result;
   }
 
   async #run(request: RestartRequest, origin: LaunchOrigin, requestedBy?: string): Promise<RestartResult> {

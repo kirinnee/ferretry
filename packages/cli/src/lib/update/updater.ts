@@ -6,6 +6,7 @@ import {
   describeInstallMethod,
   type InstallMethod,
   isNewerMajorVersion,
+  isNoReleaseYetReason,
   isUpdateAvailable,
   type LatestRelease,
   VersionSchema,
@@ -19,6 +20,8 @@ import {
   type UpdatePlan,
   type UpdateReport,
 } from '@ferretry/plugin-updates/contract';
+import type { DaemonStartHandle } from '../daemon/ports.ts';
+import type { RecordedBind } from '../daemon/restart-bind.ts';
 import type { InstalledDaemonBinary } from './machine.ts';
 import type { IClockPort, IDaemonOutput, IDaemonPrompt, IServiceFilePort } from './machine.ts';
 import { formatElapsed, type IProgress, NO_PROGRESS } from './progress.ts';
@@ -80,6 +83,12 @@ export interface DaemonUpdaterDeps {
   readonly pollMs?: number;
   /** What a long update shows while it works. Absent, it shows nothing. */
   readonly progress?: IProgress;
+}
+
+/** What the first restart of an update learned, for its way back. */
+interface RestartRecord {
+  incumbent: RecordedBind | undefined;
+  launched: DaemonStartHandle | undefined;
 }
 
 /** Raised for an update refused before anything changed; the message is the whole story. */
@@ -238,8 +247,10 @@ export class DaemonUpdater {
       if ('failure' in latest) {
         const message =
           this.#cannotPin(method) && options.major !== true && options.to === undefined
-            ? this.#managerRefusal(method, current, current, latest.failure)
-            : latest.failure;
+            ? this.#managerRefusal(method, current, latest.failure)
+            : isNoReleaseYetReason(latest.failure, current)
+              ? `${latest.failure} Your daemon stays on ${current}.`
+              : latest.failure;
         throw new DaemonUpdateRefusedError(message);
       }
       target = latest.release.version;
@@ -249,8 +260,14 @@ export class DaemonUpdater {
         (options.major === true || options.to !== undefined) &&
         isNewerMajorVersion('4.0.0', target)
       ) {
+        // A pinned cask exists only for 4 and 5: for a later major the reader is sent to the release notes.
+        const toMajor = target.split('.')[0] ?? '';
+        const there =
+          toMajor === '5'
+            ? `run: brew uninstall --cask ${this.deps.product}@4 && brew install --cask ${releaseTapName()}/${this.deps.product}@5`
+            : `read the release notes first: https://github.com/${RELEASE_SLUG}/releases/tag/v${target}`;
         throw new DaemonUpdateRefusedError(
-          `The ${this.deps.product}@4 package stays on v4. To move to ${target.split('.').slice(0, 2).join('.')} after preparing the home, run: brew uninstall --cask ${this.deps.product}@4 && brew install --cask ${releaseTapName()}/${this.deps.product}`,
+          `The ${this.deps.product}@4 package stays on v4. To move to ${target.split('.').slice(0, 2).join('.')} after preparing the home, ${there}`,
         );
       }
       let intent: UpdateIntent = { daemon, method, plan, current, target, running: health !== undefined, startedAt };
@@ -282,7 +299,12 @@ export class DaemonUpdater {
       };
     }
     const answer = await this.deps.latest.latest(current);
-    if (answer.kind === 'failed') return { failure: `could not learn the latest release: ${answer.reason}` };
+    if (answer.kind === 'failed')
+      return {
+        failure: isNoReleaseYetReason(answer.reason, current)
+          ? answer.reason
+          : `could not learn the latest release: ${answer.reason}`,
+      };
     return { release: answer.release };
   }
 
@@ -290,9 +312,29 @@ export class DaemonUpdater {
     if (options.major === true || !isNewerMajorVersion(intent.current, intent.target)) return;
     const reason = this.#majorUpdateMessage(intent.current, intent.target);
     throw new DaemonUpdateRefusedError(
-      this.#cannotPin(intent.method)
-        ? this.#managerRefusal(intent.method, intent.current, intent.target, reason)
-        : reason,
+      this.#cannotPin(intent.method) ? this.#managerRefusal(intent.method, intent.current, reason) : reason,
+    );
+  }
+
+  /**
+   * A manager is never started for a package OLDER than what runs, or older than the version asked for: it would
+   * install nothing (or something worse) and then report "up to date". A plain cask that already runs 5.x while the
+   * cask file says 4.x is told the way to `${product}@5`.
+   */
+  #guardOlder(intent: UpdateIntent, offered: string, options: DaemonUpdateOptions): void {
+    const { method, current, target } = intent;
+    const running = compareVersions(offered, current) === -1;
+    const asked = options.to !== undefined && compareVersions(offered, target) === -1;
+    if (!running && !asked) return;
+    const source = method.kind === 'homebrew' ? method.cask : describeInstallMethod(method);
+    const major = current.split('.')[0] ?? '';
+    const plainCask = method.kind === 'homebrew' && method.cask === `${releaseTapName()}/${this.deps.product}`;
+    const way =
+      plainCask && major === '5'
+        ? ` While 5.x is held, 5.x comes from its own cask: brew uninstall --cask ${this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@${major} && ${this.deps.clientName} daemon restart`
+        : '';
+    throw new DaemonUpdateRefusedError(
+      `${source} holds ${offered}, which is older than ${running ? `the ${current} that runs` : `the ${target} asked for`}. Nothing was changed.${way}`,
     );
   }
 
@@ -312,7 +354,7 @@ export class DaemonUpdater {
         );
       const found = await packages.brewCaskVersion(method.cask);
       if ('failure' in found)
-        throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, intent.target, found.failure));
+        throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, found.failure));
       artifact = found;
     } else {
       const found = await packages.nixResolve(
@@ -320,13 +362,14 @@ export class DaemonUpdater {
         method.kind === 'nix-profile' ? method.element : undefined,
       );
       if ('failure' in found)
-        throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, intent.target, found.failure));
+        throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, found.failure));
       artifact = { version: found.version, nix: found };
     }
     if (!VersionSchema.safeParse(artifact.version).success)
       throw new DaemonUpdateRefusedError(
-        this.#managerRefusal(method, intent.current, intent.target, 'could not parse the package source version'),
+        this.#managerRefusal(method, intent.current, 'could not parse the package source version'),
       );
+    this.#guardOlder(intent, artifact.version, options);
     this.#guardTarget({ ...intent, target: artifact.version }, options);
     return { ...intent, artifact, target: options.to === undefined ? artifact.version : intent.target };
   }
@@ -362,8 +405,14 @@ export class DaemonUpdater {
       return;
     }
     const lines = [`${this.deps.daemonName} ${current ?? 'unknown'}, installed via ${describeInstallMethod(method)}`];
-    if (release === undefined) lines.push(`latest: unknown (${'failure' in latest ? latest.failure : ''})`);
-    else if (current !== undefined && isNewerMajorVersion(current, release.version))
+    if (release === undefined) {
+      const why = 'failure' in latest ? latest.failure : '';
+      lines.push(
+        current !== undefined && isNoReleaseYetReason(why, current)
+          ? `latest: none yet (${why})`
+          : `latest: unknown (${why})`,
+      );
+    } else if (current !== undefined && isNewerMajorVersion(current, release.version))
       lines.push(this.#majorUpdateMessage(current, release.version));
     else if (available) lines.push(`update available: ${current} → ${release.version} (${release.url})`);
     else lines.push(`up to date (latest is ${release.version})`);
@@ -411,16 +460,14 @@ export class DaemonUpdater {
     return method.kind === 'homebrew' || method.kind === 'nix-profile' || method.kind === 'nix-shell';
   }
 
-  #managerRefusal(method: InstallMethod, current: string, target: string, reason: string): string {
+  #managerRefusal(method: InstallMethod, current: string, reason: string): string {
     const major = current.split('.')[0];
-    const safeTarget = isNewerMajorVersion(current, target) ? current : target;
-    // Only v4 has a pinned cask (`${product}@4`); a later major has none, so Homebrew names no way back.
+    // Only Homebrew has a way to stay: the pinned cask of v4 and v5 (a later major has none). Nix needs nothing run to
+    // stay, and a release tag that may not exist yet must never be offered as a second install beside the profile entry.
     const route =
-      method.kind === 'homebrew'
-        ? major === '4'
-          ? `brew install --cask ${releaseTapName()}/${this.deps.product}@4`
-          : undefined
-        : `nix profile install github:${RELEASE_SLUG}/v${safeTarget}`;
+      method.kind === 'homebrew' && (major === '4' || major === '5')
+        ? `brew install --cask ${releaseTapName()}/${this.deps.product}@${major}`
+        : undefined;
     const stays = reason.includes(`Your daemon stays on ${current}.`) ? '' : ` Your daemon stays on ${current}.`;
     const tail = route === undefined ? '' : ` To stay on v${major}, run: ${route}`;
     return `${reason}${reason.endsWith('.') ? '' : '.'}${stays}${tail}`;
@@ -542,9 +589,7 @@ export class DaemonUpdater {
         // Consent / --when-idle may have waited. Read local metadata again, never refresh it here.
         const found = await packages.brewCaskVersion(method.cask);
         if ('failure' in found)
-          throw new DaemonUpdateRefusedError(
-            this.#managerRefusal(method, intent.current, intent.target, found.failure),
-          );
+          throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, found.failure));
         this.#guardTarget({ ...intent, target: found.version }, options);
         if (found.version !== intent.artifact?.version)
           throw new DaemonUpdateRefusedError(
@@ -635,13 +680,14 @@ export class DaemonUpdater {
   #guardInstalled(intent: UpdateIntent, path: string, options: DaemonUpdateOptions): string | undefined {
     const installed = this.deps.lifecycle.versionOf(path);
     if (installed !== undefined && options.major !== true && isNewerMajorVersion(intent.current, installed)) {
-      // Only v4 has a pinned cask (`${product}@4`); for a later major Homebrew keeps no way back, so name the release.
-      const pinned = intent.current.split('.')[0] === '4';
+      // Only v4 and v5 have a pinned cask (`${product}@4`, `${product}@5`); for a later major Homebrew keeps no way back, so name the release.
+      const currentMajor = intent.current.split('.')[0] ?? '';
+      const pinned = currentMajor === '4' || currentMajor === '5';
       const recovery =
         intent.method.kind === 'homebrew'
           ? pinned
-            ? `brew uninstall --cask ${this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@4 && ${this.deps.clientName} daemon restart`
-            : `brew uninstall --cask ${this.deps.product}, then install ${intent.current} again from https://github.com/${RELEASE_SLUG}/releases/tag/v${intent.current} and run ${this.deps.clientName} daemon restart`
+            ? `brew uninstall --cask ${intent.method.cask.split('/').pop() ?? this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@${currentMajor} && ${this.deps.clientName} daemon restart`
+            : `brew uninstall --cask ${intent.method.cask.split('/').pop()}, then install ${intent.current} again from https://github.com/${RELEASE_SLUG}/releases/tag/v${intent.current} and run ${this.deps.clientName} daemon restart`
           : intent.method.kind === 'nix-profile' || intent.method.kind === 'nix-shell'
             ? 'nix profile rollback'
             : 'restore the previous binaries';
@@ -690,8 +736,14 @@ export class DaemonUpdater {
           : `run ${this.deps.clientName} daemon install from a new shell to point the service at ${applied.daemonPath}`;
       return await this.#commit(applied, `${name} updated to ${installed}${newer}; it was not running — ${next}`);
     }
-    const failure = await this.#restartInto(intent, applied.daemonPath, installed, options);
-    if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options);
+    // What the first restart learns: the address of the very process it stops (read inside the claim, before the stop,
+    // so it survives a start that fails) and the process it launched. A failed update restarts a second time, and then
+    // nothing answers any more.
+    const restarted: RestartRecord = { incumbent: undefined, launched: undefined };
+    const failure = await this.#restartInto(intent, applied.daemonPath, installed, options, restarted);
+    if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options, restarted.incumbent);
+    const moved = await this.deps.lifecycle.movedFrom?.(restarted.incumbent);
+    if (moved !== undefined) this.deps.out.warn(moved);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
     return await this.#commit(applied, `${name} updated ${intent.current} → ${installed}${newer} in ${took}`);
   }
@@ -722,12 +774,18 @@ export class DaemonUpdater {
     daemonPath: string,
     installed: string,
     options: DaemonUpdateOptions,
+    restarted: RestartRecord,
   ): Promise<string | undefined> {
     try {
       if (daemonPath === intent.daemon.path) {
         const ferretsKeepRunning = await this.#midTurn();
         this.#guardRestart(intent, daemonPath, options);
-        await this.deps.lifecycle.restart({ ferretsKeepRunning });
+        restarted.launched = await this.deps.lifecycle.restart({
+          ferretsKeepRunning,
+          onIncumbent: bind => {
+            restarted.incumbent = bind;
+          },
+        });
       } else {
         this.#guardRestart(intent, daemonPath, options);
         await this.deps.lifecycle.installAt(daemonPath);
@@ -736,18 +794,26 @@ export class DaemonUpdater {
       if (error instanceof DaemonUpdateRefusedError) throw error;
       return `the new ${this.deps.daemonName} did not start: ${errorText(error)}`;
     }
-    return (await this.#serves(installed))
+    return (await this.#serves(installed, this.deps.lifecycle, restarted.launched))
       ? undefined
       : `the new ${this.deps.daemonName} did not report ${installed} within ${String(Math.round(this.healthTimeoutMs / 1_000))}s`;
   }
 
-  /** Poll `/healthz` until it reports `version`, or the health deadline passes. */
-  async #serves(version: string, lifecycle = this.deps.lifecycle): Promise<boolean> {
+  /**
+   * Poll `/healthz` until it reports `version`, or the health deadline passes. With `launched` (the process a restart
+   * started) only that process counts, wherever else something answers; `at` asks at exactly the saved address.
+   */
+  async #serves(
+    version: string,
+    lifecycle = this.deps.lifecycle,
+    launched?: DaemonStartHandle,
+    at?: RecordedBind,
+  ): Promise<boolean> {
     const deadline = this.deps.clock.now() + this.healthTimeoutMs;
-    if ((await lifecycle.probe())?.version === version) return true;
+    if ((await lifecycle.probe(launched, at))?.version === version) return true;
     this.progress.start(`Waiting for ${this.deps.daemonName} to report ${version}`);
     while (true) {
-      if ((await lifecycle.probe())?.version === version) {
+      if ((await lifecycle.probe(launched, at))?.version === version) {
         this.progress.succeed();
         return true;
       }
@@ -764,8 +830,10 @@ export class DaemonUpdater {
     applied: Extract<Applied, { kind: 'applied' }>,
     why: string,
     options: DaemonUpdateOptions,
+    incumbent?: RecordedBind,
   ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
     this.progress.start(`Rolling back to ${intent.current}`);
+    let launched: DaemonStartHandle | undefined;
     const cannot = await applied.undo();
     if (cannot !== undefined) {
       return { outcome: 'failed', message: `${why}; ${cannot} — see ${this.deps.clientName} daemon logs` };
@@ -777,7 +845,12 @@ export class DaemonUpdater {
     try {
       if (applied.daemonPath === intent.daemon.path) {
         this.#guardRestart(intent, applied.daemonPath, options);
-        await this.deps.lifecycle.restart();
+        // The old build still serves (a restart refused before the stop never touched it): it is not restarted again.
+        // It is asked at the SAVED address and must be the very process that was serving: with no home named and its run
+        // record gone, the general lookup falls back to 7457, where ANOTHER daemon of the old version may answer.
+        const standing = await this.deps.lifecycle.probe(undefined, incumbent);
+        if (standing?.version !== intent.current || (incumbent !== undefined && standing.pid !== incumbent.pid))
+          launched = await this.deps.lifecycle.restart(incumbent === undefined ? undefined : { returnTo: incumbent });
       }
     } catch (error: unknown) {
       return {
@@ -785,7 +858,8 @@ export class DaemonUpdater {
         message: `${why}; rolled back, but ${intent.current} did not start: ${errorText(error)}`,
       };
     }
-    if (!(await this.#serves(intent.current))) {
+    // The old build may write no run record (v4): it is asked at the SAVED address and judged by the process launched.
+    if (!(await this.#serves(intent.current, this.deps.lifecycle, launched, incumbent))) {
       return {
         outcome: 'failed',
         message: `${why}; rolled back, but ${intent.current} is not serving — see ${this.deps.clientName} daemon logs`,

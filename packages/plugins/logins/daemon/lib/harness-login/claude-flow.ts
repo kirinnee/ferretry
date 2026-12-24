@@ -97,14 +97,17 @@ export interface ClaudeLoginFailure {
 export const CLAUDE_LOGIN_START: ClaudeLoginStage = { stage: 'starting' };
 
 /**
- * The line Claude writes to stderr when a pasted value is not a code, and then keeps reading.
+ * The lines Claude writes to stderr when a pasted value is not a code, and then keeps reading: the words changed once.
  *
  * Quoted from the installed CLI's own `auth login` handler (claude-code 2.1.281, and the same words
  * `docs/design/harness-login.md` §6 captured at 2.1.220): a paste that does not split into `code#state`
- * gets exactly this and the prompt stays open. Matched as a line PREFIX, never a search, so no other
+ * gets exactly the first, and 2.1.353 and 2.1.357 say the second (both seen); the prompt stays open. Matched as a line PREFIX, never a search, so no other
  * output — and nothing a provider page could put in a URL — can contribute a match.
  */
-const CLAUDE_INVALID_CODE_LINE = 'Invalid code. Please make sure the full code was copied';
+const CLAUDE_INVALID_CODE_LINES = [
+  'Invalid code. Please make sure the full code was copied',
+  "That doesn't look like the full code",
+];
 
 /**
  * The stage one raw output line moves this flow to.
@@ -120,7 +123,8 @@ const CLAUDE_INVALID_CODE_LINE = 'Invalid code. Please make sure the full code w
  */
 export function observeClaudeLine(stage: ClaudeLoginStage, rawLine: string): ClaudeLoginStage {
   if (stage.stage === 'awaiting-code') {
-    if (!stripTerminalEscapes(rawLine).trimStart().startsWith(CLAUDE_INVALID_CODE_LINE)) return stage;
+    const line = stripTerminalEscapes(rawLine).trimStart();
+    if (!CLAUDE_INVALID_CODE_LINES.some(words => line.startsWith(words))) return stage;
     // The value never reached the provider, so nothing is in flight any more: the prompt is open again.
     return { stage: 'awaiting-code', verificationUrl: stage.verificationUrl, lastCode: 'rejected' };
   }

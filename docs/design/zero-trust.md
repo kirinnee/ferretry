@@ -350,10 +350,10 @@ for a while an updated app meets an old `fyd` and an old (cached) app meets an u
 case may surface as a generic connection error. Each is **one plain sentence naming the side to
 update and how**:
 
-| who is newer | what is observed                                                                                                    | the sentence the person reads                                                                                                                                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the app      | the daemon closes the handshake with `4426`, or answers a direct socket upgrade with no session, or `hs2` says `/1` | "This machine is running an older Ferretry than this app. Update it on the machine (brew upgrade --cask ferretry, nix profile upgrade, your apt or dnf upgrade, or the install script again), then run fy daemon restart and pair this device again." |
-| the daemon   | an old app's plain-HTTP request carrying an `fy_device_` bearer token, or an old `hs1` naming `/1`                  | "This app is older than the machine it is talking to. Reload the page (or reopen the installed app) to update it, then pair again."                                                                                                                   |
+| who is newer | what is observed                                                                                                    | the sentence the person reads                                                                                                                                                                                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the app      | the daemon closes the handshake with `4426`, or answers a direct socket upgrade with no session, or `hs2` says `/1` | "This machine is running an older Ferretry than this app. Update it on the machine (brew upgrade --cask for the cask you installed from, nix profile upgrade, the package file of that release for apt or dnf, or that release's install script again), then run fy daemon restart and pair this device again." |
+| the daemon   | an old app's plain-HTTP request carrying an `fy_device_` bearer token, or an old `hs1` naming `/1`                  | "This app is older than the machine it is talking to. Reload the page (or reopen the installed app) to update it, then pair again."                                                                                                                                                                             |
 
 The second row is the daemon's job, because an old app cannot learn new words: an HTTP request with
 a bearer that looks like a pre-key device token is answered `426 Upgrade Required` with that sentence
@@ -491,7 +491,7 @@ challenge is single-use and bound to one device and `appSession`).
   with a fixed input shape and every dependency on this path is attack surface.
 
 **A passkey belongs to one app origin.** WebAuthn binds a credential to its relying-party id, which
-is the host of the page that created it: a passkey made in the hosted app (`ferretry.pages.dev`)
+is the host of the page that created it: a passkey made in the hosted app (`ferretry-v5.pages.dev`)
 cannot be used by a self-hosted copy (`ferretry.example.com`), a local development server
 (`localhost`) or a preview deploy, and vice versa — browsers refuse to offer it, by design. So:
 

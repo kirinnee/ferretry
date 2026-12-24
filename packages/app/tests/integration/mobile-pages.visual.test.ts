@@ -87,6 +87,57 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   return { tab, problems, close: async () => await context.close() };
 };
 
+/**
+ * A ferret's own pages that draw their own head (Move, Add skills) leave room for the phone's menu button: nothing they draw in their
+ * first row lies under it, at a phone's 390 px (and there the first row's centre is within 2 px of the button's: it sits on its line) and
+ * again at 700 px, wider than a phone but under the 768 where the frame draws no menu button (there the page's own gutter, 20 px, must not
+ * win over the menu's room). ONE load per page (Studio light), the same page then widened, so this costs a page load beside the case
+ * it runs in, not after it. Returns what lies under the button or off its line; empty is right.
+ */
+const menuRoom = async (path: string, ready: string): Promise<string[]> => {
+  const page = await open(PHONE.width, 'light', path, ready);
+  const look = () =>
+    page.tab.evaluate(() => {
+      const menu = document.querySelector('.fy-chat-menu');
+      if (menu === null) return { covered: ['no menu button'], first: null, menu: null };
+      const box = menu.getBoundingClientRect();
+      const main = document.querySelector('[data-slot="main"]') ?? document.body;
+      const covered: string[] = [];
+      for (const node of main.querySelectorAll('svg, h1, h2, p, button, a, input, select, [role="button"]')) {
+        if (node === menu || menu.contains(node) || node.contains(menu)) continue;
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        const across = Math.min(r.right, box.right) - Math.max(r.left, box.left);
+        const down = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top);
+        if (across > 1 && down > 1)
+          covered.push(`${node.tagName.toLowerCase()} ${(node.textContent ?? '').trim().slice(0, 24)}`);
+      }
+      const first = document.querySelector('[data-move-page] svg, [data-add-skills-back]')?.getBoundingClientRect();
+      return {
+        covered,
+        first: first === undefined ? null : first.top + first.height / 2,
+        menu: box.top + box.height / 2,
+      };
+    });
+  const found: string[] = [];
+  try {
+    await page.tab.waitForSelector('.fy-chat-menu');
+    const phone = await look();
+    found.push(...phone.covered.map(line => `at ${PHONE.width}: ${line} lies under the menu button`));
+    if (phone.first === null || phone.menu === null) found.push(`at ${PHONE.width}: no first-row icon`);
+    else if (Math.abs(phone.first - phone.menu) > 2)
+      found.push(
+        `at ${PHONE.width}: the first row's centre is at ${Math.round(phone.first)} px, the menu button's at ${Math.round(phone.menu)} px`,
+      );
+    await page.tab.setViewportSize({ width: 700, height: 844 });
+    await settled(page.tab, { within: 10_000 });
+    found.push(...(await look()).covered.map(line => `at 700: ${line} lies under the menu button`));
+  } finally {
+    await page.close();
+  }
+  return found.map(line => `${path} ${line}`);
+};
+
 describe('no page scrolls sideways at a phone width', () => {
   for (const { width, scheme: theme } of [PHONE])
     for (const page of PAGES)
@@ -162,6 +213,13 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
 describe('the composer on a phone', () => {
   for (const { width } of [PHONE])
     it.concurrent(`at ${width}: the longest model readout is cut short, the thinking and speed readouts, the ring and quota stay on screen on one line`, async () => {
+      // The room the two ferret pages leave for the menu button is checked beside this case's own work (see menuRoom), inside it so the
+      // browser tests stay as many as they were; both loads start now and are read last.
+      const rooms = Promise.all([
+        menuRoom('/d/ws/ferrets/zoe/move', '[data-move-page]'),
+        menuRoom('/d/ws/ferrets/zoe/add-skills', '[data-add-skills-page]'),
+      ]);
+      rooms.catch(() => undefined);
       const { tab, close } = await open(
         width,
         'light',
@@ -206,5 +264,6 @@ describe('the composer on a phone', () => {
       } finally {
         await close();
       }
+      expect((await rooms).flat().join(' | '), 'what lies under the menu button, or off its line').toBe('');
     });
 });

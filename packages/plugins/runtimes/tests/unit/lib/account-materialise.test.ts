@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { codexLoginProvider } from '@ferretry/plugin-logins/contract';
 import should from 'should';
 import { AGENT_BASE_INSTRUCTION, tomlString } from '../../../daemon/lib/account/fixed-layer.ts';
 import { EMPTY_RUNTIME_IDS, type RuntimeIds } from '../../../daemon/lib/account/ids.ts';
@@ -393,7 +394,7 @@ describe('materialiseFleet', () => {
     });
   });
 
-  it("should link a host Codex runtime to the person's own auth.json", () => {
+  it("should sign a host Codex wrapper in through the person's own auth.json, and publish no link to it", () => {
     // Arrange
     const model = modelOf({
       credentials: {
@@ -406,7 +407,8 @@ describe('materialiseFleet', () => {
     const result = plan(model);
 
     // Assert
-    should(only(result, `${HOME_B}/auth.json`)).match({ source: '/home/person/.codex/auth.json', dangling: true });
+    should(wrapperOf(result, 'codex-default')).containEql("_fy_auth_target='/home/person/.codex/auth.json'");
+    should(at(result, `${HOME_B}/auth.json`)).be.empty();
     should(at(result, '/fy/fleet/credentials/codex-work')).be.empty();
   });
 
@@ -570,6 +572,33 @@ describe('materialiseFleet', () => {
       GITHUB_TOKEN: '${secret:GH_TOKEN}',
       KIMI_API_KEY: '${secret:MOONSHOT_API_KEY}',
     });
+  });
+
+  it('should start the wrapper on exactly the flags a ferret’s start takes from the login’s template (one builder)', () => {
+    // Arrange — one login (made up), seen two ways: as the model the wrapper is planned from, and as the template Logins publishes
+    const codexProvider = {
+      id: 'kimi',
+      name: 'Kimi',
+      baseUrl: 'https://api.moonshot.ai/v1',
+      keyVariable: 'KIMI_API_KEY',
+    };
+    const env = { KIMI_API_KEY: '${secret:MOONSHOT_API_KEY}' };
+    const model = modelOf({
+      credentials: {
+        'claude-you': { harness: 'claude', store: 'host' },
+        'codex-work': { harness: 'codex', store: 'environment', env, codexProvider },
+      },
+    });
+
+    // Act
+    const wrapper = wrapperOf(plan(model), 'codex-default');
+    const ferret = codexLoginProvider({ kind: 'templates', id: 'codex-work', harness: 'codex', env, codexProvider });
+
+    // Assert — flag for flag, in the same order, and never the key
+    should(ferret?.kind).eql('provider');
+    const words = (ferret?.kind === 'provider' ? ferret.args : []).map(word => `'${word}'`).join(' ');
+    should(wrapper).containEql(words);
+    should(words).not.containEql('MOONSHOT');
   });
 
   it('should keep a runtime from launching when its Codex provider cannot be put together, and say why', () => {
@@ -764,6 +793,19 @@ describe('materialiseFleet', () => {
     should(result.manifest.accounts[0]).match({ available: false, unavailableReason: reason });
     should(result.manifest.accounts[1]).match({ available: true, unavailableReason: null });
     should(wrapperOf(result, 'claude-default')).containEql(reason);
+  });
+
+  it('should refuse, never fall back to a plain command, for the harness whose tool could not be looked for', () => {
+    // Act
+    const result = plan(modelOf(), { notLookedFor: ['claude'] });
+
+    // Assert: the sentence in the row and in the wrapper; the other harness still launches.
+    const reason = 'Ferretry could not look for Claude Code on this machine; it looks again by itself';
+    should(result.manifest.accounts[0]).match({ available: false, unavailableReason: reason });
+    should(result.manifest.accounts[1]).match({ available: true, unavailableReason: null });
+    should(wrapperOf(result, 'claude-default'))
+      .containEql(`echo 'ferretry: claude-default cannot start: ${reason}' >&2\nexit 1`)
+      .and.not.containEql('exec claude');
   });
 
   it('should have each wrapper exec the harness path the caller resolved, per harness', () => {

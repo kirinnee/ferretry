@@ -50,6 +50,8 @@ export interface CarrierSocketEvents {
   readonly onClose: (code: number, reason: string, identityReplaced?: true, localFence?: true) => void;
   /** This socket carries one live stream (an event or terminal stream), not request sessions. */
   readonly stream?: boolean;
+  /** This session is opened for a request that changes something: a person pressed, and waits for the answer. */
+  readonly act?: boolean;
 }
 
 /**
@@ -148,6 +150,12 @@ export interface SessionTransportOptions {
   /** Access's device-key rotation ({@link SessionKeyRotation}); absent, this transport never rotates. */
   readonly rotation?: SessionKeyRotation;
   readonly dial: CarrierDial;
+  /**
+   * An open session of another transport this one's requests may ride, asked before every attempt. While there is one
+   * nothing is dialled; when it ends, the attempt after it opens this transport's own over {@link dial}. It is never
+   * closed here.
+   */
+  readonly borrow?: () => OpenedSession | undefined;
   /** The event stream route (the kernel's); frames are `{ name, payload }` JSON text, one event per frame. */
   readonly eventsPath?: string;
 }
@@ -208,6 +216,7 @@ function openSession(
   dial: CarrierDial,
   mode: RelayClientSessionDependencies['mode'],
   onData?: (frame: RelayStreamFrame) => void,
+  act = false,
 ): OpenedSession {
   let session: RelayClientSession | undefined;
   const socket = dial({
@@ -215,6 +224,7 @@ function openSession(
     onText: text => session?.receiveText(text),
     onClose: (code, reason, replaced, localFence) => session?.carrierClosed(code, reason, replaced, localFence),
     ...(mode.kind === 'stream' ? { stream: true } : {}),
+    ...(act ? { act: true } : {}),
   });
   session = new RelayClientSession({
     crypto: options.crypto,
@@ -235,13 +245,14 @@ function openSession(
 async function acceptedSession(
   options: SessionTransportOptions,
   mode: RelayClientSessionDependencies['mode'],
+  act: boolean,
 ): Promise<OpenedSession> {
   let dial = options.dial;
   // A refusal seen on ANY leg wins over a later leg's carrier failure (today's `refused ||= deviceRefusal(reason)`):
   // the leg that refused is the one the pending key (R252) must be tried on, and it only is when this walk ends in it.
   let refused: unknown;
   for (;;) {
-    const opened = openSession(options, dial, mode);
+    const opened = openSession(options, dial, mode, undefined, act);
     try {
       await opened.session.ready();
     } catch (reason) {
@@ -289,6 +300,8 @@ export class SessionTransport implements DaemonTransport {
   /** One request session per lane (R532): the reads every panel polls, and the bodies that travel in parts. */
   readonly #sessions = new Map<RequestLane, Promise<OpenedSession>>();
   readonly #opened = new Map<RequestLane, number>();
+  /** The ordinary request session once it was accepted, for {@link held}. */
+  #accepted: OpenedSession | undefined;
   /** Every stream this transport opened and has not seen end, each as how to end it (R568). */
   readonly #streams = new Set<(reason: string) => void>();
   /** Request ids whose request may have been executed (an attempt that died after leaving), oldest first. */
@@ -301,13 +314,15 @@ export class SessionTransport implements DaemonTransport {
   }
 
   /** The lane's live request session, or a new one when the last ended (a lease ran out, the carrier dropped). */
-  #requestSession(lane: RequestLane): Promise<OpenedSession> {
+  #requestSession(lane: RequestLane, act = false): Promise<OpenedSession> {
+    const borrowed = this.#options.borrow?.();
+    if (borrowed !== undefined) return Promise.resolve(borrowed);
     const current = this.#sessions.get(lane);
-    if (current === undefined) return this.#fresh(lane);
+    if (current === undefined) return this.#fresh(lane, act);
     return current.then(opened => {
       if (opened.session.live()) return opened;
       // Every read that waited on the session that ended comes here at once: the first opens the next one, the rest share it.
-      return this.#sessions.get(lane) === current ? this.#fresh(lane) : this.#requestSession(lane);
+      return this.#sessions.get(lane) === current ? this.#fresh(lane, act) : this.#requestSession(lane, act);
     });
   }
 
@@ -328,17 +343,17 @@ export class SessionTransport implements DaemonTransport {
    * carrier, not about the key, so the pending key is kept for the next session and THAT failure is reported (never
    * the first `4403`, which would read as a refusal the daemon may not stand by).
    */
-  async #openKeyed(): Promise<OpenedSession> {
+  async #openKeyed(act: boolean): Promise<OpenedSession> {
     const device = await this.#claim();
     try {
-      return { ...(await acceptedSession(this.#options, { kind: 'auth', device })), device };
+      return { ...(await acceptedSession(this.#options, { kind: 'auth', device }, act)), device };
     } catch (refused) {
       const { rotation, daemonId } = this.#options;
       const pending = deviceRefusal(refused) ? await rotation?.pending(daemonId).catch(() => undefined) : undefined;
       if (rotation === undefined || pending === undefined) throw refused;
       const rotated = { ...device, key: pending };
       try {
-        const opened = await acceptedSession(this.#options, { kind: 'auth', device: rotated });
+        const opened = await acceptedSession(this.#options, { kind: 'auth', device: rotated }, act);
         await rotation.promote(daemonId);
         return { ...opened, device: rotated };
       } catch (again) {
@@ -352,17 +367,27 @@ export class SessionTransport implements DaemonTransport {
     }
   }
 
-  #fresh(lane: RequestLane): Promise<OpenedSession> {
-    const ready = this.#openKeyed();
+  #fresh(lane: RequestLane, act: boolean): Promise<OpenedSession> {
+    const ready = this.#openKeyed(act);
     this.#sessions.set(lane, ready);
-    ready.catch(() => {
-      if (this.#sessions.get(lane) === ready) this.#sessions.delete(lane);
-    });
+    ready.then(
+      opened => {
+        if (lane === 'request') this.#accepted = opened;
+      },
+      () => {
+        if (this.#sessions.get(lane) === ready) this.#sessions.delete(lane);
+      },
+    );
     const opened = (this.#opened.get(lane) ?? 0) + 1;
     this.#opened.set(lane, opened);
     // Every session after a lane's first is a reconnect: the client re-reads the inventory before anything resumes.
     if (opened > 1) ready.then(() => this.#announceReconnect()).catch(() => {});
     return ready;
+  }
+
+  /** The session that carries the requests, while it is open. */
+  held(): OpenedSession | undefined {
+    return this.#accepted?.session.live() === true ? this.#accepted : undefined;
   }
 
   #announceReconnect(): void {
@@ -455,7 +480,8 @@ export class SessionTransport implements DaemonTransport {
 
   async #attempt(given: TransportRequest, onLeaving: () => void, onResending: () => void): Promise<TransportAnswer> {
     const lane = requestLane(encodeBody(given.body));
-    const session = await this.#requestSession(lane);
+    const act = !['GET', 'HEAD'].includes(given.method.toUpperCase());
+    const session = await this.#requestSession(lane, act);
     const rotation = this.#options.rotation;
     const daemon = { daemonId: this.#options.daemonId, deviceId: (session.device ?? this.#options.device).deviceId };
     // AMENDED HERE, on the session that will carry the request (R248), because the rotation proof signs THAT
