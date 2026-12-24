@@ -186,7 +186,7 @@ describe('a reconnect keeps admitting calls on the held live plugin list while i
     client.stop();
   });
 
-  test('a re-read that fails to answer leaves the list unreadable, as a failed read always did', async () => {
+  test('a re-read that fails to answer keeps the held list and asks again (held-list-stays.test.ts)', async () => {
     const { transport, client } = gated();
     await client.start();
     transport.answer = request => {
@@ -194,8 +194,10 @@ describe('a reconnect keeps admitting calls on the held live plugin list while i
       return json({ protocol: 1, version: '5.0.0' });
     };
     transport.reconnect();
-    await until(() => client.inventory?.kind === 'unreadable', 'the failed re-read');
-    expect(client.standing('board')).toEqual({ state: 'blocked', reason: 'unreadable' });
+    await until(() => transport.paths().filter(p => p === 'GET /v1/plugins').length === 2, 'the failed re-read');
+    await wait(20);
+    expect(client.inventory?.kind).toBe('read');
+    expect(client.standing('board').state).toBe('allowed');
     client.stop();
   });
 
@@ -352,6 +354,137 @@ describe('the health read is never in the way of a call', () => {
     old.open();
     await wait(10);
     expect(client.daemonVersion).toBe('5.0.0');
+    client.stop();
+  });
+});
+
+describe('a call that opens the way to the machine', () => {
+  test('never waits for the plugin list, which may be waiting for that very way; every other call does', async () => {
+    const seen: string[] = [];
+    let client: DaemonClient;
+    const transport = new FakeTransport(async (request: TransportRequest) => {
+      seen.push(request.path);
+      if (request.path !== '/v1/plugins') return json({ cards: [] });
+      // The list goes over a carrier that must be introduced first.
+      await client.forPackage('board').call('GET /v1/board', { introduces: true });
+      return json(inventoryOf(compiled));
+    });
+    client = new DaemonClient({ transport, surfaces: compiled });
+    const other = client.forPackage('board').call('GET /v1/board');
+    await client.start();
+    await other;
+    expect(seen.filter(path => path !== '/v1/health')).toEqual(['/v1/plugins', '/v1/board', '/v1/board']);
+    client.stop();
+  });
+
+  /** A machine whose plugin list needs the introduction first; when that fails the list goes the other way, or fails too. */
+  const introduced = (
+    offer: () => TransportAnswer,
+    other: boolean,
+    options: Partial<ConstructorParameters<typeof DaemonClient>[0]> = {},
+  ) => {
+    const offers: number[] = [];
+    let client: DaemonClient;
+    const transport = new FakeTransport(async (request: TransportRequest) => {
+      if (request.path === '/v1/board') {
+        offers.push(offers.length + 1);
+        return offer();
+      }
+      if (request.path !== '/v1/plugins') return json({ protocol: 1, version: '5.0.0' });
+      try {
+        await client.forPackage('board', { origin: 'background' }).call('GET /v1/board', { introduces: true });
+      } catch (error) {
+        if (!other) throw new RelaySessionError(String(error), 1006);
+      }
+      return json(inventoryOf(compiled));
+    });
+    client = new DaemonClient({ transport, surfaces: compiled, rereadAfterMs: [], ...options });
+    return { client, offers };
+  };
+
+  test('on a locked machine is refused at once, so the list takes the next way; the unlock is still offered', async () => {
+    const asked: string[] = [];
+    const { client } = introduced(() => json({ error: 'Locked.', code: 'unlock_required' }, 401), true, {
+      passkey: {
+        daemon: { daemon: 'd', machine: 'm', deviceId: 'x', address: 'http://127.0.0.1:1' } as never,
+        handler: {
+          need: (answer: TransportAnswer) =>
+            (answer.body as { code?: string })?.code === 'unlock_required' ? { kind: 'unlock' } : undefined,
+          // Nobody unlocks.
+          confirm: (_daemon: unknown, _need: unknown, origin: string) => {
+            asked.push(origin);
+            return new Promise<boolean>(() => {});
+          },
+          ask: async () => true,
+          focus() {},
+          locked: () => [],
+          subscribe: () => () => {},
+        } as never,
+      },
+    });
+    void client.start();
+    await until(() => client.inventory?.kind === 'read', 'the plugin list');
+    expect(asked).toEqual([]);
+    expect(client.unaskedNeed()?.kind).toBe('unlock');
+    client.stop();
+  });
+
+  // A first list that fails on the way is told as nothing yet while the app opens, and as unreadable after that.
+  for (const [state, openingGraceMs, first] of [
+    ['is still loading', 10_000, undefined],
+    ['could not be read', 0, 'unreadable'],
+  ] as const)
+    test(`is sent again after a list that ${state}: that list says nothing about any plugin`, async () => {
+      let up = false;
+      const { client, offers } = introduced(
+        () => {
+          if (!up) throw new RelaySessionError('gone', 1006);
+          return json({ cards: [] });
+        },
+        false,
+        { rereadAfterMs: [5], openingGraceMs },
+      );
+      await client.start();
+      expect(client.inventory?.kind).toBe(first);
+      expect(offers).toEqual([1]);
+      up = true;
+      // The list is asked again by itself, over the same way.
+      await until(() => client.inventory?.kind === 'read', 'the plugin list');
+      expect(offers).toEqual([1, 2]);
+      client.stop();
+    });
+
+  test('is sent again when the opening ends unreadable while the way is still shut', async () => {
+    let up = false;
+    const { client, offers } = introduced(
+      () => {
+        if (!up) throw new RelaySessionError('gone', 1006);
+        return json({ cards: [] });
+      },
+      false,
+      { rereadAfterMs: [5], openingGraceMs: 40 },
+    );
+    void client.start();
+    await until(() => client.inventory?.kind === 'unreadable', 'the end of the opening');
+    const before = offers.length;
+    await until(() => offers.length > before, 'another offer');
+    up = true;
+    await until(() => client.inventory?.kind === 'read', 'the plugin list');
+    client.stop();
+  });
+
+  test('is only for the plugin’s own route: another plugin’s waits like any call', async () => {
+    const { gate, transport, client } = gated();
+    const slow = deferred();
+    gate.plugins = slow.promise;
+    const started = client.start();
+    const foreign = client.forPackage(CORE[0]?.manifest.id ?? '').call('GET /v1/board', { introduces: true });
+    await wait(20);
+    expect(transport.paths()).not.toContain('GET /v1/board');
+    slow.open();
+    await started;
+    await foreign;
+    expect(transport.paths()).toContain('GET /v1/board');
     client.stop();
   });
 });
