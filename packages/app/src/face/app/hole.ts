@@ -1,0 +1,87 @@
+/**
+ * WHERE OUR REAL CHAT IS DRAWN OVER THE FACE (piece 7, 1b, items 4 to 7). The face leaves a hole; the app lays its own part there,
+ * outside the frame. These are the rules, as plain functions, so each one has a test:
+ *
+ *  - ONE chat at a time: the first `chat` hole whose face number is a ferret we gave out.
+ *  - A hole under 320 x 360 (`FACE_LIMITS`), or an open ferret with no hole at all (a game: "tap a ferret"), is drawn over the
+ *    WHOLE face, with Back.
+ *  - WHILE HE TYPES NOTHING MOVES: place and ferret stay until the box is left or its words are sent.
+ *  - After the chat appears, moves or changes ferret, every yes in it is dead for 750 ms ({@link ARM_MS}).
+ */
+import { FACE_LIMITS, type FacePart } from '../../fy-render/bounds.ts';
+
+/** How long a chat that just appeared or moved takes no press (the MCP App sheet's rule: `CONSENT_ARM_MS`). */
+export const ARM_MS = 750;
+
+export interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Where the chat is: a rectangle of the window, or the whole of it with a Back button. */
+type ChatPlace =
+  | { readonly kind: 'hole'; readonly key: string; readonly rect: Rect }
+  | { readonly kind: 'whole'; readonly key: string };
+
+/** What a chat shows: one ferret, or none. */
+export type ChatShown = ChatPlace | undefined;
+
+const finite = (value: number): boolean => Number.isFinite(value);
+
+/** A hole as whole pixels, or `undefined` when it is not a usable box (NaN, negative size). */
+export function roundedRect(part: Pick<FacePart, 'x' | 'y' | 'w' | 'h'>): Rect | undefined {
+  if (![part.x, part.y, part.w, part.h].every(finite) || part.w <= 0 || part.h <= 0) return undefined;
+  return { x: Math.round(part.x), y: Math.round(part.y), w: Math.round(part.w), h: Math.round(part.h) };
+}
+
+export const tooSmall = (rect: Rect): boolean => rect.w < FACE_LIMITS.chatWidth || rect.h < FACE_LIMITS.chatHeight;
+
+/**
+ * Where the chat should be, from what the frame reported and what the face has open.
+ * `keyOf` answers the real ferret behind a face number (only numbers we gave out have one).
+ */
+export function chooseChat(
+  parts: readonly FacePart[],
+  open: string | undefined,
+  keyOf: (id: number) => string | undefined,
+): ChatShown {
+  for (const part of parts) {
+    if (part.name !== 'chat') continue;
+    const key = keyOf(part.ferret);
+    const rect = roundedRect(part);
+    if (key === undefined || rect === undefined) continue;
+    return tooSmall(rect) ? { kind: 'whole', key } : { kind: 'hole', key, rect };
+  }
+  return open === undefined ? undefined : { kind: 'whole', key: open };
+}
+
+export const samePlace = (left: ChatShown, right: ChatShown): boolean => {
+  if (left === undefined || right === undefined) return left === right;
+  if (left.kind !== right.kind || left.key !== right.key) return false;
+  if (left.kind === 'whole' || right.kind === 'whole') return true;
+  return (
+    left.rect.x === right.rect.x &&
+    left.rect.y === right.rect.y &&
+    left.rect.w === right.rect.w &&
+    left.rect.h === right.rect.h
+  );
+};
+
+/**
+ * What the chat does with a new answer of {@link chooseChat}. While `typing`, the place and the ferret stay as they were:
+ * a hole that moved, grew, left or changed ferret changes nothing on screen. Returns the place to draw.
+ */
+export function settle(current: ChatShown, wanted: ChatShown, typing: boolean): ChatShown {
+  return typing && current !== undefined ? current : wanted;
+}
+
+/**
+ * Whether a change of place must disarm the yes-buttons: the chat appeared, went to another ferret, or moved or resized by a
+ * pixel. (A change from a hole to the whole window moves it too.)
+ */
+export function movesChat(before: ChatShown, after: ChatShown): boolean {
+  if (after === undefined) return false;
+  return !samePlace(before, after);
+}

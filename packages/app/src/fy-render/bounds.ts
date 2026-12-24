@@ -40,9 +40,11 @@ export {
   type FaceState,
   type FaceToDrawer,
   type FaceWorld,
+  type FaceFile,
   faceWorldProblem,
   FY_RENDER_LIMITS,
   publicName,
+  readFaceFile,
 } from '@ferretry/plugin-conversation/contract';
 
 /**

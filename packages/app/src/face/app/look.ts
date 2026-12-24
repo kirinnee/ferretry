@@ -1,0 +1,108 @@
+/**
+ * THE LOOK OF THIS DEVICE, as the page sees it: one {@link LookStore} over this browser's storage, the sentence the person is
+ * owed when a face ended, and the two functions Conversation's button calls (`chooseFace`, `undoFace`).
+ *
+ * `chooseFace` is for ONE caller: the **Use this look** button under a preview, from a person's press. Nothing in the app calls
+ * it on mount, on reload, for an old chat, or because another device chose.
+ */
+import { useSyncExternalStore } from 'react';
+import { type Look, type LookStorage, LookStore, type StartNote } from './look-store.ts';
+
+const browserStorage = (): Storage | undefined => {
+  try {
+    return typeof globalThis.localStorage === 'undefined' ? undefined : globalThis.localStorage;
+  } catch {
+    // A privacy setting that makes even touching storage throw: the look then lives for this page only.
+    return undefined;
+  }
+};
+
+/** Storage read at the moment of each call, so a page whose storage appears later (a test's DOM) is not left without it. */
+const lateStorage: LookStorage = {
+  getItem: key => browserStorage()?.getItem(key) ?? null,
+  setItem: (key, value) => {
+    const storage = browserStorage();
+    if (storage === undefined) throw new Error('no storage');
+    storage.setItem(key, value);
+  },
+  removeItem: key => browserStorage()?.removeItem(key),
+};
+
+/** The one store of this page. A test makes its own `LookStore` with a fake storage and clock. */
+export const lookStore = new LookStore(lateStorage, () => Date.now());
+
+/** Why the app is in the Normal look although a face is kept, for the line that says so (and offers Try again). */
+export type LookNotice =
+  | { readonly kind: 'start'; readonly note: StartNote }
+  | { readonly kind: 'ended'; readonly why: string; readonly words?: string };
+
+let notice: LookNotice | undefined;
+const noticeListeners = new Set<() => void>();
+
+const currentNotice = (): LookNotice | undefined => notice;
+
+export function setNotice(next: LookNotice | undefined): void {
+  notice = next;
+  for (const listener of [...noticeListeners]) listener();
+}
+
+const subscribeNotice = (listener: () => void): (() => void) => {
+  noticeListeners.add(listener);
+  return () => void noticeListeners.delete(listener);
+};
+
+export const useLookNotice = (): LookNotice | undefined =>
+  useSyncExternalStore(subscribeNotice, currentNotice, currentNotice);
+
+const subscribeLook = (listener: () => void): (() => void) => lookStore.subscribe(listener);
+const readLook = (): Look | undefined => lookStore.look();
+
+/** The kept look, live. Compare by field: a new object is made on every read of a parsed value, so read through `useActiveFace`. */
+export function useActiveFace(): string | undefined {
+  return useSyncExternalStore(
+    subscribeLook,
+    () => lookStore.active(),
+    () => undefined,
+  );
+}
+
+/** The text of the face kept on this device, in use or not (for "Try again" and its name). */
+export function useKeptFace(): string | undefined {
+  return useSyncExternalStore(
+    subscribeLook,
+    () => readLook()?.file,
+    () => undefined,
+  );
+}
+
+/** Pressed **Use this look**: this file is the front of the app on this device. Does nothing for a file the app cannot read. */
+export function chooseFace(file: string): void {
+  if (lookStore.choose(file)) setNotice(undefined);
+}
+
+/** Pressed **Undo**: the face before, or the Normal look when there was none. */
+export function undoFace(): void {
+  lookStore.undo();
+  setNotice(undefined);
+}
+
+let started: ReturnType<LookStore['decideStart']> | undefined;
+
+/**
+ * What this page opened in, decided ONCE per page (a second call, a re-render or React's double render gets the same answer and
+ * counts nothing twice). The sentence for a bad start is set here.
+ */
+export function startOfPage(pathname: string): ReturnType<LookStore['decideStart']> {
+  if (started !== undefined) return started;
+  started = lookStore.decideStart(pathname);
+  if (started.mode === 'normal' && started.note !== undefined && started.note !== 'address') {
+    notice = { kind: 'start', note: started.note };
+  }
+  return started;
+}
+
+/** For tests: the next call decides again. */
+export function resetStartOfPage(): void {
+  started = undefined;
+  notice = undefined;
+}
