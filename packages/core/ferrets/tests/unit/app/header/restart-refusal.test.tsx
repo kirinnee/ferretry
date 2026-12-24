@@ -270,3 +270,30 @@ describe('useRestartRefusal — a conversation that cannot be resumed', () => {
     expect(text(root)).toContain('Start fresh failed: the machine did not answer');
   });
 });
+
+describe('useRestartRefusal — when the surface that drew it is gone', () => {
+  it('leaves a pause to the caller, and says a failed Restart anyway to it', async () => {
+    const late: unknown[] = [];
+    let capture: ((reason: unknown) => boolean) | undefined;
+    const Late = () => {
+      const pause = useRestartRefusal(
+        () => undefined,
+        'a',
+        reason => late.push(reason),
+      );
+      capture = pause.capture;
+      return pause.panel;
+    };
+    let fail: (reason: Error) => void = () => undefined;
+    mounted = await mount(<Late />);
+    const paused = new RestartRefused(refusal(), () => new Promise((_, reject) => (fail = reject)));
+    await interact(() => void capture?.(paused));
+    await press(mounted.container, 'data-restart-refusal-anyway');
+    await mounted.unmount();
+    mounted = undefined;
+    expect(capture?.(paused)).toBe(false);
+    fail(new Error('the machine did not answer'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(late.map(String)).toEqual(['Error: the machine did not answer']);
+  });
+});

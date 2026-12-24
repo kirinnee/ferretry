@@ -122,6 +122,7 @@ interface CredentialStatusReader {
   view(subject: CredentialSubject, options?: CredentialViewOptions): Promise<CredentialStatusView>;
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
+  readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView>;
   renewCodex(subject: CredentialSubject, signal?: AbortSignal, canStart?: () => boolean): Promise<RenewOutcome>;
 }
 
@@ -409,7 +410,7 @@ const REASON_SENTENCES: Readonly<Record<CredentialStatusReason, string>> = {
   api_key: 'This login uses an API key, so there is nothing to renew.',
   from_environment: 'This login comes from environment variables, so there is no sign-in to check.',
   host_terminal:
-    'This login is the sign-in in your terminal. Ferrets start with it. Ferretry only checks that it has not expired.',
+    'This login is the sign-in in your terminal. Ferrets start with it. Ferretry only reads whether it has expired and what is left on it.',
   credential_unreadable:
     'This login could not be read just now. If it keeps happening, sign in again to replace its sign-in file.',
   access_expired_refreshable: 'The access token has expired. It renews itself the next time it is used.',
@@ -510,10 +511,15 @@ function signOutRefusal(entry: CredentialEntry): string | undefined {
 }
 
 /** Whether a person may press Check now on this credential, and why not when they may not. */
-function checkAct(entry: CredentialEntry): LoginAct {
+/**
+ * Whether a login can be checked. A sign-in shared with the terminal can, by a PERSON: it reads what is left on it. A ferret
+ * or a start finds nothing to check there, as before.
+ */
+function checkAct(entry: CredentialEntry, by: 'person' | 'machine'): LoginAct {
   if (entry.credential.store === 'environment') {
     return { available: false, reason: 'This login comes from environment variables, so there is nothing to check.' };
   }
+  if (entry.credential.store === 'host' && by === 'person') return { available: true };
   const resolution = entry.resolution;
   if ('unavailable' in resolution) return { available: false, reason: resolution.unavailable };
   return { available: true };
@@ -756,15 +762,30 @@ export class FleetCredentialsService {
    *
    * A governed caller reaches here only with a live passkey step-up, exactly as a sign-in does, because
    * a Codex refresh the provider refuses leaves the login needing a person.
+   *
+   * `person` is the kernel's word for who called, never the caller's: what is left on the terminal's own sign-in is read for
+   * a person only, so a ferret (which may call this route) gets the refusal it always got.
    */
-  async check(id: string, governance: CallerGovernance | undefined): Promise<LoginView> {
+  async check(id: string, governance: CallerGovernance | undefined, person: boolean): Promise<LoginView> {
     if (governance === undefined) {
       throw new FleetCredentialRefusal(
         'fleet_credential_unauthorized',
         'this daemon cannot say whether this caller may check this machine’s logins',
       );
     }
-    return await this.checkForLaunch(id);
+    return await this.#check(id, person ? 'person' : 'machine');
+  }
+
+  /**
+   * What is left on a login that has just been signed in (a person did that) or whose file has appeared (anybody may have
+   * written it, so a sign-in shared with the terminal is then asked about once in a while only). Besides a person's Check now
+   * the only place where such a sign-in is asked about.
+   */
+  async readNewUsage(id: string, by: 'person' | 'file'): Promise<void> {
+    const { entries } = await this.deps.catalog.entries();
+    const entry = entries.find(candidate => candidate.id === id);
+    if (entry?.credential.store !== 'host') return await this.observeAll([id]);
+    await this.deps.status.readHostUsage(subjectOf(entry), by).finally(() => this.#forgetLists());
   }
 
   /**
@@ -839,16 +860,28 @@ export class FleetCredentialsService {
     return out;
   }
 
-  /** Inside Logins only: the trusted Ferrets launch hook shares Check now's work, never its caller standing. */
+  /**
+   * Inside Logins only: the trusted Ferrets launch hook shares Check now's work, never its caller standing. A start never
+   * reads what is left with the terminal's own sign-in: that is a person's press (or a login just added) and nothing else.
+   */
   async checkForLaunch(id: string): Promise<LoginView> {
+    return await this.#check(id, 'machine');
+  }
+
+  async #check(id: string, by: 'person' | 'machine'): Promise<LoginView> {
     const { entries } = await this.deps.catalog.entries();
     const entry = entries.find(candidate => candidate.id === id);
     if (entry === undefined) {
       throw new FleetCredentialRefusal('fleet_credential_unknown', `no login "${id}" exists on this machine`);
     }
-    const act = checkAct(entry);
+    const act = checkAct(entry, by);
     if (!act.available) throw new FleetCredentialRefusal('fleet_credential_unavailable', act.reason);
-    const view = await this.deps.status.checkNow(subjectOf(entry)).finally(() => this.#forgetLists());
+    const subject = subjectOf(entry);
+    const checked =
+      by === 'person' && entry.credential.store === 'host'
+        ? this.deps.status.readHostUsage(subject, 'person')
+        : this.deps.status.checkNow(subject);
+    const view = await checked.finally(() => this.#forgetLists());
     return this.#row(entry, view, await this.#emails(entries), entries);
   }
 
@@ -1053,7 +1086,7 @@ export class FleetCredentialsService {
       // The login file's own words, as written: absent stays absent (no default), so Warden and onboarding read what the person said.
       ...(entry.credential.provider === undefined ? {} : { provider: entry.credential.provider }),
       signIn: signInAct(this.deps.catalog.signInTarget(entry)),
-      checkNow: checkAct(entry),
+      checkNow: checkAct(entry, 'person'),
       signOut: signOutSentence(entry, email, this.deps.machineName()),
       ...(environment === undefined || entry.credential.store !== 'environment'
         ? {}
