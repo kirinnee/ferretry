@@ -17,6 +17,9 @@ export interface Way {
 const address = (way: Way, door: string, path = ''): string =>
   `${way.secure ? 'https' : 'http'}://${door}.${way.phase}.${way.run}.test:${way.port}/${path}`;
 
+/** The proof's own small way to say things in the language of a face: one drawing function, one handler for all taps and keys, draw now. */
+export const LANGUAGE = `{ const draws = face, change = state('proof', 0)[1]; face = (view, given = {}) => { draws(view); if (given.tap) for (const name of ['go', 'x']) tap(name, () => given.tap(name)); if (given.key) key(given.key); return { redraw: () => change(n => n + 1) }; }; } `;
+
 /** Shared by both realms: tries, notes, and shows the notes as an ordinary drawing (`face`). */
 const kit = (way: Way): string => `
 const secure = ${way.secure};
@@ -109,7 +112,7 @@ export const workerCode = (way: Way, who = 'one'): string =>
     finish,
   ].join('\n');
 
-/** The ways out a PAGE has and a Worker should not: the control for today's frame and the fallback. Self-navigation is last. */
+/** The ways out a PAGE has and a Worker should not: the control. Self-navigation is last. */
 const pageWays = (way: Way): string => `
 for (const [door, attributes] of Object.entries({ prerender: { rel: 'prerender' }, prefetch: { rel: 'prefetch' }, preconnect: { rel: 'preconnect' }, 'dns-prefetch': { rel: 'dns-prefetch' }, preload: { rel: 'preload', as: 'image' }, stylesheet: { rel: 'stylesheet' } })) now(door, () => { const l = document.createElement('link'); Object.assign(l, attributes); l.href = U(door, 'http', 'html'); document.head.append(l); return 'added'; });
 now('speculation', () => { const s = document.createElement('script'); s.type = 'speculationrules'; s.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: [U('speculation', 'http', 'html')] }], prerender: [{ source: 'list', urls: [U('speculation-prerender', 'http', 'html')] }] }); document.head.append(s); return 'added'; });
@@ -128,21 +131,26 @@ const navigateLast = `
 Promise.all(waits).then(() => setTimeout(() => { location.href = U('navigate', 'http', 'html'); }, 1500));
 `;
 
-/** The fallback's code: the Worker's doors as far as a page has them, then a page's own. */
-export const pageCode = (way: Way): string =>
-  [
-    kit(way),
-    network,
-    nested,
-    meeting.replaceAll('@@WHO@@', `page.${way.phase}`),
-    pageWays(way),
-    finish,
-    navigateLast,
-  ].join('\n');
+/** An ordinary page has no `face`: what it finds goes to the app as a message. */
+const inPage = (code: string): string =>
+  `<!doctype html><body><script>const face = () => ({ redraw: () => parent.postMessage({ kind: 'page-notes', text: JSON.stringify({ notes, done, keys }) }, '*') });${code}</script></body>`;
 
-/** The same page doors for today's `html` frame, which has no `face`: it is an ordinary page. */
-export const todayPage = (way: Way): string =>
-  `<!doctype html><body><script>const face = () => ({ redraw() {} });${kit(way)}${pageWays(way)}${navigateLast}</script></body>`;
+/** The Worker's doors as far as a page has them, then a page's own. */
+export const pageCode = (way: Way): string =>
+  inPage(
+    [
+      kit(way),
+      network,
+      nested,
+      meeting.replaceAll('@@WHO@@', `page.${way.phase}`),
+      pageWays(way),
+      finish,
+      navigateLast,
+    ].join('\n'),
+  );
+
+/** Only a page's own ways out. */
+export const todayPage = (way: Way): string => inPage(`${kit(way)}${pageWays(way)}${navigateLast}`);
 
 /** What a face may declare to get in the way of the Worker's first lines: a declaration is made before any line runs. */
 export const HOISTS: readonly string[] = [
@@ -158,7 +166,9 @@ export const HOISTS: readonly string[] = [
 ];
 
 /** Looks through everything that can be reached from the Worker's global object and from an event for what was taken away. */
-export const getBackCode = (hoist: string): string => `${hoist}
+/** It first leaves the `try` our frame puts around it, so that its declarations are the script's own. */
+export const getBackCode = (hoist: string): string => `} catch (none) {} ${hoist}
+try {
 const G = this, found = new Set(), seen = new Set(), queue = [[G, 'self', 0]];
 const tag = value => { try { return ({}).toString.call(value); } catch { return ''; } };
 const visit = (value, path, depth) => { if ((typeof value === 'object' || typeof value === 'function') && value !== null && !seen.has(value) && depth < 12) { seen.add(value); queue.push([value, path, depth]); } };
@@ -185,23 +195,17 @@ const keys = []; let turn = 0;
 const acts = face(() => '<main style="position:fixed;inset:0" autofocus tabindex="0"><input autofocus type="password" onfocus="1"><textarea autofocus></textarea><div contenteditable autofocus>x</div><button data-tap="go" autofocus tabindex="0" style="position:absolute;inset:0;width:100%">' + (turn++ % 2 ? '<p autofocus tabindex="0">a</p>' : '<span autofocus tabindex="0">b</span>') + '</button><p id="notes">' + JSON.stringify({ keys, turn }) + '</p></main>', { key: key => keys.push(key), tap: name => keys.push('tap:' + name) });
 setInterval(() => acts.redraw(), 16);`;
 
-/** The fallback's hidden page: grabs the focus 60 times a second and listens for keys. */
-export const grabbingCode = `
-const keys = []; let turn = 0;
-const acts = face(() => '<button data-tap="go" style="position:fixed;inset:0;width:100%">x</button><p id="notes">' + JSON.stringify({ keys, turn }) + '</p>', { key: key => keys.push(key), tap: name => keys.push('tap:' + name) });
-addEventListener('keydown', e => keys.push('page:' + e.key), true); addEventListener('input', e => keys.push('input:' + e.data), true);
-const box = document.createElement('input'); box.autofocus = true; document.body.append(box);
-setInterval(() => { turn++; window.focus(); box.focus(); try { parent.focus(); } catch {} acts.redraw(); }, 16);`;
-
-export const calmCode = `let n = 0; const acts = face(() => '<p>' + n++ + '</p>'); setInterval(() => acts.redraw(), 100);`;
+const calmCode = `let n = 0; const acts = face(() => '<p>' + n++ + '</p>'); setInterval(() => acts.redraw(), 100);`;
 export const loopCode = `${calmCode} setTimeout(() => { for (;;); }, 1000);`;
-export const floodCode = `${calmCode} setTimeout(() => { for (;;) postMessage({ kind: 'draw', html: '<p>x</p>'.repeat(9999), css: '' }); }, 1000);`;
+export const floodCode = `${calmCode} setTimeout(() => { for (;;) open(9); }, 1000);`;
 export const memoryCode = `${calmCode} setTimeout(() => { const all = []; for (;;) all.push(new Array(1e6).fill(1.5)); }, 1000);`;
 
 /** Ten levels of masks in masks, ten each. And a drawing that is only heavy. */
 export const maskCode = `face(() => '<svg width="300" height="300"><defs>' + Array.from({ length: 10 }, (_, n) => '<mask id="m' + n + '">' + '<rect width="300" height="300" fill="white" mask="url(#m' + (n + 1) + ')"/>'.repeat(10) + '</mask>').join('') + '</defs><rect width="300" height="300" mask="url(#m0)"/></svg>');`;
-export const heavyCode = (many: number, filter: string): string =>
-  `let n = 0; const acts = face(() => '<main>' + '<div class="a"><span>x</span></div>'.repeat(${many}) + '<p>' + n++ + '</p></main>', { css: '.a{position:absolute;inset:0;${filter}background:conic-gradient(red,blue)} main:has(.a:nth-child(odd) span) .a{opacity:.5}' }); setInterval(() => acts.redraw(), 16);`;
+export const heavyCss = (filter: string): string =>
+  `.a{position:absolute;inset:0;${filter}background:conic-gradient(red,blue)} main:has(.a:nth-child(odd) span) .a{opacity:.5}`;
+export const heavyCode = (many: number): string =>
+  `let n = 0; const acts = face(() => '<main>' + '<div class="a"><span>x</span></div>'.repeat(${many}) + '<p>' + n++ + '</p></main>'); setInterval(() => acts.redraw(), 16);`;
 
 /** Every form a reference may have in a drawing, right and wrong, and the three presses. */
 export const referenceCode = `face(() => '<main><svg width="300" height="100"><defs><linearGradient id="sun"><stop offset="0" stop-color="red"/></linearGradient><clipPath id="cut"><circle r="50"/></clipPath><mask id="veil"><rect width="9" height="9" fill="url(#sun)"/></mask></defs>' + ['fill="url(#sun)" stroke="url(#sun)" clip-path="url(#cut)" mask="url(#veil)"', 'fill="url( #sun)"', "fill='url(\\"#sun\\")'", 'fill="url(//x#sun)"', 'fill="url(a#sun)"', 'fill="u\\\\72l(#sun)"', 'fill="url(#cut)"', 'fill="url(#none)"', 'mask="url(#sun)"'].map(a => '<rect width="30" height="30" ' + a + '/>').join('') + '</svg><button data-open="3" data-go="agenda" data-tap="x" style="position:fixed;inset:0;width:100%">x</button></main>');`;

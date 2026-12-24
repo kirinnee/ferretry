@@ -1,0 +1,65 @@
+import { FY_RENDER_LIMITS } from '../fy-render-caps.ts';
+
+/**
+ * THE NUMBERS OF A FACE, in one place, so the frame, the app, `fy render check` and the guide quote the same ones
+ * (docs/standards/fact-ownership). Plain numbers, no schema. A face past a cap is slowed, then ended with a sentence.
+ */
+export const FACE_LIMITS = {
+  /** The file: the same cap as any `html` block, never written twice. */
+  fileBytes: FY_RENDER_LIMITS.htmlBytes,
+  /** One drawing the face hands the drawer: bytes of HTML, and elements in it. */
+  drawingBytes: 256 * 1024,
+  drawingElements: 5_000,
+  /** At most this many drawings a second reach the screen; the rest are dropped. */
+  drawingsPerSecond: 60,
+  /** At most this many `world` messages a second go to the face. */
+  worldsPerSecond: 4,
+  /** Ferrets in a world; a person with more sees the first this many. */
+  ferrets: 200,
+  /** Elements in one another. */
+  drawingDepth: 100,
+  /** Pixels of all built-in pictures of one drawing together: a small file can unpack to a giant picture. */
+  picturePixels: 8_000_000,
+  /** Holes (`fy-part`) in one drawing that the app lays a real part over. */
+  parts: 8,
+  /** The smallest a real chat may be drawn; smaller opens over the whole face, with Back. */
+  chatWidth: 320,
+  chatHeight: 360,
+  /** A face that says nothing for this long is ended, with one line saying why. */
+  silentMs: 5_000,
+  /** A name in a world, in characters: longer is cut by the app before it gets here, so longer is refused. */
+  nameCharacters: 80,
+  /** A face's title in its file. */
+  titleCharacters: 80,
+  /**
+   * WHAT A DRAWING MAY COST. In Safari and Firefox a face's frame shares its process with the app, so a drawing alone can hold the
+   * app, and nothing ends a picture while it is painted. The drawer counts first and refuses over these
+   * (`app/scripts/face-shell/weight.ts`, measured by `app/tests/face-proof/cost.ts`).
+   */
+  cost: {
+    /** Milliseconds of painting in Safari on a Mac. A phone is taken to be four times slower: A GUESS, until a real one was tried. */
+    weight: 250,
+    animations: 300,
+    /** Elements times the steps of their animations. */
+    readings: 20_000,
+    /** In one another: grids and tables, flex boxes, boxes that scroll, `@media` in `@media`, clips and masks. */
+    gridsInGrids: 5,
+    flexInFlex: 20,
+    scrollsInScrolls: 4,
+    rulesInRules: 3,
+    clipsInClips: 2,
+    /** Rows and columns written for one grid, the highest line a thing may be put on, and all grids together. */
+    tracks: 200,
+    tracksTogether: 5_000,
+    /** Grids with as many columns as fit (`auto-fill`). */
+    fillingGrids: 12,
+    /** `colspan` times `rowspan` of every cell, added up; one of them is at most 20. */
+    spans: 2_000,
+    /** Of the gradients of one element, its layers counted together. MEASURED: one gradient of 800 ends the whole of Firefox 153. */
+    colours: 32,
+    /** The same for every element that wears one, added up. */
+    coloursTogether: 2_000,
+    /** CSS rules times elements. */
+    questions: 1_000_000,
+  },
+} as const;

@@ -52,8 +52,10 @@ const audit = (): string[] => {
       if (!WORDS.test(name) && FOREIGN.test(value)) wrong.add(`value of ${name}: ${value.slice(0, 80)}`);
     }
   }
+  // The first sheet is our own look.
   if (document.body.children.length !== 2 || document.head.children.length > 5) wrong.add('something beside the root');
-  for (const sheet of [...document.adoptedStyleSheets, ...document.styleSheets]) auditRules(sheet.cssRules, wrong);
+  for (const sheet of [...document.adoptedStyleSheets.slice(1), ...document.styleSheets])
+    auditRules(sheet.cssRules, wrong);
   for (const entry of performance.getEntriesByType('resource')) wrong.add(`loaded ${entry.name.slice(0, 80)}`);
   if (document.activeElement !== null && document.activeElement !== document.body && !document.hasFocus())
     wrong.add('took the focus');
@@ -195,6 +197,7 @@ window.addEventListener('message', async event => {
                 .filter(Boolean)
                 .join(' '),
           ),
+          text: document.getElementById('face')?.textContent?.slice(0, 400) ?? '',
           wrong: audit(),
         };
   window.parent.postMessage({ id, kind: 'probed', value }, '*');

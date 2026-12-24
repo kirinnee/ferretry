@@ -19,15 +19,25 @@ const TAKEN = [
   'ShadowRealm',
   // Storage, locks and service workers hang on it, and a face needs none of the rest.
   'navigator',
+  // The graphics chip and the picture and film decoders are shared with the whole browser, and no `terminate()` stops them at once.
+  'OffscreenCanvas',
+  'createImageBitmap',
+  'ImageDecoder',
+  'VideoDecoder',
+  'VideoEncoder',
   'webkitRequestFileSystem',
   'webkitRequestFileSystemSync',
   'webkitResolveLocalFileSystemURL',
   'webkitResolveLocalFileSystemSyncURL',
 ];
 
-export const TAKE_AWAY = `{
-  const names = ${JSON.stringify(TAKEN)};
-  for (let at = this; at; at = at.__proto__) for (let n = 0; n < ${TAKEN.length}; n += 1) delete at[names[n]];
-  for (let n = 0; n < ${TAKEN.length}; n += 1) if (names[n] in this) throw 'this face stands in the way of ' + names[n];
+const without = (names: readonly string[]): string => `{
+  const names = ${JSON.stringify(names)};
+  for (let at = this; at; at = at.__proto__) for (let n = 0; n < ${names.length}; n += 1) delete at[names[n]];
+  for (let n = 0; n < ${names.length}; n += 1) if (names[n] in this) throw 'this face stands in the way of ' + names[n];
 }
 `;
+
+export const TAKE_AWAY = without(TAKEN);
+/** After our helper has it for itself: from here on the face's code speaks only through the helper's narrow way. */
+export const TAKE_POST = without(['postMessage', 'webkitPostMessage']);

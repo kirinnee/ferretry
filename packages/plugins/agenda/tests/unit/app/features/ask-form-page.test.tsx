@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -82,13 +83,14 @@ describe('answering a form in the app', () => {
     expect(root.textContent).not.toContain('fy topic agenda answer');
     expect(field(root, 'region').querySelectorAll('input[type="radio"]')).toHaveLength(2);
     expect(field(root, 'region').textContent).toContain('Data stays in Europe');
-    expect(field(root, 'region').textContent).toContain('Recommended');
+    expect(field(root, 'region').textContent).toContain('My pick');
     expect(field(root, 'alerts').querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
     expect(field(root, 'restart').querySelectorAll('button[aria-pressed]')).toHaveLength(2);
-    expect(field(root, 'restart').textContent).toContain('Recommended');
+    expect(field(root, 'restart').textContent).toContain('My pick');
     expect(field(root, 'size').querySelector('input[type="radio"]')).toBeNull();
     expect(field(root, 'note').querySelector('textarea')).not.toBeNull();
     expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
+    expect(root.querySelector('[data-form-hint]')?.textContent).toBe('Leave empty what you do not want to answer.');
     expect(root.querySelectorAll('[aria-pressed="true"], input:checked')).toHaveLength(0);
     // Send is off while nothing is answered.
     expect((root.querySelector('[data-form-send]') as HTMLButtonElement).disabled).toBe(true);
@@ -109,6 +111,42 @@ describe('answering a form in the app', () => {
       etag: 'etag-1',
       reply: { type: 'form', values: { region: 'EU', alerts: ['Page', 'Mail'], restart: 'No', note: 'fine' } },
     });
+  });
+
+  it('says "Sent to your ferret." where the page goes back to, and tells a deck the same, after a sent form round', async () => {
+    const table = setup();
+    let left = 0;
+    mounted = await mountShell(
+      <AskPage
+        ask="A9"
+        onBack={() => {
+          left += 1;
+        }}
+        runtime={table.runtime}
+      />,
+    );
+    const root = mounted.container;
+    await pick(root, 'restart', 'Yes');
+    await send(root);
+    expect(left).toBe(1);
+    expect(answeredNotice.snapshot()).toBe('Sent to your ferret.');
+  });
+
+  it('tells a deck what was sent: a form, not a label', async () => {
+    const table = setup();
+    const told: unknown[] = [];
+    const seam = {
+      facts: () => {},
+      onSending: () => true,
+      onSent: (_id: string, sent?: unknown) => void told.push(sent),
+      onRefused: () => {},
+      onUnknown: () => {},
+    };
+    mounted = await mountShell(<AskPage ask="A9" deck={seam as never} onBack={() => {}} runtime={table.runtime} />);
+    const root = mounted.container;
+    await pick(root, 'restart', 'Yes');
+    await send(root);
+    expect(told).toEqual([{ sent: 'form' }]);
   });
 
   it('lets any field stay empty: one answer is enough and goes at once', async () => {
@@ -197,6 +235,7 @@ describe('answering a form in the app', () => {
     table.world.daemon.agendas.A9 = next;
     root = await open(table);
     expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
+    expect(root.querySelector('[data-form-hint]')?.textContent).toBe('Leave empty what you do not want to answer.');
     expect(root.querySelectorAll('[aria-pressed="true"], input:checked')).toHaveLength(0);
     expect(root.querySelector('[data-form-changed]')).toBeNull();
   });

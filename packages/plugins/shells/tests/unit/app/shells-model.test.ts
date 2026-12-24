@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { addRequestOf, packageNames, shellLine } from '../../../app/lib/shells-model.ts';
+import { addRequestOf, heldAddWords, heldRelockWords, packageNames, shellLine } from '../../../app/lib/shells-model.ts';
+import { shellLoosens } from '../../../contract/index.ts';
 
 describe('the Shells tab model', () => {
   it('splits package names on spaces and commas', () => {
@@ -27,4 +28,39 @@ describe('the Shells tab model', () => {
       shellLine({ name: 'web', kind: 'packages', locked: false, floating: false, build: 'not-built', usedBy: [] }),
     ).toBe('Package list · not locked · used by nothing yet');
   });
+});
+
+describe('the words after a save that waits for the owner, fed by the REAL held sentences', () => {
+  const approvedHash = `sha256-${'A'.repeat(43)}=`;
+  const cases = {
+    'a new shell': shellLoosens(undefined, { packages: ['git', 'jq'], floating: false }),
+    'a changed content': shellLoosens(
+      { packages: ['git'], floating: false, approvedHash },
+      { packages: ['git'], floating: false, approvedHash: `sha256-${'B'.repeat(43)}=` },
+    ),
+    'two sentences at once': shellLoosens(
+      { packages: ['git'], floating: false, approvedHash },
+      { packages: ['git', 'jq'], floating: true, approvedHash: `sha256-${'C'.repeat(43)}=` },
+    ),
+  };
+
+  for (const [name, held] of Object.entries(cases))
+    it(`${name}: each sentence quoted and separated, Settings › Files named, no sentence running into the next`, () => {
+      expect(held.length).toBeGreaterThan(0);
+      for (const words of [
+        heldAddWords('tools', held),
+        heldRelockWords('web', held, false),
+        heldRelockWords('web', held, true),
+      ]) {
+        for (const sentence of held) expect(words).toContain(`“${sentence}”`);
+        expect(words).toContain('Settings › Files');
+        expect(words).not.toContain('. .');
+        expect(words).not.toMatch(/[a-z0-9]\s+It is not/u);
+        expect(words).not.toMatch(/Added|Re-locked web/u);
+      }
+      expect(heldAddWords('tools', held)).toMatch(/^tools is not pinned yet\. /u);
+      expect(heldRelockWords('web', held, false)).toMatch(/^web is not pinned yet\. /u);
+      expect(heldRelockWords('web', held, true)).toMatch(/^web still uses its old lock\. /u);
+      expect(heldAddWords('tools', held)).toContain('press Resolve again on tools, then Re-lock it.');
+    });
 });

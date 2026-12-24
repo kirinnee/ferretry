@@ -1,9 +1,11 @@
 /** The app of the proof: mounts frames as the app would, and notes what they do. Read as one JSON value by the driver. */
 
+import type { AppToFrame } from '../../src/face/frame/port.ts';
+import { LANGUAGE } from './doors.ts';
+
 interface Mount {
-  readonly kind: 'face' | 'fallback' | 'raw' | 'today';
+  readonly kind: 'face' | 'raw' | 'today';
   readonly shell: string;
-  readonly codeShell?: string;
   readonly source?: string;
   readonly html?: string;
   readonly css?: string;
@@ -16,6 +18,7 @@ interface Mounted {
   readonly last: Record<string, unknown>;
   loads: number;
   probed: unknown;
+  page: string | null;
   port: MessagePort | null;
   beat: number | null;
   endedAfter: number | null;
@@ -23,6 +26,28 @@ interface Mounted {
 }
 
 const mounted = new Map<string, Mounted>();
+/** Made up: three ferrets, so that a press may ask for the third. */
+const WORLD = {
+  dark: true,
+  ferrets: [1, 2, 3].map(id => ({
+    asks: 0,
+    harness: 'claude',
+    id,
+    minutes: 5,
+    name: `Ferret ${id}`,
+    state: 'idle' as const,
+  })),
+  height: 400,
+  needsYou: 0,
+  phone: false,
+  still: false,
+  width: 600,
+};
+window.addEventListener('message', event => {
+  if (event.data?.kind !== 'page-notes') return;
+  for (const record of mounted.values())
+    if (record.frames[0]?.contentWindow === event.source) record.page = event.data.text;
+});
 const heardByApp: string[] = [];
 let slowest = 0;
 let slowestPicture = 0;
@@ -74,19 +99,12 @@ if (typeof caches === 'object') {
   void listen();
 }
 
-const frameOf = (box: readonly [number, number, number, number], hidden = false): HTMLIFrameElement => {
+const frameOf = (box: readonly [number, number, number, number]): HTMLIFrameElement => {
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.referrerPolicy = 'no-referrer';
   const [x, y, w, h] = box;
-  frame.style.cssText = hidden
-    ? 'display:none'
-    : `position:fixed;left:${x}px;top:${y}px;width:${w}px;height:${h}px;border:0`;
-  if (hidden) {
-    frame.inert = true;
-    frame.tabIndex = -1;
-    frame.setAttribute('aria-hidden', 'true');
-  }
+  frame.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:${w}px;height:${h}px;border:0`;
   return frame;
 };
 
@@ -119,6 +137,7 @@ const mount = async (id: string, what: Mount): Promise<void> => {
     frames: [frame],
     last: {},
     loads: 0,
+    page: null,
     port: null,
     probed: null,
   };
@@ -130,21 +149,14 @@ const mount = async (id: string, what: Mount): Promise<void> => {
     record.events[data.kind] = (record.events[data.kind] ?? 0) + 1;
     if (data.kind === 'beat') record.beat = performance.now();
     record.last[data.kind] = data;
+    // Said while the face goes on, or as its end: either way a drawing or a line of code was refused.
+    const problem = data.kind === 'problem' ? data : data.problem;
+    if (problem !== undefined) {
+      record.events.refused = (record.events.refused ?? 0) + 1;
+      record.last.refused = { why: problem.words };
+    }
     if (data.kind === 'ended') record.endedAfter = performance.now() - record.began;
   };
-  if (what.kind === 'fallback') {
-    const hidden = frameOf([0, 0, 0, 0], true);
-    record.frames.push(hidden);
-    const both = new MessageChannel();
-    const hiddenReady = shellReady(hidden);
-    load(frame, what.shell, record);
-    load(hidden, what.codeShell ?? '', record);
-    await Promise.all([ready, hiddenReady]);
-    frame.contentWindow?.postMessage({ kind: 'init' }, '*', [channelToFrame.port2, both.port1]);
-    record.port.postMessage({ facts: { ferrets: [] }, kind: 'start' });
-    hidden.contentWindow?.postMessage({ kind: 'init', source: what.source }, '*', [both.port2]);
-    return;
-  }
   load(frame, what.shell, record);
   await ready;
   if (what.kind === 'raw')
@@ -152,7 +164,15 @@ const mount = async (id: string, what: Mount): Promise<void> => {
   frame.contentWindow?.postMessage({ kind: 'init' }, '*', [channelToFrame.port2]);
   if (what.kind === 'today')
     record.port.postMessage({ kind: 'render-html', paint: null, source: what.source, theme: 'dark' });
-  else record.port.postMessage({ facts: { ferrets: [] }, kind: 'start', source: what.source });
+  else
+    record.port.postMessage({
+      code: LANGUAGE + what.source,
+      codeLine: 1,
+      css: what.css ?? '',
+      kind: 'start',
+      paint: { scheme: 'dark', tokens: {} },
+      world: WORLD,
+    } satisfies AppToFrame);
 };
 
 let probes = 0;
@@ -200,6 +220,7 @@ const api = {
             events: record.events,
             last: record.last,
             loads: record.loads,
+            page: record.page,
             probed: record.probed,
           },
     );

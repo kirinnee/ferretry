@@ -8,7 +8,8 @@
 .fy-deck__bar {
   display: flex;
   align-items: center;
-  gap: var(--gap-sm);
+  /* Room between the X, Skip and Later: three real buttons, thumb apart. */
+  gap: var(--gap-md);
   min-height: 2.75rem;
 }
 .fy-deck__count {
@@ -57,8 +58,13 @@
   border-radius: var(--radius-input);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--fg);
-  font-size: 1.125rem;
+  font-size: 1rem;
   font-weight: 600;
+  line-height: 1.25;
+  /* One or two lines, cut at a word, never against the screen's edge. */
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  padding-inline-end: max(var(--gap-md), env(safe-area-inset-right));
   pointer-events: none;
 }
 .fy-deck__ground[data-direction='left'] {
@@ -117,6 +123,15 @@
 }
 
 /* The bar under the count: what just happened, and the two things the owner can still do about a Later. */
+/* The words of the bar take the first row; Change and Undo stand together on the next. */
+.fy-deck__bar-note > span {
+  flex: 1 0 100%;
+}
+/* Change and Undo are buttons, thumb-sized, not words. */
+.fy-deck__bar-note .kt-btn {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
 .fy-deck__bar-note {
   display: flex;
   flex-wrap: wrap;
@@ -134,7 +149,38 @@
   margin: 0;
 }
 
+/* The deck's own box never wears an outline: not when the program focuses it (after a card, after a Later), not after an arrow key. Every control inside keeps its own ring. */
+.fy-deck:focus,
+.fy-deck:focus-visible,
+.fy-deck [data-deck-focus]:focus,
+.fy-deck [data-deck-focus]:focus-visible {
+  outline: none;
+}
+
+/* The card is round on all four corners, also on a phone, where the page's own sheet runs flat to the top. */
+.fy-deck .kt-panel.fy-ask-sheet {
+  border-radius: var(--radius-panel);
+  border-start-start-radius: var(--radius-panel);
+  border-start-end-radius: var(--radius-panel);
+}
+
 /* The deck has its own X (always on); the page's is switched off while a card is inert. */
 .fy-deck .fy-ask-head__close {
   display: none;
+}
+
+/* The line after a Later names the card that went, on ONE line: the title gives way with "…", never the time. */
+.fy-deck__bar-text {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.fy-deck__bar-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-deck__bar-when {
+  flex: none;
 }

@@ -4,6 +4,7 @@
  * second modal and offers no button of its own: the modal is where the owner acts.
  */
 
+import { summaryOf } from '../../lib/ask-view.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { opensRequestModal, requestsOf } from '../../lib/places.ts';
 import type { ShownAskList } from '../../hooks/use-ask-list.ts';
@@ -42,7 +43,7 @@ export function RequestsPlace({
           <li className="fy-ask-row fy-request-row" data-ask={row.id} key={row.id}>
             <button className="fy-ask-row__open" onClick={() => onRequest(row)} type="button">
               <span className="fy-ask-row__title">{row.title}</span>
-              {row.summary === undefined ? null : <span className="fy-ask-row__summary">{row.summary}</span>}
+              {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
               <span className="fy-ask-row__meta">
                 <span className="fy-ask-row__kind">{opensRequestModal(row) ? 'Opens the form' : 'Opens the page'}</span>
                 <span className="fy-ask-row__age" data-request-clock="">

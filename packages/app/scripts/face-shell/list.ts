@@ -8,64 +8,56 @@
  * (an escaped spelling survives in a custom property) and then admits FUNCTIONS by name: in CSS only a function, or a
  * rule the drawer drops, can name an address.
  */
-const HTML_ELEMENTS: ReadonlySet<string> = new Set(
-  'main section header footer nav div span p h1 h2 h3 h4 ul ol li b strong em small br button table caption thead tbody tfoot tr th td canvas progress img fy-part fy-ferret'.split(
-    ' ',
-  ),
+import {
+  FACE_ATTRIBUTE_PREFIXES,
+  FACE_ATTRIBUTES,
+  FACE_CSS_FUNCTIONS,
+  FACE_ELEMENT_ATTRIBUTES,
+  FACE_FORBIDDEN_ROLES,
+  FACE_HTML_ELEMENTS,
+  FACE_IMAGE_TYPES,
+  FACE_PART_NAMES,
+  FACE_PLACES,
+  FACE_PRESS_ELEMENTS,
+  FACE_SVG_ATTRIBUTES,
+  FACE_SVG_ELEMENTS,
+  FACE_TABINDEX_VALUES,
+} from '../../src/fy-render/bounds.ts';
+
+const HTML_ELEMENTS: ReadonlySet<string> = new Set(FACE_HTML_ELEMENTS);
+const SVG_ELEMENTS: ReadonlySet<string> = new Set(FACE_SVG_ELEMENTS);
+const CSS_FUNCTIONS: ReadonlySet<string> = new Set(FACE_CSS_FUNCTIONS.map(name => name.toLowerCase()));
+const SVG_ATTRIBUTES: ReadonlySet<string> = new Set(FACE_SVG_ATTRIBUTES);
+const PRESS_ELEMENTS: ReadonlySet<string> = new Set(FACE_PRESS_ELEMENTS);
+const ROLES: ReadonlySet<string> = new Set(FACE_FORBIDDEN_ROLES);
+const TABINDEX: ReadonlySet<string> = new Set(FACE_TABINDEX_VALUES);
+/** Plain words on any element. `id`, `style` and `tabindex` have rules of their own below. */
+const COMMON: ReadonlySet<string> = new Set(
+  FACE_ATTRIBUTES.filter(name => !['id', 'style', 'tabindex'].includes(name)),
 );
+/** These name other elements of the drawing by their id. */
+const NAMES_IDS = /^aria-(?:activedescendant|controls|describedby|details|flowto|labelledby|owns)$/u;
 
-const SVG_ELEMENTS: ReadonlySet<string> = new Set(
-  'svg g path circle ellipse rect line polyline polygon text tspan defs clipPath mask linearGradient radialGradient stop'.split(
-    ' ',
-  ),
-);
-
-const CSS_FUNCTIONS: ReadonlySet<string> = new Set(
-  (
-    'var calc min max clamp rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark ' +
-    'linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient ' +
-    'matrix matrix3d translate translatex translatey translatez translate3d rotate rotatex rotatey rotatez rotate3d ' +
-    'scale scalex scaley scalez scale3d skew skewx skewy perspective cubic-bezier steps linear ' +
-    'blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia ' +
-    'circle ellipse inset polygon path rect xywh minmax repeat fit-content env'
-  ).split(' '),
-);
-
-/** Plain words on any element. `id` and `style` are the drawer's own business: a prefix, and a walk of the declarations. */
-const COMMON = /^(?:class|role|alt|aria-[a-z]+)$/u;
-
-/** The numbers and paints of a shape. Each value must also pass `cssAllowed`, or be a reference inside the drawing. */
-const SVG_ATTRIBUTES: ReadonlySet<string> = new Set(
-  (
-    'viewBox preserveAspectRatio d points x y x1 y1 x2 y2 cx cy r rx ry fx fy dx dy width height pathLength transform ' +
-    'fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit ' +
-    'stroke-dasharray stroke-dashoffset opacity clip-path clip-rule mask offset stop-color stop-opacity gradientUnits ' +
-    'gradientTransform spreadMethod clipPathUnits maskUnits maskContentUnits text-anchor dominant-baseline font-size font-weight'
-  ).split(' '),
-);
-
-/** Per element, beyond `COMMON`: what its value must look like. */
-const HTML_ATTRIBUTES: Readonly<Record<string, RegExp>> = {
-  'canvas height': /^\d{1,4}$/u,
-  'canvas width': /^\d{1,4}$/u,
-  'fy-ferret ferret': /^\d{1,4}$/u,
-  'fy-ferret pose': /^[a-z]{1,20}$/u,
-  'fy-part ferret': /^\d{1,4}$/u,
-  'fy-part name': /^[a-z]{1,20}$/u,
-  'img height': /^\d{1,4}$/u,
-  'img src': /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u,
-  'img width': /^\d{1,4}$/u,
-  'progress max': /^[\d.]{1,8}$/u,
-  'progress value': /^[\d.]{1,8}$/u,
-  'td colspan': /^\d{1,2}$/u,
-  'td rowspan': /^\d{1,2}$/u,
-  'th colspan': /^\d{1,2}$/u,
-  'th rowspan': /^\d{1,2}$/u,
+const SMALL_NUMBER = /^\d{1,4}$/u;
+/** One to twenty: Safari takes seconds for a table of cells that reach over a hundred. */
+const SPAN = /^(?:1?[1-9]|10|20)$/u;
+/** What the value of an attribute of a single element must look like. */
+const ELEMENT_VALUES: Readonly<Record<string, RegExp>> = {
+  colspan: SPAN,
+  ferret: SMALL_NUMBER,
+  height: SMALL_NUMBER,
+  max: /^[\d.]{1,8}$/u,
+  name: new RegExp(`^(?:${FACE_PART_NAMES.join('|')})$`, 'u'),
+  pose: /^[a-z]{1,20}$/u,
+  rowspan: SPAN,
+  src: new RegExp(`^data:image/(?:${FACE_IMAGE_TYPES.join('|')});base64,[A-Za-z0-9+/=]+$`, 'u'),
+  value: /^[\d.]{1,8}$/u,
+  width: SMALL_NUMBER,
 };
 
 /** What a press on an element does: `data-open` a ferret's real chat, `data-go` a page of the app, `data-tap` a word to the face. */
 const PRESSES: Readonly<Record<string, RegExp>> = {
-  'data-go': /^[a-z]{1,20}$/u,
+  'data-go': new RegExp(`^(?:${FACE_PLACES.join('|')})$`, 'u'),
   'data-open': /^\d{1,4}$/u,
   'data-tap': /^[\w:. -]{1,64}$/u,
 };
@@ -80,12 +72,15 @@ export const REFERENCES: Readonly<Record<string, readonly string[]>> = {
   stroke: ['linearGradient', 'radialGradient'],
 };
 
+const SHAPES: ReadonlySet<string> = new Set(['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon']);
+
 /** An id of the face never collides with a name the drawer or the browser uses. */
 export const faceId = (id: string): string => `face-${id}`;
 
 export const cssAllowed = (text: string): boolean => {
   if (text.includes('\\')) return false;
-  for (const [, name = ''] of text.matchAll(/([\w\-\u{80}-\u{10ffff}]*)\(/gu))
+  // Only from where a word starts: from every letter of a long one it would take minutes.
+  for (const [, name = ''] of text.matchAll(/(?<![\w\-\u{80}-\u{10ffff}])([\w\-\u{80}-\u{10ffff}]*)\(/gu))
     if (name !== '' && !CSS_FUNCTIONS.has(name.toLowerCase())) return false;
   return true;
 };
@@ -94,13 +89,25 @@ export const elementAllowed = (svg: boolean, name: string): boolean => (svg ? SV
 
 /** The value to set, or null: the attribute is dropped. */
 export const attributeValue = (svg: boolean, element: string, name: string, value: string): string | null => {
-  if (COMMON.test(name)) return value;
+  if (name === 'aria-live' || (name === 'role' && ROLES.has(value.trim().toLowerCase()))) return null;
+  if (NAMES_IDS.test(name)) return value.trim().split(/\s+/u).map(faceId).join(' ');
+  if (COMMON.has(name) || FACE_ATTRIBUTE_PREFIXES.some(prefix => name.startsWith(prefix))) return value;
   if (name === 'id') return faceId(value);
-  if (name === 'tabindex') return value === '0' || value === '-1' ? value : null;
-  if (name in PRESSES) return PRESSES[name]?.test(value) === true ? value : null;
-  if (!svg) return HTML_ATTRIBUTES[`${element} ${name}`]?.test(value) === true ? value : null;
+  if (name === 'tabindex') return TABINDEX.has(value) ? value : null;
+  if (name in PRESSES) return PRESS_ELEMENTS.has(element) && PRESSES[name]?.test(value) === true ? value : null;
+  if (!svg) {
+    const own: readonly string[] =
+      element in FACE_ELEMENT_ATTRIBUTES
+        ? FACE_ELEMENT_ATTRIBUTES[element as keyof typeof FACE_ELEMENT_ATTRIBUTES]
+        : [];
+    return own.includes(name) && ELEMENT_VALUES[name]?.test(value) === true ? value : null;
+  }
   if (!SVG_ATTRIBUTES.has(name)) return null;
   const reference = name in REFERENCES ? LOCAL_REFERENCE.exec(value)?.[1] : undefined;
-  if (reference !== undefined) return `url(#${faceId(reference)})`;
+  if (reference !== undefined)
+    // A colour on a group goes down to everything in it, and would be counted once.
+    return name === 'clip-path' || name === 'mask' || SHAPES.has(element) ? `url(#${faceId(reference)})` : null;
+  if (name === 'clip-path' || name === 'mask' || (value.trim().toLowerCase() === 'inherit' && name === 'opacity'))
+    return null;
   return cssAllowed(value) ? value : null;
 };

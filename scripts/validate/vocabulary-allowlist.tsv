@@ -7,3 +7,4 @@
 #
 --card	the former name of `--task` on `start` and `new`, still read for agents' old instructions and declared hidden so the shell accepts it (packages/core/ferrets/cli/verbs/start.verb.ts); goes with the step-2 rename	step2
 board/cards/	the stored folder of the board's task files, `state/board/cards/<id>.json` (packages/plugins/board/manifest.ts); a name on disk, never renamed	stored
+spec|cards	the stored value of a from-work tab of an item (contract/v2/item-page.ts): a ferret writes it exactly so, it is never renamed	stored

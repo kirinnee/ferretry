@@ -48,7 +48,7 @@ export const MAX_DOCUMENT_FILE_BYTES =
   YAML_ROOM * UTF8_BYTES_PER_CHAR * (wordChars + optionChars + fieldChars + tabChars);
 
 /**
- * AN AGENDA ITEM AS ONE EDITABLE DOCUMENT (`fy agenda show <id> --yaml` / `fy agenda patch <id> --file`).
+ * AN AGENDA ITEM AS ONE EDITABLE DOCUMENT (`fy agenda show <id> --yaml` / `fy agenda put <id> --file`).
  *
  * It is exactly what the store holds of what a person writes: the words, the options or fields and the tabs in
  * order (the urgency is the item's own and a patch keeps it). Nothing derived (no state, no history, no who raised it), so a patch cannot say what it must not. `etag` is the
@@ -73,6 +73,10 @@ export const AskDocumentSchema = z
     options: z.array(AskOptionSchema).min(2).max(MAX_OPTIONS).optional(),
     fields: z.array(WrittenFormFieldSchema).min(1).max(MAX_AGENDA_FIELDS).optional(),
     tabs: z.array(RaiseTabSchema).max(MAX_AGENDA_TABS),
+    /** The ferret's answer to the owner's question, written WITH the rewrite (one step); never stored in the item's words. */
+    answer: z.string().trim().min(1).max(2_048).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    /** The fields left word for word as they were that still hold (a named list; never "all"). Checked, not stored. */
+    stillTrue: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
   })
   .superRefine((doc, context) => {
     // The one rule a raise has (`RaiseInputSchema`): each tab is at most `MAX_AGENDA_TABS_LENGTH` characters (`RaiseTabSchema`)
@@ -100,7 +104,7 @@ export const documentWords = (
   document: AskDocument,
   fixed: Pick<z.input<typeof RaiseInputSchema>, 'about' | 'from' | 'raisedBy' | 'urgency'>,
 ): z.output<typeof RaiseInputSchema> => {
-  const { etag: _etag, ...words } = document;
+  const { etag: _etag, answer: _answer, stillTrue: _stillTrue, ...words } = document;
   return RaiseInputSchema.parse({
     ...words,
     tabs: words.tabs.length === 0 ? undefined : words.tabs,

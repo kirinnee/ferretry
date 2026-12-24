@@ -1,0 +1,63 @@
+# Faces: the whole front of the app, written by a ferret
+
+A **face** is one text file. When the person presses **Use this look**, it becomes the whole front of the app on that device. You write one function: ferrets in, HTML out. Check it with `fy render check garden.html` (it reads the file; it never runs it).
+
+## A face that works
+
+```
+<!-- fy face 1 -->
+<title>Garden</title>
+<style>
+  main { display: flex; flex-wrap: wrap; gap: 12px; padding: 16px; color: var(--fg); background: var(--bg) }
+  button { font: inherit; min-height: 44px; padding: 8px 14px; border-radius: 12px; color: var(--fg); background: var(--surface) }
+  .needs-you { outline: 3px solid var(--accent) }
+</style>
+<script type="fy/face">
+face(({ ferrets, needsYou }) => `<main>
+  <h1>${needsYou} need you</h1>
+  ${ferrets.map(f => `<button class="${f.state}" data-open="${f.id}">${f.name}: ${f.state}, ${f.minutes} min</button>`).join('')}
+</main>`)
+</script>
+```
+
+The first line, one `<title>`, optional `<style>`, exactly one `<script type="fy/face">`. Nothing else sits outside the script.
+
+## The words
+
+| Word                               | Does                                                      |
+| ---------------------------------- | --------------------------------------------------------- |
+| `face(world => html)`              | called again when anything changes; returns HTML text     |
+| `state(name, start)`               | `const [n, setN] = state('n', 0)`; setting it draws again |
+| `tap(name, fn)`                    | runs when a `data-tap="name"` is pressed                  |
+| `key(fn)`                          | arrows, Space, Enter; never a letter                      |
+| `every(seconds, fn)`               | a clock (0.1 s or more)                                   |
+| `glide(name, target, seconds)`     | a number that moves softly to its target                  |
+| `steady(text)`                     | 0 to 1, always the same for the same text                 |
+| `open(id)`, `close()`, `go(place)` | our real chat; `go` takes `home`, `agenda`, `board`       |
+
+Types: `fy render guide face-types`.
+
+## What the face gets
+
+`world.ferrets`: `id` (1, 2, 3, made up), `name` ("Wren" or "Ferret 3"), `state` (`starting working needs-you waits idle stopped`), `minutes` in that state, `harness`, `helperOf` (a lead's id), `asks` (how many). Also `needsYou` (a count), `open`, `width`, `height`, `phone`, `dark`, `still` ("reduce motion": do not move).
+
+**Not given:** titles, status lines, chat words, projects, folders, real ids. Write your own headline from name, state and minutes.
+
+## Not there, and what to do instead
+
+- No `document`, `window`, `fetch`, `import`, React, `addEventListener`: return HTML from `face(...)`; press with `data-tap`, `data-open`, `data-go`.
+- No picture from an address, no link, no sound, no text field.
+- Draw with `div`, `span`, `button`, `table`, `canvas`, and SVG shapes. Real chats go in a hole: `<fy-part name="chat" ferret="3"></fy-part>`.
+- A gradient, clip or mask is named in the attribute, `fill="url(#sky)"`, never in `style` or CSS.
+
+## Phone and laptop
+
+`world.phone` and `world.width`: stack on a phone, spread on a laptop. Every press target is 44 px or more. Never scroll sideways: no fixed width over 360.
+
+## Dark and light
+
+Use our colours: `var(--fg)`, `var(--fg-soft)`, `var(--bg)`, `var(--surface)`, `var(--border)`, `var(--accent)`, `var(--ok)`, `var(--warn)`, `var(--err)`. They change by themselves with `world.dark`.
+
+## A bigger face
+
+Start from `fy render guide face-examples`: `single` (one chat), `today` (list left, chat right), `garden` (ferrets that walk).

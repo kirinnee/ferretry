@@ -614,9 +614,16 @@ export {
   RELAY_MEMBER_DEADLINE_MS,
 } from './connect/member.ts';
 
+// ─── a face (docs/fy-face.md): the one part that draws a ferret's face, in its sealed frame; Conversation's preview and the app's own layer use it ───
+export { FaceFrame, type FaceFrameProps, facePaint } from './face/frame/face-frame.tsx';
+export type { FacePaint } from './face/frame/port.ts';
+
 // ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
 export { PluginsSettings } from './loading/plugins-settings.tsx';
 
 // ─── plugin hooks (docs/code-plugins): what a half uses to show what a plugin supplied, never what it may do ───────────────
 export { ProcessedText, useHasProcessors, useSeenOnScreen } from './hooks/processed-text.tsx';
 export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
+
+// ─── the one "this machine is offline" line a settings page shows (the shell draws it over machine pages; a device page draws its own) ───
+export { MachineOfflineLine, useMachineAway, useMachineBack } from './shell/settings-offline-line.tsx';

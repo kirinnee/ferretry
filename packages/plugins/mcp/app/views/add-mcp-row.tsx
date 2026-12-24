@@ -1,7 +1,9 @@
 /**
  * `ferrets.actions-row` — MCP's one row in a ferret's Actions ▾ menu, "Add MCP server…". The menu is Ferrets'; this row
- * reaches it through the slot and opens its own form from `run`. Offered only to a caller who may control the ferret.
+ * reaches it through the slot and opens its own form from `run`, drawn on the page ({@link Floating}) because running a row puts
+ * the menu away and what stands in it with it. Offered only to a caller who may control the ferret.
  */
+import { Floating } from '@ferretry/app/ui';
 import { type ActionsRowOffer, isActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { useEffect, useState } from 'react';
@@ -45,7 +47,9 @@ function AddMcpRow({
     return () => offer(ADD_MCP_ACTION_ID, null);
   }, [canControl, offer]);
   return open && canControl ? (
-    <AddMcpDialog client={client} ferretId={ferret} name={name} onClose={() => setOpen(false)} />
+    <Floating>
+      <AddMcpDialog client={client} ferretId={ferret} name={name} onClose={() => setOpen(false)} />
+    </Floating>
   ) : null;
 }
 

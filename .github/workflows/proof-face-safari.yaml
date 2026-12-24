@@ -8,9 +8,9 @@ on:
     branches: [proof/face-worker-mac]
 
 jobs:
-  safari:
-    name: Safari
-    timeout-minutes: 60
+  proof:
+    name: Safari, the walls
+    timeout-minutes: 70
     permissions:
       contents: read
     runs-on: macos-15
@@ -21,8 +21,6 @@ jobs:
       - uses: ./.github/actions/install-nix
       - name: Install dependencies
         run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
-      # Every name under `.test` is answered by the proof's own counter, on this computer. Nothing real is asked. No TLS here: Safari
-      # calls a page from 127.0.0.1 secure as it is, in the Worker too, so every door that asks for that is there to be tried.
       - name: Send the proof's names to its own counter
         run: |
           sudo mkdir -p /etc/resolver
@@ -30,7 +28,53 @@ jobs:
           sudo safaridriver --enable
           sw_vers
       - name: The proof
-        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 1500 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --plain
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 3000 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --plain
+  cost:
+    name: Safari, what a drawing costs
+    timeout-minutes: 80
+    permissions:
+      contents: read
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Install dependencies
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - name: Send the proof's names to its own counter
+        run: |
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/test
+          sudo safaridriver --enable
+          sw_vers
       - name: What a drawing costs
         if: ${{ !cancelled() }}
-        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 1740 bun packages/app/tests/face-proof/cost.ts safari
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 4200 bun packages/app/tests/face-proof/cost.ts safari
+  old:
+    name: Safari, red on the frame before
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          ref: f1b1ac89aa1fd01f513b4e692b3e0f4a70511121
+      - uses: ./.github/actions/install-nix
+      - name: Install dependencies
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - name: Send the proof's names to its own counter
+        run: |
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/test
+          sudo safaridriver --enable
+          sw_vers
+      - name: The box
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --plain --only-box
+      - name: The ways round the counting
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 2400 bun packages/app/tests/face-proof/cost.ts safari --ways-round

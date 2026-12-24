@@ -2,13 +2,14 @@
  * THE DRAWER: takes the HTML and CSS a face returned and draws only what `list.ts` names. The face's own tree never
  * enters this document: it is parsed into a document that loads and runs nothing, read, and a NEW tree is made from
  * the names on the list, with words as text nodes. Its CSS is parsed into a sheet nobody uses yet, cleaned rule by rule
- * in place (never written out and read again), and only then adopted. The frame's policy stands behind this as the
+ * in place (`css.ts`), and only then adopted. The frame's policy stands behind this as the
  * second wall; the drawer is written to hold without it, and is tested without it.
  */
-import { FACE_LIMITS } from './protocol.ts';
+import { FACE_CSS_VALUE_CHARACTERS, FACE_LIMITS } from '../../src/fy-render/bounds.ts';
 import { pixelsOf } from './picture.ts';
 import { beforeLayout, weigh } from './weight.ts';
-import { attributeValue, cssAllowed, elementAllowed, REFERENCES } from './list.ts';
+import { cleanDeclarations, cleanSheet, type Names, settle } from './css.ts';
+import { attributeValue, elementAllowed, REFERENCES } from './list.ts';
 
 const HTML = 'http://www.w3.org/1999/xhtml';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -16,93 +17,60 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** Thrown for a drawing over a limit: the drawing before it stays. */
 export class DrawingRefused extends Error {}
 
-/** Named without a function, and still out: a mirror in a mirror doubles its cost each time, and a clock that scrolling turns cannot be weighed. */
-const NEVER = /box-reflect|timeline|animation-range|view-transition/u;
+/** Opened once and not closed, these are opened AGAIN by the parser in every paragraph after: a few thousand letters become a million. */
+const REOPENED = /<(\/?)(a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?=[\s/>])/giu;
+/** So the parser reads them under a name that means nothing to it, and the drawing gets their own again. */
+const calm = (html: string): string => html.replace(REOPENED, '<$1fy-$2');
+const ownName = (name: string): string =>
+  name.startsWith('fy-') && name !== 'fy-part' && name !== 'fy-ferret' ? name.slice('fy-'.length) : name;
 
-const cleanDeclarations = (style: CSSStyleDeclaration): void => {
-  for (const name of Array.from(style)) if (NEVER.test(name)) style.removeProperty(name);
-  if (cssAllowed(style.cssText)) return;
-  // A shorthand with `var()` reads as '' through its long names, so the whole block is asked again at the end.
-  for (const name of Array.from(style)) if (!cssAllowed(style.getPropertyValue(name))) style.removeProperty(name);
-  if (!cssAllowed(style.cssText)) style.cssText = '';
-};
-
-const isRule = (rule: CSSRule, kind: string): boolean => {
-  const known = (globalThis as unknown as Record<string, unknown>)[kind];
-  return typeof known === 'function' && rule instanceof (known as new () => CSSRule);
-};
-
-interface RuleOwner {
-  readonly cssRules: CSSRuleList;
-  deleteRule(index: number): void;
+interface Budget {
+  left: number;
+  pixels: number;
 }
 
-const keepRule = (rule: CSSRule): boolean => {
-  if (isRule(rule, 'CSSStyleRule')) {
-    cleanDeclarations((rule as CSSStyleRule).style);
-    if ('cssRules' in rule) cleanRules(rule as unknown as RuleOwner);
-    return true;
-  }
-  if (isRule(rule, 'CSSNestedDeclarations')) {
-    cleanDeclarations((rule as CSSStyleRule).style);
-    return true;
-  }
-  if (['CSSMediaRule', 'CSSSupportsRule', 'CSSContainerRule'].some(kind => isRule(rule, kind))) {
-    cleanRules(rule as unknown as RuleOwner);
-    return true;
-  }
-  if (isRule(rule, 'CSSKeyframesRule')) {
-    for (const frame of Array.from((rule as CSSKeyframesRule).cssRules))
-      cleanDeclarations((frame as CSSKeyframeRule).style);
-    return true;
-  }
-  return false;
-};
-
-const cleanRules = (owner: RuleOwner): void => {
-  for (let index = owner.cssRules.length - 1; index >= 0; index -= 1) {
-    const rule = owner.cssRules[index];
-    if (rule === undefined || !keepRule(rule)) owner.deleteRule(index);
-  }
-};
-
-const copy = (source: Element, depth: number, budget: { left: number; pixels: number }): Element | null => {
+const copy = (source: Element, depth: number, budget: Budget, names: Names, hidden = false): Element | null => {
   const svg = source.namespaceURI === SVG;
   if (!svg && source.namespaceURI !== HTML) return null;
-  const name = source.localName;
+  const name = ownName(source.localName);
   if (!elementAllowed(svg, name)) return null;
   budget.left -= 1;
-  if (budget.left < 0) throw new DrawingRefused(`more than ${FACE_LIMITS.elements} elements`);
-  if (depth > FACE_LIMITS.depth) throw new DrawingRefused(`more than ${FACE_LIMITS.depth} levels`);
+  if (budget.left < 0) throw new DrawingRefused(`more than ${FACE_LIMITS.drawingElements} elements`);
+  if (depth > FACE_LIMITS.drawingDepth) throw new DrawingRefused(`more than ${FACE_LIMITS.drawingDepth} levels`);
   const made = svg ? document.createElementNS(SVG, name) : document.createElement(name);
   for (const attribute of Array.from(source.attributes)) {
     if (attribute.name === 'style') {
+      if (hidden || attribute.value.length > FACE_CSS_VALUE_CHARACTERS) continue;
       const { style } = made as HTMLElement | SVGElement;
       style.cssText = attribute.value;
-      cleanDeclarations(style);
+      cleanDeclarations(style, 'steady', names);
       continue;
     }
-    const value = attributeValue(svg, name, attribute.name, attribute.value);
+    // What is in a clip or a mask is painted for everybody who wears it: it has a shape and a colour, and no look of its own.
+    if (hidden && attribute.name === 'opacity') continue;
+    const said = svg && attribute.value.includes('var(') ? settle(attribute.value, names) : attribute.value;
+    const value = said === null ? null : attributeValue(svg, name, attribute.name, said);
     if (value === null) continue;
     if (attribute.name === 'src') {
       const pixels = pixelsOf(value);
       if (pixels === null) continue;
       budget.pixels -= pixels;
-      if (budget.pixels < 0) throw new DrawingRefused(`pictures of more than ${FACE_LIMITS.pixels} pixels together`);
+      if (budget.pixels < 0)
+        throw new DrawingRefused(`pictures of more than ${FACE_LIMITS.picturePixels} pixels together`);
     }
     made.setAttribute(attribute.name, value);
   }
   // A button of a face is a thing to tap and never the button of a form.
   if (name === 'button') made.setAttribute('type', 'button');
-  copyChildren(source, made, depth + 1, budget);
+  copyChildren(source, made, depth + 1, budget, names, hidden || (svg && (name === 'clipPath' || name === 'mask')));
   return made;
 };
 
-const copyChildren = (source: Node, into: Node, depth: number, budget: { left: number; pixels: number }): void => {
+const copyChildren = (source: Node, into: Node, depth: number, budget: Budget, names: Names, hidden = false): void => {
   for (const child of Array.from(source.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) into.appendChild(document.createTextNode(child.nodeValue ?? ''));
     else if (child.nodeType === Node.ELEMENT_NODE) {
-      const made = copy(child as Element, depth, budget);
+      const made = copy(child as Element, depth, budget, names, hidden);
       if (made !== null) into.appendChild(made);
     }
   }
@@ -126,7 +94,12 @@ const checkReferences = (drawing: Element): void => {
 /** Change only what differs, so an animation, a scroll place and the focus survive a new drawing. Both trees are ours. */
 const reconcile = (live: Node, next: Node): void => {
   const wanted = Array.from(next.childNodes);
+  const named = new Map(Array.from(live.childNodes, one => [(one as Element).id, one] as const));
   wanted.forEach((want, index) => {
+    // What has an id is the same thing wherever it stands now: a ferret that moves up the list keeps its animation's element.
+    const same = named.get((want as Element).id || '-');
+    if (same !== undefined && same.parentNode === live && same !== live.childNodes[index])
+      live.insertBefore(same, live.childNodes[index] ?? null);
     const have = live.childNodes[index];
     if (have === undefined) live.appendChild(want);
     else if (have.nodeName !== want.nodeName || (have as Element).id !== (want as Element).id)
@@ -150,6 +123,8 @@ export interface Drawer {
   /** Throws `DrawingRefused` for a drawing over a limit. */
   draw(html: string, css: string): void;
   clear(): void;
+  /** The app's colours, `--bg` and the others. True: what stands still fits, now drawn with these. */
+  dress(colours: Names): boolean;
   /** The window changed, and with it what the rules ask for: does what stands still fit the budget? */
   stillFits(): boolean;
 }
@@ -157,30 +132,30 @@ export interface Drawer {
 export const createDrawer = (root: HTMLElement): Drawer => {
   const parser = new DOMParser();
   const own = Array.from(document.adoptedStyleSheets);
-  let dressed = { css: '', sheet: new CSSStyleSheet() };
+  let ours: Names = new Map();
+  let dressed = { css: '', names: ours, ours, sheet: new CSSStyleSheet() };
   /** The drawing that stands, to go back to when the next one is too heavy. */
   let last = { css: '', html: '' };
-  const cut = (css: string): CSSStyleSheet => {
-    if (css === dressed.css) return dressed.sheet;
+  const cut = (css: string): typeof dressed => {
+    if (css === dressed.css && ours === dressed.ours) return dressed;
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);
-    cleanRules(sheet);
-    return sheet;
+    return { css, names: cleanSheet(sheet, ours), ours, sheet };
   };
   const show = (html: string, css: string): void => {
+    const wear = cut(css);
     const next = document.createElement('div');
-    copyChildren(parser.parseFromString(html, 'text/html').body, next, 0, {
-      left: FACE_LIMITS.elements,
-      pixels: FACE_LIMITS.pixels,
-    });
+    next.id = root.id;
+    const budget = { left: FACE_LIMITS.drawingElements, pixels: FACE_LIMITS.picturePixels };
+    copyChildren(parser.parseFromString(calm(html), 'text/html').body, next, 0, budget, wear.names);
     checkReferences(next);
-    const sheet = cut(css);
-    const why = beforeLayout(next, sheet);
+    const why = beforeLayout(next, wear.sheet);
     if (why !== null) throw new DrawingRefused(why);
-    if (sheet !== dressed.sheet) document.adoptedStyleSheets = [...own, sheet];
-    dressed = { css, sheet };
+    if (wear !== dressed) document.adoptedStyleSheets = [...own, wear.sheet];
+    dressed = wear;
     reconcile(root, next);
   };
+  const fits = (): boolean => weigh(root, dressed.sheet) <= FACE_LIMITS.cost.weight;
   return {
     clear: () => {
       root.replaceChildren();
@@ -188,18 +163,23 @@ export const createDrawer = (root: HTMLElement): Drawer => {
       last = { css: '', html: '' };
     },
     draw: (html, css) => {
-      if (html.length + css.length > FACE_LIMITS.drawing) throw new DrawingRefused('the drawing is too large');
+      if (html.length + css.length > FACE_LIMITS.drawingBytes) throw new DrawingRefused('the drawing is too large');
       show(html, css);
-      const weight = weigh(root, dressed.sheet);
-      if (weight > FACE_LIMITS.weight) {
+      if (!fits()) {
         // Nothing was painted yet: this runs before the browser's next picture.
         show(last.html, last.css);
         throw new DrawingRefused(
-          `the drawing is too heavy: more than ${FACE_LIMITS.weight} points. Large areas with gradients, opacity, shadows, filters or masks cost the most`,
+          `the drawing is too heavy: more than ${FACE_LIMITS.cost.weight} points. Large areas with gradients, opacity, shadows, filters or masks cost the most`,
         );
       }
       last = { css, html };
     },
-    stillFits: () => weigh(root, dressed.sheet) <= FACE_LIMITS.weight,
+    dress: colours => {
+      ours = colours;
+      // The colours stand in the drawing as values, so it is made once more.
+      if (last.html !== '') show(last.html, last.css);
+      return fits();
+    },
+    stillFits: fits,
   };
 };

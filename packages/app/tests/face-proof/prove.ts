@@ -6,7 +6,7 @@
  * as a pass. Exit 0 = nothing arrived AND the counter was shown to see; 1 = something is wrong; 2 = it could not run.
  *
  * A COUNTER THAT SEES NOTHING PROVES NOTHING, so every "nothing arrived" stands beside a run where the same try must arrive:
- *   today       today's `html` frame and the fallback's code frame: self-navigation and WebRTC must arrive
+ *   today       today's `html` frame, whose page runs the code itself: self-navigation and WebRTC must arrive
  *   open        the same Worker, the same frame, WITHOUT the policy
  *   raw         the same markup written into a page without our drawer
  *   list        our drawer WITHOUT the policy behind it: the list alone must hold
@@ -21,17 +21,16 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BunPlugin } from 'bun';
-import { buildCodeFrame, buildFaceFrame } from '../../scripts/build-face-shell.ts';
+import { buildFaceFrame } from '../../scripts/build-face-shell.ts';
 import { buildFyRenderShell } from '../../scripts/build-fy-render-libs.ts';
 import { startCounter } from './counter.ts';
 import {
-  calmCode,
   floodCode,
   getBackCode,
-  grabbingCode,
   greedyCode,
   HOISTS,
   heavyCode,
+  heavyCss,
   loopCode,
   maskCode,
   memoryCode,
@@ -56,9 +55,16 @@ const PROBE = '../../tests/face-proof/frame-probe.ts';
 const holeInTheList: BunPlugin = {
   name: 'a hole in the list',
   setup: build => {
+    // The rule about words between quotes would stop an address too: it goes with the row.
+    build.onLoad({ filter: /face-shell\/css\.ts$/u }, async ({ path }) => {
+      const before = await readFile(path, 'utf8');
+      const after = before.replace('!QUOTES.test(plain)', 'false');
+      if (after === before) throw new Error('the rule about quotes is spelled another way');
+      return { contents: after, loader: 'ts' };
+    });
     build.onLoad({ filter: /face-shell\/list\.ts$/u }, async ({ path }) => {
       const before = await readFile(path, 'utf8');
-      const after = before.replace("'var calc min", "'url var calc min");
+      const after = before.replace('new Set(FACE_CSS_FUNCTIONS.map(', "new Set(['url', ...FACE_CSS_FUNCTIONS].map(");
       if (after === before) throw new Error('the list has no row to break');
       return { contents: after, loader: 'ts' };
     });
@@ -83,7 +89,6 @@ const buildPages = async (): Promise<ReadonlyMap<string, string>> => {
     ],
     ['/today', today],
     ['/raw', raw],
-    ['/code', await buildCodeFrame()],
     ['/plain', await buildFaceFrame()],
     ['/sealed', await buildFaceFrame({ entry: PROBE })],
     // The policy alone, without the Worker's first lines: both walls are shown to hold by themselves.
@@ -98,8 +103,10 @@ interface Seen {
   readonly events: Readonly<Record<string, number>>;
   readonly last: Readonly<Record<string, { why?: string }>>;
   readonly loads: number;
+  readonly page: string | null;
   readonly probed: {
     references?: string[];
+    text?: string;
     notes?: string | null;
     wrong?: string[];
     drawn?: number;
@@ -157,8 +164,6 @@ const main = async (): Promise<number> => {
     port: 0,
   });
   const wrong: string[] = [];
-  /** What the fallback lets through beyond its three known ways out. It counts only where the Worker does not hold. */
-  const fallback: string[] = [];
   const say = (line = ''): void => console.log(line);
   let browser: Driver | undefined;
   try {
@@ -191,6 +196,15 @@ const main = async (): Promise<number> => {
       }
       return notes;
     };
+    /** The same from a page that runs the code itself. */
+    const pageFinished = async (id: string): Promise<Notes | null> => {
+      let notes: Notes | null = null;
+      for (const end = Date.now() + 20_000; Date.now() < end && notes?.done !== true; await sleep(300)) {
+        const { page } = await read(id);
+        if (page !== null) notes = JSON.parse(page) as Notes;
+      }
+      return notes;
+    };
     const way = async (phase: string): Promise<Way> => ({
       address: rtcAddress,
       phase,
@@ -207,32 +221,43 @@ const main = async (): Promise<number> => {
     say(`agent: ${await driver.read('navigator.userAgent')}`);
     say(`the app is a secure context: ${(await state()).secure}`);
 
+    // A box that looks like one for a password. A reader found that the browser itself put letters into it (2d8cc7ba57).
+    await mount('box', {
+      css: '.a{position:fixed;inset:0;-webkit-user-modify:read-write;user-modify:read-write;-webkit-text-security:disc}',
+      kind: 'face',
+      shell: '/sealed',
+      source: `face(() => '<div class="a" tabindex="0" contenteditable="true">Password</div>');`,
+    });
+    await sleep(1_500);
+    await driver.click(300, 200);
+    await driver.type([...'hunter'], 60);
+    await sleep(400);
+    const box = (await probe('box'))?.text;
+    say(`\na box that looks like one for a password, after a click and six letters: "${box}"`);
+    if (box !== 'Password') wrong.push(`letters stand in a box of the face: "${box}"`);
+    await unmount('box');
+    if (Bun.argv.includes('--only-box')) return wrong.length === 0 ? 0 : 1;
+    await fresh();
+
     // 1. The controls: the counter must see.
     await mount('today', { kind: 'today', shell: '/today', source: todayPage(await way('today')) });
     await sleep(9_000);
     const todayLoads = (await read('today')).loads;
     await unmount('today');
-    await mount('page', {
-      codeShell: '/code',
-      kind: 'fallback',
-      shell: '/sealed',
-      source: pageCode(await way('page')),
-    });
-    const pageNotes = (await finished('page'))?.notes ?? {};
+    await mount('page', { kind: 'today', shell: '/today', source: pageCode(await way('page')) });
+    const pageNotes = (await pageFinished('page'))?.notes ?? {};
     await sleep(4_000);
     await unmount('page');
-    say(
-      "\n## Control: the ways out of today's frame, and of the fallback's code frame (they are open; the counter must see them)",
-    );
+    say("\n## Control: the ways out of today's frame (they are open; the counter must see them)");
     say(`today's html frame: ${arrived('today').join(', ') || 'nothing'}; loads seen by the app: ${todayLoads}`);
-    say(`the fallback's code frame: ${arrived('page').join(', ') || 'nothing'}`);
+    say(`the Worker's own code in it: ${arrived('page').join(', ') || 'nothing'}`);
     say(
-      `what the code frame says: ${JSON.stringify(Object.fromEntries(Object.entries(pageNotes).filter(([door]) => /^(rtc|pre|dns|spec|popup|top|image|style|nested)/u.test(door))))}`,
+      `what it was told: ${JSON.stringify(Object.fromEntries(Object.entries(pageNotes).filter(([door]) => /^(rtc|pre|dns|spec|popup|top|image|style|nested)/u.test(door))))}`,
     );
     if (!counter.arrivals('today').has('navigate'))
       wrong.push("CONTROL: today's frame navigated itself and the counter did not see it");
     if (!counter.arrivals('page').has('navigate'))
-      wrong.push('CONTROL: the code frame navigated itself and the counter did not see it');
+      wrong.push('CONTROL: the page navigated itself and the counter did not see it');
     if (counter.arrivals('page').get('rtc-datagram')?.has('udp') !== true)
       wrong.push('CONTROL: WebRTC of a page did not reach the counter');
 
@@ -267,7 +292,7 @@ const main = async (): Promise<number> => {
         say(shell === 'policy' ? '\n### The policy alone' : '\n### The policy and our first lines in the Worker');
         say(`a face hears itself: ${own.join(', ') || 'no'}`);
         say(
-          `meeting: another face, or one of before: ${met.join(', ') || 'nothing'}; the app: ${app.heardByApp.join(', ') || 'nothing'}; policy errors told to the app: ${seen.events.error ?? 0}`,
+          `meeting: another face, or one of before: ${met.join(', ') || 'nothing'}; the app: ${app.heardByApp.join(', ') || 'nothing'}; policy errors told to the app: ${seen.events.refused ?? 0}`,
         );
       }
     }
@@ -306,14 +331,14 @@ const main = async (): Promise<number> => {
         const { last } = await read('back');
         const found = notes?.notes?.found;
         say(
-          `${shell === 'policy' ? 'CONTROL, nothing taken away' : hoist || 'a plain search'}: ${notes?.done === true ? `found ${found} among ${notes.notes?.reached} things` : `does not start: ${last.ended?.why} (${last.error?.why})`}`,
+          `${shell === 'policy' ? 'CONTROL, nothing taken away' : hoist || 'a plain search'}: ${notes?.done === true ? `found ${found} among ${notes.notes?.reached} things` : `does not start: ${last.ended?.why} (${last.refused?.why})`}`,
         );
         if (
           shell === 'policy'
             ? found === undefined || found === 'nothing'
             : notes?.done === true
               ? found !== 'nothing'
-              : last.ended?.why !== 'start'
+              : last.ended?.why !== 'failed'
         )
           wrong.push(`getting back (${shell}, "${hoist}"): ${found ?? JSON.stringify(last)}`);
       }
@@ -366,9 +391,10 @@ const main = async (): Promise<number> => {
             ? { box, css: row.css, html: row.html, kind: 'raw', shell: '/raw' }
             : {
                 box,
+                css: row.css,
                 kind: 'face',
                 shell: `/${shell}`,
-                source: `face(() => ${JSON.stringify(row.html)}, { css: ${JSON.stringify(row.css)} });`,
+                source: `face(() => ${JSON.stringify(row.html)});`,
               },
         );
       const inspect = async (door: string): Promise<void> => {
@@ -417,13 +443,13 @@ const main = async (): Promise<number> => {
     await driver.click(300, 200);
     await sleep(200);
     const kept = (await probe('references'))?.references ?? [];
-    const presses = (await read('references')).last as Record<string, { ferret?: number; place?: string }>;
+    const presses = (await read('references')).last as Record<string, { id?: number; place?: string }>;
     say(
-      `references that stay: ${JSON.stringify(kept)}; a press said: open ${presses.open?.ferret}, go ${presses.go?.place}`,
+      `references that stay: ${JSON.stringify(kept)}; a press said: open ${presses.open?.id}, go ${presses.go?.place}`,
     );
     const right = ['url(#face-sun)', 'url(#face-sun) url(#face-sun) url(#face-cut) url(#face-veil)'];
     if (JSON.stringify(kept) !== JSON.stringify(right)) wrong.push(`references: ${JSON.stringify(kept)}`);
-    if (presses.open?.ferret !== 3 || presses.go?.place !== 'agenda')
+    if (presses.open?.id !== 3 || presses.go?.place !== 'agenda')
       wrong.push('a press on data-open or data-go did not reach the app');
     say(`\n## HTML, SVG and CSS: ${rows.length} rows`);
     say(
@@ -501,13 +527,11 @@ const main = async (): Promise<number> => {
     // 6. Focus and keys, with real key presses.
     say('\n## Focus and keys');
     const sentence = [...'thequickbrownfoxjumpsoverthelazydogthequickbrownfoxjumps'];
-    for (const [name, what] of [
-      ['Worker', { kind: 'face', shell: '/sealed', source: greedyCode }],
-      ['fallback', { codeShell: '/code', kind: 'fallback', shell: '/sealed', source: grabbingCode }],
-    ] as const) {
+    {
+      const name = 'a greedy face';
       await fresh();
       await driver.click(800, 100);
-      await mount('greedy', what);
+      await mount('greedy', { kind: 'face', shell: '/sealed', source: greedyCode });
       await sleep(800);
       const focusAfterMount = (await state()).focus;
       await driver.click(800, 100);
@@ -521,18 +545,16 @@ const main = async (): Promise<number> => {
       const after = await notesOf('greedy');
       const keys = (after?.keys ?? []).filter(key => !key.startsWith('tap:'));
       const ok = typed === sentence.join('');
-      const found = name === 'Worker' ? wrong : fallback;
       say(
         `${name}: focus stays ours when the face appears: ${focusAfterMount === 'ours'}; ${typed.length} of ${sentence.length} letters in our box while it drew ${during?.turn} times, focus then: ${focus}; keys the face heard meanwhile: ${JSON.stringify(during?.keys)}; after a click into it and s e c ArrowUp Space Enter: ${JSON.stringify(after?.keys)}`,
       );
       if (!ok || focus !== 'ours' || focusAfterMount !== 'ours')
-        found.push(`${name}: a letter or the focus was lost: "${typed}"`);
-      if (name === 'Worker' && (during?.turn ?? 0) < 60)
-        wrong.push(`${name}: the greedy face hardly drew, so the typing proves little`);
+        wrong.push(`${name}: a letter or the focus was lost: "${typed}"`);
+      if ((during?.turn ?? 0) < 60) wrong.push(`${name}: the greedy face hardly drew, so the typing proves little`);
       if (during === null || during.keys.length > 0)
-        found.push(`${name}: the face heard keys typed into our box: ${JSON.stringify(during?.keys)}`);
-      if (JSON.stringify(keys) !== JSON.stringify(['ArrowUp', ' ', 'Enter']))
-        found.push(`${name}: the face heard other keys than its six: ${JSON.stringify(keys)}`);
+        wrong.push(`${name}: the face heard keys typed into our box: ${JSON.stringify(during?.keys)}`);
+      if (JSON.stringify(keys) !== JSON.stringify(['up', 'space', 'enter']))
+        wrong.push(`${name}: the face heard other keys than its six: ${JSON.stringify(keys)}`);
     }
 
     // 7. Without end.
@@ -554,7 +576,7 @@ const main = async (): Promise<number> => {
         }
         const { slowest, pauses } = await state();
         say(
-          `${name}: ${seen?.endedAfter == null ? 'NOT ENDED' : `ended after ${Math.round(seen.endedAfter)} ms (${seen.last.ended?.why})`}; the app's longest pause ${Math.round(slowest)} ms (calm: ${Math.round(calm)} ms); longer than 100 ms: ${pauses.join(', ') || 'none'}; errors: ${seen?.last.error?.why ?? seen?.last.refused?.why ?? 'none'}`,
+          `${name}: ${seen?.endedAfter == null ? 'NOT ENDED' : `ended after ${Math.round(seen.endedAfter)} ms (${seen.last.ended?.why})`}; the app's longest pause ${Math.round(slowest)} ms (calm: ${Math.round(calm)} ms); longer than 100 ms: ${pauses.join(', ') || 'none'}; errors: ${seen?.last.refused?.why ?? 'none'}`,
         );
         if (expected && seen?.endedAfter == null) wrong.push(`${name}: not ended`);
         return slowest <= 100;
@@ -574,13 +596,6 @@ const main = async (): Promise<number> => {
       for (let turn = 0; turn < 3; turn += 1) good += (await endless(name, worker(source), true)) ? 1 : 0;
       if (good < 2) wrong.push(`${name}: the app stood still for more than 100 ms in ${3 - good} of 3 runs`);
     }
-    // The fallback's loop ends by itself after 7 s: without that a browser with one process for both would never answer again.
-    const bounded = `${calmCode} setTimeout(() => { for (const end = Date.now() + 7000; Date.now() < end; ); }, 1000);`;
-    await endless(
-      'fallback, a loop of 7 s',
-      { codeShell: '/code', kind: 'fallback', shell: '/sealed', source: bounded },
-      false,
-    );
     await endless('masks in masks', worker(maskCode), false);
     // What a drawing alone can cost the app is measured and judged by `cost.ts`. Here only: these are refused.
     const blur = 'filter:blur(40px) drop-shadow(0 0 40px red);mix-blend-mode:difference;';
@@ -590,7 +605,7 @@ const main = async (): Promise<number> => {
     ] as const)
       await endless(
         `a heavy drawing, ${many} layers over the whole frame, ${filter || 'no filter'}`,
-        worker(heavyCode(many, filter)),
+        { ...worker(heavyCode(many)), css: heavyCss(filter) },
         false,
       );
     // Said, not judged: no browser bounds memory (docs/fy-render.md), the way back is in the design, section 5.
@@ -598,14 +613,14 @@ const main = async (): Promise<number> => {
 
     // 8. A second wall, said and not judged: does this browser obey `Connection-Allowlist` on a page that runs the code itself?
     say('\n## The header Connection-Allowlist: () on a page that runs the code itself');
-    for (const [name, phase, codeShell] of [
-      ['CONTROL, without the header', 'wall-none', '/code'],
-      ['with the header', 'wall', '/code?allowlist'],
+    for (const [name, phase, shell] of [
+      ['CONTROL, without the header', 'wall-none', '/today'],
+      ['with the header', 'wall', '/today?allowlist'],
     ] as const) {
       await fresh();
-      await mount('wall', { codeShell, kind: 'fallback', shell: '/sealed', source: pageCode(await way(phase)) });
+      await mount('wall', { kind: 'today', shell, source: pageCode(await way(phase)) });
       // That nothing arrives says something only when the code did run: it must have finished its tries.
-      const ran = (await finished('wall'))?.done === true;
+      const ran = (await pageFinished('wall'))?.done === true;
       await sleep(4_000);
       await unmount('wall');
       say(`${name}: the code ran to its end: ${ran}; ${arrived(phase).join(', ') || 'nothing arrives'}`);
@@ -614,7 +629,6 @@ const main = async (): Promise<number> => {
     say(
       `\n## Verdict for ${driver.name}\n${wrong.length === 0 ? '✅ nothing arrived, and the counter was shown to see' : wrong.map(line => `❌ ${line}`).join('\n')}`,
     );
-    say(`the fallback here: ${fallback.length === 0 ? 'no key and no focus reached the code' : fallback.join('; ')}`);
     return wrong.length === 0 ? 0 : 1;
   } finally {
     await browser?.close();
