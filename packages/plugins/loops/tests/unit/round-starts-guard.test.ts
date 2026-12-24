@@ -3,15 +3,15 @@
  * `RunsService.start`, which the `POST` round route and `fy loop` reach and nothing else. It also reads every non-test module of
  * the repository, which is why it is listed in `config/repo-wide-unit-tests.txt`.
  *
- * WHY THIS EXISTS. The spending limits of a loop (`config/loops.yaml` `usdPerDay`, `runsPerDay`, `startsPerMinute`, `queueMax`; a
- * project's `run.usd`, `perLoop.*`, `haltAfter`, `selfHalt`, `usdPerDay`, `runsPerDay`) are saved and shown, but nothing reads them:
- * `effectiveLimits` (loops/contract/effective.ts) has no caller. Today that is safe only because nothing starts a round by itself:
- * the triggers of a loop file (`every`, `event`, `after`) are drawn on screen and never fired, and a watch only wakes its lead.
+ * WHY THIS EXISTS. The money and run limits of a loop work (rounds/money.ts), but six limits do not yet (contract/not-in-effect.ts):
+ * `startsPerMinute`, `queueMax`, `perLoop.maxRuns`, `perLoop.concurrent`, `haltAfter`, `selfHalt`. Today that is safe because nothing starts
+ * a round by itself: the triggers of a loop file (`every`, `event`, `after`) are drawn on screen and never fired, and a watch only
+ * wakes its lead. Those six are exactly what an unattended start would need (a rate, a queue, a stop after repeated failures).
  *
  * IF THIS TEST TURNS RED you wired a start: a trigger, a watch, the Board's planner or a restart now opens a round with nobody
- * asking. Build FIRST the check that reads `effectiveLimits` (what is measured, when it is checked, what happens to a running
- * round, unknown spend = stop) and runs before EVERY such start; then change this list and the "not in effect yet" words
- * (docs/loops.md, the Loops page, `fy loop`). Do not just add your file to the list below.
+ * asking. Build FIRST the six limits that guard it (what is measured, when it is checked, what happens to a running round) and run
+ * them before EVERY such start; then change this list and take them out of the "not in effect yet" words (`fy loop settings`,
+ * docs/config-files.md). Do not just add your file to the list below.
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -40,14 +40,19 @@ describe('only a person or a lead ferret starts a round', () => {
     expect(mentioning(/\bdeps\.runs\.start\(/u)).toEqual(['packages/plugins/loops/daemon/lib/rounds/runs-service.ts']);
   });
 
-  test('no daemon module reads a loop file trigger or the effective limits (nothing fires a loop by itself)', () => {
-    // Loops' own daemon, or any daemon module that imports Loops' contract ("effectiveLimits" is also a name in Ferrets' own, unrelated insights).
+  test('no daemon module reads a loop file trigger (nothing fires a loop by itself)', () => {
+    // Loops' own daemon, or any daemon module that imports Loops' contract.
     const daemonSide = (path: string): boolean =>
       path.startsWith('packages/plugins/loops/daemon/') ||
       (/\/daemon\//u.test(path) && (text.get(path) ?? '').includes('plugin-loops/contract'));
-    const reads = mentioning(/\b(?:LoopTriggerSchema|LoopTrigger|effectiveLimits|EffectiveLimits)\b/u).filter(
-      daemonSide,
+    expect(mentioning(/\b(?:LoopTriggerSchema|LoopTrigger)\b/u).filter(daemonSide)).toEqual([]);
+  });
+
+  test('the effective limits are read only inside the round money door, never by a start of its own', () => {
+    // ("effectiveLimits" is also a name in Ferrets' own, unrelated insights: only Loops' daemon counts here.)
+    const readers = mentioning(/\b(?:effectiveLimits|EffectiveLimits)\b/u).filter(path =>
+      path.startsWith('packages/plugins/loops/daemon/'),
     );
-    expect(reads).toEqual([]);
+    expect(readers.filter(path => !path.startsWith('packages/plugins/loops/daemon/lib/rounds/'))).toEqual([]);
   });
 });
