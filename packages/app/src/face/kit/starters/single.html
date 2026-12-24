@@ -8,25 +8,16 @@
     background: var(--bg);
     color: var(--fg);
   }
-  header {
-    display: flex;
-    gap: 12px;
-    align-items: baseline;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--border);
-  }
-  header strong {
-    font-size: 1.2em;
-  }
-  header span {
-    color: var(--fg-soft);
-  }
-  .urgent {
+  .more {
+    padding: 8px 16px;
+    font-weight: 600;
     color: var(--warn);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
   }
   fy-part {
     flex: 1;
-    min-height: 360px;
+    min-height: 0;
   }
   p {
     padding: 24px;
@@ -34,14 +25,12 @@
   }
 </style>
 <script type="fy/face">
-  // One chat, nothing else. The ferret that needs you comes first; if none does, the first one.
+  // One chat, nothing else: the chat fills the whole window, with its own name on top and its message box at the bottom.
+  // The ferret that needs you comes first; if none does, the first one. A thin line says when more are waiting.
   face(({ ferrets, needsYou }) => {
     const next = ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
     if (!next) return `<main><p>No ferrets yet.</p></main>`;
-    const others = needsYou > 1 ? `<span class="urgent">${needsYou - 1} more need you</span>` : '';
-    return `<main>
-      <header><strong>${next.name}</strong>${others}</header>
-      <fy-part name="chat" ferret="${next.id}"></fy-part>
-    </main>`;
+    const more = needsYou > 1 ? `<div class="more">${needsYou - 1} more need you</div>` : '';
+    return `<main>${more}<fy-part name="chat" ferret="${next.id}"></fy-part></main>`;
   });
 </script>
