@@ -238,7 +238,7 @@ describe('locationSource', () => {
   describe('the pinned copy Ferretry installed', () => {
     /** The pinned source: `pinnedClaude().located` has already checked the copy prints the pinned version (pinned-install.test.ts). */
     const pinnedAt = async (): Promise<{ path: () => Promise<string | undefined> }> => {
-      const path = await standIn('pinned-claude', 'echo "2.1.337 (Claude Code)"');
+      const path = await standIn('pinned-claude', 'echo "2.1.353 (Claude Code)"');
       return { path: async () => path };
     };
 
