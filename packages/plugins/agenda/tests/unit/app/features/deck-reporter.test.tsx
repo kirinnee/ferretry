@@ -101,6 +101,27 @@ describe('the reporter of an item to its deck', () => {
     expect(calls).toEqual(['a:t1']);
   });
 
+  it('a version drawn before its fact is published: the old fact captures nothing (changed), so no newer act is taken for it', async () => {
+    const calls: (string | null)[] = [];
+    const facts: DeckFact[] = [];
+    const seam = { facts: (fact: DeckFact) => void facts.push(fact) } as unknown as AskDeckSeam;
+    const control: { next: (version: string) => void } = { next: () => undefined };
+    function Page() {
+      const [version, setVersion] = useState('1:');
+      control.next = next => setVersion(next);
+      return <DeckReporter deck={seam} id="A1" later={act(calls, version)} version={version} />;
+    }
+    mounted = await mountShell(<Page />);
+    await until(() => facts.length > 0);
+    const published = last(facts);
+    expect(published.capture()).not.toBeNull();
+    await interact(() => control.next('2:'));
+    await until(() => last(facts).version === '2:');
+    expect(published.capture()).toBe('changed');
+    expect(typeof last(facts).capture()).toBe('function');
+    expect(calls).toEqual([]);
+  });
+
   it('says so when an item never had a Later', async () => {
     const { facts, Page } = setup(null);
     mounted = await mountShell(<Page />);

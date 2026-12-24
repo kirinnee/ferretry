@@ -15,16 +15,20 @@ export function DeckReporter({
   readonly later: LaterAct | null;
 }) {
   // The page makes a new function on every render; the deck gets one that never changes for this item and calls the newest.
-  const newest = useRef(later);
-  newest.current = later;
+  const newest = useRef({ version, later });
+  newest.current = { version, later };
   const canLater = later !== null;
   const stable = useRef<LaterAct>(until => {
-    const act = newest.current;
+    const act = newest.current.later;
     return act === null ? Promise.reject(new Error('This item cannot be put off.')) : act(until);
   });
-  const capture = useRef(() => newest.current);
   useEffect(() => {
-    deck.facts({ id, version, later: canLater ? stable.current : null, capture: capture.current });
+    deck.facts({
+      id,
+      version,
+      later: canLater ? stable.current : null,
+      capture: () => (newest.current.version === version ? newest.current.later : 'changed'),
+    });
   }, [deck, id, version, canLater]);
   return null;
 }
