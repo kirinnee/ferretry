@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, WithAppHooks } from '@ferretry/app/testing';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
@@ -23,7 +23,11 @@ afterEach(async () => {
 
 const NOW = Date.parse('2026-08-01T10:00:00.000Z');
 
-const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort> = {}): Promise<HTMLElement> => {
+const open = async (
+  task: ReturnType<typeof boardTask>,
+  port: Partial<BoardPort> = {},
+  authority?: Parameters<typeof WithAppHooks>[0]['authority'],
+): Promise<HTMLElement> => {
   const store = new DaemonBoardStore(
     fakePort({
       card: async () => ({ card: task }),
@@ -33,6 +37,7 @@ const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort>
     fakeEnvironment(),
   );
   view = await mount(
+    <WithAppHooks authority={authority} provided={{}}>
     <BoardDetail
       machine={{ connection: laptop, name: 'Laptop' }}
       names={ferretNamer(new Map())}
@@ -44,7 +49,8 @@ const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort>
       siblings={[]}
       store={store}
       taskId={task.id}
-    />,
+    />
+    </WithAppHooks>,
   );
   await flush();
   await flush();
@@ -67,6 +73,21 @@ const approveButtons = (root: ParentNode): HTMLButtonElement[] =>
   ) as HTMLButtonElement[];
 
 describe('a Work task’s detail', () => {
+  it('draws no Approve for a LIMITED device (it reads and chats), says one line instead, and keeps it for a full and an unknown one', async () => {
+    const limited = await open(specTask(), {}, { kind: 'refused', refusal: 'device-not-granted' });
+    expect(approveButtons(limited)).toHaveLength(0);
+    expect(limited.querySelector('[data-ask-limited]')?.textContent).toBe(
+      'This device can read and chat. Answer on another one.',
+    );
+    await view?.unmount();
+    const full = await open(specTask(), {}, { kind: 'open' });
+    expect(approveButtons(full)).toHaveLength(1);
+    expect(full.querySelector('[data-ask-limited]')).toBeNull();
+    await view?.unmount();
+    const unknown = await open(specTask(), {}, { kind: 'unknown' });
+    expect(approveButtons(unknown)).toHaveLength(1);
+  });
+
   it('draws the triage, and the spec with its versions, in shared badges', async () => {
     const root = await open(specTask());
     expect(sections(root)).toEqual(expect.arrayContaining(['triage', 'spec']));

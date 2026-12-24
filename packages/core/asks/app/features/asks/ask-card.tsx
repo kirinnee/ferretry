@@ -5,7 +5,7 @@
  *
  * It holds no copy of the ask: the list above re-reads after an answer and the card goes with it.
  */
-import { Button, Textarea } from '@ferretry/app/ui';
+import { Button, LIMITED_DEVICE_LINE, Textarea } from '@ferretry/app/ui';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
 import { hasOpenTaskAsk } from '../../../contract/index.ts';
@@ -26,6 +26,8 @@ export interface AskCardProps {
   readonly answer: (ask: WaitingAsk, response: AgendaResponse | undefined) => Promise<void>;
   /** Draws the ferret's name above the question (the list across ferrets); a ferret's own chat leaves it off. */
   readonly ferretLink?: ReactNode;
+  /** A limited device reads and chats and answers nothing: no answer control, the one line stands in its place. */
+  readonly limited?: boolean;
 }
 
 /** Whether a line only repeats words already on the card. */
@@ -37,9 +39,10 @@ const fullDateOf = (instant: string): string => {
   return Number.isNaN(at.getTime()) ? '' : at.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' });
 };
 
-export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
+export function AskCard({ ask, answer, ferretLink, limited = false }: AskCardProps) {
   const { item } = ask;
   const control = controlOf(item);
+  const refused = limited && control.kind !== 'answered' && control.kind !== 'elsewhere';
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -92,7 +95,12 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
       {sameWords(item.why, [title, item.subject]) ? null : (
         <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-cell leading-base text-muted">{item.why}</p>
       )}
-      {control.kind === 'choice' ? (
+      {refused ? (
+        <p className="m-0 min-w-0 break-words text-cell leading-base text-muted" data-ask-limited="" role="status">
+          {LIMITED_DEVICE_LINE}
+        </p>
+      ) : null}
+      {!refused && control.kind === 'choice' ? (
         <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0" aria-label="Your options">
           {control.options.map(option => (
             <li className="min-w-0" key={option.label}>
@@ -113,7 +121,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           ))}
         </ul>
       ) : null}
-      {control.kind === 'permission' ? (
+      {!refused && control.kind === 'permission' ? (
         <div className="flex min-w-0 flex-wrap gap-2">
           <Button
             busy={busy === 'approve'}
@@ -137,7 +145,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           </Button>
         </div>
       ) : null}
-      {control.kind === 'reply' ? (
+      {!refused && control.kind === 'reply' ? (
         <form
           className="flex min-w-0 flex-col gap-2"
           onSubmit={event => {
@@ -164,7 +172,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           </Button>
         </form>
       ) : null}
-      {control.kind === 'cancel' ? (
+      {!refused && control.kind === 'cancel' ? (
         <div className="flex min-w-0 flex-wrap gap-2">
           <Button
             busy={busy === 'cancel'}

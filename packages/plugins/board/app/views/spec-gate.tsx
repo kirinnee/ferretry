@@ -87,6 +87,7 @@ export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
               Spec version {gate.version} of {formatTaskRef({ id: gate.task })}
             </p>
             <ApproveSpec
+              daemon={String(THIS_MACHINE.daemonId)}
               onApprove={approve}
               onRefusal={sentence => outcome?.(gate.task, sentence)}
               version={gate.version}
