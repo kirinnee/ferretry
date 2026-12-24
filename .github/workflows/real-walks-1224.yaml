@@ -411,6 +411,44 @@ jobs:
             T=900 run 'brew upgrade 2>&1 | grep -vE "Calling|Report this|Taps/kirinnee" | grep -iE "ferretry|untrust|Refusing|trust|Reverting|not empty" | cut -c1-300 ; echo "(plain brew upgrade end)"'
             run 'brew list --cask --versions | grep -i ferretry; fy --version'
           }
+           case_page() {
+            say "page: version 4's live Get started page, Homebrew lines taken OUT OF THE PAGE (fresh runner, no tap, no Ferretry, no brew trust)"
+            unset HOMEBREW_NO_AUTO_UPDATE
+            run 'command -v fy brew; brew list --cask 2>&1 | head -3; brew tap | head'
+            run 'curl -fsSL https://ferretry.pages.dev/get-started/ -o "$HOME/gs.html"; echo "bytes: $(wc -c < "$HOME/gs.html")"'
+            sed -E 's/<[^>]+>/\n/g; s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&#x27;|&#39;/'"'"'/g; s/&quot;/"/g' "$HOME/gs.html" | sed -E 's/^[[:space:]]+//' >"$HOME/gs.txt"
+            TAPLINE="$(grep -m1 -E '^brew tap ' "$HOME/gs.txt")"
+            INSTALLLINE="$(grep -m1 -E '^brew install ' "$HOME/gs.txt")"
+            echo "LINES TAKEN FROM THE PAGE:"
+            echo "  1: ${TAPLINE}"
+            echo "  2: ${INSTALLLINE}"
+            if [ -z "${TAPLINE}" ] || [ -z "${INSTALLLINE}" ]; then echo "CHECK FAIL: the page has no brew lines"; FAILS=$((FAILS + 1)); return; fi
+            run "${TAPLINE}"
+            echo "PAGE TAP exit ${LAST_RC}"
+            check "page: tap line exit 0" test "${LAST_RC}" = 0
+            run "${INSTALLLINE}"
+            echo "PAGE INSTALL exit ${LAST_RC}"
+            check "page: install line exit 0 (no question, no refusal)" test "${LAST_RC}" = 0
+            run 'fy --version'
+            check "page: fy says 4.297.4" v_is 4.297.4
+            run 'fy setup --help 2>&1 | head -25'
+            run 'fy setup --yes 2>&1 | tail -40'
+            echo "SETUP exit ${LAST_RC}"
+            sleep 5
+            if ! up_now; then
+              note "fy setup did not leave a serving daemon; the plain way: fy daemon install"
+              run 'fy daemon install'
+              sleep 10
+            fi
+            if ! up_now; then diag; fi
+            snap "after the page's lines and the start"
+            check "page: the daemon serves" up_now
+            say "page: plain brew upgrade"
+            T=900 run 'brew upgrade 2>&1 | grep -vE "Calling|Report this|Taps/kirinnee" | grep -iE "ferretry|untrust|Refusing|trust|Error|Reverting" | cut -c1-300; echo "brew upgrade pipeline end"'
+            run 'brew upgrade >/dev/null 2>&1; echo "brew upgrade exit $?"'
+            run 'brew list --cask --versions | grep -i ferretry; fy --version'
+            check "page: still 4.297.4" v_is 4.297.4
+          }
            case_a() {
             install4
             local p0
@@ -677,7 +715,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        case: [x]
+        case: [page]
     permissions:
       contents: read
     steps:
