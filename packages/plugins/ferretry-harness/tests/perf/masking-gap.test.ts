@@ -61,8 +61,19 @@ test('app call: a 3 MiB result, p90 gap under 60 ms, and the sync text is never 
     records: async () => [record],
     request: async () => ok({ content: [{ type: 'text', text: `${SECRET} ${'y'.repeat(3 * 1024 * 1024)}` }] }),
   } as unknown as AcpApi;
+  // The ferret's home, holding the one stored app: the route reads it again and asks for its approval before it calls the agent.
+  const stored = new TextEncoder().encode(html);
+  const home = {
+    resolve: (path: string) => ok(path),
+    lstat: async () => ({ kind: 'file', size: stored.byteLength }),
+    readBytes: async () => stored,
+  };
   const routes = appRoutes({
-    kernel: { redaction: standIn(gauge, true) } as unknown as Pick<KernelPorts, 'roots' | 'redaction'>,
+    kernel: { redaction: standIn(gauge, true), roots: { root: () => home } } as unknown as Pick<
+      KernelPorts,
+      'roots' | 'redaction'
+    >,
+    mcp: () => ({ allowScreen: async () => ({ allowed: true as const }) }),
     ferrets: () => ({ get: async (id: string) => ({ id, harness: 'ferretry-free' }) }) as never,
     acp: () => acp,
   });
