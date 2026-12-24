@@ -76,7 +76,7 @@ describe('fy agenda show --yaml', () => {
     const text = t.out.join('');
     expect(text).toContain('etag: A3.v2');
     expect(text).toContain('why: |-');
-    expect(text).toContain('fy agenda patch A3 --file');
+    expect(text).toContain('fy agenda put A3 --file');
     expect(t.calls.map(call => call.route)).toEqual([DOC_ROUTE]);
     expect(t.calls[0]?.init?.params).toEqual({ ferretId: 'f1', id: 'A3' });
   });
@@ -92,12 +92,12 @@ describe('fy agenda show --yaml', () => {
   });
 });
 
-describe('fy agenda patch', () => {
+describe('fy agenda put', () => {
   test('what show --yaml printed, read back with no edits, is sent as the same document: "no change"', async () => {
     const shown = rig({});
     await shown.verb('agenda show <id>', ['A3'], { yaml: true });
     const t = rig({ file: shown.out.join(''), put: () => ({ etag: 'A3.v2', changed: false }) });
-    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f.yaml' })).toBe(0);
+    expect(await t.verb('agenda put <id>', ['A3'], { file: 'f.yaml' })).toBe(0);
     expect(t.calls[0]?.route).toBe(PUT_ROUTE);
     expect(t.calls[0]?.init?.body).toEqual(DOCUMENT);
     expect(t.out.join('')).toContain('no change');
@@ -106,27 +106,27 @@ describe('fy agenda patch', () => {
   test('an edited file is sent whole and reported with the new etag; writing advice goes to stderr', async () => {
     const edited = `etag: A3.v2\nkind: choice\ntitle: Relay region\nwhy: new\noptions:\n  - label: East\n  - label: West\ntabs: []\n`;
     const t = rig({ file: edited, put: () => ({ etag: 'A3.v3', changed: true, warnings: ['say it shorter'] }) });
-    expect(await t.verb('agenda patch <id>', ['A3'], { file: '-' })).toBe(0);
+    expect(await t.verb('agenda put <id>', ['A3'], { file: '-' })).toBe(0);
     expect(t.calls[0]?.init?.body).toMatchObject({ title: 'Relay region', tabs: [], etag: 'A3.v2' });
-    expect(t.out.join('')).toContain('patched (A3.v3)');
+    expect(t.out.join('')).toContain('written (A3.v3)');
     expect(t.err.join('')).toContain('say it shorter');
     const json = rig({ file: edited });
-    expect(await json.verb('agenda patch <id>', ['A3'], { file: '-', json: true })).toBe(0);
+    expect(await json.verb('agenda put <id>', ['A3'], { file: '-', json: true })).toBe(0);
     expect(JSON.parse(json.out.join(''))).toEqual({ etag: 'A3.v3', changed: true });
   });
 
   test('a file that does not parse, is not an item, or is not named is refused and nothing is sent', async () => {
     const broken = rig({ file: 'title: [unclosed' });
-    expect(await broken.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(1);
+    expect(await broken.verb('agenda put <id>', ['A3'], { file: 'f' })).toBe(1);
     expect(broken.err.join('')).toContain('does not parse');
     const typo = rig({ file: 'etag: A3.v2\nkind: choice\ntitel: x\n' });
-    expect(await typo.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(1);
+    expect(await typo.verb('agenda put <id>', ['A3'], { file: 'f' })).toBe(1);
     expect(typo.err.join('')).toContain('is not an item document');
     const unnamed = rig({});
-    expect(await unnamed.verb('agenda patch <id>', ['A3'])).toBe(1);
+    expect(await unnamed.verb('agenda put <id>', ['A3'])).toBe(1);
     expect(unnamed.err.join('')).toContain('say which file');
     const machine = rig({ file: 'x: 1' });
-    expect(await machine.verb('agenda patch <id>', ['A3'], { file: 'f', session: MACHINE_AGENDA_ID })).toBe(1);
+    expect(await machine.verb('agenda put <id>', ['A3'], { file: 'f', session: MACHINE_AGENDA_ID })).toBe(1);
     expect([broken, typo, unnamed, machine].flatMap(each => each.calls)).toEqual([]);
   });
 
@@ -134,10 +134,10 @@ describe('fy agenda patch', () => {
     const t = rig({
       file: `etag: A3.v1\nkind: choice\ntitle: x\nwhy: y\noptions:\n  - label: a\n  - label: b\ntabs: []\n`,
       put: () => {
-        throw new Error('the item changed since you read it: show it again, then patch');
+        throw new Error('the item changed since you read it: show it again, then put');
       },
     });
-    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(1);
+    expect(await t.verb('agenda put <id>', ['A3'], { file: 'f' })).toBe(1);
     expect(t.err.join('')).toContain('changed since you read it');
   });
 
@@ -148,17 +148,17 @@ describe('fy agenda patch', () => {
         throw Object.assign(new Error('unknown'), { status: 409, code: 'outcome_unknown' });
       },
     });
-    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(0);
+    expect(await t.verb('agenda put <id>', ['A3'], { file: 'f' })).toBe(0);
     expect(t.err.join('')).toContain('cannot say whether that went through');
     expect(t.calls.map(call => call.route)).toEqual([PUT_ROUTE, DOC_ROUTE]);
-    expect(t.out.join('')).toContain('patched (A3.v2)');
+    expect(t.out.join('')).toContain('written (A3.v2)');
   });
 
   test('the verb takes one id and only --file', async () => {
     const t = rig({});
-    expect(await t.verb('agenda patch <id>', [], { file: 'f' })).toBe(1);
-    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f', nonsense: true })).toBe(1);
-    expect(t.err.join('')).toContain('usage: fy agenda patch <id> --file');
+    expect(await t.verb('agenda put <id>', [], { file: 'f' })).toBe(1);
+    expect(await t.verb('agenda put <id>', ['A3'], { file: 'f', nonsense: true })).toBe(1);
+    expect(t.err.join('')).toContain('usage: fy agenda put <id> --file');
   });
 });
 
@@ -188,7 +188,7 @@ describe('how big a patch file may be', () => {
     expect(Buffer.byteLength(file)).toBeGreaterThan(256 * 1_024);
     expect(Buffer.byteLength(file)).toBeLessThan(MAX_DOCUMENT_FILE_BYTES);
     const t = rig({ file });
-    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(0);
+    expect(await t.verb('agenda put <id>', ['A3'], { file: 'f' })).toBe(0);
     expect((t.calls[0]?.init?.body as AskDocument | undefined)?.tabs).toHaveLength(6);
   });
 
@@ -200,14 +200,14 @@ describe('how big a patch file may be', () => {
 
   test('a file above the most an item can hold is refused by size, before anything is parsed or sent', async () => {
     const t = rig({ file: 'x'.repeat(MAX_DOCUMENT_FILE_BYTES + 1) });
-    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(1);
+    expect(await t.verb('agenda put <id>', ['A3'], { file: 'f' })).toBe(1);
     expect(t.err.join('')).toContain('KiB an item document may be');
     expect(t.calls).toEqual([]);
   });
 
   test('urgency is not a key of a document', async () => {
     const t = rig({ file: 'etag: A3.v1\nkind: reply\ntitle: x\nwhy: y\nurgency: 2\ntabs: []\n' });
-    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(1);
+    expect(await t.verb('agenda put <id>', ['A3'], { file: 'f' })).toBe(1);
     expect(t.calls).toEqual([]);
   });
 });

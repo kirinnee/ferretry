@@ -440,7 +440,8 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('A699');
     expect((page.match(/ANSWERED by him, your turn/gu) ?? []).length).toBe(4);
     expect(page).toContain('…and 4 more answered by him, not listed: fy topic agenda ls --topic A400 --state answered');
-    expect(page).toContain('Done with an answered item? Add the round that says so: `fy topic agenda put <id>`');
+    expect(page).toContain('Done with an answered item? `fy agenda done <id> --result "<what came out>"`.');
+    expect(page).not.toContain('fy topic agenda put');
   });
 
   test('with eight answered and none open, no line says "more open": the answered ones have their own line and command', async () => {

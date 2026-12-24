@@ -90,7 +90,7 @@ function GrowBox({
 }
 
 /** One field's control, named by its question. */
-function Options({
+export function Options({
   field,
   draft,
   label,

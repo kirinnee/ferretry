@@ -8,7 +8,7 @@ import { AgendaPort } from '@ferretry/plugin-agenda/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { TopicActivity } from '@ferretry/core-asks/contract/v2';
-import { definePlugin, panel, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, renderer, route, verb } from '@ferretry/kernel/manifest';
 import {
   DecisionPort,
   LOOP_CEILING_CONFIG,
@@ -572,7 +572,11 @@ export default definePlugin({
       panel('card.detail', { id: 'rounds', order: 20 }),
       panel('card.detail', { id: 'ask-to-merged', order: 30 }),
     ],
+    renderers: [renderer('ask', { source: 'loops' })],
   },
+
+  // A lead reads how to start rounds and watches; Loops' words, so with Loops off a ferret is told nothing of them.
+  instructions: [{ id: 'loops', text: 'instructions/loops.md', when: { role: 'lead' } }],
 
   data: {
     state: [LOOPS_STORE],
