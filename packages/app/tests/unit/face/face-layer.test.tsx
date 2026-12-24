@@ -719,6 +719,43 @@ describe('something real asks', () => {
     expect(cover()?.getAttribute('data-scope')).toBe('window');
   });
 
+  test('a card with a real decision INSIDE our chat box hides the look at once, before the feed says so', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => feedNow && (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    expect(frame().shown).toBe(true);
+    const card = document.createElement('section');
+    card.setAttribute('data-permission-request', '0123456789abcdef');
+    const inside = must(chatBox(page).querySelector('[data-testid="real-chat"]') ?? chatBox(page), 'the chat');
+    inside.appendChild(card);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(frame().shown).toBe(false);
+    expect(document.querySelector('[data-fy-face-hidden]')).not.toBeNull();
+    card.remove();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(frame().shown).toBe(true);
+  });
+
+  test('the ask is found AFTER the chat was opened and armed: a tap 100 ms later presses nothing', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    const set = (state: 'working' | 'needs-you') =>
+      (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state })));
+    await interact(() => set('working'));
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(FOLLOW);
+    await pass(ARM_MS + 200);
+    const allow = must(page.querySelector<HTMLButtonElement>('[data-testid="allow"]'), 'Allow');
+    expect(chatBox(page).inert).toBe(false);
+    await interact(() => set('needs-you'));
+    await pass(100);
+    expect(frame().shown).toBe(false);
+    await interact(() => allow.click());
+    expect(pressed).toEqual([]);
+  });
+
   test('a window of the app that asks hides it with the line naming Ferretry', async () => {
     lookStore.choose(FACE);
     await open();

@@ -62,6 +62,21 @@ import './face-layer.css';
 /** The pages the app may open on with the face over them. */
 const OPENS_IN_FACE: ReadonlySet<string> = new Set(['home', 'daemon-home', 'device-settings', 'daemon-settings']);
 
+/** What stands in OUR chat box when a real decision waits there (permission, a dialog of the harness, sign-in, a held change, a question). */
+const CARDS = [
+  '[data-permission-request]',
+  '[data-harness-dialog]',
+  '[data-ferret-sign-in]',
+  '[data-show-sign-in]',
+  '[data-held-choice]',
+  '.fy-question-form',
+].join(', ');
+const touchesCard = (record: MutationRecord): boolean =>
+  record.type === 'childList' &&
+  [...record.addedNodes, ...record.removedNodes].some(
+    node => node instanceof Element && (node.matches(CARDS) || node.querySelector(CARDS) !== null),
+  );
+
 /** The app follows a moving hole at most this often. */
 const CHAT_FOLLOW_MS = 2_000;
 
@@ -274,9 +289,22 @@ function FaceStage({
   const [shown, setShown] = useState<ChatShown>(undefined);
   // The look is hidden ONLY (1) while a window of the app asks on this device (approval, sign-in, passkey, a held change), or (2) while the
   // chat open in the look has an open ask. Agenda items and asks of other ferrets never hide it: they count in the corner button.
+  // A card with a real decision INSIDE our chat box hides it at once (seen in the page, not waited for from the feed); and a chat whose ferret
+  // the feed does not know yet takes no press, and after one dead time hides the look as well.
+  const [cardInChat, setCardInChat] = useState(false);
   const chatAsks =
     shown !== undefined && snapshot.ferrets.some(ferret => ferret.key === shown.key && ferret.state === 'needs-you');
-  const asking = modal || chatAsks;
+  const stateUnknown = shown !== undefined && !snapshot.ferrets.some(ferret => ferret.key === shown.key);
+  const [unknownLong, setUnknownLong] = useState(false);
+  useEffect(() => {
+    if (!stateUnknown) {
+      setUnknownLong(false);
+      return;
+    }
+    const timer = setTimeout(() => setUnknownLong(true), ARM_MS);
+    return () => clearTimeout(timer);
+  }, [stateUnknown]);
+  const asking = modal || cardInChat || chatAsks || unknownLong;
   const hiddenBy = modal ? 'Ferretry' : shown === undefined ? '' : nameOf(snapshot.ferrets, shown, maker);
   // Settings are always in the Normal look; and a step the person took in the app below (a link, a notification, Find) is a step away from the face.
   const onSettings = router.route.kind === 'device-settings' || router.route.kind === 'daemon-settings';
@@ -344,7 +372,16 @@ function FaceStage({
     // Parts that come and go (a voice mode stopped, an answered question) and an emptied box (`data-composer-empty`: the program empties it
     // and sends no `input`) are read too; a chat being written changes often, so a change of the tree is read at most once per picture.
     let pending: ReturnType<typeof setTimeout> | undefined;
+    let card = box.querySelector(CARDS) !== null;
+    setCardInChat(card);
     const marks = new MutationObserver(records => {
+      if (records.some(touchesCard)) {
+        const now = box.querySelector(CARDS) !== null;
+        if (now !== card) {
+          card = now;
+          flushSync(() => setCardInChat(now));
+        }
+      }
       if (records.some(record => record.type === 'attributes')) settleNow();
       else if (pending === undefined)
         pending = setTimeout(() => {
@@ -388,7 +425,7 @@ function FaceStage({
   }, []);
   const again = useCallback(() => quiet(deadScope.current ?? 'stage'), [quiet]);
   useEffect(() => () => clearTimeout(deadTimer.current), []);
-  const armed = dead === undefined;
+  const armed = dead === undefined && !stateUnknown;
   const before = useRef<ChatShown>(undefined);
   useLayoutEffect(() => {
     const moved = movesChat(before.current, shown);
