@@ -48,6 +48,9 @@ const OLD_AFTER_MS = 12 * 60 * 60_000;
 /** "Undo" takes the place of "Use": the second half of a double press, or a key held down, is not a press on it. */
 const SECOND_PRESS_MS = 500;
 
+/** The longest value the button says: a voice's whole name is wider than a phone, and it stands above the button anyway. */
+const BUTTON_NAME = 24;
+
 /** The card of one transcript row, inside a chat that said which ferret it draws; nothing for a row that asked for none. */
 export function RowSettingCard({ entry }: { readonly entry: TranscriptEntry }) {
   const place = useRowSlotPlace();
@@ -233,6 +236,7 @@ export function SettingCard({
   const forgets = kept.some(line => line.asked.here.binding?.kept?.() === false);
   const href = asked[0]?.here.href;
   const only = offered.length === 1 && asked.length === 1 ? offered[0] : undefined;
+  const wanted = only === undefined ? undefined : targetText(only);
   return (
     <section
       aria-labelledby={titleId}
@@ -299,7 +303,11 @@ export function SettingCard({
             ref={action}
             variant="primary"
           >
-            {asked.length > 1 ? 'Use these' : only === undefined ? 'Use it' : `Use ${targetText(only)}`}
+            {asked.length > 1
+              ? 'Use these'
+              : wanted === undefined || wanted.length > BUTTON_NAME
+                ? 'Use it'
+                : `Use ${wanted}`}
           </Button>
         ) : null}
       </div>
@@ -336,7 +344,7 @@ function Line({
   const warning = open ? here.binding?.warning?.(state.target) : undefined;
   return (
     <li className="fy-setting-line" data-setting-line={state.kind} data-setting-name={here.decl.name}>
-      <div className="fy-setting-row">
+      <div className="fy-setting-pair">
         <span className="fy-setting-words">
           {named ? <span id={nameId}>{here.decl.title}</span> : null}
           {settled && state.kind === 'offer' ? (

@@ -29,6 +29,9 @@ export function ComputerSettingCards({
   return changes.map(change => <ComputerSettingCard change={change} key={change.key} />);
 }
 
+/** The longest old value the button says; the box says it in any case ("was …"). */
+const BUTTON_NAME = 24;
+
 /** What stood there before, in words: the value a missing key means, or that nothing was set. */
 const oldLabel = ({ here: { decl }, old }: ChangedSetting): string => {
   const word = old ?? decl.stored?.unset;
@@ -52,6 +55,7 @@ export function ComputerSettingCard({ change: { file: path, settings, told } }: 
   const waits = read?.state === 'pending';
   const [first] = settings;
   const only = settings.length === 1 ? first : undefined;
+  const back = only === undefined || only.here.decl.value.kind === 'text' ? undefined : oldLabel(only);
   const canUndo =
     read?.state === 'ok' &&
     states.every(state => state === 'applied') &&
@@ -131,7 +135,7 @@ export function ComputerSettingCard({ change: { file: path, settings, told } }: 
             disabled={busy || !canUndo}
             onClick={() => void press(() => undo(settings))}
           >
-            {only === undefined || only.here.decl.value.kind === 'text' ? 'Undo' : `Undo: back to ${oldLabel(only)}`}
+            {back === undefined || back.length > BUTTON_NAME ? 'Undo' : `Undo: back to ${back}`}
           </Button>
         ) : null}
       </div>

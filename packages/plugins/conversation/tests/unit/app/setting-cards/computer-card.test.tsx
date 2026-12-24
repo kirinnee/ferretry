@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { interact, type Mounted, mount } from '@ferretry/app/testing';
-import { settingMark } from '@ferretry/kernel/manifest';
+import { settable, settingMark } from '@ferretry/kernel/manifest';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { ComputerSettingCard } from '../../../../app/setting-cards/computer-card.tsx';
 import type { ChangedSetting } from '../../../../app/setting-cards/computer-lines.ts';
@@ -88,6 +88,20 @@ describe('ComputerSettingCard', () => {
     expect(card.text()).toContain('Back at 5.');
     expect(card.button()).toBeNull();
     expect(document.activeElement?.getAttribute('data-setting-card')).toBe('still');
+  });
+
+  test('a long old value stands in the box, not in the button: that would be wider than a phone', async () => {
+    const decl = settable('usage.zone', {
+      where: 'computer',
+      stored: { file: 'packs.yaml', key: ['zone'] },
+      title: 'Time zone',
+      says: [],
+      value: { kind: 'named', maxLength: 60 },
+    });
+    const old = 'America/Argentina/ComodRivadavia';
+    const card = await draw('zone: UTC\n', [{ here: { ...AT_ONCE, decl }, value: 'UTC', old }]);
+    expect(card.text()).toContain(`was ${old}`);
+    expect(card.button()?.textContent).toBe('Undo');
   });
 
   test('a key that was not there goes again', async () => {
