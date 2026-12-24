@@ -21,9 +21,13 @@ export function DeckReporter({
   const kept = useRef<LaterAct | null>(null);
   const canLater = later !== null;
   const stable = useRef<LaterAct>(until => {
-    const live = newest.current;
-    if (live !== null) kept.current = live;
-    return (live ?? kept.current)?.(until) ?? Promise.reject(new Error('This item cannot be put off.'));
+    const act = newest.current ?? kept.current;
+    if (act === null) return Promise.reject(new Error('This item cannot be put off.'));
+    return act(until).then(outcome => {
+      // Only an act the machine took is kept (an Undo ends it): a refused or unsure first Later keeps nothing.
+      if (outcome === 'sent') kept.current = until === null ? null : act;
+      return outcome;
+    });
   });
   useEffect(() => {
     deck.facts({ id, version, later: canLater ? stable.current : null });
