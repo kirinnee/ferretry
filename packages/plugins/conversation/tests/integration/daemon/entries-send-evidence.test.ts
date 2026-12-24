@@ -22,6 +22,41 @@ const evidenceOver = (entries: readonly TranscriptEntry[] | Error, harness = 'cl
   return { evidence, reads };
 };
 
+describe('absence is not provable while another conversation of the ferret began after the send', () => {
+  const over = (newer: readonly string[] | Error) =>
+    new EntriesSendEvidence(async () => ({
+      harness: 'claude',
+      reader: {
+        read: async () => [user('u1', 'FIXTURE the send', '2026-11-09T10:00:30.000Z')],
+        newerConversations: async () => {
+          if (newer instanceof Error) throw newer;
+          return newer;
+        },
+      },
+    }));
+
+  it('should read as not provable (unbound: restart re-binds, a second typing would double it) and still show what arrived', async () => {
+    const reading = await over(['conv-new']).read('f1', '2026-11-09T10:00:00.000Z');
+
+    should(reading.readable).be.false();
+    should(reading.unbound).be.true();
+    should(reading.inputs.map(input => input.text)).eql(['FIXTURE the send']);
+  });
+
+  it('should read as before when no other conversation began', async () => {
+    const reading = await over([]).read('f1', '2026-11-09T10:00:00.000Z');
+
+    should(reading.readable).be.true();
+    should(reading.unbound).be.undefined();
+  });
+
+  it('should read as not provable when the folder cannot be looked at (a doubt is never proof of absence)', async () => {
+    const reading = await over(new Error('no folder')).read('f1', '2026-11-09T10:00:00.000Z');
+
+    should(reading.readable).be.false();
+  });
+});
+
 describe('#45 BG-052 the tracker’s evidence over the harness plugin’s entries', () => {
   it('should read the whole conversation once and prove the inputs written since the oldest watched send', async () => {
     const { evidence, reads } = evidenceOver([
