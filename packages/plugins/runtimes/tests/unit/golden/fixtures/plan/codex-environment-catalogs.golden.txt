@@ -181,6 +181,10 @@
     {
       "keep": []
       "kind": "prune-directory"
+      "only":
+        [
+          "ferretry.rules"
+        ]
       "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules"
       "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
       "recordedAs": "rules"
