@@ -42,13 +42,11 @@ import { activeUsageRead, factsOfMaterial, readStoreMaterial } from './material-
 import type { AnthropicUsageProbe } from './anthropic-usage-probe.ts';
 import type { CodexUsageProbe } from './codex-usage-probe.ts';
 
-/** Said for a login kept in the terminal's own folder (store: host): it starts ferrets as it does in v4, and Ferretry neither reads nor signs it in. */
+/** Said for a login kept in the terminal's own folder (store: host): it starts ferrets as it does in v4, and Ferretry never signs it in or out, and reads it only for its expiry and for what is left on it. */
 const hostTerminal = (harness: string): string =>
-  `this login uses the sign-in in your terminal (store: host); Ferretry ${
-    isKind(harness, 'claude')
-      ? 'only checks that it has not expired and never changes it'
-      : 'does not read or change it'
-  }, so sign in or out with ${harness} in your terminal`;
+  `this login uses the sign-in in your terminal (store: host); Ferretry only reads ${
+    isKind(harness, 'claude') ? 'whether it has expired and what is left on it' : 'what is left on it'
+  } and never changes it, so sign in or out with ${harness} in your terminal`;
 
 /** The calls this store makes on the kernel's `credentials` root. No host-home or keychain authority exists here. */
 export type OwnedLoginRoot = Pick<
@@ -417,6 +415,8 @@ export class OwnedLoginStore {
     readonly secretNames?: () => Promise<ReadonlySet<string> | undefined>;
     /** The person's own Claude sign-in file, for a `store: host` login (expiry and shape only; absent judges nothing). */
     readonly hostFacts?: CredentialStatusPorts['hostFacts'];
+    /** The one free usage read of the person's own sign-in, as numbers (`host-sign-in-usage.ts`). */
+    readonly hostUsage?: CredentialStatusPorts['hostUsage'];
   }): CredentialStatusPorts {
     return {
       local: resolution => this.local(resolution),
@@ -443,6 +443,7 @@ export class OwnedLoginStore {
       heads: new InMemoryCredentialStatusStore(),
       ...(options.secretNames === undefined ? {} : { secretNames: options.secretNames }),
       ...(options.hostFacts === undefined ? {} : { hostFacts: options.hostFacts }),
+      ...(options.hostUsage === undefined ? {} : { hostUsage: options.hostUsage }),
       now: this.now,
       usageIntervalMs: options.usageIntervalMs,
     };
