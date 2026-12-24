@@ -736,6 +736,7 @@ if (ROWS.includes('c8')) {
 if (ROWS.includes('c9')) {
   out('\n=== ROW 9 (Claude Code): the daemon is AWAY while a Claude Code ferret ends turns, compacts, asks a permission');
   const PANE_ERR = /hook[^\n]{0,60}(fail|error|timed)|ECONN|connection refused|daemon|fyd|timed out/i;
+  const errText = (): string => { const t = shot(paneOf(id)).split('\n').slice(-12).join('\n'); const m = PANE_ERR.exec(t); return m === null ? 'false' : 'TRUE (matched "' + m[0] + '" in: ' + t.split('\n').find(l => PANE_ERR.test(l))?.replace(/\s+/g, ' ').slice(0, 120) + ')'; };
   await stopDaemon('SIGTERM');
   const up9 = await startDaemon('c9', TREE); proxyOn();
   out(`  daemon started (ready=${up9.ready}); look-through ON`);
@@ -757,23 +758,23 @@ if (ROWS.includes('c9')) {
   const tail = (): string => shot(paneOf(id)).split('\n').slice(-6).join(' / ').replace(/\s+/g, ' ').slice(0, 300);
   const A: number[] = []; for (let i = 0; i < 4; i++) A.push(await turn(`A${i}`));
   const cA = await compact(); await sleep(4000);
-  out(`  A  daemon UP: 4 turns seconds ${stats(A)}; compaction ${cA.toFixed(1)} s; reports ${kinds(id)}; ${await ask('c9a')}`);
+  out(`  A  daemon UP: 4 turns seconds ${stats(A)}; compaction ${cA.toFixed(1)} s; pane error text ${errText()}; reports ${kinds(id)}; ${await ask('c9a')}`);
   proxyOff(); await stopDaemon('SIGTERM'); const t1 = Date.now();
   out(`  B  daemon STOPPED at ${new Date().toISOString().slice(11, 19)} UTC`);
   const B: number[] = []; for (let i = 0; i < 4; i++) B.push(await turn(`B${i}`));
   const cB = await compact();
-  out(`  B  stopped: 4 turns seconds ${stats(B)}; compaction ${cB.toFixed(1)} s; pane error text ${PANE_ERR.test(shot(paneOf(id)).split('\n').slice(-12).join('\n'))}; pane alive ${/\u276f|>/.test(shot(paneOf(id)))}; permission: ${await ask('c9b')}`);
+  out(`  B  stopped: 4 turns seconds ${stats(B)}; compaction ${cB.toFixed(1)} s; pane error text ${errText()}; pane alive ${/\u276f|>/.test(shot(paneOf(id)))}; permission: ${await ask('c9b')}`);
   while (Date.now() - t1 < 62000) await sleep(500);
-  out(`  B  after 62 s stopped: pane error text ${PANE_ERR.test(shot(paneOf(id)).split('\n').slice(-12).join('\n'))}; tail: ${tail()}`);
+  out(`  B  after 62 s stopped: pane error text ${errText()}; tail: ${tail()}`);
   const up10 = await startDaemon('c9b', TREE); proxyOn(); await sleep(8000);
   out(`  B  daemon back (ready=${up10.ready}); ferret state ${(await record(id)).state}`);
   proxy?.mute(true); const t2 = Date.now();
   const C: number[] = []; for (let i = 0; i < 4; i++) C.push(await turn(`C${i}`));
   const cC = await compact();
-  out(`  C  daemon SILENT (listens, never answers): 4 turns seconds ${stats(C)}; compaction ${cC.toFixed(1)} s; reports seen (no answer) ${(proxy?.seen ?? []).filter(s => s.muted).map(s => `${s.kind}:${s.status ?? 'no-answer'}`).join(', ') || 'none'}; pane error text ${PANE_ERR.test(shot(paneOf(id)).split('\n').slice(-12).join('\n'))}; permission: ${await ask('c9c')}`);
+  out(`  C  daemon SILENT (listens, never answers): 4 turns seconds ${stats(C)}; compaction ${cC.toFixed(1)} s; reports seen (no answer) ${(proxy?.seen ?? []).filter(s => s.muted).map(s => `${s.kind}:${s.status ?? 'no-answer'}`).join(', ') || 'none'}; pane error text ${errText()}; permission: ${await ask('c9c')}`);
   while (Date.now() - t2 < 62000) await sleep(500);
   proxy?.mute(false);
-  out(`  C  after 62 s silent: pane error text ${PANE_ERR.test(shot(paneOf(id)).split('\n').slice(-12).join('\n'))}; tail: ${tail()}`);
+  out(`  C  after 62 s silent: pane error text ${errText()}; tail: ${tail()}`);
   const D: number[] = []; for (let i = 0; i < 3; i++) D.push(await turn(`D${i}`)); await sleep(4000);
   out(`  D  daemon answering again: 3 turns seconds ${stats(D)}; reports since the unmute ${(proxy?.seen ?? []).filter(s => !s.muted).map(s => `${s.kind}:${s.status}`).join(', ') || 'none'}`);
   proxyOff(); await setHarness('skip');
