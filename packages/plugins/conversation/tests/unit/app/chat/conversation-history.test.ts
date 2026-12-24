@@ -143,9 +143,27 @@ describe('log history joined with the shared sync store', () => {
     finish(page(['0']));
     await older;
     expect(history.get().rows.map(row => row.id)).toEqual(['a']);
-    const empty = keptRows();
-    empty.history.accept(view([], 0));
-    expect(empty.history.get().rows).toEqual([]);
+  });
+  test('a log that is back but holds nothing yet does not blank the chat: the rows wait for its first ones', () => {
+    const { history, waits } = keptRows();
+    const nothing = { ...view([], 0), version: { epoch: 0, seq: 0 }, more: false };
+    history.accept(nothing);
+    history.accept({ ...nothing, status: 'stale' });
+    history.accept(nothing);
+    expect(history.get()).toMatchObject({ status: 'live', missing: true });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+    history.accept({ ...view(['a', 'b', 'c']), version: { epoch: 2, seq: 3 } });
+    expect(history.get()).toMatchObject({ status: 'live', missing: false });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c']);
+    expect(waits).toEqual([]);
+  });
+  test('a log that is back and still holds nothing when the time ends is an empty conversation, not a missing one', () => {
+    const { history, waits } = keptRows();
+    history.accept({ ...view([], 0), version: { epoch: 0, seq: 0 }, more: false });
+    waits[0]?.run();
+    expect(history.get()).toMatchObject({ status: 'live', missing: false, rows: [], history: 'start' });
+    history.accept({ ...view(['c']), version: { epoch: 2, seq: 1 } });
+    expect(history.get().rows.map(row => row.id)).toEqual(['c']);
   });
   test('a log asked for again while it is gone keeps saying gone until there is an answer', () => {
     const history = new ConversationHistory({ page: async () => page([]) });
