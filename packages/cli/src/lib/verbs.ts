@@ -152,12 +152,12 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
   },
   {
     verb: 'setting show',
-    summary: 'what one setting takes and where it is kept',
+    summary: 'what one setting takes, where it is kept, and the computer’s value of it now',
     args: [{ name: 'name', help: 'the setting, like voice.speed' }],
   },
   {
     verb: 'setting set',
-    summary: 'ask the person for a change: they get a button in the chat (nothing changes by itself)',
+    summary: 'change a setting of the computer, or ask for one of the person’s device: they get a button in the chat',
     args: [{ name: 'change', help: '<name> <value>, or <name>=<value> several times', variadic: true }],
     options: [{ flag: '--by <amount>', help: 'move a number by this much, like -0.3, when its value is not known' }],
   },

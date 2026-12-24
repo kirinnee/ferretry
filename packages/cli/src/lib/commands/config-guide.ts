@@ -23,12 +23,16 @@ Everything this machine runs is described by YAML files. The files are the sourc
 are all editors of them. The daemon watches the directory, checks every file, and keeps the last good version of a file
 in effect while a newer one is broken.
 
-## What a person sees and hears is not a file
+## The settings with a name of their own
 
-The look of the app and the sound of its voice are kept in the app, on each device. When the owner asks to change one,
-\`${bin} setting find <words>\` names it (\`${bin} setting find dark\`) and \`${bin} setting set <name> <value>\` puts a button into
-the chat, which they press or not. Run it as a command of its own. You can not read or set the value: say "press the button
-in the chat", never "it is done".
+\`${bin} setting find <words>\` names a setting (\`${bin} setting find dark\`), \`${bin} setting show <name>\` says what it takes, and
+\`${bin} setting set <name> <value>\` changes it. Use it before you edit a file by hand, as a command of its own, and say
+what it answers:
+
+- **On the person's device** (the look, the sound of the voice): nothing is changed. The chat shows a button, which they press
+  or not. You can not read or set the value: say "press the button in the chat", never "it is done".
+- **On the computer** (how many helpers, which models they use, the agenda, …): it is one key of a file, changed at once, and
+  the chat shows a button to undo it. When it allows more than before it waits for the owner: say so.
 
 ## Where the files are, and what each one is
 

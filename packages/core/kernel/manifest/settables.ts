@@ -8,8 +8,9 @@
  *   - the app, from the compiled manifest: it draws the card a ferret's `fy setting set …` asks for, and checks every
  *     name and value AGAIN here. What a ferret wrote is a request, never an instruction and never the app's own words.
  *
- * How a setting is read and written is not here: the plugin's app half binds each name to its own store
- * (`shell.settings`, `provideToShell` of `@ferretry/app`), so the store keeps its one owner.
+ * How a device's setting is read and written is not here: the plugin's app half binds each name to its own store
+ * (`shell.settings`, `provideToShell` of `@ferretry/app`), so the store keeps its one owner. A computer's setting is one
+ * key of a configuration file ({@link SettingFile}); the daemon checks every write and holds what loosens.
  *
  * NOT PART OF ANY CONTRACT: no zod schema, no route, nothing a daemon answers, so nothing here may be exported from a
  * `contract/`: a schema there would change the contract hash of every package that reads it (`scripts/gen/lib/hashes.ts`).
@@ -38,21 +39,37 @@ export type SettableValue =
       readonly more?: string;
     }
   /** A name only the device can check (a voice installed there): `fy` checks its length alone. */
-  | { readonly kind: 'named'; readonly maxLength: number };
+  | { readonly kind: 'named'; readonly maxLength: number }
+  /** A paragraph in the owner's words (which model helpers use). It may have several lines. */
+  | { readonly kind: 'text'; readonly maxLength: number };
 
 export interface SettableOption {
   readonly id: string;
   readonly label: string;
 }
 
+/** The one key of a configuration file a computer's setting is. */
+export interface SettingFile {
+  /** Under `config/`: `packs.yaml`. Only a file an agent may name (`host/config/agent-reach.ts`). */
+  readonly file: string;
+  readonly key: readonly string[];
+  /** The value a file without the key means, as a word of this setting; left out when that is no fixed value. */
+  readonly unset?: string;
+  /** Keys that say something about the old value alone, and go with it. */
+  readonly clears?: readonly (readonly string[])[];
+}
+
 /**
  * One setting. `where: 'device'`: kept in the app on each device, so a ferret can neither read nor write it; `fy setting
  * set` changes nothing, and the person's press on the card does, on the device that pressed and on no other.
+ * `where: 'computer'`: a key of a configuration file, which `fy setting set` writes through the agent's own door.
  */
 export interface SettableDecl<Name extends string = string> {
   /** `<area>.<setting>` (`voice.speed`), unique over every plugin. */
   readonly name: Name;
-  readonly where: 'device';
+  readonly where: 'device' | 'computer';
+  /** Where a computer's setting is; a device's has none. */
+  readonly stored?: SettingFile;
   /** What a person reads: `Reading speed`. */
   readonly title: string;
   /** Words a person says for it, for `fy setting find`. */
@@ -94,7 +111,8 @@ const valueProblem = (value: SettableValue): string | undefined => {
       return 'its options must be two or more different words';
     return stepProblem(value);
   }
-  if (value.kind === 'named' && !(value.maxLength > 0)) return 'its longest name has no length';
+  if ((value.kind === 'named' || value.kind === 'text') && !(value.maxLength > 0))
+    return 'its longest value has no length';
   return undefined;
 };
 
@@ -110,6 +128,9 @@ export function settableProblems(manifest: {
     if (!NAME.test(decl.name)) found.push(say('a name is <area>.<setting>'));
     if (seen.has(decl.name)) found.push(say('declared twice'));
     seen.add(decl.name);
+    if ((decl.where === 'computer') !== (decl.stored !== undefined))
+      found.push(say('a setting of the computer names its file and key, and one of a device names none'));
+    if (decl.stored?.key.length === 0) found.push(say('its key is empty'));
     const problem = valueProblem(decl.value);
     if (problem !== undefined) found.push(say(problem));
     return found;

@@ -1,4 +1,4 @@
-import { appAction, definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { appAction, definePlugin, panel, route, settable, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   LoginChanged,
   LoginChangesPort,
@@ -471,6 +471,26 @@ export default definePlugin({
   ui: {
     // Today these sit under Settings › <machine>: the Runtimes, Profiles and Components tabs. Components other than
     // model sets live with their own plugins now, so the third tab is the model sets.
+    // What a person can change by asking a ferret (`fy setting`): keys of `runtimes.yaml`.
+    settables: [
+      settable('runtimes.default', {
+        where: 'computer',
+        title: 'Default runtime',
+        says: ['default', 'runtime', 'model', 'login', 'new', 'ferret', 'ferrets', 'start'],
+        value: { kind: 'named', maxLength: 64 },
+        note: 'The runtime a new ferret starts on when none is chosen. Running ferrets stay on theirs.',
+        stored: { file: 'runtimes.yaml', key: ['defaultRuntime'] },
+        page: { tab: 'agents' },
+      }),
+      settable('runtimes.auto-resume', {
+        where: 'computer',
+        title: 'Resume ferrets after a restart',
+        says: ['resume', 'restart', 'reboot', 'continue', 'ferrets'],
+        value: { kind: 'switch' },
+        stored: { file: 'runtimes.yaml', key: ['autoResume'], unset: 'on' },
+        page: { tab: 'agents' },
+      }),
+    ],
     settings: [
       settingsTab('runtimes', { icon: 'cpu', group: 'agents', label: 'Runtimes', order: 10 }),
       settingsTab('profiles', {
