@@ -5,6 +5,7 @@ import { DeviceViews } from './device-views.tsx';
 import { PhoneTitleBar } from './phone-title-bar.tsx';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { DEFAULT_LAYOUT } from '../layout/layout.ts';
+import { FaceLayer } from '../face/app/face-layer.tsx';
 import { CommandBar } from '../ui/command-bar.tsx';
 import { useAppViewport } from '../ui/hooks/use-app-viewport.ts';
 import { buildPluginCommandSources, deviceLayoutSource, placeSource, settingsSource } from './command-sources.ts';
@@ -236,6 +237,8 @@ export function Frame() {
           {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
       raises it, and only the machine on screen may raise a background one (G95, G105). */}
           <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
+          {/* A face the person chose fills the window over everything above (piece 7): none on a chrome-less screen. */}
+          {bare ? null : <FaceLayer onFind={openBar} />}
           {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
           <InAppLinks />
         </div>

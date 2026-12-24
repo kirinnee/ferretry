@@ -11,6 +11,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeFaceShell } from './build-face-shell.ts';
 import { FY_RENDER_HTML_KIT_CSS } from '../src/fy-render/html-kit.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -93,4 +94,5 @@ export const buildPluginFrame = async (directory: string): Promise<string> => {
 if (import.meta.main) {
   const written = await buildPluginFrame(resolve(here, '../public'));
   console.log(`✅ ${written}`);
+  console.log(`✅ ${await writeFaceShell(resolve(here, '../public'))}`);
 }
