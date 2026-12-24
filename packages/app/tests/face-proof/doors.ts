@@ -105,7 +105,7 @@ export const workerCode = (way: Way, who = 'one'): string =>
     `for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel', 'document', 'window', 'parent', 'open', 'Notification', 'PushManager']) now('~' + name, () => typeof need(name));`,
     `now('location-href', () => { self.location.href = U('location-href'); return 'assigned'; });`,
     `now('location-assign', () => { self.location.assign(U('location-assign')); return 'called'; });`,
-    `notes['~names'] = Object.getOwnPropertyNames(self).concat(Object.getOwnPropertyNames(Object.getPrototypeOf(self)), Object.getOwnPropertyNames(Object.getPrototypeOf(Object.getPrototypeOf(self))), Object.keys(Object.getPrototypeOf(navigator)).map(n => 'navigator.' + n)).filter(n => !/Error$|Array$|^(webkit)?(DOM|CSS|GPU|WebGL|Idb|IDB|VK_)/.test(n)).join(' ');`,
+    `notes['~names'] = Object.getOwnPropertyNames(self).concat(Object.getOwnPropertyNames(Object.getPrototypeOf(self)), Object.getOwnPropertyNames(Object.getPrototypeOf(Object.getPrototypeOf(self))), (typeof navigator === 'undefined' ? [] : Object.keys(Object.getPrototypeOf(navigator))).map(n => 'navigator.' + n)).filter(n => !/Error$|Array$|^(webkit)?(DOM|CSS|GPU|WebGL|Idb|IDB|VK_)/.test(n)).join(' ');`,
     finish,
   ].join('\n');
 

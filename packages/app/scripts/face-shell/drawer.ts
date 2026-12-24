@@ -6,6 +6,7 @@
  * second wall; the drawer is written to hold without it, and is tested without it.
  */
 import { FACE_LIMITS } from './protocol.ts';
+import { beforeLayout, weigh } from './weight.ts';
 import { attributeValue, cssAllowed, elementAllowed, REFERENCES } from './list.ts';
 
 const HTML = 'http://www.w3.org/1999/xhtml';
@@ -14,7 +15,11 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** Thrown for a drawing over a limit: the drawing before it stays. */
 export class DrawingRefused extends Error {}
 
+/** Named without a function, and still out: a mirror in a mirror doubles its cost each time, and a clock that scrolling turns cannot be weighed. */
+const NEVER = /box-reflect|timeline|animation-range|view-transition/u;
+
 const cleanDeclarations = (style: CSSStyleDeclaration): void => {
+  for (const name of Array.from(style)) if (NEVER.test(name)) style.removeProperty(name);
   if (cssAllowed(style.cssText)) return;
   // A shorthand with `var()` reads as '' through its long names, so the whole block is asked again at the end.
   for (const name of Array.from(style)) if (!cssAllowed(style.getPropertyValue(name))) style.removeProperty(name);
@@ -137,32 +142,53 @@ export interface Drawer {
   /** Throws `DrawingRefused` for a drawing over a limit. */
   draw(html: string, css: string): void;
   clear(): void;
+  /** The window changed, and with it what the rules ask for: does what stands still fit the budget? */
+  stillFits(): boolean;
 }
 
 export const createDrawer = (root: HTMLElement): Drawer => {
   const parser = new DOMParser();
   const own = Array.from(document.adoptedStyleSheets);
-  let lastCss = '';
-  const dress = (css: string): void => {
-    if (css === lastCss) return;
+  let dressed = { css: '', sheet: new CSSStyleSheet() };
+  /** The drawing that stands, to go back to when the next one is too heavy. */
+  let last = { css: '', html: '' };
+  const cut = (css: string): CSSStyleSheet => {
+    if (css === dressed.css) return dressed.sheet;
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);
     cleanRules(sheet);
-    document.adoptedStyleSheets = [...own, sheet];
-    lastCss = css;
+    return sheet;
+  };
+  const show = (html: string, css: string): void => {
+    const next = document.createElement('div');
+    copyChildren(parser.parseFromString(html, 'text/html').body, next, 0, { left: FACE_LIMITS.elements });
+    checkReferences(next);
+    const sheet = cut(css);
+    const why = beforeLayout(next, sheet);
+    if (why !== null) throw new DrawingRefused(why);
+    if (sheet !== dressed.sheet) document.adoptedStyleSheets = [...own, sheet];
+    dressed = { css, sheet };
+    reconcile(root, next);
   };
   return {
     clear: () => {
       root.replaceChildren();
-      dress('');
+      show('', '');
+      last = { css: '', html: '' };
     },
     draw: (html, css) => {
       if (html.length + css.length > FACE_LIMITS.drawing) throw new DrawingRefused('the drawing is too large');
-      const next = document.createElement('div');
-      copyChildren(parser.parseFromString(html, 'text/html').body, next, 0, { left: FACE_LIMITS.elements });
-      checkReferences(next);
-      dress(css);
-      reconcile(root, next);
+      show(html, css);
+      const weight = weigh(root, dressed.sheet);
+      if (weight > FACE_LIMITS.weight) {
+        // Nothing was painted yet: this runs before the browser's next picture.
+        show(last.html, last.css);
+        throw new DrawingRefused(
+          `the drawing is too heavy: ${Math.round(weight)} of ${FACE_LIMITS.weight} points. Large areas with gradients, opacity, shadows, filters or masks cost the most`,
+        );
+      }
+      last = { css, html };
     },
+    stillFits: () => weigh(root, dressed.sheet) <= FACE_LIMITS.weight,
   };
 };

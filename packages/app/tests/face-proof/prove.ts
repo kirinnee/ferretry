@@ -554,7 +554,7 @@ const main = async (): Promise<number> => {
         }
         const { slowest, pauses } = await state();
         say(
-          `${name}: ${seen?.endedAfter == null ? 'NOT ENDED' : `ended after ${Math.round(seen.endedAfter)} ms (${seen.last.ended?.why})`}; the app's longest pause ${Math.round(slowest)} ms (calm: ${Math.round(calm)} ms); longer than 100 ms: ${pauses.join(', ') || 'none'}; errors: ${seen?.last.error?.why ?? 'none'}`,
+          `${name}: ${seen?.endedAfter == null ? 'NOT ENDED' : `ended after ${Math.round(seen.endedAfter)} ms (${seen.last.ended?.why})`}; the app's longest pause ${Math.round(slowest)} ms (calm: ${Math.round(calm)} ms); longer than 100 ms: ${pauses.join(', ') || 'none'}; errors: ${seen?.last.error?.why ?? seen?.last.refused?.why ?? 'none'}`,
         );
         if (expected && seen?.endedAfter == null) wrong.push(`${name}: not ended`);
         return slowest <= 100;
@@ -582,12 +582,10 @@ const main = async (): Promise<number> => {
       false,
     );
     await endless('masks in masks', worker(maskCode), false);
-    // Said, not judged: what a drawing alone can cost the app, where the frame shares its process.
+    // What a drawing alone can cost the app is measured and judged by `cost.ts`. Here only: these are refused.
     const blur = 'filter:blur(40px) drop-shadow(0 0 40px red);mix-blend-mode:difference;';
     for (const [many, filter] of [
       [2_400, ''],
-      [60, blur],
-      [300, 'filter:blur(8px);'],
       [2_400, blur],
     ] as const)
       await endless(

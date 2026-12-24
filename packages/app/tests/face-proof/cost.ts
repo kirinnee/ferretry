@@ -1,10 +1,12 @@
 /**
- * WHAT A DRAWING COSTS THE APP: one kind of thing at a time, more and more of it, until the app stands still for a second. In Safari
- * the sealed frame shares its process with the app, so a drawing can hold the app although the face's code is in a Worker. The numbers of
- * the slowest browser set `FACE_LIMITS`.
+ * WHAT A DRAWING COSTS THE APP: one kind of thing at a time, more and more of it. In Safari the sealed frame shares its process with
+ * the app, so a drawing can hold the app although the face's code is in a Worker.
  *
- *   bun cost.ts <chrome|firefox|safari>
+ *   bun cost.ts <chrome|firefox|safari>          with the budget: everything it lets through must hold the app less than a second
+ *   bun cost.ts <chrome|firefox|safari> --free   without it: the numbers `weight.ts` is made of
  */
+import { readFile } from 'node:fs/promises';
+import type { BunPlugin } from 'bun';
 import { buildFaceFrame } from '../../scripts/build-face-shell.ts';
 import { startChrome, startFirefox, startSafari } from './drivers.ts';
 
@@ -66,6 +68,60 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
     `<div>${('<div class="a">'.repeat(60) + 'x' + '</div>'.repeat(60)).repeat(Math.ceil(n / 60))}</div>`,
     '.a{display:grid;grid-template-columns:repeat(auto-fit,minmax(min-content,1fr));padding:1px}',
   ],
+  'inline blocks in one another': n => [
+    `<div>${('<div class="a">'.repeat(60) + 'x' + '</div>'.repeat(60)).repeat(Math.ceil(n / 60))}</div>`,
+    '.a{display:inline-block;width:fit-content;padding:1px}',
+  ],
+  'five grids in one another': n => [
+    `<div>${('<div class="a">'.repeat(5) + 'x' + '</div>'.repeat(5)).repeat(Math.ceil(n / 5))}</div>`,
+    '.a{display:grid;grid-template-columns:repeat(auto-fit,minmax(min-content,1fr));padding:1px}',
+  ],
+  'five tables in one another': n => [
+    `<div>${('<table><tr><td>'.repeat(5) + 'x' + '</td></tr></table>'.repeat(5)).repeat(Math.ceil(n / 15))}</div>`,
+    '',
+  ],
+  'twenty flex boxes in one another': n => [
+    `<div>${('<div class="a">'.repeat(20) + 'x' + '</div>'.repeat(20)).repeat(Math.ceil(n / 20))}</div>`,
+    '.a{display:flex;flex-wrap:wrap;flex:1 1 auto;padding:1px}',
+  ],
+  'gradients in one element': n => [
+    '<div class="a"></div>',
+    `.a{${FULL}background-image:${Array(n).fill('linear-gradient(#f002,#00f2)').join(',')}}`,
+  ],
+  'shadows on one element': n => [
+    '<div class="a"></div>',
+    `.a{${FULL}margin:50px;box-shadow:${Array(n).fill('0 0 40px red').join(',')}}`,
+  ],
+  'before and after': n => [
+    layers(n),
+    `.a::before,.a::after{content:'';${FULL}background:conic-gradient(#f002,#00f2);opacity:.5}`,
+  ],
+  'words from a rule': n => [layers(n), `.a::before{content:'${'many words '.repeat(900)}'}`],
+  'small dashes': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800">${'<path stroke="red" fill="none" stroke-dasharray=".02" d="M0 0L1280 800L0 800L1280 0"/>'.repeat(n)}</svg>`,
+    '',
+  ],
+  'a mask of many shapes': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800"><mask id="m">${'<circle cx="400" cy="400" r="400" fill="white"/>'.repeat(100)}</mask>${'<rect width="1280" height="800" fill="red" mask="url(#m)"/>'.repeat(n)}</svg>`,
+    '',
+  ],
+  'large letters': n => [layers(n, 'WM'), `.a{${FULL}font-size:900px;color:#8882}`],
+  'a group far wider than its box': n => [
+    layers(n, '<p></p>'),
+    '.a{position:absolute;width:1px;height:1px;filter:blur(20px)}p{width:1280px;height:800px;background:#8882}',
+  ],
+  'small, then scaled up': n => [
+    layers(n),
+    '.a{position:absolute;width:9px;height:9px;background:red;transform:scale(150);filter:blur(1px)}',
+  ],
+  'grows by an overshoot': n => [
+    layers(n),
+    '.a{position:absolute;width:1px;height:1px;background:conic-gradient(red,blue);animation:k 2s infinite cubic-bezier(.3,900,.6,-900)}@keyframes k{to{width:2px;height:2px}}',
+  ],
+  'grows after a while': n => [
+    layers(n),
+    '.a{position:absolute;width:1px;height:1px;background:conic-gradient(red,blue);animation:k 1s 1s infinite}@keyframes k{50%{width:1280px;height:800px}}',
+  ],
   'costly selectors': n => [
     `<div>${layers(n, '<span>x</span>')}</div>`,
     Array.from(
@@ -75,8 +131,55 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
   ],
 };
 
+/** Drawings a face may well want: the budget must let every one through. */
+const card = (n: number): string =>
+  `<section class="card"><h2>Ferret ${n}</h2><p>Writes the tests for the parser and waits for an answer.</p><progress max="9" value="${n % 9}"></progress><button data-open="1">Open</button></section>`;
+const many = (n: number, make: (n: number) => string): string => Array.from({ length: n }, (_, i) => make(i)).join('');
+const GOOD: Readonly<Record<string, readonly [string, string]>> = {
+  'sixty cards with shadows': [
+    `<main>${many(60, card)}</main>`,
+    'main{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;padding:16px;background:linear-gradient(#fdf6e3,#eee8d5)}.card{padding:12px;border-radius:14px;background:white;box-shadow:0 2px 12px rgb(0 0 0/.15);transition:transform .2s}.card:hover{transform:translateY(-2px)}',
+  ],
+  'an evening sky with moving clouds': [
+    `<main><div class="sun"></div>${many(12, n => `<div class="cloud" style="top:${n * 30}px;animation-delay:-${n * 7}s"></div>`)}<svg viewBox="0 0 1280 800"><path d="M0 700 Q300 500 640 690 T1280 650 V800 H0Z" fill="#264653"/></svg></main>`,
+    'main{position:fixed;inset:0;overflow:hidden;background:linear-gradient(#1a1a40,#e76f51 70%,#f4a261)}.sun{position:absolute;left:40%;top:45%;width:140px;height:140px;border-radius:50%;background:radial-gradient(#ffd,#fa0);box-shadow:0 0 60px #fa0}.cloud{position:absolute;width:180px;height:50px;border-radius:50px;background:rgb(255 255 255/.3);filter:blur(6px);animation:drift 90s linear infinite}@keyframes drift{from{transform:translateX(-200px)}to{transform:translateX(1400px)}}svg{position:absolute;inset:0}',
+  ],
+  'forty animals that breathe': [
+    `<main>${many(40, n => `<div class="pet"><svg viewBox="0 0 60 40"><ellipse cx="30" cy="25" rx="24" ry="12" fill="#c96"/><circle cx="50" cy="16" r="9" fill="#c96"/><circle cx="53" cy="14" r="2" fill="#000"/></svg><small>${n}</small></div>`)}</main>`,
+    'main{display:flex;flex-wrap:wrap;gap:10px;background:#def}.pet{width:90px;animation:b 2s ease-in-out infinite alternate}@keyframes b{to{transform:scale(1.06)}}',
+  ],
+  'thirty cards with a badge that shine when pointed at': [
+    `<main>${many(30, card)}</main>`,
+    'main{columns:4;padding:20px}.card{position:relative;break-inside:avoid;padding:12px;margin:8px;background:#fff}.card::before{content:"";position:absolute;right:8px;top:8px;width:12px;height:12px;border-radius:50%;background:radial-gradient(#9f9,#0a0);box-shadow:0 0 6px #0f0}.card:hover{background:linear-gradient(#fff,#eef);transform:scale(1.03);box-shadow:0 6px 20px #0003}.card:hover h2{color:#06c}button:hover,button:focus-visible{filter:brightness(1.1)}',
+  ],
+  'a table of 300 rows': [
+    `<table>${many(300, n => `<tr><td>${n}</td><td>Ferret ${n}</td><td><b>works</b></td><td>12 min</td></tr>`)}</table>`,
+    'table{width:100%;border-collapse:collapse}td{padding:6px;border-bottom:1px solid #ddd}tr:hover{background:#eef}tr:nth-child(even){background:#fafafa}',
+  ],
+  'glass cards over a picture': [
+    `<main>${many(4, card)}</main>`,
+    'main{display:flex;gap:20px;padding:40px;height:600px;background:conic-gradient(from 40deg,#f72585,#7209b7,#4cc9f0,#f72585)}.card{width:220px;height:300px;padding:16px;border-radius:20px;background:rgb(255 255 255/.2);backdrop-filter:blur(12px);border:1px solid rgb(255 255 255/.4)}',
+  ],
+};
+
+const noBudget: BunPlugin = {
+  name: 'no budget',
+  setup: build => {
+    build.onLoad({ filter: /face-shell\/protocol\.ts$/u }, async ({ path }) => {
+      const before = await readFile(path, 'utf8');
+      const after = before.replace(
+        /( {2}(?:weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|words): )[\d_]+/gu,
+        '$1Infinity',
+      );
+      if (after.split('Infinity').length !== 9) throw new Error('the limits are spelled another way');
+      return { contents: after, loader: 'ts' };
+    });
+  },
+};
+
 const sleep = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 const which = Bun.argv[2] ?? '';
+const free = Bun.argv.includes('--free');
 const start = { chrome: startChrome, firefox: startFirefox, safari: startSafari }[which];
 if (start === undefined) throw new Error('which browser? chrome, firefox or safari');
 const app = await Bun.build({ entrypoints: [`${import.meta.dir}/app-page.ts`], format: 'iife', target: 'browser' });
@@ -85,7 +188,7 @@ const pages = new Map([
     '/app',
     `<!doctype html><html lang="en"><title>app</title><body><script>${await app.outputs[0]?.text()}</script></body></html>`,
   ],
-  ['/face', await buildFaceFrame()],
+  ['/face', await buildFaceFrame(free ? { plugins: [noBudget] } : {})],
 ]);
 const site = Bun.serve({
   fetch: request =>
@@ -94,35 +197,76 @@ const site = Bun.serve({
   port: 0,
 });
 const browser = await start();
+const wrong: string[] = [];
+
+interface Tried {
+  readonly ms: number;
+  readonly said: string;
+  readonly refused: boolean;
+}
+const attempt = async (html: string, css: string): Promise<Tried> => {
+  const source = `let n = 0; const html = ${JSON.stringify(html)}; const acts = face(() => html + '<p>' + n++ + '</p>', { css: ${JSON.stringify(css)} }); setInterval(() => acts.redraw(), 400);`;
+  await browser.open(`${site.url.origin}/app`);
+  // What the last drawing left to paint must be over, or it is counted here.
+  for (let calm = 0, turn = 0; calm < 2 && turn < 60; turn += 1) {
+    await browser.read('window.proof.forget()');
+    await sleep(300);
+    const { slowest, slowestPicture } = JSON.parse(await browser.read('window.proof.state()'));
+    calm = Math.max(slowest, slowestPicture) < 60 ? calm + 1 : 0;
+  }
+  await browser.read('window.proof.forget()');
+  await browser.read(
+    `window.proof.mount('cost', ${JSON.stringify({ box: [0, 0, 1_280, 800], kind: 'face', shell: '/face', source })})`,
+  );
+  await sleep(2_200);
+  const { slowest, slowestPicture } = JSON.parse(await browser.read('window.proof.state()'));
+  const { events, last, endedAfter } = JSON.parse(await browser.read("window.proof.read('cost')"));
+  await browser.read("window.proof.unmount('cost')");
+  const ms = Math.round(Math.max(slowest, slowestPicture));
+  const why = String(last.refused?.why ?? '').replace(/^the drawing is too heavy: (\d+|Infinity) .*/u, '$1 points');
+  const said = events.refused > 0 ? `refused (${why}), ${ms}` : events.drawn > 0 ? `${ms}` : `${ms} NOT DRAWN`;
+  return { ms, refused: events.refused > 0, said: said + (endedAfter === null ? '' : ' ended') };
+};
+
 try {
   console.log(
-    `# What a drawing costs the app: ${browser.name}\nthe app's longest pause (its longest wait for a picture), ms`,
+    `# What a drawing costs the app: ${browser.name}, ${free ? 'without' : 'with'} the budget\nthe app's longest pause or wait for a picture, ms`,
   );
+  if (!free)
+    for (const [name, [html, css]] of Object.entries(GOOD)) {
+      const { said, refused, ms } = await attempt(html, css);
+      console.log(`GOOD, ${name}: ${said}`);
+      if (refused || ms > 1_000) wrong.push(`a good drawing, ${name}: ${said}`);
+    }
   for (const [name, make] of Object.entries(KINDS)) {
     const line: string[] = [];
     let last = { ms: 1, n: 10 };
-    for (const n of [10, 30, 100, 300, 1_000, 2_400, 4_800]) {
+    let allowed = 0;
+    let refused = 0;
+    const step = async (n: number): Promise<void> => {
+      const tried = await attempt(...make(n));
+      last = { ms: tried.ms, n };
+      line.push(`${n}: ${tried.said}`);
+      if (tried.refused) refused = n;
+      else allowed = n;
+      if (!free && tried.ms > 1_000) wrong.push(`${name}, ${n}: ${tried.said}`);
+    };
+    for (const n of free ? [10, 30, 100, 300, 1_000, 2_400, 4_800] : [10, 100, 1_000, 4_800]) {
       // Not further than about 15 s of standing still, by what the step before took.
-      if (last.ms > 1_000 || (last.ms > 100 && (last.ms * n) / last.n > 15_000)) break;
-      const [html, sheet] = make(n);
-      const source = `let n = 0; const html = ${JSON.stringify(html)}; const acts = face(() => html + '<p>' + n++ + '</p>', { css: ${JSON.stringify(sheet)} }); setInterval(() => acts.redraw(), 400);`;
-      await browser.open(`${site.url.origin}/app`);
-      await sleep(300);
-      await browser.read('window.proof.forget()');
-      await browser.read(
-        `window.proof.mount('cost', ${JSON.stringify({ box: [0, 0, 1_280, 800], kind: 'face', shell: '/face', source })})`,
-      );
-      await sleep(2_500);
-      const { slowest, slowestPicture } = JSON.parse(await browser.read('window.proof.state()'));
-      const { events, endedAfter } = JSON.parse(await browser.read("window.proof.read('cost')"));
-      last = { ms: Math.max(slowest, slowestPicture), n };
-      line.push(
-        `${n}: ${Math.round(slowest)} (${Math.round(slowestPicture)})${events.drawn > 0 ? '' : ' NOT DRAWN'}${endedAfter === null ? '' : ' ended'}`,
-      );
-      await browser.read("window.proof.unmount('cost')");
+      if (free && (last.ms > 1_000 || (last.ms > 100 && (last.ms * n) / last.n > 15_000))) break;
+      if (refused > 0 && n !== 4_800) continue;
+      await step(n);
+    }
+    // The heaviest one that is still let through is the one that counts.
+    for (let turn = 0; turn < 3 && allowed > 0 && refused > 0; turn += 1) {
+      const between = Math.round(Math.sqrt(allowed * Math.min(refused, allowed * 10)));
+      if (between === allowed || between === refused) break;
+      await step(between);
     }
     console.log(`${name}: ${line.join(' | ')}`);
   }
+  console.log(wrong.length === 0 ? '✅ nothing over a second' : `❌ ${wrong.length}:\n${wrong.join('\n')}`);
+  if (wrong.length > 0 && !free) process.exitCode = 1;
 } catch (error) {
   console.error(`❌ ${String(error)}`);
   process.exitCode = 1;

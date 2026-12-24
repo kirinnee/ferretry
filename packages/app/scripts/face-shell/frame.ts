@@ -51,6 +51,7 @@ export const startFaceFrame = (): Drawer => {
   let waiting: { html: string; css: string } | null = null;
   let heard = Date.now();
   let messages = 0;
+  let rest = 0;
 
   const tell = (message: ToApp): void => app?.postMessage(message);
   const end = (why: FaceEnd): void => {
@@ -66,6 +67,12 @@ export const startFaceFrame = (): Drawer => {
     const next = waiting;
     waiting = null;
     if (next === null) return;
+    const from = performance.now();
+    // A heavy drawing sixty times a second would hold the app all the time: after each one the face rests three times as long as it took.
+    requestAnimationFrame(() => {
+      const now = performance.now();
+      rest = now + Math.min(FACE_LIMITS.longestRestMs, 3 * (now - from - 20));
+    });
     try {
       drawer.draw(next.html, next.css);
       tell({ kind: 'drawn' });
@@ -89,7 +96,11 @@ export const startFaceFrame = (): Drawer => {
       return;
     }
     // Only the last drawing before a picture is drawn, so 60 a second is the most.
-    if (waiting === null) requestAnimationFrame(paint);
+    if (waiting === null) {
+      const wait = rest - performance.now();
+      if (wait > 0) setTimeout(() => requestAnimationFrame(paint), wait);
+      else requestAnimationFrame(paint);
+    }
     waiting = { css: message.css, html: message.html };
   };
 
@@ -100,6 +111,14 @@ export const startFaceFrame = (): Drawer => {
     if (Date.now() - heard > FACE_LIMITS.silenceMs) end('silent');
     code?.send({ kind: 'ping' });
   }, FACE_LIMITS.pingMs);
+
+  const again = (): void => {
+    if (code === null || drawer.stillFits()) return;
+    drawer.clear();
+    tell({ kind: 'refused', why: 'the drawing is too heavy for this window' });
+  };
+  window.addEventListener('resize', again);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', again);
 
   document.addEventListener('click', event => {
     const pressed = (event.target as Element | null)?.closest('[data-open], [data-go], [data-tap]');

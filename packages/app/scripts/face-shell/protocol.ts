@@ -5,6 +5,22 @@ export const FACE_LIMITS = {
   drawing: 262_144,
   elements: 5_000,
   depth: 100,
+  /**
+   * Milliseconds a drawing may hold Safari on a Mac, as `weight.ts` counts them. A phone is taken to be four times slower: A GUESS, until
+   * a real iPhone was tried.
+   */
+  weight: 250,
+  longestRestMs: 2_000,
+  /** Elements times steps of animation that are looked at to weigh a drawing. */
+  readings: 20_000,
+  animations: 300,
+  gridsInGrids: 5,
+  flexInFlex: 20,
+  rulesInRules: 3,
+  /** Rules times elements. */
+  questions: 1_000_000,
+  /** Characters that rules, not the HTML, may put into the drawing. */
+  words: 1_000_000,
   /** A face that has not answered for this long is ended. */
   silenceMs: 5_000,
   pingMs: 1_000,

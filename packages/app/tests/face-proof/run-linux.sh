@@ -4,7 +4,7 @@ set -euo pipefail
 # Runs the proof on Linux in a NETWORK OF ITS OWN (an unprivileged user namespace): no packet leaves this computer, every name is
 # answered by the proof's own counter on port 53, and nothing is installed or changed outside. `limit` memory, so that a face
 # without end is ended like on a small device. Firefox and its driver come from the pinned nixpkgs, not from the system.
-#   run-linux.sh <chrome|firefox> [prove.ts options]
+#   run-linux.sh <chrome|firefox> [prove.ts options]     (FACE_PROGRAM=cost.ts: what a drawing costs)
 root="$(git rev-parse --show-toplevel)"
 cd "${root}"
 browser="${1:?chrome or firefox}"
@@ -29,7 +29,7 @@ exec_inside='
   ip link add d0 type dummy && ip addr add 10.99.0.1/24 dev d0 && ip link set d0 up && ip route add default dev d0
   mount --bind "${resolver}" /etc/resolv.conf
   sysctl -qw net.ipv4.ip_unprivileged_port_start=0
-  exec unshare --user --map-user=1000 --map-group=1000 bun packages/app/tests/face-proof/prove.ts "$@"
+  exec unshare --user --map-user=1000 --map-group=1000 bun "packages/app/tests/face-proof/${FACE_PROGRAM:-prove.ts}" "$@"
 '
 unshare --user --map-root-user --net --mount bash -euc "${exec_inside}" face-proof "$@" --dns-port 53 --rtc-address 10.99.0.1 \
   --cert "${work}/cert.pem" --key "${work}/key.pem"
