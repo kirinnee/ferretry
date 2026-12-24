@@ -8,7 +8,7 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { seconds } from '@ferretry/std';
 import { ok } from '@ferretry/std';
-import type { BoardApi } from '@ferretry/plugin-board/contract';
+import type { BoardApi, TaskId } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
@@ -18,7 +18,7 @@ import { WatchFilters } from './filters.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
-import { WatchTimer } from './timer.ts';
+import { type TaskEnd, WatchTimer } from './timer.ts';
 import type { WakeSender } from './wake.ts';
 import { WindowEndStore } from './window-end-store.ts';
 import { WindowEnds } from './window-ends.ts';
@@ -33,6 +33,18 @@ export interface WatchWiring {
   readonly active: () => Promise<readonly string[]>;
   readonly timer: WatchTimer;
 }
+
+/**
+ * How the Board says a task ended, only when it says so for certain (dropped, done or superseded; the stage and the drop record agree on
+ * it). A Board that is off, cannot read the task or does not know it answers `undefined`: nothing ends and the watch is asked about again.
+ */
+export const taskEndOf = async (board: () => BoardApi | undefined, task: string): Promise<TaskEnd | undefined> => {
+  const view = await board()?.card(task as TaskId);
+  if (view === undefined) return undefined;
+  const stage = view.work?.stage;
+  if (stage === 'dropped' || stage === 'done' || stage === 'superseded') return stage;
+  return view.dropped === null ? undefined : 'dropped';
+};
 
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
@@ -84,6 +96,7 @@ export function buildWatches(input: {
   });
   const timer = new WatchTimer({
     store,
+    taskEnd: task => taskEndOf(input.board, task),
     runner,
     clock: kernel.clock,
     wake,

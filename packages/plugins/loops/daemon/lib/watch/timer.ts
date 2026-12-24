@@ -29,6 +29,9 @@ const WATCH_LIST_LIMIT = 200;
 /** A wake that still cannot be sent after this long is dropped: a lead told a day late is told nothing useful. */
 const WAKE_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/** The only ways a task ends a watch. Built, proven, held, parked and snoozed tasks keep theirs. */
+export type TaskEnd = 'dropped' | 'done' | 'superseded';
+
 export interface TimerDeps {
   readonly store: WatchStore;
   readonly runner: ProbeRunner;
@@ -42,6 +45,11 @@ export interface TimerDeps {
   readonly folderOf: (lead: FerretId) => string | undefined;
   /** Whether the lead ferret still exists. */
   readonly leadStanding: (lead: FerretId) => Promise<LeadStanding>;
+  /**
+   * How the watch's task ended on the Board, when the Board SAYS it did for certain: dropped, done or superseded. `undefined` is "not
+   * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
+   */
+  readonly taskEnd: (task: string) => Promise<TaskEnd | undefined>;
   /** The settings in effect now (`config/watch.yaml`). */
   readonly settings: () => { readonly brokenAfter: number; readonly maxProbes: number };
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
@@ -60,6 +68,8 @@ export class WatchTimer {
     const now = this.deps.clock.now();
     const rows = await this.deps.store.active(WATCH_LIST_LIMIT);
     for (const row of rows) {
+      // A task that is dropped, done or superseded ends its watch AT ONCE, with no last wake (the Board is asked before the first probe too).
+      if (await this.endedWithTask(row)) continue;
       if (this.#flying.has(row.task)) continue;
       const step = plan(row.spec, row.stats, now);
       if (step.kind === 'end') {
@@ -127,9 +137,37 @@ export class WatchTimer {
   /** Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. */
   private async retryWakes(): Promise<void> {
     const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS);
-    for (const wake of waiting)
+    for (const wake of waiting) {
+      // A wake already owed by an ACTIVE watch whose task ended is never sent: the watch ends, which deletes what it owed. A watch whose window
+      // ended still delivers (the Board finishing its own task is how a window ends, not a reason to say nothing).
+      const row = await this.deps.store.get(wake.task);
+      if (row?.state === 'active' && (await this.endedWithTask(row))) continue;
       if (await this.send(wake.lead as FerretId, wake.sendId, wake.message))
         await this.deps.store.sent(wake.task, wake.tickAt);
+    }
+  }
+
+  /** The Board's answer, or `undefined` when it cannot be read: an unreadable Board ends nothing. */
+  private async taskEnd(task: string): Promise<TaskEnd | undefined> {
+    try {
+      return await this.deps.taskEnd(task);
+    } catch (error) {
+      this.deps.warn('the task of a watch could not be read', { task, error: String(error) });
+      return undefined;
+    }
+  }
+
+  /**
+   * Ends the watch of a task the Board says is dropped, done or superseded: stopped like any stop (the probe in flight is killed, what it
+   * owed is deleted), nobody is woken and the Board is not told (it ended the task itself). `true` when the task has ended, so the caller
+   * does nothing more with this watch now; a stop that lost a race to a check is repeated on the next pass. Nothing brings the watch
+   * back: a task that returns needs a new start.
+   */
+  private async endedWithTask(row: WatchRecord): Promise<boolean> {
+    if ((await this.taskEnd(row.task)) === undefined) return false;
+    this.abort(row.task);
+    await this.deps.store.finish(row.task, row, 'stopped', stopWatch(row.stats, this.deps.clock.now()));
+    return true;
   }
 
   /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
@@ -209,6 +247,9 @@ export class WatchTimer {
     let unsent: { readonly sendId: string; readonly message: string } | undefined;
     if (settled.wake !== undefined) {
       // A stop that landed while the probe ran says nothing to the lead, and writes nothing.
+      if (control.signal.aborted) return;
+      // A task that ended while the probe ran: no wake. The Board is asked again right before the send, the last thing before it.
+      if (await this.endedWithTask(row)) return;
       if (control.signal.aborted) return;
       const sendId = wakeSendId(row.task, tick);
       const message = wakeMessage(row.task, settled.wake);

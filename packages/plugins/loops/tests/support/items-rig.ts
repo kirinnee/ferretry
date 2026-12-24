@@ -6,7 +6,7 @@ interface FakeItem {
   key: string;
   state: 'open' | 'answered' | 'dismissed' | 'archived';
   input: Record<string, unknown>;
-  closed?: { reason: string };
+  closed?: { reason: string; note?: string };
 }
 
 type Source = { apply?: (answer: never) => Promise<'applied' | { refused: string }> };
@@ -52,7 +52,7 @@ const fakeAsks = () => {
             ...(item.closed === undefined ? {} : { closeReason: item.closed.reason }),
           };
     },
-    close: async (id: string, input: { reason: string }) => {
+    close: async (id: string, input: { reason: string; note?: string }) => {
       if (state.closeFails > 0) {
         state.closeFails -= 1;
         throw new Error('the store was down');
@@ -60,7 +60,7 @@ const fakeAsks = () => {
       const item = items.find(each => each.id === id);
       if (item !== undefined && item.state === 'open') {
         item.state = input.reason === 'dismissed' ? 'dismissed' : 'answered';
-        item.closed = { reason: input.reason };
+        item.closed = { reason: input.reason, ...(input.note === undefined ? {} : { note: input.note }) };
       }
     },
     registerSource: (source: Source) => {
