@@ -938,6 +938,40 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
     run(() => renderer.unmount());
   });
 
+  it('should not leave the button busy when the machine is switched while the key is being named', async () => {
+    // Arrange — naming on machine a never answers until after the switch
+    let finish: ((value: Awaited<ReturnType<WardenClient['nameJevKey']>>) => void) | undefined;
+    const createClient: WardenClientFactory = async active =>
+      active.daemonId === 'a'
+        ? client({
+            config: async () => unnamed(),
+            nameJevKey: () =>
+              new Promise(resolve => {
+                finish = resolve;
+              }),
+          })
+        : client({ config: async () => unnamed() });
+    const renderer = render(<Surface connection={connection('a')} deps={stored} createClient={createClient} />);
+    await settle();
+    await runAsync(async () => {
+      button(renderer, 'Use stored key').props.onClick();
+      await Promise.resolve();
+    });
+    expect(button(renderer, 'Using stored key…').props.disabled).toBe(true);
+
+    // Act — switch to b, then a's answer arrives
+    run(() => renderer.update(<Surface connection={connection('b')} deps={stored} createClient={createClient} />));
+    await settle();
+    await runAsync(async () => {
+      finish?.({ ...unnamed(), jevKey: 'named' } as Awaited<ReturnType<WardenClient['nameJevKey']>>);
+      await Promise.resolve();
+    });
+    await settle();
+
+    // Assert — machine b offers the button, not busy
+    expect(button(renderer, 'Use stored key').props.disabled).toBe(false);
+    run(() => renderer.unmount());
+  });
   it('should drop an answer, or a refusal, that lands after the reader moved to another daemon', async () => {
     // Arrange
     let finish: ((value: WardenConfigView) => void) | undefined;
@@ -1604,6 +1638,67 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     run(() => renderer.root.findByProps({ 'aria-label': 'Warden on' }).props.onChange({ target: { checked: false } }));
 
     // Assert
+    expect(json(renderer)).not.toContain(`Held for your approval: ${LOOSEN}`);
+    run(() => renderer.unmount());
+  });
+
+  it('should read again after a FAILED Save even when no event came after the read it dropped', async () => {
+    // Arrange — an event starts a read (it will never answer: the Save drops it); then the Save fails
+    const harness = configChangeHarness('a');
+    let refuse: ((reason: Error) => void) | undefined;
+    let reads = 0;
+    const fresh = view(wardenConfig({ layers: { jev: false, llm: true }, accounts: [{ agent: 'claude-auto-newer' }] }));
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        createClient={async () =>
+          client({
+            config: () => {
+              reads += 1;
+              if (reads === 1) return Promise.resolve(view(wardenConfig({ layers: { jev: false, llm: true } })));
+              if (reads === 2) return new Promise<WardenConfigView>(() => undefined);
+              return Promise.resolve(fresh);
+            },
+            updateConfig: () =>
+              new Promise<WardenConfigView>((_, reject) => {
+                refuse = reject;
+              }),
+          })
+        }
+        deps={quiet({ useConfigChange: harness.useConfigChange })}
+      />,
+    );
+    await settle();
+    await harness.move(['warden']);
+    turnOff(renderer);
+    await save(renderer);
+
+    // Act
+    await runAsync(async () => {
+      refuse?.(new Error('save refused'));
+      await Promise.resolve();
+    });
+    await settle();
+
+    // Assert — the event's newer values are on the page
+    expect(json(renderer)).toContain('save refused');
+    expect(json(renderer)).toContain('claude-auto-newer');
+    run(() => renderer.unmount());
+  });
+
+  it('should keep the held reasons through the save’s own config event, and drop them with the next edit', async () => {
+    // Arrange — a held save, whose own write makes the kernel announce a change
+    const harness = configChangeHarness('a');
+    const renderer = await heldSaveOn(async () => true, harness);
+    expect(json(renderer)).toContain(`Held for your approval: ${LOOSEN}`);
+
+    // Act
+    await harness.move(['warden']);
+    await settle();
+
+    // Assert
+    expect(json(renderer)).toContain(`Held for your approval: ${LOOSEN}`);
+    run(() => renderer.root.findByProps({ 'aria-label': 'Warden on' }).props.onChange({ target: { checked: false } }));
     expect(json(renderer)).not.toContain(`Held for your approval: ${LOOSEN}`);
     run(() => renderer.unmount());
   });

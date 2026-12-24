@@ -268,6 +268,8 @@ export function WardenConfigSurface({
   // effect. It stays true after a yes, a no or a newer edit elsewhere, and goes with the next edit. No status read touches it.
   const [savedHeld, setSavedHeld] = useState(false);
   const [heldWords, setHeldWords] = useState<readonly string[]>([]);
+  // "Use stored key" is running. Reset with the connection, as saving is: a late answer of the old one never ends it.
+  const [naming, setNaming] = useState(false);
   // The daemon's own word on whether warden.yaml holds a change, from the newest status read only; `null`: not readable, so no line.
   const [pending, setPending] = useState<boolean | null>(null);
   const [loadFailure, setLoadFailure] = useState<DaemonConnection['daemonId'] | null>(null);
@@ -312,6 +314,7 @@ export function WardenConfigSurface({
     setSavedHeld(false);
     setHeldWords([]);
     eventDuringLoad.current = false;
+    setNaming(false);
     configRead.current += 1;
     setSaving(false);
     setLoadFailure(null);
@@ -375,7 +378,6 @@ export function WardenConfigSurface({
       ])
         .then(([view, speedups, runtimes]) => {
           if (generation.current !== mine || configRead.current !== read) return;
-          setHeldWords([]);
           setLoaded(current => {
             if (current === null || current.daemonId !== daemonId) return current;
             return {
@@ -414,6 +416,7 @@ export function WardenConfigSurface({
     async (state: Loaded, patch: WardenConfigPatch) => {
       const mine = generation.current;
       saveRunning.current = true;
+      let failed = false;
       configRead.current += 1;
       setSaving(true);
       setError(null);
@@ -430,6 +433,7 @@ export function WardenConfigSurface({
         setSavedHeld((answer.held ?? []).length > 0);
         setHeldWords(answer.held ?? []);
       } catch (cause) {
+        failed = true;
         if (generation.current === mine) setError(reasonOf(cause));
       } finally {
         if (generation.current === mine) {
@@ -437,7 +441,8 @@ export function WardenConfigSurface({
           setSaving(false);
           // What the daemon holds now, asked again; and a change that arrived meanwhile is read after the answer landed.
           refreshStatus();
-          if (rereadAfterSave.current) {
+          // A failed Save dropped the read that was under way (starting it did): read again whether or not an event came.
+          if (rereadAfterSave.current || failed) {
             rereadAfterSave.current = false;
             reread(state.client, state.daemonId);
           }
@@ -449,7 +454,6 @@ export function WardenConfigSurface({
 
   // "Use stored key": names the Jev key in warden.yaml. It sends nothing and reads no value; the daemon either puts the
   // line into effect (the owner) or holds it for the owner and says so in `held`, which is shown, never hidden.
-  const [naming, setNaming] = useState(false);
   const nameStoredKey = useCallback(async (state: Loaded) => {
     const mine = generation.current;
     setNaming(true);
