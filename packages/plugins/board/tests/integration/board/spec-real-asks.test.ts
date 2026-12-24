@@ -88,7 +88,13 @@ const boardView = (tellFails?: { left: number }): AsksApiV2 => {
 
 /** A topic the owner made, tasks standing at spec on it, the board's wiring over them, and its hook and feed registered with Asks. */
 const rigged = async (
-  tasks: readonly { id: TaskId; askedBy: 'person' | 'agent'; owner?: string; waitsOn?: TaskId }[],
+  tasks: readonly {
+    id: TaskId;
+    askedBy: 'person' | 'agent';
+    owner?: string;
+    waitsOn?: readonly TaskId[];
+    done?: boolean;
+  }[],
   options: { readonly dispatching?: boolean; readonly tellFails?: { left: number } } = {},
 ) => {
   const made = await topics.createTopic(
@@ -108,9 +114,9 @@ const rigged = async (
         ...(task.owner === undefined ? {} : { owner: task.owner }),
         ...(task.waitsOn === undefined
           ? {}
-          : { dependsOn: [{ task: { id: task.waitsOn }, until: 'build-after' }] as never }),
+          : { dependsOn: task.waitsOn.map(on => ({ task: { id: on }, until: 'done-after' })) as never }),
         title: `Task ${task.id}`,
-        work: { kind: 'make', stage: 'spec', triage: record, topic },
+        work: { kind: 'make', stage: task.done === true ? 'done' : 'spec', triage: record, topic },
       }),
     ),
   );
@@ -738,10 +744,11 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(told[0]?.text).toBe('The owner approved the spec of &F70 (version 1): go on with it.');
   });
 
-  test('a yes that leaves the task blocked says what it waits for: "go on" would be untrue', async () => {
+  test('a yes that leaves the task blocked names only what is still open (one dependency done long ago, one not)', async () => {
     const set = await rigged([
-      { id: id(75), askedBy: 'person', owner: 'lead-75', waitsOn: id(76) },
+      { id: id(75), askedBy: 'person', owner: 'lead-75', waitsOn: [id(80), id(76)] },
       { id: id(76), askedBy: 'person', owner: 'lead-75' },
+      { id: id(80), askedBy: 'person', owner: 'lead-75', done: true },
     ]);
     await set.wiring.service.write(id(75), { markdown: spec() }, OWNER);
     await set.reply(await set.agendaOf('board.spec:F75:v1'), 'approve');
