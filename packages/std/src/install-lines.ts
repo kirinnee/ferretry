@@ -67,10 +67,9 @@ const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
  * The commit of `scripts/release/nix-update.sh` that both lines below run: 40 lower-case hex characters, so the line runs
  * exactly the script that was walked and never a later one.
  *
- * THIS IS A STAND-IN (forty zeros) until the script has a commit that was walked on a real machine; nothing may land
- * before the real one is here. It is the one place that names the commit.
+ * It is the one place that names the commit.
  */
-export const NIX_UPDATE_SCRIPT_COMMIT = '0000000000000000000000000000000000000000';
+export const NIX_UPDATE_SCRIPT_COMMIT = 'f63dbd4802df62ddb37db2d3b1f644c2134e5621';
 
 /** The script's address at that commit, on the repository the other lines of this file already name. */
 const nixUpdateScript = (): string =>

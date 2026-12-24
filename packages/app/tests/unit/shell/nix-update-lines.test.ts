@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { nixUpdateWithCopy } from '@ferretry/std';
+import { NIX_UPDATE_SCRIPT_COMMIT, nixUpdateWithCopy } from '@ferretry/std';
 
 /**
  * NO SHOWN TEXT GIVES A BARE `nix profile upgrade`. The line that updates a Nix profile entry is one string (`nixUpdateWithCopy`,
@@ -152,4 +152,11 @@ test('the nix-profile step of the update plan stays the one exception, in a self
   const around = lines.slice(Math.max(0, at - 3), at + 1).join('\n');
   expect(around).toContain("case 'nix-profile'");
   expect(around).toContain("kind: 'self'");
+});
+
+/** The commit in the line is a real one: forty zeros (the stand-in) would hand out a line that only gives a 404. */
+test('the commit in the update line is not the stand-in of zeros', () => {
+  expect(NIX_UPDATE_SCRIPT_COMMIT).toMatch(/^[0-9a-f]{40}$/u);
+  expect(NIX_UPDATE_SCRIPT_COMMIT).not.toMatch(/^0+$/u);
+  expect(nixUpdateWithCopy('v5')).toContain(`/${NIX_UPDATE_SCRIPT_COMMIT}/scripts/release/nix-update.sh`);
 });
