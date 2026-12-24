@@ -281,17 +281,19 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
   // The page sends only the value a person typed, never the one they saw, so a typed number over a value that moved
   // elsewhere would be written blindly. A quiet answer that brings another value for a field with a typed number drops
   // THAT number and says so, as the refusal of a save does; a re-read with the same value changes nothing, and the page's
-  // own save (which sets `seen` itself) never trips it.
+  // own save never trips it: EVERY answer that lands (a read, a save's answer, the re-read after a refusal) goes through
+  // this one compare, and a save only exempts the fields it sent, from the moment it starts until its answer or refusal is in.
   const seen = useRef<SecuritySettingsView | undefined>(undefined);
+  const out = useRef<readonly SecuritySettingField[]>([]);
   const draftsNow = useRef(drafts);
   draftsNow.current = drafts;
   const answered = useCallback((answer: { readonly view: SecuritySettingsView }) => {
     const before = seen.current;
     seen.current = answer.view;
     if (before === undefined) return;
-    const changedElsewhere = (Object.keys(answer.view.settings) as SecuritySettingField[]).some(
-      field => before.settings[field] !== answer.view.settings[field],
-    );
+    const differs = (field: SecuritySettingField): boolean =>
+      !out.current.includes(field) && before.settings[field] !== answer.view.settings[field];
+    const changedElsewhere = (Object.keys(answer.view.settings) as SecuritySettingField[]).some(differs);
     if (changedElsewhere) {
       // What the last save said ("now on") is about a value that has since changed.
       setSwitchStatus(null);
@@ -299,7 +301,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       setSaved(false);
     }
     const moved = (Object.keys(draftsNow.current) as NumericSecuritySetting[]).filter(
-      field => draftsNow.current[field] !== undefined && before.settings[field] !== answer.view.settings[field],
+      field => draftsNow.current[field] !== undefined && differs(field),
     );
     if (moved.length === 0) return;
     setDrafts(current =>
@@ -352,6 +354,12 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     from: 'switch' | 'form',
   ): Promise<void> => {
     const ticket = begin();
+    out.current = [...out.current, ...fields];
+    const release = (): void => {
+      const rest = [...out.current];
+      for (const field of fields) rest.splice(rest.indexOf(field), 1);
+      out.current = rest;
+    };
     setBusy(true);
     setSwitchStatus(null);
     setFormFailure(null);
@@ -359,7 +367,8 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     setSaved(false);
     try {
       const change = await changeSecuritySettings(client, patch);
-      seen.current = change.view;
+      answered({ view: change.view });
+      release();
       commit(ticket, { client, view: change.view });
       setDrafts(current =>
         Object.fromEntries(Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField))),
@@ -382,6 +391,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       else setNotice(sentence);
       if (from === 'form') setSaved(true);
     } catch (reason) {
+      release();
       const field = fields[0] ?? 'unlockOnOpen';
       const asked = (patch as Readonly<Record<string, string | number | boolean>>)[field];
       const sentence = securityFailureSentence(reason, view.widenCommand, { field, value: asked ?? '' });
@@ -392,7 +402,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
         const again = begin();
         await fetchSecuritySettings(client).then(
           fresh => {
-            seen.current = fresh;
+            answered({ view: fresh });
             commit(again, { client, view: fresh }, false);
             setDrafts(current =>
               Object.fromEntries(

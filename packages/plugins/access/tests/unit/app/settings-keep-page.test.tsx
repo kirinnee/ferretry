@@ -6,6 +6,7 @@ import {
   CAPABILITY_NAMES,
   type CapabilityGrants,
   type CapabilityName,
+  SETTING_MOVED_CODE,
   SETTING_MOVED_SENTENCE,
 } from '@ferretry/core-gate/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -697,6 +698,69 @@ describe('Security limits: a typed number over a value that moved elsewhere', ()
     expect(shown.container.textContent ?? '').not.toContain(SETTING_MOVED_SENTENCE);
     await shown.unmount();
   });
+
+  it('a switch’s own answer that already carries another moved limit drops that typed number with the sentence; a second typed number stays', async () => {
+    const shown = await open(SECURITY);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    await typed(shown.container, 'deviceKeyRotationDays', '10');
+    const after = settingsWith({ idleExpiryDays: 1, stepUpOnActions: true } as unknown as Record<string, number>);
+    world.answers = {
+      ...SECURITY.first,
+      'PATCH /v1/security': now({ view: after, devicesExpiring: 0 }),
+      'GET /v1/security': now(after),
+    };
+    await interact(async () => switchOf(shown.container, '[data-security-switch="stepUpOnActions"]').click());
+    await settleUntil(
+      () => (shown.container.textContent ?? '').includes(SETTING_MOVED_SENTENCE),
+      'the moved-setting sentence',
+      runAsync,
+    );
+    expect(input(shown.container, 'idleExpiryDays').value, 'the typed 4 is gone, the machine says 1').toBe('1');
+    expect(input(shown.container, 'deviceKeyRotationDays').value, 'the second typed number stays').toBe('10');
+    expect(sent().length, 'only the switch was sent, never the 4').toBe(1);
+    await shown.unmount();
+  });
+
+  it('a switch refused because the setting moved: the re-read drops a typed number over another moved limit, with the sentence', async () => {
+    const shown = await open(SECURITY);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    await typed(shown.container, 'deviceKeyRotationDays', '10');
+    world.answers = {
+      ...SECURITY.first,
+      'PATCH /v1/security': failing(new DaemonCallError(409, SETTING_MOVED_CODE, SETTING_MOVED_SENTENCE)),
+      'GET /v1/security': now(settingsWith({ idleExpiryDays: 1 })),
+    };
+    await interact(async () => switchOf(shown.container, '[data-security-switch="stepUpOnActions"]').click());
+    await settleUntil(
+      () => input(shown.container, 'idleExpiryDays').value === '1',
+      'the moved limit to show',
+      runAsync,
+    );
+    expect(shown.container.textContent ?? '').toContain(SETTING_MOVED_SENTENCE);
+    expect(input(shown.container, 'deviceKeyRotationDays').value).toBe('10');
+    await shown.unmount();
+  });
+
+  it('a read that answers first with the value the save is putting there does not trip the sentence while the save is out', async () => {
+    const shown = await open(SECURITY);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    const saved = settingsWith({ idleExpiryDays: 4 });
+    const patch = holdAll({ 'PATCH /v1/security': now({ view: saved, devicesExpiring: 0 }) });
+    world.answers = { ...SECURITY.first, ...patch.answers, 'GET /v1/security': now(saved) };
+    const save = shown.container.querySelector('[data-security-save="form"]') as HTMLElement;
+    await interact(async () => save.click());
+    await settleUntil(() => sent().length === 1, 'the save to be sent', runAsync);
+    await again();
+    await turns();
+    expect(shown.container.textContent ?? '', 'the read said 4 while the save was out').not.toContain(
+      SETTING_MOVED_SENTENCE,
+    );
+    patch.release();
+    await turns();
+    expect(shown.container.textContent ?? '', 'nor when the save answers').not.toContain(SETTING_MOVED_SENTENCE);
+    expect(input(shown.container, 'idleExpiryDays').value).toBe('4');
+    await shown.unmount();
+  });
 });
 
 interface SaveCase {
@@ -725,10 +789,10 @@ const grantsAt = (fleet: boolean, terminal: boolean) => ({
 });
 const rights = (container: HTMLElement) =>
   ['fleet.use', 'terminal.use'].map(axis => attrs(container, `[data-grant-axis="${axis}"]`, 'data-checked')).join(',');
-const switchOf = (container: HTMLElement, selector: string): HTMLElement => {
+function switchOf(container: HTMLElement, selector: string): HTMLElement {
   const node = container.querySelector(selector) as HTMLElement;
   return (node.matches('[role="switch"]') ? node : node.querySelector('[role="switch"]')) as HTMLElement;
-};
+}
 const ON = { ...SETTINGS, settings: { ...SETTINGS.settings, stepUpOnActions: true } };
 const stepUp = (container: HTMLElement) => attrs(container, '[data-security-switch="stepUpOnActions"]', 'data-checked');
 
