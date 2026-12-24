@@ -23,6 +23,8 @@ const THIS_MACHINE_NAME = 'This machine';
 
 /** How soon a change is read again: quick enough to feel live, slow enough that a burst is one read. */
 const REFRESH_MIN_MS = 1_000;
+/** A connection that drops and returns several times in a row tells the open page ONCE, a moment after the last return. */
+const BACK_COALESCE_MS = 250;
 
 export interface AgendaRuntime {
   readonly client: AgendaCall;
@@ -75,6 +77,14 @@ export const createAgendaRuntime = (
   let wasLive = client.feed?.isLive() ?? false;
   let everLive = wasLive;
   const backListeners = new Set<() => void>();
+  let backTimer: ReturnType<typeof setTimeout> | undefined;
+  const notifyBack = (): void => {
+    if (backTimer !== undefined) return;
+    backTimer = setTimeout(() => {
+      backTimer = undefined;
+      for (const listener of [...backListeners]) listener();
+    }, BACK_COALESCE_MS);
+  };
   const feed = client.feed?.subscribeLive(live => {
     const reopened = live && !wasLive;
     const wasAway = everLive;
@@ -82,7 +92,7 @@ export const createAgendaRuntime = (
     if (reopened) (everLive ? refresh : again)();
     everLive ||= live;
     // The page that is open learns it only when this was a RETURN: the first coming live is the page opening.
-    if (reopened && wasAway) for (const listener of [...backListeners]) listener();
+    if (reopened && wasAway) notifyBack();
   });
   return {
     onBack: listener => {
@@ -91,6 +101,8 @@ export const createAgendaRuntime = (
     },
     dispose: () => {
       backListeners.clear();
+      if (backTimer !== undefined) clearTimeout(backTimer);
+      backTimer = undefined;
       feed?.();
       for (const off of transport.splice(0)) off?.();
       read.stop();

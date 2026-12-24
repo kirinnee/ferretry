@@ -65,6 +65,19 @@ const answeredElsewhere = (table: ReturnType<typeof tableOf>, bumpVersion: boole
   daemon.agendas.A9 = agendaOf('answered');
   daemon.pages = { '': page([]) };
 };
+/** The open page is told a moment after the last return: wait for it in real time, then let the reads finish. */
+const afterTheReturn = async (): Promise<void> => {
+  await interact(() => new Promise(resolve => setTimeout(resolve, 450)));
+  await spin(30);
+};
+const reads = (table: ReturnType<typeof tableOf>, since: number): { ask: number; round: number } => {
+  const routes = table.world.daemon.asked.slice(since).map(each => each.route);
+  return {
+    ask: routes.filter(route => route === 'GET /v1/agenda/asks/:ask').length,
+    round: routes.filter(route => route === 'GET /v1/agendas/:id').length,
+  };
+};
+
 /** The same machine with an event stream that can go away and come back, as the shell's feed does. */
 const withFeed = (table: ReturnType<typeof tableOf>) => {
   let live = true;
@@ -128,7 +141,7 @@ describe('an agenda item answered elsewhere while this device was offline', () =
       go(false);
       answeredElsewhere(table, bump);
       go(true);
-      await spin(30);
+      await afterTheReturn();
       expect(offersTheForm(root), root.textContent?.slice(0, 120) ?? '').toBe(false);
     });
   }
@@ -147,8 +160,35 @@ describe('an agenda item answered elsewhere while this device was offline', () =
     expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 1 answered');
     go(false);
     go(true);
-    await spin(30);
+    await afterTheReturn();
     expect(offersTheForm(root)).toBe(true);
     expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 1 answered');
+  });
+
+  it('one return after a long absence is ONE read of the ask and ONE of its round', async () => {
+    const table = setup(false);
+    const { runtime, go } = withFeed(table);
+    await open(runtime);
+    go(false);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 300)));
+    const since = table.world.daemon.asked.length;
+    go(true);
+    await afterTheReturn();
+    expect(reads(table, since)).toEqual({ ask: 1, round: 1 });
+  });
+
+  it('two quick drops in a row do not start a pile of reads: still one of each', async () => {
+    const table = setup(false);
+    const { runtime, go } = withFeed(table);
+    await open(runtime);
+    const since = table.world.daemon.asked.length;
+    go(false);
+    go(true);
+    go(false);
+    go(true);
+    go(false);
+    go(true);
+    await afterTheReturn();
+    expect(reads(table, since)).toEqual({ ask: 1, round: 1 });
   });
 });
