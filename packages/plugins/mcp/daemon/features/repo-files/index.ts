@@ -74,6 +74,7 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
     asks: new AsksRepoFiles(() => deps.asks),
     redact: maskedText(kernel.redaction),
     now: () => new Date(kernel.clock.nowMs()).toISOString(),
+    log: line => kernel.log.warn(line),
     retry: {
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms), kernel.lifecycle.signal).catch(() => undefined),
       nowMs: () => kernel.clock.nowMs(),

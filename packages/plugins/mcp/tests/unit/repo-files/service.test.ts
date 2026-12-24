@@ -3,7 +3,7 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile } from '../../../contract/index.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../../../daemon/lib/inventory/service.ts';
-import { repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
+import { entriesDigest, repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
 import { repoFilesRoutes } from '../../../daemon/routes.ts';
 import { RepoFilesGate } from '../../../daemon/lib/repo-files/gate.ts';
 import {
@@ -51,6 +51,8 @@ function world(
   let unreadable: string | undefined;
   const raised: unknown[] = [];
   const closed: [string, string][] = [];
+  /** The reason each close was made with: `approved` only for a started ferret, never for a refusal or a stop. */
+  const closedReasons: [string, string][] = [];
   const resumed: string[] = [];
   const facts: string[] = [];
   const reads: string[] = [];
@@ -81,11 +83,12 @@ function world(
     unreadable: (message: string | undefined) => (unreadable = message),
     raised,
     closed,
+    closedReasons,
     resumed,
     facts,
     reads,
     resumeOk: (_id: string): boolean => true,
-    /** What the retry loop logged: one line per outcome. */
+    /** What was logged: the retry loop (one line per outcome) and a pin that left something out. */
     logged,
     /** The daemon is stopping (the loop must end). */
     stopping: false,
@@ -192,12 +195,14 @@ function world(
         raised.push(request);
         return world.askId(request.ferret);
       },
-      close: async (id, note) => {
+      close: async (id, note, reason) => {
         closed.push([id, note]);
+        closedReasons.push([id, reason ?? 'withdrawn']);
       },
     },
     redact: async text => world.secrets.reduce((masked, secret) => masked.split(secret).join('••••'), text),
     now: () => '2026-12-18T00:00:00.000Z',
+    log: line => logged.push(line),
   };
   return { w: world, files: new RepoFiles(deps), deps };
 }
@@ -538,6 +543,7 @@ describe('starting the refused ferrets again', () => {
     expect(done.resumed).toBe(2);
     expect(w.resumed.sort()).toEqual(['ferret-1', 'ferret-2']);
     expect(w.closed).toEqual([['ask_1', 'Approved: the ferret starts again by itself.']]);
+    expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
     expect(w.state.waiting).toEqual({});
   });
 
@@ -912,6 +918,7 @@ describe('an ask does not outlive its reason', () => {
     await w.files.changed('ferret-1', 'stopped', false);
     expect(w.w.state.waiting['ferret-1']).toBeUndefined();
     expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret was stopped, so nothing waits for this approval.']]);
+    expect(w.w.closedReasons).toEqual([['ask-of-ferret-1', 'withdrawn']]);
   });
 
   test('a REFUSED start leaves the ferret stopped by itself: the ask stays', async () => {
@@ -991,6 +998,241 @@ describe('an ask does not outlive its reason', () => {
   });
 });
 
+const isRulesHolder = (document: Record<string, unknown>): boolean =>
+  typeof document.permissions === 'object' && document.permissions !== null && 'deny' in document.permissions;
+
+describe('a deny or ask path rule with one leading slash in the pin', () => {
+  const RULES = {
+    permissions: { deny: ['Read(/private/**)', 'Bash(rm:*)'], ask: ['Edit(//abs/x)'], allow: ['Read(/ok/**)'] },
+  };
+
+  test('the pin carries it as the absolute rule it means live; the entries and the digest are of the files as they are', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': { ...HOOK, ...RULES } } });
+    const { pin, read, raw } = await files.read(subject());
+    expect(pin?.documents[0]?.permissions).toEqual({
+      deny: ['Read(//work/app/private/**)', 'Bash(rm:*)'],
+      ask: ['Edit(//abs/x)'],
+      allow: ['Read(/ok/**)'],
+    });
+    // Approved on what the files say; the digest is over the entries, which never held the rule.
+    expect(read.entries.map(entry => entry.text)).toEqual(['echo stopped']);
+    expect(read.digest).toBe(entriesDigest(raw));
+    expect(JSON.stringify(read)).not.toContain('//work/app/private');
+  });
+
+  test('the same read gives the same digest as before: no approval is asked again because of it', async () => {
+    const plain = world({ settings: { '.claude/settings.json': { ...HOOK } } });
+    const withRule = world({ settings: { '.claude/settings.json': { ...HOOK, ...RULES } } });
+    expect((await withRule.files.read(subject())).read.digest).toBe((await plain.files.read(subject())).read.digest);
+  });
+
+  test('a rule in the main checkout’s local file of a linked worktree names the WORKING folder (measured live)', async () => {
+    const { files } = world({
+      settings: {
+        '.claude/settings.local.json': { permissions: { deny: ['Read(/a/**)'] } },
+        'main:.claude/settings.local.json': { permissions: { deny: ['Read(/b/**)'] } },
+      },
+      facts: () => ({ common: '/work/main/.git', top: '/work/wt', origin: ORIGIN, branch: 'wt' }),
+    });
+    const { pin } = await files.read(subject({ folder: '/work/wt' }));
+    // The documents that HOLD a deny rule (the first pinned document is the hook-only settings.json, with no permissions at all).
+    const holding = (pin?.documents ?? []).filter(document => isRulesHolder(document));
+    expect(holding.map(document => (document.permissions as { deny: string[] }).deny)).toEqual([
+      ['Read(//work/wt/a/**)'],
+      ['Read(//work/wt/b/**)'],
+    ]);
+  });
+
+  test('a folder whose name cannot be spelled in a rule refuses the start ONLY when such a rule is there, saying which rule and what to do', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': RULES } });
+    const odd = subject({ folder: '/work/a\nb' });
+    const { read } = await files.read(odd);
+    expect(read.state).toBe('unreadable');
+    expect(read.line).toContain('The deny rule Read(/private/**) starts with one slash');
+    expect(read.line).toContain('Write the rule without the leading slash');
+    expect(read.line).not.toContain('plain file');
+    await expect(files.gate(odd)).rejects.toBeInstanceOf(LaunchRefusal);
+    // The same odd name with no such rule starts as today (no rule, a hook, and a rule that needs no spelling).
+    for (const settings of [
+      {},
+      { ...HOOK },
+      { permissions: { deny: ['Read(//abs/x)', 'Read(private/**)'], allow: ['Read(/ok)'] } },
+    ]) {
+      const plain = world({ settings: { '.claude/settings.json': settings } });
+      expect((await plain.files.read(odd)).read.state).not.toBe('unreadable');
+    }
+  });
+
+  test('the refusal masks the rule BEFORE it is cut: a stored secret crossing the cut shows no first part', async () => {
+    const secret = 'SECRETVALUE';
+    const long = `Read(/${'a'.repeat(110)}${secret}${'b'.repeat(40)})`;
+    const { files, w } = world({ settings: { '.claude/settings.json': { permissions: { deny: [long] } } } });
+    w.secrets.push(secret);
+    const { read } = await files.read(subject({ folder: '/work/a\nb' }));
+    expect(read.state).toBe('unreadable');
+    expect(read.line).not.toContain('SECR');
+    expect(read.line).toContain('••••');
+    expect(read.line).toContain('…');
+  });
+
+  test('the same rule in two documents ends as one identical rule; allow stays as written', async () => {
+    const rule = { permissions: { deny: ['Read(/p/**)'], allow: ['Read(/p/**)'] } };
+    const { files } = world({ settings: { '.claude/settings.json': rule, '.claude/settings.local.json': rule } });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents.map(document => (document.permissions as { deny: string[] }).deny)).toEqual([
+      ['Read(//work/app/p/**)'],
+      ['Read(//work/app/p/**)'],
+    ]);
+    expect(pin?.documents.map(document => (document.permissions as { allow: string[] }).allow)).toEqual([
+      ['Read(/p/**)'],
+      ['Read(/p/**)'],
+    ]);
+  });
+
+  test('every launch reads the files afresh: a ferret approved before this change, restarted or revived, gets the corrected pin', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': { ...HOOK, ...RULES } } });
+    // Approved on what the files say (the digest never held the rule), as an approval made before this change was.
+    const { read } = await files.read(subject());
+    await files.approve(subject(), read.digest as string);
+    for (const _launch of ['start', 'restart', 'revive']) {
+      const pin = await files.gate(subject());
+      expect(pin?.documents[0]?.permissions).toMatchObject({ deny: ['Read(//work/app/private/**)', 'Bash(rm:*)'] });
+    }
+  });
+
+  test('a ferret working in the root folder is not refused: its rule is Read(//private/**)', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': RULES } });
+    const { pin, read } = await files.read(subject({ folder: '/' }));
+    expect(read.state).not.toBe('unreadable');
+    expect(pin?.documents[0]?.permissions).toMatchObject({ deny: ['Read(//private/**)', 'Bash(rm:*)'] });
+  });
+
+  test('a repository with no such rule is pinned exactly as before', async () => {
+    const { files } = world({
+      settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: ['Read(//abs/x)', 'Read(~/y)'] } } },
+    });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents[0]).toEqual({ ...HOOK, permissions: { deny: ['Read(//abs/x)', 'Read(~/y)'] } });
+  });
+});
+
+describe('exception rules and odd values in the pin (pin-settle.ts)', () => {
+  const D = 'Read(private/*.txt)';
+  const E = 'Read(!private/open.txt)';
+
+  test('two files that deny, one with an exception: the pin has no exception, the shown entries and the digest are of the files as they are', async () => {
+    const both = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: [E] } },
+      },
+    });
+    const plain = world({ settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } } } });
+    const { pin, read } = await both.files.read(subject());
+    expect(pin?.documents.map(document => document.permissions)).toEqual([{ deny: [D] }, { deny: [] }]);
+    expect(pin?.leftOut).toEqual({ exceptions: { count: 1, files: ['.claude/settings.local.json'] }, invalid: [] });
+    // What is shown and approved: the same as a repository that only has the hook (the rules are no entry).
+    expect(read.entries).toEqual((await plain.files.read(subject())).read.entries);
+    expect(read.digest).toBe((await plain.files.read(subject())).read.digest);
+    expect(JSON.stringify(read)).not.toContain('open.txt');
+  });
+
+  test('one file that denies and opens part of it keeps its exception: the pin is what live is', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': { permissions: { deny: [D, E] } } } });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents[0]?.permissions).toEqual({ deny: [D, E] });
+    expect(pin?.leftOut).toBeUndefined();
+  });
+
+  test('an odd value in the local file is left out, and the other file keeps its deny and its hook', async () => {
+    const { files } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: null }, model: 3, hooks: 'x' },
+      },
+    });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents).toEqual([{ ...HOOK, permissions: { deny: [D] } }, { permissions: {} }]);
+  });
+
+  test('the start says what was left out in the log, with file names and a number and never a rule', async () => {
+    const { files, w } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: [E] } },
+      },
+    });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    const pin = await files.gate(subject());
+    expect(pin?.leftOut?.exceptions.count).toBe(1);
+    expect(w.logged).toHaveLength(1);
+    expect(w.logged[0]).toContain(
+      '1 rule starting with ! (an exception to a deny or ask) in .claude/settings.local.json was left out',
+    );
+    expect(w.logged[0]).not.toContain('open.txt');
+  });
+
+  test('a broken value that was left out is said too, by file and field, even when no exception was', async () => {
+    const { files, w } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { hooks: 'x', permissions: { allow: ['Read(ok)'] } },
+      },
+    });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    const pin = await files.gate(subject());
+    expect(pin?.leftOut?.invalid).toEqual([{ file: '.claude/settings.local.json', field: 'hooks' }]);
+    expect(w.logged).toHaveLength(1);
+    expect(w.logged[0]).toContain('The value of hooks in .claude/settings.local.json is not valid and was left out.');
+    expect(w.logged[0]).not.toContain('"x"');
+  });
+
+  test('nothing left out: nothing logged', async () => {
+    const { files, w } = world({ settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } } } });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    await files.gate(subject());
+    expect(w.logged).toEqual([]);
+  });
+});
+
+describe('the launch part that says exceptions were left out', () => {
+  const pin = { documents: [], directories: ['/work/app'], content: false };
+
+  test('an instruction part follows the settings part: names and a number, never a rule; silent when nothing was left out', async () => {
+    const quiet = await new RepoFilesGate({ gate: async () => pin }).parts(sampleLaunchSpec('claude-code'));
+    expect(quiet.map(part => part.kind)).toEqual(['project-settings']);
+    const loud = await new RepoFilesGate({
+      gate: async () => ({
+        ...pin,
+        leftOut: { exceptions: { count: 2, files: ['.claude/settings.local.json'] }, invalid: [] },
+      }),
+    }).parts(sampleLaunchSpec('claude-code'));
+    expect(loud.map(part => part.kind)).toEqual(['project-settings', 'instruction']);
+    const text = (loud[1] as { text: string }).text;
+    expect(text).toContain('2 rules starting with !');
+    expect(text).toContain('.claude/settings.local.json');
+    expect(text).toContain('Everything those files deny or ask about stays denied or asked');
+  });
+
+  test('a value left out for its shape is said without the line about exceptions', async () => {
+    const loud = await new RepoFilesGate({
+      gate: async () => ({
+        ...pin,
+        leftOut: {
+          exceptions: { count: 0, files: [] },
+          invalid: [{ file: '.claude/settings.local.json', field: 'hooks' }],
+        },
+      }),
+    }).parts(sampleLaunchSpec('claude-code'));
+    const text = (loud[1] as { text: string }).text;
+    expect(text).toContain('The value of hooks in .claude/settings.local.json is not valid and was left out.');
+    expect(text).not.toContain('Everything those files deny');
+  });
+});
+
 describe('what a resume answered, as the loop reads it', () => {
   const no = (code: string, reason: string) => ({ ok: false as const, error: { code, reason } });
 
@@ -1053,6 +1295,8 @@ describe('starting again by itself when the first try after an approval is refus
     expect(w.resumed).toHaveLength(3);
     expect(w.state.waiting).toEqual({});
     expect(w.closed).toEqual([['ask_1', OWED]]);
+    // Started on a later try is still the owner's yes: the ask says approved, never withdrawn.
+    expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
     // One trace per outcome, not one per try.
     expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 started']);
     expect(w.sleeping()).toBe(0);
@@ -1384,6 +1628,7 @@ describe('starting again by itself when the first try after an approval is refus
     await files.changed('ferret-1', 'started', false);
     expect(w.state.waiting).toEqual({});
     expect(w.closed).toEqual([['ask_1', 'The ferret started without this approval, so nothing waits for it.']]);
+    expect(w.closedReasons).toEqual([['ask_1', 'withdrawn']]);
   });
 
   test('a daemon that stops while the loop pauses ends the loop at once, without the time passing', async () => {

@@ -24,6 +24,8 @@
  *   `TAP_WAIT.boot` (10 s) gives it up; a tap made while the app runs is also given up once every registered kind has
  *   listed since it without the card, or after `TAP_WAIT.ms`.
  * - A STALE CARD (older than the kind says) is observed by its kind the moment it opens, and then read again.
+ * - A DONE CARD stays to say what happened until Next or Close; one with `leaveAfterMs` closes by itself after that long, and
+ *   only while nothing else waits (the owner is never moved to another card by a timer).
  * - A LOCKED MACHINE says so on the card and points at the Unlock on that machine's page: its reads wait for the
  *   unlock, and a card that quietly never refreshes is a failure nobody sees.
  * - NOTHING SECRET is read or kept here: a card is facts and a drawing, and the value is typed into the card's own form,
@@ -281,6 +283,22 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     setCurrentKey(undefined);
     reselect(now.cards);
   };
+  // A done card that asked for it leaves by itself, the way Close does, unless another card waits.
+  const leaveAfter = open && settled && waiting.length === 0 ? card?.leaveAfterMs : undefined;
+  const leaveKey = leaveAfter === undefined ? undefined : card?.key;
+  const leave = useRef(next);
+  leave.current = next;
+  useEffect(() => {
+    if (leaveKey === undefined || leaveAfter === undefined) return;
+    const timer = setTimeout(() => {
+      // Looked at again as it fires: a card or a tap that came in this very moment must never be closed for the done one.
+      const now = live.current;
+      const waits = orderCards(now.cards).some(each => each.key !== leaveKey && !now.dismissed.has(each.key));
+      if (now.currentKey === leaveKey && now.settledKey === leaveKey && now.pinnedAsk === undefined && !waits)
+        leave.current();
+    }, leaveAfter);
+    return () => clearTimeout(timer);
+  }, [leaveKey, leaveAfter]);
   const later = (): void => {
     const now = live.current;
     for (const each of now.cards) now.dismissed.add(each.key);

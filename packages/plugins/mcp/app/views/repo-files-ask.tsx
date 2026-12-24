@@ -143,9 +143,7 @@ export function RepoFilesAskView({
           list.
         </p>
       ) : null}
-      <p className="m-0 break-words text-meta text-warn" data-repo-files-line="">
-        {read.line}
-      </p>
+      {/* The ask's own text above this card already says what waits and why; saying it again here would read twice. */}
       <RepoFilesReview read={read} />
       {failure === undefined ? null : <PlainFailureText failure={failure} spot="repo-files" />}
       <p className="m-0 text-meta text-muted" data-repo-files-declined="">
@@ -163,7 +161,7 @@ export function RepoFilesAskView({
             type="button"
             variant="primary"
           >
-            {repoFilesApproveLabel(read.entries.length)}
+            {repoFilesApproveLabel(read.entries)}
           </Button>
         </div>
       ) : (
