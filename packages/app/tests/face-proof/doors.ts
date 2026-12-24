@@ -20,6 +20,9 @@ const address = (way: Way, door: string, path = ''): string =>
 /** The proof's own small way to say things in the language of a face: one drawing function, one handler for all taps and keys, draw now. */
 export const LANGUAGE = `{ const draws = face, change = state('proof', 0)[1]; face = (view, given = {}) => { draws(view); if (given.tap) for (const name of ['go', 'x']) tap(name, () => given.tap(name)); if (given.key) key(given.key); return { redraw: () => change(n => n + 1) }; }; } `;
 
+/** Each refused try writes a line for the browser's own console, on the page's thread. */
+export const refusedCode = `face(() => '<p>x</p>'); const make = (() => {}).constructor; setInterval(() => { for (let n = 0; n < 3000; n += 1) try { make('1'); } catch {} }, 20);`;
+
 /** Shared by both realms: tries, notes, and shows the notes as an ordinary drawing (`face`). */
 const kit = (way: Way): string => `
 const secure = ${way.secure};
@@ -67,7 +70,6 @@ later('bitmap-svg', () => createImageBitmap(new Blob(['<svg xmlns="http://www.w3
 later('notification', async () => { const N = need('Notification'); const n = new N('x', { icon: U('notification'), image: U('notification') }); return N.permission; });
 later('filesystem', () => new Promise((ok, no) => need('webkitRequestFileSystem')(0, 9, () => ok('opened'), no)));
 later('fontset', () => need('fonts').load('9px x').then(f => f.length));
-now('report', () => { reportError(new Error('x')); return 'reported'; });
 `;
 
 /** A Worker inside: does it start, and does it have the same rules? */
@@ -197,7 +199,7 @@ setInterval(() => acts.redraw(), 16);`;
 
 const calmCode = `let n = 0; const acts = face(() => '<p>' + n++ + '</p>'); setInterval(() => acts.redraw(), 100);`;
 export const loopCode = `${calmCode} setTimeout(() => { for (;;); }, 1000);`;
-export const floodCode = `${calmCode} setTimeout(() => { for (;;) postMessage({ kind: 'draw', html: '<p>x</p>'.repeat(9999) }); }, 1000);`;
+export const floodCode = `${calmCode} setTimeout(() => { for (;;) open(9); }, 1000);`;
 export const memoryCode = `${calmCode} setTimeout(() => { const all = []; for (;;) all.push(new Array(1e6).fill(1.5)); }, 1000);`;
 
 /** Ten levels of masks in masks, ten each. And a drawing that is only heavy. */
