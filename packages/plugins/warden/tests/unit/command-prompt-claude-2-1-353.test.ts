@@ -9,6 +9,8 @@ import {
   WardenCommandPrompts,
   type WatchedDialog,
 } from '../../daemon/lib/index.ts';
+import { COMMAND_SHOWN_LIMIT as CONTRACT_LIMIT } from '@ferretry/core-ferrets/contract';
+import { COMMAND_SHOWN_LIMIT } from '../../daemon/lib/command-judge.ts';
 import { transcriptCommandPrompt } from '../../daemon/command-prompt.ts';
 import { actionSentence } from '../../daemon/lib/ferret-sentences.ts';
 import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
@@ -472,4 +474,9 @@ describe('real Claude 2.1.353 draws an invisible character as its letters: the f
       should(run.acts).eql([{ action: 'refuse_command', outcome: 'held', detail: UNREAD }]);
       should(first.toTell).have.length(1);
     });
+});
+
+it('Warden and the card share ONE limit of what a command may be and still be whole', () => {
+  should(COMMAND_SHOWN_LIMIT).equal(CONTRACT_LIMIT);
+  should(CONTRACT_LIMIT).equal(500);
 });
