@@ -27,7 +27,7 @@ import { checkConfigText, countProblems, MAX_CONFIG_ISSUES, moreIssues } from '.
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
 import { hiddenCountWords, shownConfigText, WITHHELD_WORDS } from './shown-text.ts';
-import { type HeldRequests, heldSentence } from './held-requests.ts';
+import { type HeldRequests, safeSentence } from './held-requests.ts';
 import type { ConfigStatus } from './service.ts';
 
 /** What the agent's door reads. */
@@ -311,8 +311,9 @@ export function configStatusView(sources: AgentConfigSources): {
       path: held.path,
       etag: held.etag,
       removal: held.removal,
-      // The same filter the Request's text goes through: bounded lines, and nothing that looks like a credential.
-      changes: held.sentences.map(heldSentence),
+      // The page that carries Allow draws these: the same safety filter as the Request's text (nothing that looks like a credential),
+      // but WHOLE, never cut.
+      changes: held.sentences.map(safeSentence),
       ...sources.held?.about(held),
     })),
     checkedAt: sources.now(),

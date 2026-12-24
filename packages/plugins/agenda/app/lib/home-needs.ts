@@ -180,7 +180,13 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         !(options.loginsDraws && isEndedLogin(row)) &&
         (row.type === 'notice' || groupOf(row) === 'needs-you'),
     )
-    .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+    // Questions first, notices after (a notice asks nothing); newest first inside each.
+    .sort(
+      (a, b) =>
+        Number(a.type === 'notice') - Number(b.type === 'notice') ||
+        b.at.localeCompare(a.at) ||
+        a.id.localeCompare(b.id),
+    );
   const shown: HomeNeedLine[] = own.slice(0, HOME_NEEDS_CAP).map(row => ({
     key: `machine:${row.id}`,
     tone: row.type === 'notice' ? 'quiet' : 'accent',

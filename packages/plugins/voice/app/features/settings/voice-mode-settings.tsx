@@ -33,6 +33,7 @@ import {
 } from './voice-engine-api.ts';
 import { useInstallPoll } from './use-install-poll.ts';
 import { useEngineFileWatch } from './use-engine-file-watch.ts';
+import { NO_ANSWER_WORDS, TalkPointer, VOICE_READ_WAIT_MS, VoiceModeUnread } from './voice-mode-unread.tsx';
 import './voice-settings.css';
 
 /** Megabytes as people count them (1,000,000 bytes), the way the download size is quoted. */
@@ -86,17 +87,6 @@ interface VoiceModePanelProps {
   readonly client: VoiceEngineClient | null;
   readonly connection: DaemonConnection;
   readonly createClient: SpeedupClientFactory;
-}
-
-/** The one pointer to where voice mode starts: the Talk button under any chat's message box. */
-function TalkPointer() {
-  return (
-    <li className="fy-vs-body">
-      <p className="fy-vs-note text-fg" data-voice-talk-pointer="">
-        Start voice mode with the Talk button under any chat's message box.
-      </p>
-    </li>
-  );
 }
 
 function VoiceModePanel({
@@ -268,8 +258,17 @@ export function VoiceModeSettings({
   createClient: injected,
   talk,
   hear,
+  readWaitMs = VOICE_READ_WAIT_MS,
+  away = false,
+  backSignal = 0,
 }: {
   readonly connection: DaemonConnection;
+  /** How long the first read may take before the page says the machine did not answer (a suite shortens it). */
+  readonly readWaitMs?: number | undefined;
+  /** The machine is away (the page's own line says so): no loader turns, no wait runs out, and no Try again stands beside that line's way out. */
+  readonly away?: boolean | undefined;
+  /** Goes up on each step from away to back: what was read stays and is read again behind it; nothing read yet starts over. */
+  readonly backSignal?: number | undefined;
   readonly createClient?: VoiceEngineClientFactory | undefined;
   /** A suite's own socket and microphone for Talk to test; the page uses the shell's client and the real microphone. */
   readonly talk?: Pick<TalkToTestProps, 'client' | 'createMic' | 'limitMs'> | undefined;
@@ -282,27 +281,51 @@ export function VoiceModeSettings({
   const [view, setView] = useState<VoiceEngineView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const reply = useReplyVoice(client);
   const source = useReplyVoiceSource(client);
+  const awayNow = useRef(away);
+  awayNow.current = away;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is only the key of Try again: a new number reads the machine once more.
   useEffect(() => {
     let current = true;
     setClient(null);
     setView(null);
+    setError(null);
+    // A machine that is away never answers: the wait ends in a sentence and a way to ask again, never in a wheel that turns for ever.
+    const giveUp = setTimeout(() => {
+      if (current && !awayNow.current) setError(NO_ANSWER_WORDS);
+    }, readWaitMs);
     void createClient(connection)
       .then(async next => {
         const read = await readVoiceEngine(next);
         if (!current) return;
+        clearTimeout(giveUp);
         setClient(next);
         setView(read);
+        setError(now => (now === NO_ANSWER_WORDS ? null : now));
       })
       .catch(cause => {
-        if (current) setError(`This browser could not read the speech engine: ${reason(cause)}`);
+        if (!current) return;
+        clearTimeout(giveUp);
+        setError(`This browser could not read the speech engine: ${reason(cause)}`);
       });
     return () => {
       current = false;
+      clearTimeout(giveUp);
     };
-  }, [connection, createClient]);
+  }, [connection, createClient, attempt, readWaitMs]);
+
+  // The machine is back after being away: what was read stays on screen and is read again BEHIND it (a failed re-read leaves it);
+  // nothing read yet starts over under the loader.
+  const seenBack = useRef(backSignal);
+  useEffect(() => {
+    if (backSignal === seenBack.current) return;
+    seenBack.current = backSignal;
+    if (client === null || view === null) setAttempt(n => n + 1);
+    else void readVoiceEngine(client).then(setView, () => undefined);
+  }, [backSignal, client, view]);
 
   // Talk's "Open voice settings" lands here with the row's id in the address: the row is drawn once the machine answered, then focused.
   const drawn = view !== null || error !== null;
@@ -347,19 +370,7 @@ export function VoiceModeSettings({
     [client],
   );
 
-  if (view === null)
-    return error === null ? null : (
-      <SettingGroup label="Voice mode">
-        <TalkPointer />
-        <li className="fy-vs-body">
-          <p role="alert" className="fy-vs-note" data-tone="warn">
-            {error}
-          </p>
-        </li>
-        <PauseRow />
-        <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
-      </SettingGroup>
-    );
+  if (view === null) return <VoiceModeUnread error={error} away={away} onRetry={() => setAttempt(n => n + 1)} />;
   return (
     <VoiceModePanel
       view={view}
