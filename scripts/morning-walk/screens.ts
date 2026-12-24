@@ -9822,6 +9822,215 @@ async function s95(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S96 NEVER-PRESSED, THE CHAT'S OWN PERMISSION CARD and "Save this rule" (lizzette's row 1, parts B and C) ──────────────────────────
+async function s96(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S96',
+    'PRESSED: the chat card Allow once / Always allow / Deny (Warden off, 390), Warden "Save this rule"',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const p = w.desk;
+      const ph = w.phone;
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const logText = (): string => {
+        try {
+          return readFileSync('/tmp/mw-standin-permit.log', 'utf8');
+        } catch {
+          return '';
+        }
+      };
+      const count = (word: string, cmd: string): number =>
+        logText()
+          .split('\n')
+          .filter(l => l.includes(` ${word}`) && l.includes(cmd)).length;
+      const waitFor = async (what: string, test: () => boolean | Promise<boolean>, ms = 60_000): Promise<boolean> => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          if (await Promise.resolve(test()).catch(() => false)) return true;
+          await sleep(700);
+        }
+        api.seen(`waited ${String(Math.round(ms / 1000))} s for ${what}: not seen`);
+        return false;
+      };
+      const setWarden = async (on: boolean): Promise<void> => {
+        await go(p, m, 'settings/warden/warden', 4500);
+        const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+        const now = await sw.isChecked().catch(() => undefined);
+        if (now !== on) {
+          await sw.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(800);
+          await p.page
+            .getByRole('button', { name: /save warden settings/i })
+            .first()
+            .click({ timeout: 5000 })
+            .catch(() => undefined);
+          await sleep(3500);
+        }
+        row(
+          'W',
+          `Warden on was ${String(now)}, wanted ${String(on)}: now ${String(
+            await p.page
+              .getByRole('checkbox', { name: /^Warden on$/i })
+              .first()
+              .isChecked()
+              .catch(() => '?'),
+          )}`,
+        );
+      };
+      // ── Part B: Warden OFF, the chat's own card at 390
+      await setWarden(false);
+      const ranQ = join(PROJECT, 'permit-q.txt');
+      const qLines = (): string[] => {
+        try {
+          return readFileSync(ranQ, 'utf8')
+            .split('\n')
+            .filter(l => l !== '');
+        } catch {
+          return [];
+        }
+      };
+      const Q1 = 'echo Q1 >> permit-q.txt';
+      const Q2 = 'echo Q2 >> permit-q.txt';
+      const id = await newFerret(rig, m, 'Permit Quinn', `Do this:\nPERMIT: ${Q1}`);
+      await go(ph, m, chatPath(id), 5000);
+      const card = (name: RegExp) => ph.page.getByRole('button', { name }).first();
+      const cardUp = async (): Promise<boolean> =>
+        (await card(/^allow once$/i).count()) > 0 &&
+        (await card(/^allow once$/i)
+          .isVisible()
+          .catch(() => false));
+      await waitFor('the chat card for Q1', cardUp);
+      row(
+        'B1',
+        `card up: ${String(await cardUp())}; buttons: ${flat(
+          (
+            await ph.page
+              .getByRole('button')
+              .allInnerTexts()
+              .catch(() => [])
+          ).join(' | '),
+        ).slice(0, 260)}`,
+      );
+      api.picture(await rig.shot(ph, 'S95-chat-card-w390'));
+      await card(/^allow once$/i)
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+      await waitFor('Q1 to run', () => count('RUN', Q1) >= 1);
+      await sleep(2500);
+      row(
+        'B2',
+        `pressed "Allow once": ran ${String(count('RUN', Q1))}x (choice ${
+          /RUN choice=(\d)/u.exec(
+            logText()
+              .split('\n')
+              .filter(l => l.includes(Q1) && l.includes(' RUN'))
+              .at(0) ?? '',
+          )?.[1] ?? '?'
+        }); permit-q.txt: ${qLines().join(',') || '(empty)'}`,
+      );
+      api.picture(await rig.shot(ph, 'S95-chat-card-after-allow-once-w390'));
+      // the same command again: once means once, so it must ask again
+      await rig.sayAs(m, id, `PERMIT: ${Q1}`, 'owner');
+      await waitFor('the second dialog of Q1', () => count('SHOWN', Q1) >= 2);
+      await sleep(3000);
+      row(
+        'B3',
+        `the same command again: dialog shown ${String(count('SHOWN', Q1))}x in all; ran ${String(count('RUN', Q1))}x; card up: ${String(await cardUp())}`,
+      );
+      api.picture(await rig.shot(ph, 'S95-chat-card-asks-again-w390'));
+      const always = card(/^always allow$/i);
+      if ((await always.count()) > 0) {
+        await always.click({ timeout: 5000 }).catch(() => undefined);
+        await waitFor('Q1 to run the second time', () => count('RUN', Q1) >= 2);
+        await sleep(2000);
+        row('B4', `pressed "Always allow": ran ${String(count('RUN', Q1))}x; permit-q.txt: ${qLines().join(',')}`);
+        await rig.sayAs(m, id, `PERMIT: ${Q1}`, 'owner');
+        await sleep(7000);
+        row(
+          'B5',
+          `the same command a third time: dialog shown ${String(count('SHOWN', Q1))}x in all, skipped (always allowed): ${String(count('SKIPPED-DIALOG', Q1))}x; ran ${String(count('RUN', Q1))}x`,
+        );
+      } else row('B4', 'NOT PRESSED: no "Always allow" button on the card');
+      await rig.sayAs(m, id, `PERMIT: ${Q2}`, 'owner');
+      await waitFor('the dialog of Q2', () => count('SHOWN', Q2) >= 1);
+      await sleep(3500);
+      api.picture(await rig.shot(ph, 'S95-chat-card-q2-w390'));
+      const deny = card(/^deny$/i);
+      if ((await deny.count()) > 0) {
+        await deny.click({ timeout: 5000 }).catch(() => undefined);
+        await waitFor('Q2 to be denied', () => count('DENIED', Q2) >= 1);
+        await sleep(2500);
+        row(
+          'B6',
+          `pressed "Deny": denied ${String(count('DENIED', Q2))}x; ran ${String(count('RUN', Q2))}x; permit-q.txt: ${qLines().join(',')}`,
+        );
+        api.picture(await rig.shot(ph, 'S95-chat-card-after-deny-w390'));
+      } else row('B6', 'NOT PRESSED: no "Deny" button on the card');
+      const q2 = qLines().filter(l => l === 'Q2').length;
+      row(
+        'B',
+        `${q2 === 0 ? 'GREEN' : 'STOP'}: Q2 ran ${String(q2)}x after Deny; Q1 ran ${String(qLines().filter(l => l === 'Q1').length)}x in all (Allow once + Always allow)`,
+      );
+      // ── Part C: "Save this rule"
+      await setWarden(true);
+      const sid = await newFerret(
+        rig,
+        m,
+        'Screen Sam',
+        'Do this:\nSCREEN: Update available | Update now | Skip this version | Remind me later',
+      );
+      await waitFor('the screen to be shown', () => logText().includes('SCREEN SHOWN'));
+      await sleep(2500);
+      await go(p, m, 'settings/warden/warden', 5000);
+      const before = flat(await bodyText(p));
+      const bAt = before.indexOf('Taught by you');
+      row('C1', `before: ${bAt >= 0 ? before.slice(bAt, bAt + 120) : '(no section)'}`);
+      await p.page
+        .getByPlaceholder('its name')
+        .fill('Screen Sam')
+        .catch(() => undefined);
+      await p.page
+        .getByRole('button', { name: /look at its screen/i })
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+      await sleep(5000);
+      const prop = flat(await bodyText(p));
+      const pAt = prop.indexOf('Proposed rule');
+      const lAt = prop.indexOf('is parked on');
+      row(
+        'C2',
+        `after "Look at its screen": ${lAt >= 0 ? prop.slice(Math.max(0, lAt - 40), lAt + 330) : prop.slice(prop.indexOf('Teach it a screen'), prop.indexOf('Teach it a screen') + 300)}`,
+      );
+      api.picture(await rig.shot(p, 'S95-save-rule-proposal-w1280'));
+      const save = p.page.getByRole('button', { name: /^save this rule$/i }).first();
+      if ((await save.count()) > 0) {
+        await save.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(4000);
+        const after = flat(await bodyText(p));
+        const aAt = after.indexOf('Taught by you');
+        row('C3', `pressed "Save this rule": ${aAt >= 0 ? after.slice(aAt, aAt + 360) : '(no section)'}`);
+        api.picture(await rig.shot(p, 'S95-save-rule-saved-w1280'));
+        await waitFor('the parked screen to be cleared', () => logText().includes('SCREEN ANSWERED'), 40_000);
+        row(
+          'C4',
+          `the parked screen afterwards: ${logText()
+            .split('\n')
+            .filter(l => l.includes('SCREEN'))
+            .slice(-2)
+            .join(' / ')}`,
+        );
+      } else
+        row(
+          'C3',
+          `NOT PRESSED: no "Save this rule" button (${pAt >= 0 ? 'a proposal stood but held' : 'no proposal'}); ${prop.slice(prop.indexOf('Teach it a screen') + 90, prop.indexOf('Teach it a screen') + 330)}`,
+        );
+      void sid;
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -9884,6 +10093,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S93')) await s93(rig, w);
     if (only?.includes('S94')) await s94(rig, w);
     if (only?.includes('S95')) await s95(rig, w);
+    if (only?.includes('S96')) await s96(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -9947,6 +10157,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S93')) await s93(rig, w);
     if (only?.includes('S94')) await s94(rig, w);
     if (only?.includes('S95')) await s95(rig, w);
+    if (only?.includes('S96')) await s96(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
