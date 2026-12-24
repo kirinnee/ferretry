@@ -479,7 +479,11 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           onCommit={act}
           onRefuse={() => setNotice(ONLY_SKIP)}
           reduced={reduced}
-          says={(direction, at) => stampOf(actions[direction], actions.laterAt(at))}
+          says={(direction, at) =>
+            actions[direction] === 'later' && !canLater
+              ? 'Only Skip here'
+              : stampOf(actions[direction], actions.laterAt(at))
+          }
         >
           <Still focus={focusNext} still={busy || fresh}>
             <AskPage

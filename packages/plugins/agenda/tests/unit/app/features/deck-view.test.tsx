@@ -212,6 +212,33 @@ describe('the deck', () => {
     }
   });
 
+  it('pulling toward a Later this card cannot take says "Only Skip here", in either direction', async () => {
+    for (const side of ['left', 'right'] as const) {
+      sortPreferencesStore().set(side === 'left' ? { left: 'later', right: 'skip' } : { left: 'skip', right: 'later' });
+      const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
+      const stage = root.querySelector<HTMLElement>('[data-deck-stage]');
+      if (stage === null) throw new Error('no stage');
+      const touchAt = (type: string, x: number) =>
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          pointerType: 'touch',
+          pointerId: 1,
+          clientX: x,
+          clientY: 200,
+          isPrimary: true,
+          button: 0,
+        });
+      await interact(() => {
+        stage.dispatchEvent(touchAt('pointerdown', 200));
+      });
+      await interact(() => {
+        stage.dispatchEvent(touchAt('pointermove', side === 'left' ? 140 : 260));
+      });
+      expect(root.querySelector('.fy-deck__ground')?.textContent).toBe('Only Skip here');
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
   it('the hint stands on the first card only', async () => {
     const restore = touch();
     try {
