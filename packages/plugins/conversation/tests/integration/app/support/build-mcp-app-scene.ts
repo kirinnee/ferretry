@@ -8,7 +8,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 const entryAt = Bun.argv.indexOf('--entry');
 const entry = entryAt === -1 ? 'mcp-app-host-scene' : (Bun.argv[entryAt + 1] ?? '');
-if (!/^mcp-app-(host|mount)-scene$/u.test(entry)) throw new Error('❌ --entry must be a known MCP Apps scene');
+if (!/^(?:mcp-app-(?:host|mount)|face)-scene$/u.test(entry)) throw new Error('❌ --entry must be a known scene');
 const at = Bun.argv.indexOf('--out');
 const out = at === -1 ? undefined : Bun.argv[at + 1];
 if (out === undefined || !isAbsolute(out)) throw new Error('❌ --out <absolute-directory> is required');
