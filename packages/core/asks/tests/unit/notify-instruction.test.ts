@@ -9,9 +9,7 @@ const notify = manifest.actions?.cli?.find(entry => entry.verb === 'notify');
 
 describe('the Notify instruction', () => {
   test('says exactly this', () => {
-    expect(NOTIFY_RULE).toBe(
-      'Notify: the owner reads their notices, not your replies. To tell them something worth their time (a result, a blocker, a decision you made for them) run `fy notify "<summary>" [--body "<detail>"]`: a quiet notice. Add `--buzz` only when it must reach their phone now. Never notify progress or chatter.',
-    );
+    expect(NOTIFY_RULE).toBe(`Notify: a notice is a tap on the shoulder, not the place where something stands. Every result, answer and question for the owner is an agenda item. Beside it, when they should look soon (a blocker, a decision you made for them): \`fy notify "<summary>" [--body "<detail>"]\`, a quiet notice. Add \`--buzz\` only when it must reach their phone now. Never notify progress or chatter.`);
   });
 
   test('is for leads only: a helper reports to its lead, never to the owner', () => {

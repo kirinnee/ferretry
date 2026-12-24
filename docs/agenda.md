@@ -1105,6 +1105,10 @@ It is never held for the owner, and never for a daemon part that raises through 
 would read a refusal at night. A topic or item stored with a long header before the limit still reads, lists and is answered; a ferret that
 writes it back (`put`, also with `--still-true about`) is told to shorten it.
 
+The limit is held only where the start text sends a ferret: the item door and the topic routes. The older doors are **not held**, on purpose and
+measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
+so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
+
 ### Finished is a Got it
 
 `fy agenda done <id> --result "<what came out>"` (the ferret that raised it) turns an old-kind item into a **Got it** that stays open for the owner: the result, then what he decided
