@@ -14,8 +14,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { type FormField, keptQuestions, readKept, unchangedFieldIds } from '../../lib/form-values.ts';
-import { currentRound, itemPageOf } from '../../lib/item-page.ts';
-import { itemDraftKey, wordsOf } from './item/item-sections.tsx';
+import { CHANGE_LABEL, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
+import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
+import { wordsOf } from './item/item-sections.tsx';
 
 /** One question and what was typed for it. */
 export interface UnsentLine {
@@ -105,6 +106,18 @@ const unsentLines = (input: {
       const title = entry.titles[each.id] ?? each.question;
       lines.push({ title: sameWords ? title : `Typed for an earlier wording of “${title}”:`, text: each.answer });
     }
+    // Words a changed question LEFT in the entry while his page was open (a reworded or removed question, a pick as well as a text): shown under the
+    // question as it was, never as an answer to the one that stands now.
+    for (const each of kept.left ?? []) {
+      const stands = input.fields.some(field => field.id === each.id) || entry.sigNow?.[each.id] !== undefined;
+      if (lines.some(line => line.text === each.answer && line.title.includes(each.question))) continue;
+      lines.push({
+        title: stands
+          ? `Typed for an earlier wording of “${each.question}”:`
+          : `Typed for a question that is not asked any more: “${each.question}”:`,
+        text: each.answer,
+      });
+    }
   }
   // A long text that left its question (the question was reworded or went while his page was open) is by definition words typed for another wording.
   for (const each of input.wrote)
@@ -139,8 +152,9 @@ export function UnsentWords({
   const keys = useMemo(
     () =>
       round === undefined
-        ? { form: undefined, long: undefined }
+        ? { form: undefined, long: undefined, change: undefined }
         : {
+            change: changeWordsKey(daemon, id),
             form: `${daemon}/${round.id}/form/${round.agenda.rounds.length}`,
             long: itemDraftKey(daemon, id, currentRound(round)),
           },
@@ -150,25 +164,37 @@ export function UnsentWords({
   const lines = useMemo(() => {
     if (hidden) return [];
     const long = longEntry(keys.long === undefined ? '' : peekKept(owner, keys.long));
-    return unsentLines({
-      fields: round?.action.type === 'form' ? round.action.fields : [],
-      kept: [
-        { text: keys.form === undefined ? '' : peekKept(owner, keys.form), titles: {} },
-        {
-          text: long.form,
-          titles: long.titles,
-          sig: long.sig,
-          sigNow: Object.fromEntries(
-            (round === undefined ? [] : (itemPageOf(round)?.sections ?? [])).map(section => [
-              section.id,
-              wordsOf(section),
-            ]),
-          ),
-        },
-      ],
-      wrote: long.wrote,
-      taken: round === undefined ? {} : takenOf(round),
-    });
+    // The words typed under Change that were never sent (another device answered first): a line of their own, unless the machine took exactly them.
+    const change = keys.change === undefined ? '' : peekKept(owner, keys.change).trim();
+    const took = (
+      round?.agenda.rounds.at(-1) as { readonly reply?: { readonly answer?: { readonly text?: unknown } } } | undefined
+    )?.reply?.answer?.text;
+    const changeLines: readonly UnsentLine[] =
+      change === '' || (typeof took === 'string' && took.trim() === change)
+        ? []
+        : [{ title: CHANGE_LABEL, text: change }];
+    return [
+      ...changeLines,
+      ...unsentLines({
+        fields: round?.action.type === 'form' ? round.action.fields : [],
+        kept: [
+          { text: keys.form === undefined ? '' : peekKept(owner, keys.form), titles: {} },
+          {
+            text: long.form,
+            titles: long.titles,
+            sig: long.sig,
+            sigNow: Object.fromEntries(
+              (round === undefined ? [] : (itemPageOf(round)?.sections ?? [])).map(section => [
+                section.id,
+                wordsOf(section),
+              ]),
+            ),
+          },
+        ],
+        wrote: long.wrote,
+        taken: round === undefined ? {} : takenOf(round),
+      }),
+    ];
   }, [hidden, owner, keys, round, removed]);
   // The item closed under his hands, perhaps far down a phone's page: ONCE, when the block first shows, the page goes back to its head ("Answered"
   // above the block) at once and without animation, and the focus goes to the block (the field he was in is gone; no keyboard pops up).
@@ -220,7 +246,13 @@ export function UnsentWords({
         <Button
           data-ask-unsent-remove=""
           onClick={() => {
-            for (const key of [keys.form, keys.long]) if (key !== undefined) forgetKept(owner, key);
+            for (const key of [
+              keys.form,
+              keys.long,
+              keys.change,
+              keys.change === undefined ? undefined : changeOpenKey(daemon, id),
+            ])
+              if (key !== undefined) forgetKept(owner, key);
             setRemoved(count => count + 1);
           }}
           size="sm"
