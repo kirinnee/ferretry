@@ -141,6 +141,16 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
         }
       }
       const permitLine = k === 0 ? (/^PERMIT: (.+)$/mu.exec(prompt)?.[1]?.trim() ?? '') : '';
+      // "PERMIT-TOOL: <ToolName> ## <json input>" asks for ONE call of that tool instead of Bash (web fetch, write, an MCP tool)
+      const toolLine = k === 0 ? (/^PERMIT-TOOL: (.+)$/mu.exec(prompt)?.[1]?.trim() ?? '') : '';
+      const [toolName = '', toolJson = '{}'] = toolLine.split(' ## ');
+      const toolInput = ((): Record<string, unknown> => {
+        try {
+          return JSON.parse(toolJson) as Record<string, unknown>;
+        } catch {
+          return {};
+        }
+      })();
       const [rawCommand = '', description = ''] = permitLine.split(' ## ');
       const command = rawCommand.replaceAll('\\n', '\n');
       appendFileSync(
@@ -150,14 +160,19 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       const ev: [string, unknown][] = [
         ['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }],
       ];
-      if (command !== '')
+      if (command !== '' || toolName !== '')
         ev.push(
           [
             'content_block_start',
             {
               type: 'content_block_start',
               index: 0,
-              content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${String(k)}`, name: 'Bash', input: {} },
+              content_block: {
+                type: 'tool_use',
+                id: `toolu_${Date.now()}_${String(k)}`,
+                name: toolName === '' ? 'Bash' : toolName,
+                input: {},
+              },
             },
           ],
           [
@@ -167,7 +182,9 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
               index: 0,
               delta: {
                 type: 'input_json_delta',
-                partial_json: JSON.stringify(description === '' ? { command } : { command, description }),
+                partial_json: JSON.stringify(
+                  toolName !== '' ? toolInput : description === '' ? { command } : { command, description },
+                ),
               },
             },
           ],

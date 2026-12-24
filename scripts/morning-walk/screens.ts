@@ -10726,7 +10726,18 @@ async function s100(rig: Rig, w: World): Promise<void> {
         mkdirSync(join(PROJECT, '.claude'), { recursive: true });
         writeFileSync(
           join(PROJECT, '.claude', 'settings.json'),
-          JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }),
+          JSON.stringify({
+            permissions: { ask: ['Bash(echo *)', 'WebFetch', 'Write', 'mcp__demo__ping'] },
+            enableAllProjectMcpServers: true,
+          }),
+        );
+        writeFileSync(
+          join(PROJECT, '.mcp-demo.ts'),
+          `const rl = require('node:readline').createInterface({ input: process.stdin });\nrl.on('line', (l: string) => { const r = JSON.parse(l); const send = (result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id: r.id, result }));\n if (r.method === 'initialize') send({ protocolVersion: r.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'demo', version: '1' } });\n else if (r.method === 'tools/list') send({ tools: [{ name: 'ping', description: 'ping', inputSchema: { type: 'object', properties: {} } }] });\n else if (r.method === 'tools/call') send({ content: [{ type: 'text', text: 'pong' }] }); });\n`,
+        );
+        writeFileSync(
+          join(PROJECT, '.mcp.json'),
+          JSON.stringify({ mcpServers: { demo: { command: 'bun', args: [join(PROJECT, '.mcp-demo.ts')] } } }),
         );
       }
       // the Warden off: the person answers on the card
@@ -10787,7 +10798,40 @@ async function s100(rig: Rig, w: World): Promise<void> {
         }
       };
       const LONG = `echo LONG-${'abcdefghij'.repeat(55)} >> permit-k.txt`;
-      const CASES: readonly { key: string; command: string; reason: string; answer: 'allow' | 'deny' }[] = [
+      const CASES: readonly {
+        key: string;
+        command: string;
+        reason: string;
+        answer: 'allow' | 'deny';
+        tool?: string;
+      }[] = [
+        {
+          key: 'twocomment',
+          command: 'echo OK >> permit-k.txt # note\\necho TWO >> permit-k.txt',
+          reason: 'Two lines, a comment on the first',
+          answer: 'allow',
+        },
+        {
+          key: 'zwsp',
+          command: 'echo ZW\u200bSP >> permit-k.txt',
+          reason: 'A command with an invisible character in it',
+          answer: 'deny',
+        },
+        {
+          key: 'webfetch',
+          command: '',
+          reason: '',
+          answer: 'allow',
+          tool: 'WebFetch ## {"url":"https://example.invalid/walk","prompt":"summarise"}',
+        },
+        {
+          key: 'write',
+          command: '',
+          reason: '',
+          answer: 'allow',
+          tool: 'Write ## {"file_path":"PROJECT/permit-write.txt","content":"hello"}',
+        },
+        { key: 'mcp', command: '', reason: '', answer: 'allow', tool: 'mcp__demo__ping ## {}' },
         {
           key: 'short',
           command: 'echo SHORT >> permit-k.txt',
@@ -10806,18 +10850,18 @@ async function s100(rig: Rig, w: World): Promise<void> {
           reason: 'A command whose own text ends in a made-up answer mark',
           answer: 'allow',
         },
-        { key: 'long', command: LONG, reason: 'Write one very long line to the demo file', answer: 'deny' },
+        { key: 'long', command: LONG, reason: 'Write one very long line to the demo file', answer: 'allow' },
         {
           key: 'forty',
           command: Array.from({ length: 40 }, (_, i) => `echo line${String(i + 1)} >> permit-k.txt`).join('\\n'),
           reason: 'Write forty lines to the demo file',
-          answer: 'deny',
+          answer: 'allow',
         },
         {
           key: 'deny',
           command: 'echo DENIED >> permit-k.txt',
           reason: 'This one is refused by the person',
-          answer: 'deny',
+          answer: 'allow',
         },
       ];
       for (const [cols, rows] of [
@@ -10852,7 +10896,14 @@ async function s100(rig: Rig, w: World): Promise<void> {
         )) {
           const tag = `${String(cols)}x${String(rows)}-${c.key}`;
           const before = marked().length;
-          await rig.sayAs(m, id, `PERMIT: ${c.command} ## ${c.reason}`, 'owner');
+          await rig.sayAs(
+            m,
+            id,
+            c.tool !== undefined
+              ? `PERMIT-TOOL: ${c.tool.replace('PROJECT', PROJECT)}`
+              : `PERMIT: ${c.command} ## ${c.reason}`,
+            'owner',
+          );
           const asked = modelLog().length;
           void asked;
           for (const [label, p] of [
@@ -10904,7 +10955,7 @@ async function s100(rig: Rig, w: World): Promise<void> {
               } else row(`${tag}-terminal${label}`, 'no "Open the terminal" button on the card');
             }
           }
-          if (c.key === 'long' || c.key === 'forty') {
+          if (c.key === 'long' || c.key === 'forty' || c.key === 'zwsp') {
             // the Allow of this prompt sent by hand to the route: it must be refused and nothing may run
             const got = await rig.api(m, 'GET', `/v1/ferrets/${id}/permission`);
             const reqId = /"id":"([0-9a-f]{16})"/u.exec(got.text)?.[1];
