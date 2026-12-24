@@ -6,7 +6,7 @@
 import { daemonHomeHref, SettingGroup, useAction, useOptionalRouter } from '@ferretry/app';
 import { endpointsClient } from '@ferretry/kernel/manifest';
 import { newFerretHandoff } from '@ferretry/core-ferrets/contract';
-import { Badge, Button, ConfirmToSee, ExternalLink, RouteLink, SelectBox, Spinner } from '@ferretry/app/ui';
+import { Badge, Button, ConfirmToSee, ExternalLink, Loading, RouteLink, SelectBox } from '@ferretry/app/ui';
 import { Search } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { ToolsEndpoints, type ToolNeedRow, type ToolSearchAnswer } from '../../contract/index.ts';
@@ -74,9 +74,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
         {stepUp ? (
           <ConfirmToSee onConfirm={confirm} />
         ) : error === undefined ? (
-          <p className="m-0 flex items-center gap-2 text-meta text-fg-soft" role="status">
-            <Spinner size={16} /> Reading tools…
-          </p>
+          <Loading kind="panel" label="Reading tools…" />
         ) : (
           <div className="flex flex-col items-start gap-2">
             <p className="m-0 text-meta text-err" role="alert">

@@ -150,8 +150,15 @@ export class AskStore {
           const now = this.list(daemon, query);
           if (this.#outrun(key, leftAt)) return;
           // A `304` against a live list: what is held is what the machine says, so no row is replaced; only when it was confirmed (`readAt`) moves.
-          if (unchanged && !now.held && now.next !== undefined && !now.failed)
-            return void this.#set(key, { ...now, reading: false, readAt: leftAt });
+          if (unchanged && !now.held && now.next !== undefined && !now.failed) {
+            // The `304` carries the page the machine holds (what this device drew may lack an item it hid when it was put off and
+            // brought back): that page, minus the ids still on their way, then the deeper rows already drawn. The same array when equal.
+            const first = this.#visible(daemon, page.rows);
+            const onFirst = new Set(first.map(each => each.id));
+            const rows = [...first, ...now.rows.filter(each => !onFirst.has(each.id))];
+            const same = rows.length === now.rows.length && rows.every((each, at) => each.id === now.rows[at]?.id);
+            return void this.#set(key, { ...now, rows: same ? now.rows : rows, reading: false, readAt: leftAt });
+          }
           if (page.reset === true) return void (await this.#reread(daemon, client, query, generation));
           this.#set(key, {
             rows: this.#visible(daemon, page.rows),

@@ -32,10 +32,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** The start is refused: a rule would have to name this folder and no safe spelling of it is known. */
-export class RulePathRefusal extends McpDocumentUnreadable {}
+export class RulePathRefusal extends McpDocumentUnreadable {
+  constructor(
+    readonly kind: string,
+    /** The rule as the file holds it: it may carry a stored secret, so a sentence names it only after it is masked ({@link sentenceAbout}). */
+    readonly rule: string,
+  ) {
+    super(sentenceAbout(kind, rule));
+  }
+}
 
-/** A rule shown in a sentence: cut where it is very long (the line that carries the sentence is limited). */
+/** A rule shown in a sentence: cut where it is very long (the line that carries the sentence is limited). Mask FIRST, then cut. */
 const shown = (rule: string): string => (rule.length > 120 ? `${rule.slice(0, 120)}…` : rule);
+
+/** The refusal's sentence for a rule (already masked, as the caller has it). */
+export const sentenceAbout = (kind: string, rule: string): string =>
+  `The ${kind} rule ${shown(rule)} starts with one slash, which names this folder, and the folder's name holds a sign no rule can spell. Write the rule without the leading slash (as private/**), or rename the folder.`;
 
 /** The folder written so a rule names it. Throws {@link RulePathRefusal}, naming the rule, for a name with no safe spelling. */
 function folderInRule(folder: string, kind: string, rule: string): string {
@@ -43,9 +55,7 @@ function folderInRule(folder: string, kind: string, rule: string): string {
   const named = folder.replace(/\/+$/u, '');
   // A backslash, a newline or another control sign cannot be told apart from the rule's own syntax (measured: no variant names it).
   if (!folder.startsWith('/') || [...named].some(sign => sign.charCodeAt(0) < 32 || sign === '\\' || sign === '\x7f'))
-    throw new RulePathRefusal(
-      `The ${kind} rule ${shown(rule)} starts with one slash, which names this folder, and the folder's name holds a sign no rule can spell. Write the rule without the leading slash (as private/**), or rename the folder.`,
-    );
+    throw new RulePathRefusal(kind, rule);
   return [...named].map(sign => (ESCAPED_IN_FOLDER.includes(sign) ? `\\${sign}` : sign)).join('');
 }
 

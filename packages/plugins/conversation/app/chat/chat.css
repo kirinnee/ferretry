@@ -2337,7 +2337,7 @@ button.fy-context-ring::after {
   }
 }
 
-/* WHAT A MESSAGE UNDER AN OPEN ASK IS ABOUT (`about-ask-chip.tsx`): a small chip on the message box, one line however long the topic. */
+/* WHAT A MESSAGE UNDER AN OPEN ASK IS ABOUT (`about-ask-chip.tsx`): a small chip on the message box; a long topic is cut at a word, on two lines at most. */
 .fy-about-ask {
   display: inline-flex;
   align-items: center;
@@ -2351,8 +2351,9 @@ button.fy-context-ring::after {
   font-size: var(--text-sm);
 }
 div.fy-about-ask {
+  padding-block: 2px;
   padding-inline-start: var(--gap-sm);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-input);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -2360,10 +2361,15 @@ div.fy-about-ask {
   flex: none;
 }
 .fy-about-ask__topic {
+  display: -webkit-box;
   min-width: 0;
   overflow: hidden;
+  overflow-wrap: break-word;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 :root button.fy-about-ask__off {
   position: relative;

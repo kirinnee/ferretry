@@ -10,6 +10,16 @@ export interface RelayCarrierSocket extends RelayClientSocket {
   onText: ((text: string) => void) | null;
   onBinary: ((bytes: Uint8Array) => void) | null;
   onClose: ((code: number, reason: string) => void) | null;
+  /** Said when a socket that had to wait for its place is dialled (`proving-places.ts`); never by one dialled at once. */
+  onDial?: (() => void) | null;
+  /** Said when a socket that was dialled waits for a place again: its address was only busy. */
+  onWait?: (() => void) | null;
+  /** Asked before a dial that waited: `false` when what it was for is gone. */
+  wanted?: (() => boolean) | null;
+  /** Whether it still waits for its place; a socket dialled at once has none of these. */
+  waiting?(): boolean;
+  /** Told by the session once the daemon accepted it on this socket. */
+  proved?(): void;
 }
 export type RelayDial = (url: string) => RelayCarrierSocket;
 export interface BrowserSocket {
