@@ -437,8 +437,9 @@ describe('4) the SAME login waits (decided by jamila: the person’s own budget 
     expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
     expect((m.inEffect() as any).budgets.alpha).toEqual(ALPHA_DAILY_LOWER);
     expect(answer.json.waiting).toEqual([]);
-    expect(answer.json.replaced).toHaveLength(1);
-    expect(String(answer.json.replaced[0])).toContain('weekly hard limit');
+    expect(answer.json.replaced).toEqual([
+      'Login alpha: everything on it stops once $500.00 a week is spent (was $100.00)',
+    ]);
     expect(m.files.writer().held()).toEqual([]);
     expect((await m.disk()).text).not.toContain('hard: 500');
   });
@@ -482,9 +483,9 @@ describe('4) the SAME login waits (decided by jamila: the person’s own budget 
     const answer = await m.patch('unlocked-phone', { login: 'beta', budget: { daily: { trigger: 5, hard: 8 } } });
     expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
     expect(answer.json.replaced).toHaveLength(1);
-    expect(String(answer.json.replaced[0])).toContain('"beta"');
+    expect(String(answer.json.replaced[0])).toStartWith('Login beta: ');
     expect(answer.json.waiting).toHaveLength(1);
-    expect(String(answer.json.waiting[0])).toContain('"alpha"');
+    expect(String(answer.json.waiting[0])).toStartWith('Login alpha: ');
     expect(m.files.writer().held()).toHaveLength(1);
   });
 });
@@ -496,7 +497,7 @@ describe('5) a login’s budget removed, and one added', () => {
     const answer = await held.patch('unlocked-phone', { login: 'beta', budget: null });
     expect([answer.status, answer.json.outcome]).toEqual([200, 'pending']);
     expect(betaHard(held)).toBe(8);
-    expect(String(answer.json.waiting[0])).toContain('removed');
+    expect(String(answer.json.waiting.at(-1))).toStartWith('Login beta: no daily limit stops it any more (was $8.00');
     const admin = await machine();
     expect((await admin.patch('host-admin', { login: 'beta', budget: null })).json.outcome).toBe('applied');
     expect((admin.inEffect() as any).budgets.beta).toBeUndefined();
@@ -613,7 +614,7 @@ describe('8) a BROKEN usage.yaml on disk (the writer of PR 4234): the lowering i
       // The ferret's text said `budgets: null`, so beside the person's login it holds no alpha: dropping alpha's budget LOOSENS and
       // waits too (said in the sentences), and alpha's limits stay in effect. Nothing the ferret wrote went into effect.
       expect(answer.json.waiting).toContain('the usage feed is served to callers with no credential');
-      expect(answer.json.waiting.filter((sentence: string) => sentence.includes('"alpha"'))).toHaveLength(4);
+      expect(answer.json.waiting.filter((sentence: string) => sentence.startsWith('Login alpha: '))).toHaveLength(4);
       expect((m.inEffect() as any).budgets.alpha).toEqual({
         daily: { trigger: 10, hard: 20 },
         weekly: { trigger: 50, hard: 100 },

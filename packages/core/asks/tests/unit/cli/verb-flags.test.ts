@@ -24,11 +24,6 @@ const typed = (...raw: string[]): VerbInvocation => {
 const read = (verb: GrammarName, ...raw: string[]) => readVerb(verb, typed(...raw));
 
 describe('an item verb reads the words as they were typed', () => {
-  test('a switch never takes the word after it: `answer A1 --json A2` answers A1 with "A2"', () => {
-    const got = read('answer', 'A1', '--json', 'A2');
-    expect(got).toMatchObject({ ok: true, args: ['A1', 'A2'], flags: { json: true } });
-  });
-
   test('keeps the order of the words around several switches', () => {
     expect(read('add', '--todo', 'First', '--json', 'Second')).toMatchObject({
       ok: true,
@@ -51,9 +46,9 @@ describe('an item verb reads the words as they were typed', () => {
   });
 
   test('everything after -- is a word, even one that looks like a flag', () => {
-    expect(read('answer', 'A1', '--', '--json', 'is', 'text')).toMatchObject({
+    expect(read('add', '--', '--json', 'is', 'text')).toMatchObject({
       ok: true,
-      args: ['A1', '--json', 'is', 'text'],
+      args: ['--json', 'is', 'text'],
     });
   });
 });
@@ -80,7 +75,7 @@ describe('nothing a verb was given is ignored', () => {
     const got = read('done');
     expect(got.ok).toBe(false);
     if (!got.ok) expect(got.message).toContain('usage: fy agenda done <id>');
-    expect(read('answer', 'A1')).toMatchObject({ ok: false });
+    expect(read('put', 'A1', '--still-true')).toMatchObject({ ok: false });
   });
 
   test('a value flag with no value, and a switch given one, are refused', () => {
@@ -119,5 +114,15 @@ describe('a switch can be turned off with --no-<name>', () => {
     const got = read('dismiss', 'A1', '--no-note');
     expect(got.ok).toBe(false);
     if (!got.ok) expect(got.message).toContain('unknown option --no-note; it takes --json');
+  });
+});
+
+describe('put', () => {
+  test('takes one id, --file and --still-true', () => {
+    expect(read('put', 'A1', '--file', 'f.yaml', '--still-true', 'premise,context')).toMatchObject({
+      ok: true,
+      args: ['A1'],
+      flags: { file: 'f.yaml', stillTrue: 'premise,context' },
+    });
   });
 });

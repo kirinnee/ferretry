@@ -83,9 +83,9 @@ export const NOTIFICATION_CATEGORY_COPY: Record<
   NotificationCategory,
   { readonly label: string; readonly description: string }
 > = {
-  'needs-you': { label: 'Needs you', description: 'A session is waiting on you — a prompt or a question.' },
-  finished: { label: 'Finished', description: 'A session completed its task.' },
-  failed: { label: 'Failed', description: 'A session failed, stalled, or could not be stopped.' },
+  'needs-you': { label: 'Needs you', description: 'A ferret is waiting on you — a prompt or a question.' },
+  finished: { label: 'Finished', description: 'A ferret completed its task.' },
+  failed: { label: 'Failed', description: 'A ferret failed, stalled, or could not be stopped.' },
   'new-device': { label: 'New device', description: 'Another browser was paired with this machine.' },
   'prs-ci': { label: 'PRs & CI', description: 'CI failed, a review was asked of you, or a PR of yours changed.' },
 };

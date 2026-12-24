@@ -222,6 +222,27 @@ export class ProviderQuotaService {
     return true;
   }
 
+  /** A login that was just added is read once, with nobody looking. Never rejects. */
+  async readAdded(id: string): Promise<void> {
+    await this.#readUnasked(login => login.id === id);
+  }
+
+  /** A secret changed: the logins whose last reading failed for want of a good key are asked now. Never rejects. */
+  async readNewKeys(): Promise<void> {
+    this.keysChanged();
+    await this.#readUnasked(login => this.#cache.get(login.id)?.keyChanged === true);
+  }
+
+  /** A read nobody asked for: never for a login that is switched off. */
+  async #readUnasked(wanted: (login: ProviderQuotaLogin) => boolean): Promise<void> {
+    const logins = await this.deps.logins().catch(() => []);
+    await Promise.allSettled(
+      logins
+        .filter(login => login.disabled !== true && wanted(login))
+        .map(login => this.#due(login, BUSY_USAGE_READ_MS, true)),
+    );
+  }
+
   /** One login due in Usage's steady-read job; the shared cache and in-flight read still apply. */
   async readLogin(id: string, everyMs = BUSY_USAGE_READ_MS): Promise<boolean> {
     const found = await this.#watch(id, everyMs, true);

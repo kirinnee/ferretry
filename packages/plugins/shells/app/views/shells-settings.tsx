@@ -1,9 +1,22 @@
 /** The `shells` Settings tab: nix on this machine, the shells and their build state, and adding one on the owner's yes. */
 
+import { ConfigChanged } from '@ferretry/kernel/contract';
 import type { PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { NixFacts, ShellName, ShellPreview, ShellSummary } from '../../contract/index.ts';
-import { type AddDraft, addRequestOf, BUILD_TONES, BUILD_WORDS, EMPTY_DRAFT, shellLine } from '../lib/shells-model.ts';
+import {
+  type AddDraft,
+  addRequestOf,
+  BUILD_TONES,
+  BUILD_WORDS,
+  decidedAddWords,
+  decidedMovedWords,
+  EMPTY_DRAFT,
+  heldAddWords,
+  heldRelockWords,
+  shellLine,
+  shellOfPath,
+} from '../lib/shells-model.ts';
 import { type ShellsClient, shellsClient } from '../lib/shells-client.ts';
 import { Loading } from '@ferretry/app/ui';
 import './shells-settings.css';
@@ -14,11 +27,23 @@ const said = (error: unknown): string => (error instanceof Error ? error.message
 export function createShellsSettings(client: PluginClient) {
   return function ShellsSettings(_props: SettingsProps) {
     const shells = useMemo(() => shellsClient(client), []);
-    return <ShellsTab shells={shells} />;
+    return <ShellsTab shells={shells} live={client} />;
   };
 }
 
-function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
+/** A note on screen, and (for a save the owner has still to confirm) which shell it is about, so a later frame can correct it. */
+interface Note {
+  readonly text: string;
+  readonly held?: { readonly name: string; readonly kind: 'new' | 'moved' };
+}
+
+function ShellsTab({
+  shells,
+  live,
+}: {
+  readonly shells: ShellsClient;
+  readonly live: Partial<Pick<PluginClient, 'subscribe'>>;
+}) {
   const [nix, setNix] = useState<NixFacts | undefined>();
   const [list, setList] = useState<readonly ShellSummary[] | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -26,7 +51,7 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
   const [draft, setDraft] = useState<AddDraft>(EMPTY_DRAFT);
   const [preview, setPreview] = useState<ShellPreview | undefined>();
   const [relocking, setRelocking] = useState(false);
-  const [note, setNote] = useState<string | undefined>();
+  const [note, setNote] = useState<Note | undefined>();
 
   const load = useCallback(async () => {
     try {
@@ -42,6 +67,37 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /**
+   * Read the nix facts and the list again when the kernel says a Shells file moved (a held add or relock confirmed or refused, here in
+   * the card over this page or on another device). It leaves an error, a note and the half-filled form alone: only the list moves.
+   * A client that cannot subscribe hears nothing and the page works as before.
+   */
+  const refreshed = useRef(async (): Promise<void> => undefined);
+  refreshed.current = async () => {
+    try {
+      const [facts, rows] = await Promise.all([shells.nix(), shells.list()]);
+      setNix(facts);
+      setList(rows);
+    } catch {
+      // the next press or frame reads again; what is on screen stays
+    }
+  };
+  useEffect(() => {
+    if (live.subscribe === undefined) return;
+    return live.subscribe(ConfigChanged, frame => {
+      if (frame.plugin !== 'shells') return;
+      void refreshed.current();
+      const name = shellOfPath(frame.path);
+      if (name === undefined || frame.state === 'held' || frame.state === 'invalid') return;
+      // A note about a save that waited is corrected for THIS shell only; "Added" and "Re-locked" are never touched.
+      setNote(current => {
+        if (current?.held?.name !== name) return current;
+        if (frame.state === 'absent') return undefined;
+        return { text: current.held.kind === 'new' ? decidedAddWords(name) : decidedMovedWords(name) };
+      });
+    });
+  }, [live]);
 
   const act = async (what: string, run: () => Promise<void>): Promise<void> => {
     setBusy(what);
@@ -69,11 +125,19 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
     act('relock', async () => {
       if (preview === undefined) return;
       const lock = preview.lock;
-      await shells.relock(
+      const locked = await shells.relock(
         preview.name,
         lock.source.kind === 'flake' ? lock.source.narHash : lock.source.nixpkgs.narHash,
       );
-      setNote(`Re-locked ${preview.name}.`);
+      // A HELD relock stored no lock: it is not re-locked, and the page says so (the CLI's words, the same facts).
+      setNote(
+        locked.held === undefined
+          ? { text: `Re-locked ${preview.name}.` }
+          : {
+              text: heldRelockWords(preview.name, locked.held, locked.changedFrom !== undefined),
+              held: { name: preview.name, kind: locked.changedFrom === undefined ? 'new' : 'moved' },
+            },
+      );
       setPreview(undefined);
       setRelocking(false);
     });
@@ -94,8 +158,8 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
       setDraft(EMPTY_DRAFT);
       setNote(
         done.held === undefined
-          ? `Added ${done.name}.`
-          : `Added ${done.name}. It waits for your yes before it can run: ${done.held.join(' ')}`,
+          ? { text: `Added ${done.name}.` }
+          : { text: heldAddWords(done.name, done.held), held: { name: done.name, kind: 'new' } },
       );
     });
 
@@ -270,7 +334,7 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
 
       {note !== undefined && (
         <p data-testid="shells-note" className="m-0 text-ui text-fg">
-          {note}
+          {note.text}
         </p>
       )}
     </section>

@@ -19,7 +19,7 @@ export const TidyCardKeepCodeSchema = z.enum(['owner-asked', 'board-on', 'assign
 export type TidyTaskKeepCode = z.infer<typeof TidyCardKeepCodeSchema>;
 
 /** Why an ask is kept. */
-export const TidyAskKeepCodeSchema = z.enum(['gate', 'not-yours', 'owner-replying', 'needs-owner']);
+export const TidyAskKeepCodeSchema = z.enum(['gate', 'not-yours', 'owner-replying', 'needs-owner', 'finished']);
 export type TidyAskKeepCode = z.infer<typeof TidyAskKeepCodeSchema>;
 
 /** Why an ask is closed. */
