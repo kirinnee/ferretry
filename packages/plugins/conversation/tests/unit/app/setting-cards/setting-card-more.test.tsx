@@ -270,6 +270,35 @@ describe('On all my devices', () => {
     }
   });
 
+  test('the link to Settings keeps its own row above the buttons, before and after a press, so it never stands where a button was', async () => {
+    const { setting } = menu('side');
+    Object.assign(setting.here, { href: '/settings/layout' });
+    const { press, view, button } = await draw('layout.menu bottom', [setting]);
+    const foot = (): HTMLElement => view.container.querySelector('.fy-setting-foot') as HTMLElement;
+    const link = (): HTMLElement => view.container.querySelector('a.fy-setting-link') as HTMLElement;
+    const check = (name: string): void => {
+      const row = link().parentElement as HTMLElement;
+      expect(row.parentElement).toBe(foot());
+      expect(foot().firstElementChild).toBe(row);
+      expect(row.contains(button(name) ?? null)).toBe(false);
+      expect(foot().contains(button(name) ?? null)).toBe(true);
+    };
+    check('Use A bar at the bottom here');
+    await press('Use A bar at the bottom here');
+    check('Undo');
+    expect(link().textContent).toBe('Open in Settings');
+  });
+
+  test('on a second device that already holds the value it does not claim to be for this device alone', async () => {
+    const { setting } = menu('bottom');
+    const { text, labels } = await draw('layout.menu bottom', [setting]);
+    expect(text()).toContain('Already');
+    expect(text()).not.toContain('Only this device');
+    expect(labels()).not.toContain('Undo');
+    const alone = await draw('look.mode dark', [held(MODE, 'dark')]);
+    expect(alone.text()).toContain('Only this device');
+  });
+
   test('a refusal by the machine is a sentence on the card; nothing is kept and nothing changed', async () => {
     const { setting, machine } = menu('side', { refuse: 'This machine’s layout cannot be reached.' });
     const { press, view, card } = await draw('layout.menu bottom', [setting]);
