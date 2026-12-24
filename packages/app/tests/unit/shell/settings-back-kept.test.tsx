@@ -321,3 +321,47 @@ describe('the second page opened while the machine is away is healed too', () =>
     }
   }, 60_000);
 });
+
+describe('the ferret list reads again by itself when the machine is back', () => {
+  test('no saved rows, away 4 s, back: the rows are there without a press and the sentence is gone', async () => {
+    let release: () => void = () => undefined;
+    const app = await bootApp({
+      surfaces: generated.surfaces,
+      machines: [MACHINE],
+      path: `/d/${MACHINE}/ferrets`,
+      holdReads: new Promise<void>(resolve => {
+        release = resolve;
+      }),
+      answers: {
+        'GET /v1/ferrets': [
+          {
+            id: 'f-nadia-2',
+            name: 'nadia',
+            role: 'lead',
+            harness: 'claude-code',
+            runner: 'tmux',
+            runtime: 'claude-main',
+            folder: '/home/example/projects/garden',
+            state: 'idle',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            stateAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    });
+    try {
+      const words = (): string => app.view.container.textContent ?? '';
+      await pass(MACHINE_AWAY_MS + 1_000);
+      expect(words()).toContain('The ferret list can’t be read until it is back.');
+      expect(words()).not.toContain('garden');
+      await interact(async () => app.machine(MACHINE).transport.openFeed());
+      release();
+      await pass(1_500);
+      expect(words()).toContain('garden');
+      expect(words()).not.toContain('The ferret list can’t be read');
+      expect(words()).not.toContain('Reading ferrets…');
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+});
