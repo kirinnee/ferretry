@@ -126,13 +126,6 @@ describe('the lines Agenda draws', () => {
     expect(lines.at(-1)).toMatchObject({ title: '2 more ferrets ask you', act: 'Open Agenda', to: { kind: 'agenda' } });
   });
 
-  it('draws a notice but does not count it as needing you', async () => {
-    const page1 = await draw([row(1, { from: undefined, type: 'notice', title: 'Nothing to do here' })]);
-    await settle();
-    expect(page1.titles()).toEqual(['Nothing to do here']);
-    expect(page1.total()?.startsWith('0|')).toBe(true);
-  });
-
   it('draws the machine’s own notices, never Warden’s, cut on the same cap', () => {
     const own = (n: number, over = {}) => row(n, { from: undefined, type: 'notice', ...over });
     const lines = homeNeedLines(

@@ -50,33 +50,15 @@
   font-weight: var(--weight-strong);
   line-height: 1.25;
 }
-/* A short topic is one line; two are fine on a phone. A longer one ends in "…", and a tap shows it whole. */
+/* The topic is always shown whole, however long: it wraps (a word breaks only when it is longer than the line). */
 .fy-ask-page__title .fy-ask-head__title {
-  display: -webkit-box;
+  display: block;
   width: 100%;
   min-width: 0;
-  min-height: 0;
   /* Its first line stands level with the X (and the phone's menu button). */
   padding: calc((2.75rem - 1lh) / 2) 0 0;
-  overflow: hidden;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: start;
   overflow-wrap: break-word;
   white-space: normal;
-  cursor: pointer;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-.fy-ask-page__title[data-whole] .fy-ask-head__title {
-  display: block;
-  overflow: visible;
-}
-.fy-ask-head__title:focus-visible {
-  outline: var(--focus-width) solid var(--focus-color);
-  outline-offset: 2px;
 }
 .kt-btn.fy-ask-head__tool,
 .kt-btn.fy-ask-head__close {

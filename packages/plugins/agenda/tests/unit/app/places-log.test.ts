@@ -15,7 +15,8 @@ describe('a Log entry', () => {
       detail: 'Answered',
       open: { ask: 'A1', ferret: 'ferret-1' },
     });
-    expect(closedEntry(row(2, { state: 'dismissed' })).detail).toBe('Dismissed');
+    // A row carries no close reason (only the whole item does): a closed row without an answer reads plain "Closed".
+    expect(closedEntry(row(2, { state: 'dismissed' })).detail).toBe('Closed');
     expect(closedEntry(row(3, { state: 'archived' })).detail).toBe('Closed');
   });
 
