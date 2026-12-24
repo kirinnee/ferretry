@@ -229,9 +229,18 @@ describe('the composer on a phone', () => {
               if (across > 1 && down > 1)
                 found.push(`${node.tagName.toLowerCase()} ${(node.textContent ?? '').trim().slice(0, 24)}`);
             }
+            // The first row's icon sits at the menu button's height, not lower (centres within 2 px).
+            const first = document
+              .querySelector('[data-move-page] svg, [data-add-skills-back]')
+              ?.getBoundingClientRect();
+            if (first === undefined) found.push('no first-row icon');
+            else if (Math.abs(first.top + first.height / 2 - (box.top + box.height / 2)) > 2)
+              found.push(
+                `the first row's centre is at ${Math.round(first.top + first.height / 2)} px, the menu button's at ${Math.round(box.top + box.height / 2)} px`,
+              );
             return found;
           });
-          expect(covered.join(' | '), `what lies under the menu button on ${path}`).toBe('');
+          expect(covered.join(' | '), `what lies under the menu button, or off its line, on ${path}`).toBe('');
         } finally {
           await page.close();
         }

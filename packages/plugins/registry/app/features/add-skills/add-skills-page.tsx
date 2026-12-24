@@ -68,7 +68,7 @@ type SharedPort = Pick<SharedController, 'list' | 'browse' | 'unlock' | 'openIte
 
 const GUTTER_CLASS = 'px-4 sm:px-5';
 const PHONE_MENU_ROOM_CLASS =
-  'max-[767.98px]:ps-[max(1rem,calc(var(--chat-menu-w,0px)+var(--pad-control-x)*0.8+var(--stroke-control)))] max-[767.98px]:min-h-[var(--chat-head-h,0px)]';
+  'max-[767.98px]:ps-[max(1rem,calc(var(--chat-menu-w,0px)+var(--pad-control-x)*0.8+var(--stroke-control)))] max-[767.98px]:min-h-[var(--chat-head-h,0px)] max-[767.98px]:pt-0';
 const COLUMN_CLASS = 'w-full max-w-[680px]';
 
 export interface AddSkillsPageProps {
