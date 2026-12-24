@@ -43,13 +43,13 @@ export const RoundsAnswerSchema = z.discriminatedUnion('said', [
 ]);
 export type RoundsAnswer = z.infer<typeof RoundsAnswerSchema>;
 
-/** How many ferrets a start in a project launches (its builder and its reviewers), or why nobody can say. */
+/** How many ferrets the rounds of one task launch (its builder, and one or two reviewers by its risk), or why nobody can say. */
 export type RoundsWeight = { readonly ferrets: number } | { readonly why: string };
 
 /** The part of a taker that starts rounds. A taker without it starts none, and then the Board starts none. */
 export interface RoundsTaker {
   /** Whether a run of this version was ever there, started by hand or by an order. `unknown` starts nothing. */
   ran(task: string, version: number): Promise<'none' | 'had' | 'unknown'>;
-  weigh(project: string): Promise<RoundsWeight>;
+  weigh(task: string, project: string): Promise<RoundsWeight>;
   start(order: RoundsOrder): Promise<RoundsAnswer>;
 }

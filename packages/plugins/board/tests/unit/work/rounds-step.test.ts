@@ -24,7 +24,7 @@ describe('the next step of an order to start rounds', () => {
   });
 
   test('a run nobody can read about is never started a second time', () => {
-    expect(roundsStep(facts({ run: 'unknown' }))).toMatchObject({ step: 'wait' });
+    expect(roundsStep(facts({ run: 'unknown' }))).toMatchObject({ step: 'later', until: NOW + LOOK_AGAIN_MS });
   });
 
   test('a task that wants it no more, a newer plan and changed settings end the order', () => {
@@ -36,9 +36,10 @@ describe('the next step of an order to start rounds', () => {
     expect(roundsStep(facts({ sameConfig: false }))).toMatchObject({ step: 'cancel' });
   });
 
-  test('switched off, nothing is asked and nobody is resumed', () => {
-    expect(roundsStep(facts({ switchOn: false }))).toMatchObject({ step: 'wait' });
-    expect(roundsStep(facts({ switchOn: false, lead: { do: 'resume' } }))).toMatchObject({ step: 'wait' });
+  test('switched off, the order ends: it asks nothing, resumes nobody and holds no place', () => {
+    expect(roundsStep(facts({ switchOn: false }))).toMatchObject({ step: 'cancel' });
+    expect(roundsStep(facts({ switchOn: false, lead: { do: 'resume' } }))).toMatchObject({ step: 'cancel' });
+    expect(roundsStep(facts({ switchOn: false, run: 'unknown' }))).toMatchObject({ step: 'cancel' });
   });
 
   test('a stopped lead: resumed, looked at again later, or asked about', () => {

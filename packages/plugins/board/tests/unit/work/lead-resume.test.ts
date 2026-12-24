@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { type CausesRead, leadResume, resumeRefused, type StoppedLead } from '../../../daemon/lib/work/lead-resume.ts';
+import type { FerretEndCause } from '@ferretry/core-ferrets/contract';
+import {
+  type CausesRead,
+  endedAs,
+  leadResume,
+  resumeRefused,
+  type StoppedLead,
+} from '../../../daemon/lib/work/lead-resume.ts';
 
 type CauseFact = Extract<CausesRead, { readonly kind: 'read' }>['causes'][number];
 const fact = (act: 'start' | 'stop' | 'revive', actor: object): CauseFact =>
@@ -27,6 +34,36 @@ describe('a stopped lead of a task whose rounds may start', () => {
       });
   });
 
+  test('every way a ferret can end, with nobody’s stop on record: only one left in its own terminal is asked about', () => {
+    const ways: Record<FerretEndCause['kind'], 'resume' | 'ask'> = {
+      completed: 'resume',
+      tmux_crashed: 'resume',
+      terminal_gone: 'resume',
+      signal: 'resume',
+      agent_crashed: 'resume',
+      start_failed: 'resume',
+      login_ended: 'resume',
+      clean_exit: 'ask',
+      // a stop always says who: one that does not may be the owner's
+      stopped: 'ask',
+    };
+    for (const [kind, wanted] of Object.entries(ways)) {
+      const ended = endedAs(kind as FerretEndCause['kind']);
+      for (const causes of [read(STARTED), { kind: 'absent' } as const])
+        expect([kind, leadResume(lead({ ended, causes })).do]).toEqual([kind, wanted]);
+    }
+    expect(leadResume(lead({ ended: endedAs('clean_exit'), causes: read(STARTED) }))).toMatchObject({
+      why: expect.stringContaining('closed in its own terminal'),
+    });
+    expect(endedAs(undefined)).toBe('unknown');
+  });
+
+  test('done with its plan, and ended by itself, its own lead or the daemon: resumed, nobody is asked', () => {
+    for (const ended of [endedAs('completed'), endedAs('stopped'), endedAs('clean_exit')])
+      for (const actor of [{ kind: 'ferret', id: 'lanie-1' }, { kind: 'ferret', id: 'its-lead' }, { kind: 'daemon' }])
+        expect(leadResume(lead({ ended, causes: read(STARTED, fact('stop', actor)) }))).toEqual({ do: 'resume' });
+  });
+
   test('one resume for each yes: the same version never again, a new version once more', () => {
     expect(leadResume(lead({ resumedFor: 2 }))).toMatchObject({ do: 'ask', why: expect.stringContaining('once') });
     expect(leadResume(lead({ resumedFor: 1 }))).toEqual({ do: 'resume' });
@@ -35,13 +72,13 @@ describe('a stopped lead of a task whose rounds may start', () => {
   test('a login that is out waits and says why, and is not asked about', () => {
     expect(leadResume(lead({ loginOut: LOGIN }))).toEqual({
       do: 'wait',
-      why: `its lead cannot start now: ${LOGIN}`,
+      why: `its ferret cannot start now: ${LOGIN}`,
     });
   });
 
   test('the owner’s own stop is never undone, also when the login is out', () => {
     const stopped = lead({ ended: 'stopped', causes: read(STARTED, OWNER_STOP) });
-    expect(leadResume(stopped)).toMatchObject({ do: 'ask', why: expect.stringContaining('you stopped its lead') });
+    expect(leadResume(stopped)).toMatchObject({ do: 'ask', why: expect.stringContaining('you stopped its ferret') });
     expect(leadResume({ ...stopped, loginOut: LOGIN })).toMatchObject({ do: 'ask' });
   });
 
@@ -53,8 +90,8 @@ describe('a stopped lead of a task whose rounds may start', () => {
 
   test('a brake of the Warden, or of a plugin nobody expects here, is asked about, also when the login is out', () => {
     for (const [actor, said] of [
-      [{ kind: 'warden' }, 'the Warden stopped its lead'],
-      [{ kind: 'plugin', id: 'relocate' }, 'relocate stopped its lead'],
+      [{ kind: 'warden' }, 'the Warden stopped its ferret'],
+      [{ kind: 'plugin', id: 'relocate' }, 'relocate stopped its ferret'],
     ] as const) {
       const stopped = lead({ ended: 'stopped', causes: read(STARTED, fact('stop', actor)) });
       expect(leadResume(stopped)).toMatchObject({ do: 'ask', why: expect.stringContaining(said) });
@@ -70,27 +107,28 @@ describe('a stopped lead of a task whose rounds may start', () => {
   test('in doubt who stopped it, it is read as the owner', () => {
     const doubts: readonly StoppedLead[] = [
       lead({ causes: { kind: 'unavailable' } }),
-      lead({ causes: { kind: 'absent' } }),
+      lead({ ended: 'stopped', causes: { kind: 'absent' } }),
       lead({ causes: { kind: 'damaged', causes: [STARTED, OWN_END], unreadable: 1 } }),
       lead({ ended: 'stopped', causes: read(STARTED) }),
+      lead({ ended: 'unknown', causes: read(STARTED) }),
       lead({ ended: 'stopped', causes: read() }),
     ];
     for (const each of doubts)
-      expect(leadResume(each)).toMatchObject({ do: 'ask', why: expect.stringContaining('nobody can tell by whom') });
+      expect(leadResume(each)).toMatchObject({ do: 'ask', why: expect.stringContaining('it is not known by whom') });
   });
 
   test('one that is gone, or that refuses to go on, is asked about', () => {
     expect(leadResume(lead({ ended: 'gone' }))).toMatchObject({ do: 'ask', why: expect.stringContaining('gone') });
     expect(resumeRefused({ code: 'folder', reason: 'its folder is gone' })).toEqual({
       do: 'ask',
-      why: 'its lead could not be started again: its folder is gone',
+      why: 'its ferret could not be started again: its folder is gone',
     });
   });
 
   test('a resume refused for its login waits', () => {
     expect(resumeRefused({ code: 'login_unavailable', reason: 'it is signed out' })).toEqual({
       do: 'wait',
-      why: 'its lead cannot start now: it is signed out',
+      why: 'its ferret cannot start now: it is signed out',
     });
     expect(resumeRefused({ code: 'refused', reason: 'paused' }, LOGIN)).toMatchObject({ do: 'wait' });
     expect(resumeRefused({ code: 'refused', reason: 'cut off' })).toMatchObject({ do: 'ask' });

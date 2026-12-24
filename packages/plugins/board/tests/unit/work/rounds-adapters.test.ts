@@ -67,14 +67,37 @@ test('since when: kept from the first look, forgotten when it goes off, taken an
 test('open questions on a task: notices are none, and a read that failed is not zero', async () => {
   const ask = (id: string, cardId: string, notice?: true) => ({ ferret: 'lead', id, cardId, notice }) as never;
   const links = new TaskAskLinks(
-    { mentioned: async () => [ask('A1', 'F2'), ask('A2', 'F2', true), ask('A3', 'F3')] },
+    {
+      mentioned: async () => [ask('A1', 'F2'), ask('A2', 'F2', true), ask('A3', 'F3')],
+      linked: async () => [ask('A1', 'F2'), ask('A7', 'F2'), ask('A8', 'F5')],
+    },
     { warn: () => undefined },
   );
-  expect(await links.openOn('F2' as never)).toBe(1);
+  // the agenda items that link the task count too, and the same one is counted once
+  expect(await links.openOn('F2' as never)).toBe(2);
+  expect(await links.openOn('F5' as never)).toBe(1);
   expect(await links.openOn('F4' as never)).toBe(0);
   const broken = new TaskAskLinks(
-    { mentioned: async () => Promise.reject(new Error('off')) },
+    { mentioned: async () => Promise.reject(new Error('off')), linked: async () => [] },
     { warn: () => undefined },
   );
   expect(await broken.openOn('F2' as never)).toBeUndefined();
+  let down = true;
+  const half = new TaskAskLinks(
+    {
+      mentioned: async () => [],
+      linked: async () => (down ? Promise.reject(new Error('off')) : [ask('A7', 'F2')]),
+    },
+    { warn: () => undefined },
+  );
+  expect(await half.openOn('F2' as never)).toBeUndefined();
+  // what failed is read again, and what was read is read again once Asks changed
+  down = false;
+  expect(await half.openOn('F2' as never)).toBe(1);
+  down = true;
+  half.invalidate();
+  expect(await half.openOn('F2' as never)).toBeUndefined();
+  // a reader that cannot read agenda items never says there are none
+  const old = new TaskAskLinks({ mentioned: async () => [] }, { warn: () => undefined });
+  expect(await old.openOn('F2' as never)).toBeUndefined();
 });

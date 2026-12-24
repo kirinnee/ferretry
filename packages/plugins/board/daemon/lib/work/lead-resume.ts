@@ -7,10 +7,10 @@
  * - `ask`: the owner is asked, in ONE item, because going on would undo what they did, or because it cannot go on: they stopped it by
  *   hand, the Warden braked it, nobody can tell who stopped it, it cannot be resumed, or the one resume did not hold.
  *
- * "Nobody can tell" is read as "the owner did": the record of causes is written before each stop, so a stopped ferret whose record is
- * damaged, missing or silent about the stop may be one the owner ended.
+ * "Nobody can tell" is read as "the owner did": the record of causes is written before each stop, so a ferret whose record cannot be
+ * read, or a stopped one whose record is missing or silent about the stop, may be one the owner ended.
  */
-import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { FerretEndCause, FerretsApi } from '@ferretry/core-ferrets/contract';
 
 /** What Ferrets answers when asked who started and stopped a ferret (an API without the read is `unavailable`, never "nobody"). */
 export type CausesRead = Awaited<ReturnType<NonNullable<FerretsApi['causes']>>>;
@@ -20,8 +20,11 @@ export interface StoppedLead {
   readonly version: number;
   /** The version its lead was last resumed for, if ever. */
   readonly resumedFor?: number | undefined;
-  /** How Ferrets says it ended: a chosen stop, its own `signal done`, or an end nobody chose. `gone`: there is no record of it. */
-  readonly ended: 'stopped' | 'completed' | 'crashed' | 'gone';
+  /**
+   * How Ferrets says it ended: a chosen stop, its own `signal done`, or an end nobody chose. `closed`: its program was left in the ordinary
+   * way, which a person at its terminal does. `unknown`: Ferrets does not say. `gone`: there is no record of it.
+   */
+  readonly ended: 'stopped' | 'completed' | 'crashed' | 'closed' | 'unknown' | 'gone';
   readonly causes: CausesRead;
   /** Why its login cannot run a ferret now (out of quota, signed out), or nothing when it can. */
   readonly loginOut?: string | undefined;
@@ -43,14 +46,42 @@ const ask = (why: string): { readonly do: 'ask'; readonly why: string } => ({ do
 const TIDY_PLUGINS: readonly string[] = ['board', 'loops'];
 const BUDGET_PLUGIN = 'usage';
 
-const UNKNOWN = 'its lead was stopped and nobody can tell by whom, so it is not started again without you';
+/**
+ * How a ferret that is not live ended, in the words this rule knows. The ordinary end of a lead whose plan is written is `completed` (its own
+ * `signal done`) or a stop by its lead or the daemon: both are resumed. Only `clean_exit` is a program somebody left in its terminal.
+ */
+export const endedAs = (cause: FerretEndCause['kind'] | undefined): StoppedLead['ended'] => {
+  switch (cause) {
+    case 'stopped':
+    case 'completed':
+      return cause;
+    case 'clean_exit':
+      return 'closed';
+    case undefined:
+      return 'unknown';
+    case 'tmux_crashed':
+    case 'terminal_gone':
+    case 'signal':
+    case 'agent_crashed':
+    case 'start_failed':
+    case 'login_ended':
+      return 'crashed';
+  }
+};
+
+const CLOSED = 'its ferret was closed in its own terminal, maybe by you, so it needs your word';
+const UNKNOWN = 'its ferret was stopped and it is not known by whom, so it needs your word';
 
 /** Why the owner is asked about the way it stopped, or `undefined` when a resume undoes nothing. */
 const braked = (lead: StoppedLead): string | undefined => {
-  if (lead.causes.kind !== 'read') return UNKNOWN;
-  const last = lead.causes.causes.at(-1);
+  // A record that cannot be read may hold a stop by the owner. None at all holds no stop: then how it ended says it.
+  if (lead.causes.kind !== 'read' && lead.causes.kind !== 'absent') return UNKNOWN;
+  const last = lead.causes.kind === 'read' ? lead.causes.causes.at(-1) : undefined;
   // The record holds no stop after its last start: an end nobody chose, or its own `signal done`, is told by Ferrets itself.
-  if (last?.act !== 'stop') return lead.ended === 'stopped' ? UNKNOWN : undefined;
+  if (last?.act !== 'stop') {
+    if (lead.ended === 'closed') return CLOSED;
+    return lead.ended === 'completed' || lead.ended === 'crashed' ? undefined : UNKNOWN;
+  }
   const { actor } = last;
   switch (actor.kind) {
     case 'ferret':
@@ -58,22 +89,22 @@ const braked = (lead: StoppedLead): string | undefined => {
     case 'reboot':
       return undefined;
     case 'owner':
-      return 'you stopped its lead, so it is not started again without you';
+      return 'you stopped its ferret, so it is not started again without you';
     case 'warden':
-      return 'the Warden stopped its lead (its page says why), so it is not started again without you';
+      return 'the Warden stopped its ferret (its page says why), so it is not started again without you';
     case 'plugin':
       return actor.id === BUDGET_PLUGIN || TIDY_PLUGINS.includes(actor.id)
         ? undefined
-        : `${actor.id} stopped its lead, so it is not started again without you`;
+        : `${actor.id} stopped its ferret, so it is not started again without you`;
   }
 };
 
 export const leadResume = (lead: StoppedLead): LeadResume => {
-  if (lead.ended === 'gone') return ask('its lead is gone and cannot go on');
+  if (lead.ended === 'gone') return ask('its ferret is gone and cannot go on');
   const brake = braked(lead);
   if (brake !== undefined) return ask(brake);
-  if (lead.resumedFor === lead.version) return ask('its lead was started again once for this plan and stopped again');
-  if (lead.loginOut !== undefined) return { do: 'wait', why: `its lead cannot start now: ${lead.loginOut}` };
+  if (lead.resumedFor === lead.version) return ask('its ferret was started again once for this plan and stopped again');
+  if (lead.loginOut !== undefined) return { do: 'wait', why: `its ferret cannot start now: ${lead.loginOut}` };
   return { do: 'resume' };
 };
 
@@ -83,5 +114,5 @@ export const resumeRefused = (
   loginOut?: string,
 ): Exclude<LeadResume, { readonly do: 'resume' }> =>
   failure.code === 'login_unavailable' || loginOut !== undefined
-    ? { do: 'wait', why: `its lead cannot start now: ${loginOut ?? failure.reason}` }
-    : ask(`its lead could not be started again: ${failure.reason}`);
+    ? { do: 'wait', why: `its ferret cannot start now: ${loginOut ?? failure.reason}` }
+    : ask(`its ferret could not be started again: ${failure.reason}`);

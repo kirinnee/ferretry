@@ -147,6 +147,29 @@ describe('what a task carries in Asks', () => {
     ]);
     expect(asked).toEqual([undefined, 'p2']);
   });
+
+  test('reads the open agenda items that ask something, by the tasks they link', async () => {
+    const agenda = (type: string, tasks: readonly string[], state = 'open') => ({
+      state,
+      action: { type },
+      agenda: { links: { tasks, artifacts: [] } },
+    });
+    const items: Record<string, unknown> = {
+      A1: agenda('choice', ['F9', 'F10']),
+      A2: agenda('got-it', ['F9']),
+      A3: agenda('choice', ['F9'], 'answered'),
+      A4: agenda('later', ['F9']),
+    };
+    const about = { kind: 'machine' };
+    const rows = ['A1', 'A2', 'A3', 'A4', 'A5'].map(id => row({ id, type: 'agenda', about } as never));
+    const find = async () => ({ rows: [...rows, row({ id: 'A6', about } as never)], next: null });
+    const reader = new AsksTaskAskReader({ find, readAgenda: async (id: string) => items[id] } as never);
+    expect(await reader.linked()).toEqual([
+      { ferret: 'f1', id: 'A1', cardId: 'F9' },
+      { ferret: 'f1', id: 'A1', cardId: 'F10' },
+    ] as never);
+    await expect(new AsksTaskAskReader({ find } as never).linked()).rejects.toThrow('cannot read an agenda item');
+  });
 });
 
 describe('Board’s messages when a send goes wrong', () => {

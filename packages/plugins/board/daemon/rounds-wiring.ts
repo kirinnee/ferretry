@@ -7,6 +7,7 @@ import { InstantSchema } from '@ferretry/std';
 import {
   type AskRef,
   formatTaskRef,
+  openNonCardBlocks,
   type RoundsTaker,
   type Task,
   type TaskId,
@@ -15,9 +16,11 @@ import {
 } from '../contract/index.ts';
 import type { RoundsAsks } from './adapters/rounds-asks.ts';
 import type { RoundsSwitch } from './adapters/store/rounds-switch.ts';
+import { blockedBy, BoardIndex } from './lib/board/graph.ts';
 import type { BoardStore } from './lib/board/index.ts';
+import { pastDeadline } from './lib/work/deadline.ts';
 import { configDigestOf } from './lib/work/intent.ts';
-import { leadResume } from './lib/work/lead-resume.ts';
+import { endedAs, leadResume } from './lib/work/lead-resume.ts';
 import { type RoundsLead, RoundsOrders } from './lib/work/rounds-orders.ts';
 import type { RoundsLook, RoundsPlanPorts } from './lib/work/rounds-plan.ts';
 import { isWorkTask, type WorkTask } from './lib/work/to-scheduler.ts';
@@ -39,6 +42,7 @@ export interface RoundsWiringNeeds extends RoundsNeeds {
   readonly topicOf: (task: Task) => Promise<AskRef | null>;
   readonly work: () => WorkConfig;
   readonly now: () => string;
+  readonly machineId: () => string | undefined;
 }
 
 export interface RoundsParts {
@@ -67,6 +71,19 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     return live.has(task.assignee) ? 'helper' : 'nobody';
   };
 
+  /** What holds it back now, in words: read for the plan and again for an order that is out, whose task may have got something to wait for. */
+  const waitsFor = async (task: WorkTask): Promise<string | undefined> => {
+    if (pastDeadline(task, InstantSchema.parse(needs.now()))) return 'its deadline is over';
+    if (openNonCardBlocks(task).length > 0) return 'a block on it is still open';
+    const others = await Promise.all(task.dependsOn.map(async each => await needs.store.get(each.task.id)));
+    // One that cannot be read here (gone, or a task of another machine) still holds it back.
+    const index = new BoardIndex(
+      others.filter(each => each !== undefined),
+      needs.machineId() ?? '',
+    );
+    return blockedBy(task, index).length > 0 ? 'something it depends on is not done yet' : undefined;
+  };
+
   const look = async (id: TaskId, live: ReadonlySet<string>): Promise<RoundsLook | undefined> => {
     const task = await needs.store.get(id);
     if (task === undefined || !isWorkTask(task)) return undefined;
@@ -78,6 +95,7 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
         parent: (await needs.store.childrenOf([id])).length > 0,
         holder: await holderOf(task, live),
         lead: (await leadOf(task)) !== undefined,
+        waitsFor: await waitsFor(task),
         questions: (await needs.questions(id)) ?? 'unknown',
         run: runner === undefined || version === undefined ? 'unknown' : await runner.ran(id, version),
         // Not kept yet: it goes on now, so every yes there is came before it.
@@ -92,19 +110,22 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     if ((await liveNow()).has(ferret)) return { ferret, state: 'running' };
     const id = FerretIdSchema.safeParse(ferret);
     const record = id.success ? await needs.ferrets.get(id.data) : undefined;
-    const cause = record?.cause?.kind;
     return {
       ferret,
       state: leadResume({
         version,
         resumedFor: task.work.selfStart?.leadResumed,
-        ended: record === undefined ? 'gone' : cause === 'stopped' || cause === 'completed' ? cause : 'crashed',
+        ended: record === undefined ? 'gone' : endedAs(record.cause?.kind),
         causes: (id.success ? await needs.ferrets.causes?.(id.data) : undefined) ?? { kind: 'unavailable' },
         loginOut: record === undefined ? undefined : await loginOut(ferret),
       }),
     };
   };
 
+  const leadRuns = async (task: Task): Promise<boolean> => {
+    const ferret = await leadOf(task);
+    return ferret !== undefined && (await liveNow()).has(ferret);
+  };
   const on = (): boolean => needs.work().dispatch !== 'off';
   const orders = new RoundsOrders({
     now: () => Date.parse(needs.now()),
@@ -112,6 +133,7 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     config: () => configDigestOf(needs.work()),
     follow: async () => await needs.switched.follow(on(), InstantSchema.parse(needs.now())),
     look: async id => await look(id, await liveNow()),
+    ran: async (task, version) => (await taker()?.ran(task, version)) ?? 'unknown',
     lead,
     begin: async order => (await taker()?.start(order)) ?? { said: 'unknown', why: NOBODY },
     resume: async (ferret, task) => {
@@ -127,11 +149,18 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     answered: async (task, version) => await needs.asks.answered(task, version),
   });
   return {
-    plan: { look, weigh: async project => (await taker()?.weigh(project)) ?? { why: NOBODY } },
-    orders,
-    leadRuns: async task => {
-      const ferret = await leadOf(task);
-      return ferret !== undefined && (await liveNow()).has(ferret);
+    plan: {
+      look,
+      weigh: async (id, project) => {
+        const weight = (await taker()?.weigh(id, project)) ?? { why: NOBODY };
+        const task = await needs.store.get(id);
+        // A stopped lead is started again first, so it takes a place too.
+        return 'ferrets' in weight && task !== undefined && !(await leadRuns(task))
+          ? { ferrets: weight.ferrets + 1 }
+          : weight;
+      },
     },
+    orders,
+    leadRuns,
   };
 };

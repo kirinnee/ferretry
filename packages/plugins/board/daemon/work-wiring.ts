@@ -141,6 +141,7 @@ export const workPlanner = (
           topicOf: topicOfTask,
           work,
           now: shared.now,
+          machineId: needs.machineId,
         });
   const folderOfTask = async (task: Task): Promise<string | undefined> => {
     const project = ProjectIdSchema.safeParse(task.projectId);

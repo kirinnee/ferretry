@@ -1731,18 +1731,26 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
   handed a task. `on` does both. Each step up is held for the owner. `work.roundsAtOnce` (2) is how many tasks have rounds at once on the machine;
   a run started by hand counts and is never refused for it, and raising the number is held for the owner.
 - **What it needs** (`rounds-start.ts`, one pure rule read by the plan and again right before the start): the owner's OWN yes to this version, given
-  after the switch went on (`state/board/rounds-switch.json`), from a device that may start ferrets; no open question about the task; nothing it waits
-  for; no helper on it; a lead; and no earlier rounds of this version. A plan with `## Repeats` is a loop's lasting task and never starts. What cannot
+  after the switch went on (`state/board/rounds-switch.json`), from a device that may start ferrets (the event in its history is the proof, and a yes given with the computer's own key proves nobody); no open
+  question about the task, the agenda items that link it included; nothing it waits for, no block and no deadline that is over; no helper on it; a lead; and no earlier rounds of this version. A plan with `## Repeats` is a loop's lasting task and never starts. What cannot
   be read holds a start back. `fy board plan` says for each task why it waits.
-- **Places.** A start takes the places of its builder and its reviewers together, or it waits.
+- **Places and money.** A start takes the places of its builder and its reviewers together, and counts against the day's limit for each of them, or it
+  waits. How many reviewers there are is the task's own. A lead that has to be started again first takes a place too.
 - **Once for each version.** The order's key is the task and the version (`work-rounds:<task>:v<version>`), so an order twice is one run. What ended
   never starts again: a new version with a yes does, or a person. A run that is there is written down as `work.selfStart.ran`.
-- **Not now.** An answer with a time closes the order until then, so a waiting task holds no place. An answer that needs the owner raises ONE question.
-- **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes, when another ferret, the daemon or a restart ended it. Out of its
-  login's budget or signed out: it waits. Stopped by the owner, by the Warden or by nobody knows whom, or not resumable: ONE question, never a new ferret.
+- **Not now.** An answer with a time closes the order until then, so a waiting task holds no place; what cannot be read closes it the same way. An order that is out is judged again from the start right before it acts,
+  and ends when the task wants it no more or the switch went off. An answer that needs the owner raises ONE question.
+- **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes, when it finished (`fy signal done`), crashed, or another ferret, the daemon or a restart ended it: the
+  ordinary case, and nobody is asked. Out of its
+  login's budget or signed out: it waits. Stopped by the owner, by the Warden or by nobody knows whom, left in its own terminal, or not resumable: ONE question, never a new ferret.
 
 **Declared gaps.** In `rounds` mode a task that fails at its deadline does not stop its rounds (in `on` it does). In `on`, rounds take their places before
 helpers whatever the priority. The Warden's reason for a stop is not readable here, so a Warden stop is always asked about.
+A switch turned off and on again between two looks (or while the daemon is down) reads as never off. An older build cannot read a task that holds
+`work.selfStart` or a `rounds` order: it sets the task aside; nothing writes either while it is off in the code.
+
+**Before it goes on.** An answer on the agenda does not say what the answering device may do, so a yes from a limited device reads as the owner's full
+yes: Asks has to pass that on first. The question about a start that failed has to become a choice that goes on.
 
 ## Work units (Work wiring W2)
 

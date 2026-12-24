@@ -301,7 +301,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       ...(facts.units?.order.has(task.id) === true ? { unitOrder: facts.units.order.get(task.id) as number } : {}),
       ...(facts.units?.carriers.has(task.id) === true ? { carrier: facts.units.carriers.get(task.id) as string } : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
-        ? { costMicros: toMicros(work.minCostUsd) }
+        ? { costMicros: toMicros(work.minCostUsd) * (facts.starts?.get(task.id) ?? 1) }
         : {}),
     };
   });

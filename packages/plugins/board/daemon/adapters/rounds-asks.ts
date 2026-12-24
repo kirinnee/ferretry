@@ -29,7 +29,8 @@ export class RoundsAsks {
           rounds: [
             {
               action: { type: 'got-it' },
-              after: 'Nothing starts by this answer. Start its rounds on the task, or write its lead a line to go on.',
+              after:
+                'Nothing starts by this answer. Start its rounds on the task, or write its ferret a line to go on.',
             },
           ],
           links: { tasks: [task.id], artifacts: [] },

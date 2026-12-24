@@ -265,8 +265,9 @@ export class Reconciler {
     const done = await orders.drive(task, intent, {
       admit: async () => await this.admit(task, intent, { step: 'launch' }, task.assignee),
       write: async make => await this.write(task.id, current => (open(current) ? make(current) : undefined)),
-      close: async outcome => await this.close(task, intent, outcome, tally),
+      close: async (outcome, also) => await this.close(task, intent, outcome, tally, also),
       paced: async () => (await this.paced(task, intent)) && intent.attempt + 1 < MAX_ATTEMPTS,
+      spent: intent.attempt >= MAX_ATTEMPTS,
     });
     if (done === 'started') tally.ordered.push({ task: task.id });
   }
@@ -788,12 +789,19 @@ export class Reconciler {
 
   // ── writes ────────────────────────────────────────────────────────────────────────────────────────────────────────
   /** Closes the intent with its outcome, in one write, from the row as it is read THERE. A refusal says so on the task, once. */
-  private async close(task: WorkTask, intent: WorkIntent, outcome: WorkIntentOutcome, tally: Tally): Promise<boolean> {
+  private async close(
+    task: WorkTask,
+    intent: WorkIntent,
+    outcome: WorkIntentOutcome,
+    tally: Tally,
+    also: (current: WorkTask) => WorkTask = current => current,
+  ): Promise<boolean> {
     const now = this.ports.now();
     // A start that only waits for a time is said in the plan, not on the task: it would write there every few minutes.
     const later = outcome.kind === 'refused' && outcome.code === 'rounds-later';
     const noted = outcome.kind !== 'done' && outcome.kind !== 'cancelled' && !later;
-    const wrote = await this.write(task.id, current => {
+    const wrote = await this.write(task.id, row => {
+      const current = also(row);
       const held = current.work.intent;
       if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return undefined;
       const kept = later ? { ...outcome, after: current.history.at(-1)?.seq ?? 0 } : outcome;

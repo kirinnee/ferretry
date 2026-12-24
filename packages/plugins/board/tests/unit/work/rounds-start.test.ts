@@ -26,6 +26,7 @@ const task = (
     readonly work?: Partial<WorkBlock>;
     readonly said?: unknown;
     readonly saidVersion?: number;
+    readonly saidVia?: 'owner' | 'lead';
     readonly moved?: unknown;
     readonly dropped?: boolean;
   } = {},
@@ -48,7 +49,14 @@ const task = (
         event(1, { actor: OWNER, type: 'created' }),
         ...(over.said === null
           ? []
-          : [event(2, { actor: over.said ?? OWNER, type: 'spec-approved', version: over.saidVersion ?? 2 })]),
+          : [
+              event(2, {
+                actor: over.said ?? OWNER,
+                type: 'spec-approved',
+                version: over.saidVersion ?? 2,
+                via: over.saidVia ?? 'owner',
+              }),
+            ]),
         event(3, { actor: over.moved ?? OWNER, type: 'staged', from: 'spec', to: 'work' }),
       ] as unknown as Task['history'],
       ...(over.dropped === true ? { dropped: { at: NOW, reason: 'x' } as never } : {}),
@@ -73,9 +81,16 @@ describe('may the rounds of a task start by themselves', () => {
 
   test('only the owner’s own yes, on this version, from a device that may start ferrets', () => {
     expect(why(task({ via: undefined }))).toContain('no yes yet');
-    expect(why(task({ via: 'lead' }))).toContain('no yes of the owner');
-    expect(why(task({ via: 'none' }))).toContain('no yes of the owner');
+    expect(why(task({ via: 'lead' }))).toContain('not approved by the owner');
+    expect(why(task({ via: 'none' }))).toContain('not approved by the owner');
     expect(why(task({ said: LIMITED }))).toContain('may not start ferrets');
+    // the host's own key is what a ferret uses that leaves its credential out
+    expect(why(task({ said: { kind: 'owner', via: 'admin-token' } }))).toBe(
+      'approved with fy on this computer: say yes on the agenda, or its ferret starts it',
+    );
+    // the summary beside the spec says the owner, the record says who it really was
+    expect(why(task({ said: FERRET, saidVia: 'lead' }))).toBe('its plan was not approved by the owner');
+    expect(why(task({ said: FERRET }))).toBe('its plan was not approved by the owner');
     expect(why(task({ said: null }))).toContain('nothing records who approved');
     expect(why(task({ saidVersion: 1 }))).toContain('nothing records who approved');
     expect(why(task({ moved: LIMITED }))).toContain('fleet.configure');
@@ -85,8 +100,8 @@ describe('may the rounds of a task start by themselves', () => {
   test('a yes from before the switch went on starts nothing, and neither does a time nobody can read', () => {
     const at = (ms: number): string => new Date(Date.parse(NOW) + ms).toISOString();
     expect(why(task(), { switchedOn: at(-1) })).toBe('starts version 2');
-    expect(why(task(), { switchedOn: at(1) })).toContain('approved before starting by itself was switched on');
-    expect(why(task(), { switchedOn: 'unknown' })).toContain('approved before starting by itself was switched on');
+    expect(why(task(), { switchedOn: at(1) })).toContain('older than the switch');
+    expect(why(task(), { switchedOn: 'unknown' })).toContain('older than the switch');
   });
 
   test('once for each version: what ended never starts again by itself, a new version does', () => {
@@ -96,6 +111,7 @@ describe('may the rounds of a task start by themselves', () => {
   });
 
   test('an open question holds it back, and what could not be read is never taken as nothing', () => {
+    expect(why(task(), { waitsFor: 'a block on it is still open' })).toBe('a block on it is still open');
     expect(why(task(), { questions: 1 })).toBe('a question about it is open');
     expect(why(task(), { questions: 3 })).toBe('3 questions about it are open');
     expect(why(task(), { questions: 'unknown' })).toContain('could not be read');
@@ -106,12 +122,12 @@ describe('may the rounds of a task start by themselves', () => {
   });
 
   test('it needs a lead: nobody else would be told, and no ferret is started without a parent', () => {
-    expect(why(task(), { lead: false })).toBe('it has no lead');
+    expect(why(task(), { lead: false })).toBe('it has no ferret');
   });
 
   test('the lasting task of a loop is no work, readable or not', () => {
-    expect(why(task({ markdown: REPEATS }))).toContain('lasting task of a loop');
-    expect(why(task({ markdown: '## Goal\nx\n\n## Repeats\nnow and then\n' }))).toContain('lasting task of a loop');
+    expect(why(task({ markdown: REPEATS }))).toContain('it repeats');
+    expect(why(task({ markdown: '## Goal\nx\n\n## Repeats\nnow and then\n' }))).toContain('it repeats');
   });
 
   test('any other kind, stage or shape is not its business', () => {
@@ -121,7 +137,7 @@ describe('may the rounds of a task start by themselves', () => {
     expect(why(task({ dropped: true }))).toBe('it is not at work');
     expect(why(task(), { parent: true })).toContain('tasks under it');
     const ownerHold = { at: NOW } as never;
-    expect(why(task({ work: { ownerHold } }))).toContain('the owner decides');
+    expect(why(task({ work: { ownerHold } }))).toContain('your choice on the agenda');
   });
 
   test('the same task and version is the same start', () => {

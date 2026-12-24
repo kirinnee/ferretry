@@ -15,8 +15,8 @@ import type { RoundsStart } from './rounds-start.ts';
 /** How long a start waits when nobody can say until when. */
 export const LOOK_AGAIN_MS = 5 * 60_000;
 
-/** A lead that cannot run now is looked at again after the usual wait. */
-export const leadLater = (why: string, now: number): RoundsStep => ({ step: 'later', until: now + LOOK_AGAIN_MS, why });
+/** What cannot be done or read now is looked at again after the usual wait. */
+export const lookLater = (why: string, now: number): RoundsStep => ({ step: 'later', until: now + LOOK_AGAIN_MS, why });
 
 export interface RoundsFacts {
   readonly now: number;
@@ -34,8 +34,6 @@ export interface RoundsFacts {
 }
 
 export type RoundsStep =
-  /** Nothing now; the order stays open. */
-  | { readonly step: 'wait'; readonly why: string }
   /** Write down that this version had its rounds, and close the order. */
   | { readonly step: 'record' }
   /** Ask Loops to start them, under the order's key. */
@@ -51,17 +49,18 @@ export type RoundsStep =
 
 export const roundsStep = (facts: RoundsFacts): RoundsStep => {
   if (facts.run === 'had') return { step: 'record' };
-  if (facts.run === 'unknown') return { step: 'wait', why: 'whether it already had rounds could not be read' };
+  if (facts.run === 'unknown' && facts.switchOn)
+    return lookLater('whether it already had rounds could not be read', facts.now);
+  if (!facts.switchOn) return { step: 'cancel', why: 'starting by itself was switched off' };
   if (!facts.may.start) return { step: 'cancel', why: facts.may.why };
   if (facts.may.version !== facts.version) return { step: 'cancel', why: 'its plan has a newer version' };
   if (!facts.sameConfig) return { step: 'cancel', why: 'the settings changed since it was decided' };
-  if (!facts.switchOn) return { step: 'wait', why: 'starting by itself is switched off' };
   if (facts.lead === 'running') return { step: 'begin' };
   switch (facts.lead.do) {
     case 'resume':
       return { step: 'resume' };
     case 'wait':
-      return leadLater(facts.lead.why, facts.now);
+      return lookLater(facts.lead.why, facts.now);
     case 'ask':
       return { step: 'ask', why: facts.lead.why, lead: true };
   }

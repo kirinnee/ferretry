@@ -41,6 +41,7 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
     }),
   ]);
   const raised: unknown[] = [];
+  const actors: unknown[] = [];
   const wiring = specWiring({
     ports: {
       store: world.store,
@@ -49,7 +50,10 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
       machineId: world.ports.machineId,
       serial: world.ports.serial,
       valid: (task: never) => task,
-      actorOf: async () => ({ kind: 'owner' }) as never,
+      actorOf: async (caller: unknown) => {
+        actors.push(caller);
+        return { kind: 'owner' } as never;
+      },
     } as never,
     host: world.board,
     asks: {
@@ -62,7 +66,7 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
   });
   const task = () => world.store.cards.get(F1);
   const notes = () => (task()?.history ?? []).filter(event => event.type === 'note');
-  return { world, wiring, raised, record, task, notes };
+  return { world, wiring, raised, record, task, notes, actors };
 };
 
 describe('specWiring.apply: a spec’s yes, before the answer is recorded (the hook)', () => {
@@ -104,6 +108,20 @@ describe('specWiring.apply: a spec’s yes, before the answer is recorded (the h
 
 describe('specWiring.apply: a spec’s yes, from the committed answer (the feed)', () => {
   const key = 'board.spec:F1:v1';
+
+  it('should record which key an owner’s yes came with: a device, or the computer’s own', async () => {
+    for (const [by, caller] of [
+      ['host', { kind: 'owner', via: 'admin-token' }],
+      ['device:d1', { kind: 'owner' }],
+    ] as const) {
+      const { wiring, record, actors } = rig();
+      await wiring.service.write(F1, { markdown: spec(record) }, OWNER);
+      actors.length = 0;
+      should(await wiring.apply('spec:F1:v1', answer(key, 'approve', { by }), true)).equal('applied');
+      should(actors.length).be.above(0);
+      for (const actor of actors) should(actor).eql(caller);
+    }
+  });
 
   it('should approve once however often the same answer is delivered', async () => {
     const { wiring, record, task } = rig();

@@ -24,7 +24,7 @@ export interface RoundsLook {
 
 export interface RoundsPlanPorts {
   readonly look: (id: TaskId, live: ReadonlySet<string>) => Promise<RoundsLook | undefined>;
-  readonly weigh: (project: string) => Promise<RoundsWeight>;
+  readonly weigh: (task: TaskId, project: string) => Promise<RoundsWeight>;
 }
 
 export interface RoundsPlan {
@@ -68,21 +68,27 @@ export const planRounds = async (
   const reserve = (task: WorkTask, ferrets: number): void =>
     void weights.set(task.id, ferrets + (task.assignee !== null && at.live.has(task.assignee) ? 1 : 0));
 
-  const weighed = new Map<string, RoundsWeight>();
-  const weigh = async (project: string): Promise<RoundsWeight> => {
-    const known = weighed.get(project);
-    if (known !== undefined) return known;
-    const found = await ports
-      .weigh(project)
+  const weigh = async (task: WorkTask): Promise<RoundsWeight> =>
+    await ports
+      .weigh(task.id, task.projectId)
       .catch((error: unknown) => ({ why: `who builds and who reviews could not be read: ${wordsOf(error)}` }));
-    weighed.set(project, found);
-    return found;
-  };
 
+  /** One place for each ferret of a start but the first, which its order holds: money and places are then counted for all of them. */
+  const others = (task: WorkTask, key: string, ferrets: number): readonly Holding[] =>
+    Array.from({ length: ferrets - 1 }, (_, each) => ({
+      ferret: `${key}#${String(each + 2)}`,
+      task: task.id,
+      project: task.projectId,
+      round: false,
+      intent: true as const,
+    }));
+  const underWay: Holding[] = [];
   for (const task of ordered) {
-    const weight = await weigh(task.projectId);
-    // An order that is out keeps its places even when nobody can say how many now: one builder and one reviewer is the least it starts.
-    reserve(task, 'ferrets' in weight ? weight.ferrets : 2);
+    const weight = await weigh(task);
+    // An order that is out keeps its places also when nobody can say how many: a builder and two reviewers is the most it starts.
+    reserve(task, 'ferrets' in weight ? weight.ferrets : 3);
+    underWay.push(...others(task, task.work.intent?.key ?? task.id, 'ferrets' in weight ? weight.ferrets : 3));
+    waits.push({ task: task.id, why: 'its rounds are being started' });
   }
 
   const wanted = new Map<TaskId, { readonly version: number; readonly ferrets: number }>();
@@ -107,7 +113,7 @@ export const planRounds = async (
         no(may.why);
         continue;
       }
-      const weight = await weigh(task.projectId);
+      const weight = await weigh(task);
       if ('why' in weight) no(weight.why);
       else wanted.set(task.id, { version: may.version, ferrets: weight.ferrets });
     } catch (error) {
@@ -115,10 +121,11 @@ export const planRounds = async (
     }
   }
 
-  const none = { starts: [], waits, holdings: [], weights };
+  const none = { starts: [], waits, holdings: underWay, weights };
   if (wanted.size === 0) return none;
   const input = toScheduleInput(at.tasks, {
     ...at.facts,
+    holdings: [...at.facts.holdings, ...underWay],
     dispatching: true,
     startFerrets: new Map([...running, ...weights]),
     // Every other task is somebody else's here: it holds the places it holds, and is not planned.
@@ -129,7 +136,10 @@ export const planRounds = async (
 
   const made = plan(input.value, at.now);
   const picked = made.assign.map(each => each.card).filter(id => wanted.has(id));
-  const room = Math.max(0, at.work.roundsAtOnce - new Set([...running.keys(), ...ordered.map(task => task.id)]).size);
+  // A run counts wherever its task stands: one started by hand, or one whose task failed or was put away while its ferrets still work.
+  const inRounds = at.facts.holdings.filter(row => row.round).map(row => row.task);
+  const busy = new Set([...running.keys(), ...ordered.map(task => task.id), ...inRounds]);
+  const room = Math.max(0, at.work.roundsAtOnce - busy.size);
   const starts = picked.filter(at.spendable).slice(0, room);
   const starting = new Set(starts);
   const stalled = new Map(made.stalled.map(each => [each.card, each.why]));
@@ -147,16 +157,18 @@ export const planRounds = async (
     });
   }
   const byId = new Map(makes.map(task => [task.id, task]));
-  const holdings = starts.map(id => {
+  const holdings = starts.flatMap(id => {
     const task = byId.get(id) as WorkTask;
     const { version, ferrets } = wanted.get(id) as { version: number; ferrets: number };
     reserve(task, ferrets);
-    return { ferret: roundsKeyOf(id, version), task: id, project: task.projectId, round: false, intent: true as const };
+    const key = roundsKeyOf(id, version);
+    const first = { ferret: key, task: id, project: task.projectId, round: false, intent: true as const };
+    return [first, ...others(task, key, ferrets)];
   });
   return {
     starts: starts.map(task => ({ task, version: wanted.get(task)?.version as number })),
     waits,
-    holdings,
+    holdings: [...underWay, ...holdings],
     weights,
   };
 };
