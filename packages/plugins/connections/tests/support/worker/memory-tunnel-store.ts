@@ -50,6 +50,10 @@ export class MemoryTunnelStore implements TunnelStore {
     return page(this.deleting, after, limit, this.damaged.deleting);
   }
 
+  async adoptOldDeletingRows() {
+    return { adopted: 0, left: 0, more: false };
+  }
+
   async countOnAccount(accountId: string, limit: number) {
     const all = [...this.active.values(), ...this.deleting.values()];
     return Math.min(all.filter(row => row.accountId === accountId).length, limit);
