@@ -50,7 +50,7 @@ export function FerretStatus({ ferret, compact }: { readonly ferret: FerretSumma
 /**
  * START / STOP, WHERE THE STATE IS SAID: a stopped ferret that can come back shows a visible Resume beside "Stopped", and a
  * running one a quiet Stop (two steps: Stop, then "Yes, stop" — the same consequence the Actions menu's confirm names). The
- * menu keeps every act; this is only the owner's first reach for the two they look for ("where do I start/stop it?"). Whether
+ * menu keeps every act, and what came of one is the page's own line; this is only the owner's first reach for the two they look for ("where do I start/stop it?"). Whether
  * a button shows is the ONE rule the menu uses ({@link reviveOffer}); the daemon still decides who may.
  */
 export function FerretLifecycle({
@@ -69,15 +69,13 @@ export function FerretLifecycle({
 }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
   const resumable = reviveOffer(ferret, canControl).offered;
   const stoppable = canControl && !compact && ferret.state !== 'stopped';
   if (!resumable && !stoppable) return null;
 
-  const run = (work: () => Promise<void | { readonly notice?: string }>, what: string): void => {
+  const run = (work: () => Promise<void | { readonly notice?: string }>, what: 'Resume' | 'Stop'): void => {
     const about = { daemon: daemonOfClient(client), ferret: ferret.id, act: what.toLowerCase() };
     setBusy(true);
-    setFailure(null);
     pageLines.drop(about);
     void work()
       .then(answer => {
@@ -90,7 +88,11 @@ export function FerretLifecycle({
         return reload();
       })
       .catch((reason: unknown) =>
-        setFailure(`${what} failed: ${reason instanceof Error ? reason.message : String(reason)}`),
+        pageLines.say(about, {
+          kind: 'refused',
+          name: displayCallsign(ferret.name) || ferret.id,
+          says: ` was not ${what === 'Stop' ? 'stopped' : 'resumed'}: ${reason instanceof Error ? reason.message : String(reason)}`,
+        }),
       )
       .finally(() => {
         setBusy(false);
@@ -139,11 +141,6 @@ export function FerretLifecycle({
           <Square aria-hidden="true" size={12} />
           Stop
         </button>
-      )}
-      {failure === null ? null : (
-        <span className="fy-ferret-lifecycle__failure" data-ferret-lifecycle-failure="" role="alert">
-          {failure}
-        </span>
       )}
     </span>
   );

@@ -41,6 +41,7 @@ import { type ActionFailure, failureSentence } from './use-action-menu.ts';
 
 /** How the page's line goes on after the ferret's name when one of these acts was refused; any other says its own sentence. */
 const REFUSED: Readonly<Record<string, string>> = {
+  [FERRET_ACTION_IDS.rename]: 'was not renamed',
   [FERRET_ACTION_IDS.restart]: 'was not restarted',
   [FERRET_ACTION_IDS.resume]: 'was not resumed',
   [FERRET_ACTION_IDS.stop]: 'was not stopped',
@@ -87,10 +88,15 @@ export function useFerretActions(
   const name = displayCallsign(ferret.name) || ferret.id;
   const machine = daemonOfClient(client) ?? daemon;
   const about = useCallback((act: string) => ({ daemon: machine, ferret: ferret.id, act }), [machine, ferret.id]);
-  const answer = (act: string, sentence: string | undefined): void => {
-    if (sentence === undefined) pageLines.drop(about(act));
-    else pageLines.say(about(act), { kind: 'answer', name, says: `: ${sentence}` });
-  };
+  const answer = useCallback(
+    (act: string, sentence: string | undefined): void => {
+      if (sentence === undefined) pageLines.drop(about(act));
+      else pageLines.say(about(act), { kind: 'answer', name, says: `: ${sentence}` });
+    },
+    [about, name],
+  );
+  // Stable: a plugin's row may name it among what its own offer hangs on, and an offer draws this menu again.
+  const notify = useCallback((sentence: string): void => answer('form', sentence), [answer]);
   const refused = (act: string, reason: unknown): void =>
     pageLines.say(about(act), { kind: 'refused', name, says: ` ${REFUSED[act]}: ${failureSentence(reason)}` });
   const refusal = useRestartRefusal(
@@ -168,6 +174,7 @@ export function useFerretActions(
     renderRename: (host: FerretActionFormHost) => (
       <RenameForm
         ferret={ferret}
+        gone={reason => refused(FERRET_ACTION_IDS.rename, reason)}
         host={host}
         rename={async patch => {
           const renamed = await renameFerret(client, ferret.id, patch);
@@ -200,7 +207,7 @@ export function useFerretActions(
     context,
     sections,
     offer: offered.offer,
-    notify: sentence => answer('form', sentence),
+    notify,
     panel: refusal.panel,
     report,
   };

@@ -51,7 +51,11 @@ export function useRestartOutdated(
       },
       (error: unknown) => {
         setRunning(false);
-        pageLines.say(about, { kind: 'refused', says: `Could not restart: ${failureMessage(error)}.` });
+        pageLines.say(about, {
+          kind: 'refused',
+          says: `Could not restart: ${failureMessage(error)}.`,
+          onDismiss: clear,
+        });
       },
     );
   };

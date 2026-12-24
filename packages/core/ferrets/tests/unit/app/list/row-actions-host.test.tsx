@@ -174,8 +174,9 @@ describe('the row actions host', () => {
     await settle();
     const notify = offeredTo(renderer).notify;
     expect(notify).toBeInstanceOf(Function);
-    // The same state setter the toast reads: saying a sentence neither throws nor changes what the slot is handed.
-    run(() => notify?.('Could not load the thing.'));
+    // The same function on every draw: a row whose own offer hangs on it would otherwise be offered, and the menu drawn, without end.
+    run(() => offeredTo(renderer as ReactTestRenderer).offer('thing', runRow('thing', [])));
+    expect(rowItems(renderer)).toContain('thing');
     expect(offeredTo(renderer).notify).toBe(notify);
   });
 
@@ -445,6 +446,24 @@ describe('the row actions host', () => {
       const root = await mountHost(hostProps(h, { ferret: lean }));
       expect(root.querySelector('[data-ferret-alert]')?.textContent).toContain('the ferret is gone');
       expect(items(root)).toEqual([]);
+    });
+
+    it('keeps the menu when a re-read fails', async () => {
+      const h = harness();
+      h.answers.set('GET /v1/ferrets/:ferretId', ferretA);
+      let changed: (change: unknown) => void = () => undefined;
+      const client = {
+        ...h.client,
+        subscribe: (_event: unknown, listener: (change: unknown) => void) => {
+          changed = listener;
+          return () => undefined;
+        },
+      } as unknown as LiveFerretsClient;
+      const root = await mountHost(hostProps(h, { client, ferret: lean }));
+      h.refuse.set('GET /v1/ferrets/:ferretId', Object.assign(new Error('no answer'), { status: 503 }));
+      await interact(() => changed({ ferret: 'a1' }));
+      await settle();
+      expect(items(root).length).toBeGreaterThan(0);
     });
 
     it('a whole summary needs no read', async () => {

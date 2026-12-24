@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { forgetPageLines, pageSays, RouterProvider, ShellContext } from '@ferretry/app/testing';
+import { pageLines } from '@ferretry/app/ui';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
 import { FerretLifecycle, FerretStatus } from '../../../../app/features/header/status-panel.tsx';
 import { movePath } from '../../../../app/features/header/header-paths.ts';
@@ -147,16 +148,19 @@ describe('the name and status panels', () => {
     expect(mounted.container.querySelector('[data-ferret-lifecycle]')).toBeNull();
   });
 
-  it('say a refused Resume in words, beside the button', async () => {
+  it('say a refused Resume in words, on the page', async () => {
     const h = harness(ferretSummary('a1', { state: 'stopped' }));
     h.refuse.set('POST /v1/ferrets/:ferretId/resume', new Refused('not now', 409, 'conflict'));
     const Status = createStatusPanel(h.client) as ComponentType<PanelProps>;
     mounted = await mount(<Status subject="a1" />);
     await settle();
     await click(mounted.container, '[data-ferret-start]');
-    expect(mounted.container.querySelector('[data-ferret-lifecycle-failure]')?.textContent).toContain(
-      'Resume failed: not now',
-    );
+    expect(pageSays('refused')).toEqual([expect.stringMatching(/ was not resumed: not now$/u)]);
+
+    // The next try takes the old refusal back, whichever of the two places it was said from.
+    h.refuse.clear();
+    await click(mounted.container, '[data-ferret-start]');
+    expect(pageSays('refused')).toEqual([]);
   });
 
   it('draw nothing when the ferret cannot be read, and read again when the daemon says it changed', async () => {
@@ -379,5 +383,61 @@ describe('rows a plugin adds to a ferret’s menu (menu target "ferret")', () =>
     const root = await openWith('task', []);
     expect(root.querySelector('[data-ferret-action-item^="plugin:"]')).toBeNull();
     expect(root.textContent).not.toContain('From plugins');
+  });
+});
+
+describe('the actions panel while the ferret cannot be read again', () => {
+  it('keeps an open form with the words typed in it, and says a refusal that comes after the form was put away', async () => {
+    const h = harness(ferretSummary('a1', { name: 'hadi', title: 'Paint the fence' }));
+    let changed: (change: unknown) => void = () => undefined;
+    let refuse: (reason: Error) => void = () => undefined;
+    const call = h.client.call.bind(h.client) as (route: string, init?: unknown) => Promise<unknown>;
+    const client = {
+      ...h.client,
+      call: (route: string, init?: unknown) =>
+        route.endsWith('/rename') ? new Promise((_, reject) => (refuse = reject)) : call(route, init),
+      subscribe: (_event: unknown, listener: (change: unknown) => void) => {
+        changed = listener;
+        return () => undefined;
+      },
+    } as unknown as typeof h.client;
+    const Panel = createActionsPanel(client) as ComponentType<PanelProps>;
+    mounted = await mount(
+      <RouterProvider>
+        <Panel subject="a1" />
+      </RouterProvider>,
+    );
+    await settle();
+    await click(mounted.container, '[data-ferret-action-item="rename"]');
+    const field = (): HTMLInputElement | null => document.querySelector<HTMLInputElement>('input[maxlength="120"]');
+    await interact(() => {
+      const input = must(field(), 'the task field');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Paint the gate');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    h.refuse.set(GET, new Refused('no answer', 503, 'unavailable'));
+    await interact(() => changed({ ferret: 'a1' }));
+    await settle();
+    expect(field()?.value).toBe('Paint the gate');
+
+    await interact(() =>
+      must(field()?.closest('form') ?? null, 'the form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      ),
+    );
+    await mounted.unmount();
+    mounted = undefined;
+    refuse(new Error('the daemon said no'));
+    await settle();
+    expect(pageSays('refused')).toEqual(['Hadi was not renamed: the daemon said no']);
+  });
+
+  it('names a ferret for the controls that know only its id', async () => {
+    const h = harness(ferretSummary('a1', { name: 'hadi', title: 'Paint the fence' }));
+    const Name = createNamePanel(h.client) as ComponentType<PanelProps>;
+    mounted = await mount(<Name subject="a1" />);
+    await settle();
+    pageLines.say({ daemon: undefined, ferret: 'a1', act: 'pack-mode' }, { kind: 'answer', says: ': Pack mode is off.' });
+    expect(pageSays()).toEqual(['Hadi: Pack mode is off.']);
   });
 });

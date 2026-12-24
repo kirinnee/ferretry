@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { pageSays } from '../../../src/testing/page-says.ts';
 import { forgetPageLines, noteFerretName, PAGE_ANSWER_MS, pageLines } from '../../../src/ui/page-line-store.ts';
+import { Dialog } from '../../../src/ui/dialog.tsx';
 import { PageLines } from '../../../src/ui/page-lines.tsx';
 import { interact, type Mounted, mount, must } from '../../support/dom.ts';
 
@@ -88,6 +89,29 @@ describe('what the page says', () => {
     expect(pageSays()).toEqual(['A ferret was not stopped: no.', 'zoe was not stopped: no.']);
     mounted = await mount(<PageLines />);
     expect(region().querySelector('details pre')?.textContent).toBe('pane busy');
+  });
+
+  it('stays readable and dismissible over an open dialog, which makes the rest of the page inert', async () => {
+    mounted = await mount(
+      <>
+        <PageLines />
+        <Dialog onClose={() => undefined} open title="A question">
+          words
+        </Dialog>
+      </>,
+    );
+    expect(document.querySelector('[inert]')).not.toBeNull();
+    await interact(() => pageLines.say(stop, { kind: 'refused', says: ' was not stopped: no.' }));
+    expect(region().closest('[inert]')).toBeNull();
+  });
+
+  it('says which machine a line is about unless it is the one on screen, and forgets a machine that is gone', async () => {
+    const places: Record<string, string | null> = { dm1: null, dm2: 'big-box' };
+    for (const daemon of ['dm1', 'dm2', 'dm3'])
+      pageLines.say({ ...stop, daemon }, { kind: 'refused', name: 'zoe', says: ' was not stopped: no.' });
+    mounted = await mount(<PageLines whereIs={daemon => places[daemon]} />);
+    expect(drawn()).toEqual(['On big-box: zoe was not stopped: no.', 'zoe was not stopped: no.']);
+    expect(pageSays()).toHaveLength(2);
   });
 
   it('draws the name without a link when the machine is not known', async () => {
