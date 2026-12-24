@@ -15,11 +15,25 @@ afterEach(() => {
 });
 
 // FAKE_GH_FAIL: `all` or a comma list of `runs`, `jobs`, `logs`, `commits`, `view` makes that call fail.
+// FAKE_GH_FAILS: `list=2,create=1` makes the first 2 `issue list` calls and the first `issue create` fail (list, comment, close, create).
+// FAKE_GH_CREATE_MAKES: a failed `issue create` still made the issue (GitHub made it and the answer was lost).
 const FAKE_GH = `#!/usr/bin/env bash
 # one line per call, though a jq program spans several
 printf '%s\\n' "\${*//$'\\n'/ }" >>"$FAKE_DIR/calls"
 fails=",\${FAKE_GH_FAIL:-},"
 broken() { [[ $fails == *,all,* || $fails == *,$1,* ]]; }
+first_fail() {
+  local n c
+  n=$(tr ',' '\\n' <<<"\${FAKE_GH_FAILS:-}" | sed -n "s/^$1=//p")
+  [[ -n $n ]] || return 1
+  c=$(( $(cat "$FAKE_DIR/count-$1" 2>/dev/null || echo 0) + 1 )); echo "$c" >"$FAKE_DIR/count-$1"
+  (( c <= n ))
+}
+make_issue() {
+  local title="" i
+  for ((i = 0; i < \${#args[@]}; i++)); do [[ \${args[i]} == --title ]] && title=\${args[i + 1]}; done
+  jq --arg t "$title" '. + [{number: 50, title: $t}]' "$FAKE_DIR/issues.json" >"$FAKE_DIR/issues.tmp" && mv "$FAKE_DIR/issues.tmp" "$FAKE_DIR/issues.json"
+}
 jq_expr="."
 args=("$@")
 for ((i = 0; i < \${#args[@]}; i++)); do [[ \${args[i]} == --jq ]] && jq_expr=\${args[i + 1]}; done
@@ -33,27 +47,42 @@ api\\ *)
     file="$FAKE_DIR/jobs-$id.json"; [[ -f $file ]] || file="$FAKE_DIR/jobs-none.json"
     jq -r "$jq_expr" "$file" ;;
   */actions/workflows/*/runs*) broken runs && exit 1; jq -r "$jq_expr" "$FAKE_DIR/runs.json" ;;
-  */commits\\?*) broken commits && exit 1; jq -r "$jq_expr" "$FAKE_DIR/commits.json" ;;
+  */commits\\?*) broken commits && exit 1; since=\${url#*since=}; since=\${since%%&*}
+    jq -r --arg since "$since" "[.[] | select((.date // \\"\\") >= \\$since)] | $jq_expr" "$FAKE_DIR/commits.json" ;;
   *) exit 1 ;;
   esac ;;
 repo\\ view) broken view && exit 1; echo "o/r" ;;
-issue\\ list) jq -r "$jq_expr" "$FAKE_DIR/issues.json" ;;
+issue\\ list) first_fail list && exit 1; jq -r "$jq_expr" "$FAKE_DIR/issues.json" ;;
+issue\\ comment) first_fail comment && exit 1; exit 0 ;;
+issue\\ close) first_fail close && exit 1; exit 0 ;;
+issue\\ create) if first_fail create; then [[ -n "\${FAKE_GH_CREATE_MAKES:-}" ]] && make_issue; exit 1; fi; make_issue ;;
 *) exit 0 ;;
 esac
 `;
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString().replace(/\.\d{3}Z$/u, 'Z');
 type Conclusion = string | null;
+// A part that FAILED BEFORE it measured (checkout, Nix, the runner): its job is `failure`, its perf step never ran. A plain `failure` is a
+// part whose "Run the perf tier" step failed: it measured.
+const BROKE = 'broke';
 const gateJob = { id: 900, name: 'Gate', conclusion: 'success' };
+const partJob = (conclusion: Conclusion, index: number, total: number) => ({
+  id: 1000 + index + 1,
+  name: `Speed Tests (${String(index + 1)}/${String(total)})`,
+  conclusion: conclusion === BROKE ? 'failure' : conclusion,
+  steps: [
+    { name: 'Install Nix', conclusion: conclusion === BROKE ? 'failure' : 'success' },
+    {
+      name: `Run the perf tier (part ${String(index + 1)}/${String(total)})`,
+      conclusion: conclusion === BROKE ? 'skipped' : conclusion,
+    },
+  ],
+});
 // The jobs of one run: the gate, then `Speed Tests (i/n)` for each given conclusion (null = still going).
 const jobsOf = (conclusions: Conclusion[], total = conclusions.length, gate: Conclusion = 'success') => ({
   jobs: [
     { ...gateJob, conclusion: gate },
-    ...conclusions.map((conclusion, index) => ({
-      id: 1000 + index + 1,
-      name: `Speed Tests (${String(index + 1)}/${String(total)})`,
-      conclusion,
-    })),
+    ...conclusions.map((conclusion, index) => partJob(conclusion, index, total)),
   ],
 });
 const six = (...overrides: [number, Conclusion][]) => {
@@ -99,6 +128,7 @@ const setup = () => {
     GITHUB_EVENT_NAME: 'push',
     GITHUB_OUTPUT: join(dir, 'output'),
     GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+    FY_PERF_DAILY_RETRY_SECONDS: '0',
     ...extra,
   });
   const run = (args: string[], extra: Record<string, string> = {}) =>
@@ -122,6 +152,14 @@ const setup = () => {
   return { dir, work, results, put, runs, run, piped, read, calls, output: () => read('output') };
 };
 type T = ReturnType<typeof setup>;
+// A `date` that knows only `+%s`, as a Mac's does not know `-d`: whatever else is asked, it fails.
+const macDate = (t: T) => {
+  writeFileSync(
+    join(t.dir, 'bin', 'date'),
+    '#!/bin/bash\n[[ "$*" == "+%s" ]] && exec /bin/date +%s\necho "date: illegal option: $*" >&2\nexit 1\n',
+  );
+  chmodSync(join(t.dir, 'bin', 'date'), 0o755);
+};
 
 // ----- gate -----------------------------------------------------------------------------------------------------------------
 
@@ -259,10 +297,44 @@ test('gate: a dispatch ALWAYS measures, whatever the day holds, and asks GitHub 
   expect(t.calls()).toEqual([]);
 });
 
-test('gate: it reads the runs of THIS workflow on THIS branch, 50 at most', () => {
+// A push to `rebuild/5.0-after` makes a run here, and int-after.yaml's history peaks at 62 pushes in 24 h and 65 in 36 h: 50 runs is too few.
+test('gate: it reads the runs of THIS workflow on THIS branch, 100 at most', () => {
   const t = setup();
   t.run(['gate'], { GITHUB_REF_NAME: 'zz/probe' });
-  expect(t.calls()[0]).toContain('repos/o/r/actions/workflows/perf-daily.yaml/runs?branch=zz/probe&per_page=50');
+  expect(t.calls()[0]).toContain('repos/o/r/actions/workflows/perf-daily.yaml/runs?branch=zz/probe&per_page=100');
+});
+
+test('gate: it needs no GNU `date -d`: the cutoff comes from jq', () => {
+  const t = setup();
+  macDate(t);
+  t.runs([{ id: 5, started: ago(5) }]);
+  t.put('jobs-5.json', jobsOf(six()));
+  expect(t.run(['gate'], { PATH: `${join(t.dir, 'bin')}:${process.env.PATH ?? ''}` }).status).toBe(0);
+  expect(t.output()).toContain('run=false');
+});
+
+test('gate: a part that broke before it measured holds nothing, and neither does one with no steps listed', () => {
+  for (const jobs of [jobsOf(six([2, BROKE])), jobsOf(six([2, BROKE], [3, BROKE]))]) {
+    const t = setup();
+    t.runs([{ id: 5, started: ago(5) }]);
+    t.put('jobs-5.json', jobs);
+    t.run(['gate']);
+    expect(t.output()).toBe('run=true\n');
+  }
+  const bare = setup();
+  bare.runs([{ id: 5, started: ago(5) }]);
+  bare.put('jobs-5.json', {
+    jobs: [
+      gateJob,
+      ...six().map((_, index) => ({
+        id: 1 + index,
+        name: `Speed Tests (${String(index + 1)}/6)`,
+        conclusion: index === 0 ? 'failure' : 'success',
+      })),
+    ],
+  });
+  bare.run(['gate']);
+  expect(bare.output()).toBe('run=true\n');
 });
 
 // ----- verdict --------------------------------------------------------------------------------------------------------------
@@ -412,6 +484,7 @@ test('verdict: a gate cancelled by a NEWER push is superseded: green, names that
   expect(result.status).toBe(0);
   expect(t.read('summary')).toContain('superseded by run 102');
   expect(issueCalls(t)).toEqual([]);
+  expect(t.calls()[0]).toContain('per_page=100');
 });
 
 test('verdict: a cancelled gate stays RED with no newer run, when GitHub cannot be asked, and on a dispatch', () => {
@@ -454,12 +527,196 @@ test('verdict: FY_PERF_DAILY_ISSUE_TITLE renames the issue, so a probe never tou
   expect(t.calls().some(call => call.startsWith('issue comment 7'))).toBe(false);
 });
 
+// ----- verdict: the issue belongs to the base branch ------------------------------------------------------------------------
+
+test('verdict: a run on ANOTHER branch never touches the issue, red or green; the exit code is the same', () => {
+  const open = [{ number: 7, title: 'Daily speed check red' }];
+  const green = setup();
+  green.put('issues.json', open);
+  const closed = verdict(green, 'success', 'true', 'success', { GITHUB_REF_NAME: 'feature/x' });
+  expect(closed.status).toBe(0);
+  expect(issueCalls(green)).toEqual([]);
+  expect(green.read('summary')).toContain('no issue opened, commented on or closed');
+  const red = setup();
+  part(red, 3, OVER);
+  const opened = verdict(red, 'success', 'true', 'failure', { GITHUB_REF_NAME: 'feature/x' });
+  expect(opened.status).toBe(1);
+  expect(issueCalls(red)).toEqual([]);
+  expect(opened.stderr).toContain('a measurement is over its budget');
+  expect(red.read('summary')).toContain('hypermedia-size.test.ts');
+});
+
+test('verdict: another branch WITH FY_PERF_DAILY_ISSUE_TITLE keeps an issue of its own, and only that one', () => {
+  const t = setup();
+  t.put('issues.json', [{ number: 7, title: 'Daily speed check red' }]);
+  part(t, 3, OVER);
+  const result = verdict(t, 'success', 'true', 'failure', {
+    GITHUB_REF_NAME: 'zz/probe',
+    FY_PERF_DAILY_ISSUE_TITLE: 'PROBE Daily speed check red',
+  });
+  expect(result.status).toBe(1);
+  expect(t.calls().find(call => call.startsWith('issue create'))).toContain('--title PROBE Daily speed check red');
+  expect(t.calls().some(call => call.startsWith('issue comment 7'))).toBe(false);
+});
+
+// ----- verdict: a part that broke before it measured ------------------------------------------------------------------------
+
+test('verdict: a part that broke before it measured is RED, says so, and does not say a measurement is over its budget', () => {
+  const t = setup();
+  t.put('jobs-100.json', jobsOf(six([3, BROKE])));
+  const result = verdict(t, 'success', 'true', 'failure');
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('a part broke before it measured');
+  expect(result.stderr).not.toContain('over its budget');
+  expect(body(t)).toContain('Speed Tests (3/6): failed before it measured');
+  expect(body(t)).not.toContain('No failing file was named');
+});
+
+test('verdict: a part that broke is named beside a part that named a file, and the headline says both', () => {
+  const t = setup();
+  part(t, 2, OVER);
+  t.put('jobs-100.json', jobsOf(six([2, 'failure'], [5, BROKE])));
+  const result = verdict(t, 'success', 'true', 'failure');
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('a measurement is over its budget, and a part broke before it measured');
+  expect(body(t)).toContain('hypermedia-size.test.ts');
+  expect(body(t)).toContain('Speed Tests (5/6): failed before it measured');
+});
+
+test('verdict: a part whose artifact is missing, or that names no file, is listed as failed and named no file', () => {
+  const t = setup();
+  part(t, 2, OVER);
+  part(t, 4, '✅ nothing in this summary names a file\n');
+  t.put('jobs-100.json', jobsOf(six([2, 'failure'], [4, 'failure'], [6, 'failure'])));
+  const result = verdict(t, 'success', 'true', 'failure');
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('a measurement is over its budget, and a part broke before it measured');
+  expect(body(t)).toContain('- Speed Tests (4/6): failed and named no file');
+  expect(body(t)).toContain('- Speed Tests (6/6): failed and named no file');
+  expect(body(t)).not.toContain('Speed Tests (2/6): failed and named no file');
+});
+
+// ----- verdict: a gate that fails on a day another run already holds ---------------------------------------------------------
+
+test('verdict: a gate that FAILED on a push, while an earlier run holds the day, is green: "measured by run", no issue', () => {
+  const t = setup();
+  t.put('issues.json', [{ number: 7, title: 'Daily speed check red' }]);
+  t.runs([
+    { id: 100, started: ago(0) },
+    { id: 5, started: ago(5) },
+  ]);
+  t.put('jobs-5.json', jobsOf(six()));
+  const result = verdict(t, 'failure', '', 'skipped');
+  expect(result.status).toBe(0);
+  expect(t.read('summary')).toContain('measured by run 5');
+  expect(issueCalls(t)).toEqual([]);
+});
+
+test('verdict: a gate that failed with no run holding the day, on a dispatch, or when GitHub cannot be asked, stays RED', () => {
+  const none = setup();
+  none.runs([{ id: 5, started: ago(30) }]);
+  none.put('jobs-5.json', jobsOf(six()));
+  expect(verdict(none, 'failure', '', 'skipped').status).toBe(1);
+  expect(none.calls().some(call => call.startsWith('issue create'))).toBe(true);
+  const cases: Record<string, string>[] = [{ GITHUB_EVENT_NAME: 'workflow_dispatch' }, { FAKE_GH_FAIL: 'runs' }];
+  for (const extra of cases) {
+    const t = setup();
+    t.runs([{ id: 5, started: ago(5) }]);
+    t.put('jobs-5.json', jobsOf(six()));
+    expect(verdict(t, 'failure', '', 'skipped', extra).status).toBe(1);
+    expect(t.calls().some(call => call.startsWith('issue create'))).toBe(true);
+  }
+});
+
+// ----- verdict: the issue calls are tried three times -----------------------------------------------------------------------
+
+const countOf = (t: T, prefix: string) => t.calls().filter(call => call.startsWith(prefix)).length;
+
+test('verdict: a failed `gh issue list` is tried again, and the day is still settled', () => {
+  const t = setup();
+  t.put('issues.json', [{ number: 7, title: 'Daily speed check red' }]);
+  expect(verdict(t, 'success', 'true', 'success', { FAKE_GH_FAILS: 'list=2' }).status).toBe(0);
+  expect(countOf(t, 'issue list')).toBe(3);
+  expect(countOf(t, 'issue close 7')).toBe(1);
+});
+
+test('verdict: a `gh issue list` that never answers says so, keeps the verdict, and writes nothing', () => {
+  const red = setup();
+  part(red, 3, OVER);
+  const result = verdict(red, 'success', 'true', 'failure', { FAKE_GH_FAILS: 'list=9' });
+  expect(result.status).toBe(1);
+  expect(countOf(red, 'issue list')).toBe(3);
+  expect(countOf(red, 'issue create')).toBe(0);
+  expect(result.stderr).toContain('could not list the open issues');
+  const green = setup();
+  expect(verdict(green, 'success', 'true', 'success', { FAKE_GH_FAILS: 'list=9' }).status).toBe(0);
+  expect(countOf(green, 'issue close')).toBe(0);
+});
+
+test('verdict: a failed comment is tried again; one that never works says so and the run stays red', () => {
+  const once = setup();
+  once.put('issues.json', [{ number: 7, title: 'Daily speed check red' }]);
+  part(once, 3, OVER);
+  expect(verdict(once, 'success', 'true', 'failure', { FAKE_GH_FAILS: 'comment=1' }).status).toBe(1);
+  expect(countOf(once, 'issue comment 7')).toBe(2);
+  const never = setup();
+  never.put('issues.json', [{ number: 7, title: 'Daily speed check red' }]);
+  part(never, 3, OVER);
+  const result = verdict(never, 'success', 'true', 'failure', { FAKE_GH_FAILS: 'comment=9' });
+  expect(result.status).toBe(1);
+  expect(countOf(never, 'issue comment 7')).toBe(3);
+  expect(result.stderr).toContain('could not comment on issue #7');
+});
+
+test('verdict: a failed create is tried again, and the open issues are listed again before each new try', () => {
+  const t = setup();
+  part(t, 3, OVER);
+  expect(verdict(t, 'success', 'true', 'failure', { FAKE_GH_FAILS: 'create=2' }).status).toBe(1);
+  expect(countOf(t, 'issue create')).toBe(3);
+  expect(countOf(t, 'issue list')).toBe(3);
+});
+
+test('verdict: a create that failed AFTER GitHub made the issue is never repeated: the next list finds it', () => {
+  const t = setup();
+  part(t, 3, OVER);
+  const result = verdict(t, 'success', 'true', 'failure', { FAKE_GH_FAILS: 'create=1', FAKE_GH_CREATE_MAKES: '1' });
+  expect(result.status).toBe(1);
+  expect(countOf(t, 'issue create')).toBe(1);
+  expect(result.stdout).toContain('is open already');
+});
+
+test('verdict: a create that never works says so, after three tries', () => {
+  const t = setup();
+  part(t, 3, OVER);
+  const result = verdict(t, 'success', 'true', 'failure', { FAKE_GH_FAILS: 'create=9' });
+  expect(result.status).toBe(1);
+  expect(countOf(t, 'issue create')).toBe(3);
+  expect(result.stderr).toContain('could not open the issue');
+});
+
+// ----- verdict: a green day closes every open issue of the title ------------------------------------------------------------
+
+test('verdict: a green day closes EVERY open issue with that exact title, and no other', () => {
+  const t = setup();
+  t.put('issues.json', [
+    { number: 7, title: 'Daily speed check red' },
+    { number: 8, title: 'Nightly full CI red' },
+    { number: 9, title: 'Daily speed check red' },
+  ]);
+  expect(verdict(t, 'success', 'true', 'success').status).toBe(0);
+  expect(t.calls().filter(call => call.startsWith('issue close'))).toEqual([
+    expect.stringContaining('issue close 7 --comment Green again:'),
+    expect.stringContaining('issue close 9 --comment Green again:'),
+  ]);
+});
+
 // ----- watch ----------------------------------------------------------------------------------------------------------------
 
 const REPO_ENV = { FY_PERF_DAILY_REPO: 'o/r' };
 const onlyReads = (t: T) =>
   expect(t.calls().every(call => call.startsWith('api ') || call.startsWith('repo view'))).toBe(true);
-const pushed = (t: T) => t.put('commits.json', [{ sha: 'a' }]);
+// A push to the branch, `hoursAgo` hours ago.
+const pushed = (t: T, hoursAgo = 1) => t.put('commits.json', [{ sha: 'a', date: ago(hoursAgo) }]);
 const runUrl = (id: number) => `https://github.com/o/r/actions/runs/${String(id)}`;
 
 test('watch: all well is SILENT, exit 0, and it only reads', () => {
@@ -624,12 +881,80 @@ test('watch: the repository comes from `gh repo view` and the branch from rebuil
   t.piped();
   expect(t.calls()[0]).toBe('repo view --json nameWithOwner --jq .nameWithOwner');
   expect(t.calls()[1]).toContain(
-    'repos/o/r/actions/workflows/perf-daily.yaml/runs?branch=rebuild/5.0-after&per_page=50',
+    'repos/o/r/actions/workflows/perf-daily.yaml/runs?branch=rebuild/5.0-after&per_page=100',
   );
   const other = setup();
   other.piped({ FY_PERF_DAILY_REPO: 'x/y', FY_PERF_DAILY_BRANCH: 'zz/probe', GITHUB_REF_NAME: 'ignored' });
   expect(other.calls().some(call => call.includes('repo view'))).toBe(false);
-  expect(other.calls()[0]).toContain('repos/x/y/actions/workflows/perf-daily.yaml/runs?branch=zz/probe&per_page=50');
+  expect(other.calls()[0]).toContain('repos/x/y/actions/workflows/perf-daily.yaml/runs?branch=zz/probe&per_page=100');
+});
+
+// ----- watch: silence ----------------------------------------------------------------------------------------------------------
+
+test('watch: a push whose run was LOST stays said for as long as nothing finishes, past 24 h after the push', () => {
+  const t = setup();
+  // the last measuring run started 50 h ago, its day ended 26 h ago; the push 25 h ago found no run (lost): the last-24-h window forgot it
+  pushed(t, 25);
+  t.runs([{ id: 5, started: ago(50) }]);
+  t.put('jobs-5.json', jobsOf(six()));
+  expect(t.piped(REPO_ENV).stdout).toBe('silent 50 h\n');
+});
+
+test('watch: a push the day was rightly holding is not silence, though 36 h have passed since the last measuring run', () => {
+  const t = setup();
+  // the run started 37 h ago; a push 14 h ago is 23 h after it: held, and the next measuring is not due for another hour
+  pushed(t, 14);
+  t.runs([{ id: 5, started: ago(37) }]);
+  t.put('jobs-5.json', jobsOf(six()));
+  expect(t.piped(REPO_ENV).stdout).toBe('');
+});
+
+test('watch: a push after the day ended is counted from the day, not from the last 24 h', () => {
+  const t = setup();
+  pushed(t, 12);
+  t.runs([{ id: 5, started: ago(37) }]);
+  t.put('jobs-5.json', jobsOf(six()));
+  expect(t.piped(REPO_ENV).stdout).toBe('silent 37 h\n');
+});
+
+test('watch: silence stays quiet while a run that started under an hour ago is still going, and speaks once it is older', () => {
+  const young = setup();
+  pushed(young, 5);
+  young.runs([
+    { id: 6, started: ago(0.5) },
+    { id: 5, started: ago(40) },
+  ]);
+  young.put('jobs-6.json', jobsOf(six([2, null])));
+  young.put('jobs-5.json', jobsOf(six()));
+  expect(young.piped(REPO_ENV).stdout).toBe('');
+  const old = setup();
+  pushed(old, 5);
+  old.runs([
+    { id: 6, started: ago(2) },
+    { id: 5, started: ago(40) },
+  ]);
+  old.put('jobs-6.json', jobsOf(six([2, null])));
+  old.put('jobs-5.json', jobsOf(six()));
+  expect(old.piped(REPO_ENV).stdout).toBe('silent 40 h\n');
+});
+
+test('watch: it needs no GNU `date -d`: a Mac date that knows only +%s still gets every line out', () => {
+  const t = setup();
+  macDate(t);
+  pushed(t);
+  t.runs([{ id: 5, started: ago(50) }]);
+  t.put('jobs-5.json', jobsOf(six([1, 'failure'])));
+  writeFileSync(join(t.dir, 'log-1001.txt'), 'perf-failed: packages/x/a.test.ts\n');
+  const result = t.piped(REPO_ENV);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe(`red 5 ${runUrl(5)} packages/x/a.test.ts\nsilent 50 h\n`);
+});
+
+test('watch: a part that broke before it measured makes the newest run "did not finish", not a red measurement', () => {
+  const t = setup();
+  t.runs([{ id: 5, started: ago(3) }]);
+  t.put('jobs-5.json', jobsOf(six([4, BROKE])));
+  expect(t.piped(REPO_ENV).stdout).toBe(`red 5 ${runUrl(5)} did not finish\n`);
 });
 
 // ----- the files around it --------------------------------------------------------------------------------------------------
@@ -647,7 +972,7 @@ type Workflow = {
       steps?: { run?: string; uses?: string }[];
       'timeout-minutes'?: number;
       strategy?: { matrix: Record<string, unknown> };
-      concurrency?: { 'cancel-in-progress': boolean };
+      concurrency?: { group: string; 'cancel-in-progress': boolean };
     }
   >;
 };
@@ -660,6 +985,8 @@ test('perf-daily.yaml: a push to the base branch and a dispatch, NO schedule, a 
   const { gate, speed, verdict: judge } = workflow.jobs;
   expect(gate?.steps?.some(step => step.uses?.includes('install-nix'))).toBe(false);
   expect(gate?.concurrency?.['cancel-in-progress']).toBe(false);
+  // a dispatch always measures: a push waiting in the same group would replace its waiting gate, so the event is in the group
+  expect(gate?.concurrency?.group).toContain('${{ github.event_name }}');
   expect(gate?.steps?.map(step => step.run).filter(Boolean)).toEqual(['./scripts/ci/perf-daily.sh gate']);
   expect(speed?.name).toBe('Speed Tests (${{ matrix.part }}/${{ matrix.parts }})');
   expect(speed?.['timeout-minutes']).toBe(15);

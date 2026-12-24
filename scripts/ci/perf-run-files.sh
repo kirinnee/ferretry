@@ -24,6 +24,8 @@ set -euo pipefail
 # happens, and each file has a hard wall cap, FY_PERF_FILE_SECONDS (default 420, over the slowest real file; 0 = no cap): past
 # it scripts/test/stall-watch.ts kills the file's process tree saying `GROUP TIMEOUT: group <the file>`, the file fails (a synthetic
 # failed case, as any process that failed without naming a test) and the share goes on with the next file.
+# Both marker lines are ALSO appended to console.log: perf-tier.sh cuts one file's share of it between them, to say why a file that was
+# killed, and so is not re-run, failed.
 #
 # A FILE THAT WRITES GIGABYTES RUNS ON THE DISK. The files named in config/perf-disk.txt (FY_PERF_DISK_LIST) run with FY_TEST_TMP_BASE
 # unset, so their homes are under /tmp: CI's tmpfs is half the runner's memory and they fill it before they have measured anything.
@@ -46,7 +48,7 @@ for file in "$@"; do
   mkdir -p "${one}"
   index=$((index + 1))
   code=0
-  echo "▶ perf ${share} file ${index}/${total}: ${file#./}"
+  echo "▶ perf ${share} file ${index}/${total}: ${file#./}" | tee -a "${out_dir}/console.log"
   started="$(date +%s)"
   base="${FY_TEST_TMP_BASE:-}"
   # 0 = listed, 1 = not listed; anything else is a list that could not be read, never "not listed".
@@ -62,7 +64,7 @@ for file in "$@"; do
     ./scripts/test/swept.sh bun scripts/test/stall-watch.ts "${FY_TEST_STALL_SECONDS:-300}" -- \
     bun test --config=bunfig.perf.toml --timeout 120000 --reporter=junit --reporter-outfile="${one}/junit.xml" "${file}" \
     >>"${out_dir}/console.log" 2>&1 || code=$?
-  echo "■ perf ${share} file ${index}/${total}: ${file#./} exit ${code} in $(($(date +%s) - started)) s"
+  echo "■ perf ${share} file ${index}/${total}: ${file#./} exit ${code} in $(($(date +%s) - started)) s" | tee -a "${out_dir}/console.log"
   # A killed file (stalled, or over its cap) says why NOW, in the job log: its last lines and the watcher's diagnosis.
   if [[ ${code} -eq 124 ]]; then
     echo "⏱ perf ${share}: ${file#./} was KILLED (stalled, or over FY_PERF_FILE_SECONDS=${file_seconds}); the end of its output:"

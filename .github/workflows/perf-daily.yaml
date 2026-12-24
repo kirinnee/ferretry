@@ -7,14 +7,17 @@ name: Speed check (daily)
 # the after-merge run, RED IS RED, an UNFINISHED run (cancelled, timed out, a part missing) is red too, and ONE issue carries it.
 #
 # WHEN IT MEASURES. A `push` measures UNLESS another run of this workflow on this branch started in the last 24 h (FY_PERF_DAILY_HOURS)
-# and is still going or FINISHED measuring (every part ended success or failure). A red finished run holds the day on purpose: a
-# `workflow_dispatch` ALWAYS measures, and is how a fix is proved. An unfinished run holds nothing. A skipped push says
+# and is still going or FINISHED measuring (every part measured: ended success, or failure in its "Run the perf tier" step). A red finished
+# run holds the day on purpose: a `workflow_dispatch` ALWAYS measures (its gate has its own concurrency group, so a push never replaces it),
+# and is how a fix is proved. An unfinished run (a part cancelled, timed out, missing, or broken in checkout/Nix/the runner) holds nothing. A skipped push says
 # "measured by run <id> (started <time>)" and is green. There is NO `schedule`: GitHub fires it only from the DEFAULT branch and this
 # file is not on `main`. The logic is scripts/ci/perf-daily.sh (`gate`, `verdict`, and `watch` for a timer on a computer outside GitHub).
 #
 # WHAT A RED DAY DOES. `verdict` (always) opens or comments on ONE issue "Daily speed check red" (label `speed-red`) assigned to the named
-# owner (FY_PERF_DAILY_OWNER, set once below) with the failing files and their numbers, and closes it on a green day. `issues: write` is on
-# that job alone. Nothing here can write code, publish or read a secret: `contents: read` everywhere else.
+# owner (FY_PERF_DAILY_OWNER, set once below) with the failing files and their numbers, and closes every open one of that title on a green
+# day. Only a run on rebuild/5.0-after touches it: on any other branch the verdict only prints, unless FY_PERF_DAILY_ISSUE_TITLE names an
+# issue of its own (a probe). `issues: write` is on that job alone. Nothing here can write code, publish or read a secret: `contents: read`
+# everywhere else. `watch` (a timer outside GitHub) is not run by anything yet.
 env:
   FY_PERF_DAILY_OWNER: kirinnee
 
@@ -24,8 +27,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Cheap: decides whether the six parts run. The gate jobs of two pushes never overlap (their own group, never cancelled), so the
-  # second one always sees the first one's run.
+  # Cheap: decides whether the six parts run. The gate jobs of two pushes never overlap (their own group per event, never cancelled), so the
+  # second one always sees the first one's run. The event is in the group so a push waiting behind a push can never replace a dispatch
+  # (GitHub keeps ONE waiting job per group): a dispatch always measures.
   gate:
     name: Gate
     timeout-minutes: 5
@@ -34,7 +38,7 @@ jobs:
       contents: read
       actions: read
     concurrency:
-      group: ${{ github.workflow }}-gate-${{ github.ref }}
+      group: ${{ github.workflow }}-gate-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: false
     outputs:
       run: ${{ steps.gate.outputs.run }}
@@ -104,9 +108,10 @@ jobs:
           path: coverage/perf/
           if-no-files-found: warn
 
-  # A red day must reach a person: this reads every part, turns a cancel, a timeout or a missing part into red, and files the issue.
-  # `issues: write` is on THIS job only. Always runs, so a gate that failed is judged too. No concurrency group: the gate lets one measuring
-  # run through a day, and a group would let a newer push's skipped verdict replace this one while it waits.
+  # A red day must reach a person: this reads every part, turns a cancel, a timeout, a part that broke before measuring or a missing part
+  # into red, and files the issue. `issues: write` is on THIS job only. Always runs, so a gate that failed is judged too. No concurrency
+  # group: a group would let a newer push's skipped verdict replace this one while it waits. A dispatch always measures, so two verdicts can
+  # both be red together; the script opens the issue once (it lists again before a second create) and a green day closes every open one.
   verdict:
     name: Verdict
     needs: [gate, speed]
