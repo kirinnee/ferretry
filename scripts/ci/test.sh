@@ -135,6 +135,18 @@ if [[ ${mode} == "sit" ]]; then
     echo "🧪 Running sit tests..."
   fi
   SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}" "${sit_files[@]}"
+  # THE TAIL: the two-daemon files (sit-halves.ts ISOLATED) run in a SECOND process, after the first has ended and swept.sh has removed its
+  # children and its homes from the tmpfs, so they never start on a 4 GB runner already holding 22 files' leftovers (run 51437007957, exit 137).
+  if [[ -n ${group} ]]; then
+    tail_list="$(mktemp)"
+    bun scripts/ci/sit-halves.ts "${group}-tail" >"${tail_list}" || { echo "❌ sit half ${group}: sit-halves.ts ${group}-tail failed" >&2 && rm -f "${tail_list}" && exit 1; }
+    mapfile -t tail_files <"${tail_list}"
+    rm -f "${tail_list}"
+    if [[ ${#tail_files[@]} -gt 0 ]]; then
+      echo "🧪 Running sit half ${group} tail (own process): ${#tail_files[@]} files..."
+      SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}" "${tail_files[@]}"
+    fi
+  fi
   echo "✅ sit tests passed"
   exit 0
 fi

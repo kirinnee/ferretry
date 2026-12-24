@@ -30,7 +30,7 @@ export const joinTabs = (rows: AskTabsPage['rows']): readonly AskTabText[] => {
 /** The one tab that says where things stand ("Where we are", or v4's "Where we are now"): drawn as its own part, above the ask. */
 export const isWhereTab = (tab: AskTabText): boolean => /^where we are\b/iu.test(tab.name.trim());
 
-const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
+export const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
 
 /** What it is about, or `undefined` when the words only repeat the title above them or open the ask below them (`fy agenda add`'s default). */
 export const aboutOf = (ask: Pick<AskFull, 'title' | 'why' | 'howToResolve'>): string | undefined => {

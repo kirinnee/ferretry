@@ -267,6 +267,45 @@ describe('the painted paper costs no readability', () => {
     });
 });
 
+// THE STATUS SHAPE IS THE SIGNAL for a person who cannot tell the colours (status-mark.tsx: circle = working, diamond = waiting, square =
+// finished, "must not follow the theme"). Paint draws the working dot softer and bigger; it must never do that to the other two. Read
+// from the computed style of the drawn ferret list, stopped ferrets shown. Called from ONE existing test below (the browser test count has a cap).
+const statusShapes = async (): Promise<Record<string, string[]>> => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+  // the stopped ferrets are hidden until "Show stopped" is ticked; this device has ticked it
+  await context.addInitScript(() => {
+    localStorage.setItem('fy:app:controls', JSON.stringify({ format: 1, device: { showStopped: true }, scopes: {} }));
+  });
+  try {
+    const tab = await context.newPage();
+    await tab.goto(`${origin}/d/ws/ferrets?style=paint&palette=watercolour&mode=light`);
+    await tab.waitForSelector('[data-sbar-session]', { timeout: 30_000 });
+    await settled(tab, { within: 30_000 });
+    return await tab.evaluate(() => {
+      const out: Record<string, Set<string>> = {};
+      for (const wrapper of document.querySelectorAll<HTMLElement>("[data-sbar-session] [role='img']")) {
+        const dot = wrapper.firstElementChild;
+        const label = wrapper.getAttribute('aria-label') ?? '';
+        // other images in a row (a ring, an icon) are not status marks: a mark's words start with its class
+        if (!(dot instanceof HTMLElement) || !/^(active|waiting|finished)/u.test(label)) continue;
+        const style = getComputedStyle(dot);
+        const kind = label.startsWith('active') ? 'working' : label.startsWith('waiting') ? 'waiting' : 'finished';
+        const round = style.borderTopLeftRadius.includes('%') || Number.parseFloat(style.borderTopLeftRadius) > 3;
+        const rotated = style.transform !== 'none' || style.rotate !== 'none';
+        const shape = rotated ? 'diamond' : round ? 'circle' : 'square';
+        // a bigger-by-scale mark is told apart from a plain one by its scale, which only the working dot may carry
+        const tag = kind !== 'working' && style.scale !== 'none' ? `${shape}+scaled` : shape;
+        const seen = out[kind] ?? new Set<string>();
+        seen.add(tag);
+        out[kind] = seen;
+      }
+      return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v]]));
+    });
+  } finally {
+    await context.close();
+  }
+};
+
 /**
  * EVERY PALETTE, because Paint wears any of them and a glowing one (Mesh, Aurora, Afterglow) puts its light under small text: on a
  * phone's ferret list, the dimmest block of text in each palette, light and dark, still reads (mean 4.5:1, worst pixel 3:1). ONE page
@@ -297,6 +336,12 @@ describe('Paint keeps small text readable in every palette', () => {
     it.concurrent(`all 13 palettes, ${mode}, the ferret list on a phone`, async () => {
       const { context, tab } = await openPage('/d/ws/ferrets', '[data-sbar-session]', 390, mode);
       try {
+        if (mode === 'light')
+          expect(await statusShapes(), 'working is a circle, waiting a diamond, finished a square').toEqual({
+            working: ['circle'],
+            waiting: ['diamond'],
+            finished: ['square'],
+          });
         const misses: string[] = [];
         const grounds: string[] = [];
         for (const palette of PALETTES) {

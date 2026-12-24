@@ -14,6 +14,8 @@ import { z } from 'zod';
 import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
 import { AGENDA_ANSWER, AGENDA_ONE } from './agenda-wire.ts';
+import { actsOnAnswer } from './answer-acts.ts';
+import { isHeldChange } from './held-change.ts';
 
 /** What a row's answer button stood for when it was drawn. */
 export type ShownRound =
@@ -43,7 +45,12 @@ export const readShown = (client: AgendaCall, id: string): Promise<ShownRound | 
 
 /** The words of the button an agenda row offers for the round it showed, or `undefined` when it needs its own page. */
 export const agendaInPlace = (row: AskRow, shown: ShownRound | undefined): { readonly label: string } | undefined =>
-  row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner' && shown !== undefined
+  row.type === 'agenda' &&
+  row.state === 'open' &&
+  row.waiting === 'owner' &&
+  shown !== undefined &&
+  actsOnAnswer(row) &&
+  !isHeldChange(row)
     ? { label: shown.type === 'got-it' ? 'Got it' : 'Use default' }
     : undefined;
 

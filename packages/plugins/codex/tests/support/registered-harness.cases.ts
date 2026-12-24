@@ -67,6 +67,20 @@ export function registeredHarnessCases(): void {
       expect(box.warnings).toEqual([]);
     });
 
+    for (const channel of ['typed', 'protocol'] as const)
+      test(`a ${channel} start and its resume hand Codex the size of the launch's compact part, and nothing without one`, async () => {
+        const box = fixture();
+        box.channel(channel);
+        const harness = box.build();
+        const sized = { ...box.spec(), parts: [{ kind: 'compact' as const, at: 100_000 }] };
+        expect((await harness.start(sized, box.runner, ENV)).ok).toBe(true);
+        expect((await harness.resume(sized, box.runner, ENV, 'conv-1')).ok).toBe(true);
+        expect((await harness.start(box.spec(), box.runner, ENV)).ok).toBe(true);
+        const words = box.commands.map(run => run.command.join(' '));
+        expect(words.map(line => line.includes('model_auto_compact_token_limit=100000'))).toEqual([true, true, false]);
+        expect(words[2]).not.toContain('model_auto_compact_token_limit');
+      });
+
     test('(no guarantees row) O8-4 the held fast-start catalog is read by ONE job on the MAIN lane, five seconds after start (never the two-minute worker lane); there is no timer', () => {
       const box = fixture();
       box.buildHalf();
