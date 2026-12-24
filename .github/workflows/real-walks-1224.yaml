@@ -537,6 +537,54 @@ jobs:
             run 'fy terminal open dev 2>&1 | head -30'
             run 'fy terminal list 2>&1 | head -20'
           }
+           case_pty() {
+            unset HOMEBREW_NO_AUTO_UPDATE
+            say "pty: the page's lines as a person pastes them (zsh -i in a pseudo terminal, bracketed paste, all lines at once)"
+            run 'command -v tmux expect script; echo "tmux on PATH: $(command -v tmux || echo none)"'
+            run 'curl -fsSL https://ferretry.pages.dev/get-started/ -o "$HOME/gs.html"'
+            sed -E 's/<[^>]+>/\n/g; s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&#x27;|&#39;/'"'"'/g; s/&quot;/"/g' "$HOME/gs.html" | sed -E 's/^[[:space:]]+//' >"$HOME/gs.txt"
+            TMUXLINE="$(grep -m1 -E '^brew install tmux' "$HOME/gs.txt" || true)"
+            [ -n "${TMUXLINE}" ] || TMUXLINE="brew install tmux"
+            TAPLINE="$(grep -m1 -E '^brew tap ' "$HOME/gs.txt")"
+            INSTALLLINE="$(grep -m1 -E '^brew install --cask ' "$HOME/gs.txt")"
+            echo "LINES AS PASTED (tmux line from the page: $(grep -c -E '^brew install tmux' "$HOME/gs.txt") times in the page; else added by me):"
+            printf '%s\n%s\n%s\n' "${TMUXLINE}" "${TAPLINE}" "${INSTALLLINE}" | tee "$HOME/paste.txt"
+            cat >"$HOME/paste.exp" <<'EXPECT_EOF'
+          set timeout 900
+          set fd [open "$env(HOME)/paste.txt"]
+          set lines [read $fd]
+          close $fd
+          log_file -a "$env(HOME)/pty-raw.log"
+          set asked 0
+          spawn zsh -f -i
+          sleep 3
+          send -- "\033\[200~${lines}echo ALL\"DONE\"\033\[201~"
+          sleep 1
+          send -- "\r"
+          expect {
+            -re {\[[Yy]/[Nn]\]|\(y/n\)|\[Y/n\]|y/N|Y/n} {
+              incr asked
+              set when [clock seconds]
+              puts "\n>>> EXPECT SAW A QUESTION (#$asked); waiting 20 s without answering to see whether it waits for a key <<<"
+              sleep 20
+              puts "\n>>> EXPECT NOW SENDS: y <<<"
+              send -- "y"
+              exp_continue
+            }
+            -re {ALLDONE} { puts "\n>>> EXPECT: ALL LINES FINISHED <<<" }
+            timeout { puts "\n>>> EXPECT: TIMEOUT <<<" }
+            eof { puts "\n>>> EXPECT: EOF <<<" }
+          }
+          sleep 1
+          send -- "fy --version; command -v tmux fy; echo EXIT=$?\r"
+          sleep 3
+          send -- "exit\r"
+          expect eof
+          puts "\n>>> QUESTIONS SEEN: $asked <<<"
+          EXPECT_EOF
+            T=1500 run 'expect "$HOME/paste.exp" 2>&1 | cat -v | sed -E "s/\^\[\[[0-9;?]*[A-Za-z]//g" | tail -150'
+            run 'fy --version; command -v tmux'
+          }
            case_a() {
             install4
             local p0
@@ -803,7 +851,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        case: [tmb]
+        case: [pty]
     permissions:
       contents: read
     steps:
