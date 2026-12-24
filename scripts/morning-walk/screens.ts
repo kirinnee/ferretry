@@ -7680,6 +7680,7 @@ async function s69(rig: Rig, w: World): Promise<void> {
       );
       await go(p, m, 'insights', 4000);
       const run = p.page.getByText(/Running now/u).first();
+      for (let k = 0; k < 30 && (await run.count().catch(() => 0)) === 0; k += 1) await sleep(1000);
       if ((await run.count().catch(() => 0)) === 0) {
         api.notSeen(`[${p.tag}] no 'Running now' line on the Insights page: ${flat(await bodyText(p)).slice(0, 260)}`);
         return;
