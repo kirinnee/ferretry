@@ -12,6 +12,7 @@ import type {
   IUpdateLifecyclePort,
   LatestReleaseAnswer,
   LockedNixTarget,
+  NixBranchFollow,
   PackageVersion,
   StagedRelease,
   StandaloneRefusal,
@@ -104,6 +105,10 @@ export class FakeHost {
   /** What the next restart serves instead of the installed version, once. */
   serveOnce: Array<string | undefined> = [];
   restartFailures = 0;
+  /** The serving process: every restart that really starts a daemon gives it a new one. */
+  pid = 100;
+  /** A restart that leaves the old process serving, as a daemon that never stopped does. */
+  restartKeepsProcess = false;
   readonly trail: string[] = [];
 
   constructor(daemonPath: string, version: string, running: boolean) {
@@ -118,6 +123,8 @@ export class FakeHost {
       this.running = undefined;
       throw new Error('fyd started but its process exited during startup');
     }
+    if (this.restartKeepsProcess) return;
+    this.pid += 1;
     this.running = this.serveOnce.length > 0 ? this.serveOnce.shift() : this.versions.get(this.definition);
   }
 }
@@ -130,6 +137,14 @@ export class FakePackages implements IPackageManagerPort {
   failures = new Set<string>();
   /** What each command tells an observer, in order, before it finishes. */
   activities: UpdateActivity[] = [];
+  /** What the branch questions were asked, in order; apart from `host.trail`, which is what changed. */
+  readonly asked: string[] = [];
+  /** What `nixFollowed` answers: a branch the element follows, why it cannot be judged, or nothing. */
+  followed: NixBranchFollow | { readonly failure: string } | undefined;
+  /** The revision the followed branch resolves to now, or why it does not. */
+  branchHead: string | { readonly failure: string } = 'b'.repeat(40);
+  /** The version VERSION holds at the new revision; otherwise the usual source version. */
+  branchVersion: string | { readonly failure: string } | undefined;
 
   constructor(
     private readonly host: FakeHost,
@@ -176,6 +191,34 @@ export class FakePackages implements IPackageManagerPort {
           }
         : { failure: this.sourceFailure },
     );
+  }
+
+  nixFollowed(): Promise<NixBranchFollow | { readonly failure: string } | undefined> {
+    this.asked.push('followed');
+    return Promise.resolve(this.followed);
+  }
+
+  nixBranchHead(): Promise<{ readonly revision: string } | { readonly failure: string }> {
+    this.asked.push('head');
+    return Promise.resolve(typeof this.branchHead === 'string' ? { revision: this.branchHead } : this.branchHead);
+  }
+
+  nixBranchTarget(follow: NixBranchFollow, revision: string): Promise<LockedNixTarget | { readonly failure: string }> {
+    this.asked.push(`version:${revision.slice(0, 1)}`);
+    const version = this.branchVersion ?? this.sourceVersion ?? this.upgradeTo ?? '1.3.0';
+    if (typeof version !== 'string') return Promise.resolve(version);
+    return Promise.resolve({
+      source: follow.source,
+      reference: `${follow.repository}/${revision}`,
+      version,
+      profile: follow.profile,
+      branch: { repository: follow.repository, ref: follow.ref, revision, held: follow.held },
+    });
+  }
+
+  nixBranchUpgrade(element: string, _target: LockedNixTarget, observer?: UpdateObserver): Promise<CommandOutcome> {
+    this.#tell(observer);
+    return this.#ran(`nix-branch-upgrade:${element}`, () => this.#upgrade());
   }
 
   brewUpgrade(cask: string, observer?: UpdateObserver): Promise<CommandOutcome> {
@@ -323,8 +366,10 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
     return Promise.resolve(this.stale);
   }
 
-  probe(): Promise<Health | undefined> {
-    return Promise.resolve(this.host.running === undefined ? undefined : health({ version: this.host.running }));
+  probe(): Promise<(Health & { readonly pid?: number }) | undefined> {
+    return Promise.resolve(
+      this.host.running === undefined ? undefined : { ...health({ version: this.host.running }), pid: this.host.pid },
+    );
   }
 }
 

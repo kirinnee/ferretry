@@ -167,6 +167,30 @@ sequence. A second patch update works just like the first; a next-major candidat
 Tags, other repositories and unsupported sources remain explicit user pins and refuse an automatic
 source change.
 
+**An install that follows a branch.** `nix profile install github:kirinnee/ferretry/rebuild/preview#v5`
+follows the branch `rebuild/preview`. Version numbers cannot tell such an install what is new: the
+branch can hold a new build under the same `5.0.0`. So `fy update` (the same command as `fy daemon update`)
+compares revisions and never asks the release list:
+
+1. It resolves the branch once (`nix flake metadata --refresh`) and compares that revision with the one
+   the profile element holds now (`nix profile list --json`, the locked `url`). The same revision prints
+   `up to date with <branch> (<short commit>)` and changes nothing.
+2. A different revision has its `VERSION` read. A newer major is refused as always (`--major` allows
+   it). An **older** major is refused whatever you pass: such a machine never moves back to version 4.
+3. The usual questions follow (`--yes`, `--when-idle`, a running turn). Then one
+   `nix profile upgrade --refresh <element>` moves the element. Nix keeps its branch source, its
+   attribute (`#v5`) and its priority, so the next update works the same way. The update then reads
+   `nix profile list --json` again: if the element does not hold exactly the judged revision (the
+   branch moved while you were asked), it runs `nix profile rollback` and says so in one sentence.
+   If nothing moved, there is nothing to roll back and it only says so.
+4. The restart is proved by a **new serving process** (the `pid` that `/healthz` already gives) that
+   reports the judged version. Equal version numbers before and after (`5.0.0` and `5.0.0`) cannot
+   fool it. A failure after the switch rolls the profile back and restarts the old daemon, as for any
+   Nix update.
+
+`--check` says which of the two it found and changes nothing. Tags, forks, sources with a query and
+revision pins keep their rules above, and `--to` keeps the release path.
+
 Immediately before every restart, including service-definition repair and rollback, the updater reads
 the installed executable's version again. Without `--major`, an unexpectedly installed newer major is
 refused without restarting: the running daemon stays up, and the message names the way back —

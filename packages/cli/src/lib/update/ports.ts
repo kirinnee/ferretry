@@ -39,6 +39,25 @@ export interface LockedNixTarget {
   readonly reference: string;
   readonly profile?: { readonly attribute: string; readonly priority: number };
   readonly version: string;
+  /** Set when the element follows a branch: which one, the revision judged, and the revision the element holds now. */
+  readonly branch?: {
+    readonly repository: string;
+    readonly ref: string;
+    readonly revision: string;
+    readonly held: string;
+  };
+}
+
+/** A Nix profile element that follows a branch of this repository, as its own source and lock say. */
+export interface NixBranchFollow {
+  /** The product flake, `github:<owner>/<repo>`. */
+  readonly repository: string;
+  /** The element's own source, `<repository>/<ref>`: kept as it is by every update. */
+  readonly source: string;
+  readonly ref: string;
+  /** The revision the element holds now. */
+  readonly held: string;
+  readonly profile: { readonly attribute: string; readonly priority: number };
 }
 
 /**
@@ -53,6 +72,20 @@ export interface IPackageManagerPort {
   brewRefresh(tap: string, url: string, observer?: UpdateObserver): Promise<CommandOutcome>;
   brewCaskVersion(cask: string): Promise<PackageVersion>;
   nixResolve(flake: string, element?: string): Promise<LockedNixTarget | { readonly failure: string }>;
+  /**
+   * What a profile element follows: `undefined` when it follows no branch (a bare source, a revision pin, a tag, a
+   * fork, or a profile that cannot be read: those keep the rules they had), or why a branch follower cannot be judged.
+   */
+  nixFollowed(flake: string, element: string): Promise<NixBranchFollow | { readonly failure: string } | undefined>;
+  /** Resolve the followed branch once, with a refresh, to an immutable revision. */
+  nixBranchHead(follow: NixBranchFollow): Promise<{ readonly revision: string } | { readonly failure: string }>;
+  /** Read VERSION at that revision. */
+  nixBranchTarget(follow: NixBranchFollow, revision: string): Promise<LockedNixTarget | { readonly failure: string }>;
+  /**
+   * Move the element to the judged revision, keeping its source and attribute, and prove from the profile that it
+   * holds exactly that revision; when it holds another, put the profile back.
+   */
+  nixBranchUpgrade(element: string, target: LockedNixTarget, observer?: UpdateObserver): Promise<CommandOutcome>;
   brewUpgrade(cask: string, observer?: UpdateObserver): Promise<CommandOutcome>;
   nixProfileUpgrade(
     element: string,
@@ -136,8 +169,11 @@ export interface IUpdateLifecyclePort {
    * launchd job with no `ProcessType` is throttled by macOS — or `undefined` when it does not.
    */
   staleDefinition(): Promise<string | undefined>;
-  /** Which build serves; the update never judges the protocol (the guard does). */
-  probe(): Promise<{ readonly version: string } | undefined>;
+  /**
+   * Which build serves; the update never judges the protocol (the guard does). The `pid` is the serving process:
+   * after a restart it is what tells the new daemon from the old one when both report one version.
+   */
+  probe(): Promise<{ readonly version: string; readonly pid?: number } | undefined>;
   /** Prove a stopped standalone install serves in a disposable home; never start the owner's daemon. */
   verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
 }

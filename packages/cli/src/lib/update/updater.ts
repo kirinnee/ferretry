@@ -31,8 +31,10 @@ import type {
   IStandaloneReleasePort,
   IUpdateLifecyclePort,
   LockedNixTarget,
+  NixBranchFollow,
   StandalonePendingState,
 } from './ports.ts';
+import { shortRevision } from './branch-follow.ts';
 import { isYes, lastLine, lastLines, type NixProfileSwitch } from './profile-switch.ts';
 import { stepObserver } from './step-observer.ts';
 
@@ -105,7 +107,22 @@ interface UpdateIntent {
   readonly artifact?: { readonly version: string; readonly nix?: LockedNixTarget };
   /** When the command began, for the time the finished update reports. */
   readonly startedAt: number;
+  /** Set when the install follows a branch: which one, the revision judged and the revision it held. */
+  readonly branch?: { readonly ref: string; readonly revision: string; readonly held: string };
+  /** The process that served before the update, when one did: after a restart it is what tells the new daemon from the old. */
+  readonly priorPid?: number;
 }
+
+/** What asking a followed branch came to. */
+type BranchJudgement =
+  | { readonly kind: 'same'; readonly follow: NixBranchFollow }
+  | {
+      readonly kind: 'moved';
+      readonly follow: NixBranchFollow;
+      readonly revision: string;
+      readonly locked: LockedNixTarget;
+    }
+  | { readonly kind: 'failed'; readonly reason: string; readonly ref?: string };
 
 /** How one method's upgrade went, and how to undo it. */
 type Applied =
@@ -226,6 +243,26 @@ export class DaemonUpdater {
         throw new DaemonUpdateRefusedError(`cannot tell which version ${daemon.path} is; it did not answer --version`);
       }
       from = current;
+      // An install that FOLLOWS A BRANCH is judged by revision, not by release: the release list is never asked.
+      const followed =
+        method.kind === 'nix-profile' && options.to === undefined
+          ? await this.deps.packages.nixFollowed(releaseFlakeReference(), method.element)
+          : undefined;
+      if (followed !== undefined) {
+        const base = {
+          daemon,
+          method,
+          plan,
+          current,
+          running: health !== undefined,
+          startedAt,
+          ...(health?.pid === undefined ? {} : { priorPid: health.pid }),
+        };
+        await this.#updateBranch(base, followed, options, version => {
+          target = version;
+        });
+        return;
+      }
       const latest = await this.#latest(options.to, current);
       // What the update would install decides whether this install can verify it (a test build is unsigned).
       const planned = 'release' in latest ? latest.release.version : undefined;
@@ -329,6 +366,137 @@ export class DaemonUpdater {
       );
     this.#guardTarget({ ...intent, target: artifact.version }, options);
     return { ...intent, artifact, target: options.to === undefined ? artifact.version : intent.target };
+  }
+
+  /**
+   * `fy update` for a nix profile element that follows a branch (`github:<owner>/<repo>/<branch>`).
+   *
+   * The branch is resolved once to a revision and compared with the revision the element holds. The same revision is
+   * "up to date" and nothing changes. A different one has its VERSION read and judged (a newer major is refused as
+   * ever, an older major always), then goes through the same questions and guards as any update, and the element is
+   * moved by `nix profile upgrade`, which keeps its branch source and attribute. The restart is proved by the serving
+   * process changing, because the version number may be the same before and after.
+   */
+  async #updateBranch(
+    base: Omit<UpdateIntent, 'target'>,
+    followed: NixBranchFollow | { readonly failure: string },
+    options: DaemonUpdateOptions,
+    settle: (target: string) => void,
+  ): Promise<void> {
+    const { current, method } = base;
+    settle(current);
+    const judged = await this.#judgeBranch(followed);
+    this.progress.succeed();
+    if (options.check === true) {
+      this.#reportBranchCheck(base, judged, options.json === true);
+      return;
+    }
+    if (judged.kind === 'failed') throw this.#branchRefusal(current, judged.reason);
+    const { ref, held } = judged.follow;
+    if (judged.kind === 'same') {
+      const intent: UpdateIntent = { ...base, target: current };
+      const said = `${this.deps.daemonName} ${current} is up to date with ${ref} (${shortRevision(held)})`;
+      await this.#finish(options, {
+        from: current,
+        target: current,
+        ...(await this.#refreshDefinition(intent, options, said)),
+      });
+      return;
+    }
+    const target = judged.locked.version;
+    settle(target);
+    if (isNewerMajorVersion(target, current))
+      throw this.#branchRefusal(
+        current,
+        `${ref} now holds ${target}, an older major than the ${current} you run, and this install never moves back to an older major`,
+      );
+    if (options.major !== true && isNewerMajorVersion(current, target))
+      throw new DaemonUpdateRefusedError(this.#majorUpdateMessage(current, target));
+    const intent: UpdateIntent = {
+      ...base,
+      target,
+      artifact: { version: target, nix: judged.locked },
+      branch: { ref, revision: judged.revision, held },
+    };
+    if (intent.running) await this.#passMidTurn(options);
+    await this.#ask(
+      `Update ${this.deps.daemonName} to ${ref} ${shortRevision(judged.revision)} (version ${target}, now at ${shortRevision(held)}) via ${describeInstallMethod(method)}?`,
+      options,
+    );
+    const applied = await this.#upgradeStepped(intent, options);
+    const outcome =
+      applied.kind === 'failed'
+        ? ({ outcome: 'failed', message: applied.message } as const)
+        : await this.#prove(intent, applied, options);
+    await this.#finish(options, { from: current, target, ...outcome });
+  }
+
+  #branchRefusal(current: string, reason: string): DaemonUpdateRefusedError {
+    return new DaemonUpdateRefusedError(`${reason}${reason.endsWith('.') ? '' : '.'} Your daemon stays on ${current}.`);
+  }
+
+  /** Ask the branch once; read VERSION only when its revision is not the one the element holds. */
+  async #judgeBranch(followed: NixBranchFollow | { readonly failure: string }): Promise<BranchJudgement> {
+    if ('failure' in followed) return { kind: 'failed', reason: followed.failure };
+    const packages = this.deps.packages;
+    const head = await packages.nixBranchHead(followed);
+    if ('failure' in head) return { kind: 'failed', reason: head.failure, ref: followed.ref };
+    if (head.revision === followed.held) return { kind: 'same', follow: followed };
+    const locked = await packages.nixBranchTarget(followed, head.revision);
+    if ('failure' in locked) return { kind: 'failed', reason: locked.failure, ref: followed.ref };
+    return { kind: 'moved', follow: followed, revision: head.revision, locked };
+  }
+
+  #reportBranchCheck(base: Omit<UpdateIntent, 'target'>, judged: BranchJudgement, json: boolean): void {
+    const { daemon, method, plan, current } = base;
+    const moved = judged.kind === 'moved' ? judged : undefined;
+    const available =
+      moved !== undefined &&
+      !isNewerMajorVersion(moved.locked.version, current) &&
+      !isNewerMajorVersion(current, moved.locked.version);
+    if (json) {
+      this.deps.out.success(
+        JSON.stringify(
+          {
+            daemon: daemon.path,
+            current,
+            method,
+            plan,
+            latest: null,
+            available,
+            ...(judged.kind === 'failed'
+              ? { failure: judged.reason }
+              : {
+                  branch: {
+                    ref: judged.follow.ref,
+                    held: judged.follow.held,
+                    newest: moved === undefined ? judged.follow.held : moved.revision,
+                    ...(moved === undefined ? {} : { version: moved.locked.version }),
+                  },
+                }),
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    const lines = [`${this.deps.daemonName} ${current}, installed via ${describeInstallMethod(method)}`];
+    if (judged.kind === 'failed') lines.push(`latest: unknown (${judged.reason})`);
+    else if (moved === undefined)
+      lines.push(`up to date with ${judged.follow.ref} (${shortRevision(judged.follow.held)})`);
+    else if (isNewerMajorVersion(moved.locked.version, current))
+      lines.push(
+        `${judged.follow.ref} now holds ${moved.locked.version}, an older major than ${current}: this install never moves back`,
+      );
+    else if (isNewerMajorVersion(current, moved.locked.version))
+      lines.push(this.#majorUpdateMessage(current, moved.locked.version));
+    else
+      lines.push(
+        `update available: ${judged.follow.ref} moved ${shortRevision(judged.follow.held)} → ${shortRevision(moved.revision)} (version ${moved.locked.version})`,
+      );
+    lines.push(...renderPlan(plan, this.deps.clientName));
+    this.deps.out.success(lines.join('\n'));
   }
 
   #reportCheck(
@@ -471,8 +639,9 @@ export class DaemonUpdater {
   async #refreshDefinition(
     intent: UpdateIntent,
     options: DaemonUpdateOptions,
+    said?: string,
   ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
-    const upToDate = `${this.deps.daemonName} ${intent.current} is already up to date`;
+    const upToDate = said ?? `${this.deps.daemonName} ${intent.current} is already up to date`;
     const stale = await this.deps.lifecycle.staleDefinition();
     if (stale === undefined) return { outcome: 'succeeded', message: upToDate };
     if (!intent.running) {
@@ -563,11 +732,11 @@ export class DaemonUpdater {
         };
       }
       case 'nix-profile': {
-        const outcome = await packages.nixProfileUpgrade(
-          method.element,
-          intent.artifact?.nix,
-          stepObserver(this.progress, intent.target),
-        );
+        const nix = intent.artifact?.nix;
+        const outcome =
+          intent.branch !== undefined && nix !== undefined
+            ? await packages.nixBranchUpgrade(method.element, nix, stepObserver(this.progress, intent.target))
+            : await packages.nixProfileUpgrade(method.element, nix, stepObserver(this.progress, intent.target));
         if (outcome.code !== 0) {
           return failedCommand(`nix profile upgrade ${method.element}`, outcome.stderr, outcome.code);
         }
@@ -676,6 +845,12 @@ export class DaemonUpdater {
       );
     }
     const newer = installed === intent.target ? '' : ` (newer than the ${intent.target} release you were offered)`;
+    const { branch } = intent;
+    // On a branch the version may not change, so the message names the revision instead.
+    const moved =
+      branch === undefined
+        ? `${intent.current} → ${installed}${newer}`
+        : `${branch.ref} ${shortRevision(branch.held)} → ${shortRevision(branch.revision)}, version ${installed}`;
     if (!intent.running) {
       if (intent.method.kind === 'standalone') {
         try {
@@ -688,12 +863,15 @@ export class DaemonUpdater {
         applied.daemonPath === intent.daemon.path
           ? `start it with ${this.deps.clientName} daemon start`
           : `run ${this.deps.clientName} daemon install from a new shell to point the service at ${applied.daemonPath}`;
-      return await this.#commit(applied, `${name} updated to ${installed}${newer}; it was not running — ${next}`);
+      return await this.#commit(
+        applied,
+        `${name} updated to ${branch === undefined ? `${installed}${newer}` : `${branch.ref} ${shortRevision(branch.revision)} (version ${installed})`}; it was not running — ${next}`,
+      );
     }
     const failure = await this.#restartInto(intent, applied.daemonPath, installed, options);
     if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
-    return await this.#commit(applied, `${name} updated ${intent.current} → ${installed}${newer} in ${took}`);
+    return await this.#commit(applied, `${name} updated ${moved} in ${took}`);
   }
 
   /** A healthy set is kept even if its final record fails. Retry once, including a publish whose directory sync failed. */
@@ -736,18 +914,29 @@ export class DaemonUpdater {
       if (error instanceof DaemonUpdateRefusedError) throw error;
       return `the new ${this.deps.daemonName} did not start: ${errorText(error)}`;
     }
-    return (await this.#serves(installed))
+    // A branch update may keep the version number, so only a different serving process proves the restart.
+    const notPid = intent.branch === undefined ? undefined : intent.priorPid;
+    return (await this.#serves(installed, this.deps.lifecycle, notPid))
       ? undefined
-      : `the new ${this.deps.daemonName} did not report ${installed} within ${String(Math.round(this.healthTimeoutMs / 1_000))}s`;
+      : `the new ${this.deps.daemonName} did not report ${installed}${notPid === undefined ? '' : ' from a new process'} within ${String(Math.round(this.healthTimeoutMs / 1_000))}s`;
   }
 
-  /** Poll `/healthz` until it reports `version`, or the health deadline passes. */
-  async #serves(version: string, lifecycle = this.deps.lifecycle): Promise<boolean> {
+  /**
+   * Poll `/healthz` until it reports `version`, or the health deadline passes. With `notPid` the answer must also come
+   * from another process than that one: the old daemon may report the very same version.
+   */
+  async #serves(version: string, lifecycle = this.deps.lifecycle, notPid?: number): Promise<boolean> {
     const deadline = this.deps.clock.now() + this.healthTimeoutMs;
-    if ((await lifecycle.probe())?.version === version) return true;
+    const serving = async (): Promise<boolean> => {
+      const answer = await lifecycle.probe();
+      return (
+        answer?.version === version && (notPid === undefined || (answer.pid !== undefined && answer.pid !== notPid))
+      );
+    };
+    if (await serving()) return true;
     this.progress.start(`Waiting for ${this.deps.daemonName} to report ${version}`);
     while (true) {
-      if ((await lifecycle.probe())?.version === version) {
+      if (await serving()) {
         this.progress.succeed();
         return true;
       }
