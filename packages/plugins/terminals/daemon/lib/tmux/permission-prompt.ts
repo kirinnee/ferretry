@@ -1,4 +1,14 @@
-import { byRecordedHarness } from '@ferretry/core-ferrets/contract';
+import {
+  bashDetail,
+  type CodexCommandReading,
+  byRecordedHarness,
+  commandNotWhole,
+  fitRows,
+  hasHidden,
+  rawDialogText,
+  readBashDialog,
+  readCodexCommand,
+} from '@ferretry/core-ferrets/contract';
 import type { Harness } from '../protocol/harness.ts';
 import type {
   PermissionAction,
@@ -35,6 +45,12 @@ const OPTION_WINDOW_LINES = 25;
 /** How far above the first choice the question may sit — Codex lists details between them. */
 const QUESTION_REACH_LINES = 12;
 
+/** Codex lists the whole command between its question and its choices, so a long one pushes the question this far up. */
+const CODEX_QUESTION_REACH_LINES = 120;
+
+/** With no rule in reach, this many rows above the question are shown as they stand. */
+const UNREAD_TAIL_ROWS = 8;
+
 /** How far above the question a Claude dialog's rule and title may sit — an edit shows its diff there. */
 const HEADER_REACH_LINES = 60;
 
@@ -59,39 +75,11 @@ const RULE = /^[─━]{20,}$/u;
 /** A diff's dashed fence, which separates rows of the dialog and never says anything. */
 const FENCE = /^[╌┄-]{20,}$/u;
 
-/**
- * The ONE hint Claude draws right under the `Bash command` title (fixture claude-2.1.281-bash.txt), and the notice it draws
- * after the command. Chrome of a Bash dialog is read by POSITION (see {@link bashDialogRows}); Warden's `commandLines` reads
- * the screen the same way, so a record and a live frame always show the same command lines.
- */
-const BASH_KNOWN_TIPS: ReadonlySet<string> = new Set([
-  'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below',
-]);
+/** The notice Claude draws after a Bash command: chrome, never part of it (only the rows above a dialog are read by shape, see {@link readBashDialog}). */
 const BASH_APPROVAL_NOTICE = 'This command requires approval';
 
-/** The title line of a Bash dialog (any case): one in the dialog's header, a second one is a command forging a header. */
+/** The title line of a Bash dialog (any case). */
 const BASH_TITLE = /^bash command$/iu;
-
-/**
- * A Bash dialog's rows (non-empty, gutters removed, title first, question last) with its chrome removed by position: one known
- * Tip right under the title, and one approval notice and one dash fence at the very end of the command. A line that merely
- * STARTS with `Tip:`, or sits anywhere else, is a line of the command and stays, so the record never hides one.
- */
-function bashDialogRows(rows: readonly string[]): string[] {
-  const title = rows[0] as string;
-  const body = rows.slice(1, -1);
-  if (BASH_KNOWN_TIPS.has(body[0] ?? '')) body.shift();
-  let notice = false;
-  let fence = false;
-  for (;;) {
-    const last = body.at(-1) ?? '';
-    if (!notice && last === BASH_APPROVAL_NOTICE) notice = true;
-    else if (!fence && FENCE.test(last)) fence = true;
-    else break;
-    body.pop();
-  }
-  return [title, ...body, rows.at(-1) as string];
-}
 
 /** The keyboard hint a harness prints after a label: `(y)`, `(p)`, `(a)`, `(esc)`, `(shift+tab)`. */
 const KEY_HINT = /\s*\((?:[a-z]|esc|shift\+tab|tab)\)$/iu;
@@ -105,6 +93,8 @@ interface Row {
   readonly index: number;
   readonly number: number;
   readonly cursor: boolean;
+  /** The cursor is Claude's own (`❯`; Codex draws `›`). */
+  readonly claudeCursor: boolean;
   readonly column: number;
   label: string;
 }
@@ -131,6 +121,7 @@ function choiceRows(lines: readonly string[], from: number): Row[] | undefined {
         index,
         number: Number(match[3]),
         cursor: match[2] !== undefined,
+        claudeCursor: match[2]?.startsWith('❯') === true,
         column,
         label: (match[4] as string).trim(),
       };
@@ -192,24 +183,33 @@ const after = (lines: readonly string[], prefix: RegExp): string | undefined => 
   return undefined;
 };
 
+/**
+ * A Bash dialog read by the SHAPE of its raw rows (indents and empty lines kept, see {@link readBashDialog}), or `undefined` when
+ * the rows above the question show no Bash dialog at all. When the shape is not exactly a known one the card is told so: no
+ * command (`what`) and the raw lines as `detail`; a run with no command is never answered "always" (see {@link permissionAnswerKeys}).
+ */
+function bashSubject(lines: readonly string[], questionAt: number): Subject | undefined {
+  const above = lines.slice(Math.max(0, questionAt - HEADER_REACH_LINES), questionAt);
+  if (!above.some(line => BASH_TITLE.test(bare(line)) || bare(line) === BASH_APPROVAL_NOTICE)) return undefined;
+  const reading = readBashDialog(above);
+  if (reading.sure) return { tool: 'Bash', action: 'run', what: reading.command, detail: bashDetail(reading) };
+  return { tool: 'Bash', action: 'run', detail: rawDialogText(reading.raw) || undefined };
+}
+
 /** What a Claude dialog is about, from its title and the rows between the title and the question. */
 function claudeSubject(title: string | undefined, body: readonly string[], below: readonly string[]): Subject {
   switch (title?.toLowerCase()) {
-    case 'bash command': {
-      const command = body.slice(0, body.length > 1 ? -1 : undefined).join('\n');
-      return {
-        tool: 'Bash',
-        action: 'run',
-        what: command || undefined,
-        detail: body.length > 1 ? body.at(-1) : undefined,
-      };
-    }
     case 'read file':
       return { tool: 'Read', action: 'read', what: body[0]?.replace(/^Read\((.*)\)$/u, '$1') };
     case 'edit file':
       return { tool: 'Edit', action: 'edit', what: body[0] };
     case 'create file':
       return { tool: 'Write', action: 'create', what: body[0] };
+    case 'overwrite file':
+      // A Write on a file that is there already: never `create`, which would say that nothing is lost.
+      return { tool: 'Write', action: 'edit', what: body[0] };
+    case 'edit notebook':
+      return { tool: 'NotebookEdit', action: 'edit', what: body[0] };
     case 'fetch':
       return { tool: 'WebFetch', action: 'fetch', what: /https?:\/\/[^\s"',]+/u.exec(body.join(' '))?.[0] };
     case 'tool use': {
@@ -222,18 +222,122 @@ function claudeSubject(title: string | undefined, body: readonly string[], below
     case 'exit plan mode?':
       return { tool: 'Plan', action: 'exit-plan', detail: below[0] };
     case undefined:
-      return { tool: 'Tool', action: 'other', what: body[0] };
+      // No title: nobody can say what is asked, so it is the deny-only case.
+      return { tool: 'Tool', action: 'run' };
     default:
       return { tool: title as string, action: 'other', what: body[0] };
   }
 }
 
+/** Claude draws "↑ N more lines" under the choices when its box is taller than the pane: part of the dialog is out of sight. */
+const MORE_LINES = /^↑\s*\d+\s+more\s+lines?$/iu;
+
+/** A dialog nobody can read whole: a run with no `what` (deny-only) and the last rows above its question as they stand. */
+function unreadSubject(lines: readonly string[], questionAt: number): Subject {
+  const rowsAbove = lines
+    .slice(0, questionAt)
+    .map(bare)
+    .filter(text => text !== '')
+    .slice(-UNREAD_TAIL_ROWS);
+  return { tool: 'Tool', action: 'run', detail: fitRows(rowsAbove, LIMITS.detail) || undefined };
+}
+
+/**
+ * The nearest rule above the question in reach, or -1. `strict`: only a RAW row from column 0 counts (no gutter, no indent), because
+ * every row of a command is drawn further in and could otherwise print a rule of its own.
+ */
+function ruleAbove(lines: readonly string[], questionAt: number, strict: boolean): number {
+  for (let index = questionAt; index >= Math.max(0, questionAt - HEADER_REACH_LINES); index -= 1) {
+    const line = lines[index] as string;
+    if (strict ? RULE.test(line.trimEnd()) : RULE.test(bare(line))) return index;
+  }
+  return -1;
+}
+
+/**
+ * The question of the dialog above its first choice. Codex's may be broken over two rows (a narrow pane: joined) and sits
+ * further up when a long command is listed between. `count` is how many questions the reach holds: a command that prints a
+ * dialog of its own makes more than one, and `top` is the highest.
+ */
+function findQuestion(
+  lines: readonly string[],
+  first: number,
+  codex: boolean,
+):
+  | {
+      readonly at: number;
+      readonly text: string;
+      readonly count: number;
+      readonly top: number;
+      readonly anchored: boolean;
+    }
+  | undefined {
+  const reach = codex ? CODEX_QUESTION_REACH_LINES : QUESTION_REACH_LINES;
+  let found: { at: number; text: string } | undefined;
+  let count = 0;
+  let top = -1;
+  for (let index = first - 1; index >= Math.max(0, first - reach); index -= 1) {
+    const row = bare(lines[index] as string);
+    let text = QUESTION.test(row) ? row : undefined;
+    if (text === undefined && codex && row !== '') {
+      let before = index - 1;
+      while (before >= 0 && bare(lines[before] as string) === '') before -= 1;
+      const joined = before < 0 ? '' : `${bare(lines[before] as string)} ${row}`;
+      if (QUESTION.test(joined)) text = joined;
+    }
+    if (text === undefined) continue;
+    found ??= { at: index, text };
+    count += 1;
+    top = index;
+  }
+  if (found === undefined) return undefined;
+  // Every row of a command is drawn indented, so nothing of it stands in column 0: a question is believed only when a RAW row in
+  // column 0 stands above it in reach (Codex's own "• Running …" line). A command longer than the screen can push the real head
+  // out and print a harmless dialog of its own; with no such row the question may be that one.
+  const anchored = lines.slice(Math.max(0, first - reach), top).some(line => line.trim() !== '' && !/^\s/u.test(line));
+  return { ...found, count, top, anchored };
+}
+
+/**
+ * Codex's own list: a row with its single-letter hint, and no Claude cursor. The hint alone is not proof: a Claude row repeats the
+ * command ("don't ask again for: rm x # (y)"), and a command may end in anything. The cursor is drawn by the program itself.
+ */
+const asksCodex = (rows: readonly Row[]): boolean =>
+  rows.some(row => CODEX_HINT.test(row.label)) && !rows.some(row => row.claudeCursor);
+
+/** The dialogs that show a file's new text under its path, between two fences. */
+const EDIT_TITLE = /^(?:(?:edit|create|overwrite) file|edit notebook)$/iu;
+
+/**
+ * The RAW rows of a Claude dialog that a card's text is made from: all of them, but of an edit only those above its first fence (the
+ * diff's own lines are on no card).
+ * Raw, because a row that is trimmed, or an address cut at a blank, loses the very character that is looked for.
+ */
+function shownRows(
+  lines: readonly string[],
+  top: number,
+  questionAt: number,
+  title: string | undefined,
+): readonly string[] {
+  const rows = lines.slice(top, questionAt);
+  const fence = EDIT_TITLE.test(title ?? '') ? rows.findIndex(line => FENCE.test(bare(line))) : -1;
+  return fence < 0 ? rows : rows.slice(0, fence);
+}
+
 /** What a Codex approval is about, from its question and the rows around it. */
-function codexSubject(question: string, above: readonly string[], below: readonly string[]): Subject {
+function codexSubject(
+  question: string,
+  above: readonly string[],
+  below: readonly string[],
+  command: CodexCommandReading,
+): Subject {
   const lower = question.toLowerCase();
   const reason = after(below, /^Reason:\s*(.*)$/u);
+  // A command is named only when it is WHOLE on the card: otherwise no `what`, and every row as it stands.
   if (lower.includes('run the following command'))
-    return { tool: 'Shell', action: 'run', what: after(below, /^\$\s+(.*)$/u), detail: reason };
+    return command.sure === true
+      ? { tool: 'Shell', action: 'run', what: command.command, detail: command.reason }
+      : { tool: 'Shell', action: 'run', detail: fitRows(command.raw, LIMITS.detail) || undefined };
   if (lower.includes('make the following edits')) {
     const changed = after(above, /^•\s+(?:Added|Edited|Updated|Deleted|Modified)\s+(.+?)(?:\s+\(.*\))?$/u);
     return { tool: 'Edit', action: 'edit', what: after(below, /^Destination:\s*(.*)$/u) ?? changed, detail: reason };
@@ -254,18 +358,13 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
   if (rows === undefined) return undefined;
   const first = (rows[0] as Row).index;
 
-  let questionAt = -1;
-  for (let index = first - 1; index >= Math.max(0, first - QUESTION_REACH_LINES); index -= 1) {
-    if (QUESTION.test(bare(lines[index] as string))) {
-      questionAt = index;
-      break;
-    }
-  }
-  if (questionAt < 0) return undefined;
-  const question = bare(lines[questionAt] as string);
+  const codexAsks = asksCodex(rows);
+  const harness: Harness = codexAsks ? 'codex' : 'claude';
+  const found = findQuestion(lines, first, codexAsks);
+  if (found === undefined) return undefined;
+  const questionAt = found.at;
+  const question = found.text;
   if (NOT_A_TOOL_PERMISSION.some(marker => question.toLowerCase().includes(marker))) return undefined;
-
-  const harness: Harness = rows.some(row => CODEX_HINT.test(row.label)) ? 'codex' : 'claude';
   const meaningful = (line: string): boolean => {
     const text = bare(line);
     return text !== '' && !FENCE.test(text) && !text.startsWith('Tip:') && text !== BASH_APPROVAL_NOTICE;
@@ -274,49 +373,59 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
     .slice(questionAt + 1, first)
     .filter(meaningful)
     .map(bare);
+  // Every row between the question and the choices as it stands (a Codex command's rows among them), none left out. More than
+  // one question in reach means the rows between may be printing a dialog of their own: they are read from the first.
+  const rawBelow = lines
+    .slice((found.count > 1 ? found.top : questionAt) + 1, first)
+    .map(bare)
+    .filter(text => text !== '');
 
   // The screen names its family (Codex's rows carry its own hint); each family's subject is read by its own parser, and the
   // dispatch is the family table's, so a family added there must say how ITS prompt is read before this compiles.
-  const subject: Subject = byRecordedHarness(harness, {
-    codex: () => codexSubject(question, lines.slice(Math.max(0, questionAt - 6), questionAt).map(bare), below),
+  const read: Subject = byRecordedHarness(harness, {
+    codex: () =>
+      found.count > 1 || !found.anchored || lines.slice(questionAt, first).some(hasHidden)
+        ? // several questions in reach, none with a column-0 row above it, or a character nobody sees: whatever kind it says it is, nobody can tell
+          { tool: 'Shell', action: 'run', detail: fitRows(rawBelow, LIMITS.detail) || undefined }
+        : codexSubject(
+            question,
+            lines.slice(Math.max(0, questionAt - 6), questionAt).map(bare),
+            below,
+            readCodexCommand(rawBelow),
+          ),
     claude: () => {
-      let rule = -1;
-      for (let index = questionAt; index >= Math.max(0, questionAt - HEADER_REACH_LINES); index -= 1) {
-        if (RULE.test(bare(lines[index] as string))) {
-          rule = index;
-          break;
-        }
-      }
-      // A SECOND `Bash command` title in reach means the command may be forging its own header (rule + title + a harmless line).
-      // Then the dialog is read top-down from the FIRST rule, so the record keeps every line of the command and shows it.
-      const reach = Math.max(0, questionAt - HEADER_REACH_LINES);
-      const titles = lines.slice(reach, questionAt).filter(line => BASH_TITLE.test(bare(line))).length;
-      if (titles > 1) {
-        const first = lines.slice(reach, questionAt).findIndex(line => RULE.test(bare(line)));
-        if (first >= 0) rule = reach + first;
-      }
-      // No rule in reach — a narrow or partly scrolled frame: the dialog is the block of rows that runs
-      // unbroken up to the question.
-      let top = rule + 1;
+      const bash = bashSubject(lines, questionAt);
+      if (bash !== undefined) return bash;
+      let rule = ruleAbove(lines, questionAt, true);
+      // The plan dialog's own rule is drawn 1 in and its title IS its question: it keeps the reading it has by its question.
+      if (rule < 0 && question.toLowerCase() === 'exit plan mode?') rule = ruleAbove(lines, questionAt, false);
+      // NO RULE in reach: the title may have scrolled out, so nobody can say what is asked (a command's own first line is no
+      // title). It is the deny-only case — a run with no `what`, the rows above the question as they stand.
       if (rule < 0) {
-        top = questionAt;
-        while (top > 0 && top > questionAt - 8 && bare(lines[top - 1] as string) !== '') top -= 1;
+        return unreadSubject(lines, questionAt);
       }
+      const top = rule + 1;
       const shown = lines
         .slice(top, questionAt + 1)
         .map(bare)
         .filter(text => text !== '');
-      const plain = shown.filter(meaningful);
-      // A Bash dialog's chrome is read by POSITION (a `Tip:` line of the command is the command); every other dialog drops it as before.
-      const dialog =
-        plain[0]?.toLowerCase() === 'bash command' ? bashDialogRows(shown.slice(shown.indexOf(plain[0]))) : plain;
+      const dialog = shown.filter(meaningful);
       // A lone question is no title — except the plan dialog's, whose title IS its question.
       const title = dialog[0] === question && question.toLowerCase() !== 'exit plan mode?' ? undefined : dialog[0];
       // The plan dialog's title IS its question, so nothing sits between them.
       const body = dialog.slice(1, title === question ? 1 : -1);
-      return claudeSubject(title, body, below);
+      // A character nobody sees: the card would show something else than what is asked.
+      return shownRows(lines, top, questionAt, title).some(hasHidden)
+        ? unreadSubject(lines, questionAt)
+        : claudeSubject(title, body, below);
     },
   });
+
+  // A box taller than the pane (Claude says so under the choices): part of the dialog is not in sight, so nothing is named.
+  const subject: Subject =
+    !codexAsks && lines.slice(first).some(line => MORE_LINES.test(bare(line)))
+      ? unreadSubject(lines, questionAt)
+      : read;
 
   const options: PermissionOption[] = rows.map(row => {
     const label = clip(row.label.replace(KEY_HINT, '').trim(), LIMITS.label);
@@ -351,7 +460,10 @@ export function permissionAnswerKeys(
   answer: { readonly kind: 'choice'; readonly number: number } | { readonly kind: 'deny' },
 ): string | undefined {
   if (answer.kind === 'deny') return '\u001b';
-  return request.options.some(option => option.number === answer.number) ? String(answer.number) : undefined;
+  const chosen = request.options.find(option => option.number === answer.number);
+  // A command not known WHOLE can only be denied, whatever the page asks for.
+  if (chosen === undefined || (chosen.kind !== 'deny' && commandNotWhole(request))) return undefined;
+  return String(answer.number);
 }
 
 /**

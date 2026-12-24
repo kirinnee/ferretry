@@ -163,7 +163,7 @@ describe('the ended notice', () => {
     expect((await w.items())[0]?.title).toBe('Work Claude needs signing in again');
   });
 
-  it('closes on restore, saying how many resumed', async () => {
+  it('closes on restore, saying how many waited and that they go on from their chat, never by themselves', async () => {
     const w = world([dead()]);
     await w.notices.reconcile();
     w.set([alive()]);
@@ -173,7 +173,7 @@ describe('the ended notice', () => {
     const closed = await w.items('closed');
     expect(closed).toHaveLength(1);
     expect(closed[0]?.title).toBe('claude-4 is signed in again');
-    expect(closed[0]?.why).toBe('Nothing to do. 2 ferrets carry on.');
+    expect(closed[0]?.why).toBe('2 ferrets waited for it. Open their chats and press Go on, or send a message.');
   });
 
   it('a second death after a restore is a new sign-in number and so a new item', async () => {

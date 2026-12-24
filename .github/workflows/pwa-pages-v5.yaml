@@ -1,11 +1,16 @@
 name: Deploy 5.0 preview PWA to Pages
 
 # THE 5.0 PREVIEW. Builds, signs and deploys the app from ONE dedicated ref, `rebuild/preview` (and no other), to its own
-# Cloudflare Pages project (`ferretry-v5`, https://ferretry-v5.pages.dev), beside production. Nothing here touches
+# Cloudflare Pages project (`ferretry-v5`, the address in packages/core/kernel/contract/hosted-app.ts), beside production. Nothing here touches
 # production: another workflow file (so its own run counter), another signing key and environment, another Pages
-# project. It is a copy of pwa-pages.yaml's job split; read that file's comments for why the jobs are separate. A
-# push to any other branch does not trigger it, and there is no manual trigger (no `workflow_dispatch`): the kit's push
-# is the only way in, and every job still repeats the ref.
+# project. Its jobs are split so the token never meets checkout code; the comments below say why. A
+# push to any other branch does not trigger it, and there is no manual trigger (no `workflow_dispatch`).
+#
+# TWO WAYS IN, AND ONLY TWO (scripts/validate/release-guards.sh holds that every job opens with this exact guard):
+#   preview  a push to `rebuild/preview`, the kit's push. It deploys until a stable TAG of the app's major exists (or its release is public), then nothing.
+#   release  a push of a stable tag `vX.Y.Z` (never one with a '-') of the app's major (`FY_APP_MAJOR`), from main only. It waits until the GitHub
+#            release is public with all its files (`wait-release`), only then reads the Pages project, verifies and deploys the same signed app the same way. `public-build` and
+#            `publish-build` (the rolling test build's files) run for the preview alone.
 #
 # WHAT MOVES THE PREVIEW (the rule, and why it cannot go backwards). THE PREVIEW APP FOLLOWS THE OWNER'S SLOT, NOT EVERY
 # MERGE. The app refuses a daemon whose plugin contracts differ ("Reload to get the new app"), so a deploy per merge to
@@ -42,25 +47,30 @@ name: Deploy 5.0 preview PWA to Pages
 # environment gate ("Branch `rebuild/preview` is not allowed to deploy to pwa-release-v5 due to environment protection
 # rules"), so nothing is signed or deployed and the run is red.
 #
-# The preview names its own app through ONE switch, `FY_HOSTED_APP_ORIGIN`, which `scripts/ci/hosted-app-origin.sh`
-# turns into the app's origin define, the release key file (`packages/app/release-signing-key.preview.pub`, committed
-# on this branch only) and, for the daemon compile, its defines. Set it at workflow level so the signing and deploy
-# jobs, which run the same script, agree with the build.
+# The app names its address and release key through ONE script, `scripts/ci/hosted-app-origin.sh`: the default origin (the one
+# `export const` in `packages/core/kernel/contract/hosted-app.ts`) and the key `packages/app/release-signing-key.pub`. This workflow names
+# no other origin: the build, signing and deploy jobs all run the same script and so agree.
 #
 # Owner set-up, once, before the first run: scripts/local/setup-pwa-release-v5.sh (environments, deployment-branch
 # rule, signing key). docs/pwa-release-signing.md is the contract.
 on:
   push:
     branches: [rebuild/preview]
+    tags: ['v*.*.*']
 
-concurrency:
-  group: pwa-pages-v5
-  cancel-in-progress: false
+# NO WORKFLOW-LEVEL CONCURRENCY GROUP. A release run waits up to ~50 minutes for its GitHub release to be public (`wait-release`); a group
+# around the whole run would hold every preview push behind that wait, and a third run would replace the pending second one (GitHub keeps ONE
+# pending run per group). The group is on the one job that uploads (`deploy`, below), which is short. Ordering never rested on the group: the
+# gate, `verify` and `deploy` each refuse a commit that is not the live commit or a descendant of it, and `deploy` refuses a ref whose head
+# moved. The one loss a pending group can cause is a deploy that never ran, and that needs a preview push to land while a release's deploy is
+# pending; the gate rules it out (it deploys nothing once a stable tag of the app's major exists).
 
 env:
-  FY_HOSTED_APP_ORIGIN: https://ferretry-v5.pages.dev
+  # The major of Ferretry this address serves. The ONE place that holds the number (scripts/ci/pwa-app-gate.sh reads it from here): only a
+  # stable tag of this major deploys the app, and a stable release of it ends the preview's pushes.
+  FY_APP_MAJOR: '5'
   # The ONE wrangler version both token-holding jobs install (exact, never a range or a tag).
-  # scripts/validate/release-guards.sh holds that it is exact and equals pwa-pages.yaml's.
+  # scripts/validate/release-guards.sh holds that it is exact and equals the other token-holding workflows'.
   WRANGLER_VERSION: 4.93.0
 
 # EIGHT JOBS, BECAUSE THE SIGNING KEY MUST NEVER SHARE A RUNNER WITH THE BUILD, AND THE CLOUDFLARE TOKEN MUST NEVER SHARE
@@ -100,18 +110,31 @@ jobs:
     name: Does this ref feed the preview
     # Every job opens with this exact one-ref guard (scripts/validate/release-guards.sh holds it): `push` is already
     # filtered to this branch (and there is no manual trigger), so the guard is the second line, not the only one.
-    if: github.ref == 'refs/heads/rebuild/preview'
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')))
     permissions:
       contents: read
     runs-on: ubuntu-latest
     outputs:
-      deploy: ${{ steps.rule.outputs.deploy }}
+      deploy: ${{ steps.way.outputs.go == 'true' && steps.rule.outputs.deploy || 'false' }}
+      # preview (a push to rebuild/preview) or release (a stable tag): which way in this run is.
+      mode: ${{ steps.way.outputs.mode }}
     steps:
       # Only for the committed release public key and scripts/ci/verify-pwa-release.sh; nothing is installed and no
-      # environment is entered, so the gate holds no secret.
+      # environment is entered, so the gate holds no secret. Every branch comes with it: a release tag must be proved to be on origin/main.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # WHICH WAY IN, and whether it may go on (scripts/ci/pwa-app-gate.sh, tested with a fake gh): a push to rebuild/preview deploys only until
+      # a stable tag of the app's major exists or its release is public; a stable tag of that major deploys only from main. A quiet skip is a green run with the reason
+      # printed; GitHub that cannot be read is a red one.
+      - name: Decide the way in
+        id: way
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DELETED: ${{ github.event.deleted }}
+          REPOSITORY: ${{ github.repository }}
+        run: ./scripts/ci/pwa-app-gate.sh
       # THE REFERENCE IS WHAT THE LIVE SITE SAYS IT IS, NOT RUN HISTORY AND NOT `event.before`. The commit that is really
       # live is in the site's own signed release record, the manifest the app itself verifies (`commit` and `sequence`).
       # Run history misses a live deploy that came from the old per-merge trigger, one whose run was cancelled while
@@ -126,12 +149,15 @@ jobs:
       # immediately before the upload ("Refuse a release that goes backwards"), on every attempt.
       - name: Apply the never-backwards rule
         id: rule
+        if: steps.way.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DELETED: ${{ github.event.deleted }}
           AFTER: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          MODE: ${{ steps.way.outputs.mode }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           if [[ ${DELETED} == true ]]; then
@@ -192,8 +218,21 @@ jobs:
               echo "deploy=true" >> "${GITHUB_OUTPUT}"
               ;;
             behind | diverged)
-              echo "${AFTER} is ${relation} relative to the live ${live}: this push deploys nothing (it would go backwards)"
-              echo "deploy=false" >> "${GITHUB_OUTPUT}"
+              if [[ ${MODE} == release ]]; then
+                # A RELEASE MUST NEVER BE A QUIET GREEN WITHOUT THE APP. The one green case: the live commit itself carries a newer stable tag of this
+                # major, so a newer release is live already. Anything else is red, and says the way out.
+                if ./scripts/ci/pwa-live-is-newer-release.sh "${live}" "${TAG}"; then
+                  echo "${TAG} is ${relation} relative to the live ${live}, but a newer release is live already: nothing to deploy"
+                  echo "deploy=false" >> "${GITHUB_OUTPUT}"
+                else
+                  echo "❌ ${TAG} (${AFTER}) is ${relation} relative to the live app ${live}, so this release cannot go live and the app of the release would be missing." >&2
+                  echo "   Way out: merge the live commit into main by a normal pull request titled fix:, then the next release brings the app (docs/pwa-release-signing.md, 'When the app of a release did not go live')." >&2
+                  exit 1
+                fi
+              else
+                echo "${AFTER} is ${relation} relative to the live ${live}: this push deploys nothing (it would go backwards)"
+                echo "deploy=false" >> "${GITHUB_OUTPUT}"
+              fi
               ;;
             *)
               echo "❌ unexpected compare status '${relation}'; refusing to guess whether this would go backwards" >&2
@@ -205,7 +244,7 @@ jobs:
     timeout-minutes: 15
     name: Build PWA release
     needs: gate
-    if: github.ref == 'refs/heads/rebuild/preview' && needs.gate.outputs.deploy == 'true'
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -223,6 +262,9 @@ jobs:
           # number, so re-running an old run republishes an OLD release, which installed copies refuse.
           # This workflow file's counter is the preview's own: it does not share production's (docs/pwa-release-signing.md).
           PWA_RELEASE_SEQUENCE: ${{ github.run_number }}
+          # The git tag a release build is cut from (the install lines the app shows read it), and NOTHING on a preview push: a preview app must
+          # not offer a release that does not exist yet. scripts/ci/hosted-app-origin.sh holds what a tag does to the build.
+          FY_RELEASE_TAG: ${{ needs.gate.outputs.mode == 'release' && github.ref_name || '' }}
           # A shallow checkout here would publish one catalog version forever; fail instead.
           MODEL_CATALOG_REQUIRE_HISTORY: '1'
           # NO TEST SWITCH (owner change, 2026-12-12): this app is one bundle for every machine, the owner's try-build preview and a real
@@ -240,7 +282,7 @@ jobs:
     timeout-minutes: 10
     name: Sign PWA release
     needs: [gate, build]
-    if: github.ref == 'refs/heads/rebuild/preview' && needs.gate.outputs.deploy == 'true'
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true'
     # The preview's release signing key lives ONLY in this protected environment, whose deployment-branch rule allows
     # `rebuild/preview` and nothing else (scripts/local/setup-pwa-release-v5.sh creates them), so no
     # other workflow or ref can read it.
@@ -295,8 +337,10 @@ jobs:
   project:
     timeout-minutes: 10
     name: Read the Pages project
-    needs: [gate, build, sign]
-    if: github.ref == 'refs/heads/rebuild/preview' && needs.gate.outputs.deploy == 'true'
+    # A RELEASE RUN READS THE PROJECT ONLY AFTER THE RELEASE IS PUBLIC (`wait-release`), not beside its 50 minutes: what is live is read as late as
+    # possible, so the last look in `deploy` normally finds nothing new. A preview run does not wait (`wait-release` is skipped there).
+    needs: [gate, build, sign, wait-release]
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.sign.result == 'success' && (needs.gate.outputs.mode == 'preview' || needs.wait-release.result == 'success')
     # The Cloudflare credentials live in this environment, which only `rebuild/preview` may deploy
     # to, so no other branch can reach them; it is not the signing key's environment, so no job here holds that key. They are named
     # CLOUDFLARE_PAGES_V5_* and nothing at repository level has those names, so this job can NEVER fall back to
@@ -394,12 +438,20 @@ jobs:
     timeout-minutes: 10
     name: Verify PWA release
     needs: [gate, build, sign, project]
-    if: github.ref == 'refs/heads/rebuild/preview' && needs.gate.outputs.deploy == 'true'
+    # GITHUB RUNS A JOB WITHOUT A STATUS FUNCTION ONLY WHEN **EVERY ANCESTOR** SUCCEEDED, not only its direct needs: on a preview push `wait-release`
+    # (an ancestor through `project`) is skipped, so a bare `if` would skip this job, `deploy` and the run would be GREEN with nothing deployed
+    # (actions/runner#2205). Hence the status functions here, and each direct need named by its own result.
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.sign.result == 'success' && needs.project.result == 'success'
     permissions:
       contents: read
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.live.outputs.skip }}
+      # The id of the production deployment this job approved ("none" before the first deploy): `deploy` reads it again right before the upload.
+      deployment: ${{ steps.live.outputs.deployment }}
+      # The commit that must be LIVE once this run is done: this run's own, or (a newer release has overtaken it) the live one, which is never rolled back.
+      # `served-app` checks the live site against this value and nothing else.
+      serves: ${{ steps.live.outputs.serves }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -437,11 +489,17 @@ jobs:
           AFTER: ${{ github.sha }}
           SEQUENCE: ${{ github.run_number }}
           ATTEMPT: ${{ github.run_attempt }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           fail() {
             echo "❌ $*" >&2
             exit 1
+          }
+          serves() { # <commit>: the commit that must be live after this run, written on EVERY path that ends green
+            [[ $1 =~ ^[0-9a-f]{40}$ ]] || fail "the commit this run serves ('$1') is not a full commit id"
+            echo "serves=$1" >> "${GITHUB_OUTPUT}"
           }
           project_file="${RUNNER_TEMP}/pages-project.json"
           work_dir="$(mktemp -d)"
@@ -451,6 +509,8 @@ jobs:
             fail "the Pages API answer is not the ferretry-v5 project; refusing to guess what is live"
           if [[ "$(jq -c '.result.canonical_deployment' "${project_file}")" == null ]]; then
             echo "the Pages API shows no production deployment of ferretry-v5: this is the first deploy, so nothing is older"
+            echo "deployment=none" >> "${GITHUB_OUTPUT}"
+            serves "${AFTER}"
             echo "skip=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -459,6 +519,7 @@ jobs:
           deployment_id="$(jq -er '.result.canonical_deployment.id' "${project_file}")"
           [[ ${deployment_id} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
             fail "the production deployment id '${deployment_id}' is not a deployment id"
+          echo "deployment=${deployment_id}" >> "${GITHUB_OUTPUT}"
           alias_origin="$(./scripts/ci/hosted-app-origin.sh)"
           deployment_origin="https://${deployment_id:0:8}.${alias_origin#https://}"
           [[ "$(jq -er '.result.canonical_deployment.url' "${project_file}")" == "${deployment_origin}" ]] ||
@@ -507,15 +568,25 @@ jobs:
           git cat-file -e "${live}^{commit}" 2>/dev/null || fail "the live commit ${live} is not in this checkout's history; refusing to guess whether ${AFTER} goes backwards"
           if [[ ${live} == "${AFTER}" ]]; then
             echo "${AFTER} is already the live production deployment: nothing to upload (this job stays green)"
+            serves "${AFTER}"
             echo "skip=true" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          git merge-base --is-ancestor "${live}" "${AFTER}" ||
-            fail "the live ${live} is not an ancestor of ${AFTER}: deploying it would go backwards or sideways"
+          if ! git merge-base --is-ancestor "${live}" "${AFTER}"; then
+            # The one green case of a release: the live commit itself carries a newer stable tag of this major (a newer release is live already).
+            if [[ ${MODE} == release ]] && ./scripts/ci/pwa-live-is-newer-release.sh "${live}" "${TAG}"; then
+              echo "a newer release is live already: nothing to upload (this job stays green), and it stays live: ${live} is what is checked"
+              serves "${live}"
+              echo "skip=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+            fail "the live ${live} is not an ancestor of ${AFTER}: deploying it would go backwards or sideways. Way out: merge the live commit into main by a normal pull request titled fix:, then the next release brings the app (docs/pwa-release-signing.md, 'When the app of a release did not go live')"
+          fi
           if ((SEQUENCE <= live_sequence)); then
             fail "this run's sequence ${SEQUENCE} does not exceed the live signed sequence ${live_sequence}; installed copies would refuse it"
           fi
           echo "${AFTER} descends from the live ${live} and its sequence ${SEQUENCE} exceeds ${live_sequence}: deploying it"
+          serves "${AFTER}"
           echo "skip=false" >> "${GITHUB_OUTPUT}"
       # The bytes `deploy` uploads are exactly the ones proved above: signed list included, nothing else downloaded.
       # Uploaded under a name only this step can create in this attempt: a build that pre-uploaded the same name makes
@@ -532,7 +603,7 @@ jobs:
     timeout-minutes: 35
     name: Find the build of this app
     needs: gate
-    if: github.ref == 'refs/heads/rebuild/preview' && needs.gate.outputs.deploy == 'true'
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.mode == 'preview' && needs.gate.outputs.deploy == 'true'
     permissions:
       contents: read
       actions: read
@@ -574,13 +645,40 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # A RELEASE RUN WAITS here until its GitHub release is public with every file (cd.yaml publishes them over 30 to 40 minutes), so nobody meets an
+  # app whose release is not there. Read-only, no secret, no environment; `deploy` needs it on a release run. It is OUTSIDE any concurrency group.
+  wait-release:
+    timeout-minutes: 55
+    name: Wait for the release to be public
+    needs: gate
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.mode == 'release' && needs.gate.outputs.deploy == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Wait for the release and all its files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/ci/pwa-release-public.sh "${TAG}"
+
   deploy:
     timeout-minutes: 10
     name: Deploy PWA
-    needs: [gate, build, sign, project, verify, public-build]
-    if: github.ref == 'refs/heads/rebuild/preview' && needs.gate.outputs.deploy == 'true'
+    needs: [gate, build, sign, project, verify, public-build, wait-release]
+    # A skipped needed job (the preview's `public-build` on a release run, `wait-release` on a preview push) must not skip this one, so the
+    # status functions are here, AFTER the guard; each way still needs ITS OWN job to have succeeded.
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.sign.result == 'success' && needs.project.result == 'success' && needs.verify.result == 'success' && (needs.gate.outputs.mode == 'preview' && needs.public-build.result == 'success' || needs.gate.outputs.mode == 'release' && needs.wait-release.result == 'success')
     # The same environment as `project`: the Cloudflare credentials, which only `rebuild/preview` may deploy to.
     environment: pwa-deploy-v5
+    # The one group of the workflow (see the note at the top): it serialises uploads only.
+    concurrency:
+      group: pwa-pages-v5
+      cancel-in-progress: false
     permissions:
       contents: read
       deployments: write
@@ -607,6 +705,7 @@ jobs:
       # branch's current head. Exiting non-zero keeps this job's conclusion honest: a refused deploy is not a success.
       # The token reaches git through GIT_CONFIG_* variables, never an argument, and is masked.
       - name: Refuse a stale commit
+        if: github.ref_type != 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}
@@ -635,8 +734,83 @@ jobs:
             exit 1
           fi
           echo "${GITHUB_SHA} is the head of ${BRANCH}: deploying it"
+      # The same refusal for a release: the tag must still name the commit this run built, signed and verified (a moved tag is another
+      # release's run). An annotated tag lists its tag object and, peeled, its commit: the peeled line wins.
+      - name: Refuse a moved tag
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic ${auth}"
+          status=0
+          listing="$(git ls-remote --exit-code --tags "https://github.com/${REPOSITORY}" "refs/tags/${TAG}" "refs/tags/${TAG}^{}")" || status=$?
+          if ((status != 0)); then
+            echo "❌ could not read the tag ${TAG} (git ls-remote exit ${status}); refusing to deploy ${GITHUB_SHA} without knowing the tag still names it" >&2
+            exit 1
+          fi
+          current="$(awk -v ref="refs/tags/${TAG}^{}" '$2 == ref { print $1 }' <<<"${listing}")"
+          [[ -n ${current} ]] || current="$(awk -v ref="refs/tags/${TAG}" '$2 == ref { print $1 }' <<<"${listing}")"
+          if [[ ! ${current} =~ ^[0-9a-f]{40}$ ]]; then
+            echo "❌ unexpected listing for the tag ${TAG}; refusing to deploy ${GITHUB_SHA}" >&2
+            exit 1
+          fi
+          if [[ ${current} != "${GITHUB_SHA}" ]]; then
+            echo "❌ not deploying ${GITHUB_SHA}: the tag ${TAG} names ${current} now (this job concludes as failed on purpose, so it never reads as deployed)" >&2
+            exit 1
+          fi
+          echo "the tag ${TAG} still names ${GITHUB_SHA}: deploying it"
+      # THE LAST LOOK, INSIDE THE SERIALISED JOB, RIGHT BEFORE THE UPLOAD (no checkout here: curl, jq and git ls-remote only). `verify` approved one
+      # production deployment of the Pages project; if another one is live now (the slot moved, another run uploaded), this upload would rest on a
+      # check that no longer holds. The id is read again and compared with the one `verify` approved ("none" counts as a value); different or unreadable
+      # is RED, never an upload. The token is in this one step and reaches curl on stdin.
+      - name: Last look, the live app is still the one that was checked
+        if: needs.verify.outputs.skip != 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_V5_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_V5_ACCOUNT_ID }}
+          APPROVED: ${{ needs.verify.outputs.deployment }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "❌ $*" >&2
+            exit 1
+          }
+          status="$(printf 'Authorization: Bearer %s\n' "${CLOUDFLARE_API_TOKEN}" |
+            curl --silent --show-error --max-time 30 --retry 2 --header @- --output "${RUNNER_TEMP}/last-look.json" \
+              --write-out '%{http_code}' "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/ferretry-v5")" ||
+            fail "could not read the Pages project ferretry-v5 for the last look; nothing is uploaded"
+          [[ ${status} == 200 ]] || fail "the Pages API answered HTTP ${status} for the last look; nothing is uploaded"
+          current="$(jq -er 'if .success == true and (.result | has("canonical_deployment")) then (.result.canonical_deployment | if type == "object" then .id else "none" end) else error("not a project answer") end' "${RUNNER_TEMP}/last-look.json")" ||
+            fail "the Pages API answer for the last look is not a project with a production deployment field; nothing is uploaded"
+          [[ -n ${APPROVED} && ${current} == "${APPROVED}" ]] ||
+            fail "the live app changed since this was checked (approved '${APPROVED}', live now '${current}'): re-run ALL jobs of this run, not this job alone"
+          echo "the live app is still the one that was checked (${current}): uploading"
+      # The preview's other last look: a stable tag of the app's major may have appeared since the gate ran. A refused deploy is never green.
+      - name: Last look, no stable tag of the app's major yet (the preview)
+        if: github.ref_type != 'tag' && needs.verify.outputs.skip != 'true'
+        env:
+          REPOSITORY: ${{ github.repository }}
+          MAJOR: ${{ env.FY_APP_MAJOR }}
+        run: |
+          set -euo pipefail
+          listing="$(git ls-remote --tags "https://github.com/${REPOSITORY}")" || {
+            echo "❌ could not read the tags of ${REPOSITORY}; nothing is uploaded" >&2
+            exit 1
+          }
+          while read -r _ name; do
+            if [[ ${name} =~ ^refs/tags/(v([0-9]+)\.[0-9]+\.[0-9]+)$ ]] && ((10#${BASH_REMATCH[2]} >= MAJOR)); then
+              echo "❌ the tag ${BASH_REMATCH[1]} exists now: the preview deploys nothing any more (this job concludes as failed on purpose, so it never reads as deployed)" >&2
+              exit 1
+            fi
+          done <<<"${listing}"
+          echo "no stable tag of major ${MAJOR} or higher: the preview may upload"
       # `--branch` is the Pages project's PRODUCTION branch whatever ref built this bundle: a deploy of any other
-      # branch name would land on a preview alias and leave https://ferretry-v5.pages.dev on the old app. `--commit-hash`
+      # branch name would land on a preview alias and leave the app address on the old app. `--commit-hash`
       # records the built commit on the deployment, which is what the check above reads next time.
       - name: Deploy production bundle
         if: needs.verify.outputs.skip != 'true'
@@ -649,12 +823,53 @@ jobs:
           wrangler pages deploy "${RUNNER_TEMP}/dist" \
             --project-name=ferretry-v5 --branch=rebuild/5.0 --commit-hash="${GITHUB_SHA}"
 
+  # The app a hosted ADDRESS serves is the signed release, byte for byte, at EVERY accepted address. It holds NO secret and no environment: it
+  # reads public files and the committed key (scripts/ci/check-served-app.sh). A name behind a Cloudflare zone may have its HTML rewritten
+  # (Email Address Obfuscation, analytics, script helpers); the app refuses any file whose SHA-256 is not the signed one. `deploy` must have
+  # SUCCEEDED (no status function here).
+  served-app:
+    timeout-minutes: 15
+    name: The served app is the signed release
+    needs: [gate, verify, deploy]
+    # A status function again (see `verify`): `public-build` or `wait-release` is skipped on one of the two ways in, and without it this job would be
+    # SKIPPED and nobody would check the served app. It runs only after a deploy that SUCCEEDED: a failed, refused or skipped one leaves it off.
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.verify.result == 'success' && needs.deploy.result == 'success'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # The commit to expect is `verify`'s `serves`: this run's own, or the live one when a newer release overtook this run (then nothing was uploaded
+      # and the newer app stays). Never GITHUB_SHA here. Empty or odd = red.
+      - name: Check every accepted address
+        env:
+          SERVES: ${{ needs.verify.outputs.serves }}
+        run: |
+          set -euo pipefail
+          [[ ${SERVES} =~ ^[0-9a-f]{40}$ ]] || {
+            echo "❌ verify handed on no commit to expect ('${SERVES}'): refusing to guess what must be live" >&2
+            exit 1
+          }
+          origins="$(./scripts/ci/hosted-app-origin.sh --accepted)"
+          while IFS= read -r origin; do
+            # A fresh deploy takes a moment to reach every edge: three tries, a minute apart.
+            ok=0
+            for _ in 1 2 3; do
+              ./scripts/ci/check-served-app.sh "${origin}" --commit "${SERVES}" && ok=1 && break
+              sleep 60
+            done
+            [ "${ok}" = 1 ] || exit 1
+          done <<<"${origins}"
+
   publish-build:
     timeout-minutes: 20
     name: Publish the build of this app
-    # `deploy` must have SUCCEEDED: no status function here, so a failed, refused or skipped deploy skips this job.
+    # `deploy` must have SUCCEEDED: a failed, refused or skipped deploy leaves this job off (its result is named below, with `!failure()` for the skipped
+    # ancestors of the other way in, see `verify`).
     needs: [gate, public-build, deploy]
-    if: github.ref == 'refs/heads/rebuild/preview' && needs.gate.outputs.deploy == 'true'
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.mode == 'preview' && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.public-build.result == 'success' && needs.deploy.result == 'success'
     # Two runs never publish at once and a running one is never cancelled. Order is not left to the queue: preview.sh reads what is
     # published, twice, and skips a commit that does not descend from it.
     concurrency:
@@ -687,3 +902,50 @@ jobs:
           done
           echo "❌ the app is live but its build is not public: re-run this job" >&2
           exit 1
+
+  # THE RUN THAT CANNOT BE GREEN WITHOUT THE APP. The jobs above are skipped by GitHub in more ways than one (a skipped ancestor, a refused deploy), and
+  # a skipped job is not a red one. This last job runs whatever happened (after the ref guard), holds no checkout, no secret and no permission, and is
+  # RED unless the run did what the gate said: gate said "deploy" -> `deploy` AND `served-app` succeeded (a preview also `publish-build`); gate said
+  # "nothing to deploy" -> green; gate failed, was cancelled or said nothing -> red. "The app run of the tag is green" means this.
+  outcome:
+    timeout-minutes: 5
+    name: The run did what the gate said
+    needs: [gate, deploy, served-app, publish-build]
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && always()
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Red unless the app is live and checked
+        env:
+          GATE: ${{ needs.gate.result }}
+          DEPLOY_FLAG: ${{ needs.gate.outputs.deploy }}
+          WAY: ${{ needs.gate.outputs.mode }}
+          DEPLOY: ${{ needs.deploy.result }}
+          SERVED: ${{ needs.served-app.result }}
+          PUBLISH: ${{ needs.publish-build.result }}
+        run: |
+          set -euo pipefail
+          if [[ ${GATE} != success ]]; then
+            echo "❌ the gate did not succeed (${GATE}): nothing says what this run should have done" >&2
+            exit 1
+          fi
+          case "${DEPLOY_FLAG}" in
+            false)
+              echo "the gate said there is nothing to deploy: this run is green on purpose"
+              exit 0
+              ;;
+            true) ;;
+            *)
+              echo "❌ the gate's answer is '${DEPLOY_FLAG}', neither true nor false" >&2
+              exit 1
+              ;;
+          esac
+          status=0
+          [[ ${DEPLOY} == success ]] || { echo "❌ deploy: ${DEPLOY}" >&2; status=1; }
+          [[ ${SERVED} == success ]] || { echo "❌ served-app: ${SERVED}" >&2; status=1; }
+          if [[ ${WAY} == preview && ${PUBLISH} != success ]]; then
+            echo "❌ publish-build: ${PUBLISH}" >&2
+            status=1
+          fi
+          ((status == 0)) || { echo "the gate said to deploy, and the app is not live and checked: this run is RED" >&2; exit 1; }
+          echo "deploy and the served-app check succeeded: the app is live"

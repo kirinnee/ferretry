@@ -34,8 +34,8 @@ export function clock() {
         due.live = false;
         due.run();
       }
+      // The last settle() of the loop found nothing due and nothing moving: moving `now` changes nothing that could still be running.
       now = to;
-      await settle();
     },
   };
 }
@@ -46,6 +46,8 @@ export function clock() {
  * `toJpeg` reads at every call) and `settle()` waits for that count, not for a fixed number of turns.
  */
 let decoding = 0;
+/** Whoever waits for the decodes in flight to end; woken by the event itself (the last one ending), never by a poll. */
+let idleWaiters: (() => void)[] = [];
 let counting = false;
 let extraDecodeTurns = 0;
 /** For a test: every decode lasts this many macrotask turns longer (0 = none), so that a decode which outlasts any FIXED number of turns is deterministic. */
@@ -64,10 +66,15 @@ const wrapImage = (image: ImageLike): ImageLike => ({
     decoding += 1;
     try {
       const bytes = await image.bytes();
-      for (let turn = 0; turn < extraDecodeTurns; turn += 1) await new Promise<void>(done => setTimeout(done, 0));
+      for (let step = 0; step < extraDecodeTurns; step += 1) await turn();
       return bytes;
     } finally {
       decoding -= 1;
+      if (decoding === 0) {
+        const waiting = idleWaiters;
+        idleWaiters = [];
+        for (const wake of waiting) wake();
+      }
     }
   },
 });
@@ -82,24 +89,37 @@ function countDecodes(): void {
   });
 }
 
-/** More than this many macrotask turns in one settle() means a decode that never ends: the test fails loudly instead of passing. */
-const SETTLE_LIMIT_TURNS = 100_000;
+/** One macrotask turn: every promise step that can finish without time has finished when this resolves (microtasks run first). */
+const turn = (): Promise<void> => new Promise<void>(done => setImmediate(done));
+
+/** A decode that has not ended after this long is stuck: the test fails loudly (the box's speed never takes this long for one decode). */
+const DECODE_STUCK_MS = 4_000;
 
 /**
- * Lets every promise that can settle without time settle: macrotask turns until NO picture decode is running for two turns in a row (a
- * decode takes real time, more under load; a promise chain takes none, so two turns is all a quiet step costs). It waits for that condition,
- * however long the box takes, and never for a fixed count of turns.
+ * Lets every promise that can settle without time settle: ONE macrotask turn, then, only while a picture decode is running, wait for
+ * the decodes to END (the event itself: the last one ending wakes this), then one more turn, until a turn finds none running. A promise
+ * chain takes no time, so a quiet step costs exactly one turn; what a step costs on a loaded box is therefore the box's cost of ONE
+ * turn, not of a handful (the old two-turn calm and the trailing settle made a 90-step test 360 timer turns, each at least 1 ms and about 9 ms
+ * inside a READY run: 3 to 5 s against the 5 s limit). A decode makes it wait however long the box takes.
  *
  * NOTE: it waits ONLY for picture decodes. The worker has no other real asynchrony today (no timer, file, child or fetch of its own: the clock, the
  * backend and the pipe are all injected and finish inside one turn). If real async work is ever added to the worker, count it here too, or a
- * test will go on before it has finished.
+ * test will go on before it has finished. NOT covered: a decode that STARTS in a later turn without any promise step leading to it (nothing does).
  */
 async function settle(): Promise<void> {
-  let calm = 0;
-  for (let turn = 0; calm < 2; turn += 1) {
-    if (turn >= SETTLE_LIMIT_TURNS) throw new Error('settle(): a picture decode did not end');
-    await new Promise<void>(done => setTimeout(done, 0));
-    calm = decoding === 0 ? calm + 1 : 0;
+  for (;;) {
+    await turn();
+    if (decoding === 0) return;
+    let stuck: ReturnType<typeof setTimeout> | undefined;
+    const ended = new Promise<void>(done => idleWaiters.push(done));
+    const timedOut = new Promise<never>((_, fail) => {
+      stuck = setTimeout(() => fail(new Error('settle(): a picture decode did not end')), DECODE_STUCK_MS);
+    });
+    try {
+      await Promise.race([ended, timedOut]);
+    } finally {
+      clearTimeout(stuck);
+    }
   }
 }
 

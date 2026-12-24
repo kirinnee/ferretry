@@ -90,6 +90,8 @@ export interface RuntimesFiles {
   readonly pinsUnreadable?: string;
   /** The harnesses installed here (`derived-runtimes.ts`); absent when the caller does not know. */
   readonly installed?: readonly HarnessKind[] | undefined;
+  /** The tool each login's runtime has while nothing can be said of that tool (`derived-runtimes.ts`). */
+  readonly standing?: ReadonlyMap<string, HarnessKind> | undefined;
   /** What each harness's plugin gives the built-in profiles (`kit.comfortSettings`); a harness without a plugin has none. */
   readonly kits?: ReadonlyMap<HarnessKind, Pick<RuntimesHarnessKit, 'comfortSettings'>>;
 }

@@ -100,11 +100,24 @@ test.each([1, 2])(
     const alive = spyOn(BunDaemonProcess.prototype, 'alive').mockImplementation(pid => pid === health?.pid);
     const detached = spyOn(BunDaemonProcess.prototype, 'spawnDetached').mockImplementation(async launch => {
       launches++;
-      expect(launch.argv).toEqual([binary]);
+      // The record names a wildcard bind on 17458: the update's restart hands that bind to the new daemon.
+      expect(launch.argv).toEqual([binary, '--port', '17458', '--host', '0.0.0.0']);
       expect(launch.environment.FY_HOME).toBe(home);
       expect(launch.environment.HOME).toBe(root);
       expect(launch.logFile).toBe(join(home, 'logs', 'fyd.log'));
       health = { protocol: 1, version: installed, pid: 4322 };
+      // The new daemon writes its own run record, as the real one does once it listens.
+      await writeFile(
+        join(home, 'run', 'daemon.json'),
+        JSON.stringify({
+          format: 1,
+          socket: join(home, 'run', 'fyd.sock'),
+          host: '0.0.0.0',
+          port: 17458,
+          pid: health.pid,
+          version: installed,
+        }),
+      );
       return { pid: health.pid };
     });
     const fetcher = spyOn(globalThis, 'fetch').mockImplementation(

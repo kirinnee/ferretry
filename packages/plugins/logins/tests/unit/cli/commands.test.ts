@@ -261,7 +261,7 @@ describe('harness sign-in secrecy (docs/design/harness-login.md)', () => {
     const pasted = 'PASTED-CODE-123#state';
     const awaiting = flow({ state: 'awaiting-code', verificationUrl: 'https://claude.ai/oauth/authorize?x=1' });
     const world = fakeWorld({
-      answers: [pasted],
+      hidden: [pasted],
       gateway: {
         startSignIn: () => awaiting,
         submitSignInCode: () => ({ outcome: 'accepted', flow: flow({ state: 'complete' }) }),
