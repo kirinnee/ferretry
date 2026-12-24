@@ -2808,6 +2808,27 @@ describe('a send handed to the Claude channel', () => {
     should(world.channelReceipts).be.empty();
   });
 
+  it('does not type a CLAIMED channel send when the harness went on in another conversation (a /clear): the receipt may have landed there', async () => {
+    const world = new World(channelSend());
+    world.channelClaims.set('send-1', Date.parse(at(4_000)));
+    world.moved = true;
+
+    await world.checkAt(4_000 + CHANNEL_WRITE_BUDGET_MS + channelReceiptMs);
+
+    should(world.fellBack).be.empty();
+    should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'transcript_unreadable' });
+  });
+
+  it('still types a channel send nobody claimed once, though another conversation began: it was never handed over', async () => {
+    const world = new World(channelSend());
+    world.moved = true;
+
+    await world.checkAt(channelReceiptMs);
+
+    should(world.fellBack).eql(['send-1']);
+    should(world.movedAsked).be.empty();
+  });
+
   it('waits out a late GRANT: the server may still write it for the write budget after the grant, so nothing is typed before grant + budget + window', async () => {
     const world = new World(channelSend());
     world.channelClaims.set('send-1', Date.parse(at(9_000)));

@@ -497,6 +497,13 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       );
       return undefined;
     }
+    // A send the server CLAIMED (or one accepted before this boot, whose claim is unknown) may already have reached the harness
+    // in ANOTHER conversation (`/clear`), where the receipt look above never reads: typing it now would be the second copy.
+    // Said as "may still have landed". One nobody claimed was never handed over: typing it once is right.
+    if ((claimedAt !== undefined || acceptedAt < port.bootedAt) && (await this.movedOn(id, record))) {
+      await this.settle(id, record, 'unaccounted', 'transcript_unreadable');
+      return undefined;
+    }
     try {
       await port.fallBackToTyping(id, record);
     } catch (error) {
