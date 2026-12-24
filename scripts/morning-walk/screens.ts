@@ -8512,11 +8512,22 @@ async function s80(rig: Rig, w: World): Promise<void> {
         }
         await linkScan('get-started');
 
-        // B. the Connect page without a machine
+        // B. the Connect page without a machine: from the landing page press "Open the app", else /pair
         await page
           .goto(`${rig.app}/`, { waitUntil: 'domcontentloaded' })
           .catch(error => api.broken(`root did not open: ${String(error).slice(0, 100)}`));
-        await sleep(4000);
+        await sleep(3000);
+        await shoot('landing');
+        const openApp = page.getByRole('link', { name: /open the app/i }).first();
+        if ((await openApp.count()) > 0) {
+          await openApp.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(5000);
+        }
+        if ((await page.locator('details[data-pair-install]').count()) === 0) {
+          await page.goto(`${rig.app}/pair`, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(5000);
+        }
+        api.seen(`connect @${String(width)} address: ${page.url()}`);
         await shoot('connect-first');
         say(
           `connect @${String(width)} text`,
