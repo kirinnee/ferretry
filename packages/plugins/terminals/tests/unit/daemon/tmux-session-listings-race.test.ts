@@ -69,6 +69,12 @@ describe('the controller listing meets the server exiting', () => {
     expect(await controller.listSessions()).toEqual(['a', 'b']);
   });
 
+  it('asks again at once when no pause is given', async () => {
+    const tmux = scripted([EXITED, { code: 0, stdout: 'a\n', stderr: '' }]);
+    expect(await new TmuxController(tmux).listSessions()).toEqual(['a']);
+    expect(tmux.calls).toHaveLength(2);
+  });
+
   it('is empty, as for any refusal, when the server never settles', async () => {
     const tmux = scripted([EXITED]);
     expect(await new TmuxController(tmux, undefined, undefined, async () => undefined).listSessions()).toEqual([]);

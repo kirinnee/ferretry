@@ -66,9 +66,8 @@ export class TmuxController {
     private readonly commands: TmuxCommandPort,
     private readonly guard?: TmuxLaunchGuard,
     private readonly screenReader?: HarnessScreenReader,
-    /** Waits between the asks of a listing that met the server exiting; a test passes its own. */
-    private readonly pause: (milliseconds: number) => Promise<void> = async ms =>
-      await new Promise(resolve => setTimeout(resolve, ms)),
+    /** Waits between the asks of a listing that met the server exiting; none by default (nothing in the daemon lists through this class). */
+    private readonly pause: (milliseconds: number) => Promise<void> = async () => undefined,
   ) {}
 
   async alive(session: string): Promise<boolean> {
