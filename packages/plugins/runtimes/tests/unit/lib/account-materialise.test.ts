@@ -12,6 +12,7 @@ import {
   RUNTIME_STATE_DIRECTORY,
 } from '../../../daemon/lib/account/materialise.ts';
 import { type AccountModel, type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
+import { starterModelsOf } from '../../../daemon/lib/models/catalog.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation } from '../../../daemon/lib/provisioning.ts';
 import { MANAGED_MARKER, shellQuote } from '../../../daemon/lib/wrappers.ts';
@@ -1547,6 +1548,28 @@ describe('materialiseFleet', () => {
       should(wrapperOf(kept, 'claude-default')).not.containEql('no longer offered');
       should(gone.manifest.accounts[0]).match({ available: false, defaultModel: 'glm-5.3-flash' });
       should(wrapperOf(gone, 'claude-default')).containEql('no longer offered');
+    });
+
+    it('should judge the shipped set by the login’s own list, not by the model the last row ran on', () => {
+      // Arrange — the profile holds the set Ferretry ships (one model: the default of Claude’s list) and the person’s settings name Haiku
+      const starter = starterModelsOf(sources).claude as string;
+      const model = modelOf({
+        components: {
+          ...COMPONENTS,
+          modelSets: { ...COMPONENTS.modelSets, 'ferretry-claude': { models: [starter], default: starter } },
+          settings: { own: { harness: 'claude', file: 'own.json' } },
+        } as never,
+        profiles: { default: { layers: ['modelSets/ferretry-claude', 'settings/own'] } },
+      });
+      const bodies = { settings: { own: { model: 'haiku' } } };
+
+      // Act — the publish that made the row, then the one in the first moment after a restart: the built-in list and that row
+      const first = plan(model, { modelCatalogs: sources, bodies }).manifest;
+      const after = plan(model, { modelCatalogs: sources, bodies, last: first }).manifest;
+
+      // Assert — the settings still come before the shipped set, so a new ferret is not started on another model than the page shows
+      should(first.accounts[0]?.defaultModel).equal('claude-haiku-5-5');
+      should(after.accounts[0]?.defaultModel).equal('claude-haiku-5-5');
     });
 
     describe("a Codex runtime's own picker", () => {

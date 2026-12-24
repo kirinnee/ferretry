@@ -94,6 +94,12 @@ export interface RuntimeModelsInput {
   /** The `model` of the harness settings the profile gives the runtime, when they name one. */
   readonly settingsModel?: string;
   readonly catalog?: ModelCatalog;
+  /**
+   * The default of the login's own list, as the release or the published list gives it: the model the shipped set holds. A catalog laid
+   * over by the last published row (the first moment after a start) has the model the runtime last RAN on as its default, which says
+   * nothing of what Ferretry ships, so the shipped set is judged by this one. Absent: the default of `catalog`.
+   */
+  readonly starter?: string;
   /** Variables the login's preset declares as the person's: a catalog pin never replaces them. */
   readonly personOwned?: ReadonlySet<string>;
   /** The model ids the login can use (E23); absent when nobody knows. */
@@ -302,7 +308,7 @@ export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
   const set = input.modelSet?.source === 'model-set' ? input.modelSet : undefined;
   const own = isOwnClaudeCatalog(input.catalog, input.harness) && input.fixedModel !== null;
   const chosenSet =
-    set === undefined || isShippedSet(set, input.harness, catalogDefault(half).id)
+    set === undefined || isShippedSet(set, input.harness, input.starter ?? catalogDefault(half).id)
       ? undefined
       : modelName(set.declaredDefault);
   const asked = own ? (chosenSet ?? input.settingsModel) : undefined;
