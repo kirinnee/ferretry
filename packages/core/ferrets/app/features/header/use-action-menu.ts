@@ -18,7 +18,10 @@ import { isTopEscapeLayer, pushEscapeLayer } from '../../ui.ts';
 import type { FerretActionEntry } from './registry.ts';
 import { DetailedFailure } from './ferret-operations.ts';
 
-const failureSentence = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
+export const failureSentence = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
+
+/** An act that failed: the whole sentence, the daemon's detail, what was thrown, and the id of the row that was run. */
+export type ActionFailure = (sentence: string, detail?: string, reason?: unknown, action?: string) => void;
 
 export interface ActionMenuOptions {
   readonly open: boolean;
@@ -26,7 +29,7 @@ export interface ActionMenuOptions {
   readonly close: (restoreFocus: boolean) => void;
   /** A "…" row was chosen: the surface closes itself and shows the form. */
   readonly openForm: (actionId: string) => void;
-  readonly onFailure?: ((sentence: string, detail?: string, reason?: unknown) => void) | undefined;
+  readonly onFailure?: ActionFailure | undefined;
   /** A press inside this element is not "outside" (the trigger button). */
   readonly insideRef?: RefObject<HTMLElement | null>;
   /** Presses outside and resizes dismiss a floating menu; a modal sheet dismisses itself. */
@@ -99,7 +102,7 @@ export function useActionMenu({
       await work();
     } catch (reason) {
       const sentence = `${entry.label.replace(/…$/u, '')} failed: ${failureSentence(reason)}`;
-      onFailure?.(sentence, reason instanceof DetailedFailure ? reason.detail : undefined, reason);
+      onFailure?.(sentence, reason instanceof DetailedFailure ? reason.detail : undefined, reason, entry.id);
     } finally {
       setPending(null);
     }

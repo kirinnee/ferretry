@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
-import { RouterProvider, ShellContext } from '@ferretry/app/testing';
+import { forgetPageLines, pageSays, RouterProvider, ShellContext } from '@ferretry/app/testing';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
 import { FerretLifecycle, FerretStatus } from '../../../../app/features/header/status-panel.tsx';
 import { movePath } from '../../../../app/features/header/header-paths.ts';
@@ -15,6 +15,7 @@ let mounted: Mounted | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
 });
 
 class Refused extends Error {
@@ -207,9 +208,7 @@ describe('the actions panel', () => {
     const root = await open(h);
     await click(root, '[data-ferret-action-item="stop"]');
     await click(root, '[data-menu-confirm-yes]');
-    expect(must(root.querySelector('[data-ferret-alert]'), 'the alert').textContent).toContain(
-      'Stop ferret failed: only the owner may stop a ferret',
-    );
+    expect(pageSays('refused')).toEqual(['Hadi was not stopped: only the owner may stop a ferret']);
   });
 
   it('offers Resume on a stopped ferret, in the list and as the action, and not Stop or Restart', async () => {
@@ -288,17 +287,16 @@ describe('the actions panel', () => {
     const root = await open(h);
     await click(root, '[data-ferret-action-item="move-login"]');
     expect(window.location.pathname).toBe('/');
-    expect(must(root.querySelector('[data-ferret-alert]'), 'the alert').textContent).toContain('no daemon');
+    expect(pageSays('refused').join()).toContain('no daemon');
   });
 });
 
 describe('the actions panel as the ferret menu mounts it', () => {
-  // The panel keeps the rows other plugins offered (each `run` closes over the ferret it was offered for), the open
-  // form and the last alert in one state, and a slot hands the same mounted panel a new `subject` when the ferret
-  // changes: keying the panel by the ferret is what drops all of it. An alert is the state this can show without a shell.
+  // The panel keeps the rows other plugins offered (each `run` closes over the ferret it was offered for) and the open
+  // form in one state, and a slot hands the same mounted panel a new `subject` when the ferret changes: keying the panel
+  // by the ferret is what drops all of it. What the last ferret answered is the page's, and names it.
   it('starts afresh on another ferret, so nothing opened or offered for the last one stays', async () => {
     const h = harness(ferretSummary('a1', { name: 'hadi' }));
-    h.refuse.set('POST /v1/ferrets/:ferretId/stop', new Refused('only the owner may stop a ferret', 403, 'forbidden'));
     const Panel = createActionsPanel(h.client) as ComponentType<PanelProps>;
     const view = (subject: string) => (
       <RouterProvider>
@@ -308,15 +306,13 @@ describe('the actions panel as the ferret menu mounts it', () => {
     mounted = await mount(view('a1'));
     await settle();
     const root = mounted.container;
-    await click(root, '[data-ferret-action-item="stop"]');
-    await click(root, '[data-menu-confirm-yes]');
-    expect(root.querySelector('[data-ferret-alert]')).not.toBeNull();
+    await click(root, '[data-ferret-action-item="rename"]');
+    expect(document.body.textContent).toContain('Rename Hadi');
 
-    h.refuse.clear();
     h.ferret = ferretSummary('a2', { name: 'nero' });
     await mounted.render(view('a2'));
     await settle();
-    expect(root.querySelector('[data-ferret-alert]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Rename Hadi');
     expect(root.querySelector('[data-ferret-actions-menu]')).not.toBeNull();
     expect(root.querySelector('[data-ferret-actions-trigger]')).toBeNull();
   });

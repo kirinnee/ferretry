@@ -24,6 +24,7 @@ import { DaemonHomePage, DaemonListPage, DaemonSettingsPage, DeviceSettingsPage,
 import { PageScrollRegion } from '../scroll/page-scroll-region.tsx';
 import { FrameRootContext } from './frame-root.tsx';
 import { NameThisMachine } from './name-machine.tsx';
+import { PageLines } from '../ui/page-lines.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
@@ -236,6 +237,8 @@ export function Frame() {
           {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
       raises it, and only the machine on screen may raise a background one (G95, G105). */}
           <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
+          {/* What came of an act whose menu, drawer or popover may be shut by now. Not on a stop page: what such a machine said is not drawn. */}
+          {stop === undefined ? <PageLines /> : null}
           {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
           <InAppLinks />
         </div>

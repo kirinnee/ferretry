@@ -84,6 +84,7 @@ export { ImageViewer, type ImageViewerProps, type ViewerImage } from './image-vi
 export * from './lib/reveal-hidden.ts';
 export * from './jump-to-latest.tsx';
 export * from './floating.tsx';
+export { noteFerretName, type PageLineAbout, type PageLineWords, pageLines } from './page-line-store.ts';
 export * from './sortable-list.tsx';
 export { motionAllowed, useMotionAllowed } from './use-motion-allowed.ts'; // Named for the same reason as `use-document-visible`.
 export * from './lib/sortable-order.ts';

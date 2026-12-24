@@ -89,6 +89,7 @@ interface SelectDoubleProps {
 export const backGesture: { active: boolean; dismiss: () => void } = { active: false, dismiss: () => {} };
 
 export const uiDoubles = {
+  pageLines: realUiModule.pageLines,
   useBackDismiss: (active: boolean, dismiss: () => void): void => {
     backGesture.active = active;
     backGesture.dismiss = dismiss;
