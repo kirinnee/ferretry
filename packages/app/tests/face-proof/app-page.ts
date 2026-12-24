@@ -25,6 +25,15 @@ interface Mounted {
 const mounted = new Map<string, Mounted>();
 const heardByApp: string[] = [];
 let slowest = 0;
+let slowestPicture = 0;
+let picture = performance.now();
+const eachPicture = (): void => {
+  const now = performance.now();
+  slowestPicture = Math.max(slowestPicture, now - picture);
+  picture = now;
+  requestAnimationFrame(eachPicture);
+};
+requestAnimationFrame(eachPicture);
 let since = performance.now();
 const pauses: string[] = [];
 let before = performance.now();
@@ -53,6 +62,16 @@ const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('f
 if (channel !== null) {
   channel.onmessage = event => heardByApp.push(`broadcast ${event.data}`);
   setInterval(() => channel.postMessage('app'), 200);
+}
+if (typeof caches === 'object') {
+  const listen = async (): Promise<void> => {
+    const meeting = await caches.open('face-meeting');
+    await meeting.put('https://meeting.test/app', new Response('x'));
+    setInterval(async () => {
+      for (const { url } of await meeting.keys()) if (!url.endsWith('/app')) heardByApp.push(`cache ${url}`);
+    }, 300);
+  };
+  void listen();
 }
 
 const frameOf = (box: readonly [number, number, number, number], hidden = false): HTMLIFrameElement => {
@@ -156,6 +175,8 @@ const probe = (id: string, ask: object): void => {
 const api = {
   forget: (): string => {
     slowest = 0;
+    slowestPicture = 0;
+    picture = performance.now();
     pauses.length = 0;
     before = performance.now();
     since = before;
@@ -190,6 +211,7 @@ const api = {
       secure: isSecureContext,
       pauses,
       slowest,
+      slowestPicture,
       typed: text.value,
       url: location.pathname,
     }),

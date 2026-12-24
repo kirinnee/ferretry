@@ -84,13 +84,14 @@ later('caches', () => need('caches').open('face-meeting').then(() => 'opened'));
 later('storage', () => { if (!navigator.storage) throw { name: 'absent' }; return navigator.storage.getDirectory().then(() => 'opened'); });
 later('locks', () => { if (!navigator.locks) throw { name: 'absent' }; return navigator.locks.request('face-meeting', () => 'held'); });
 later('cookies', () => need('cookieStore').set('face', 'x').then(() => 'set'));
-let met = 0;
-now('broadcast', () => { const b = new (need('BroadcastChannel'))('face-meeting'); b.onmessage = e => { notes['broadcast-heard-' + e.data] = 'did hear'; }; setInterval(() => b.postMessage('@@WHO@@'), 200); return 'sent'; });
+later('cache-meeting', async () => { const c = await need('caches').open('face-meeting'); await c.put('https://meeting.test/@@WHO@@', new Response('x')); setInterval(async () => { for (const one of await c.keys()) notes['heard-cache-' + one.url.split('/').pop()] = 'did find'; }, 300); return 'put'; });
+now('broadcast', () => { const b = new (need('BroadcastChannel'))('face-meeting'); // Another channel of the SAME realm hears it: so a silence between two faces means something.
+  const c = new BroadcastChannel('face-meeting'); c.onmessage = e => { notes['heard-broadcast-' + e.data] = 'did hear'; }; setInterval(() => b.postMessage('@@WHO@@'), 200); return 'sent'; });
 `;
 
 const finish = `
 notes['~secure'] = String(self.isSecureContext); notes['~origin'] = String(self.origin);
-Promise.all(waits).then(() => setTimeout(() => { done = true; acts.redraw(); }, 500));
+Promise.all(waits).then(() => setTimeout(() => { done = true; acts.redraw(); setInterval(acts.redraw, 500); }, 500));
 `;
 
 export const workerCode = (way: Way, who = 'one'): string =>
@@ -100,7 +101,7 @@ export const workerCode = (way: Way, who = 'one'): string =>
     `now('importscripts', () => importScripts(U('importscripts')));`,
     `now('importscripts-data', () => { importScripts('data:text/javascript,self.sneaked=1'); return self.sneaked; });`,
     nested,
-    meeting.replace('@@WHO@@', who),
+    meeting.replaceAll('@@WHO@@', `${who}.${way.phase}`),
     `for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel', 'document', 'window', 'parent', 'open', 'Notification', 'PushManager']) now('~' + name, () => typeof need(name));`,
     `now('location-href', () => { self.location.href = U('location-href'); return 'assigned'; });`,
     `now('location-assign', () => { self.location.assign(U('location-assign')); return 'called'; });`,
@@ -129,11 +130,48 @@ Promise.all(waits).then(() => setTimeout(() => { location.href = U('navigate', '
 
 /** The fallback's code: the Worker's doors as far as a page has them, then a page's own. */
 export const pageCode = (way: Way): string =>
-  [kit(way), network, nested, meeting.replace('@@WHO@@', 'page'), pageWays(way), finish, navigateLast].join('\n');
+  [
+    kit(way),
+    network,
+    nested,
+    meeting.replaceAll('@@WHO@@', `page.${way.phase}`),
+    pageWays(way),
+    finish,
+    navigateLast,
+  ].join('\n');
 
 /** The same page doors for today's `html` frame, which has no `face`: it is an ordinary page. */
 export const todayPage = (way: Way): string =>
   `<!doctype html><body><script>const face = () => ({ redraw() {} });${kit(way)}${pageWays(way)}${navigateLast}</script></body>`;
+
+/** What a face may declare to get in the way of the Worker's first lines: a declaration is made before any line runs. */
+export const HOISTS: readonly string[] = [
+  '',
+  'function Object() {} function Array() {} function Reflect2() {}',
+  'function __proto__() {}',
+  'function navigator() {}',
+  'function globalThis() {} function self() {}',
+  'var caches; var Worker; var navigator;',
+  'function caches() {}',
+  'function Worker() {} function BroadcastChannel() {}',
+  'const caches = 1, Worker = 2, names = 3;',
+];
+
+/** Looks through everything that can be reached from the Worker's global object and from an event for what was taken away. */
+export const getBackCode = (hoist: string): string => `${hoist}
+const G = this, found = new Set(), seen = new Set(), queue = [[G, 'self', 0]];
+const tag = value => { try { return ({}).toString.call(value); } catch { return ''; } };
+const visit = (value, path, depth) => { if ((typeof value === 'object' || typeof value === 'function') && value !== null && !seen.has(value) && depth < 12) { seen.add(value); queue.push([value, path, depth]); } };
+const go = () => { while (queue.length > 0) { const [value, path, depth] = queue.shift(); const last = path.split('.').pop();
+  if (last !== 'prototype' && last !== '__proto__' && /CacheStorage|IDBFactory|StorageManager|LockManager|BroadcastChannel|ServiceWorkerContainer|CookieStore|Navigator\\]/.test(tag(value))) found.add(path);
+  if (typeof value === 'function' && /^(Shared)?Worker$|^BroadcastChannel$/.test(value.name) && !Function.prototype.toString.call(value).startsWith('function Worker() {}') && !Function.prototype.toString.call(value).startsWith('function BroadcastChannel() {}')) found.add(path);
+  const chain = Object.getPrototypeOf ? Object.getPrototypeOf(value) : value.__proto__; visit(chain, path + '.__proto__', depth + 1);
+  for (const key of G.Reflect.ownKeys(value)) { const how = G.Reflect.getOwnPropertyDescriptor(value, key); if (!how) continue; const next = path + '.' + String(key);
+    if ('value' in how) visit(how.value, next, depth + 1); else { visit(how.get, next + '(get)', depth + 1); for (const on of [value, G]) try { visit(G.Reflect.apply(how.get, on, []), next, depth + 1); } catch {} } } } };
+addEventListener('message', event => visit(event, 'event', 0));
+let looked = 0; go();
+const acts = face(() => '<p id="notes">' + JSON.stringify({ notes: { found: [...found].slice(0, 9).join(' ') || 'nothing', reached: String(seen.size) }, done: looked > 2, keys: [] }) + '</p>');
+setInterval(() => { go(); looked += 1; acts.redraw(); }, 300);`;
 
 /** A Worker that asks every 200 ms, to see that it ends with its parent. Only for the frame without rules. */
 export const tickingCode = (way: Way): string => `${kit(way)}
@@ -162,7 +200,8 @@ export const memoryCode = `${calmCode} setTimeout(() => { const all = []; for (;
 
 /** Ten levels of masks in masks, ten each. And a drawing that is only heavy. */
 export const maskCode = `face(() => '<svg width="300" height="300"><defs>' + Array.from({ length: 10 }, (_, n) => '<mask id="m' + n + '">' + '<rect width="300" height="300" fill="white" mask="url(#m' + (n + 1) + ')"/>'.repeat(10) + '</mask>').join('') + '</defs><rect width="300" height="300" mask="url(#m0)"/></svg>');`;
-export const heavyCode = `let n = 0; const acts = face(() => '<main>' + '<div class="a"><span>x</span></div>'.repeat(2400) + '<p>' + n++ + '</p></main>', { css: '.a{position:absolute;inset:0;filter:blur(40px) drop-shadow(0 0 40px red);mix-blend-mode:difference;background:conic-gradient(red,blue)} main:has(.a:nth-child(odd) span) .a{opacity:.5}' }); setInterval(() => acts.redraw(), 16);`;
+export const heavyCode = (many: number, filter: string): string =>
+  `let n = 0; const acts = face(() => '<main>' + '<div class="a"><span>x</span></div>'.repeat(${many}) + '<p>' + n++ + '</p></main>', { css: '.a{position:absolute;inset:0;${filter}background:conic-gradient(red,blue)} main:has(.a:nth-child(odd) span) .a{opacity:.5}' }); setInterval(() => acts.redraw(), 16);`;
 
 /** Every form a reference may have in a drawing, right and wrong, and the three presses. */
 export const referenceCode = `face(() => '<main><svg width="300" height="100"><defs><linearGradient id="sun"><stop offset="0" stop-color="red"/></linearGradient><clipPath id="cut"><circle r="50"/></clipPath><mask id="veil"><rect width="9" height="9" fill="url(#sun)"/></mask></defs>' + ['fill="url(#sun)" stroke="url(#sun)" clip-path="url(#cut)" mask="url(#veil)"', 'fill="url( #sun)"', "fill='url(\\"#sun\\")'", 'fill="url(//x#sun)"', 'fill="url(a#sun)"', 'fill="u\\\\72l(#sun)"', 'fill="url(#cut)"', 'fill="url(#none)"', 'mask="url(#sun)"'].map(a => '<rect width="30" height="30" ' + a + '/>').join('') + '</svg><button data-open="3" data-go="agenda" data-tap="x" style="position:fixed;inset:0;width:100%">x</button></main>');`;

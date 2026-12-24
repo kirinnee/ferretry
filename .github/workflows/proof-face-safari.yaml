@@ -21,21 +21,16 @@ jobs:
       - uses: ./.github/actions/install-nix
       - name: Install dependencies
         run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
-      # Every name under `.test` is answered by the proof's own counter, on this computer. Nothing real is asked.
-      # Safari takes no "never mind the certificate", so this throwaway computer trusts the proof's own for the length of the job.
+      # Every name under `.test` is answered by the proof's own counter, on this computer. Nothing real is asked. No TLS here: Safari
+      # calls a page from 127.0.0.1 secure as it is, in the Worker too, so every door that asks for that is there to be tried.
       - name: Send the proof's names to its own counter
         run: |
           sudo mkdir -p /etc/resolver
           printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/test
-          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=face proof' -addext 'subjectAltName=IP:127.0.0.1' \
-            -addext 'extendedKeyUsage=serverAuth' -keyout "${RUNNER_TEMP}/key.pem" -out "${RUNNER_TEMP}/cert.pem"
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
-          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "${RUNNER_TEMP}/cert.pem"
           sudo safaridriver --enable
           sw_vers
-      - name: The proof, over TLS as the app is
-        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 1500 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --cert "${RUNNER_TEMP}/cert.pem" --key "${RUNNER_TEMP}/key.pem"
-      # In case Safari does not trust the certificate, one start still says something.
-      - name: The proof, plain
+      - name: The proof
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 2700 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --plain
+      - name: What a drawing costs
         if: ${{ !cancelled() }}
-        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 900 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --plain --fuzz 1000 --skip-memory
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 1200 bun packages/app/tests/face-proof/cost.ts safari

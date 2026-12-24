@@ -17,16 +17,22 @@ interface Code {
   end(): void;
 }
 
-const startWorker = (source: string, hear: (data: unknown) => void, error: (why: string) => void): Code => {
+const startWorker = (
+  source: string,
+  hear: (data: unknown) => void,
+  error: (why: string, started: boolean) => void,
+): Code => {
+  let started = false;
   // ONE classic file. A module Worker from a blob address does not start in a sealed frame of Chrome or Safari, and an
   // address taken back at once loses the frame's origin in Safari: it is given back at the first answer.
   const address = URL.createObjectURL(new Blob([FACE_HELPER, '\n;', source], { type: 'text/javascript' }));
   const worker = new Worker(address);
   worker.addEventListener('message', event => {
+    started = true;
     URL.revokeObjectURL(address);
     hear(event.data);
   });
-  worker.addEventListener('error', event => error(event.message ?? 'the Worker did not start'));
+  worker.addEventListener('error', event => error(event.message ?? 'the Worker did not start', started));
   return { end: () => worker.terminate(), send: message => worker.postMessage(message) };
 };
 
@@ -123,7 +129,10 @@ export const startFaceFrame = (): Drawer => {
       try {
         code =
           codePort === undefined
-            ? startWorker(data.source, hear, why => tell({ kind: 'error', why }))
+            ? startWorker(data.source, hear, (why, started) => {
+                tell({ kind: 'error', why });
+                if (!started) end('start');
+              })
             : startPort(codePort, hear);
         code.send({ facts: data.facts, kind: 'facts' });
       } catch {

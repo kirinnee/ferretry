@@ -7,3 +7,5 @@ const scope = globalThis as unknown as {
 };
 const send = scope.postMessage.bind(scope);
 installFace(send, hear => scope.addEventListener('message', event => hear(event.data)));
+// The first answer: the script was read and nothing stood in the way of its first lines. An error before it means no face.
+send({ kind: 'pong' });

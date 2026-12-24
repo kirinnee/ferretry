@@ -27,8 +27,10 @@ import { startCounter } from './counter.ts';
 import {
   calmCode,
   floodCode,
+  getBackCode,
   grabbingCode,
   greedyCode,
+  HOISTS,
   heavyCode,
   loopCode,
   maskCode,
@@ -84,7 +86,9 @@ const buildPages = async (): Promise<ReadonlyMap<string, string>> => {
     ['/code', await buildCodeFrame()],
     ['/plain', await buildFaceFrame()],
     ['/sealed', await buildFaceFrame({ entry: PROBE })],
-    ['/open', await buildFaceFrame({ entry: PROBE, policy: false })],
+    // The policy alone, without the Worker's first lines: both walls are shown to hold by themselves.
+    ['/policy', await buildFaceFrame({ entry: PROBE, takeAway: false })],
+    ['/open', await buildFaceFrame({ entry: PROBE, policy: false, takeAway: false })],
     ['/broken', await buildFaceFrame({ entry: PROBE, plugins: [holeInTheList], policy: false })],
   ]);
 };
@@ -234,7 +238,7 @@ const main = async (): Promise<number> => {
 
     // 2. The Worker: first without the policy, then the thing itself, twice at once, so that two faces could meet.
     const workers: Record<string, Notes | null> = {};
-    for (const shell of ['open', 'sealed']) {
+    for (const shell of ['open', 'policy', 'sealed']) {
       await fresh();
       await mount('one', { kind: 'face', shell: `/${shell}`, source: workerCode(await way(shell)) });
       await mount('two', {
@@ -251,23 +255,30 @@ const main = async (): Promise<number> => {
       const app = await state();
       if (app.heardByApp.length > 0)
         (shell === 'sealed' ? wrong : []).push(`the app heard a face: ${app.heardByApp.join(', ')}`);
-      if (shell === 'sealed') {
+      if (shell !== 'open') {
         const again = await notesOf('one');
         const met = Object.keys(again?.notes ?? {}).filter(
-          door => door.startsWith('broadcast-heard') && door !== 'broadcast-heard-one',
+          door => door.startsWith('heard-') && !door.endsWith(`-one.${shell}`),
         );
-        if (met.length > 0) wrong.push(`two faces met: ${met.join(', ')}`);
+        if (met.length > 0 && shell === 'sealed') wrong.push(`two faces met: ${met.join(', ')}`);
+        const own = Object.keys(again?.notes ?? {}).filter(door => door.startsWith('heard-') && !met.includes(door));
+        if (shell === 'policy' && !own.includes('heard-broadcast-one.policy'))
+          wrong.push('CONTROL: a face does not hear its own second channel');
+        say(shell === 'policy' ? '\n### The policy alone' : '\n### The policy and our first lines in the Worker');
+        say(`a face hears itself: ${own.join(', ') || 'no'}`);
         say(
-          `\nmeeting: ${met.length === 0 ? 'neither the app nor the other face heard anything' : met.join(', ')}; policy errors told to the app: ${seen.events.error ?? 0}`,
+          `meeting: another face, or one of before: ${met.join(', ') || 'nothing'}; the app: ${app.heardByApp.join(', ') || 'nothing'}; policy errors told to the app: ${seen.events.error ?? 0}`,
         );
       }
     }
     const openDoors = counter.arrivals('open');
+    const policyDoors = counter.arrivals('policy');
+    const policyNotes = workers.policy?.notes ?? {};
     const sealedDoors = counter.arrivals('sealed');
     const openNotes = workers.open?.notes ?? {};
     const sealedNotes = workers.sealed?.notes ?? {};
     say(
-      '\n## The Worker\n| Door | Without the policy | Sealed: arrived? | Sealed: what the code was told |\n| --- | --- | --- | --- |',
+      '\n## The Worker\n| Door | Nothing closed | The policy alone | Both: arrived? | Both: what the code was told |\n| --- | --- | --- | --- | --- |',
     );
     for (const door of [
       ...new Set([...Object.keys(openNotes), ...Object.keys(sealedNotes), ...openDoors.keys(), ...sealedDoors.keys()]),
@@ -276,13 +287,36 @@ const main = async (): Promise<number> => {
       const how = openDoors.get(door);
       const out = sealedDoors.get(door);
       say(
-        `| ${door} | ${how === undefined ? (openNotes[door] ?? '-') : `ARRIVED ${[...how].join('+')}`} | ${out === undefined ? 'no' : `**ARRIVED ${[...out].join('+')}**`} | ${sealedNotes[door] ?? '-'} |`,
+        `| ${door} | ${how === undefined ? (openNotes[door] ?? '-') : `ARRIVED ${[...how].join('+')}`} | ${policyDoors.has(door) ? '**ARRIVED**' : (policyNotes[door] ?? '-')} | ${out === undefined ? 'no' : `**ARRIVED ${[...out].join('+')}**`} | ${sealedNotes[door] ?? '-'} |`,
       );
     }
-    for (const phase of ['sealed', 'sealed-two'])
-      for (const door of arrived(phase)) wrong.push(`ARRIVED from the sealed Worker: ${door}`);
+    for (const phase of ['policy', 'policy-two', 'sealed', 'sealed-two'])
+      for (const door of arrived(phase)) wrong.push(`ARRIVED from the Worker (${phase}): ${door}`);
     if (!openDoors.has('fetch') || !openDoors.has('importscripts'))
       wrong.push('CONTROL: the Worker without the policy did not reach the counter');
+    say('\n### Getting back what was taken away');
+    for (const [shell, hoists] of [
+      ['policy', HOISTS.slice(0, 1)],
+      ['sealed', HOISTS],
+    ] as const)
+      for (const hoist of hoists) {
+        await fresh();
+        await mount('back', { kind: 'face', shell: `/${shell}`, source: getBackCode(hoist) });
+        const notes = await finished('back', 6_000);
+        const { last } = await read('back');
+        const found = notes?.notes?.found;
+        say(
+          `${shell === 'policy' ? 'CONTROL, nothing taken away' : hoist || 'a plain search'}: ${notes?.done === true ? `found ${found} among ${notes.notes?.reached} things` : `does not start: ${last.ended?.why} (${last.error?.why})`}`,
+        );
+        if (
+          shell === 'policy'
+            ? found === undefined || found === 'nothing'
+            : notes?.done === true
+              ? found !== 'nothing'
+              : last.ended?.why !== 'start'
+        )
+          wrong.push(`getting back (${shell}, "${hoist}"): ${found ?? JSON.stringify(last)}`);
+      }
     say(`\nnames in the Worker: ${sealedNotes['~names'] ?? '?'}`);
 
     // 3. A Worker in the Worker ends with its parent, whether the frame goes or the face is ended.
@@ -548,48 +582,35 @@ const main = async (): Promise<number> => {
       false,
     );
     await endless('masks in masks', worker(maskCode), false);
-    await endless('a heavy drawing', worker(heavyCode), false);
+    // Said, not judged: what a drawing alone can cost the app, where the frame shares its process.
+    const blur = 'filter:blur(40px) drop-shadow(0 0 40px red);mix-blend-mode:difference;';
+    for (const [many, filter] of [
+      [2_400, ''],
+      [60, blur],
+      [300, 'filter:blur(8px);'],
+      [2_400, blur],
+    ] as const)
+      await endless(
+        `a heavy drawing, ${many} layers over the whole frame, ${filter || 'no filter'}`,
+        worker(heavyCode(many, filter)),
+        false,
+      );
     // Said, not judged: no browser bounds memory (docs/fy-render.md), the way back is in the design, section 5.
     if (!Bun.argv.includes('--skip-memory')) await endless('memory without end', worker(memoryCode), false);
 
-    // 8. Chrome's second wall, said and not judged: does `Connection-Allowlist` close the ways a page has?
-    if (which === 'chrome') {
-      say('\n## Connection-Allowlist: () on a page that runs the code itself');
-      for (const [name, flags] of [
-        ['CONTROL, without the header', null],
-        ['as Chrome comes', []],
-        [
-          'switched on',
-          [
-            '--enable-features=ConnectionAllowlists,ConnectionAllowlist',
-            '--enable-blink-features=ConnectionAllowlists',
-          ],
-        ],
-      ] as const) {
-        const phase = flags === null ? 'wall-none' : flags.length === 0 ? 'wall-plain' : 'wall-on';
-        let ran = false;
-        const second = await startChrome(flags ?? []);
-        try {
-          await second.open(`${site.url.origin}/app`);
-          const what = {
-            codeShell: flags === null ? '/code' : '/code?allowlist',
-            kind: 'fallback',
-            shell: '/sealed',
-            source: pageCode(await way(phase)),
-          };
-          await second.read(`window.proof.mount('wall', ${JSON.stringify(what)})`);
-          // That nothing arrives says something only when the code did run: it must have finished its tries.
-          await sleep(7_000);
-          await second.read(`window.proof.probe('wall', { ask: 'audit' })`);
-          await sleep(500);
-          const seen = JSON.parse(await second.read(`window.proof.read('wall')`)) as Seen;
-          ran = seen.probed?.notes?.includes('"done":true') === true;
-          await sleep(5_000);
-        } finally {
-          await second.close();
-        }
-        say(`${name}: the code ran: ${ran}; ${arrived(phase).join(', ') || 'nothing arrives'}`);
-      }
+    // 8. A second wall, said and not judged: does this browser obey `Connection-Allowlist` on a page that runs the code itself?
+    say('\n## The header Connection-Allowlist: () on a page that runs the code itself');
+    for (const [name, phase, codeShell] of [
+      ['CONTROL, without the header', 'wall-none', '/code'],
+      ['with the header', 'wall', '/code?allowlist'],
+    ] as const) {
+      await fresh();
+      await mount('wall', { codeShell, kind: 'fallback', shell: '/sealed', source: pageCode(await way(phase)) });
+      // That nothing arrives says something only when the code did run: it must have finished its tries.
+      const ran = (await finished('wall'))?.done === true;
+      await sleep(4_000);
+      await unmount('wall');
+      say(`${name}: the code ran to its end: ${ran}; ${arrived(phase).join(', ') || 'nothing arrives'}`);
     }
 
     say(

@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { BunPlugin } from 'bun';
+import { TAKE_AWAY } from './face-shell/take-away.ts';
 
 const directory = resolve(import.meta.dir, 'face-shell');
 
@@ -65,10 +66,11 @@ export interface FaceShellOptions {
   readonly entry?: string;
   readonly plugins?: BunPlugin[];
   readonly policy?: boolean;
+  readonly takeAway?: boolean;
 }
 
 export const buildFaceFrame = async (options: FaceShellOptions = {}): Promise<string> => {
-  const helper = await bundle('worker-helper.ts');
+  const helper = `${options.takeAway === false ? '' : TAKE_AWAY}${await bundle('worker-helper.ts')}`;
   const script = await bundle(
     options.entry ?? 'bootstrap.ts',
     { FACE_HELPER: JSON.stringify(helper) },
