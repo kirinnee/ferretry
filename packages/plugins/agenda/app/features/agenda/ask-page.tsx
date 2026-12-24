@@ -43,6 +43,7 @@ import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteAnswered, noteApproved } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
+import { AnsweredElsewhere, answeredLabel } from './answered-elsewhere.tsx';
 import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
@@ -828,6 +829,21 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
+            <AnsweredElsewhere
+              closed={subject.state !== 'answered'}
+              label={answeredLabel(readyRound)}
+              open={open}
+              own={phase.kind === 'sending' || phase.kind === 'sent'}
+              typed={words()}
+            />
+            {read.kind === 'ready' && read.lost === true ? (
+              <div className="fy-ask-page__error" data-ask-lost="" role="alert">
+                Couldn’t read this ask again, so this may be out of date.{' '}
+                <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
+                  Try again
+                </Button>
+              </div>
+            ) : null}
             {read.kind === 'failed' ? (
               <div className="fy-ask-page__error" role="alert">
                 Couldn’t read the whole ask: showing its summary.{' '}

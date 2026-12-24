@@ -9,7 +9,7 @@ import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { createAgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
-import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 
 ensureDom();
 
@@ -196,5 +196,124 @@ describe('an agenda item answered elsewhere while this device was offline', () =
     go(true);
     await afterTheReturn();
     expect(reads(table, since)).toEqual({ ask: 1, round: 1 });
+  });
+});
+
+describe('what an item that was answered elsewhere says (plain words, no ids)', () => {
+  const OPTIONS = [
+    { id: 'o1', label: 'Oak' },
+    { id: 'o2', label: 'Elm' },
+  ];
+  const choiceAgenda = (state: 'open' | 'answered') => {
+    const action = { type: 'choice', options: OPTIONS, recommended: 'o1', why: 'It holds the shade.' };
+    return {
+      id: 'A9',
+      etag: state === 'open' ? 'etag-1' : 'etag-2',
+      state,
+      waiting: 'owner',
+      topic: 'A7',
+      agenda: {
+        title: 'Which tree?',
+        topic: 'A7',
+        premise: 'A tree is wanted.',
+        context: '',
+        whereWeAre: 'Waiting.',
+        links: { tasks: [], artifacts: [] },
+        rounds: [
+          {
+            action,
+            after: 'Then it is planted.',
+            ...(state === 'answered'
+              ? { reply: { at: '2026-12-24T01:00:00.000Z', by: 'owner', answer: { effect: 'answer', choice: 'o1' } } }
+              : {}),
+          },
+        ],
+      },
+      action,
+    };
+  };
+  const setupChoice = () => {
+    const world = askWorld({ '': page([]) });
+    world.daemon.asks.A9 = full(9, {
+      type: 'agenda',
+      from: undefined,
+      about: { kind: 'machine' },
+      raiser: 'board',
+      title: 'Which tree?',
+    });
+    world.daemon.agendas.A9 = choiceAgenda('open');
+    return tableOf(world);
+  };
+  const elsewhere = (table: ReturnType<typeof tableOf>): void => {
+    table.world.daemon.asks.A9 = full(9, {
+      type: 'agenda',
+      state: 'answered',
+      from: undefined,
+      about: { kind: 'machine' },
+      raiser: 'board',
+      title: 'Which tree?',
+      version: 2,
+    });
+    table.world.daemon.agendas.A9 = choiceAgenda('answered');
+  };
+  const line = (root: ParentNode): string => root.querySelector('[data-answered-elsewhere]')?.textContent ?? '';
+
+  it('says what was answered, in the words of the answer, and nothing else of it', async () => {
+    const table = setupChoice();
+    const { runtime, go } = withFeed(table);
+    const root = await open(runtime);
+    expect(line(root)).toBe('');
+    go(false);
+    elsewhere(table);
+    go(true);
+    await afterTheReturn();
+    expect(line(root)).toBe('Already answered on another device: Oak.');
+  });
+
+  it('shows the words typed here that were not sent, so they can be copied', async () => {
+    // An older form has the page's own box for words; it is answered elsewhere while this page stays open.
+    const world = askWorld({ '': page([]) });
+    world.daemon.asks.A1 = full(1, { type: 'form', from: 'ferret-1' });
+    world.daemon.routes = {
+      'GET /v1/ferrets/:ferretId/agenda/:id': () => ({
+        id: 'A1',
+        fields: [{ id: '3', type: 'text', label: 'Anything to add?' }],
+      }),
+    };
+    const table = tableOf(world);
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
+    await spin();
+    const root = mounted.container as HTMLElement;
+    const box = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]');
+    expect(box, 'the page has its own box here').not.toBeNull();
+    await typeInto(box as HTMLTextAreaElement, 'Please not near the fence');
+    world.daemon.asks.A1 = full(1, { type: 'form', from: 'ferret-1', state: 'answered', version: 2 });
+    world.changed();
+    await spin(30);
+    expect(line(root)).toContain('Already answered on another device.');
+    expect(line(root)).toContain('What you had typed here was not sent:');
+    expect(root.querySelector('[data-answered-elsewhere-words]')?.textContent).toBe('Please not near the fence');
+  });
+
+  it('an item opened already answered is just an answered item: no such line', async () => {
+    const table = setupChoice();
+    elsewhere(table);
+    const root = await open(table.runtime);
+    expect(line(root)).toBe('');
+  });
+
+  it('a read that fails after the return keeps the last good ask and says it may be old', async () => {
+    const table = setupChoice();
+    const { runtime, go } = withFeed(table);
+    const root = await open(runtime);
+    go(false);
+    table.world.daemon.refuse = 500;
+    table.world.daemon.routes = {
+      'GET /v1/agenda/asks/:ask': () => Object.assign(new Error('refused'), { status: 500, code: 'refused' }),
+    };
+    go(true);
+    await afterTheReturn();
+    expect(root.querySelector('[data-ask-lost]')).not.toBeNull();
+    expect(root.textContent).toContain('Which tree?');
   });
 });
