@@ -114,8 +114,17 @@ const wordsOf = (key: string): string[] =>
     .toLowerCase()
     .split(/[^a-z0-9]+/u)
     .filter(word => word !== '');
-const hasToolField = (input: unknown): boolean =>
-  isRecord(input) && Object.keys(input).some(key => wordsOf(key).some(word => TOOL_WORDS.has(word)));
+/** How deep into an input the look for such a field goes; below it the input is not looked at any further and is read as a use. */
+const TOOL_FIELD_DEPTH = 4;
+/** Objects and lists inside the input are looked into too (`options: { command: 'x' }`); one nested deeper than the bound is read as a use, the safer reading. */
+function hasToolField(input: unknown, depth = 0): boolean {
+  if (depth > TOOL_FIELD_DEPTH) return true;
+  if (Array.isArray(input)) return input.some(item => hasToolField(item, depth + 1));
+  if (!isRecord(input)) return false;
+  return Object.entries(input).some(
+    ([key, inner]) => wordsOf(key).some(word => TOOL_WORDS.has(word)) || hasToolField(inner, depth + 1),
+  );
+}
 
 /** One field of an input as text, and whether it is short enough to be shown. */
 function fieldText(value: unknown): { readonly text: string; readonly short: boolean } {

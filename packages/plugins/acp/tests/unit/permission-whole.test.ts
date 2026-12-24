@@ -336,6 +336,25 @@ describe('A: a path kind with a field that is a command or an address is a tool 
       expect(allowRows(request)).toHaveLength(1);
     });
 
+  test('a command inside an object or a list of the input counts too', () => {
+    for (const rawInput of [
+      { path: '/work/a.txt', options: { command: 'x' } },
+      { path: '/work/a.txt', steps: [{ ok: 1 }, { url: 'https://example.com/a' }] },
+      { path: '/work/a.txt', list: [['env']], env: undefined },
+    ]) {
+      const request = held({ kind: 'edit', title: 'Edit a file', rawInput });
+      expect(view(request).action).toBe('use');
+      expect(view(request).detail).toBe('Tool: Edit a file');
+    }
+  });
+
+  test('nested deeper than the bound is read as a use, the safer reading; an ordinary nested field is not', () => {
+    const deep = { path: '/work/a.txt', a: { b: { c: { d: { e: { f: 1 } } } } } };
+    expect(view(held({ kind: 'edit', rawInput: deep })).action).toBe('use');
+    const plain = held({ kind: 'edit', rawInput: { path: '/work/a.txt', meta: { note: 'n', list: [1, 2] } } });
+    expect(view(plain).action).toBe('edit');
+  });
+
   test('a long command beside the path: the whole input or only Deny, never a length', () => {
     const request = held({ kind: 'read', rawInput: { path: '/work/a.txt', command: 'c'.repeat(600) } });
     expect(request.denyOnly).toBe(true);
@@ -376,5 +395,20 @@ describe('B: a line break in a name the program sends cannot write a line of our
     expect(String(view(request).tool)).not.toMatch(NO_BREAK);
     expect(String(view(request).question)).not.toMatch(NO_BREAK);
     for (const option of view(request).options) expect(option.label).not.toMatch(NO_BREAK);
+  });
+});
+
+describe('a path kind whose input is the path itself, as a string', () => {
+  test('a plain string is the path, shown whole, Tool noted, Allow stays', () => {
+    const request = held({ kind: 'read', title: 'Read a file', rawInput: '/work/a.txt' });
+    expect(view(request).what).toBe('/work/a.txt');
+    expect(view(request).detail).toBe('Tool: Read a file');
+    expect(allowRows(request)).toHaveLength(1);
+  });
+
+  test('a blank string says nothing: only Deny, the third sentence', () => {
+    const request = held({ kind: 'read', rawInput: '   ' });
+    expect(request.denyOnly).toBe(true);
+    expect(view(request).question).toBe(UNSAID);
   });
 });
