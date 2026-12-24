@@ -46,6 +46,7 @@ main() {
 
   home="${FY_HOME:-${HOME}/.ferretry}"
   refusal="this is not a Nix install of Ferretry 5"
+  case "${home}" in /*) ;; *) fail "FY_HOME must be a full path, not ${home}" ;; esac
   [ -f "${home}/home.json" ] || fail "${refusal}: ${home} is not a Ferretry 5 folder"
   home="$(cd "${home}" && pwd -P)"
   version="$(fy --version 2>/dev/null || true)"
@@ -85,8 +86,8 @@ is_running() {
 finish() {
   status=$?
   # Nothing may end this part: a second Ctrl-C here would leave Ferretry stopped.
-  trap - EXIT
   trap '' INT HUP TERM
+  trap - EXIT
   set +e
   if [ "${stopped}" = yes ] && [ -d "${home}" ] && ! fy daemon restart 9<&-; then
     status=1
@@ -109,7 +110,9 @@ stop_ferretry() {
 }
 
 # `run/` changes at every start and stop of the daemon: this sees one that came and went, and one that does not answer yet.
+# One that starts this very moment writes there a little later, so the look waits for it.
 still_stopped() {
+  sleep 3
   if is_running || [ -n "$(find "${home}/run" -newer "${scratch}/stopped" 2>/dev/null)" ]; then
     fail "Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
   fi
@@ -132,6 +135,8 @@ copy_folder() {
   parts=("${PIPESTATUS[@]}")
   set -e
   if [ "${parts[0]}" -gt 1 ] || [ "${parts[1]}" != 0 ]; then fail "the copy failed"; fi
+  # Not every tar means the same by 1: a copy without the first file of the folder is none.
+  cmp -s "$1/home.json" "$2/home.json" || fail "the copy failed"
   sync -f "$2"
 }
 
@@ -165,33 +170,43 @@ update() {
   sync -f "${copy}.nix-generation"
   said="Your data was not changed, and a copy of it is at ${copy}"
   nix profile upgrade --refresh "${entry}"
-  [ "$(program_now)" != "${held}" ] || fail "nix still holds the old version"
+  now="$(program_now)"
+  [ -n "${now}" ] || fail "nix does not say which version it holds now"
+  [ "${now}" != "${held}" ] || fail "nix still holds the old version"
   said="Ferretry is updated. The copy from before is at ${copy}"
+}
+
+# Every process of this folder's ferrets: the first one of each terminal, and whatever they started. Everything in a terminal
+# of tmux carries TMUX=<socket>,… and keeps it when its terminal, or an earlier run of this line, is long gone.
+ferret_processes() {
+  { tmux -S "${socket}" list-panes -a -F '#{pane_pid}' 2>/dev/null || true; }
+  { grep -lszF "TMUX=${socket}," /proc/[0-9]*/environ 2>/dev/null || true; } | cut -d/ -f3
 }
 
 # End the ferrets of this folder and wait until they are gone: they outlive the daemon, and would go on writing by path into
 # whatever stands at that place.
 end_ferrets() {
-  [ -S "${socket}" ] || return 0
-  panes="$(tmux -S "${socket}" list-panes -a -F '#{pane_pid}' 2>/dev/null || true)"
+  processes="$(ferret_processes)"
   tmux -S "${socket}" kill-server 2>/dev/null || true
   for ((tick = 0; tick < 100; tick++)); do
-    alive=no
-    for pid in ${panes}; do
-      if kill -0 "${pid}" 2>/dev/null; then alive=yes; fi
+    alive=""
+    for pid in ${processes}; do
+      if kill -0 "${pid}" 2>/dev/null; then alive="${alive} ${pid}"; fi
     done
-    if [ "${alive}" = no ] && ! tmux -S "${socket}" list-sessions >/dev/null 2>&1; then return 0; fi
+    [ -n "${alive}" ] || return 0
     sleep 0.2
   done
-  fail "the ferrets did not end within 20 seconds"
+  fail "these processes of your ferrets did not end within 20 seconds:${alive}. End them (kill${alive}), then run this line again"
 }
 
 back() {
-  # Only finished copies have this file beside them; the newest name is the last.
-  marker="$(find "$(dirname "${home}")" -maxdepth 1 -type f -name "$(basename "${home}")-before-*.nix-generation" | sort | tail -n 1)"
-  copy="${marker%.nix-generation}"
-  [ -d "${copy}" ] || fail "there is no copy beside ${home}"
-  { read -r generation && read -r program; } <"${marker}"
+  # Only finished copies have this file beside them. The newest one whose folder still stands: a person may delete copies.
+  copy=""
+  while IFS= read -r marker; do
+    if [ -d "${marker%.nix-generation}" ]; then copy="${marker%.nix-generation}"; fi
+  done < <(find "$(dirname "${home}")" -maxdepth 1 -type f -name "$(basename "${home}")-before-*.nix-generation" | sort)
+  [ -n "${copy}" ] || fail "there is no copy beside ${home}"
+  { read -r generation && read -r program; } <"${copy}.nix-generation"
   [ -e "$(readlink "${HOME}/.nix-profile")-${generation}-link" ] || fail "the version of that copy was cleaned from Nix (generation ${generation})"
   aside="${home}-newer-${stamp}"
   second="${home}-back-${stamp}"
@@ -226,12 +241,14 @@ back() {
   said="The version may be the older one, but your data was not changed: run this line again"
   [ "$(program_now)" = "${program}" ] || fail "nix did not go back to the version of that copy"
   still_stopped
+  # From here to the end nothing interrupts: the folder is missing between the two renames.
+  trap '' INT HUP TERM
   # -T: a folder that appeared at the target is a failure, never a place to move into.
   mv -T "${home}" "${aside}"
   said="Your newer data is at ${aside}, the older data at ${second}: rename one of them to ${home}, then run fy daemon restart"
   mv -T "${second}" "${home}"
-  sync -f "${home}"
   said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one"
+  sync -f "${home}"
 }
 
 main "$@"

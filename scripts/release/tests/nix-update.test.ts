@@ -28,7 +28,7 @@ const test = testAnywhere.skipIf(process.platform !== 'linux');
 const SCRIPT = join(import.meta.dir, '..', 'nix-update.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
 const REAL_TOOLS =
-  'awk basename cat cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort sync tail touch tty uname'.split(
+  'awk basename cat cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort sync tail touch tty uname'.split(
     ' ',
   );
 
@@ -51,6 +51,7 @@ interface Machine {
   readonly newest?: string;
   /** The process of a ferret's terminal; one that never ran when absent. */
   readonly pane?: number;
+  readonly paneTty?: string;
   /** The `fy` on PATH is another one than the profile's. */
   readonly otherFy?: boolean;
   readonly env?: Readonly<Record<string, string>>;
@@ -125,7 +126,7 @@ const machine = (made: Machine = {}) => {
     case "$*" in
       *list-sessions*) echo fy-one; echo fy-two; echo fy-webterm-one; echo other ;;
       *pane_pid*) echo ${String(made.pane ?? 999_999_999)} ;;
-      *pane_tty*) echo '/dev/pts/none' ;;
+      *pane_tty*) echo '${made.paneTty ?? '/dev/pts/none'}' ;;
       *kill-server) rm -f '${root}/ferrets' ;;
     esac`,
   );
@@ -303,6 +304,24 @@ describe('update', () => {
     expect(readlinkSync(join(copy, 'login-link'))).toBe('login');
   });
 
+  test('a reader that copies nothing and answers 1: no copy, no update', () => {
+    const it = machine({ before: { 'tar -C': 'case "$*" in *-cf*) exit 1 ;; *) exit 0 ;; esac' } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('the copy failed');
+    expect(it.program()).toBe('old');
+  });
+
+  test('nix does not say what it holds after the upgrade: that is not called updated', () => {
+    const it = machine({
+      before: { 'nix profile upgrade': ': >"$HOME/silent"', 'nix eval': '[ -e "$HOME/silent" ] && exit 1' },
+    });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('nix does not say which version it holds now');
+    expect(ran.out).not.toContain('Ferretry is updated');
+  });
+
   test('two runs at once: the second does nothing', () => {
     const it = machine();
     const lock = Bun.spawn([Bun.which('flock') ?? 'flock', join(it.home, 'home.json'), 'sleep', '20']);
@@ -435,10 +454,47 @@ describe('back', () => {
     const it = updated({ pane: process.pid });
     const ran = it.run(['back'], '\n');
     expect(ran.code).toBe(1);
-    expect(ran.err).toContain('the ferrets did not end');
+    expect(ran.err).toContain('did not end within 20 seconds');
     expect(it.data()).toBe('new data');
     expect(it.program()).toBe('new');
     expect(it.running()).toBe(true);
+  });
+
+  test('Ctrl-C while the folder is moved aside: the move is finished and the last line is true', () => {
+    const it = updated();
+    it.wrapMove('kill -INT "$PPID"');
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(0);
+    expect(ran.out).toContain('You are back');
+    expect(it.data()).toBe('old data');
+    expect(it.running()).toBe(true);
+  });
+
+  test('the newest copy was deleted by hand: the older one is taken', () => {
+    const it = updated();
+    writeFileSync(join(it.home, '..', '.ferretry-before-29990101-000000.nix-generation'), '8\n/nowhere\n');
+    expect(it.run(['back'], '\n').code).toBe(0);
+    expect(it.data()).toBe('old data');
+  });
+
+  test('a process an ended ferret left behind is found by its terminal, also by a later run', () => {
+    const it = updated();
+    const left = Bun.spawn([Bun.which('sleep') ?? 'sleep', '60'], {
+      env: { TMUX: `${it.home}/state/terminals/tmux.sock,1,0` },
+    });
+    const ran = it.run(['back'], '\n');
+    const again = it.run(['back'], '\n');
+    left.kill();
+    expect(ran.err).toContain(`(kill ${String(left.pid)})`);
+    expect(again.err).toContain(`(kill ${String(left.pid)})`);
+    expect(it.data()).toBe('new data');
+  });
+
+  test('typed in a terminal of the app: refused before the question, because back would close it', () => {
+    const it = updated({ paneTty: 'not a tty' });
+    const ran = it.run(['back'], '\n');
+    expect(ran.err).toContain("this terminal is one of Ferretry's own");
+    expect(touched(it.calls())).toEqual([]);
   });
 
   test('without tmux the ferrets could not be ended: refused before the question', () => {
