@@ -8406,6 +8406,163 @@ async function s73(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S80 INSTALL LINES (nella/dominik, 4697 on 4748): every page that teaches an install, tab by tab; each line COPIED with its own button and checked against what stands on the page ──
+async function s80(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S80',
+    'INSTALL LINES on the preview build: get-started page + Connect page without a machine, 390 and 1280, every tab copied with its button',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; app ${rig.app}`);
+      const browser = w.phone.context.browser();
+      if (browser === null) {
+        api.notSeen('no browser handle to open an unpaired context');
+        return;
+      }
+      const say = (label: string, text: string): void => {
+        const t = flat(text);
+        for (let i = 0; i < Math.max(1, t.length); i += 280)
+          api.seen(`${label}${i > 0 ? ` (cont.)` : ''}: ${t.slice(i, i + 280)}`);
+      };
+      const collected: string[] = [];
+      const hrefs = new Set<string>();
+      for (const width of [390, 1280]) {
+        const phoneLike = width === 390;
+        const ctx = await browser.newContext({
+          viewport: { width, height: phoneLike ? 844 : 900 },
+          deviceScaleFactor: phoneLike ? 2 : 1,
+          isMobile: phoneLike,
+          hasTouch: phoneLike,
+        });
+        await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: rig.app }).catch(() => undefined);
+        const page = await ctx.newPage();
+        const tag = `install-${String(width)}`;
+        const fake = { tag, page } as unknown as Phone;
+        const shoot = async (name: string): Promise<void> => {
+          api.picture(await rig.shot(fake, `S80-${name}-w${String(width)}`));
+        };
+        const readClipboard = async (): Promise<string> =>
+          await page
+            .evaluate(async () => await navigator.clipboard.readText())
+            .catch(error => `(clipboard unreadable: ${String(error).slice(0, 80)})`);
+        const copyAll = async (where: string): Promise<void> => {
+          const shown = await page
+            .locator('[data-command], pre code, pre')
+            .evaluateAll(els => els.map(e => (e.textContent ?? '').trim()).filter(t => t.length > 0));
+          const unique = [...new Set(shown)];
+          say(`${where} @${String(width)}: lines on the page`, unique.join('  ||  '));
+          const copyButtons = page.getByRole('button', { name: /copy/i });
+          const count = await copyButtons.count();
+          api.seen(`${where} @${String(width)}: ${String(count)} copy button(s)`);
+          for (let i = 0; i < count; i += 1) {
+            const button = copyButtons.nth(i);
+            if (!(await button.isVisible().catch(() => false))) continue;
+            await button.click({ timeout: 5000 }).catch(() => undefined);
+            await sleep(500);
+            const copied = await readClipboard();
+            const onPage = unique.some(line => flat(line) === flat(copied));
+            const label =
+              (await button.getAttribute('aria-label').catch(() => null)) ??
+              (await button.innerText().catch(() => '?'));
+            say(
+              `${where} @${String(width)} COPY "${flat(label).slice(0, 50)}" ${onPage ? 'equals a line on the page' : 'DOES NOT EQUAL ANY LINE ON THE PAGE'}`,
+              copied,
+            );
+            collected.push(`${where} @${String(width)} [${flat(label).slice(0, 50)}] ${copied}`);
+          }
+        };
+        const linkScan = async (where: string): Promise<void> => {
+          const found = await page
+            .locator('a[href]')
+            .evaluateAll(els =>
+              els.map(e => (e as HTMLAnchorElement).href).filter(h => /INSTALLATION|github\.com\/kirinnee/iu.test(h)),
+            );
+          for (const h of found) hrefs.add(h);
+          if (found.length > 0) say(`${where} @${String(width)} links`, [...new Set(found)].join('  ||  '));
+        };
+
+        // A. the static get-started page
+        await page
+          .goto(`${rig.app}/get-started/`, { waitUntil: 'domcontentloaded' })
+          .catch(error => api.broken(`get-started did not open: ${String(error).slice(0, 100)}`));
+        await sleep(2500);
+        await shoot('get-started-first');
+        say(
+          `get-started @${String(width)} text`,
+          (
+            await page
+              .locator('body')
+              .innerText()
+              .catch(() => '')
+          ).slice(0, 900),
+        );
+        const tabs = page.locator('[role="tab"], [data-install-tab], [aria-pressed], summary');
+        const tabCount = await tabs.count();
+        api.seen(
+          `get-started @${String(width)}: ${String(tabCount)} tab-like control(s): ${flat((await tabs.allInnerTexts().catch(() => [])).join(' | ')).slice(0, 200)}`,
+        );
+        await copyAll('get-started');
+        for (let i = 0; i < tabCount; i += 1) {
+          const tab = tabs.nth(i);
+          if (!(await tab.isVisible().catch(() => false))) continue;
+          const name = flat(await tab.innerText().catch(() => `tab${String(i)}`)).slice(0, 30);
+          await tab.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(500);
+          await shoot(`get-started-tab-${String(i)}`);
+          await copyAll(`get-started tab "${name}"`);
+        }
+        await linkScan('get-started');
+
+        // B. the Connect page without a machine
+        await page
+          .goto(`${rig.app}/`, { waitUntil: 'domcontentloaded' })
+          .catch(error => api.broken(`root did not open: ${String(error).slice(0, 100)}`));
+        await sleep(4000);
+        await shoot('connect-first');
+        say(
+          `connect @${String(width)} text`,
+          (
+            await page
+              .locator('body')
+              .innerText()
+              .catch(() => '')
+          ).slice(0, 900),
+        );
+        const summary = page.locator('details[data-pair-install] > summary');
+        if ((await summary.count()) === 0) {
+          api.notSeen(`connect @${String(width)}: no "Ferretry isn't on that computer yet" disclosure on this page`);
+        } else {
+          await summary
+            .first()
+            .click({ timeout: 5000 })
+            .catch(() => undefined);
+          await sleep(600);
+          await shoot('connect-disclosure-open');
+          const channels = page.locator('[data-pair-install-channel]');
+          const n = await channels.count();
+          api.seen(
+            `connect @${String(width)}: ${String(n)} install method button(s): ${flat((await channels.allInnerTexts().catch(() => [])).join(' | '))}`,
+          );
+          for (let i = 0; i < n; i += 1) {
+            const channel = channels.nth(i);
+            const id = (await channel.getAttribute('data-pair-install-channel').catch(() => null)) ?? String(i);
+            await channel.click({ timeout: 4000 }).catch(() => undefined);
+            await sleep(500);
+            await shoot(`connect-channel-${id}`);
+            await copyAll(`connect channel ${id}`);
+          }
+          await linkScan('connect');
+        }
+        await ctx.close().catch(() => undefined);
+      }
+      writeFileSync(join(rig.out, 'install-lines.txt'), `${collected.join('\n')}\n`);
+      writeFileSync(join(rig.out, 'install-links.txt'), `${[...hrefs].join('\n')}\n`);
+      api.seen(
+        `written ${join(rig.out, 'install-lines.txt')} (${String(collected.length)} copied) and install-links.txt (${String(hrefs.size)} link(s))`,
+      );
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -8459,6 +8616,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S71x')) await s71x(rig, w);
     if (only?.includes('S72')) await s72(rig, w);
     if (only?.includes('S73')) await s73(rig, w);
+    if (only?.includes('S80')) await s80(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -8513,6 +8671,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S71x')) await s71x(rig, w);
     if (only?.includes('S72')) await s72(rig, w);
     if (only?.includes('S73')) await s73(rig, w);
+    if (only?.includes('S80')) await s80(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
