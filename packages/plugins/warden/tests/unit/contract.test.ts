@@ -42,6 +42,10 @@ describe('warden wire schemas', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['budget_exceeded'] } })).toEqual([]);
     expect(wardenNotes(named)).toEqual([expect.stringContaining('"budget_exceeded", which is not active yet')]);
     expect(wardenNotes({ autoMove: { when: ['rate_limited'] } })).toEqual([]);
+    // autoMove.waitMinutes: no reader (proved in auto-move-service.test.ts), so a changed value is named, once, in the same warning.
+    expect(wardenNotes({ autoMove: { waitMinutes: 30 } })).toEqual([expect.stringContaining('autoMove.waitMinutes is not in effect yet')]);
+    expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
+    expect(wardenNotes({ autoMove: { waitMinutes: 10 } })).toEqual([]);
     expect(wardenNotes({})).toEqual([]);
     expect(wardenNotes(undefined)).toEqual([]);
   });

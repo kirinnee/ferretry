@@ -127,7 +127,7 @@ export function MoveToAnotherLogin({
             <Fields>
               {!moving.forceStopBackground && (
                 <NumberField
-                  label="Wait for the ferret to stop them (min)"
+                  label="Wait for the ferret to stop them (min) — not in effect yet"
                   value={moving.waitMinutes}
                   error={errors.moveWaitMinutes}
                   {...WARDEN_FORM_LIMITS.moveWaitMinutes}
