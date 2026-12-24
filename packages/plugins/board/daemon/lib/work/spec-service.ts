@@ -80,7 +80,7 @@ export interface SpecTopics {
 }
 
 export interface SpecApprovalDraft {
-  readonly task: Pick<Task, 'id' | 'title'>;
+  readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind'> };
   /** The topic the agenda is raised on: the task's own top task's. */
   readonly topic: AskRef;
   readonly version: number;
