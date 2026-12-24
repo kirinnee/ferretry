@@ -202,7 +202,7 @@ const costSentence = (now: RunningNow | undefined): string | null => {
 };
 
 /**
- * ONE sentence with ONE total when the answers counted the running ferrets: "7 ferrets running: 4 are in the numbers below (striped),
+ * ONE sentence with ONE total when the answers counted the running ferrets: "7 ferrets running: 4 in the numbers below,
  * 3 not counted yet. At least ~$6.80 so far." The ferrets of a machine that does not know the question are not in it: they are named
  * and join when they end. Without any counting machine (or none running), the old words: they join the numbers when they end.
  */
@@ -212,40 +212,41 @@ export function runningNowLine(now: RunningNow | undefined, asked: number, count
   if (counts !== undefined && counts.counting > 0 && counts.running > 0) {
     const all = ferrets(counts.running);
     // What is "in the numbers" is what stands in a bar of this page: a ferret that started before the period is counted by the daemon
-    // and in no bar, so it is said apart.
+    // and in no bar, so it is said apart. Short on purpose: the whole line fits in TWO lines on a phone in every state, so a change of
+    // state moves nothing under it (docs/insights-refresh.md, "No jumping").
     const inBars = counts.counted - counts.outside;
     const rest = counts.outside - counts.before;
-    const apartWords = [
+    const every = (n: number): boolean => n === counts.running;
+    const parts = [
+      ...(inBars === 0
+        ? []
+        : [
+            every(inBars)
+              ? `${counts.running === 1 ? '' : counts.running === 2 ? 'both ' : 'all '}in the numbers below`
+              : `${String(inBars)} in the numbers below`,
+          ]),
       ...(counts.before === 0
         ? []
         : [
-            `${String(counts.before)} started before this period, so ${counts.before === 1 ? 'it is' : 'they are'} not in these numbers`,
+            every(counts.before)
+              ? `${counts.running === 1 ? '' : counts.running === 2 ? 'both ' : 'all '}started before this period`
+              : `${String(counts.before)} started before this period`,
           ]),
-      ...(rest === 0
+      ...(rest === 0 ? [] : [`${String(rest)}${counts.before === 0 ? '' : ' more'} not in the numbers`]),
+      ...(counts.notCounted === 0
         ? []
-        : [`${String(rest)}${counts.before === 0 ? '' : ' more'} ${rest === 1 ? 'is' : 'are'} not in these numbers`]),
-    ].join(', ');
-    const before = counts.outside === 0 ? null : apartWords;
-    const inNumbers =
-      counts.notCounted === 0 && counts.outside === 0
-        ? counts.running === 1
-          ? 'in the numbers below (striped)'
-          : 'all in the numbers below (striped)'
-        : counts.notCounted === 0 && inBars === 0
-          ? `none in the numbers below, ${before ?? ''}`
-          : inBars === 0 && counts.outside === 0
-            ? `none in the numbers below yet, ${String(counts.notCounted)} not counted yet`
-            : [
-                inBars === 0
-                  ? 'none in the numbers below'
-                  : `${String(inBars)} ${inBars === 1 ? 'is' : 'are'} in the numbers below (striped)`,
-                ...(before === null ? [] : [before]),
-                ...(counts.notCounted === 0 ? [] : [`${String(counts.notCounted)} not counted yet`]),
-              ].join(', ');
+        : [
+            every(counts.notCounted)
+              ? `${counts.running === 1 ? '' : counts.running === 2 ? 'both ' : 'all '}not counted yet`
+              : `${String(counts.notCounted)} not counted yet`,
+          ]),
+    ];
     const joined =
-      (counts.notCounted === 0 || inBars === 0) && counts.outside === 0
-        ? `${all} running, ${inNumbers}.`
-        : `${all} running: ${inNumbers}.`;
+      parts.length === 0
+        ? `${all} running.`
+        : parts.length === 1
+          ? `${all} running, ${parts[0]}.`
+          : `${all} running: ${parts.join(', ')}.`;
     const cost = costSentence(now);
     const apart =
       counts.plain.length === 0 ? '' : ` Not on ${counts.plain.join(', ')}: those join the numbers when they end.`;
