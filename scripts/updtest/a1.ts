@@ -427,7 +427,7 @@ await answer(idOf(items, 'Review the jar page'), ferrets.c3 as string, ['--good'
 await answer(idOf(items, 'Jar order form'), ferrets.c1 as string, ['--answer', 'MK-form size=small'], 'MK-form', 'form (new build, forward)');
 await answer(idOf(items, 'Prices changed'), ferrets.c2 as string, ['--note', 'MK-info seen'], 'MK-info', 'info (new build, forward)');
 items = agendaState('P3a after form+info');
-const etagOf = (txt: string): string => /etag:\s*([0-9a-f]{40,64})/.exec(txt)?.[1] ?? '';
+const etagOf = (txt: string): string => /etag:?\s*([0-9a-f]{64})/.exec(txt)?.[1] ?? '';
 const peek = fy(TREE, ['config', 'confirm', 'limits.yaml']); const et = etagOf(peek.out + peek.err);
 out('  fy config confirm limits.yaml (no terminal) -> exit ' + peek.code + ' ' + j(peek.out + peek.err, 400));
 const cf = fy(TREE, ['config', 'confirm', 'limits.yaml', '--etag', et]); out('  ALLOW the held change (fy config confirm limits.yaml --etag) -> exit ' + cf.code + ' ' + j(cf.out + cf.err, 300));
