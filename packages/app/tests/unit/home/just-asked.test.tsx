@@ -3,7 +3,6 @@ import {
   JUST_ASKED_KEEP_MS,
   JUST_ASKED_POLL_MS,
   JUST_ASKED_WITHIN_MS,
-  LEAD_HOLD_MS,
   type JustAsked,
   type JustAskedRow,
   readAsking,
@@ -109,21 +108,11 @@ describe('a ferret that just asked something', () => {
     expect(await readJustAsked(c, rows, NOW)).toBe('no');
   });
 
-  test('leaves out a helper whose lead is in the list and not stopped: that question goes to the lead, not the owner', async () => {
-    const c = clientOf({ h: { turnState: 'needs-input' }, lead: { turnState: 'your-turn' } });
-    const helper = { ...row('h', 1_000), parent: 'lead' };
-    expect(await readJustAsked(c, [helper, row('lead', 500, 'working')], NOW)).toBe('no');
-    expect(c.asked).toEqual([]);
-    // The lead is idle too (parked on the owner): its own row says yes, the helper's is still the lead's business.
-    const parked = clientOf({ h: { turnState: 'needs-input' }, lead: { turnState: 'needs-input' } });
-    expect(await readJustAsked(parked, [helper, row('lead', 500)], NOW)).toBe('yes');
-    expect(parked.asked).toEqual(['lead']);
-  });
-
-  test('counts a helper like any ferret when its lead is stopped or is not in the list', async () => {
+  test('counts a helper like any ferret, whoever its lead is: no lead can answer a permission or a dialog today', async () => {
     const helper = { ...row('h', 1_000), parent: 'lead' };
     const c = clientOf({ h: { turnState: 'needs-input' } });
-    expect(await readJustAsked(c, [helper, row('lead', 500, 'stopped')], NOW)).toBe('yes');
+    expect(await readJustAsked(c, [helper, row('lead', 500, 'working')], NOW)).toBe('yes');
+    expect(c.asked).toEqual(['h']);
     expect(await readJustAsked(clientOf({ h: { turnState: 'needs-input' } }), [helper], NOW)).toBe('yes');
   });
 
@@ -173,50 +162,41 @@ const page = async (
   return { said, view, Probe };
 };
 
-describe('the list: who each parked ferret waits for', () => {
-  const lead = (id: string, ago: number, state = 'working'): JustAskedRow => row(id, ago, state);
-  const helper = (id: string, ago: number): JustAskedRow => ({ ...row(id, ago), parent: 'lead' });
-
-  test('says you for an ordinary ferret, lead for a helper whose lead can answer in its first five minutes, and you after', async () => {
+describe('the list: which ferrets are parked on a question', () => {
+  test('marks the recent idle ferrets that wait on a question, and no other', async () => {
     const c = clientOf({
-      solo: { turnState: 'needs-input', turnStateAt: at(5_000) },
-      fresh: { turnState: 'needs-input', turnStateAt: at(60_000) },
-      held: { turnState: 'needs-input', turnStateAt: at(LEAD_HOLD_MS + 1_000) },
-      quiet: { turnState: 'your-turn' },
+      a: { turnState: 'needs-input' },
+      b: { turnState: 'your-turn' },
+      c: refusal(403),
+      d: new Error('down'),
     });
-    const rows = [
-      row('solo', 5_000),
-      helper('fresh', 60_000),
-      helper('held', LEAD_HOLD_MS + 1_000),
-      row('quiet', 9_000),
-      lead('lead', 500),
-    ];
-    expect([...(await readAsking(c, rows, NOW))].sort()).toEqual([
-      ['fresh', 'lead'],
-      ['held', 'you'],
-      ['solo', 'you'],
-    ]);
+    const rows = [row('a', 5_000), row('b', 9_000), row('c', 3_000), row('d', 2_000), row('busy', 1, 'working')];
+    expect([...(await readAsking(c, rows, NOW))]).toEqual(['a']);
+    expect(c.asked.sort()).toEqual(['a', 'b', 'c', 'd']);
   });
 
-  test('takes the idle stamp when the prompt carries no instant, and leaves out a ferret whose read failed or was refused', async () => {
-    const c = clientOf({ a: { turnState: 'needs-input' }, b: new Error('down'), c: refusal(403) });
-    expect([
-      ...(await readAsking(c, [helper('a', 1_000), row('b', 2_000), row('c', 3_000), lead('lead', 1)], NOW)),
-    ]).toEqual([['a', 'lead']]);
+  test('goes on reading a ferret it found parked for as long as it is idle, and no other long-idle one', async () => {
+    const long = JUST_ASKED_WITHIN_MS + 3_600_000;
+    const c = clientOf({ old: { turnState: 'needs-input' }, other: { turnState: 'needs-input' } });
+    const rows = [row('old', long), row('other', long), row('new', 1_000)];
+    expect([...(await readAsking(c, rows, NOW))]).toEqual([]);
+    expect(c.asked).toEqual(['new']);
+    c.asked.length = 0;
+    expect([...(await readAsking(c, rows, NOW, new Set(['old'])))]).toEqual(['old']);
+    expect(c.asked.sort()).toEqual(['new', 'old']);
+    // It stops being read when it is no longer idle, and a failed read keeps its mark.
+    c.asked.length = 0;
+    expect([...(await readAsking(c, [row('old', long, 'working')], NOW, new Set(['old'])))]).toEqual([]);
+    expect(c.asked).toEqual([]);
+    const down = clientOf({ old: new Error('down') });
+    expect([...(await readAsking(down, [row('old', long)], NOW, new Set(['old'])))]).toEqual(['old']);
+    const answered = clientOf({ old: { turnState: 'your-turn' } });
+    expect([...(await readAsking(answered, [row('old', long)], NOW, new Set(['old'])))]).toEqual([]);
   });
 
-  test('keeps a helper for the lead hold beyond the page window, and reads nothing for the long idle', async () => {
-    const c = clientOf({ h: { turnState: 'needs-input', turnStateAt: at(250_000) } });
-    const rows = [helper('h', 250_000), row('old', JUST_ASKED_WITHIN_MS + LEAD_HOLD_MS), lead('lead', 1)];
-    expect(recentIdle(rows, NOW, true).map(r => r.id)).toEqual(['h']);
-    expect(recentIdle(rows, NOW).map(r => r.id)).toEqual([]);
-    expect([...(await readAsking(c, rows, NOW))]).toEqual([['h', 'lead']]);
-    expect(c.asked).toEqual(['h']);
-  });
-
-  test('the hook is empty without a client or a list or a recent ferret, and fills from one read', async () => {
-    const seen: ReadonlyMap<string, string>[] = [];
-    const c = clientOf({ a: { turnState: 'needs-input', turnStateAt: at(1_000) } });
+  test('the hook is empty without a client or a list, and fills from one read, then keeps a parked ferret past the window', async () => {
+    const seen: ReadonlySet<string>[] = [];
+    const c = clientOf({ a: { turnState: 'needs-input' } });
     function Probe({ list, client }: { list: readonly JustAskedRow[] | undefined; client: typeof c | undefined }) {
       seen.push(useFerretsAsking(client, list, { now: () => NOW, pollMs: 20 }));
       return null;
@@ -225,12 +205,16 @@ describe('the list: who each parked ferret waits for', () => {
     expect(seen.at(-1)?.size).toBe(0);
     await view.render(<Probe client={c} list={undefined} />);
     expect(seen.at(-1)?.size).toBe(0);
-    await view.render(<Probe client={c} list={[row('old', JUST_ASKED_WITHIN_MS + 1_000)]} />);
-    expect(seen.at(-1)?.size).toBe(0);
     expect(c.asked).toEqual([]);
     await view.render(<Probe client={c} list={[row('a', 1_000)]} />);
     await wait(5);
-    expect([...(seen.at(-1) ?? [])]).toEqual([['a', 'you']]);
+    expect([...(seen.at(-1) ?? [])]).toEqual(['a']);
+    // The list is read again later: the ferret went idle long ago now, and is still read and still marked.
+    c.asked.length = 0;
+    await view.render(<Probe client={c} list={[row('a', JUST_ASKED_WITHIN_MS + 600_000)]} />);
+    await wait(25);
+    expect([...(seen.at(-1) ?? [])]).toEqual(['a']);
+    expect(c.asked).toContain('a');
     await view.unmount();
   });
 });
@@ -247,20 +231,6 @@ describe('the page hook', () => {
     expect(p.said[0]).toBe('unknown');
     await wait(5);
     expect(p.said.at(-1)).toBe('yes');
-    await p.view.unmount();
-  });
-
-  test('a lead that stops makes its helper count at once: the answer is read again, not kept', async () => {
-    const c = clientOf({ h: { turnState: 'needs-input' } });
-    const helper = { ...row('h', 1_000), parent: 'lead' };
-    const p = await page(c, [helper, row('lead', 500, 'working')]);
-    await wait(5);
-    expect(p.said.at(-1)).toBe('no');
-    expect(c.asked).toEqual([]);
-    await p.view.render(<p.Probe list={[helper, row('lead', 500, 'stopped')]} />);
-    await wait(5);
-    expect(p.said.at(-1)).toBe('yes');
-    expect(c.asked).toEqual(['h']);
     await p.view.unmount();
   });
 

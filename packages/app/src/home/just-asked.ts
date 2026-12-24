@@ -50,13 +50,11 @@ const PROMPT_ROUTE = 'GET /v1/ferrets/:ferretId/prompt';
 /** The part of a listed ferret this needs; the list's own rows carry more. */
 export interface JustAskedRow {
   readonly id: string;
-  /** The ferret's lead, when it is a helper (the list's own `parent`). */
-  readonly parent?: string | undefined;
   readonly state: string;
   readonly stateAt: string;
 }
 
-const PromptSchema = z.looseObject({ turnState: z.string().optional(), turnStateAt: z.string().optional() });
+const PromptSchema = z.looseObject({ turnState: z.string().optional() });
 
 type JustAskedClient = Pick<PluginClient, 'call'>;
 
@@ -67,54 +65,30 @@ const refused = (failure: unknown): boolean => {
 };
 
 /**
- * Whether the question of this ferret goes to a lead that can answer it: it is a helper, and its lead stands in the list and is not
- * stopped. That question is the lead's business for the first minutes (Conversation holds it five minutes), not the owner's, so "all
- * done" is honest for the owner meanwhile. A lead that is stopped or not in the list cannot answer: the helper counts like any ferret.
- * A lead parked on the owner is itself a row of the list and says `yes` by its own row. Judged from the WHOLE list, not the idle rows.
+ * The ferrets that went idle in the last 215 seconds, newest first (the only ones a question can be parked on). A helper counts like
+ * any ferret: no lead can answer a permission or a dialog today (every route that does is a person's), so its question is the
+ * owner's from the first minute.
  */
-const goesToItsLead = (row: JustAskedRow, byId: ReadonlyMap<string, JustAskedRow>): boolean => {
-  const lead = row.parent === undefined ? undefined : byId.get(row.parent);
-  return lead !== undefined && lead.state !== 'stopped';
-};
-
-/**
- * How long a helper's question stays its lead's business before the daemon makes a line for the owner (Conversation's
- * `HELPER_HOLD_MS`: a test of Conversation reads this number and ties them). The list says "waits for its lead" for that long.
- */
-export const LEAD_HOLD_MS = 300_000;
-
-/**
- * The ferrets that went idle in the last 215 seconds, newest first (the only ones a question can be parked on), but for a helper whose
- * lead can answer. With `withLeadHelpers` those are kept too, for the list that names who each one waits for, and they stay for the
- * hold of the lead as well (the daemon makes the owner's line only after it).
- */
-export function recentIdle(
-  rows: readonly JustAskedRow[],
-  now: number,
-  withLeadHelpers = false,
-): readonly JustAskedRow[] {
-  const byId = new Map(rows.map(row => [row.id, row]));
+export function recentIdle(rows: readonly JustAskedRow[], now: number): readonly JustAskedRow[] {
   const stamped = rows
     .filter(row => row.state === 'idle')
-    .map(row => ({ row, ms: Date.parse(row.stateAt), lead: goesToItsLead(row, byId) }))
-    .filter(each => !Number.isNaN(each.ms) && (withLeadHelpers || !each.lead));
+    .map(row => ({ row, ms: Date.parse(row.stateAt) }))
+    .filter(each => !Number.isNaN(each.ms));
   const reached = stamped.reduce((newest, each) => Math.max(newest, each.ms), Number.NEGATIVE_INFINITY);
   const daemonNow = Math.max(now, reached);
   return stamped
-    .filter(each => daemonNow - each.ms < JUST_ASKED_WITHIN_MS + (each.lead ? LEAD_HOLD_MS : 0))
+    .filter(each => daemonNow - each.ms < JUST_ASKED_WITHIN_MS)
     .sort((a, b) => b.ms - a.ms)
     .map(each => each.row);
 }
 
 /** What a list says to this hook, by content: a list built anew with the same idle ferrets is the same list. */
-const signatureOf = (rows: readonly JustAskedRow[]): string => {
-  const byId = new Map(rows.map(row => [row.id, row]));
-  return rows
+const signatureOf = (rows: readonly JustAskedRow[]): string =>
+  rows
     .filter(row => row.state === 'idle')
-    .map(row => `${row.id} ${row.stateAt} ${goesToItsLead(row, byId) ? 'lead' : '-'}`)
+    .map(row => `${row.id} ${row.stateAt}`)
     .sort()
     .join('\n');
-};
 
 /** One read of whether a ferret just asked something. Total: it never throws. */
 export async function readJustAsked(
@@ -133,47 +107,32 @@ export async function readJustAsked(
   return unknown ? 'unknown' : 'no';
 }
 
-/** Who a parked ferret waits for: its lead (a helper whose lead can answer, for the hold) or the owner. */
-export type AskingKind = 'you' | 'lead';
-
 /**
- * Which of the recent idle ferrets are parked on a question and for whom, for the list. Every one of them is read (up to 24, eight at
- * a time), a read that failed leaves that ferret unmarked, and a refusal marks none. Total: it never throws.
+ * Which idle ferrets are parked on a question, for the list: the recent ones (up to 24, eight at a time) AND every idle ferret the
+ * last read found parked (`known`), however long ago it went idle. The first 215 seconds are the window a question is new; after
+ * that the Agenda's line carries it, but a machine with no Agenda, or a line put aside, must not make the question invisible again,
+ * so a ferret that stood on one is read for as long as it is idle (and no other old one is). A read that failed keeps a known one
+ * marked and marks no other; a refusal marks none. Total: it never throws.
  */
 export async function readAsking(
   client: JustAskedClient,
   rows: readonly JustAskedRow[],
   now: number,
-): Promise<ReadonlyMap<string, AskingKind>> {
-  const byId = new Map(rows.map(row => [row.id, row]));
-  const recent = recentIdle(rows, now, true).slice(0, MOST_LOOKED_AT);
-  const asking = new Map<string, AskingKind>();
-  for (let from = 0; from < recent.length; from += BATCH) {
-    const batch = recent.slice(from, from + BATCH);
-    const said = await Promise.all(batch.map(async row => await promptRead(client, row.id)));
+  known: ReadonlySet<string> = new Set(),
+): Promise<ReadonlySet<string>> {
+  const recent = recentIdle(rows, now);
+  const seen = new Set(recent.map(row => row.id));
+  const older = rows.filter(row => row.state === 'idle' && known.has(row.id) && !seen.has(row.id));
+  const candidates = [...recent.slice(0, MOST_LOOKED_AT), ...older];
+  const asking = new Set<string>();
+  for (let from = 0; from < candidates.length; from += BATCH) {
+    const batch = candidates.slice(from, from + BATCH);
+    const said = await Promise.all(batch.map(async row => await promptOf(client, row.id)));
     batch.forEach((row, at) => {
-      const read = said[at];
-      if (read?.verdict !== 'yes') return;
-      const since = Date.parse(read.at ?? row.stateAt);
-      const waitsForLead = goesToItsLead(row, byId) && now - since < LEAD_HOLD_MS;
-      asking.set(row.id, waitsForLead ? 'lead' : 'you');
+      if (said[at] === 'yes' || (said[at] === 'unknown' && known.has(row.id))) asking.add(row.id);
     });
   }
   return asking;
-}
-
-/** One ferret's stored prompt, with the instant its turn state was stored. */
-async function promptRead(
-  client: JustAskedClient,
-  ferretId: string,
-): Promise<{ readonly verdict: JustAsked; readonly at?: string | undefined }> {
-  try {
-    const prompt = PromptSchema.safeParse(await client.call(PROMPT_ROUTE, { params: { ferretId }, quiet: true }));
-    if (!prompt.success) return { verdict: 'unknown' };
-    return { verdict: prompt.data.turnState === 'needs-input' ? 'yes' : 'no', at: prompt.data.turnStateAt };
-  } catch (failure) {
-    return { verdict: refused(failure) ? 'no' : 'unknown' };
-  }
 }
 
 /** One ferret's stored prompt: `yes` parked on a question, `no` not, `unknown` unreadable or failed (a refusal is `no`). */
@@ -254,21 +213,29 @@ export function useFerretJustAsked(
   return polled ?? 'unknown';
 }
 
-const NO_ONE: ReadonlyMap<string, AskingKind> = new Map();
+const NO_ONE: ReadonlySet<string> = new Set();
 
 /**
- * For the LIST: who each just-idle ferret that is parked on a question waits for, by ferret id (`lead`: a helper whose lead can answer,
- * for its first five minutes; `you` otherwise). Empty while nothing is known and when no ferret just went idle, and a ferret whose
- * read failed is not in it: the list adds a mark and never takes one away. The same one read per list content and the same polling as
+ * For the LIST: which ferrets are parked on a question, by ferret id: the just-idle ones, and then each one found parked for as long as
+ * it stays idle (see {@link readAsking}). Empty while nothing is known. The same one read per list content and the same polling as
  * `useFerretJustAsked`.
  */
 export function useFerretsAsking(
   client: JustAskedClient | undefined,
   rows: readonly JustAskedRow[] | undefined,
   options: { readonly now?: () => number; readonly pollMs?: number } = {},
-): ReadonlyMap<string, AskingKind> {
-  const { now = Date.now } = options;
-  const polled = usePolledRead(client, rows, readAsking, options);
-  if (client === undefined || rows === undefined || recentIdle(rows, now(), true).length === 0) return NO_ONE;
+): ReadonlySet<string> {
+  const found = useRef<ReadonlySet<string>>(NO_ONE);
+  // The ferrets the last read found parked are read again while they stay idle; `found` is read at each poll, never at the render.
+  const read = async (
+    reader: JustAskedClient,
+    list: readonly JustAskedRow[],
+    at: number,
+  ): Promise<ReadonlySet<string>> => {
+    found.current = await readAsking(reader, list, at, found.current);
+    return found.current;
+  };
+  const polled = usePolledRead(client, rows, read, options);
+  if (client === undefined || rows === undefined) return NO_ONE;
   return polled ?? NO_ONE;
 }

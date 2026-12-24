@@ -125,7 +125,7 @@ function records(): PromptRecords & { readonly files: Map<string, PromptWaitReco
 
 const idle = (...ids: string[]): PromptRoster[] => ids.map(id => ({ id, state: 'idle' }));
 
-function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
+function harness(options: Parameters<typeof board>[0] = {}, store = records(), leadAnswers = false) {
   const asks = board(options);
   const said: string[] = [];
   const reads: string[] = [];
@@ -147,6 +147,7 @@ function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
       message => said.push(message),
       () => clock.ms,
       async ferret => questions.has(ferret),
+      () => leadAnswers,
     );
   return { asks, said, reads, state, store, make, clock, questions, prompts: make() };
 }
@@ -1041,7 +1042,26 @@ describe('a pane whose reading flips while the ferret stands in one needs-input'
   });
 });
 
-describe('a helper whose lead can answer is held for five minutes', () => {
+describe('the one fact "a lead can answer this kind of question" is false today', () => {
+  test('a helper whose lead is live and not waiting is told after the first minute, like any ferret', async () => {
+    const made = harness();
+    made.state.read = ferret =>
+      ferret === 'h1' ? parked(permission.id, new Date(CLOCK_START).toISOString()) : working;
+    made.prompts.changed('h1');
+    const crew: PromptRoster[] = [
+      { id: 'lead', state: 'working' },
+      { id: 'h1', state: 'idle', parent: 'lead' },
+    ];
+    made.clock.ms = CLOCK_START + 59_000;
+    await made.prompts.sweep(crew);
+    expect(made.asks.raises).toEqual([]);
+    made.clock.ms = CLOCK_START + 61_000;
+    await made.prompts.sweep(crew);
+    expect(made.asks.raises).toHaveLength(1);
+  });
+});
+
+describe('a helper whose lead can answer is held for five minutes (dormant: behind the one fact)', () => {
   const asked = (id = permission.id) => parked(id, new Date(CLOCK_START).toISOString());
   /** The lead and one helper; each state is the test's to move. */
   const crew = (lead: PromptRoster['state'] | 'gone' = 'working'): PromptRoster[] => [
@@ -1049,7 +1069,7 @@ describe('a helper whose lead can answer is held for five minutes', () => {
     { id: 'h1', state: 'idle', parent: 'lead' },
   ];
   const setup = () => {
-    const made = harness();
+    const made = harness({}, undefined, true);
     made.state.read = ferret => (ferret === 'h1' ? asked() : working);
     made.prompts.changed('h1');
     return made;

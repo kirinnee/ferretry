@@ -102,7 +102,7 @@ export function FerretListBody({
   const extras = useListExtras(client, read);
   const freeze = useListFreeze();
   const ferrets = useSettledRows(extras.ferrets, freeze.frozen);
-  // A question just asked has no line for its first minute (its first five when its lead can answer): the row says who it waits for.
+  // A question just asked has no line for its first minute: the row says the ferret waits for you.
   const asking = useFerretsAsking(client, read.kind === 'ready' ? ferrets : undefined);
   const { device, set } = useDeviceControls();
   const showStopped = device.showStopped;
@@ -179,7 +179,7 @@ export function FerretListBody({
     (groupPath?: string, startedBy?: string) =>
     ({ ferret, children }: FerretNode): ReactNode => {
       const waiting: FerretNeedsYou | undefined = needing.get(ferret.id);
-      const waits = asking.get(ferret.id);
+      const waits = asking.has(ferret.id);
       const branch =
         children.length === 0
           ? undefined
@@ -202,7 +202,7 @@ export function FerretListBody({
           overlayKey={client}
           {...(branch === undefined ? {} : { branch })}
           {...(waiting === undefined ? {} : { needsYou: waiting })}
-          {...(waits === undefined ? {} : { asking: waits })}
+          {...(waits ? { asking: true as const } : {})}
           {...navigation}
         >
           {children.length === 0 ? undefined : children.map(node(groupPath, ferretTitles(ferret).title))}
