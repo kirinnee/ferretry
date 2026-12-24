@@ -122,7 +122,7 @@ interface CredentialStatusReader {
   view(subject: CredentialSubject, options?: CredentialViewOptions): Promise<CredentialStatusView>;
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
-  readHostUsage(subject: CredentialSubject): Promise<CredentialStatusView>;
+  readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView>;
   renewCodex(subject: CredentialSubject, signal?: AbortSignal, canStart?: () => boolean): Promise<RenewOutcome>;
 }
 
@@ -777,14 +777,15 @@ export class FleetCredentialsService {
   }
 
   /**
-   * What is left on a login that has just been added or signed in, read once. The only place besides a person's Check now
-   * where a sign-in shared with the terminal is asked about.
+   * What is left on a login that has just been signed in (a person did that) or whose file has appeared (anybody may have
+   * written it, so a sign-in shared with the terminal is then asked about once in a while only). Besides a person's Check now
+   * the only place where such a sign-in is asked about.
    */
-  async readNewUsage(id: string): Promise<void> {
+  async readNewUsage(id: string, by: 'person' | 'file'): Promise<void> {
     const { entries } = await this.deps.catalog.entries();
     const entry = entries.find(candidate => candidate.id === id);
     if (entry?.credential.store !== 'host') return await this.observeAll([id]);
-    await this.deps.status.readHostUsage(subjectOf(entry)).finally(() => this.#forgetLists());
+    await this.deps.status.readHostUsage(subjectOf(entry), by).finally(() => this.#forgetLists());
   }
 
   /**
@@ -878,7 +879,7 @@ export class FleetCredentialsService {
     const subject = subjectOf(entry);
     const checked =
       by === 'person' && entry.credential.store === 'host'
-        ? this.deps.status.readHostUsage(subject)
+        ? this.deps.status.readHostUsage(subject, 'person')
         : this.deps.status.checkNow(subject);
     const view = await checked.finally(() => this.#forgetLists());
     return this.#row(entry, view, await this.#emails(entries), entries);

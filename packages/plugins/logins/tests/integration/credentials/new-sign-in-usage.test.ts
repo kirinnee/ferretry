@@ -268,6 +268,45 @@ describe('what is left on a sign-in shared with the terminal', () => {
     }
   });
 
+  test('login files that come and go ask once in ten minutes: a ferret can write them', async () => {
+    const w = await both();
+    const quiet = async () => {
+      await w.host.settle();
+      await Bun.sleep(50);
+    };
+    try {
+      for (const id of ['terminal', 'again', 'terminal', 'other', 'terminal']) {
+        w.host.setConfig('logins', {});
+        await quiet();
+        w.host.setConfig('logins', { [id]: HOST.terminal });
+        await quiet();
+      }
+      expect(w.asked).toHaveLength(2);
+
+      // The person is not held back by it.
+      expect((await w.host.request('POST', '/v1/logins/terminal/check', { body: {} })).status).toBe(200);
+      expect(w.asked.slice(2)).toEqual(['/api/oauth/usage']);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('a start of the daemon asks nobody, with the logins already there (so neither does an update)', async () => {
+    const w = await both();
+    const again = await w.host.restart();
+    try {
+      await again.settle();
+      await Bun.sleep(100);
+      const list = LoginListSchema.parse((await again.request('GET', '/v1/logins')).json());
+      expect(list.logins.map(login => String(login.id)).toSorted()).toEqual(['terminal', 'terminal-codex']);
+      expect(w.asked).toHaveLength(2);
+      expect((await again.request('POST', '/v1/logins/terminal/check', { body: {} })).status).toBe(200);
+      expect(w.asked).toHaveLength(3);
+    } finally {
+      await again.stop();
+    }
+  });
+
   test('a number whose window has reset is not shown any more, so an old "100%" never says the login is at its limit', async () => {
     const w = await both();
     try {

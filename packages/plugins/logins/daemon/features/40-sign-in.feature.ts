@@ -44,7 +44,7 @@ export default {
           await late.health?.health.onSignedIn(loginId).catch(() => undefined);
           events.publish(LoginSignedIn, { loginId: loginId as LoginId });
           events.publish(LoginChanged, { loginId: loginId as LoginId, change: 'status' });
-          await late.newUsage?.(loginId);
+          await late.newUsage?.(loginId, 'person');
         })();
       },
     });
