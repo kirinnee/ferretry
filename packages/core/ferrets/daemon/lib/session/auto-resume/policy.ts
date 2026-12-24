@@ -103,5 +103,18 @@ export class AnswerLost extends Error {
   override readonly name = 'AnswerLost';
 }
 
+/**
+ * What the resume throws when the money door of a loop's run refused it with a refusal that PASSES (`refusal.passes === true`, read in
+ * modules/auto-resume.ts: never the kind). After a computer restart the busiest moment is the boot, so the pass asks again every
+ * {@link MONEY_RESUME_RETRY_MS} for {@link MONEY_RESUME_TRIES} asks (five minutes), off its worker slots; a FINAL refusal is an ordinary
+ * skip at once, so a member whose run was stopped for money while Ferretry was away never comes back (a run that ended normally answers allow + outside: the ferret then comes back as an ordinary one).
+ * After the five minutes the run's money tick stops it anyway.
+ */
+export class MoneyWaits extends Error {
+  override readonly name = 'MoneyWaits';
+}
+export const MONEY_RESUME_RETRY_MS = 15_000;
+export const MONEY_RESUME_TRIES = 20;
+
 /** How long the pass waits before each further ask after a lost answer: two more asks, then it gives up (fail closed). */
 export const LOST_ANSWER_RETRY_MS: readonly number[] = [3_000, 9_000];

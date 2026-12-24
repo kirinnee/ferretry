@@ -154,7 +154,19 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
+/**
+ * How long a member that ended because its terminal vanished (a COMPUTER restart) still counts as live: Ferretry brings it back through the
+ * money door, two at a time and, when the door cannot answer, again every 15 s for five minutes, so the look must not call it ended and
+ * start a second builder in the same folder. The same ten minutes as the start line's LEAD_DOWN_GRACE_MS.
+ */
+export const RESTART_GRACE_MS = 10 * 60_000;
+/** A settle a moment before this plugin was built still belongs to the same start. */
+const BOOT_SLACK_MS = 60_000;
+
+export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundFerrets {
+  // When this daemon came up: only a restart's own settle (at or after this) can be waited for, never one terminal that died on a
+  // running machine (nothing of ours brings that one back, so the look must not wait ten minutes for it).
+  const bootedAtMs = nowMs();
   return {
     start: async request => {
       const started = await ferrets.start(
@@ -181,7 +193,30 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
       if (summary === undefined) return 'gone';
-      return summary.state === 'stopped' ? 'ended' : 'live';
+      if (summary.state !== 'stopped') return 'live';
+      const endedAtMs = Date.parse(summary.stateAt);
+      const afterThisStart = endedAtMs >= bootedAtMs - BOOT_SLACK_MS && nowMs() - bootedAtMs < RESTART_GRACE_MS;
+      if (summary.cause?.kind !== 'terminal_gone') return 'ended';
+      if (afterThisStart && nowMs() - endedAtMs < RESTART_GRACE_MS) {
+        // The resume of the restart may still be on its way. Its pass writes its report at its END, so a final no for this ferret ends the
+        // grace only then (the ten minutes are the bound), and only a report of THIS ferret's end counts, never an older pass's.
+        const report = await ferrets.lastAutoResume?.().catch(() => undefined);
+        const skipped =
+          report !== undefined &&
+          report !== null &&
+          Date.parse(report.at) >= endedAtMs &&
+          report.skipped.some(each => each.sessionId === ferret);
+        if (!skipped) return 'live';
+      }
+      // 'ended' must also be written down: the record stays stopped as terminal_gone, which the resume pass, a second boot and the Warden
+      // read as "still owed", so the old ferret would come back beside the new one in the same folder. A polite stop over a stopped
+      // ferret kills nothing and only restates its end as a stop. A stop that fails answers 'live': the next look asks again.
+      try {
+        await ferrets.stop(ferret as FerretId, 'polite', 'it did not come back after its terminal ended');
+      } catch {
+        return 'live';
+      }
+      return 'ended';
     },
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);

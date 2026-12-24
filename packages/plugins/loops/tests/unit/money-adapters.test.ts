@@ -28,7 +28,7 @@ test('the owner’s approved amount counts only when it is the spec’s own amou
 test('a start the money check refuses keeps its money refusal and says the refusal in words', async () => {
   const refusal = { kind: 'unknown' };
   const api = { start: async () => ({ ok: false, error: { reason: 'No new ferret may start.', money: refusal } }) };
-  const adapter = ferretsAdapter(api as never);
+  const adapter = ferretsAdapter(api as never, () => 0);
   const failed = await adapter.start({
     requestId: 'r',
     lead: 'fy-lead',
