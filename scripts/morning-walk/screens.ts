@@ -10896,6 +10896,28 @@ async function s100(rig: Rig, w: World): Promise<void> {
               } else row(`${tag}-terminal${label}`, 'no "Open the terminal" button on the card');
             }
           }
+          if (c.key === 'long' || c.key === 'forty') {
+            // the Allow of this prompt sent by hand to the route: it must be refused and nothing may run
+            const got = await rig.api(m, 'GET', `/v1/ferrets/${id}/permission`);
+            const reqId = /"id":"([0-9a-f]{16})"/u.exec(got.text)?.[1];
+            row(
+              `${tag}-route-get`,
+              `GET /v1/ferrets/<id>/permission -> ${String(got.status)} ${flat(got.text).slice(0, 220)}`,
+            );
+            const linesBefore = marked().length;
+            if (reqId !== undefined) {
+              const post = await rig.api(m, 'POST', `/v1/ferrets/${id}/permission`, {
+                kind: 'choice',
+                requestId: reqId,
+                number: 1,
+              });
+              await sleep(4000);
+              row(
+                `${tag}-route-post`,
+                `POST choice 1 (Yes) by hand -> ${String(post.status)} ${flat(post.text).slice(0, 260)}; the demo file now has ${String(marked().length - linesBefore)} new line(s) (must be 0)`,
+              );
+            } else row(`${tag}-route-post`, 'no request id readable: POST NOT TESTED');
+          }
           const press = async (): Promise<void> => {
             const b = w.desk.page
               .getByRole('button', { name: c.answer === 'allow' ? /^allow once$/i : /^deny$/i })
