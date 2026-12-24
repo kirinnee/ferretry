@@ -55,6 +55,7 @@ export function tidySettings(client: PluginClient) {
       // Once the sweep is sent nothing here can take it back: the dialog stays, saying it is deleting.
       if (sent.current) return;
       open.current += 1; // the ask is no longer the open one: a delete still reading the list stops before it sweeps
+      setSweeping(false); // nothing is being cleared any more: the button says so at once
       setAsking(undefined);
     }, []);
 
@@ -78,7 +79,7 @@ export function tidySettings(client: PluginClient) {
         const sweep = await api.sweep({ body: { force: true } });
         setAsking(undefined);
         const after = await read();
-        setLast({ sweep, left: after === undefined ? [] : leftAfter(asking.rows, after) });
+        setLast({ sweep, left: after === undefined ? undefined : leftAfter(asking.rows, after) });
       } catch (cause) {
         setAsking(undefined);
         // A sweep that was lost may still have gone through: show what is there now, never the list from before.

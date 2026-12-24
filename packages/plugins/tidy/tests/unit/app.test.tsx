@@ -37,9 +37,13 @@ describe('Tidy settings tab', () => {
     expect(html({ plan: undefined })).toContain('Reading what could be cleared…');
   });
   test('says what a sweep cleared, and what it could not', () => {
-    const markup = html({ last: { sweep: { ferrets: 1, bytes: 1_200_000, failures: 2 }, left: [] } });
+    const markup = html({ last: { sweep: { ferrets: 1, bytes: 1_200_000, failures: 2 }, left: undefined } });
     expect(markup).toContain('Cleared 1.2 MB from 1 ferret(s)');
-    expect(markup).toContain('2 item(s) could not be removed.');
+    expect(markup).toContain('2 item(s) could not be removed (it could not be read which).');
+    // Known: a link kept in a ferret the ask left out is not reported as a failure that names nothing.
+    expect(html({ last: { sweep: { ferrets: 1, bytes: 1_200_000, failures: 1 }, left: [] } })).not.toContain(
+      'could not',
+    );
   });
   test('shows a read failure as an alert', () => {
     expect(html({ error: 'the daemon said no' })).toContain('role="alert"');

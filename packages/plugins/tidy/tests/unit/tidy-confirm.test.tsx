@@ -230,7 +230,7 @@ describe('"Clear now" asks first', () => {
     expect(left).toContain('(Kit)');
     expect(left).toContain('a link, kept on purpose');
     expect(left).not.toContain('report.md');
-    expect(body()).toContain('1 item(s) could not be removed.');
+    expect(body()).toContain('1 item(s) are still there:');
     await m.unmount();
   });
 
@@ -318,6 +318,27 @@ describe('what the ask counts', () => {
     expect(body()).toContain('Nothing to clear right now.');
     const button = [...document.querySelectorAll('button')].find(b => b.textContent === 'Clear now');
     expect((button as HTMLButtonElement).disabled).toBe(true);
+    await m.unmount();
+  });
+});
+
+describe('the page button while nothing is being cleared', () => {
+  it('goes back to "Clear now" at once when Keep cancels a delete that is still reading the list', async () => {
+    const w = world([ferret('f1', 'Kit', SEVEN)]);
+    let release: () => void = () => {};
+    w.state.holdRead = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const m = await mount(<w.Page />);
+    await settleUntil(() => body().includes('Can be cleared'), 'the page', interact);
+    await clearNow();
+    await settleUntil(() => document.querySelector('[data-tidy-ask]') !== null, 'the ask', interact);
+    await press('[data-tidy-delete]');
+    await settleUntil(() => w.state.reads === 2, 'the second read', interact);
+    await press('[data-tidy-keep]');
+    await settleUntil(() => document.querySelector('[data-tidy-ask]') === null, 'the ask closed', interact);
+    expect(body()).not.toContain('Clearing…');
+    release();
     await m.unmount();
   });
 });

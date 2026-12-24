@@ -13,7 +13,8 @@ export function humanBytes(bytes: number): string {
 /** What a sweep did, and what of the shown files is still there (with the reason). */
 export interface TidyReport {
   readonly sweep: ScratchSweepView;
-  readonly left: readonly Left[];
+  /** What of the shown ferrets is still there, read after the sweep; `undefined` when that read failed (nothing can be named). */
+  readonly left: readonly Left[] | undefined;
 }
 
 export interface TidyViewProps {
@@ -208,11 +209,15 @@ export function TidyView({ plan, error, sweeping, last, notice, asking, onAsk, o
         <div className="grid gap-xs px-1" role="status" data-tidy-last>
           <p className="m-0 text-ui text-fg">
             Cleared {humanBytes(last.sweep.bytes)} from {last.sweep.ferrets} ferret(s)
-            {last.left.length === 0 && last.sweep.failures === 0
-              ? '.'
-              : `; ${last.left.length > 0 ? last.left.length : last.sweep.failures} item(s) could not be removed.`}
+            {last.left === undefined
+              ? last.sweep.failures === 0
+                ? '.'
+                : `; ${last.sweep.failures} item(s) could not be removed (it could not be read which).`
+              : last.left.length === 0
+                ? '.'
+                : `; ${last.left.length} item(s) are still there:`}
           </p>
-          {last.left.length === 0 ? null : (
+          {last.left === undefined || last.left.length === 0 ? null : (
             <ul className="m-0 grid list-none gap-0.5 p-0 text-meta text-muted" data-tidy-left="">
               {last.left.map(each => (
                 <li key={`${each.directory}/${each.name}`}>
