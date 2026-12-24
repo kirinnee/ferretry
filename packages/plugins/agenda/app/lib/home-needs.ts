@@ -9,6 +9,7 @@
  * (that is Logins' line), unless Logins cannot draw its own: then the notice stays. Logins' reminders are drawn: nobody else says them.
  */
 
+import { summaryOf } from './ask-view.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { groupOf } from './group-asks.ts';
 import { needsYouFerrets } from './needs-you-rows.ts';
@@ -44,7 +45,8 @@ export interface HomeNeedLine {
   readonly key: string;
   readonly tone: 'accent' | 'quiet';
   readonly title: string;
-  readonly why: string;
+  /** Absent for a notice whose words only repeat the title: a notice asks nothing, so there is no filler line. */
+  readonly why?: string | undefined;
   /** The one button's words. */
   readonly act: 'Answer' | 'Look' | 'Open Agenda';
   /** Where the button goes, under the machine's own address. */
@@ -120,7 +122,7 @@ const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
     key: `approval:${row.id}`,
     tone: 'accent',
     title: row.title,
-    why: row.summary ?? 'Warden asks for your approval.',
+    why: summaryOf(row) ?? 'Warden asks for your approval.',
     act: 'Answer',
     to: row.about.kind === 'ferret' ? { kind: 'ask', ferret: row.about.ref, ask: row.id } : { kind: 'agenda' },
   }));
@@ -191,7 +193,8 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
     key: `machine:${row.id}`,
     tone: row.type === 'notice' ? 'quiet' : 'accent',
     title: row.title,
-    why: row.summary ?? 'This computer is waiting for you.',
+    // A notice asks nothing: when its words only repeat the title it has no small line at all; a question keeps its filler.
+    why: row.type === 'notice' ? summaryOf(row) : (summaryOf(row) ?? 'This computer is waiting for you.'),
     act: 'Look',
     to: { kind: 'agenda' },
   }));

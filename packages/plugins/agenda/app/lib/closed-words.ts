@@ -11,8 +11,12 @@ const BY_REASON: Readonly<Record<string, string>> = {
   dismissed: 'Dismissed',
 };
 
-export const closedWord = (ask: { readonly state: string; readonly closeReason?: string | undefined }): string => {
-  if (ask.state === 'answered') return 'Answered';
+export const closedWord = (ask: {
+  readonly state: string;
+  readonly type?: string | undefined;
+  readonly closeReason?: string | undefined;
+}): string => {
+  if (ask.state === 'answered') return ask.type === 'notice' ? 'Acknowledged' : 'Answered';
   if (ask.closeReason !== undefined) return BY_REASON[ask.closeReason] ?? 'Closed';
   // Dismissed with no reason read yet (a row, before the full item): plain Closed, true in every case.
   return 'Closed';

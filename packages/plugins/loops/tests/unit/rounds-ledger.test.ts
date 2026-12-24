@@ -544,7 +544,7 @@ describe('the prompts carry the ledger’s open needs in full, by id', () => {
     );
     const block = needsBlock('Needs:', long);
     for (const each of long) expect(block).toContain(each.id + ' (issue');
-    expect(block).toContain('too long to quote here: read it with `fy round show`');
+    expect(block).toContain('too long to quote here: read it with `fy round show <task>`');
     expect(block.length).toBeLessThan(130_000);
     expect(needsBlock('Needs:', [need()])).not.toContain('too long');
   });
