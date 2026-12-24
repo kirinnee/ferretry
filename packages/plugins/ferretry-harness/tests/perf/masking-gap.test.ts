@@ -41,6 +41,7 @@ test('transcript: 8 tool outputs of 256 KiB, p90 gap under 60 ms, and the sync t
   const { gaps } = await gapsOfRepeated(async () => await harness.transcript.read('f1' as never));
 
   console.log(`ferretry-harness transcript 8 x 256 KiB outputs: ${describeGaps(gaps, 60)}`);
+  expect(gauge.sliced).toBeGreaterThan(0);
   expect(gauge.big).toBe(0);
   expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);
@@ -61,8 +62,19 @@ test('app call: a 3 MiB result, p90 gap under 60 ms, and the sync text is never 
     records: async () => [record],
     request: async () => ok({ content: [{ type: 'text', text: `${SECRET} ${'y'.repeat(3 * 1024 * 1024)}` }] }),
   } as unknown as AcpApi;
+  // The ferret's home, holding the one stored app: the route reads it again and asks for its approval before it calls the agent.
+  const stored = new TextEncoder().encode(html);
+  const home = {
+    resolve: (path: string) => ok(path),
+    lstat: async () => ({ kind: 'file', size: stored.byteLength }),
+    readBytes: async () => stored,
+  };
   const routes = appRoutes({
-    kernel: { redaction: standIn(gauge, true) } as unknown as Pick<KernelPorts, 'roots' | 'redaction'>,
+    kernel: { redaction: standIn(gauge, true), roots: { root: () => home } } as unknown as Pick<
+      KernelPorts,
+      'roots' | 'redaction'
+    >,
+    mcp: () => ({ allowScreen: async () => ({ allowed: true as const }) }),
     ferrets: () => ({ get: async (id: string) => ({ id, harness: 'ferretry-free' }) }) as never,
     acp: () => acp,
   });
@@ -81,6 +93,7 @@ test('app call: a 3 MiB result, p90 gap under 60 ms, and the sync text is never 
   });
 
   console.log(`ferretry-harness app-call 3 MiB result: ${describeGaps(gaps, 60)}`);
+  expect(gauge.sliced).toBeGreaterThan(0);
   expect(gauge.big).toBe(0);
   expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);

@@ -298,6 +298,7 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/app/closing-rows-real-pages.test.tsx' &&
     [
       '@ferretry/plugin-layouts',
+      '@ferretry/plugin-lessons',
       '@ferretry/plugin-shells',
       '@ferretry/plugin-voice',
       '@ferretry/plugin-warden',

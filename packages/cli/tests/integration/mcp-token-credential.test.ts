@@ -66,6 +66,11 @@ async function withHome<T>(use: (home: string, adminTokenPath: string) => Promis
   const home = await mkdtemp(join(tmpdir(), 'fy-mcp-token-'));
   const gate = join(home, '.ferretry', 'state', 'gate');
   await mkdir(gate, { recursive: true });
+  // A real Ferretry 5 home carries the kernel's home.json; without it fy reads the folder as an older Ferretry's.
+  await writeFile(
+    join(home, '.ferretry', 'home.json'),
+    JSON.stringify({ format: 1, createdBy: 'test', createdAt: '2026-12-24T00:00:00.000Z' }),
+  );
   try {
     return await use(home, join(gate, 'admin-token'));
   } finally {

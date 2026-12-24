@@ -102,7 +102,7 @@ describe('the conversation report command', () => {
     const command = claudeConversationCommand();
     should(command).not.containEql(TOKEN);
     should(command).not.match(/curl[^|]*Authorization/u);
-    should(command).containEql('curl -K -');
+    should(command).containEql('curl --disable -K -');
     should(command).not.match(/\bjq\b|\bfy\b/u);
     // Stdin is read for a bounded window and never from a terminal, so the hook never waits on it.
     should(command).match(/dd bs=\d+ count=1/u);
@@ -118,7 +118,7 @@ describe('the report command', () => {
       const command = claudeSignalCommand(kind);
       should(command).not.containEql(TOKEN);
       should(command).not.match(/curl[^|]*Authorization/u);
-      should(command).containEql('curl -K -');
+      should(command).containEql('curl --disable -K -');
     }
   });
 });

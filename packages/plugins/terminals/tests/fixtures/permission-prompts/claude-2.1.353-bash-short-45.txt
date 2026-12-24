@@ -1,0 +1,28 @@
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /work/project
+
+
+❯ Read the file <turn file> now, then
+  carefully follow every instruction inside
+  it. This is your complete task for this
+  turn.
+
+● Bash(echo made-up-text >> notes.txt)
+  ⎿  Waiting…
+
+─────────────────────────────────────────────
+ Bash command
+ rig work
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ echo made-up-text >> notes.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Rule Bash(echo *) from command line
+ arguments overrides auto mode.
+ /permissions to let auto mode decide
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · esc to cancel

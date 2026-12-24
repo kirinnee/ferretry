@@ -49,7 +49,7 @@ on:
 
 env:
   # The ONE wrangler version the token-holding job installs (exact, never a range or a tag).
-  # scripts/validate/release-guards.sh holds that it is exact and equals pwa-pages.yaml's.
+  # scripts/validate/release-guards.sh holds that it is exact and equals the other token-holding workflows'.
   WRANGLER_VERSION: 4.93.0
   FEED_ORIGIN: https://ferretry-feed.pages.dev
 

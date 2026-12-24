@@ -38,6 +38,13 @@ describe('what marks a ferret', () => {
     ]);
   });
 
+  test('the key of its login changed: marked, in words that name the login; with no login there is nothing to name', () => {
+    expect(outdatedReasons(launched, same(), [], names, true)).toEqual([
+      { kind: 'login', words: 'the key of main changed' },
+    ]);
+    expect(outdatedReasons(launched, { model: 'opus' }, [], names, true)).toEqual([]);
+  });
+
   test('settings the person edits mark it; the fixed layer (Ferretry’s own tools and words) never does', () => {
     expect(outdatedReasons(launched, same(), ['fixed-layer'], names)).toEqual([]);
     expect(outdatedReasons(launched, same(), ['permission-mode', 'fixed-layer', 'hooks'], names)).toEqual([

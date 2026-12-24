@@ -7,7 +7,7 @@ import {
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
-import { harnessProgramOf } from '@ferretry/plugin-logins/contract';
+import { codexLoginProvider, harnessProgramOf } from '@ferretry/plugin-logins/contract';
 import { selectedComponents } from '@ferretry/plugin-runtimes/contract';
 import manifest from '../manifest.ts';
 import {
@@ -353,6 +353,22 @@ export default implementDaemon(manifest, {
         if (runtime === undefined) return 'typed';
         const views = await ctx.uses.runtimes.current()?.catalog();
         return views?.find(view => view.id === runtime || view.name === runtime)?.channel?.resolved ?? 'typed';
+      },
+      // A login's own model provider and key (a DeepSeek key made in the app): read from its template at every launch, the same builder
+      // its runtime's wrapper uses (`codexLoginProvider`). The login is the ferret's own, else the one of the runtime it runs on.
+      loginProvider: async (login, runtime) => {
+        const logins = ctx.uses.logins.current();
+        if (logins === undefined) return undefined;
+        const templates = await logins.environmentTemplates();
+        // Templates first: when no login has a Codex provider of its own (most machines), Runtimes is never asked.
+        if (!templates.some(template => codexLoginProvider(template) !== undefined)) return undefined;
+        let id = login;
+        if (id === undefined && runtime !== undefined) {
+          const views = await ctx.uses.runtimes.current()?.catalog();
+          id = views?.find(view => view.id === runtime || view.name === runtime)?.credential.id;
+        }
+        if (id === undefined) return undefined;
+        return codexLoginProvider(templates.find(template => template.id === id));
       },
       locate,
       probe,
