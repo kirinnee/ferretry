@@ -78,12 +78,40 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, ms 
   }
 }
 
+/**
+ * An MCP server file written onto the disk by hand waits for the owner (a hand edit of a program is held at the load), so the
+ * owner at the machine confirms it, by the path and the etag it reads; the test is about what happens after that.
+ */
+async function confirmProgram(started: StartedDaemon, path: string): Promise<void> {
+  const headers = {
+    authorization: `Bearer ${await started.adminToken()}`,
+    'x-ferretry-client': 'cli',
+    'content-type': 'application/json',
+  };
+  const confirmed = await until(
+    async () => {
+      const got = await fetch(`${started.url}/v1/config/file?path=${encodeURIComponent(path)}`, { headers });
+      if (!got.ok) return false;
+      const { etag } = (await got.json()) as { etag: string };
+      const answer = await fetch(`${started.url}/v1/config/confirm`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path, etag }),
+      });
+      return ((await answer.json()) as { confirmed?: boolean }).confirmed === true;
+    },
+    done => done,
+  );
+  expect(confirmed).toBe(true);
+}
+
 describe('MCP servers an owner wrote into config/ are visible with no config write', () => {
   test('on boot: the daemon publishes the runtimes from the files, so the machine inventory lists the server', async () => {
     daemon = await startDaemon({ name: 'A', daemon: registry } as never, {
       version: '5.0.0',
       seed: async home => await write(home, OWNER_CONFIG),
     });
+    await confirmProgram(daemon, 'mcp/acme.yaml');
 
     // The once-after-start publish is a job: it finishes a moment after the listener is up.
     const listed = await until(
@@ -99,6 +127,7 @@ describe('MCP servers an owner wrote into config/ are visible with no config wri
     expect(namesOf(await inventory(daemon))).not.toContain('acme');
 
     await write(daemon.home, OWNER_CONFIG);
+    await confirmProgram(daemon, 'mcp/acme.yaml');
 
     const listed = await until(
       async () => await inventory(daemon as StartedDaemon),
@@ -124,6 +153,7 @@ describe('a component file an owner adds late still wakes the publication (v4 re
 
     // No runtime, profile or login file is touched: the one missing component arrives.
     await write(daemon.home, { 'mcp/acme.yaml': acme });
+    await confirmProgram(daemon, 'mcp/acme.yaml');
 
     const listed = await until(
       async () => await inventory(daemon as StartedDaemon),

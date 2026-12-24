@@ -1202,7 +1202,7 @@ kernel's own masking (`credential-words`) before anyone reads them; words it wil
 file. A held edit says what will start: the command and its arguments, an address's scheme and host only, the NAMES of the
 environment variables set (never a value), the hook's event and command, and where it applies; the Request names the file. A held
 removal or edit leaves the last approved version in effect, so a launch (new ferret, restart, revive) still carries the guard.
-Files already there stay in effect: a file is judged against its accepted record, so nothing old is held at an update. What else in a ferret's reach can start a program and is **not** held, each a declared GAP, is listed below.
+Files already there stay in effect: a file is judged against its accepted record, so nothing old is held at an update. **A new or changed MCP or hook file written onto the disk by hand waits for the owner**, because the disk cannot say who wrote it: confirm it with `fy config confirm <file>` at the machine or in the app (a ferret's own shell is the same write, and that is the point). Every way the daemon itself writes these two folders (the app and `fy` pages, an import, a catalogue or registry install, the first set-up, a copy to another account) goes through the daemon as the person's act, so none of them waits; nothing in an update, a backup or a machine move writes them on the disk. What else in a ferret's reach can start a program and is **not** held, each a declared GAP, is listed below.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
 only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.
