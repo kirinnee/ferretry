@@ -247,6 +247,8 @@ export interface BoardChat {
   readonly agents: boolean;
   /** The daemons say who asked for a task: the toggle is offered only then. */
   readonly splitsAgents: boolean;
+  /** The read was refused because another version of Ferretry wrote the file: the tab says that instead of "try again". */
+  readonly newerFile?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------

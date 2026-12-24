@@ -29,7 +29,7 @@ export interface HeldRequest {
   readonly view: JsonValue;
 }
 
-const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use' | 'other'>> = {
+const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use'>> = {
   read: 'read',
   search: 'read',
   edit: 'edit',
@@ -76,7 +76,9 @@ export function holdRequest(
     id: requestId,
     harness,
     tool: mask(title) || 'tool call',
-    action: ACTIONS[toolCall.kind ?? 'other'] ?? 'other',
+    // A kind this list has no word for is a tool USE, shown with its whole input: `other` is for a screen nobody could read, and it
+    // can only be denied at the terminal, which an ACP ferret has not got.
+    action: ACTIONS[toolCall.kind ?? 'other'] ?? 'use',
     ...(what === undefined ? {} : { what }),
     question: bounded(`Allow ${mask(title)}?`, 300),
     options: choices.map((choice, index) => ({

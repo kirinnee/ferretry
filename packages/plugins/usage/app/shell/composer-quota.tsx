@@ -24,7 +24,8 @@ const quotaTone = (value: number, atLimit: boolean): string => {
 };
 
 export const composerQuotaSpoken = (quota?: Quota | null): string => {
-  if (quota?.authOk === false) return 'Account usage unavailable: this wrapper needs logging in.';
+  if (quota?.authOk === false)
+    return 'Usage is not known: this ferret’s login needs you. Open it under Settings › Machines › Logins.';
   const five = quota?.fiveHourPercent;
   const week = quota?.weeklyPercent;
   const limit = quota?.atLimit === true ? ' Account is at limit; work is blocked until the window resets.' : '';
@@ -74,7 +75,7 @@ export function ComposerQuota({ quota, pending = false }: ComposerQuotaProps) {
       <span className="sr-only">{spoken}</span>
       {authFailed ? (
         <span aria-hidden="true" className="fy-quota-warning">
-          quota auth!
+          login needs you
         </span>
       ) : windows.length === 0 ? (
         atLimit || money !== null ? (

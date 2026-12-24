@@ -54,6 +54,7 @@ import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
 import { MissingKeyForms } from './missing-key-form.tsx';
 import { LoginSignIn } from './login-sign-in.tsx';
+import { OldKeyFerrets } from './old-key-ferrets.tsx';
 import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
 
@@ -333,6 +334,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
             reload={reload}
           />
         )}
+        {login.environment === undefined ? null : <OldKeyFerrets login={login} client={client} />}
         <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
       </div>
 

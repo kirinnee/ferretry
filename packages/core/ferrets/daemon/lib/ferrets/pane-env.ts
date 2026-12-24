@@ -29,6 +29,16 @@ const FOLDER = /^\/[^:\p{Cc}]*$/u;
 const SYSTEM_PATH = '/usr/local/bin:/usr/bin:/bin';
 
 /**
+ * What an `env` or `shell` part sets before the launch's own names. A development shell brings TOOLS, and its variables come from
+ * whatever the project exports, so none of its `FY_*` names is taken: one could name another home or another daemon.
+ */
+export function partEnvironment(part: LaunchPart): Readonly<Record<string, string>> {
+  if (part.kind === 'env') return part.env;
+  if (part.kind !== 'shell') return {};
+  return Object.fromEntries(Object.entries(part.env).filter(([name]) => !name.startsWith('FY_')));
+}
+
+/**
  * The `PATH` of a pane that enters a project shell: the shell's folders FIRST (its tools win, on purpose), then the
  * `PATH` the pane would have had without the shell (its login's, else the daemon's, else the system folders), so `fy` and
  * the programs the launch itself needs are still found. Each folder once, in the place it first appears; an empty entry

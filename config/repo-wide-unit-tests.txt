@@ -64,6 +64,7 @@ packages/core/gate/tests/unit/daemon/usage-insights-caller.test.ts
 packages/core/gate/tests/unit/daemon/warden-routes-caller.test.ts
 packages/core/gate/tests/unit/daemon/watch-routes-admission.test.ts
 packages/core/kernel/tests/unit/host-config/agent-held-programs.test.ts
+packages/core/kernel/tests/unit/contract/hosted-app-accepted.test.ts
 packages/core/kernel/tests/unit/host-config/agent-reach-table.test.ts
 packages/core/kernel/tests/unit/host-config/program-hold-after-update.test.ts
 packages/core/kernel/tests/unit/host/launch-guard.test.ts
@@ -87,6 +88,7 @@ packages/plugins/git-accounts/tests/unit/gh-shim-security.test.ts
 packages/plugins/git-accounts/tests/unit/run-folder-turns.test.ts
 packages/plugins/layouts/tests/unit/default-side-panels.test.ts
 packages/plugins/mcp/tests/unit/adopt/host-port.test.ts
+packages/plugins/onboarding/tests/unit/app/closing-rows-real-pages.test.tsx
 packages/plugins/runtimes/tests/unit/daemon/composed-daemon.test.ts
 packages/plugins/runtimes/tests/unit/daemon/masking-walk.test.ts
 packages/plugins/runtimes/tests/unit/daemon/setup-service.test.ts

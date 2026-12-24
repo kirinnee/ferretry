@@ -7,7 +7,7 @@
  */
 
 import { type StepUpAct, type StepUpRefusal, stepUpRefusalCode } from '@ferretry/core-gate/contract';
-import { HOSTED_APP_ORIGIN, type PasskeyView } from '../../contract/index.ts';
+import { HOSTED_APP_ORIGIN, servedAddressWords, type PasskeyView } from '../../contract/index.ts';
 import { type DaemonConnection, FyHttpError } from '../shell-grants.ts';
 import {
   assertPasskey,
@@ -162,7 +162,7 @@ export const describeStepUpFailure =
     if (refusalWith(reason, 'no-passkey') || refusalWith(reason, 'registration-closed'))
       return passkeySentence('no-passkey', origin);
     if (refusalWith(reason, 'origin-not-allowed'))
-      return `This machine serves only the hosted copy of the app, at ${HOSTED_APP_ORIGIN}, and this one is at ${origin}. Open Ferretry at ${HOSTED_APP_ORIGIN}.`;
+      return `This machine serves only the hosted copy of the app, at ${servedAddressWords()}, and this one is at ${origin}. Open Ferretry at ${HOSTED_APP_ORIGIN}.`;
     if (refusalWith(reason, 'not-verified')) return 'That passkey confirmation did not check out. Try again.';
     return reason instanceof Error ? reason.message : 'The passkey confirmation did not finish. Try again.';
   };

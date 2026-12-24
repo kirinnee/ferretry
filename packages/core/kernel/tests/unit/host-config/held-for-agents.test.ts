@@ -304,6 +304,8 @@ describe('a value after a credential word is hidden, and only a plain key is hid
   // dominik: a blank or a line break after = sets nothing and RUNS the next word; a flag's next word may be a package; a character a card cannot show.
   const SHELL_TRICKS = [
     'TOKEN= poweroff',
+    'export TOKEN= poweroff',
+    'TOKEN=\\\npoweroff',
     'API_KEY= poweroff now',
     'TOKEN=\npoweroff',
     'npx -y --token evil-package',

@@ -38,6 +38,7 @@ function terminal(isTTY = true) {
   });
   return {
     prompt,
+    input,
     events,
     written,
     listeners,
@@ -61,6 +62,25 @@ describe('the hidden prompt', () => {
     expect(t.written.join('')).not.toContain(SECRET);
     expect(t.listeners.size).toBe(0);
     expect(t.interrupts.size).toBe(0);
+  });
+
+  it('asks only once the echo is off and it listens, so a line pasted at the question is never shown', async () => {
+    const t = terminal();
+    let atQuestion: readonly string[] = [];
+    let listening = 0;
+    const asked = createHiddenPrompt({
+      input: t.input,
+      write: text => {
+        if (text !== QUESTION) return;
+        atQuestion = [...t.events];
+        listening = t.listeners.size;
+        t.type(`${SECRET}\r`);
+      },
+      onInterrupt: () => () => undefined,
+    })(QUESTION);
+    expect(await asked).toBe(SECRET);
+    expect(atQuestion).toEqual(['raw:true', 'resume']);
+    expect(listening).toBe(1);
   });
 
   it('reads a value that arrives in pieces, as bytes, and a pasted line with its ending in one chunk', async () => {
