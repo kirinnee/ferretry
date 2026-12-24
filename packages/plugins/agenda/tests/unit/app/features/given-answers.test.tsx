@@ -92,3 +92,34 @@ describe('which answer counts, on a closed form', () => {
     expect(given(await load(round('open', { region: 'EU' }), 'answered'))).toEqual([]);
   });
 });
+
+describe('which answer counts: words, never ids', () => {
+  it('shows the option LABEL when the machine kept the option id; an empty list says nothing', async () => {
+    const fields = [
+      {
+        id: 'region',
+        type: 'one',
+        label: 'Which region?',
+        options: [
+          { id: 'eu', label: 'Europe' },
+          { id: 'us', label: 'America' },
+        ],
+      },
+      {
+        id: 'alerts',
+        type: 'many',
+        label: 'Which alerts?',
+        options: [
+          { id: 'p', label: 'Page' },
+          { id: 'm', label: 'Mail' },
+        ],
+      },
+      { id: 'note', type: 'text', label: 'Anything else?' },
+    ];
+    const agenda = round('answered', { region: 'eu', alerts: ['p', 'm'], note: '' });
+    (agenda.agenda.rounds[0] as { action: { fields: unknown } }).action.fields = fields;
+    (agenda as { action: { fields: unknown } }).action.fields = fields;
+    const root = await load(agenda, 'answered');
+    expect(given(root)).toEqual(['Which region?You answered: Europe', 'Which alerts?You answered: Page, Mail']);
+  });
+});

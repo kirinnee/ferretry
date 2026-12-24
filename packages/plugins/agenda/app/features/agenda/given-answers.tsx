@@ -7,10 +7,18 @@ import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { takenOf } from './unsent-words.tsx';
 import './given-answers.css';
 
-const wordsOf = (value: unknown): string | undefined => {
-  if (typeof value === 'string') return value.trim() === '' ? undefined : value.trim();
+/** What the machine took, in words: the option's LABEL even if the machine kept its id; nothing for an empty answer. */
+const wordsOf = (
+  value: unknown,
+  options: readonly { readonly id?: unknown; readonly label?: unknown }[],
+): string | undefined => {
+  const named = (each: unknown): string => {
+    const hit = options.find(option => option.id === each);
+    return typeof hit?.label === 'string' ? hit.label : String(each);
+  };
+  if (typeof value === 'string') return value.trim() === '' ? undefined : named(value.trim());
   if (Array.isArray(value)) {
-    const joined = value.map(String).join(', ');
+    const joined = value.map(named).join(', ');
     return joined === '' ? undefined : joined;
   }
   return undefined;
@@ -20,7 +28,7 @@ export function GivenAnswers({ round }: { readonly round: AgendaRound }) {
   if (round.action.type !== 'form') return null;
   const taken = takenOf(round);
   const lines = round.action.fields.flatMap(field => {
-    const answer = wordsOf(taken[field.id]);
+    const answer = wordsOf(taken[field.id], 'options' in field && Array.isArray(field.options) ? field.options : []);
     return answer === undefined ? [] : [{ id: field.id, label: field.label, answer }];
   });
   if (lines.length === 0) return null;

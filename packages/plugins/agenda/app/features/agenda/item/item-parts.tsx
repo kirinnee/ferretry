@@ -196,7 +196,7 @@ export function ItemParts(props: ItemPartsProps) {
             {partShown(page, 'need') && page.need !== undefined ? (
               <AskSection
                 docKey={`agenda:${read.id}:need`}
-                label="What I need from you"
+                label={open ? 'What I need from you' : 'What I needed from you'}
                 onAsk={onAsk}
                 part="need"
                 text={page.need}
