@@ -61,3 +61,5 @@
 6.5	packages/plugins/runtimes/tests/sit/many-starts-at-once.sit.test.ts
 # approve-soon-after-restart (4687): no row until now. 27.5 s = its 4 cases alone on a test server (train E head 69a56c99f9, Dec 24); peak memory alone 757 MiB, one real daemon (startFreshDaemon), so not a sit-heavy file. The first GitHub round replaces it.
 27.5	packages/plugins/runtimes/tests/sit/approve-soon-after-restart.sit.test.ts
+# shell-lock-after-edit (PR 2a, the lock-maker): no row until now. 16.9 s = the file alone on a test server, 2 cases, mean of three green runs (16.9, 16.2, 17.6 s; base 8acef25ed8, Dec 24); one real daemon (startFreshDaemon), so not a sit-heavy file. The first GitHub round replaces it.
+16.9	packages/plugins/runtimes/tests/sit/shell-lock-after-edit.sit.test.ts

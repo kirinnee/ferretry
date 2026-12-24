@@ -1,0 +1,89 @@
+import { describe, expect, test } from 'bun:test';
+import type { Instant } from '@ferretry/std';
+import { behindSentence, healsByItself, lockBehind, momentWords } from '../../daemon/lib/lock-lag.ts';
+import type { ShellItem, ShellLock } from '../../contract/index.ts';
+import { HASH_A, HASH_B, REV_A, REV_B } from './support.ts';
+
+const nixpkgs = { rev: REV_A, narHash: HASH_A };
+const packagesLock = (packages: string[], pkgs = nixpkgs, floating = false): ShellLock =>
+  ({
+    format: 1,
+    name: 'web',
+    source: { kind: 'packages', packages, nixpkgs: pkgs },
+    resolvedAt: '2026-12-23T17:12:00.000Z' as Instant,
+    floating,
+  }) as ShellLock;
+const flakeLock = (ref: string, rev = REV_A, floating = false): ShellLock =>
+  ({
+    format: 1,
+    name: 'web',
+    source: { kind: 'flake', ref, rev, narHash: HASH_A },
+    resolvedAt: '2026-12-23T17:12:00.000Z' as Instant,
+    floating,
+  }) as ShellLock;
+const item = (rest: Partial<ShellItem>): ShellItem => ({ floating: false, ...rest }) as ShellItem;
+
+describe('a lock that is behind its file, judged without the network', () => {
+  test('a package list: another list is behind, the same list in another order is not', () => {
+    expect(lockBehind(item({ packages: ['hello', 'jq'], nixpkgs }), packagesLock(['hello']))).toBe(true);
+    expect(lockBehind(item({ packages: ['jq', 'hello'], nixpkgs }), packagesLock(['hello', 'jq']))).toBe(false);
+    expect(lockBehind(item({ packages: ['hello'], nixpkgs }), packagesLock(['hello']))).toBe(false);
+  });
+
+  test('the nixpkgs counts only when the item names one', () => {
+    const other = { rev: REV_B, narHash: HASH_B };
+    expect(lockBehind(item({ packages: ['hello'], nixpkgs: other }), packagesLock(['hello']))).toBe(true);
+    expect(
+      lockBehind(item({ packages: ['hello'], nixpkgs: { rev: REV_A, narHash: HASH_B } }), packagesLock(['hello'])),
+    ).toBe(true);
+    expect(lockBehind(item({ packages: ['hello'] }), packagesLock(['hello'], other))).toBe(false);
+  });
+
+  test('a package list against a flake lock (or the other way) is behind, and so is another floating flag', () => {
+    expect(lockBehind(item({ packages: ['hello'], nixpkgs }), flakeLock('github:me/shells'))).toBe(true);
+    expect(lockBehind(item({ flake: `github:me/shells/${REV_A}#web` }), packagesLock(['hello']))).toBe(true);
+    expect(lockBehind(item({ packages: ['hello'], nixpkgs, floating: true }), packagesLock(['hello']))).toBe(true);
+  });
+
+  test('a flake: the same address, attribute and pinned revision is not behind, however nix spelled its url', () => {
+    const ref = `github:me/shells/${REV_A}?narHash=sha256-x#web`;
+    expect(lockBehind(item({ flake: `github:me/shells/${REV_A}#web` }), flakeLock(ref))).toBe(false);
+    expect(lockBehind(item({ flake: `github:me/shells?rev=${REV_A}#web` }), flakeLock(ref))).toBe(false);
+  });
+
+  test('a flake: another attribute, another address or another pinned revision is behind', () => {
+    const ref = `github:me/shells/${REV_A}?narHash=sha256-x#web`;
+    expect(lockBehind(item({ flake: `github:me/shells/${REV_A}#db` }), flakeLock(ref))).toBe(true);
+    expect(lockBehind(item({ flake: `github:me/other/${REV_A}#web` }), flakeLock(ref))).toBe(true);
+    expect(lockBehind(item({ flake: `github:me/shells/${REV_B}#web` }), flakeLock(ref))).toBe(true);
+    expect(lockBehind(item({ flake: `github:me/shells?rev=${REV_B}#web` }), flakeLock(ref))).toBe(true);
+  });
+
+  test('a floating flake whose address is the same is NEVER behind here: its moves stay with relock', () => {
+    const ref = `github:me/shells/${REV_B}?narHash=sha256-y#web`;
+    expect(lockBehind(item({ flake: 'github:me/shells#web', floating: true }), flakeLock(ref, REV_B, true))).toBe(
+      false,
+    );
+    expect(lockBehind(item({ flake: 'github:me/shells', floating: true }), flakeLock(ref, REV_B, true))).toBe(true);
+  });
+});
+
+describe('what a start says while its lock is behind', () => {
+  const lock = packagesLock(['hello']);
+  test('names the shell, the moment of the last good version with its zone, and a reason from our own list', () => {
+    expect(momentWords(lock.resolvedAt, 'UTC')).toBe('Dec 23, 2026, 5:12 PM UTC');
+    expect(momentWords(lock.resolvedAt, 'America/Los_Angeles')).toBe('Dec 23, 2026, 9:12 AM PST');
+    expect(momentWords(lock.resolvedAt)).toContain('2026');
+    expect(behindSentence('web', lock, 'not-made', 'fy', 'UTC')).toBe(
+      'The shell "web" starts with its version of Dec 23, 2026, 5:12 PM UTC; the newer one is not ready: it has not been made yet.',
+    );
+    expect(behindSentence('web', lock, 'waits-for-you', 'fy', 'UTC')).toContain('run `fy shell relock web`');
+    expect(behindSentence('web', lock, 'no-nix', 'fy', 'UTC')).toContain('nix is not installed');
+    expect(behindSentence('web', lock, 'failed', 'fy', 'UTC')).toContain('tried again');
+  });
+
+  test('only a reason that can heal by itself is tried again', () => {
+    expect(['not-made', 'failed'].map(reason => healsByItself(reason as 'failed'))).toEqual([true, true]);
+    expect(['waits-for-you', 'no-nix'].map(reason => healsByItself(reason as 'no-nix'))).toEqual([false, false]);
+  });
+});
