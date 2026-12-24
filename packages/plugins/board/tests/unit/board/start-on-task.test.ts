@@ -5,6 +5,7 @@ import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import {
   BoardError,
   TaskStartRefused,
+  sessionTitleOf,
   startOnTask,
   startOnTaskBrief,
   type NewFerretOnTask,
@@ -674,5 +675,36 @@ describe('the brief of a ferret started on a card', () => {
     should(brief).not.containEql('Why it exists:');
     should(brief).not.containEql('How to test:');
     should(brief).not.containEql('Status:');
+  });
+});
+
+describe('sessionTitleOf', () => {
+  it('should keep a title that fits as it is', () => {
+    should(sessionTitleOf('Badge colour 🚀 页面')).equal('Badge colour 🚀 页面');
+  });
+
+  it('should count UTF-16 units like the schema, never cutting through the middle of an emoji', () => {
+    // 119 letters then an emoji (two units): the emoji does not fit, so it is left out whole.
+    should(sessionTitleOf(`${'a'.repeat(119)}🚀 more`)).equal('a'.repeat(119));
+    // 70 emoji are 140 units: 60 of them fit.
+    const cut = sessionTitleOf('🚀'.repeat(70)) ?? '';
+    should(cut.length).equal(120);
+    should(Array.from(cut)).have.length(60);
+  });
+
+  it('should keep a family emoji or a flag whole at the edge of the cut', () => {
+    const family = '👨‍👩‍👧‍👦';
+    should(sessionTitleOf(`${'a'.repeat(110)}${family}${family}`)).equal(`${'a'.repeat(110)}${family}`);
+    const flag = '🇯🇵';
+    should(sessionTitleOf(`${'a'.repeat(119)}${flag}`)).equal('a'.repeat(119));
+  });
+
+  it('should trim what the cut leaves behind', () => {
+    should(sessionTitleOf(`${'a'.repeat(119)} tail`)).equal('a'.repeat(119));
+  });
+
+  it('should give no title when nothing is left', () => {
+    should(sessionTitleOf('   ')).equal(undefined);
+    should(sessionTitleOf('')).equal(undefined);
   });
 });

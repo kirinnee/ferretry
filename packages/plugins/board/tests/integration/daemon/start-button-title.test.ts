@@ -9,6 +9,7 @@ import { FakeHarness, FakeRunner, ferretId, T0 } from '@ferretry/core-ferrets/co
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { sessionTitleOf } from '../../../daemon/lib/board/start-on-task.ts';
 import { as, boot, makeTask } from './harness.ts';
 
 /**
@@ -45,14 +46,14 @@ const fakePlugin = (id: string, hook: typeof Harnesses | typeof Runners, key: st
     } as never),
     { build: () => ({ hooks: { [`${key === 'claude-code' ? 'harnesses' : 'runners'}:${key}`]: value } }) } as never,
   );
-const unusedVault = new Proxy(
-  {},
-  {
-    get: (_target, name) => {
-      throw new Error(`the vault must not be used (${String(name)})`);
-    },
-  },
-);
+/**
+ * The one thing the Vault does for a launch: an environment with no secrets in it. A start asks for nothing else of it, and the
+ * board package does not depend on the Vault's own fake.
+ */
+const standInVault = {
+  childEnvironment: async () => ({ ok: true, value: Object.freeze({ names: [], toJSON: () => ({ names: [] }) }) }),
+  stillAdmitted: async () => undefined,
+} as never;
 
 let world: Awaited<ReturnType<typeof setup>> | undefined;
 
@@ -60,13 +61,15 @@ async function setup() {
   const projects = fakeProjects({ folders: [FOLDER] } as never);
   const booted = await boot({
     uses: { projects, conversation: fakeConversation() },
+    // The folder is a real directory the project is filed under: the start launches there.
+    directories: { [FOLDER]: FOLDER },
     realFerrets: {
       plugins: [
         ferrets,
         fakePlugin('claude-code', Harnesses, 'claude-code', new FakeHarness()),
         fakePlugin('terminals', Runners, 'tmux', new FakeRunner()),
       ] as never,
-      fakes: { gate: new FakeGate(), vault: unusedVault },
+      fakes: { gate: new FakeGate(), vault: standInVault },
     },
   });
   booted.host.state('ferrets').plant(FerretFiles, JSON.stringify(gone), gone.id);
@@ -114,6 +117,8 @@ const TITLES: readonly (readonly [string, string])[] = [
   ['Chinese', '修复徽章颜色'],
   ['a colon, quotes and &', `Fix: "badge" & 'footer'`],
   ['signs only', '!!! ???'],
+  ['a long word and an emoji past the cut', `${'a'.repeat(119)}🚀tail`],
+  ['70 emoji', '🚀'.repeat(70)],
   ['200 characters', Array.from({ length: 5 }, (_, index) => `${'abcdefghij'.repeat(4)}${String(index)}`).join(' ')],
 ];
 
@@ -128,7 +133,7 @@ describe('his Start on a task', () => {
       expect(held).toBeDefined();
       // The ferret has its normal name (a callsign), not the sentence.
       expect(held).toMatch(/^[a-z][a-z0-9-]*$/u);
-      expect(ferret?.body).toContain(Array.from(title).slice(0, 119).join(''));
+      expect(ferret?.body).toContain(sessionTitleOf(title) as string);
     });
   }
 
@@ -141,6 +146,18 @@ describe('his Start on a task', () => {
     expect(one.held).toBeDefined();
     expect(two.held).toBeDefined();
     expect(one.held).not.toBe(two.held);
+  });
+
+  test('the ferret and its title are still there after the daemon restarts', async () => {
+    const { held, ferret } = await startedOn('Badge colour 🚲 page');
+    expect(held).toBeDefined();
+    expect(ferret?.body).toContain('Badge colour 🚲 page');
+
+    world = { ...world!, host: await world!.host.restart() };
+    const again = await world.host.request('GET', `/v1/ferrets/${held}`, { headers: as('owner') });
+
+    expect(again.status).toBe(200);
+    expect(again.body).toContain('Badge colour 🚲 page');
   });
 
   test('his Start pressed twice holds ONE ferret, not two', async () => {

@@ -39,6 +39,24 @@ import { mergeTargetBrief, type StackedOn } from '../work/stack.ts';
 import { BoardError } from './errors.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 
+/** The most a session's title holds: `FerretTitleSchema` counts `.length` (UTF-16 units), not signs. */
+const TITLE_UNITS = 120;
+
+/**
+ * The task's title as a session title: cut after whole characters (graphemes) until it is at most {@link TITLE_UNITS} units long
+ * (never through the middle of an emoji), then trimmed. `undefined` when nothing is left: the session then has no title.
+ */
+export function sessionTitleOf(title: string): string | undefined {
+  let kept = '';
+  // Whole visible characters (a family emoji or a flag is several signs joined, and stays whole or goes whole).
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(title)) {
+    if (kept.length + segment.length > TITLE_UNITS) break;
+    kept += segment;
+  }
+  const trimmed = kept.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
 /** What a new ferret on a task is started with: all of it the daemon's decision, none of it the client's. */
 export interface NewFerretOnTask {
   readonly card: TaskView;
