@@ -414,7 +414,12 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   /** Every etag this service makes or compares: keyed, so no reader can test a guess at a hidden value (`./etag.ts`). */
   const digest = configEtagger(options.etagKey ?? ephemeralConfigEtagKey());
   /** The write-set intent record's own port (the kernel's state folder): only this service reads or writes it. */
-  const journalState: StatePort = createStatePort({ home, pluginId: 'kernel', files: [configWriteSetFile, programHoldFile], fs });
+  const journalState: StatePort = createStatePort({
+    home,
+    pluginId: 'kernel',
+    files: [configWriteSetFile, programHoldFile],
+    fs,
+  });
   /** Said once per damaged record, not on every load. */
   let journalDamageSaid = false;
 
@@ -561,10 +566,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const lostRecordSaid = new Set<string>();
   const readAdopted = async (): Promise<{ readonly marked: ReadonlySet<string>; readonly readable: boolean }> => {
     const read = await journalState.read(programHoldFile);
-    if (!read.ok) {
+    // A damaged file reads as absent (its policy is the narrower reading), which must NOT look like "never adopted": the port's
+    // own damage list is what tells them apart.
+    const damage = journalState.damaged().find(found => found.file.endsWith('program-hold.json'));
+    if (!read.ok || damage !== undefined) {
       if (!holdDamageSaid)
         log.warn(
-          `config: the record of the first start with the hold on programs cannot be read (${read.error.reason}), so nothing is taken as already in use and every program with no accepted record waits for the owner`,
+          `config: the record of the first start with the hold on programs cannot be read (${read.ok ? (damage?.reason ?? 'damaged') : read.error.reason}), so nothing is taken as already in use and every program with no accepted record waits for the owner`,
         );
       holdDamageSaid = true;
       return { marked: new Set(), readable: false };
@@ -800,7 +808,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         disk.kind === 'text' &&
         evaluated.state === 'pending'
       )
-        unrecorded.set(claimOf(slot.declaration.def), [...(unrecorded.get(claimOf(slot.declaration.def)) ?? []), slot.path]);
+        unrecorded.set(claimOf(slot.declaration.def), [
+          ...(unrecorded.get(claimOf(slot.declaration.def)) ?? []),
+          slot.path,
+        ]);
       // Compared with this plugin's own record, so another plugin's record is never removed by a load that accepts nothing.
       if (JSON.stringify(evaluated.accepted) !== JSON.stringify(mine))
         await writeAccepted(plugin, slot.path, evaluated.accepted);
