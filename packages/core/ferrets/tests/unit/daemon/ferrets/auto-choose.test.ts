@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
 import {
+  AGENT_ORIGIN,
   PERSON_ORIGIN,
   RUNTIME_START_DEADLINE_MS,
   type RuntimeStartResolution,
@@ -19,6 +20,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
+import { additivesFixture } from './additives-fixture.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
@@ -278,8 +280,19 @@ describe('a start that asked Ferretry to choose', () => {
     expect(f.decided.map(row => row.runtime)).toEqual(['rt-b']);
   });
 
-  test('a start that waits in the line keeps the choice by name, so releasing it can never choose again or use the default', async () => {
-    const f = fixture(chooses('rt-a', { alternatives: [alt('rt-b', 'model-y')] }));
+  test('an agent’s start that waits in the line keeps the choice by name, so releasing it can never choose again or use the default', async () => {
+    // A person's start is never held; a ferret's is, so this is the line a busy computer sends a helper to.
+    const f = additivesFixture({ state: 'working' });
+    f.ports.stateHomeHolding = async () => undefined;
+    const kid = ferretId('kid1');
+    f.ports.newId = () => kid;
+    f.ports.newName = () => 'kid1';
+    f.ports.runtimeStart = resolve;
+    const asked: StartChooseInput[] = [];
+    f.ports.chooseStart = async input => {
+      asked.push(input);
+      return await chooses('rt-a', { alternatives: [alt('rt-b', 'model-y')] })(input);
+    };
     f.ports.machineHold = () => ({ reason: 'memory', holdStarts: true, shedOptional: true });
     const files = new Map<string, unknown>();
     const line = new StartLine({
@@ -294,9 +307,12 @@ describe('a start that asked Ferretry to choose', () => {
       now: () => T0,
     });
     f.service.bindStartLine(line);
-    const started = await f.service.start(request(), PERSON_ORIGIN);
+    const started = await f.service.start(
+      { folder: '/work', by: 'ferret', parent: ferretId('fern'), options: { auto: true } },
+      AGENT_ORIGIN,
+    );
     expect(started.ok).toBe(true);
-    expect(f.harness.launched).toEqual([]);
+    expect(f.runner.starts).toBe(0);
     expect(line.size()).toBe(1);
     const kept = JSON.stringify([...files.values()]);
     expect(kept).toContain('"runtime":"rt-a"');
@@ -304,7 +320,7 @@ describe('a start that asked Ferretry to choose', () => {
     expect(kept).not.toContain('"auto"');
     expect(kept).not.toContain('rt-default');
     // Asked once for the choice: waiting in the line is not a reason to ask again.
-    expect(f.asked).toHaveLength(1);
+    expect(asked).toHaveLength(1);
   });
 
   test('a limited helper is refused once, with the sentence a named start gets, and nothing is written', async () => {
@@ -318,6 +334,20 @@ describe('a start that asked Ferretry to choose', () => {
     if (!viaAuto.ok && !named.ok) expect(viaAuto.error.reason).toBe(named.error.reason);
     expect(f.registry.list()).toEqual([]);
     expect(f.harness.launched).toEqual([]);
+  });
+
+  test('a model the runtime does not offer tries the NEXT named model, and the notice says what was skipped and why', async () => {
+    const f = fixture(chooses('rt-a', { alternatives: [{ ...alt('rt-b', 'model-y') }] }));
+    f.ports.modelRefusal = async (_runtime, model) => (model === 'model-x' ? 'model-x is not offered here' : undefined);
+    const started = await f.service.start(request(), PERSON_ORIGIN);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    expect(f.registry.list()).toHaveLength(1);
+    expect(f.registry.get(started.value)?.runtime).toBe('rt-b');
+    expect(f.registry.detailsOf(started.value)?.options).toMatchObject({ model: 'model-y' });
+    const notice = f.registry.detailsOf(started.value)?.notice ?? '';
+    expect(notice).toContain('Skipped:');
+    expect(notice).toContain('model-x is not offered here');
   });
 
   test('a thrown or late check in the runtime step ends the start; the next named model is not tried', async () => {

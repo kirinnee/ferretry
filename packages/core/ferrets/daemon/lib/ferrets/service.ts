@@ -1316,8 +1316,10 @@ export class FerretsService
     let chosenWhy: string | undefined;
     let resolved: Result<RuntimeAccount | undefined, StartFailure> | undefined;
     let asked: string | undefined;
-    const ended = { value: false };
     for (const [index, pick] of picks.value.entries()) {
+      // One fresh value per try: it says whether Runtimes' own check ended THIS try, never an earlier one.
+      const ended = { value: false };
+      let unoffered = false;
       request = pick.request;
       const fallback = await this.defaultRuntimeFor(request);
       if (!fallback.ok) return fallback;
@@ -1336,14 +1338,17 @@ export class FerretsService
       let refusal: StartFailure | undefined = tried.ok ? undefined : tried.error;
       if (tried.ok) {
         const unserved = await this.ports.modelRefusal?.(tried.value?.runtime ?? asked, request.options?.model);
-        if (unserved !== undefined) refusal = { code: 'unservable_model', reason: unserved };
+        if (unserved !== undefined) {
+          refusal = { code: 'unservable_model', reason: unserved };
+          unoffered = true;
+        }
       }
       if (refusal === undefined) {
         resolved = tried;
         chosenWhy = skipped.length === 0 ? pick.why : `${pick.why ?? ''} Skipped: ${skipped.join('; ')}.`.trim();
         break;
       }
-      if (picks.value.length === 1 || ended.value) return err(refusal);
+      if (picks.value.length === 1 || (ended.value && !unoffered)) return err(refusal);
       skipped.push(`${request.options?.model ?? asked} on ${asked}: ${refusal.reason}`);
       if (index === picks.value.length - 1)
         return failed(
@@ -1351,6 +1356,7 @@ export class FerretsService
           `fy new --auto tried every model the routing prompt names and none could start, so nothing was started: ${skipped.join('; ')}. Run \`fy recommend\` to see every model with its start command, or name a runtime with --runtime <name>.`,
         );
     }
+    // Only reachable with no candidate at all (a chooser that answered nothing): the same plain refusal as no chooser.
     if (resolved === undefined || !resolved.ok) return failed('refused', AUTO_NO_CHOOSER);
     const runtimeName = resolved.value?.runtime ?? asked;
     request = withRuntimeModel(request, resolved.value?.model);
