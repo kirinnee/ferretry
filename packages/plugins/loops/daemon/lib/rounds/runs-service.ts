@@ -74,7 +74,7 @@ export class RunsService {
     const standing = await this.deps.ferrets.leadStanding(lead);
     if (standing === 'unknown')
       throw new ApiError(503, 'the daemon is still loading its ferrets: try again in a few seconds', 'unavailable');
-    if (standing === 'gone') throw new ApiError(422, `the lead ${lead} does not exist`, 'invalid');
+    if (standing === 'gone') throw new ApiError(422, `the lead \`${lead}\` does not exist`, 'invalid');
     if (facts.kind !== 'make')
       throw new ApiError(
         422,
@@ -117,7 +117,7 @@ export class RunsService {
     }
     const row = await this.deps.runs.get(task);
     if (!started && row?.state === 'active' && row.lead !== lead)
-      throw new ApiError(409, `${task} is already on rounds under ${row.lead}`, 'conflict');
+      throw new ApiError(409, `${task} is already on rounds under \`${row.lead}\``, 'conflict');
     if (row === undefined) throw new ApiError(500, `${task}'s run was not stored`, 'internal');
     this.deps.kick();
     return row;
@@ -148,7 +148,7 @@ export class RunsService {
     const row = await this.deps.runs.get(task);
     if (row === undefined) throw new ApiError(404, `${task} has no rounds`, 'not-found');
     if (caller.kind === 'ferret' && caller.ferret !== row.lead)
-      throw forbidden(`only ${row.lead}, the lead of ${task}'s rounds, or the owner stops them`);
+      throw forbidden(`only \`${row.lead}\`, the lead of ${task}'s rounds, or the owner stops them`);
     if (row.state === 'active')
       await this.deps.runner.stopRun(row, request.reason ?? `stopped by ${callerKey(caller)}`);
     const after = await this.deps.runs.get(task);
@@ -165,7 +165,7 @@ export class RunsService {
     const row = await this.deps.runs.get(task);
     if (row === undefined) throw new ApiError(404, `${task} has no rounds`, 'not-found');
     if (caller.kind === 'ferret' && caller.ferret !== row.lead)
-      throw forbidden(`only ${row.lead}, the lead of ${task}'s rounds, or the owner rules on a need`);
+      throw forbidden(`only \`${row.lead}\`, the lead of ${task}'s rounds, or the owner rules on a need`);
     const finding = await this.deps.rounds.latestFindingOf(task, request.issue);
     if (finding === undefined) throw new ApiError(404, `${request.issue} is not an issue of ${task}`, 'not-found');
     const round = await this.deps.rounds.latestRoundMeta(task);

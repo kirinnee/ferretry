@@ -21,7 +21,7 @@ test('F1: $2.80 of $3.00 with nobody working: the runner’s check makes the ord
   expect(answer.kind).toBe('stop');
   const stops = await w.store.stops();
   expect(stops).toHaveLength(1);
-  expect(stops[0]?.sentence).toBe('Used $2.80 of $3.00. Too little is left to start the next ferret.');
+  expect(stops[0]?.sentence).toBe('Used $2.80 of $3.00. The $0.20 left is too little to start the next ferret.');
   expect(stops[0]?.runs.map(each => each.task)).toEqual([w.run.task]);
   await w.money.check(w.run, true);
   expect(await w.store.stops()).toHaveLength(1);
@@ -55,7 +55,7 @@ test('A4: a member still living just under the limit is waited for one role time
   const last = await w.money.check(w.run, true);
   if (last.kind === 'allow') throw new Error('expected a stop');
   expect(last.kind).toBe('stop');
-  expect(last.sentence).toBe('Used $2.80 of $3.00. Too little is left to start the next ferret.');
+  expect(last.sentence).toBe('Used $2.80 of $3.00. The $0.20 left is too little to start the next ferret.');
   expect(await w.store.stops()).toHaveLength(1);
 });
 
@@ -147,7 +147,9 @@ test('k6/g1: $2.50 with a living reviewer: refused at 0 and after the role time 
   const last = await w.money.check(w.run, true, 'seat-2');
   if (last.kind === 'allow') throw new Error('expected a stop');
   expect(last.kind).toBe('stop');
-  expect(last.sentence).toBe('Used $2.50 of $3.00. The rest is kept for ferrets of this run that are still open.');
+  expect(last.sentence).toBe(
+    "Used $2.50 of $3.00. The rest is set aside for this task's ferrets that have already started. When they are done, press Go on here.",
+  );
   expect(await w.store.stops()).toHaveLength(1);
 });
 

@@ -38,7 +38,7 @@ describe('just under a limit', () => {
     if (result.kind !== 'stop') throw new Error('expected a stop');
     expect(result.onlyThisRun).toBe(true);
     expect(result.refusal).toEqual({ kind: 'needs-yes', scope: 'run' });
-    expect(result.sentence).toBe('Used $2.80 of $3.00. Too little is left to start the next ferret.');
+    expect(result.sentence).toBe('Used $2.80 of $3.00. The $0.20 left is too little to start the next ferret.');
   });
 
   test('the door’s own answer to a start (not the runner’s check) never makes the stop, and is final', () => {
@@ -57,7 +57,7 @@ describe('just under a limit', () => {
     expect(decideMoney(input({ sessions: [ended(2.6)] })).kind).toBe('allow');
   });
 
-  test('a day limit: the same stop, for this run only, saying "Today this project"', () => {
+  test('a day limit: the same stop, for this run only, saying "This project … today"', () => {
     const tight = { ...limits, projectUsdPerDay: { ...limits.projectUsdPerDay, value: 10 } };
     const result = decideMoney(input({ limits: tight, sessions: [ended(9.2, { ...other, id: 'invented-other' })] }));
     expect(result.kind).toBe('stop');
@@ -65,7 +65,7 @@ describe('just under a limit', () => {
     expect(result.onlyThisRun).toBe(true);
     expect(result.refusal).toMatchObject({ kind: 'later', scope: 'project-day', laterAtMs: 10_000 });
     expect(result.sentence).toBe(
-      'Today this project used $9.20 of $10.00. Too little is left to start the next ferret.',
+      'This project used $9.20 of $10.00 today. The $0.80 left is too little to start the next ferret.',
     );
   });
 
@@ -89,11 +89,13 @@ describe('just under a limit', () => {
 
 describe('the words of a stop made before the limit', () => {
   test('used below the limit reads as too little left; at or over it, as the reached limit', () => {
-    expect(moneyNearSentence('run', 2.8, 3)).toBe('Used $2.80 of $3.00. Too little is left to start the next ferret.');
-    expect(moneyNearSentence('task-day', 2.8, 3)).toBe(
-      'Today this task used $2.80 of $3.00. Too little is left to start the next ferret.',
+    expect(moneyNearSentence('run', 2.8, 3)).toBe(
+      'Used $2.80 of $3.00. The $0.20 left is too little to start the next ferret.',
     );
-    expect(moneyNearSentence('machine-day', 9, 10)).toContain('Today all loops on this machine used $9.00 of $10.00.');
+    expect(moneyNearSentence('task-day', 2.8, 3)).toBe(
+      'This task used $2.80 of $3.00 today. The $0.20 left is too little to start the next ferret.',
+    );
+    expect(moneyNearSentence('machine-day', 9, 10)).toContain('All loops on this computer used $9.00 of $10.00 today.');
     expect(moneyStopSentence('run', 2.8, 3)).toBe(moneyNearSentence('run', 2.8, 3));
     expect(moneyStopSentence('run', 3.1, 3)).toBe('Used $3.10. The limit for one run is $3.00.');
   });
@@ -132,7 +134,9 @@ describe('g1: this run’s own members that hold a reserve fill the limit too', 
     expect(later.kind).toBe('stop');
     if (later.kind !== 'stop') throw new Error('expected a stop');
     expect(later.onlyThisRun).toBe(true);
-    expect(later.sentence).toBe('Used $2.50 of $3.00. The rest is kept for ferrets of this run that are still open.');
+    expect(later.sentence).toBe(
+      "Used $2.50 of $3.00. The rest is set aside for this task's ferrets that have already started. When they are done, press Go on here.",
+    );
   });
 
   test('the reserves of ANOTHER run never start the wait and never make a stop: the start passes', () => {

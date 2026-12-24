@@ -121,7 +121,15 @@ export interface RoundFerrets {
     readonly title: string;
     readonly prompt: string;
     readonly run?: LoopRunMembership;
-  }): Promise<Result<StartedRole, string | (LoopMoneyRefusal & { readonly sentence: string })>>;
+  }): Promise<
+    Result<
+      StartedRole,
+      | string
+      | (LoopMoneyRefusal & { readonly sentence: string })
+      /** The request id was used by a launch that FAILED: it answers the same for ever, so the runner counts it and misses the round. */
+      | { readonly over: true; readonly sentence: string }
+    >
+  >;
   standing(ferret: string): Promise<RoleStanding>;
   /** Asks a live role to stop (polite). Never kills. */
   stop(ferret: string, reason: string): Promise<void>;

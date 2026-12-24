@@ -274,9 +274,15 @@ export class MoneyService implements RoundMoney {
           launchProofs.set(record.id, this.neverLaunched(record));
       }),
     );
-    const out: MoneyMember[] = [];
-    /** The ferrets' own names, for words only. */
+    // The call names, for the sentences that name a ferret to a person or a lead: the roster (when it is complete) and every record read.
     const names = new Map<string, string>();
+    const named = (name: unknown): name is string => typeof name === 'string' && name.trim() !== '';
+    for (const each of roster ?? []) if (named(each.name)) names.set(each.id, each.name);
+    for (const [id, read] of reads) {
+      const { record } = await read;
+      if (record !== undefined && named(record.name)) names.set(id, record.name);
+    }
+    const out: MoneyMember[] = [];
     for (const member of members) {
       if (member.closed) {
         out.push(member);
@@ -320,7 +326,6 @@ export class MoneyService implements RoundMoney {
         continue;
       }
       this.#inFlight.delete(member.id);
-      if (typeof found.name === 'string' && found.name !== '') names.set(member.id, found.name);
       if (member.pending === 1) await this.deps.store.observed(member);
       if (member.endedAt === null || found.state === 'stopped') {
         // Decided from the RECORD, never from `pending` (a tick clears that) and never from Usage having no transcript.
@@ -354,7 +359,10 @@ export class MoneyService implements RoundMoney {
         out.push({ ...running, live: member.detached === 0, endedAt: null });
       }
     }
-    return out.map(member => (names.has(member.id) ? { ...member, name: names.get(member.id) } : member));
+    return out.map(member => {
+      const name = names.get(member.id);
+      return name === undefined ? member : { ...member, name };
+    });
   }
 
   /**

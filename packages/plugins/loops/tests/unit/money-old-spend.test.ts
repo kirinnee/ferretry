@@ -46,7 +46,8 @@ const looks = async (w: World, ms: number, each: () => Promise<unknown> = async 
   }
 };
 
-const HOLD = 'We do not know yet what peggie has spent. We check again by ourselves.';
+const HOLD =
+  'No new ferret may start until spend is known. We do not know yet what peggie has spent. We check again by ourselves.';
 
 test('the price list cannot be read: the figure counts, new starts wait and heal, the run stops at five minutes, in true words, once', async () => {
   const w = await frozen(0.8, 'price-list');

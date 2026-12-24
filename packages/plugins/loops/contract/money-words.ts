@@ -32,71 +32,77 @@ export function moneyLimitSentence(
   return `Used ${used}. The limit for ${owner} is ${limit}${scope === 'run' ? '' : ' a day'}.`;
 }
 
-const moneyNearWho = (scope: 'task-day' | 'project-day' | 'machine-day'): string =>
-  scope === 'task-day'
-    ? 'Today this task'
-    : scope === 'project-day'
-      ? 'Today this project'
-      : 'Today all loops on this machine';
+/** What one ferret may still spend: a reserve is kept for each ferret that has started (a tenth of the limit, at most $1.11). */
+export const MONEY_RESERVE_USD = 1.11;
+export const reserveFor = (limitUsd: number): number => Math.min(MONEY_RESERVE_USD, limitUsd / 10);
+
+type Scope = 'run' | 'task-day' | 'project-day' | 'machine-day';
+const subjectOf = (scope: Exclude<Scope, 'run'>): string =>
+  scope === 'task-day' ? 'This task' : scope === 'project-day' ? 'This project' : 'All loops on this computer';
+/** "Used $2.80 of $3.00." for one run; "This project used $8.10 of $10.00 today." for a day. */
+const usedLine = (scope: Scope, usedUsd: number, limitUsd: number): string =>
+  scope === 'run'
+    ? `Used $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}.`
+    : `${subjectOf(scope)} used $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)} today.`;
+
+/** What follows a "set aside" sentence: on the card of a STOPPED task, and to a lead whose start only WAITS. */
+export const MONEY_NEXT_ON_CARD = 'When they are done, press Go on here.';
+export const MONEY_NEXT_TO_LEAD = 'It goes on by itself when one of them is done.';
 
 /**
  * A stop made BEFORE the limit was reached: the next ferret's reserve no longer fits, nobody is working, and no figure can change.
- * The words say what is true: how much was used, and that what is left is too little to start the next ferret.
+ * The words say what is true: how much was used, how much is left, and that the rest is too little to start the next ferret.
  */
-export function moneyNearSentence(
-  scope: 'run' | 'task-day' | 'project-day' | 'machine-day',
-  usedUsd: number,
-  limitUsd: number,
-): string {
-  return `${scope === 'run' ? 'Used' : `${moneyNearWho(scope)} used`} $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}. Too little is left to start the next ferret.`;
+export function moneyNearSentence(scope: Scope, usedUsd: number, limitUsd: number): string {
+  return `${usedLine(scope, usedUsd, limitUsd)} The $${Math.max(0, limitUsd - usedUsd).toFixed(2)} left is too little to start the next ferret.`;
 }
 
-/** The words of a stop that holds a measured amount: the reached limit, or (used below it) the near one. */
+/**
+ * Below the limit, with room for one more ferret, but the rest is set aside for ferrets that have already started: those of OTHER runs
+ * (own = false) or those of this task (own = true). `next` says what happens next: on the card of a stopped task, or to a waiting lead.
+ */
+export function moneyKeptSentence(
+  scope: Scope,
+  usedUsd: number,
+  limitUsd: number,
+  options: { readonly own?: boolean; readonly next?: 'card' | 'lead' } = {},
+): string {
+  const rest =
+    options.own === true
+      ? "The rest is set aside for this task's ferrets that have already started."
+      : 'The rest is set aside for ferrets that have already started.';
+  const next =
+    options.next === undefined ? '' : ` ${options.next === 'card' ? MONEY_NEXT_ON_CARD : MONEY_NEXT_TO_LEAD}`;
+  return `${usedLine(scope, usedUsd, limitUsd)} ${rest}${next}`;
+}
+
+/** The words of a stop that holds a measured amount: the reached limit, or (used below it) the near one or the one that is set aside. */
 export function moneyStopSentence(
-  scope: 'run' | 'task-day' | 'project-day' | 'machine-day',
+  scope: Scope,
   usedUsd: number,
   limitUsd: number,
   setBy?: string,
-  /** The door's own word that ONE reserve still fits: then only money kept for other ferrets fills the limit, and "too little" would be untrue. */
+  /** The door's own word that ONE reserve still fits: then only money set aside for ferrets that started fills the limit. */
   passes?: boolean,
 ): string {
   if (usedUsd >= limitUsd) return moneyLimitSentence(scope, usedUsd, limitUsd, setBy);
-  return passes === true ? moneyKeptSentence(scope, usedUsd, limitUsd) : moneyNearSentence(scope, usedUsd, limitUsd);
-}
-
-/** A stop made while only this run's OWN open members fill the limit (one reserve would still fit): it never says "too little". */
-export function moneyOwnKeptSentence(
-  scope: 'run' | 'task-day' | 'project-day' | 'machine-day',
-  usedUsd: number,
-  limitUsd: number,
-): string {
-  return `${scope === 'run' ? 'Used' : `${moneyNearWho(scope)} used`} $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}. The rest is kept for ferrets of this run that are still open.`;
-}
-
-/** Below the limit, with room for one more ferret, but money kept for other ferrets' late spend fills it: that is all it says. */
-export function moneyKeptSentence(
-  scope: 'run' | 'task-day' | 'project-day' | 'machine-day',
-  usedUsd: number,
-  limitUsd: number,
-): string {
-  return `${scope === 'run' ? 'Used' : `${moneyNearWho(scope)} used`} $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}. The rest is kept for other ferrets that may still spend.`;
+  if (passes === true) return moneyKeptSentence(scope, usedUsd, limitUsd, { next: 'card' });
+  // Not passing: either not even one reserve fits ("too little"), or one fits and this task's own ferrets fill the rest.
+  return limitUsd - usedUsd >= reserveFor(limitUsd)
+    ? moneyKeptSentence(scope, usedUsd, limitUsd, { own: true, next: 'card' })
+    : moneyNearSentence(scope, usedUsd, limitUsd);
 }
 
 /** The lead has ended: a message from Loops never starts a stopped ferret, so only a person writing to it does. Said before and after the press. */
 export const moneyLeadEndedSentence = (name: string): string =>
-  `The lead ${name} has ended. Write to it: your message starts it again.`;
+  `${name} led this task and has ended. Send ${name} a message: that starts it again.`;
 
 const nameList = (names: readonly string[]): string =>
   names.length <= 1
     ? (names[0] ?? 'a ferret')
     : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? 'a ferret'}`;
 const hasSpent = (names: readonly string[]): string => `${names.length > 1 ? 'have' : 'has'} spent`;
-/** A figure of a running ferret is OLD (not read for 75 seconds): it still counts as a floor, but what it spent now is not known. */
-export const moneyOldSpendSentence = (names: readonly string[]): string =>
-  `We do not know yet what ${nameList(names)} ${hasSpent(names)}. We check again by ourselves.`;
-export const moneyOldSpendStopSentence = (names: readonly string[]): string =>
-  `Stopped: for five minutes we could not find out what ${nameList(names)} ${hasSpent(names)}.`;
-/** The price list is why the figure is old: say that, so the way on (Usage's price list) is the right one. */
+/** The five-minute stop when the price list itself could not be read (the old figure never heals without it). */
 export const moneyPriceListStopSentence = (names: readonly string[]): string =>
   `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${hasSpent(names)}.`;
 

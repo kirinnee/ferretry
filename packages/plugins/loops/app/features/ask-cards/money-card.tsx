@@ -376,7 +376,7 @@ function MoneyBody({
         const scope = run.money?.refusal?.scope ?? value.scope;
         if (go)
           meanings.add(
-            `${half ? 'Start the rounds again' : 'Go on'}: ${run.continuation?.kind === 'hold' ? (run.lead?.ended === true ? `the lead ${run.lead.name} has ended. Write to it: your message starts it again.` : 'the lead starts the rounds again.') : 'the rounds start again.'}`,
+            `${half ? 'Start the rounds again' : 'Go on'}: ${run.continuation?.kind === 'hold' ? (run.lead?.ended === true ? moneyLeadEndedSentence(run.lead.name) : 'the lead starts the rounds again.') : 'the rounds start again.'}`,
           );
         if (change) {
           meanings.add('New spec: the task waits until a new spec is approved.');
