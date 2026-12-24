@@ -128,7 +128,6 @@ function WroteBlock({
       <p className="fy-item__wroteText">{text}</p>
       <Button
         onClick={() => void globalThis.navigator?.clipboard?.writeText(text)}
-        size="sm"
         type="button"
         variant="quiet"
       >
@@ -161,6 +160,8 @@ function SectionsBody({
   const entry = entryOf(raw);
   const sig = Object.fromEntries(page.sections.map(section => [section.id, wordsOf(section)]));
   const sigNow = JSON.stringify(sig);
+  // The fields' own shape (label, type, options) is a signal too: a changed label alone must be named.
+  const fieldsNow = JSON.stringify(fields);
   const titles = Object.fromEntries(page.sections.map(section => [section.id, section.title]));
   // Worked out ONCE, purely, from what is KEPT: the answers that stayed (fields that stayed AND words that stayed), and the text answers that
   // left (a changed title, label or body, or a question taken out). None of it is on screen, counted or sent before the effect writes.
@@ -200,11 +201,12 @@ function SectionsBody({
       ...lostAll.map(([id]) => titles[id] ?? entry.titles[id] ?? id).filter(title => !held.includes(title)),
     ]);
     write(() => text(draft, wrote));
-  }, [raw, open, sigNow]);
+  }, [raw, open, sigNow, fieldsNow]);
   // A round that is not open keeps nothing here: the page that took the answer removed it, and this is the safety for another device's.
   useEffect(() => {
-    if (!open && raw !== '') write(() => '');
-  }, [open, raw, write]);
+    // `answering` is no end: the raiser may still refuse the answer and the round is open again with its draft.
+    if (read.state !== 'open' && raw !== '') write(() => '');
+  }, [read.state, raw, write]);
   const base = useId();
   const change = (next: FormDraft): void => write(() => text(next, wrote));
   const count = answeredCount(fields, draft);
@@ -221,13 +223,14 @@ function SectionsBody({
       {named.length > 0 && open ? (
         <p className="fy-item__line" data-item-questions-changed="" role="status">
           {named.length === 1 ? 'A question changed: ' : 'Questions changed: '}
-          {named.join(', ')}. The answer you gave {named.length === 1 ? 'to it is' : 'to them is'} gone.
+          {named.map(title => `“${title}”`).join(', ')}. The answer you gave{' '}
+          {named.length === 1 ? 'to it is' : 'to them is'} gone.
         </p>
       ) : null}
       {page.sections.map(section => {
         const field = fields.find(each => each.id === section.id);
         const answer = given?.[section.id];
-        const lostText = wrote[section.id];
+        const lostText = Object.hasOwn(wrote, section.id) ? wrote[section.id] : undefined;
         return (
           <section
             aria-labelledby={`${base}-${section.id}`}
