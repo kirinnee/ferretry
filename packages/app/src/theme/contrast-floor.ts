@@ -22,13 +22,26 @@ interface Pair {
   readonly over?: string;
 }
 
-/** The pairs the app promises that the render contract has no word for. A ring is a mark: 3:1. */
-const APP_PAIRS: readonly Pair[] = [
+/**
+ * The pairs the app promises that the render contract has no word for: the top bar, a bubble, the soft and strong accent
+ * (the box that asks a question, a chosen row, the main button under the pointer), the faint notes, and the focus ring (a mark: 3:1).
+ * `tests/unit/theme-render-contract.test.ts` holds every shipped palette to them. A see-through ground is judged over `card-bg`
+ * unless the pair says what it is drawn on.
+ * @public §5.3: read by the palette test, so a palette that breaks one is named.
+ */
+export const APP_PAIRS = [
   { ink: 'chrome-fg', ground: 'bar-bg', over: 'bg', floor: 4.5 },
   { ink: 'bubble-fg', ground: 'bubble-bg', floor: 4.5 },
+  { ink: 'accent', ground: 'accent-soft', floor: 4.5 },
+  { ink: 'accent-strong', ground: 'accent-soft', floor: 4.5 },
+  { ink: 'fg-soft', ground: 'accent-soft', floor: 4.5 },
+  { ink: 'fg', ground: 'accent-soft', floor: 4.5 },
+  { ink: 'accent-fg', ground: 'accent-strong', floor: 4.5 },
+  { ink: 'faint', ground: 'bg', floor: 4.5 },
+  { ink: 'faint', ground: 'card-bg', floor: 4.5 },
   { ink: 'focus-color', ground: 'bg', floor: 3 },
   { ink: 'focus-color', ground: 'card-bg', floor: 3 },
-];
+] as const satisfies readonly Pair[];
 
 /** The render contract's text pairs, then the app's own. Its `surface` ground is the theme's `card-bg` (see `themeName`). */
 const PAIRS: readonly Pair[] = [
@@ -62,19 +75,19 @@ const SIZE_BOUNDS_PX: Readonly<Partial<Record<ThemeToken, readonly [lowest: numb
   'flow-5': [0, 96],
 };
 
-/** A length in px (rem and em at 16 px, % of 16 px), or `undefined` for what cannot be measured (a bare non-zero number). */
+/**
+ * A length in px (rem at 16 px), or `undefined` for what cannot be measured: a `%` is of the parent's width for a padding, an `em` of
+ * the parent's own text size (one inside the other multiplies), and a bare non-zero number is no length. Only px, rem and 0 count.
+ */
 const lengthInPx = (value: string): number | undefined => {
-  const parsed = /^(-?\d+(?:\.\d+)?)(px|rem|em|%)?$/u.exec(value.trim());
+  const parsed = /^(-?\d+(?:\.\d+)?)(px|rem)?$/u.exec(value.trim());
   if (parsed === null) return undefined;
   const amount = Number(parsed[1]);
   switch (parsed[2]) {
     case 'px':
       return amount;
     case 'rem':
-    case 'em':
       return amount * 16;
-    case '%':
-      return amount * 0.16;
     default:
       return amount === 0 ? 0 : undefined;
   }
@@ -97,7 +110,7 @@ export function outOfBoundsTokens(set: Readonly<Partial<Record<ThemeToken, strin
 
 export type Rgb = readonly [number, number, number];
 
-/** How a CSS colour becomes red, green and blue (0 to 255) once drawn over `over` (when given), or `undefined` when it is not one solid colour. */
+/** How a CSS colour becomes red, green and blue (0 to 255), drawn over `over` when it is see-through, or `undefined` when that is not one solid colour. */
 type ToRgb = (css: string, over?: string) => Rgb | undefined;
 
 /** What the guard needs from the page: the value a token has on it right now (the theme's own, once written), and the way to read a colour. */
@@ -138,7 +151,7 @@ export function unreadableTokens(
       .map(name => themeName(name) as ThemeToken)
       .filter(token => written[token] !== undefined);
     if (mine.length === 0) continue;
-    const [inkRgb, groundRgb] = [rgbOf(ink), rgbOf(ground, over === undefined ? undefined : normal(over))];
+    const [inkRgb, groundRgb] = [rgbOf(ink), rgbOf(ground, normal(over ?? 'card-bg'))];
     if (inkRgb !== undefined && groundRgb !== undefined && contrastBetween(inkRgb, groundRgb) >= floor) continue;
     for (const token of mine) dropped.add(token);
   }
@@ -167,19 +180,21 @@ export function pageReadability(root: HTMLElement): Readability | undefined {
       return String(context.fillStyle);
     };
     if (read('#000000') !== read('#ffffff')) return undefined;
-    context.clearRect(0, 0, 1, 1);
-    if (over !== undefined) {
-      // A see-through ground is judged on what it is drawn on, which must itself be one solid colour.
+    const paint = (colour: string): Uint8ClampedArray => {
       context.fillStyle = '#000000';
-      context.fillStyle = over;
+      context.fillStyle = colour;
       context.fillRect(0, 0, 1, 1);
-      if (context.getImageData(0, 0, 1, 1).data[3] !== 255) return undefined;
-    }
-    context.fillStyle = '#000000';
-    context.fillStyle = css;
-    context.fillRect(0, 0, 1, 1);
-    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
-    return a === 255 && r !== undefined && g !== undefined && b !== undefined ? [r, g, b] : undefined;
+      return context.getImageData(0, 0, 1, 1).data;
+    };
+    const solid = (data: Uint8ClampedArray): Rgb | undefined =>
+      data[3] === 255 ? [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0] : undefined;
+    context.clearRect(0, 0, 1, 1);
+    const direct = solid(paint(css));
+    if (direct !== undefined || over === undefined) return direct;
+    // A see-through ground is judged on what it is drawn on, which must itself be one solid colour.
+    context.clearRect(0, 0, 1, 1);
+    if (solid(paint(over)) === undefined) return undefined;
+    return solid(paint(css));
   };
   return {
     toRgb,
@@ -188,4 +203,12 @@ export function pageReadability(root: HTMLElement): Readability | undefined {
       return value === '' ? undefined : value;
     },
   };
+}
+
+/** The one sentence Settings says about a theme's values that were left out: how many colours and sizes, and that they are left out. */
+export function themeLeftOutSays(colours: number, sizes: number): string {
+  const part = (count: number, noun: string): string | undefined =>
+    count === 0 ? undefined : `${count} ${noun}${count === 1 ? '' : 's'}`;
+  const what = [part(colours, 'colour'), part(sizes, 'size')].filter(each => each !== undefined).join(' and ');
+  return `This theme sets ${what} that would be hard to read. ${colours + sizes === 1 ? 'It is' : 'They are'} left out.`;
 }

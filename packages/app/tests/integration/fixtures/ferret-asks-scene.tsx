@@ -120,6 +120,9 @@ const BAD_MODE = {
   // A size far too big, and a focus ring that cannot be seen.
   'text-lg': '900px',
   'focus-color': 'transparent',
+  // A gap in % (a padding of six times the width) and a soft accent the colour of the accent ink.
+  'flow-4': '600%',
+  'accent-soft': '#4f52d6',
   // One harmless colour, so a test can tell the file has been applied and the bad parts of it left out.
   'accent-border': '#0b57d0',
 };

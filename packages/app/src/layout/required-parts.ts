@@ -85,9 +85,12 @@ export function requiredSays(slot: string, plugin: string, id: string): string {
   return whole === undefined ? `${plugin}.${id}` : `${whole} (${plugin}.${id})`;
 }
 
-/** @public §5.3: the one sentence Settings says about the parts a layout left out: how many, and that they are shown anyway. */
-export function leftOutSays(count: number): string {
-  return count === 1
-    ? 'This layout leaves out 1 part that must be seen. It is shown anyway.'
-    : `This layout leaves out ${count} parts that must be seen, such as Needs you and Settings. They are shown anyway.`;
+/**
+ * @public §5.3: the one sentence Settings says about the parts a layout left out: how many, the first two by name, and that they
+ * are shown anyway. The names stay behind "Show".
+ */
+export function leftOutSays(names: readonly string[]): string {
+  if (names.length === 1) return 'This layout leaves out 1 part that must be seen. It is shown anyway.';
+  const [first, second] = names.map(name => name.replace(/ \([^)]*\)$/u, ''));
+  return `This layout leaves out ${names.length} parts that must be seen, such as ${first} and ${second}. They are shown anyway.`;
 }

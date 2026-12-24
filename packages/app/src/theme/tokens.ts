@@ -22,16 +22,17 @@ export function themeProperties(item: ThemeItem, mode: 'light' | 'dark'): Readon
  * earlier theme is never the ground of this one). Then a size outside its bounds is left out; the colours are written and
  * the page is READ (`contrast-floor.ts`): a pair that falls below the palettes' own contrast, or that cannot be measured,
  * loses the theme's colours in it, and the page is read again until nothing more comes off. A page that cannot measure a colour
- * (`readability` undefined) writes none of the theme's colours: what cannot be measured is left out.
+ * (`readability` undefined) writes none of the theme's colours: what cannot be measured is left out. Returns the tokens the theme set
+ * that were left out, so Settings can say so.
  */
 export function applyThemeItem(
   root: { style: { setProperty(name: string, value: string): void; removeProperty(name: string): void } },
   item: ThemeItem | undefined,
   mode: 'light' | 'dark',
   readability: Readability | undefined,
-): void {
+): readonly ThemeToken[] {
   for (const token of ALL_TOKENS) root.style.removeProperty(`--${token}`);
-  if (item === undefined) return;
+  if (item === undefined) return [];
   const own = item[mode] as Partial<Record<ThemeToken, string>>;
   const properties = themeProperties(item, mode);
   const dropped = new Set<ThemeToken>(outOfBoundsTokens(own));
@@ -56,4 +57,8 @@ export function applyThemeItem(
     for (const token of bad) dropped.add(token);
     written = write();
   }
+  // What the theme set and the page did not take: the person is told (Settings › This device).
+  return Object.keys(properties)
+    .map(name => name.slice(2) as ThemeToken)
+    .filter(token => dropped.has(token));
 }

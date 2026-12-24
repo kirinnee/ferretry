@@ -109,10 +109,17 @@ describe('the two files that used to hide what must be seen', () => {
   test('the check names each part, says one plain sentence, and the file still loads', () => {
     const left = planFrame(resolveLayout(noCards, 'wide'), views).leftOut;
     expect(left).toContain('a notice above the message box (claude-code.permission-request)');
-    expect(leftOutSays(19)).toBe(
-      'This layout leaves out 19 parts that must be seen, such as Needs you and Settings. They are shown anyway.',
+    // The sentence names the first two REAL parts, without the plugin ids, whatever they are.
+    expect(leftOutSays(['a line in "Needs you" (asks.home-needs)', 'the way to Settings', 'x'])).toBe(
+      'This layout leaves out 3 parts that must be seen, such as a line in "Needs you" and the way to Settings. They are shown anyway.',
     );
-    expect(leftOutSays(1)).toBe('This layout leaves out 1 part that must be seen. It is shown anyway.');
+    expect(leftOutSays(['the update line', 'the connection line'])).toBe(
+      'This layout leaves out 2 parts that must be seen, such as the update line and the connection line. They are shown anyway.',
+    );
+    expect(leftOutSays(['the way to Settings'])).toBe(
+      'This layout leaves out 1 part that must be seen. It is shown anyway.',
+    );
+    expect(leftOutSays(left)).not.toContain('(');
     for (const file of [noCards, noNeeds]) {
       expect(chooseLayout(layoutCandidates(file, {}), views.installed)).toEqual({ kind: 'applied', layout: file });
     }

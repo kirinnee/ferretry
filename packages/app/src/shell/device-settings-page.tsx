@@ -1,10 +1,12 @@
 import { leftOutSays } from '../layout/required-parts.ts';
+import { themeLeftOutSays } from '../theme/contrast-floor.ts';
+import { COLOUR_TOKENS } from '../theme/tokens.ts';
 import { SettingGroup } from '../compose/setting-row.tsx';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { daemonSettingsHref, deviceSettingsHref } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading } from '../ui/loading.tsx';
-import { useRuntimeVersion, useShell } from './context.tsx';
+import { useRuntimeVersion, useShell, useThemeLeftOut } from './context.tsx';
 import { AskBeforeClosingSetting } from './device-ask-before-closing.tsx';
 import { TabOrientationSetting } from './device-tab-orientation.tsx';
 import { HomeMachineSettings } from './device-home-machine.tsx';
@@ -83,6 +85,8 @@ export function AppearanceSettingsBody() {
  */
 export function DeviceSettingsBody() {
   const { layout, plan, scroll } = useShell();
+  const themeLeftOut = useThemeLeftOut();
+  const colours = themeLeftOut.filter(token => (COLOUR_TOKENS as readonly string[]).includes(token)).length;
   return (
     <>
       {/* Panels plugins declare in device.settings (S4, M3): no machine needed, by order. */}
@@ -108,7 +112,7 @@ export function DeviceSettingsBody() {
         {/* What the file left out that no file may (a permission prompt, "Needs you", the way to Settings): one plain sentence, the parts are drawn anyway. */}
         {plan.leftOut.length > 0 ? (
           <span className="text-warn" role="status">
-            {` — ${leftOutSays(plan.leftOut.length)}`}
+            {` — ${leftOutSays(plan.leftOut)}`}
           </span>
         ) : null}
       </p>
@@ -121,6 +125,24 @@ export function DeviceSettingsBody() {
             ))}
           </ul>
         </details>
+      ) : null}
+      {/* What the theme file set that the page left out so text and controls stay readable: said in one sentence, the names behind Show. */}
+      {themeLeftOut.length > 0 ? (
+        <>
+          <p className="m-0 px-1 pt-1 text-meta text-warn" data-theme-left-out="" role="status">
+            {themeLeftOutSays(colours, themeLeftOut.length - colours)}
+          </p>
+          <details className="m-0 px-1 text-meta text-muted">
+            <summary className="min-h-[44px] cursor-pointer text-accent underline">Show</summary>
+            <ul className="m-0 pl-5">
+              {themeLeftOut.map(token => (
+                <li key={token}>
+                  <code>{token}</code>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </>
       ) : null}
     </>
   );

@@ -148,6 +148,8 @@ const themeStaysReadable = async (viewport: Viewport, mode: 'light' | 'dark') =>
         inlineControlH: inline.getPropertyValue('--control-h'),
         inlineTextLg: inline.getPropertyValue('--text-lg'),
         inlineFocus: inline.getPropertyValue('--focus-color'),
+        inlineFlow: inline.getPropertyValue('--flow-4'),
+        inlineSoft: inline.getPropertyValue('--accent-soft'),
         ratio: (high + 0.05) / (low + 0.05),
         ground: ground[3],
         fontSize: Number.parseFloat(getComputedStyle(input).fontSize),
@@ -157,9 +159,15 @@ const themeStaysReadable = async (viewport: Viewport, mode: 'light' | 'dark') =>
       };
     });
     // The bad parts of the file were left out: nothing of them was written on the page.
-    expect([drawn.inlineFg, drawn.inlineTextBase, drawn.inlineControlH, drawn.inlineTextLg, drawn.inlineFocus]).toEqual(
-      ['', '', '', '', ''],
-    );
+    expect([
+      drawn.inlineFg,
+      drawn.inlineTextBase,
+      drawn.inlineControlH,
+      drawn.inlineTextLg,
+      drawn.inlineFocus,
+      drawn.inlineFlow,
+      drawn.inlineSoft,
+    ]).toEqual(['', '', '', '', '', '', '']);
     expect(drawn.fg).not.toBe('#808080');
     expect(['0', '0px']).not.toContain(drawn.textBase);
     expect(drawn.controlH).not.toBe('0');
