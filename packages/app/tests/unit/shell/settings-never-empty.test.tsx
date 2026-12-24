@@ -40,6 +40,8 @@ const pathOf = (tab: { readonly plugin: string; readonly id: string }): string =
 const says = (container: HTMLElement, scope: string): boolean => {
   const page = container.querySelector('.fy-settings-page');
   if (page === null) return false;
+  // A wheel of a page's own (not the one a `Loading` draws, which the stylesheet hides under the line) is the same fault as a loader.
+  if ([...page.querySelectorAll('.fy-spinner')].some(wheel => wheel.closest('[data-loading]') === null)) return false;
   // A machine page: the shell draws the line and marks the page, and one stylesheet rule keeps every loader under it from turning (`shell.css`).
   if (scope !== 'device')
     return page.hasAttribute('data-machine-offline') && page.querySelector('[data-settings-offline]') !== null;
@@ -167,13 +169,22 @@ describe('the offline line waits out the moment a machine is still being connect
       await interact(() => lookButton(app)?.click());
       expect(looked(app)).toBe(LOOKING_WORDS);
       expect(app.view.container.querySelector('[data-settings-looked]')?.getAttribute('role')).toBe('status');
-      expect(lookButton(app)?.disabled).toBe(true);
       expect(app.machine(MACHINE).transport.eventStreams).toBeGreaterThan(dialled);
-      await pass(MACHINE_AWAY_MS - 500);
-      expect(looked(app)).toBe(LOOKING_WORDS);
-      await pass(1_000);
-      expect(looked(app)).toBe(LOOKED_WORDS);
+      const dialledOnPress = app.machine(MACHINE).transport.eventStreams;
+      // Not `disabled` (that would drop the keyboard focus): aria-disabled keeps it, and a second press dials nothing.
       expect(lookButton(app)?.disabled).toBe(false);
+      expect(lookButton(app)?.getAttribute('aria-disabled')).toBe('true');
+      lookButton(app)?.focus();
+      // A second press 1.5 s in: it dials nothing and does not restart the 3 s (at 3.2 s after the FIRST press it says "still offline").
+      await pass(1_500);
+      await interact(() => lookButton(app)?.click());
+      expect(app.machine(MACHINE).transport.eventStreams).toBe(dialledOnPress);
+      expect(document.activeElement).toBe(lookButton(app));
+      expect(looked(app)).toBe(LOOKING_WORDS);
+      await pass(1_700);
+      expect(looked(app)).toBe(LOOKED_WORDS);
+      expect(lookButton(app)?.getAttribute('aria-disabled')).toBeNull();
+      expect(document.activeElement).toBe(lookButton(app));
     } finally {
       await app.view.unmount();
     }

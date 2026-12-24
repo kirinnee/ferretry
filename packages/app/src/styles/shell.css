@@ -1055,6 +1055,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
+  /* The page's own gap below: one rule for every page that draws the line (the shell's and a device page's own). */
+  margin-block-end: 12px;
 }
 .fy-settings-offline .fy-shell-line {
   margin: 0;

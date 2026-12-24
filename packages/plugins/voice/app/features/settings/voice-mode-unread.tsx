@@ -35,24 +35,25 @@ export function VoiceModeUnread({
   return (
     <SettingGroup label="Voice mode">
       <TalkPointer />
-      <li className="fy-vs-body">
-        {error === null ? (
-          away ? null : (
+      {/* While away with no error there is nothing to draw here: no empty row with its own line. */}
+      {error === null && away ? null : (
+        <li className="fy-vs-body">
+          {error === null ? (
             <Loading kind="panel" label="Reading the speech engine…" />
-          )
-        ) : (
-          <>
-            <p role="alert" className="fy-vs-note" data-tone="warn">
-              {error}
-            </p>
-            {away ? null : (
-              <button type="button" className="kt-btn" data-voice-engine-retry="" onClick={onRetry}>
-                Try again
-              </button>
-            )}
-          </>
-        )}
-      </li>
+          ) : (
+            <>
+              <p role="alert" className="fy-vs-note" data-tone="warn">
+                {error}
+              </p>
+              {away ? null : (
+                <button type="button" className="kt-btn" data-voice-engine-retry="" onClick={onRetry}>
+                  Try again
+                </button>
+              )}
+            </>
+          )}
+        </li>
+      )}
       <PauseRow />
       <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
     </SettingGroup>
