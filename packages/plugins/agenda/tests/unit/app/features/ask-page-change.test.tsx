@@ -204,6 +204,8 @@ describe('Change on the Board’s plan and spec question', () => {
       // The question comes BEFORE the box in the page (DOM order), not under it.
       expect((held as Node).compareDocumentPosition(block as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(seen.some(each => each.matches('[data-ask-change-held]'))).toBe(true);
+      // The harmless button holds the focus: a quick Enter goes back to the words, it does not approve.
+      expect(document.activeElement?.hasAttribute('data-ask-change-back')).toBe(true);
     } finally {
       HTMLElement.prototype.scrollIntoView = original;
     }
@@ -237,6 +239,49 @@ describe('Change on the Board’s plan and spec question', () => {
     await click(root, '[data-answer="approve"]');
     flushKept();
     expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('change-open');
+  });
+
+  it('stays when another device APPROVES while words wait under Change, and shows them; without words it leaves as before', async () => {
+    for (const words of ['', 'make the lid round']) {
+      const table = setup();
+      let left = 0;
+      mounted = await mountShell(
+        <AskPage
+          ask="A9"
+          onBack={() => {
+            left += 1;
+          }}
+          runtime={table.runtime}
+        />,
+      );
+      const root = mounted.container;
+      await click(root, '[data-answer="change"]');
+      if (words !== '') await typeInto(box(root) as HTMLTextAreaElement, words);
+      // Another device approved: the ask closes with the owner's yes, and the round is answered.
+      table.world.daemon.asks.A9 = full(9, {
+        type: 'agenda',
+        from: undefined,
+        about: { kind: 'machine' },
+        raiser: 'board',
+        state: 'dismissed',
+        closeReason: 'approved',
+        version: 2,
+      } as never);
+      table.world.daemon.agendas.A9 = round(
+        { state: 'answered', etag: 'etag-2' },
+        { at: '2026-12-24T18:00:00.000Z', by: 'device:other', answer: { effect: 'choose', choice: 'approve' } },
+      );
+      await interact(() => table.world.changed());
+      await spin();
+      if (words === '') expect(left).toBe(1);
+      else {
+        expect(left).toBe(0);
+        expect(root.textContent).toContain(words);
+        expect(root.querySelector('[data-ask-closed]')?.textContent).toContain('Approved');
+      }
+      await leave();
+      globalThis.localStorage.clear();
+    }
   });
 
   it('asks nothing when the box is empty or was cancelled', async () => {
