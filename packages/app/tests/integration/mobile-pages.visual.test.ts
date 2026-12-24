@@ -209,12 +209,20 @@ describe('the composer on a phone', () => {
       // A ferret's own pages that draw their own head (Move, Add skills) leave room for that same menu button: nothing they draw in
       // their first row lies under it, in Studio light and in Paint (a fresh browser's own look). Inside this case so the browser
       // tests stay as many as they were.
-      for (const path of ['/d/ws/ferrets/zoe/move?theme=studio-light', '/d/ws/ferrets/zoe/add-skills?look=default']) {
+      // At 700 px as well: wider than a phone's 390 but still under the 768 where the frame draws no menu button (there the page's own gutter,
+      // 20 px, must not win over the menu's room).
+      const rooms: readonly (readonly [number, string])[] = [
+        [width, '/d/ws/ferrets/zoe/move?theme=studio-light'],
+        [width, '/d/ws/ferrets/zoe/add-skills?look=default'],
+        [700, '/d/ws/ferrets/zoe/move?theme=studio-light'],
+        [700, '/d/ws/ferrets/zoe/add-skills?theme=studio-light'],
+      ];
+      for (const [at, path] of rooms) {
         const ready = path.includes('/move') ? '[data-move-page]' : '[data-add-skills-page]';
-        const page = await open(width, 'light', path, ready);
+        const page = await open(at, 'light', path, ready);
         try {
           await page.tab.waitForSelector('.fy-chat-menu');
-          const covered = await page.tab.evaluate(() => {
+          const covered = await page.tab.evaluate(sameLine => {
             const menu = document.querySelector('.fy-chat-menu');
             if (menu === null) return ['no menu button'];
             const box = menu.getBoundingClientRect();
@@ -229,18 +237,19 @@ describe('the composer on a phone', () => {
               if (across > 1 && down > 1)
                 found.push(`${node.tagName.toLowerCase()} ${(node.textContent ?? '').trim().slice(0, 24)}`);
             }
-            // The first row's icon sits at the menu button's height, not lower (centres within 2 px).
+            // The first row's icon sits at the menu button's height, not lower (centres within 2 px; at a phone's width only: at 700 a
+            // finger-tall Back button is taller than the menu button there).
             const first = document
               .querySelector('[data-move-page] svg, [data-add-skills-back]')
               ?.getBoundingClientRect();
             if (first === undefined) found.push('no first-row icon');
-            else if (Math.abs(first.top + first.height / 2 - (box.top + box.height / 2)) > 2)
+            else if (sameLine && Math.abs(first.top + first.height / 2 - (box.top + box.height / 2)) > 2)
               found.push(
                 `the first row's centre is at ${Math.round(first.top + first.height / 2)} px, the menu button's at ${Math.round(box.top + box.height / 2)} px`,
               );
             return found;
-          });
-          expect(covered.join(' | '), `what lies under the menu button, or off its line, on ${path}`).toBe('');
+          }, at === width);
+          expect(covered.join(' | '), `what lies under the menu button, or off its line, on ${path} at ${at}`).toBe('');
         } finally {
           await page.close();
         }
