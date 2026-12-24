@@ -43,7 +43,8 @@ export interface StartQueueTickPorts {
   /** The machine's own opinion (the load guard), read each look; `undefined`: no opinion, nothing is released. */
   readonly hold: () => MachineHold | undefined;
   readonly leadState: (lead: FerretId) => LeadState;
-  readonly release: (ferret: FerretId) => Promise<Released | undefined>;
+  /** `stays`: a member of a run the money door could not answer yet; it keeps its place and the look goes on to the next. */
+  readonly release: (ferret: FerretId) => Promise<Released | 'stays' | undefined>;
   readonly stop: (ferret: FerretId, reason: string) => Promise<void>;
   /** One message to the asker (never throws: a refusal is a message not delivered, and the start stands). */
   readonly tell: (lead: FerretId, ferret: FerretId, text: string) => Promise<void>;
@@ -113,26 +114,31 @@ export class StartQueueTick {
     this.cpuOnlyLooks = Math.min(12, this.cpuOnlyLooks + 1);
     const hold = this.ports.hold();
     if (hold === undefined) return;
-    const next = this.ports.line
+    const waiting = this.ports.line
       .entries()
-      .find(each => each.parent === undefined || this.ports.leadState(each.parent) === 'alive');
-    if (next === undefined) return;
-    if (hold.holdStarts) {
-      if (!this.cpuOnlyMayStart(hold, next.since)) return;
-      this.spaceCpuOnly();
+      .filter(each => each.parent === undefined || this.ports.leadState(each.parent) === 'alive');
+    // The oldest goes first; one the money door could not answer yet keeps its place and the next in line is looked at, so that one run
+    // never holds the others back.
+    for (const next of waiting) {
+      if (hold.holdStarts) {
+        if (!this.cpuOnlyMayStart(hold, next.since)) return;
+        this.spaceCpuOnly();
+      }
+      const done = await this.ports.release(next.id).catch((): undefined => {
+        this.ports.log.warn('a waiting start could not be released', { ferret: next.id });
+        return undefined;
+      });
+      if (hold.holdStarts) this.spaceCpuOnly();
+      if (done === 'stays') continue;
+      const lead = done?.left.parent;
+      if (done === undefined || lead === undefined || this.ports.leadState(lead) !== 'alive') return;
+      const name = this.ports.nameOf(next.id) ?? next.id;
+      const text = done.result.ok
+        ? startedNotice(name, done.left, this.ports.nowMs())
+        : failedNotice(name, done.left, this.ports.nowMs(), done.result.error.reason);
+      await this.ports.tell(lead, next.id, text).catch(() => undefined);
+      return;
     }
-    const done = await this.ports.release(next.id).catch((): undefined => {
-      this.ports.log.warn('a waiting start could not be released', { ferret: next.id });
-      return undefined;
-    });
-    if (hold.holdStarts) this.spaceCpuOnly();
-    const lead = done?.left.parent;
-    if (done === undefined || lead === undefined || this.ports.leadState(lead) !== 'alive') return;
-    const name = this.ports.nameOf(next.id) ?? next.id;
-    const text = done.result.ok
-      ? startedNotice(name, done.left, this.ports.nowMs())
-      : failedNotice(name, done.left, this.ports.nowMs(), done.result.error.reason);
-    await this.ports.tell(lead, next.id, text).catch(() => undefined);
   }
 
   private spaceCpuOnly(): void {

@@ -24,6 +24,8 @@ export interface LoopMoneyRefusal {
   readonly kind: 'later' | 'unknown' | 'needs-yes';
   readonly scope?: 'run' | 'task-day' | 'project-day' | 'machine-day';
   readonly laterAtMs?: number;
+  /** The door's own word that this refusal passes by itself (only other ferrets' reserves fill the limit): a waiting start stays in the line. */
+  readonly passes?: true;
 }
 export type LoopStartAnswer =
   | { readonly allow: true; readonly outside?: true }

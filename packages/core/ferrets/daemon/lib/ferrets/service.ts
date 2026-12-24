@@ -1,6 +1,6 @@
 import { reserveForLogin } from './login-owned-env.ts';
 import { inheritedLoop, loopAdmission, damagedLoopMarkSentence } from './loop-admission.ts';
-import type { LoopRunMembership, LoopStartSource } from '../../../contract/hooks/loop-start.hook.ts';
+import type { LoopRunMembership, LoopStartAnswer, LoopStartSource } from '../../../contract/hooks/loop-start.hook.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
 import {
   queuedOf,
@@ -930,9 +930,25 @@ export class FerretsService
     | { readonly left: NonNullable<ReturnType<StartLine['leave']>>; readonly result: Result<FerretId, StartFailure> }
     | undefined
   > {
+    const released = await this.releaseOrStay(id);
+    return released === 'stays' ? undefined : released;
+  }
+
+  /** `releaseQueued`, saying apart a member that was left in the line (`stays`: a passing money refusal) from one that was not waiting. */
+  async releaseOrStay(
+    id: FerretId,
+  ): Promise<
+    | { readonly left: NonNullable<ReturnType<StartLine['leave']>>; readonly result: Result<FerretId, StartFailure> }
+    | 'stays'
+    | undefined
+  > {
     const line = this.line;
     if (line === undefined) return undefined;
     const queued = await line.queued(id);
+    // A member of a run is asked ONCE, before it leaves the line, and starts on that answer. A passing refusal (Loops late, Usage not read,
+    // not priced yet) leaves it in the line, untouched, for the next look: a start that left the line and was refused would be ended for good.
+    const money = queued === undefined ? undefined : await this.askBeforeLeaving(id);
+    if (money === 'stays') return 'stays';
     const left = line.release(id);
     if (left === undefined) return undefined;
     try {
@@ -948,7 +964,10 @@ export class FerretsService
                 queued.origin,
                 {
                   ferret: id,
-                  released: queued.notice === undefined ? {} : { notice: queued.notice },
+                  released: {
+                    ...(queued.notice === undefined ? {} : { notice: queued.notice }),
+                    ...(money === undefined ? {} : { money }),
+                  },
                   ...(queued.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
                 },
                 // Only while deciding: Packs sees that this candidate already occupies a place in its lead's width.
@@ -1248,6 +1267,14 @@ export class FerretsService
     });
     if (run !== undefined && answer.allow && !answer.outside && by === 'start') this.pendingLoopStarts.set(ferret, run);
     return answer;
+  }
+
+  /** The one money question of a waiting member of a run, asked before it leaves the line: `stays` for a passing refusal; `undefined` for an ordinary start. */
+  private async askBeforeLeaving(ferret: FerretId): Promise<LoopStartAnswer | 'stays' | undefined> {
+    const stamp = await this.refreshLoopStamp(ferret);
+    if (stamp.run === undefined || stamp.unreadable) return undefined;
+    const answer = await this.loopMayStart(ferret, stamp.run, 'start');
+    return !answer.allow && (answer.refusal?.kind === 'unknown' || answer.refusal?.passes === true) ? 'stays' : answer;
   }
 
   /** Called only while this ferret's lifecycle queue is held. A normal local end is durable before any launch. */
@@ -1563,7 +1590,8 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
-        const money = await this.loopMayStart(id, loopRun, 'start', admission.loopIntent);
+        const money =
+          admission.released?.money ?? (await this.loopMayStart(id, loopRun, 'start', admission.loopIntent));
         if (!money.allow)
           return err({
             code: 'refused',
@@ -1631,22 +1659,8 @@ export class FerretsService
           });
           recorded.catch(() => undefined); // read below only when detached; otherwise the start's own result carries the failure
           const launchHere = async (running: FerretRecord): Promise<Result<FerretId, StartFailure>> => {
-            const stamp = await this.refreshLoopStamp(running.id);
-            const money = await this.loopMayStart(
-              running.id,
-              stamp.run,
-              'start',
-              admission.loopIntent,
-              stamp.unreadable,
-            );
-            if (!money.allow) {
-              await this.settle(running, 'stopped', 'stopped', { kind: 'start_failed' });
-              return err({
-                code: 'refused',
-                reason: money.sentence,
-                ...(money.refusal === undefined ? {} : { money: money.refusal }),
-              });
-            }
+            // The door was asked ONCE for this start, before its record (a start that waited in the line: before it left): a second ask
+            // here would let one slow answer from Loops end a ferret that never ran, and its request id with it.
             if (money.outside) {
               await this.clearEndedLoopStamp(running.id);
               const { loopRun: _old, loopRunUnreadable: _bad, ...outside } = running;

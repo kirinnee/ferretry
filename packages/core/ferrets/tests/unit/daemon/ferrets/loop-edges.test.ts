@@ -83,7 +83,7 @@ test('a start that fails before its record is written gives the admission back',
   expect(w.registry.get(child())).toBeUndefined();
 });
 
-test('a start admitted at the door and refused again at its launch stops the new ferret', async () => {
+test('a direct start asks Loops once: a later slow or refusing answer cannot end a ferret that never ran', async () => {
   const w = world();
   named(w);
   let asked = 0;
@@ -92,24 +92,19 @@ test('a start admitted at the door and refused again at its launch stops the new
       asked += 1;
       return asked === 1
         ? { allow: true }
-        : { allow: false, sentence: 'Stopped at $3.12 of the $3.00.', refusal: { kind: 'needs-yes', scope: 'run' } };
+        : { allow: false, sentence: 'Loops could not check this run’s money in time.', refusal: { kind: 'unknown' } };
     },
   });
   const started = await w.service.start({ folder: '/work', by: 'loop' }, PERSON_ORIGIN, { loopRun: run });
-  expect(started).toMatchObject({ ok: false, error: { code: 'refused', money: { kind: 'needs-yes' } } });
-  expect(w.registry.get(child())?.state).toBe('stopped');
+  expect(started.ok).toBe(true);
+  expect(asked).toBe(1);
+  expect(w.registry.get(child())?.state).not.toBe('stopped');
 });
 
-test('a start Loops answers as outside its run at the launch keeps no membership', async () => {
+test('a start Loops answers as outside its run keeps no membership', async () => {
   const w = world();
   named(w);
-  let asked = 0;
-  w.ports.loopStart = () => ({
-    admit: async () => {
-      asked += 1;
-      return asked === 1 ? { allow: true } : { allow: true, outside: true };
-    },
-  });
+  w.ports.loopStart = () => ({ admit: async () => ({ allow: true, outside: true }) });
   const started = await w.service.start({ folder: '/work', by: 'loop' }, PERSON_ORIGIN, { loopRun: run });
   expect(started.ok).toBe(true);
   expect(w.registry.get(child())?.loopRun).toBeUndefined();
