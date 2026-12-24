@@ -199,6 +199,8 @@ export {
 /** @public docs/home-page.md: a place on the first page reads again when its computer comes back (`home/computer-back.ts`). */
 export { answeredNow, staleAfterGap, useComputerBack } from './home/computer-back.ts';
 export { isOfNow, useAnswersSince } from './home/returned-at.ts';
+/** @public docs/fy-face.md: the made-up ferrets of a face's preview, its tests and the runs that measure it (`face/kit/made-up.ts`). */
+export { MADE_UP_COUNTS, MADE_UP_LAPTOP, MADE_UP_PHONE, type MadeUpView, madeUpWorld } from './face/kit/made-up.ts';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';
 /** @public Layouts' Settings tab reads and writes this device's own layout choice (§5.3: the app's saved data, no route). */
 export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/use-device-layout.ts';

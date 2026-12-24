@@ -737,6 +737,9 @@ export type FyRenderWorkspaceReader = (
   scope?: FyRenderWorkspaceScope,
 ) => Promise<FyRenderWorkspaceRead>;
 
+/** The first line of a face file (`<!-- fy face 1 -->`): what makes an `html` block a face. */
+export const FACE_FILE_START = /^\uFEFF?<!--\s*fy face\b/iu;
+
 /**
  * Reads one fence body. Never throws, never executes, never reaches the network:
  * every failure is an `ok: false` reason the caller renders as an ordinary
