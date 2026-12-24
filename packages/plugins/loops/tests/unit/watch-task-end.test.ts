@@ -493,6 +493,67 @@ describe('a task whose plan was replaced: the watch rests', () => {
   });
 });
 
+describe('two wakes owed when the watch ends: neither is sent', () => {
+  const owedTwice = async (r: Awaited<ReturnType<typeof timerRig>>) => {
+    await r.start('F1', spec({ everySec: 60 }), true);
+    alarming(r);
+    r.failWake();
+    await r.fire();
+    r.time.advance(MIN);
+    await r.fire();
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 2 });
+  };
+
+  test('the task is dropped: nobody is woken and no wake is left', async () => {
+    const r = await timerRig();
+    await owedTwice(r);
+    r.endTask('F1', 'dropped');
+    r.restoreWake();
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke).toEqual([]);
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+
+  test('the task is done and the approval no longer matches: nobody is woken and no wake is left', async () => {
+    const r = await timerRig();
+    await owedTwice(r);
+    r.db.exec("UPDATE watches SET spec_json = replace(spec_json, 'app.log', 'secrets.txt') WHERE task = 'F1'");
+    r.endTask('F1', 'done');
+    r.restoreWake();
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke).toEqual([]);
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+});
+
+describe('a finding made while the plan is being replaced is not lost', () => {
+  test('it is kept as owed with its check recorded, and the lead hears it after the yes', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    alarming(r);
+    const held = r.holdProbe();
+    await r.timer.tick();
+    r.endTask('F1', 'rests');
+    held.release();
+    await r.timer.settled();
+    expect(r.woke).toEqual([]);
+    expect((await r.store.get('F1'))?.stats.checks).toBe(1);
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 1 });
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke).toEqual([]);
+    r.reopenTask('F1');
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke.length).toBeGreaterThanOrEqual(1);
+    expect(r.woke[0]?.sendId).toBe(`watch:F1:${String(T0)}`);
+  });
+});
+
 describe('the last wake of a done task whose last check could not run', () => {
   test('says so, once, and the watch ends', async () => {
     const r = await timerRig();

@@ -178,7 +178,9 @@ export class WatchTimer {
       // A wake already owed by an ACTIVE watch whose task was dropped or superseded is never sent: the watch ends, which deletes what it owed. A watch whose window
       // ended still delivers (the Board finishing its own task is how a window ends, not a reason to say nothing).
       const row = await this.deps.store.get(wake.task);
-      if (row?.state === 'active') {
+      // A watch stopped by an earlier wake of this very list (its owed wakes are deleted with it, but this list was read before): nothing goes out.
+      if (row === undefined || row.state === 'stopped') continue;
+      if (row.state === 'active') {
         const now = await this.endedWithTask(row);
         if (now === 'stopped' || now === 'rest') continue;
         // A done task whose watch is not (or no longer) the approved one: what it owed carries a command nobody approved any more, and goes with it.
@@ -346,13 +348,15 @@ export class WatchTimer {
       // A task dropped or superseded while the probe ran: no wake. The Board is asked again right before the send, the last thing before it
       // (a done task still gets this one wake: it is the last, the watch ends after it).
       const taskAtSend = await this.endedWithTask(row);
-      if (taskAtSend === 'stopped' || taskAtSend === 'rest') return undefined;
+      if (taskAtSend === 'stopped') return undefined;
       done = taskAtSend === 'done';
       if (control.signal.aborted) return undefined;
       const sendId = wakeSendId(row.task, tick);
       const message =
         wakeMessage(row.task, settled.wake) + (done && run.observation.status !== 'ok' ? LAST_CHECK_NOTE : '');
-      if (!(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
+      // A plan replaced while the check ran: the finding is not sent now, it is kept as owed and the check is recorded, so the lead hears it after
+      // the yes and the window cannot count it as quiet.
+      if (taskAtSend === 'rest' || !(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
     }
     if (control.signal.aborted) return undefined;
     const answer = await this.deps.store.record(row.task, row, {
