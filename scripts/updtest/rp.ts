@@ -781,6 +781,13 @@ if (ROWS.includes('h4726')) {
   out(`  open asks before: ${openBefore}`);
   r = await atPty(['agenda', 'clear', '--agents'], /\[y\/N\]|\(y\/n\)/i, 'n'); line('at a terminal, answer n', r, `open asks after: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 160)}; `);
   r = await piped(['agenda', 'clear', '--agents']); line('stdout piped, stdin /dev/null', r, `open asks after: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 160)}; `);
+  // 4b) fy mcp rm
+  out('\n  --- fy mcp rm <name>  (Registry / MCP items)');
+  for (const m of ['mcp-n', 'mcp-p', 'mcp-y']) { const ma = fy(TREE, ['mcp', 'add', m, '--command', 'true', '--yes']); out(`  mcp add ${m}: ${ma.code} ${ma.code === 0 ? '' : (ma.out + ma.err).replace(/\s+/g, ' ').slice(0, 200)}`); }
+  const hasM = (n: string): boolean => new RegExp(`(^|\\s)${n}(\\s|$)`, 'm').test(fy(TREE, ['mcp', 'ls']).out);
+  r = await atPty(['mcp', 'rm', 'mcp-n'], /\[y\/N\]|Type "|\(y\/n\)/i, 'n'); line('at a terminal, answer n', r, `mcp-n still there: ${hasM('mcp-n')}; `);
+  r = await piped(['mcp', 'rm', 'mcp-p']); line('stdout piped, stdin /dev/null', r, `mcp-p still there: ${hasM('mcp-p')}; `);
+  r = await atPty(['mcp', 'rm', 'mcp-y'], /\[y\/N\]|Type "|\(y\/n\)/i, 'y'); line('at a terminal, answer y', r, `mcp-y gone: ${!hasM('mcp-y')}; `);
   // 5) inside a ferret: the same commands run by a real ferret's own shell
   out('\n  --- inside a ferret (a real Codex ferret runs each command in its own shell; the file shows how it ended; EXIT 124 = it hung and was cut at 25 s)');
   const inside = async (k: string, cmd: string): Promise<void> => {
