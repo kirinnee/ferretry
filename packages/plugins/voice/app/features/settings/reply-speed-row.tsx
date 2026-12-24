@@ -121,9 +121,6 @@ export function ReplySpeedRow({
           How fast the voice on your computer speaks in voice mode, from 0.8 to 1.2 times, from the next sentence on; a
           sentence already made finishes as it was. ElevenLabs is not covered by this line. The voice on this device has
           its own line, under Read aloud.
-          {slowEngine
-            ? ' Nothing faster than Normal is offered here: this computer makes its voice with the slow engine, which already works slower than the sound plays.'
-            : ''}
         </p>
       }
       control={labelId => (
@@ -150,6 +147,14 @@ export function ReplySpeedRow({
         </div>
       )}
     >
+      {slowEngine ? (
+        <div className="fy-vs-body">
+          <p className="fy-vs-note" role="status" data-voice-speed-slow-engine="">
+            Nothing faster than Normal is offered: this computer makes its voice with the slow engine, which already
+            works slower than the sound plays.
+          </p>
+        </div>
+      ) : null}
       {error === null ? null : (
         <div className="fy-vs-body">
           <p role="alert" className="fy-vs-note" data-tone="warn">
