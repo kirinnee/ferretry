@@ -43,149 +43,163 @@ const boardRun = (ask: { readonly text: string; readonly source: string } = AGEN
 };
 
 describe('the replay against what the Board stores', () => {
-  test('after every write of every writer the replay says what the Board stores, the parts add up, and a plain merge ends at the merge', async () => {
-    const written = new Set<string>();
-    for (const [asked, seeds] of [
-      [AGENT_ASK, 60],
-      [OWNER_ASK, 30],
-    ] as const)
-      for (let seed = 1; seed <= seeds; seed++) {
-        const next = seeded(seed);
-        const pick = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)] as T;
-        const run = boardRun(asked);
-        const after: { readonly at: number; readonly lane: string; readonly noted: boolean }[] = [];
-        const linked: string[] = [];
-        const observe = (url: string, state: 'open' | 'merged') =>
-          run.world.board.recordPullRequests(ID, {
-            link: [],
-            observed: [
-              {
-                url,
-                state,
-                draft: false,
-                checks: 'passing',
-                checksSha: 'a'.repeat(40),
-                createdAt: new Date(run.now()).toISOString(),
-                // GitHub merged it a minute before the watcher saw it, as it does: the watcher's own move comes AFTER the merge.
-                mergedAt: state === 'merged' ? new Date(Math.max(T0, run.now() - 60_000)).toISOString() : null,
-                mergeSha: state === 'merged' ? 'c'.repeat(40) : null,
-              },
-            ],
-            releases: [],
-          } as never);
-        const scheduler = (write: ReturnType<typeof handBackWrite>) => {
-          if (write.kind === 'write') run.world.store.cards.set(ID, write.task);
+  /** The event types the writers really made, over every slice (the last case of the replay below says the property is not vacuous). */
+  const written = new Set<string>();
+  /**
+   * Seeds `from` to `to` of one kind of task. All 90 seeds were ONE case, which takes 1.7 s on a quiet server and timed out at
+   * Bun's 5000 ms beside other work (red twice at load 138 and 238, green alone), so the seeds are dealt over several cases
+   * of ten: none gets near the limit on a loaded box, and a red names the slice.
+   */
+  const replaySeeds = async (
+    asked: { readonly text: string; readonly source: string },
+    from: number,
+    to: number,
+  ): Promise<void> => {
+    for (let seed = from; seed <= to; seed++) {
+      const next = seeded(seed);
+      const pick = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)] as T;
+      const run = boardRun(asked);
+      const after: { readonly at: number; readonly lane: string; readonly noted: boolean }[] = [];
+      const linked: string[] = [];
+      const observe = (url: string, state: 'open' | 'merged') =>
+        run.world.board.recordPullRequests(ID, {
+          link: [],
+          observed: [
+            {
+              url,
+              state,
+              draft: false,
+              checks: 'passing',
+              checksSha: 'a'.repeat(40),
+              createdAt: new Date(run.now()).toISOString(),
+              // GitHub merged it a minute before the watcher saw it, as it does: the watcher's own move comes AFTER the merge.
+              mergedAt: state === 'merged' ? new Date(Math.max(T0, run.now() - 60_000)).toISOString() : null,
+              mergeSha: state === 'merged' ? 'c'.repeat(40) : null,
+            },
+          ],
+          releases: [],
+        } as never);
+      const scheduler = (write: ReturnType<typeof handBackWrite>) => {
+        if (write.kind === 'write') run.world.store.cards.set(ID, write.task);
+      };
+      for (let step = 0; step < 28; step++) {
+        run.tick(next() < 0.3 ? 0 : Math.floor(next() * 4 * H));
+        const before = run.stored().history.length;
+        const kind = Math.floor(next() * 15);
+        const iso = new Date(run.now()).toISOString();
+        try {
+          if (kind < 2) await run.world.work.quickStart(ID, { kind: 'ferret', ferret: pick(['mara', 'kit']) });
+          else if (kind < 4)
+            await run.world.board.act(ID, { action: 'assign', assignee: pick(['mara', 'kit', null]) } as never, owner);
+          else if (kind < 7) await run.world.work.move(ID, { stage: pick(STAGES), reason: 'seeded' } as never, owner);
+          else if (kind === 7 && next() < 0.3)
+            await run.world.board.act(ID, { action: 'drop', reason: 'seeded' } as never, owner);
+          else if (kind === 8)
+            await run.world.board.act(
+              ID,
+              { action: 'refile', projectId: pick([PROJECT, OTHER_PROJECT]) } as never,
+              owner,
+            );
+          else if (kind === 9) scheduler(handBackWrite(run.stored() as never, 'handed back', iso));
+          else if (kind === 10)
+            scheduler(
+              pick([stallWrite(run.stored() as never, 'no slot', iso), resumeWrite(run.stored() as never, iso)]),
+            );
+          else if (kind === 11 && linked.length < URLS.length) {
+            const url = URLS[linked.length] as string;
+            await run.world.board.act(ID, { action: 'link', pr: url } as never, owner);
+            linked.push(url);
+          } else if (kind === 12)
+            await run.world.work.triage(
+              ID,
+              { triage: triage({ size: pick(['tiny', 'small', 'tiny']) }) },
+              pick([owner, { kind: 'ferret', ferret: 'lead' } as const]),
+            );
+          else if (kind >= 13 && linked.length > 0) await observe(pick(linked), pick(['open', 'merged', 'merged']));
+        } catch {
+          // A refusal writes nothing: the Board's own rules decided it.
+        }
+        const task = run.stored();
+        for (const event of task.history.slice(before)) written.add(event.type);
+        const events: readonly TaskEvent[] = task.history;
+        const end = run.now() + 1;
+        const lane = (await run.world.board.card(ID)).card.lane;
+        const here = `${asked.source} seed ${String(seed)} step ${String(step)}`;
+        // The scheduler parks, stalls and lifts with only a daemon note and no lane: after one the replay cannot know until the next recorded move.
+        const sinceMove = [...events].reverse().findIndex(event => MOVES.has(event.type));
+        const noted = events
+          .slice(sinceMove === -1 ? 0 : events.length - sinceMove)
+          .some(event => event.type === 'note' && event.actor.kind === 'daemon');
+        after.push({ at: run.now(), lane, noted });
+        const replay = replayLanes(events, { start: T0, end, current: lane });
+        const last = replay.at(-1)?.lane;
+        expect(last === lane || last === null, here).toBe(true);
+        expect(replay.reduce((sum, part) => sum + (part.to - part.from), 0)).toBe(end - T0);
+        // Every earlier stretch still says what the Board stored then, or that it is not known.
+        for (const [index, mark] of after.entries()) {
+          const upTo = after[index + 1]?.at ?? end;
+          if (upTo <= mark.at) continue;
+          const sample = mark.at + (upTo - mark.at) / 2;
+          const part = replay.find(each => each.from <= sample && sample < each.to);
+          expect(
+            mark.noted || part?.lane === mark.lane || part?.lane === null,
+            `${here} at write ${String(index)}`,
+          ).toBe(true);
+        }
+        const open = assignedSpans(events, task.assignee).find(span => span.to === null && span.endUnknown !== true);
+        expect(open?.ferret ?? null, here).toBe(task.assignee);
+        const prs = task.links.prs.map(pr => ({
+          number: pr.number,
+          openedAt: pr.createdAt === null || pr.createdAt === undefined ? null : Date.parse(pr.createdAt),
+          mergedAt: pr.mergedAt === null ? null : Date.parse(pr.mergedAt),
+          state: pr.state,
+        }));
+        const facts: Facts = {
+          now: end,
+          createdAt: T0,
+          laneId: lane,
+          assignee: task.assignee,
+          history: { state: 'ok', value: { events, complete: true } },
+          ferrets: { state: 'ok', value: [] },
+          prs,
+          ci: { state: 'ok', value: [] },
+          rounds: { state: 'ok', value: [] },
+          asks: { state: 'ok', value: [] },
+          older: [],
         };
-        for (let step = 0; step < 28; step++) {
-          run.tick(next() < 0.3 ? 0 : Math.floor(next() * 4 * H));
-          const before = run.stored().history.length;
-          const kind = Math.floor(next() * 15);
-          const iso = new Date(run.now()).toISOString();
-          try {
-            if (kind < 2) await run.world.work.quickStart(ID, { kind: 'ferret', ferret: pick(['mara', 'kit']) });
-            else if (kind < 4)
-              await run.world.board.act(
-                ID,
-                { action: 'assign', assignee: pick(['mara', 'kit', null]) } as never,
-                owner,
-              );
-            else if (kind < 7) await run.world.work.move(ID, { stage: pick(STAGES), reason: 'seeded' } as never, owner);
-            else if (kind === 7 && next() < 0.3)
-              await run.world.board.act(ID, { action: 'drop', reason: 'seeded' } as never, owner);
-            else if (kind === 8)
-              await run.world.board.act(
-                ID,
-                { action: 'refile', projectId: pick([PROJECT, OTHER_PROJECT]) } as never,
-                owner,
-              );
-            else if (kind === 9) scheduler(handBackWrite(run.stored() as never, 'handed back', iso));
-            else if (kind === 10)
-              scheduler(
-                pick([stallWrite(run.stored() as never, 'no slot', iso), resumeWrite(run.stored() as never, iso)]),
-              );
-            else if (kind === 11 && linked.length < URLS.length) {
-              const url = URLS[linked.length] as string;
-              await run.world.board.act(ID, { action: 'link', pr: url } as never, owner);
-              linked.push(url);
-            } else if (kind === 12)
-              await run.world.work.triage(
-                ID,
-                { triage: triage({ size: pick(['tiny', 'small', 'tiny']) }) },
-                pick([owner, { kind: 'ferret', ferret: 'lead' } as const]),
-              );
-            else if (kind >= 13 && linked.length > 0) await observe(pick(linked), pick(['open', 'merged', 'merged']));
-          } catch {
-            // A refusal writes nothing: the Board's own rules decided it.
-          }
-          const task = run.stored();
-          for (const event of task.history.slice(before)) written.add(event.type);
-          const events: readonly TaskEvent[] = task.history;
-          const end = run.now() + 1;
-          const lane = (await run.world.board.card(ID)).card.lane;
-          const here = `${asked.source} seed ${String(seed)} step ${String(step)}`;
-          // The scheduler parks, stalls and lifts with only a daemon note and no lane: after one the replay cannot know until the next recorded move.
-          const sinceMove = [...events].reverse().findIndex(event => MOVES.has(event.type));
-          const noted = events
-            .slice(sinceMove === -1 ? 0 : events.length - sinceMove)
-            .some(event => event.type === 'note' && event.actor.kind === 'daemon');
-          after.push({ at: run.now(), lane, noted });
-          const replay = replayLanes(events, { start: T0, end, current: lane });
-          const last = replay.at(-1)?.lane;
-          expect(last === lane || last === null, here).toBe(true);
-          expect(replay.reduce((sum, part) => sum + (part.to - part.from), 0)).toBe(end - T0);
-          // Every earlier stretch still says what the Board stored then, or that it is not known.
-          for (const [index, mark] of after.entries()) {
-            const upTo = after[index + 1]?.at ?? end;
-            if (upTo <= mark.at) continue;
-            const sample = mark.at + (upTo - mark.at) / 2;
-            const part = replay.find(each => each.from <= sample && sample < each.to);
-            expect(
-              mark.noted || part?.lane === mark.lane || part?.lane === null,
-              `${here} at write ${String(index)}`,
-            ).toBe(true);
-          }
-          const open = assignedSpans(events, task.assignee).find(span => span.to === null && span.endUnknown !== true);
-          expect(open?.ferret ?? null, here).toBe(task.assignee);
-          const prs = task.links.prs.map(pr => ({
-            number: pr.number,
-            openedAt: pr.createdAt === null || pr.createdAt === undefined ? null : Date.parse(pr.createdAt),
-            mergedAt: pr.mergedAt === null ? null : Date.parse(pr.mergedAt),
-            state: pr.state,
-          }));
-          const facts: Facts = {
-            now: end,
-            createdAt: T0,
-            laneId: lane,
-            assignee: task.assignee,
-            history: { state: 'ok', value: { events, complete: true } },
-            ferrets: { state: 'ok', value: [] },
-            prs,
-            ci: { state: 'ok', value: [] },
-            rounds: { state: 'ok', value: [] },
-            asks: { state: 'ok', value: [] },
-            older: [],
-          };
-          const view = buildView(facts);
-          const ended = endOf(facts);
-          expect(
-            view.rows.map(row => row.key),
-            here,
-          ).not.toContain('done');
-          expect(
-            view.rows.reduce((sum, row) => sum + row.ms, 0),
-            here,
-          ).toBe(ended.end - T0);
-          expect(view.rows.reduce((sum, row) => sum + row.share, 0)).toBe(view.rows.length === 0 ? 0 : 100);
-          // A task whose only PR merged, and that nobody but the daemon touched after, ended at that merge.
-          const only = prs.length === 1 ? prs[0] : undefined;
-          if (only?.mergedAt != null) {
-            const merged = only.mergedAt;
-            const quiet = events.every(event => Date.parse(event.at) <= merged || event.actor.kind === 'daemon');
-            if (quiet) expect(ended, here).toEqual({ end: merged, kind: 'merged' });
-          }
+        const view = buildView(facts);
+        const ended = endOf(facts);
+        expect(
+          view.rows.map(row => row.key),
+          here,
+        ).not.toContain('done');
+        expect(
+          view.rows.reduce((sum, row) => sum + row.ms, 0),
+          here,
+        ).toBe(ended.end - T0);
+        expect(view.rows.reduce((sum, row) => sum + row.share, 0)).toBe(view.rows.length === 0 ? 0 : 100);
+        // A task whose only PR merged, and that nobody but the daemon touched after, ended at that merge.
+        const only = prs.length === 1 ? prs[0] : undefined;
+        if (only?.mergedAt != null) {
+          const merged = only.mergedAt;
+          const quiet = events.every(event => Date.parse(event.at) <= merged || event.actor.kind === 'daemon');
+          if (quiet) expect(ended, here).toEqual({ end: merged, kind: 'merged' });
         }
       }
-    // The property is not vacuous: the writers really made each of these.
+    }
+  };
+
+  const SLICE = 10;
+  for (const [asked, seeds] of [
+    [AGENT_ASK, 60],
+    [OWNER_ASK, 30],
+  ] as const)
+    for (let from = 1; from <= seeds; from += SLICE)
+      test(`after every write of every writer the replay says what the Board stores, the parts add up, and a plain merge ends at the merge (${asked.source} seeds ${String(from)} to ${String(Math.min(seeds, from + SLICE - 1))})`, async () => {
+        await replaySeeds(asked, from, Math.min(seeds, from + SLICE - 1));
+      });
+
+  test('the property is not vacuous: the writers really made each of these', () => {
     for (const type of ['staged', 'assigned', 'dropped', 'refiled', 'linked', 'note', 'triaged'])
       expect([...written]).toContain(type);
   });
