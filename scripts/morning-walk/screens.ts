@@ -7205,6 +7205,7 @@ async function s65(rig: Rig, w: World): Promise<void> {
       api.seen(
         `[390] item page title: "${h}" (${String(h.length)} chars): ${whole ? 'WHOLE' : 'cut'}; ${betweenWords}`,
       );
+      api.seen(`[390] the item page's text: ${flat(await bodyText(p)).slice(0, 600)}`);
       await shotAs('long-title-item-page');
       // Sort quickly: the card
       await go(p, m, 'agenda', 4000);
@@ -7214,6 +7215,10 @@ async function s65(rig: Rig, w: World): Promise<void> {
       else {
         await sort.click({ timeout: 4000 }).catch(() => undefined);
         await sleep(2500);
+        for (let k = 0; k < 4 && !/Should the walk team move/u.test(await bodyText(p)); k += 1) {
+          await p.page.keyboard.press('ArrowLeft').catch(() => undefined);
+          await sleep(1500);
+        }
         const card = flat(await bodyText(p)).slice(0, 500);
         api.seen(
           `[390] the Sort quickly card: ${card}; title ${card.includes('two people are away') ? 'WHOLE' : card.includes('Should the walk team move') ? 'cut or ends earlier' : 'a different card first'}`,
@@ -7232,6 +7237,10 @@ async function s65(rig: Rig, w: World): Promise<void> {
       await sleep(2500);
       await add('Walk second question', 'reply', 'What size should the second walk badge be?');
       await sleep(2500);
+      await go(p, m, '', 5000);
+      await dismissNotNow(p);
+      const numBefore = /Needs you\s*(\d+)/iu.exec(flat(await bodyText(p)))?.[1] ?? '(none)';
+      api.seen(`[390] first page BEFORE the notice: Needs you ${numBefore}`);
       await add('Walk late notice', 'info', 'Nothing to do: a made-up notice that only says things went well.');
       await sleep(6000);
       await go(p, m, '', 5000);
@@ -7243,7 +7252,7 @@ async function s65(rig: Rig, w: World): Promise<void> {
       const q2 = first.indexOf('Walk second question');
       const nt = first.indexOf('Walk late notice');
       api.seen(
-        `[390] the number beside Needs you: ${num} (3 = the long item + 2 questions; 4 would count the notice); positions: first question ${String(q1)}, second ${String(q2)}, notice ${String(nt)} (questions above the notice: ${String(q1 >= 0 && q2 >= 0 && (nt < 0 || (q1 < nt && q2 < nt)))})`,
+        `[390] the number beside Needs you: ${num} (before the notice it was ${numBefore}: the same number means the notice is not counted); positions: first question ${String(q1)}, second ${String(q2)}, notice ${String(nt)} (questions above the notice: ${String(q1 >= 0 && q2 >= 0 && (nt < 0 || (q1 < nt && q2 < nt)))})`,
       );
       await shotAs('first-page-notice-after-questions');
     },
