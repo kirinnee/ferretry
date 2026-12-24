@@ -64,12 +64,23 @@ const model = Bun.serve({
       const cmd = `fy agenda add "ASKQ-${askM?.[1]} which one do you want" --title "Which one" --premise "the walk needs one answer" --context "made-up test question" ${opts} > ${process.env.UT_ROOT}/a1-raise-${askM?.[1]}.txt 2>&1`;
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
     } else if (wantsPerm) {
+      const kindM = /PERM([STL]) /.exec(lastUser)?.[1];
+      const why = /NOWHY/.test(lastUser) ? undefined : 'List the made-up demo folder so the next step can name its files';
+      const cmdText = kindM === 'S' ? 'echo made-up-text >> notes.txt' : kindM === 'T' ? 'echo first-made-up-line >> notes.txt\necho second-made-up-line >> notes.txt\necho third >> notes.txt' : kindM === 'L' ? 'echo aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa >> notes.txt' : undefined;
       const marker = `${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(lastUser)?.[1] ?? 'x'}`;
+      if (cmdText !== undefined) {
+        const nm = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'shell';
+        const a2 = nm === 'shell' ? { command: ['bash', '-lc', cmdText], with_escalated_permissions: true, ...(why === undefined ? {} : { justification: why }) }
+          : nm === 'exec_command' ? { cmd: cmdText, sandbox_permissions: 'require_escalated', ...(why === undefined ? {} : { justification: why }) }
+            : { command: cmdText, with_escalated_permissions: true, ...(why === undefined ? {} : { justification: why }) };
+        item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: nm, arguments: JSON.stringify(a2), status: 'completed' };
+      } else {
       const name = [...toolNames].find(t => /^shell$|shell_command|exec_command/.test(t)) ?? 'shell';
       const args = name === 'shell' ? { command: ['bash', '-lc', `touch ${marker}`], with_escalated_permissions: true, justification: 'rig: asks the person' }
         : name === 'exec_command' ? { cmd: `touch ${marker}`, sandbox_permissions: 'require_escalated', justification: 'rig: asks the person' }
           : { command: `touch ${marker}`, with_escalated_permissions: true, justification: 'rig: asks the person' };
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(args), status: 'completed' };
+      }
     } else item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] };
     const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
     return new Response(new ReadableStream({
@@ -803,6 +814,32 @@ if (ROWS.includes('h4726')) {
   await inside('c', 'fy agenda clear --agents');
   out(`  after those: spare4 still there ${has('runtime', 'spare4')}; l-c still there ${has('login', 'l-c')}; open asks: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 120)}`);
   void ak;
+}
+
+// ================= k5: raw screen of the Codex approval question: short / three-line / long command, with and without the model's reason, widths 45 80 120
+if (ROWS.includes('k5')) {
+  const ver = Bun.spawnSync([process.env.CODEX_SIT_BINARY ?? 'codex', '--version'], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString().trim().replace(/[^0-9.]/g, '') || 'unknown';
+  out('\n=== K5: Codex ' + ver + ' approval question, raw capture-pane');
+  await setMode('auto');
+  const dir = join(process.env.UT_ROOT ?? '.', 'perm-card'); mkdirSync(dir, { recursive: true });
+  const scrub = (s: string): string => [PROJ, process.env.UT_ROOT ?? '@@', USER_HOME, HOME].filter(x => x.length > 3).reduce((acc, p) => acc.split(p).join('/work/project'), s).replace(/\/home\/[a-z0-9_-]+/g, '/home/user');
+  for (const [kname, kc] of [['short', 'S'], ['three', 'T'], ['long', 'L']] as const) for (const [wname, extra] of [['why', ''], ['nowhy', ' NOWHY']] as const) {
+    const id = await startCodex('K5-' + kname + '-' + wname, 'PERM' + kc + ' ' + kname + wname + extra);
+    let seen = false;
+    for (let i = 0; i < 30 && !seen; i++) { await sleep(2000); const p = paneOf(id); const s = p === undefined ? '' : shot(p); seen = /Would you like to run|Yes, proceed|Do you want/i.test(s); }
+    const p = paneOf(id);
+    out('  [' + kname + ' ' + wname + '] question seen=' + seen);
+    for (const w of [45, 80, 120]) {
+      if (p !== undefined) Bun.spawnSync(['tmux', '-S', p.sock, 'resize-window', '-t', p.target, '-x', String(w), '-y', '50']);
+      await sleep(3500);
+      const raw = p === undefined ? '' : Bun.spawnSync(['tmux', '-S', p.sock, 'capture-pane', '-p', '-t', p.target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
+      writeFileSync(join(dir, 'codex-' + ver + '-' + kname + '-' + wname + '-' + w + 'col.txt'), scrub(raw));
+      if (w === 120) out('  [' + kname + ' ' + wname + '] rows: ' + raw.split('\n').filter(l => /^\s*[›>]?\s*[1-4]\. /.test(l)).map(l => l.trim()).join(' | ').slice(0, 300));
+    }
+    if (p !== undefined) Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, 'Escape']);
+    await sleep(1500);
+  }
+  out('  files in ' + dir);
 }
 
 // ================= xl: daemon starts under CPU load — does the first Codex ferret get its report hooks?
