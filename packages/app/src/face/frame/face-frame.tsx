@@ -211,8 +211,8 @@ export function FaceFrame(props: FaceFrameProps) {
         colorScheme: paint.scheme,
         display: 'block',
         height: '100%',
-        // Not `display: none`: the frame would lose its size, and every hole with it.
-        visibility: shown ? 'visible' : 'hidden',
+        // Not `display: none`: the frame would lose its size, and every hole with it. Never `visible`: that would win over a hidden layer.
+        ...(shown ? {} : { visibility: 'hidden' }),
         width: '100%',
       }}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a face is what a person presses and plays with

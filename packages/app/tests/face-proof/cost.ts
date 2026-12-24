@@ -41,6 +41,11 @@ const blankPicture = (side: number): string => {
 };
 
 /** Every one covers the whole window, the worst a face can do with it. */
+const colours = (pairs: number): string => Array(Math.min(pairs, 9_000)).fill('red,blue').join(',');
+/** The same, each at a place of its own. */
+const placed = (pairs: number, apart: number, unit: string): string =>
+  Array.from({ length: Math.min(pairs, 9_000) * 2 }, (_, at) => `${at % 2 === 0 ? 'red' : 'blue'} ${(at * apart).toFixed(3)}${unit}`).join(',');
+
 const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
   'plain colour': css('background:#8882'),
   'words only': n => [`<p>${'<span>words </span>'.repeat(n)}</p>`, ''],
@@ -173,11 +178,38 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
   'dotted borders': css('border:1px dotted red;border-radius:40px'),
   'tiles of one pixel': css('background:conic-gradient(#f002,#00f2) 0 0/1px 1px'),
   'stripes thinner than a pixel': css('background:repeating-radial-gradient(#f002 0,#00f2 .01px,#0f02 .02px)'),
-  'many colours in one gradient': n => [
+  'many colours in one gradient': n => ['<div class="a"></div>', `.a{${FULL}background:conic-gradient(${colours(n)})}`],
+  'many colours in a line': n => ['<div class="a"></div>', `.a{${FULL}background:linear-gradient(${colours(n)})}`],
+  'many colours in rings': n => ['<div class="a"></div>', `.a{${FULL}background:radial-gradient(${colours(n)})}`],
+  'many colours behind names': n => [
     '<div class="a"></div>',
-    `.a{${FULL}background:conic-gradient(${Array(Math.min(n * 4, 15_000))
-      .fill('red,blue')
-      .join(',')})}`,
+    `main,div{--a:${colours(10)};--b:${Array(10).fill('var(--a)').join(',')}}.a{${FULL}background:conic-gradient(${Array(Math.ceil(n / 100)).fill('var(--b)').join(',')})}`,
+  ],
+  'many colours in small rings': n => [
+    '<div class="a"></div>',
+    `.a{${FULL}background:repeating-radial-gradient(circle at 9px 9px,${placed(n, 1 / 9, 'px')})}`,
+  ],
+  'many colours in a repeated circle': n => [
+    '<div class="a"></div>',
+    `.a{width:90px;height:90px;border-radius:50%;background:repeating-conic-gradient(${placed(n, 1 / 50, 'deg')})}`,
+  ],
+  'ten layers of many colours': n => [
+    '<div class="a"></div>',
+    `.a{${FULL}background:${Array(10)
+      .fill(`conic-gradient(${colours(Math.ceil(n / 10))})`)
+      .join(',')}}`,
+  ],
+  'small gradients of two hundred colours': n => [
+    layers(n),
+    `.a{float:left;width:20px;height:20px;background:conic-gradient(${colours(100)})}`,
+  ],
+  'small gradients of sixty colours': n => [
+    layers(n),
+    `.a{float:left;width:20px;height:20px;background:conic-gradient(${colours(30)})}`,
+  ],
+  'many colours in a drawn gradient': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800"><linearGradient id="g">${'<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>'.repeat(n / 2)}</linearGradient><rect width="1280" height="800" fill="url(#g)"/></svg>`,
+    '',
   ],
   'wavy lines under words': n => [
     `<p>${'<span>words </span>'.repeat(n)}</p>`,
@@ -195,6 +227,20 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
   'grids with many columns': n => [
     layers(n),
     '.a{display:grid;width:20000px;grid-template:repeat(200,1px)/repeat(auto-fill,1px)}',
+  ],
+  'grids as wide as can be': n => [
+    layers(n),
+    '.a{display:grid;width:30000000px;height:30000000px;grid-template:repeat(auto-fill,20px)/repeat(auto-fill,20px)}',
+  ],
+  'grids with written columns': n => [layers(n), `.a{display:grid;grid-template-columns:${'1px '.repeat(400)}}`],
+  'a thing on a far line': n => [layers(n), 'main{display:grid}.a{grid-area:9999/9999}'],
+  'cells of nine by nine': n => [
+    `<table>${'<tr><td colspan="9" rowspan="9">x</td><td>y</td></tr>'.repeat(n / 2)}</table>`,
+    '',
+  ],
+  'five clips in one another': n => [
+    `<svg style="${FULL}" width="1280" height="800"><defs><clipPath id="c"><circle cx="400" cy="400" r="400"/></clipPath></defs>${('<g clip-path="url(#c)">'.repeat(5) + '<rect width="9" height="9" fill="#8882"/>' + '</g>'.repeat(5)).repeat(Math.ceil(n / 6))}</svg>`,
+    '',
   ],
   'wide cells': n => [`<table>${'<tr><td colspan="99" rowspan="99">x</td><td>y</td></tr>'.repeat(n / 2)}</table>`, ''],
   'columns of words': n => [
@@ -251,10 +297,10 @@ const noBudget: BunPlugin = {
     build.onLoad({ filter: /contract\/face\/limits\.ts$/u }, async ({ path }) => {
       const before = await readFile(path, 'utf8');
       const after = before.replace(
-        /( {2,4}(?:weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|cssWords|picturePixels|tracks): )[\d_]+/gu,
+        /( {2,4}(?:weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|colours|coloursTogether|cssWords|picturePixels|tracks|tracksTogether|fillingGrids|spans|clipsInClips): )[\d_]+/gu,
         '$1Infinity',
       );
-      if (after.split('Infinity').length !== 11) throw new Error('the limits are spelled another way');
+      if (after.split('Infinity').length !== 17) throw new Error('the limits are spelled another way');
       return { contents: after, loader: 'ts' };
     });
   },
@@ -263,6 +309,15 @@ const noBudget: BunPlugin = {
 const sleep = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 const which = Bun.argv[2] ?? '';
 const free = Bun.argv.includes('--free');
+const option = (name: string): string | undefined =>
+  Bun.argv.includes(name) ? Bun.argv[Bun.argv.indexOf(name) + 1] : undefined;
+/** `--only 'wide cells;gradient'`: these kinds. */
+const only = option('--only')?.split(';');
+const kinds = Object.entries(KINDS).filter(([name]) => only?.includes(name) !== false);
+if (only !== undefined && kinds.length !== only.length) throw new Error('no such kind');
+let now = '';
+/** `--steps 20,40`: exactly these, to find where something breaks. */
+const steps = option('--steps')?.split(',').map(Number);
 const start = { chrome: startChrome, firefox: startFirefox, safari: startSafari }[which];
 if (start === undefined) throw new Error('which browser? chrome, firefox or safari');
 const app = await Bun.build({ entrypoints: [`${import.meta.dir}/app-page.ts`], format: 'iife', target: 'browser' });
@@ -279,7 +334,7 @@ const site = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
 });
-const browser = await start();
+let browser = await start();
 const wrong: string[] = [];
 
 interface Tried {
@@ -321,27 +376,33 @@ try {
       console.log(`GOOD, ${name}: ${said}`);
       if (refused || ms > 1_000) wrong.push(`a good drawing, ${name}: ${said}`);
     }
-  for (const [name, make] of Object.entries(KINDS)) {
+  for (const [name, make] of kinds) {
     const line: string[] = [];
     let last = { ms: 1, n: 10 };
     let allowed = 0;
     let refused = 0;
     const step = async (n: number): Promise<void> => {
-      const tried = await attempt(...make(n));
+      now = `${name}, ${n}, after ${line.join(' | ')}`;
+      const tried = await attempt(...make(n)).catch(async error => {
+        // A drawing that takes the browser away is the worst there is: said, and the rest goes on in a new one.
+        await browser.close().catch(() => undefined);
+        browser = await start();
+        return { ms: 99_999, refused: false, said: `THE BROWSER DIED (${String(error).slice(0, 80)})` };
+      });
       last = { ms: tried.ms, n };
       line.push(`${n}: ${tried.said}`);
       if (tried.refused) refused = n;
       else allowed = n;
       if (!free && tried.ms > 1_000) wrong.push(`${name}, ${n}: ${tried.said}`);
     };
-    for (const n of free ? [10, 30, 100, 300, 1_000, 2_400, 4_800] : [10, 100, 1_000, 4_800]) {
+    for (const n of steps ?? (free ? [10, 30, 100, 300, 1_000, 2_400, 4_800] : [10, 100, 1_000, 4_800])) {
       // Not further than about 15 s of standing still, by what the step before took.
       if (free && (last.ms > 1_000 || (last.ms > 100 && (last.ms * n) / last.n > 15_000))) break;
-      if (refused > 0 && n !== 4_800) continue;
+      if (steps === undefined && refused > 0 && n !== 4_800) continue;
       await step(n);
     }
     // The heaviest one that is still let through is the one that counts.
-    for (let turn = 0; turn < 3 && allowed > 0 && refused > 0; turn += 1) {
+    for (let turn = 0; turn < 3 && steps === undefined && allowed > 0 && refused > 0; turn += 1) {
       const between = Math.round(Math.sqrt(allowed * Math.min(refused, allowed * 10)));
       if (between === allowed || between === refused) break;
       await step(between);
@@ -351,7 +412,7 @@ try {
   console.log(wrong.length === 0 ? '✅ nothing over a second' : `❌ ${wrong.length}:\n${wrong.join('\n')}`);
   if (wrong.length > 0 && !free) process.exitCode = 1;
 } catch (error) {
-  console.error(`❌ ${String(error)}`);
+  console.error(`❌ the browser was lost at: ${now}\n${String(error)}`);
   process.exitCode = 1;
 } finally {
   await browser.close();

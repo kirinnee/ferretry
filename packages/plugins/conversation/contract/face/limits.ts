@@ -46,8 +46,18 @@ export const FACE_LIMITS = {
     gridsInGrids: 5,
     flexInFlex: 20,
     rulesInRules: 3,
-    /** In one `repeat()`. */
+    clipsInClips: 2,
+    /** Rows and columns written for one grid, the highest line a thing may be put on, and all grids together. */
     tracks: 200,
+    tracksTogether: 5_000,
+    /** Grids with as many columns as fit (`auto-fill`). */
+    fillingGrids: 12,
+    /** `colspan` times `rowspan` of every cell, added up; one of them is at most 20. */
+    spans: 2_000,
+    /** Of the gradients of one element, its layers counted together. MEASURED: one gradient of 800 ends the whole of Firefox 153. */
+    colours: 32,
+    /** The same for every element that wears one, added up. */
+    coloursTogether: 2_000,
     /** CSS rules times elements. */
     questions: 1_000_000,
     /** Characters that CSS (`content`), not the HTML, puts into the drawing. */

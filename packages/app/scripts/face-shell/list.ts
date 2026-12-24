@@ -37,15 +37,17 @@ const COMMON: ReadonlySet<string> = new Set(
 const NAMES_IDS = /^aria-(?:activedescendant|controls|describedby|details|flowto|labelledby|owns)$/u;
 
 const SMALL_NUMBER = /^\d{1,4}$/u;
+/** One to twenty: Safari takes seconds for a table of cells that reach over a hundred. */
+const SPAN = /^(?:1?[1-9]|10|20)$/u;
 /** What the value of an attribute of a single element must look like. */
 const ELEMENT_VALUES: Readonly<Record<string, RegExp>> = {
-  colspan: /^\d{1,2}$/u,
+  colspan: SPAN,
   ferret: SMALL_NUMBER,
   height: SMALL_NUMBER,
   max: /^[\d.]{1,8}$/u,
   name: new RegExp(`^(?:${FACE_PART_NAMES.join('|')})$`, 'u'),
   pose: /^[a-z]{1,20}$/u,
-  rowspan: /^\d{1,2}$/u,
+  rowspan: SPAN,
   src: new RegExp(`^data:image/(?:${FACE_IMAGE_TYPES.join('|')});base64,[A-Za-z0-9+/=]+$`, 'u'),
   value: /^[\d.]{1,8}$/u,
   width: SMALL_NUMBER,
