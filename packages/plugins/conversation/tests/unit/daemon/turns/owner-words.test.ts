@@ -5,7 +5,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
-import { type QueuedMessage } from '@ferretry/core-mailbox/contract';
+import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { CONVERSATION_STATE, ConversationPort } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
 import { StateSendLedger } from '../../../../daemon/delivery/adapters/index.ts';

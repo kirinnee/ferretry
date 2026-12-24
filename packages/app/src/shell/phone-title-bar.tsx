@@ -1,7 +1,7 @@
 import { Menu } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { PageThemeSwitch } from '../ui/theme-toggle.tsx';
-import { type Route } from '../router/routes.ts';
+import type { Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { NavCount } from './device-panels.tsx';
 import { drawerState } from './drawer-state.ts';

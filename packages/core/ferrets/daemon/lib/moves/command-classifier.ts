@@ -147,7 +147,7 @@ function classifyShell(head: string, values: readonly string[], lossy: boolean):
 
 /** `find -exec` runs an arbitrary command per match, so the payload is classified as its own. */
 function classifyFindExec(rest: readonly string[], lossy: boolean): InflightVerdict {
-  const terminator = rest.findIndex(value => value === ';' || value === '\;' || value === '+');
+  const terminator = rest.findIndex(value => value === ';' || value === ';' || value === '+');
   const program = (terminator === -1 ? rest : rest.slice(0, terminator))
     .filter(value => !execPlaceholder.test(value))
     .join(' ')

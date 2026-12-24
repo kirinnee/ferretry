@@ -901,7 +901,7 @@ export class AsksService {
             'invalid',
           );
         if (row.kind === 'agenda' || row.kind === 'topic')
-          throw new AskRefusedError(`${ref} is a ${row.kind}: finish it with fy topic put`, 'invalid');
+          throw new AskRefusedError(`${ref} is a ${row.kind}: to finish it, rewrite it with fy agenda put ${ref} --file f, the item as type: got-it with what came out (done --result does not take it yet)`, 'invalid');
         if (row.state !== 'open' && row.state !== 'answered') return { statements: [] };
         // An update the owner already acknowledged is never opened again.
         if (row.kind === 'notice' && row.state !== 'open') return { statements: [] };

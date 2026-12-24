@@ -1,5 +1,5 @@
 import { byRecordedHarness, RECORD_IDENTITY, type TailRecord } from '@ferretry/core-ferrets/contract';
-import { type Instant } from '@ferretry/std';
+import type { Instant } from '@ferretry/std';
 import {
   defaultSendTrackerSettings,
   isOpenSend,

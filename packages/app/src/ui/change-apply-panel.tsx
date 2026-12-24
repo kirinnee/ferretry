@@ -6,7 +6,7 @@
  * The passkey itself is asked for by the carrier when the daemon wants it; nothing here holds or sees a credential.
  * What the caller may do comes from {@link useChangeAuthority}.
  */
-import { type FormEvent, type ReactNode } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { ActionRow } from './action-row.tsx';
 import { Button } from './primitives.tsx';
 import { InlineCode } from './inline-code.tsx';

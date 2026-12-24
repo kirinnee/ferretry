@@ -8,7 +8,7 @@ import type {
 } from '../../../contract/work-join.ts';
 import { claimsClash } from '../board/clash-queue.ts';
 import { BoardError } from '../board/errors.ts';
-import { type BoardIndex } from '../board/graph.ts';
+import type { BoardIndex } from '../board/graph.ts';
 import { copyBoard, joinCycles, joinQueue, joinWaits, retarget } from './join-copy.ts';
 import { joinFinished, joinMembers, joinPlacement } from './join-shaping.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';

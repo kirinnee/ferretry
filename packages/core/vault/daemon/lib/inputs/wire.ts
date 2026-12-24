@@ -9,7 +9,7 @@ import {
   InputEchoSchema,
   type InputFieldRaise,
   type InputHoldReasonSchema,
-  InputHoldSchema,
+  type InputHoldSchema,
   type InputRaise,
   InputReasonSchema,
   InputRequestIdSchema,

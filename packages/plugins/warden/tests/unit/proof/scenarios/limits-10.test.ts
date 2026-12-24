@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import type { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { SecretName } from '@ferretry/core-vault/contract';
