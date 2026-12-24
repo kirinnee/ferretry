@@ -83,7 +83,7 @@ const entryOf = (raw: string): Entry => {
 };
 
 /** A short fingerprint of a section's words: a changed question is told from the same one by it. */
-const wordsOf = (section: { readonly title: string; readonly body: string }): string => {
+export const wordsOf = (section: { readonly title: string; readonly body: string }): string => {
   let hash = 5381;
   for (const char of `${section.title}\u0000${section.body}`)
     hash = (Math.imul(hash, 33) + (char.codePointAt(0) ?? 0)) | 0;

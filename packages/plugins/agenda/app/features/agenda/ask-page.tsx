@@ -835,7 +835,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             {open ? null : (
               <UnsentWords
                 daemon={daemon}
-                hidden={owned || subject.type === 'input' || phase.kind === 'sending' || phase.kind === 'sent'}
+                hidden={
+                  owned ||
+                  subject.type === 'input' ||
+                  phase.kind === 'sending' ||
+                  phase.kind === 'sent' ||
+                  // An agenda is shown only once its round is read as closed too (a closed ask over a still-open round is a moment, not an end).
+                  (agenda && (readyRound === undefined || readyRound.state === 'open'))
+                }
                 id={id}
                 owner={runtime.store}
                 round={readyRound}

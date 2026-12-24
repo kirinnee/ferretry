@@ -14,8 +14,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { type FormField, keptQuestions, readKept, unchangedFieldIds } from '../../lib/form-values.ts';
-import { currentRound } from '../../lib/item-page.ts';
-import { itemDraftKey } from './item/item-sections.tsx';
+import { currentRound, itemPageOf } from '../../lib/item-page.ts';
+import { itemDraftKey, wordsOf } from './item/item-sections.tsx';
 
 /** One question and what was typed for it. */
 export interface UnsentLine {
@@ -32,24 +32,28 @@ const longEntry = (
 ): {
   readonly form: string;
   readonly titles: Readonly<Record<string, string>>;
+  readonly sig: Readonly<Record<string, string>>;
   readonly wrote: readonly UnsentLine[];
 } => {
   try {
     const body: unknown = JSON.parse(raw);
-    if (!isRecord(body) || typeof body.form !== 'string') return { form: '', titles: {}, wrote: [] };
-    const titles = Object.fromEntries(
-      Object.entries(isRecord(body.titles) ? body.titles : {}).filter(
-        (pair): pair is [string, string] => typeof pair[1] === 'string',
-      ),
-    );
+    if (!isRecord(body) || typeof body.form !== 'string') return { form: '', titles: {}, sig: {}, wrote: [] };
+    const strings = (value: unknown): Record<string, string> =>
+      Object.fromEntries(
+        Object.entries(isRecord(value) ? value : {}).filter(
+          (pair): pair is [string, string] => typeof pair[1] === 'string',
+        ),
+      );
+    const titles = strings(body.titles);
+    const sig = strings(body.sig);
     const wrote: UnsentLine[] = [];
     if (isRecord(body.wrote))
       for (const each of Object.values(body.wrote))
         if (isRecord(each) && typeof each.title === 'string' && typeof each.text === 'string' && each.text !== '')
           wrote.push({ title: each.title, text: each.text });
-    return { form: body.form, titles, wrote };
+    return { form: body.form, titles, sig, wrote };
   } catch {
-    return { form: '', titles: {}, wrote: [] };
+    return { form: '', titles: {}, sig: {}, wrote: [] };
   }
 };
 
@@ -72,7 +76,13 @@ const sameAnswer = (taken: unknown, answer: string): boolean =>
 const unsentLines = (input: {
   readonly fields: readonly FormField[];
   /** Each kept form (the short form's draft, the long form's) with the titles it was answered under, when it has them. */
-  readonly kept: readonly { readonly text: string; readonly titles: Readonly<Record<string, string>> }[];
+  readonly kept: readonly {
+    readonly text: string;
+    readonly titles: Readonly<Record<string, string>>;
+    /** The long form only: the fingerprint of each section's words when he answered, and of the closed page's sections now. */
+    readonly sig?: Readonly<Record<string, string>>;
+    readonly sigNow?: Readonly<Record<string, string>>;
+  }[];
   readonly wrote: readonly UnsentLine[];
   readonly taken: Readonly<Record<string, unknown>>;
 }): readonly UnsentLine[] => {
@@ -86,9 +96,13 @@ const unsentLines = (input: {
     // question is still the same one (a reworded "Delete it?" turned "Keep it?" must never turn his Yes around, nor count as taken).
     for (const each of keptQuestions(kept)) {
       if (seen.has(each.id)) continue;
-      if (stayed.has(each.id) && sameAnswer(input.taken[each.id], each.answer)) continue;
+      // A long form's question mostly stands in the section's BODY, which the shape does not hold: its fingerprint says whether the words are the same
+      // (an entry with none for this id counts as different).
+      const sameWords = entry.sig === undefined || (entry.sig[each.id] !== undefined && entry.sig[each.id] === entry.sigNow?.[each.id]);
+      if (stayed.has(each.id) && sameWords && sameAnswer(input.taken[each.id], each.answer)) continue;
       seen.add(each.id);
-      lines.push({ title: entry.titles[each.id] ?? each.question, text: each.answer });
+      const title = entry.titles[each.id] ?? each.question;
+      lines.push({ title: sameWords ? title : `Typed for an earlier wording of “${title}”:`, text: each.answer });
     }
   }
   for (const each of input.wrote) if (!lines.some(line => line.text === each.text)) lines.push(each);
@@ -121,9 +135,8 @@ export function UnsentWords({
   const keys = useMemo(
     () =>
       round === undefined
-        ? { form: undefined, long: undefined, older: `${daemon}/${id}/form` }
+        ? { form: undefined, long: undefined }
         : {
-            older: `${daemon}/${id}/form`,
             form: `${daemon}/${round.id}/form/${round.agenda.rounds.length}`,
             long: itemDraftKey(daemon, id, currentRound(round)),
           },
@@ -137,9 +150,14 @@ export function UnsentWords({
       fields: round?.action.type === 'form' ? round.action.fields : [],
       kept: [
         { text: keys.form === undefined ? '' : peekKept(owner, keys.form), titles: {} },
-        // The older kind of form (no agenda object) keeps its picks under the ask's own key, with no round: its questions are in the entry.
-        { text: peekKept(owner, keys.older), titles: {} },
-        { text: long.form, titles: long.titles },
+        {
+          text: long.form,
+          titles: long.titles,
+          sig: long.sig,
+          sigNow: Object.fromEntries(
+            (round === undefined ? [] : (itemPageOf(round)?.sections ?? [])).map(section => [section.id, wordsOf(section)]),
+          ),
+        },
       ],
       wrote: long.wrote,
       taken: round === undefined ? {} : takenOf(round),
@@ -152,8 +170,10 @@ export function UnsentWords({
   const moved = useRef(false);
   const shown = lines.length > 0;
   useEffect(() => {
-    if (!shown || moved.current || !closedHere || typing) return;
+    if (!shown || moved.current || !closedHere) return;
+    // Decided the FIRST time the block shows: words in the message box then mean it never moves, even after he sends or clears them.
     moved.current = true;
+    if (typing) return;
     const block = box.current;
     block?.closest('.fy-ask-sheet')?.scrollIntoView?.({ block: 'start', behavior: 'auto' });
     block?.focus({ preventScroll: true });
@@ -188,7 +208,7 @@ export function UnsentWords({
         <Button
           data-ask-unsent-remove=""
           onClick={() => {
-            for (const key of [keys.form, keys.long, keys.older]) if (key !== undefined) forgetKept(owner, key);
+            for (const key of [keys.form, keys.long]) if (key !== undefined) forgetKept(owner, key);
             setRemoved(count => count + 1);
           }}
           size="sm"
