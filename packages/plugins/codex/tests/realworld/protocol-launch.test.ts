@@ -219,7 +219,11 @@ screen_reader_detection_done = true
         makeDirectory: async () => undefined,
         entries: async () => [],
         stat: async () => undefined,
-        writeText: async (path: FencedPath, text: string) => void written.set(path, text),
+        writeText: async (path: FencedPath, text: string, options?: { mode?: number }) => {
+          written.set(path, text);
+          // The pane starts the script from its file.
+          writeFileSync(path, text, { mode: options?.mode ?? 0o600 });
+        },
         ensurePrivateDirectory: async () => undefined,
       } as unknown as RootHandle;
       const kernel = {
@@ -459,7 +463,9 @@ screen_reader_detection_done = true
       await Bun.sleep(3000);
       observed.m12PaneAfterDeath = pane();
       // The very line the pane ran (its own quoting, its own overrides), run again on the same socket.
-      const again = (command.at(-1) ?? '').split('\n').find(line => line.includes(' app-server --listen')) ?? '';
+      const again =
+        (written.get(join(home, 'fy-pane.sh')) ?? '').split('\n').find(line => line.includes(' app-server --listen')) ??
+        '';
       server = Bun.spawn(['sh', '-c', `rm -f '${sock}'; exec ${again.replace(/ &$/u, '')}`], {
         cwd: work,
         env: {
@@ -524,7 +530,8 @@ screen_reader_detection_done = true
         return found === '' ? [] : found.split('\n');
       };
       observed.beforePaneDeath = alive().length;
-      expect(alive().length).toBeGreaterThanOrEqual(3);
+      // The server and the window. The pane's own shell names a file, so its line no longer holds the socket.
+      expect(alive().length).toBeGreaterThanOrEqual(2);
       sh(['tmux', '-L', socket, 'kill-session', '-t', 'f2']);
       await until('both processes to end', () => alive().length === 0, 15_000);
       observed.afterPaneDeath = alive().length;
