@@ -160,6 +160,8 @@ export interface MaterialiseInput {
    * imported, never one a PATH happens to put first (docs/harness-paths.md).
    */
   readonly harnessCommands?: Readonly<Partial<Record<HarnessKind, string>>>;
+  /** The harnesses whose search has no answer: their wrappers refuse, for a bare name could run another copy than Ferretry's own. */
+  readonly notLookedFor?: readonly HarnessKind[];
   /** What each harness's own plugin hands Runtimes (`RuntimesHarnessKit`); a harness with none has no entry. */
   readonly kits?: ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /** The person's own Codex home (`hostCodexHome`); absent when it cannot be named. */
@@ -364,6 +366,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     // its login then has nothing further to say, and the reason is never said twice.
     if (kitMissing !== undefined) reasons.push(kitMissing.message);
     else {
+      if (input.notLookedFor?.includes(harness) === true)
+        reasons.push(`Ferretry could not look for ${displayNameOf(harness)} on this machine; it looks again by itself`);
       if ('unavailable' in store)
         reasons.push(`its login "${runtime.credential}" cannot be reached: ${store.unavailable}`);
       if (store.store === 'environment' && store.problem !== undefined) {

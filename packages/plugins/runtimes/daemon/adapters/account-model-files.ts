@@ -193,6 +193,7 @@ export interface FileFleetCatalogOptions {
   /** Writes the configuration documents of a change. GAP(kernel): plugins have no config write port. */
   readonly configWriter: RuntimeConfigWriter;
   readonly locate: FleetCatalogServiceDeps['locate'];
+  readonly toolSilent?: FleetCatalogServiceDeps['toolSilent'];
   readonly machineName: () => string;
   /** What a person types to run this binary: the wrapper's history claim and statusLine run it. */
   readonly clientName: string;
@@ -324,6 +325,7 @@ export function fileFleetCatalogDeps(options: FileFleetCatalogOptions): FleetCat
     documentRevision: async path => await documentRevision(host.files, path),
     ids,
     locate: options.locate,
+    ...(options.toolSilent === undefined ? {} : { toolSilent: options.toolSilent }),
     commandExists: command => host.commands.which(command) !== undefined,
     wrappersCurrent: async plan =>
       await options.publication.reading(
