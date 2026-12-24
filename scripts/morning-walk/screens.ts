@@ -8716,6 +8716,67 @@ async function s80d(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S90d DISCOVERY for the never-pressed rows: for each settings page I need, the buttons, switches, boxes and fields it really has ──
+async function s90d(rig: Rig, w: World): Promise<void> {
+  await rig.step('S90d', 'DISCOVERY: the controls of the settings pages of the never-pressed rows', async api => {
+    api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+    const { m } = w;
+    const p = w.desk;
+    await go(p, m, 'settings', 4000);
+    const links = await p.page
+      .locator('a[href*="/settings/"]')
+      .evaluateAll(els =>
+        els.map(
+          e =>
+            `${(e.textContent ?? '').trim().replace(/\s+/gu, ' ').slice(0, 40)}=>${(e as HTMLAnchorElement).getAttribute('href') ?? ''}`,
+        ),
+      );
+    const uniq = [...new Set(links)];
+    api.seen(`settings links (${String(uniq.length)}): ${uniq.join(' || ').slice(0, 1500)}`);
+    for (const piece of uniq.join(' || ').match(/.{1,290}/gu) ?? []) api.seen(`links: ${piece}`);
+    const wanted = (
+      process.env.MW_S90_PAGES ??
+      'Devices,What devices may do,Security,Secrets,Tidy,Logins,Runtimes,Warden,Agents and tools'
+    ).split(',');
+    for (const name of wanted) {
+      const hit = uniq.find(l => l.toLowerCase().startsWith(`${name.toLowerCase()}=>`));
+      if (hit === undefined) {
+        api.notSeen(`no settings link named "${name}"`);
+        continue;
+      }
+      const href = hit.split('=>')[1] ?? '';
+      await p.page
+        .goto(href.startsWith('http') ? href : `${APP}${href}`, { waitUntil: 'domcontentloaded' })
+        .catch(() => undefined);
+      await sleep(4500);
+      const inv = await p.page.evaluate(() => {
+        const label = (e: Element): string =>
+          (e.getAttribute('aria-label') ?? e.getAttribute('name') ?? e.textContent ?? '')
+            .trim()
+            .replace(/\s+/gu, ' ')
+            .slice(0, 44);
+        const q = (sel: string): string[] => [...document.querySelectorAll(sel)].map(label).filter(t => t.length > 0);
+        return {
+          buttons: q('button'),
+          switches: q('[role="switch"]'),
+          boxes: q('input[type="checkbox"], [role="checkbox"]'),
+          radios: q('input[type="radio"], [role="radio"]'),
+          fields: [...document.querySelectorAll('input:not([type=checkbox]):not([type=radio]), textarea, select')].map(
+            e => `${label(e)}[${(e as HTMLInputElement).type ?? e.tagName}]`,
+          ),
+        };
+      });
+      api.seen(`PAGE ${name} (${href.slice(-40)}): ${flat(await bodyText(p)).slice(0, 220)}`);
+      for (const kind of ['buttons', 'switches', 'boxes', 'radios', 'fields'] as const) {
+        const list = inv[kind];
+        if (list.length > 0)
+          for (const piece of list.join(' | ').match(/.{1,280}/gu) ?? []) api.seen(`${name} ${kind}: ${piece}`);
+      }
+      api.picture(await rig.shot(p, `S90d-${name.replace(/\s+/gu, '-')}-w1280`));
+    }
+  });
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -8772,6 +8833,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S80')) await s80(rig, w);
     if (only?.includes('S80c')) await s80c(rig, w);
     if (only?.includes('S80d')) await s80d(rig, w);
+    if (only?.includes('S90d')) await s90d(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -8829,6 +8891,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S80')) await s80(rig, w);
     if (only?.includes('S80c')) await s80c(rig, w);
     if (only?.includes('S80d')) await s80d(rig, w);
+    if (only?.includes('S90d')) await s90d(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
