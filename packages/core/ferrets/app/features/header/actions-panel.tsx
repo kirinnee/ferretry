@@ -65,7 +65,8 @@ function ActionsBar({
   const [form, setForm] = useState<string | null>(null);
   const actions = useFerretActions(client, ferret, reload, { canControl, contributions });
   const { context, daemon, name, alert, fail } = actions;
-  const resumable = reviveOffer(ferret, canControl).offered;
+  const mayResume = canControl && actions.canStopResume;
+  const resumable = reviveOffer(ferret, mayResume).offered;
 
   return (
     <div
@@ -84,7 +85,7 @@ function ActionsBar({
                 fail(`Resume failed: ${reason instanceof Error ? reason.message : String(reason)}`),
               );
           }}
-          title={reviveOffer(ferret, canControl).reason}
+          title={reviveOffer(ferret, mayResume).reason}
           type="button"
         >
           <Play aria-hidden="true" size={16} />

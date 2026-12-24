@@ -18,6 +18,9 @@ import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app
 
 ensureDom();
 
+/** One frozen reading, as the shell's grants cache hands one back: a stub that made a new object per read would never settle. */
+const UNKNOWN_AUTHORITY = Object.freeze({ kind: 'unknown' });
+
 let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
@@ -34,6 +37,7 @@ const shellWithInputOwner = (drawn: Record<string, unknown>[], plugin = 'vault',
       surfaces: [{ id: plugin, manifest: { ui: { renderers: [{ key }] } } }],
       uiHidden: () => false,
       appHook: (): unknown => undefined,
+      authority: (): unknown => UNKNOWN_AUTHORITY,
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
