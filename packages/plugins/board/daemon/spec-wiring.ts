@@ -46,6 +46,15 @@ export interface SpecWiringPorts {
 }
 
 const OWNER = { kind: 'owner' } as const;
+const LIMITED_OWNER = { kind: 'owner', via: 'limited-device' } as const;
+
+/**
+ * The actor a committed owner answer writes as. The host is the owner; a paired device is the owner only when Asks recorded that it held
+ * `fleet.configure` as it answered (`mayStartFerrets`). A device that did not, or whose right Asks did not know (an answer from before the mark),
+ * is the owner via a limited device: the yes still approves the plan, but the task is not started by itself (`startAuthorityRefusal`).
+ */
+const ownerOf = (answer: Pick<ApplyingAnswer, 'by' | 'mayStartFerrets'>) =>
+  answer.by === 'host' || answer.mayStartFerrets === true ? OWNER : LIMITED_OWNER;
 const SPEC_CHOICES: readonly string[] = [SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW];
 const AUTONOMY_CHOICES: readonly string[] = [AUTONOMY_OWN, AUTONOMY_ASK];
 
@@ -103,10 +112,15 @@ export function specWiring(wiring: SpecWiringPorts) {
     try {
       const choice = answer.answer.choice;
       if (choice === SPEC_APPROVE)
-        await service.approve(id, { version: spec.version }, OWNER, `board.spec-approve.${at}`);
+        await service.approve(id, { version: spec.version }, ownerOf(answer), `board.spec-approve.${at}`);
       else if (choice === SPEC_CHANGE)
-        await service.change(id, { version: spec.version, text: answer.answer.text }, OWNER, `board.spec-change.${at}`);
-      else await service.park(id, { version: spec.version }, OWNER, `board.spec-park.${at}`);
+        await service.change(
+          id,
+          { version: spec.version, text: answer.answer.text },
+          ownerOf(answer),
+          `board.spec-change.${at}`,
+        );
+      else await service.park(id, { version: spec.version }, ownerOf(answer), `board.spec-park.${at}`);
       return 'applied';
     } catch (error) {
       return failed(error);

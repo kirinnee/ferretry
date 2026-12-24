@@ -29,6 +29,12 @@ export const AskAnswerV2Schema = z.strictObject({
   at: InstantSchema,
   /** The raise key the ask was raised with, when the store still knows it. */
   raiseKey: RaiseKeySchema.optional(),
+  /**
+   * Whether the DEVICE that answered could start ferrets (it held `fleet.configure`) at the moment it answered: `true`, `false` (a
+   * `fy pair --limited` device), or ABSENT when that was not known (an answer from before this mark, the host, a lead ferret, or a caller whose
+   * grants were unreadable). Set by the daemon from the call, never from the body, kept with the answer and never worked out again on read.
+   */
+  mayStartFerrets: z.boolean().optional(),
 });
 export type AskAnswerV2 = z.infer<typeof AskAnswerV2Schema>;
 
