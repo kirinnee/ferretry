@@ -1017,7 +1017,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               />
             )}
             {open ||
-            owned ||
+            
             subject.type === 'input' ||
             readyRound === undefined ||
             readyRound.state === 'open' ||
