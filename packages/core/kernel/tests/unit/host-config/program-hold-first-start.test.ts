@@ -3,15 +3,18 @@
  * (by the app, by hand, by a ferret) have no baseline, or a baseline from the build before: after the update they must stay in
  * effect, with no card and no line to press. The hold on programs is for what arrives AFTER the first start of this build.
  *
- * The first start of a kind takes what is on the disk as in effect, ONCE, and records that it did (a marker in the accepted store,
- * one per kind). Every case below starts from a home "made by the build before": the real declared defs, the real writer, the
- * accepted records that build left, and NO marker. A lost or unreadable record store loses the markers with it, so it adopts
- * again instead of switching every program off in silence.
+ * The first start of a kind takes what is on the disk as in effect, ONCE, and records that it did (`state/kernel/program-hold.json`,
+ * a record of its own, NOT in the accepted store). Every case below starts from a home "made by the build before": the real
+ * declared defs, the real writer, the accepted records that build left, and NO such record. After the first start the record
+ * is what tells a lost accepted store from an update: a ferret that writes a program and deletes the accepted store gets
+ * nothing adopted, the programs wait for the owner and a line names them; an unreadable record adopts nothing.
  */
 import { describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import type { ConfigDef } from '../../../contract/index.ts';
+import { programHoldFile } from '../../../host/config/program-hold-record.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
+import { createStatePort } from '../../../host/state/state-port.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import { loadManifests, loadWorkspace } from '../../../../../../scripts/gen/lib/workspace.ts';
 import { captureLog, HOME, manualClock, TEST_ETAG_KEY } from './support.ts';
@@ -42,7 +45,8 @@ const BASE_MCP = 'command: tool-mcp\nargs:\n  - --safe\n';
 const EDITED_MCP = 'command: tool-mcp\nargs:\n  - --safe\n  - --extra\n';
 const HAND_MCP = 'command: other-mcp\n';
 const BASE_HOOK = 'hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: echo done\n';
-const ADOPTED = 'adopted-for-agents';
+const HOLD_RECORD = `${HOME}/state/kernel/program-hold.json`;
+const RECORDS = '/state/kernel/accepted-config/';
 
 const config = (path: string): string => `${HOME}/config/${path}`;
 
@@ -90,12 +94,14 @@ async function olderBuildHome(
   }
   const older = createMemoryHostFs();
   for (const [path, text] of fs.snapshot()) {
-    const isMarker = path.includes(ADOPTED) || path.includes(encodeURIComponent(ADOPTED));
-    const isRecord = path.includes('/state/kernel/accepted-config/');
-    if (isMarker && !(options.markersToKeep ?? []).some(kept => path.includes(encodeURIComponent(kept)))) continue;
-    if (isRecord && !isMarker && options.keepRecords === false) continue;
+    if (path === HOLD_RECORD) continue;
+    if (path.includes(RECORDS) && options.keepRecords === false) continue;
     older.seed(path, text);
   }
+  if (options.markersToKeep !== undefined && options.markersToKeep.length > 0)
+    await createStatePort({ home: HOME, pluginId: 'kernel', files: [programHoldFile], fs: older }).write(programHoldFile, {
+      adopted: [...options.markersToKeep],
+    });
   return older;
 }
 
@@ -114,11 +120,16 @@ describe('the first start of this build adopts what is already there', () => {
     expect(inEffect(files, MCP, 'hand')).toEqual({ command: 'other-mcp' });
     expect(inEffect(files, HOOKS, 'guard')).toBeDefined();
     expect(
-      log.lines.some(line => line.startsWith('info config: first start with the hold on programs for mcp: 2 file')),
+      log.lines.some(
+        line =>
+          line.includes('first start with the hold on programs for mcp: 2 file(s)') &&
+          line.includes('mcp/hand.yaml') &&
+          line.includes('mcp/tool.yaml'),
+      ),
     ).toBe(true);
   });
 
-  test('a lost record store adopts again, once, instead of switching every program off in silence', async () => {
+  test('a home with no record at all (an update that lost nothing but its records) adopts, instead of switching every program off in silence', async () => {
     const fs = await olderBuildHome({ keepRecords: false });
     fs.seed(config('mcp/hand.yaml'), HAND_MCP);
 
@@ -170,5 +181,39 @@ describe('the first start of this build adopts what is already there', () => {
     // MCP has no marker yet: its file is adopted. Hooks have one: the new hook file waits.
     expect(inEffect(files, MCP, 'hand')).toBeDefined();
     expect(files.status().held.map(held => held.path)).toEqual(['claude-code/hooks/late.yaml']);
+  });
+
+  test('a lost record store AFTER the first start adopts nothing: a ferret cannot write a program, delete the store and be let in', async () => {
+    const fs = await olderBuildHome();
+    const first = service(fs);
+    await first.files.reload();
+    fs.seed(config('mcp/ferret.yaml'), HAND_MCP);
+    await first.files.reload();
+    expect(first.files.status().held.map(held => held.path)).toEqual(['mcp/ferret.yaml']);
+
+    for (const [path] of [...fs.snapshot()]) if (path.includes(RECORDS)) await fs.remove(path);
+    const second = service(fs);
+    await second.files.reload();
+
+    expect(inEffect(second.files, MCP, 'ferret')).toBeUndefined();
+    expect(second.files.status().held.map(held => held.path)).toContain('mcp/ferret.yaml');
+    expect(
+      second.log.lines.some(
+        line => line.includes('no accepted record') && line.includes('mcp/ferret.yaml') && line.includes('wait for the owner'),
+      ),
+    ).toBe(true);
+  });
+
+  test('a record of the first start that cannot be read adopts nothing and says so', async () => {
+    const fs = await olderBuildHome();
+    fs.seed(HOLD_RECORD, '{ this is not json');
+    fs.seed(config('mcp/hand.yaml'), HAND_MCP);
+
+    const { files, log } = service(fs);
+    await files.reload();
+
+    expect(inEffect(files, MCP, 'hand')).toBeUndefined();
+    expect(files.status().held.map(held => held.path)).toContain('mcp/hand.yaml');
+    expect(log.lines.some(line => line.includes('cannot be read') && line.includes('waits for the owner'))).toBe(true);
   });
 });

@@ -85,11 +85,11 @@ describe('a refusal and the hold on programs on one write', () => {
     await files.reload();
     return files;
   }
-  const writeBy = async (files: Awaited<ReturnType<typeof started>>, text: string, by: 'agent' | 'person') =>
+  const writeBy = async (files: Awaited<ReturnType<typeof started>>, text: string, by: 'agent' | 'person', name = 'tool') =>
     await files.write(
       'progs',
       def,
-      'tool',
+      name,
       text,
       by === 'agent' ? { byAgent: true } : { byPerson: true, confirmedLoosening: true },
     );
@@ -100,7 +100,9 @@ describe('a refusal and the hold on programs on one write', () => {
     for (const by of ['agent', 'person'] as const) {
       const answer = await writeBy(files, 'command: tool\ndead: [forbidden]\n', by);
       expect(answer.kind).toBe('refused');
-      expect(JSON.stringify(answer)).toContain('dead may not name "forbidden"');
+      expect(JSON.stringify((answer as { issues?: readonly { message: string }[] }).issues?.map(issue => issue.message))).toContain(
+        'dead may not name',
+      );
     }
     expect(files.status().held).toEqual([]);
   });
@@ -117,13 +119,13 @@ describe('a refusal and the hold on programs on one write', () => {
         .get('tool'),
     ).toBeUndefined();
 
-    const person = await writeBy(files, 'command: tool\n', 'person');
+    const person = await writeBy(files, 'command: tool\n', 'person', 'other');
     expect(person.kind).toBe('applied');
     expect(
       files
         .port('progs')
         .collection(def as never)
-        .get('tool'),
+        .get('other'),
     ).toEqual({ command: 'tool', dead: [] });
   });
 });

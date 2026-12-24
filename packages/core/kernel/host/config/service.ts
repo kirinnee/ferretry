@@ -92,6 +92,7 @@ import {
   NOT_UTF8_ISSUE,
   UNREADABLE_ISSUE,
 } from './write-all.ts';
+import { programHoldFile } from './program-hold-record.ts';
 import { configWriteSetFile, type WriteSetJournal } from './write-set-journal.ts';
 import { type ConfigFileMove, configFileMoves, type StampedConfigFile } from './state-change.ts';
 import { announceEffectiveChanges, ConfigPreparations, type PreparationRun } from './prepare.ts';
@@ -413,7 +414,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   /** Every etag this service makes or compares: keyed, so no reader can test a guess at a hidden value (`./etag.ts`). */
   const digest = configEtagger(options.etagKey ?? ephemeralConfigEtagKey());
   /** The write-set intent record's own port (the kernel's state folder): only this service reads or writes it. */
-  const journalState: StatePort = createStatePort({ home, pluginId: 'kernel', files: [configWriteSetFile], fs });
+  const journalState: StatePort = createStatePort({ home, pluginId: 'kernel', files: [configWriteSetFile, programHoldFile], fs });
   /** Said once per damaged record, not on every load. */
   let journalDamageSaid = false;
 
@@ -547,24 +548,44 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   /**
    * The first start with the hold on programs, per kind of file. A kind that holds something for agents (`heldForAgents`) is
    * adopted ONCE: the files already there when this build first loads that kind are taken as in effect, whoever wrote them, and
-   * the fact is recorded in the accepted store (a record named `adopted-for-agents/<claim>`, which no declared config path is).
-   * So an update never stops or asks for what was already in use, whether its accepted record exists or not; a record that
-   * is lost or unreadable as a whole means the marker is lost with it, and the next start adopts again (and says so). A single
-   * file that is new after the marker is judged as new, as before. Cost: a file a ferret wrote into the folder in the window
-   * before the first start of this build is adopted too; the line in the log is the only trace.
+   * the kind is recorded in `state/kernel/program-hold.json` ({@link programHoldFile}), a record of its own and NOT of the
+   * accepted store. So an update never stops or asks for what was already in use, with or without its accepted record. The
+   * three states of that record differ on purpose: absent = a build that never adopted (an update, a new home): adopt once;
+   * naming the kind = adopted, so an accepted record lost since (the store deleted or damaged) adopts NOTHING and every program
+   * with no record waits for the owner, said in a line with the names; unreadable = nothing is adopted. A file that is new
+   * after the first start is judged as new, as before. Cost: a file a ferret wrote into the folder in the window before the
+   * first start of this build is adopted too (the line names it); and a program that deletes this record AND the accepted store
+   * is adopted at the next start, as a program that edits the owner's files on the same account always could.
    */
-  const adoptedSeen = new Set<string>();
-  const adoptedPath = (claim: string): string => `adopted-for-agents/${claim}`;
-  const claimsToAdopt = async (): Promise<ReadonlySet<string>> => {
-    const adopt = new Set<string>();
-    for (const { def } of declarations) {
-      if ((def as { heldForAgents?: unknown }).heldForAgents === undefined) continue;
-      const claim = claimOf(def);
-      if (adoptedSeen.has(claim) || adopt.has(claim)) continue;
-      if ((await readStored(adoptedPath(claim))) !== undefined) adoptedSeen.add(claim);
-      else adopt.add(claim);
+  let holdDamageSaid = false;
+  const lostRecordSaid = new Set<string>();
+  const readAdopted = async (): Promise<{ readonly marked: ReadonlySet<string>; readonly readable: boolean }> => {
+    const read = await journalState.read(programHoldFile);
+    if (!read.ok) {
+      if (!holdDamageSaid)
+        log.warn(
+          `config: the record of the first start with the hold on programs cannot be read (${read.error.reason}), so nothing is taken as already in use and every program with no accepted record waits for the owner`,
+        );
+      holdDamageSaid = true;
+      return { marked: new Set(), readable: false };
     }
-    return adopt;
+    holdDamageSaid = false;
+    return { marked: new Set(read.value?.adopted ?? []), readable: true };
+  };
+  const claimsToAdopt = async (): Promise<{
+    readonly adopt: ReadonlySet<string>;
+    readonly marked: ReadonlySet<string>;
+    readonly readable: boolean;
+  }> => {
+    const { marked, readable } = await readAdopted();
+    const adopt = new Set<string>();
+    if (readable)
+      for (const { def } of declarations) {
+        if ((def as { heldForAgents?: unknown }).heldForAgents === undefined) continue;
+        const claim = claimOf(def);
+        if (!marked.has(claim)) adopt.add(claim);
+      }
+    return { adopt, marked, readable };
   };
 
   const readDisk = async (path: string): Promise<DiskState> => await readConfigDisk(fs, `${root}/${path}`);
@@ -731,8 +752,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     await recoverWriteSet();
     const extra: ConfigIssue[] = [];
     const slots = await gatherSlots(extra);
-    const adopting = await claimsToAdopt();
-    const adopted = new Map<string, number>();
+    const { adopt: adopting, marked } = await claimsToAdopt();
+    const adopted = new Map<string, string[]>();
+    const unrecorded = new Map<string, string[]>();
     const now = options.clock.nowMs();
     const next = new Map<string, Settled>();
     for (const slot of slots) {
@@ -771,7 +793,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         evaluated.state === 'ok' &&
         (mine === undefined || mine.etag !== digest(disk.text))
       )
-        adopted.set(claimOf(slot.declaration.def), (adopted.get(claimOf(slot.declaration.def)) ?? 0) + 1);
+        adopted.set(claimOf(slot.declaration.def), [...(adopted.get(claimOf(slot.declaration.def)) ?? []), slot.path]);
+      else if (
+        marked.has(claimOf(slot.declaration.def)) &&
+        mine === undefined &&
+        disk.kind === 'text' &&
+        evaluated.state === 'pending'
+      )
+        unrecorded.set(claimOf(slot.declaration.def), [...(unrecorded.get(claimOf(slot.declaration.def)) ?? []), slot.path]);
       // Compared with this plugin's own record, so another plugin's record is never removed by a load that accepts nothing.
       if (JSON.stringify(evaluated.accepted) !== JSON.stringify(mine))
         await writeAccepted(plugin, slot.path, evaluated.accepted);
@@ -783,14 +812,23 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         diskEtag: diskText === undefined ? ABSENT_CONFIG_ETAG : digest(diskText),
       });
     }
-    for (const claim of adopting) {
-      await writeAccepted('kernel', adoptedPath(claim), { etag: 'adopted', text: '' });
-      adoptedSeen.add(claim);
-      const count = adopted.get(claim) ?? 0;
-      if (count > 0)
-        log.info(
-          `config: first start with the hold on programs for ${claim}: ${String(count)} file(s) already there were taken as in effect, once`,
-        );
+    if (adopting.size > 0) {
+      await journalState.write(programHoldFile, { adopted: [...new Set([...marked, ...adopting])].sort() });
+      for (const claim of adopting) {
+        const names = adopted.get(claim) ?? [];
+        if (names.length > 0)
+          log.warn(
+            `config: first start with the hold on programs for ${claim}: ${String(names.length)} file(s) already there were taken as in effect, once: ${names.join(', ')}`,
+          );
+      }
+    }
+    for (const [claim, names] of unrecorded) {
+      const said = `${claim}:${names.join(',')}`;
+      if (lostRecordSaid.has(said)) continue;
+      lostRecordSaid.add(said);
+      log.warn(
+        `config: ${String(names.length)} file(s) for ${claim} have no accepted record (the record store was lost or cleared), so they wait for the owner: ${names.join(', ')}`,
+      );
     }
     const previous = settled;
     const wasLoaded = loaded;
