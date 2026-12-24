@@ -632,12 +632,47 @@ describe('DaemonUpdater — nix profile', () => {
     should(h.host.running).equal('1.2.3');
   });
 
-  it('rolls back an upgrade that installed the wrong version, before any restart', async () => {
+  it('carries the old daemon’s address through the way back: read once before the first stop', async () => {
+    const h = harness('nix-profile');
+    const was = { host: '0.0.0.0', port: 7873, pid: 4321 };
+    h.lifecycle.incumbentBind = was;
+    h.host.restartFailures = 1;
+    await h.run();
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'restart', 'nix-rollback', 'restart']);
+    should(h.lifecycle.returns).deepEqual([undefined, was]);
+    should(h.report().outcome).equal('rolled-back');
+  });
+
+  it('says that the port moved only for an update that went through, once the new daemon runs', async () => {
+    const ok = harness('nix-profile');
+    ok.lifecycle.movedLine = 'fyd port 7873 -> 9000 (named by FY_PORT in this shell)';
+    await ok.run();
+    should(ok.report().outcome).equal('succeeded');
+    should(ok.out.text).containEql('fyd port 7873 -> 9000 (named by FY_PORT in this shell)');
+    const failed = harness('nix-profile');
+    failed.lifecycle.movedLine = 'fyd port 7873 -> 9000 (named by FY_PORT in this shell)';
+    failed.host.restartFailures = 1;
+    await failed.run();
+    should(failed.out.text).not.containEql('->');
+  });
+
+  it('rolls back an upgrade that installed the wrong version, before any restart: the daemon that serves is not restarted', async () => {
     const h = harness('nix-profile');
     h.packages.upgradeTo = '1.2.9';
     h.packages.sourceVersion = '1.3.0';
     await h.run();
-    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback', 'restart']);
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback']);
+    should(h.lifecycle.restarts).have.length(0);
+    should(h.report().outcome).equal('rolled-back');
+    should(h.host.running).equal('1.2.3');
+  });
+
+  it('names the wrong version it found when the upgrade left one', async () => {
+    const h = harness('nix-profile');
+    h.packages.upgradeTo = '1.2.9';
+    h.packages.sourceVersion = '1.3.0';
+    await h.run();
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback']);
     should(h.report().message).match(/^the upgrade left fyd at 1\.2\.9, not 1\.3\.0; rolled back/u);
   });
 
@@ -1043,7 +1078,8 @@ describe('DaemonUpdater — an install newer than the release offered', () => {
     h.packages.upgradeTo = '1.3.1';
     h.host.serveOnce = ['1.2.3'];
     await h.run();
-    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'restart', 'nix-rollback', 'restart']);
+    // The build that serves is the old one, so the way back does not restart it.
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'restart', 'nix-rollback']);
     should(h.report().outcome).equal('rolled-back');
     should(h.report().message).startWith('the new fyd did not report 1.3.1 within 5s; rolled back to 1.2.3');
   });
@@ -1054,7 +1090,7 @@ describe('DaemonUpdater — an install newer than the release offered', () => {
       h.packages.upgradeTo = left;
       h.packages.sourceVersion = '1.3.0';
       await h.run();
-      should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback', 'restart']);
+      should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback']);
       should(h.report().outcome).equal('rolled-back');
       should(h.report().message).startWith(`the upgrade left fyd at ${left}, not 1.3.0; rolled back`);
     }

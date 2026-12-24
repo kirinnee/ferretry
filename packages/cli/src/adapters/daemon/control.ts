@@ -20,7 +20,7 @@ import { CommandPackageManagers } from '../update/package-managers.ts';
 import { executable, versionOf } from '../update/machine.ts';
 import { RunRecordDaemonHealth } from './health.ts';
 import { FileDaemonLifecycleLock } from './lifecycle-lock.ts';
-import { portIsFree } from './port-free.ts';
+import { portProblem } from './port-free.ts';
 import { TailDaemonLog } from './log-stream.ts';
 import { NixStoreGcRoot } from './nix-gc-root.ts';
 import { BunDaemonProcess } from './process.ts';
@@ -151,7 +151,7 @@ export function buildDaemonController(
     turns: reads.turns,
     progress: new PlainProgress(line => io.err(`${line}\n`)),
     restartFacts: () => readRestartFacts(environment, inputs.home),
-    portFree: portIsFree,
+    portProblem,
   });
   return { controller, exitCode: () => code };
 }

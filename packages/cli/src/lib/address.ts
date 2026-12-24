@@ -20,7 +20,7 @@ const LOOPBACK = '127.0.0.1';
 /** The host a daemon binds when its operator has named none: the same as `DEFAULT_HOST` in the kernel's `host/settings.ts`. */
 export const DEFAULT_DAEMON_HOST = LOOPBACK;
 /** The port a daemon binds when its operator has named none: the same number as `DEFAULT_PORT` in the kernel's `host/fyd.ts`. */
-export const DEFAULT_DAEMON_PORT = 7457;
+const DEFAULT_DAEMON_PORT = 7457;
 
 const LOOPBACK_IPV4_BLOCK = /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/u;
 const IPV6_GROUP = /^[0-9a-f]{1,4}$/u;

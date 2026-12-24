@@ -106,6 +106,18 @@ test.each([1, 2])(
       expect(launch.environment.HOME).toBe(root);
       expect(launch.logFile).toBe(join(home, 'logs', 'fyd.log'));
       health = { protocol: 1, version: installed, pid: 4322 };
+      // The new daemon writes its own run record, as the real one does once it listens.
+      await writeFile(
+        join(home, 'run', 'daemon.json'),
+        JSON.stringify({
+          format: 1,
+          socket: join(home, 'run', 'fyd.sock'),
+          host: '0.0.0.0',
+          port: 17458,
+          pid: health.pid,
+          version: installed,
+        }),
+      );
       return { pid: health.pid };
     });
     const fetcher = spyOn(globalThis, 'fetch').mockImplementation(

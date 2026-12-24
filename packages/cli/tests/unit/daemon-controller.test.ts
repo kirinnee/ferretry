@@ -64,8 +64,8 @@ interface Options {
   readonly facts?: Omit<RestartFacts, 'recorded'> & {
     readonly recorded?: { readonly host: string; readonly port: number; readonly pid?: number } | undefined;
   };
-  /** Something else holds the port a restart would move to. */
-  readonly portTaken?: boolean;
+  /** Something else keeps the port a restart would move to from being bound: `true` is a taken port, a string is the reason. */
+  readonly portTaken?: boolean | string;
   /** A daemon this verb starts that dies at once, after writing this to its log. */
   readonly diesAtStart?: string;
 }
@@ -295,11 +295,16 @@ async function harness(options: Options = {}) {
         : async () =>
             ({
               ...options.facts,
-              recorded: options.facts?.recorded === undefined ? undefined : { pid: 4321, ...options.facts.recorded },
+              // The run record is the serving daemon's own, unless a test names another pid.
+              recorded:
+                options.facts?.recorded === undefined
+                  ? undefined
+                  : { pid: current?.pid ?? 4321, ...options.facts.recorded },
             }) as RestartFacts,
-    portFree: async (host, port) => {
+    portProblem: async (host, port) => {
       trail.push(`free?:${host}:${String(port)}`);
-      return options.portTaken !== true;
+      if (options.portTaken === undefined || options.portTaken === false) return undefined;
+      return options.portTaken === true ? 'is already in use by another process' : options.portTaken;
     },
     turns: {
       midTurn: async () => {
@@ -819,9 +824,12 @@ describe('what the controller says when the host will not cooperate', () => {
       startsNothing: true,
       manager: { queue: ['running', 'running', 'failed'], always: 'failed' },
     });
-    await expect(h.controller.restart()).rejects.toThrow(
-      `fyd started but its process exited during startup; inspect ${h.layout.logFile}`,
+    const failure = await h.controller.restart().then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
+    expect(failure).toContain('fyd started but its process exited during startup');
+    expect(failure).toContain(`inspect ${h.layout.logFile}, then run fy daemon start`);
   });
 
   test('V-0237 a daemon the manager did not start is handed over, and a manager that then cannot take the home says so', async () => {
@@ -913,16 +921,17 @@ describe('fy daemon restart keeps where the daemon binds', () => {
     expect(h.out.text).toContain('ok: fyd restarted (pid 4322)');
   });
 
-  test('a daemon on the daemon’s own default is started exactly as today: no port, no host handed on', async () => {
+  test('a daemon on the daemon’s own default is named too: the CLI never guesses what fyd would choose alone', async () => {
     const h = await harness({ facts: { ...none, recorded: on(7457) } });
     await h.controller.restart();
-    expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd']);
+    expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd', '--port', '7457']);
     expect('FY_PORT' in (h.launches[0]?.environment ?? {})).toBe(false);
   });
 
-  test('the home’s own port is the daemon’s own choice, so it is not handed on', async () => {
+  test('the home’s own port is named as a flag too, so a file fyd reads differently cannot change it', async () => {
     const h = await harness({ facts: { shellPort: undefined, homePort: 9100, recorded: on(9100) } });
     await h.controller.restart();
+    expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd', '--port', '9100']);
     expect('FY_PORT' in (h.launches[0]?.environment ?? {})).toBe(false);
   });
 
@@ -937,9 +946,10 @@ describe('fy daemon restart keeps where the daemon binds', () => {
     expect(h.trail.indexOf('free?:127.0.0.1:9000')).toBeLessThan(h.trail.indexOf('signal:4321:SIGTERM'));
   });
 
-  test('a changed configuration beats the old port, and the daemon reads it itself (nothing handed on)', async () => {
+  test('a changed configuration beats the old port, and is named as a flag', async () => {
     const h = await harness({ facts: { shellPort: undefined, homePort: 9100, recorded: on(7873) } });
     await h.controller.restart();
+    expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd', '--port', '9100']);
     expect('FY_PORT' in (h.launches[0]?.environment ?? {})).toBe(false);
     expect(h.out.text).toContain('fyd port 7873 -> 9100 (named by config/connections.yaml direct.port)');
     expect(h.trail).toContain('free?:127.0.0.1:9100');
@@ -976,6 +986,27 @@ describe('fy daemon restart keeps where the daemon binds', () => {
     const any = await harness({ facts: { shellPort: '0', homePort: undefined, recorded: on(7873) } });
     await any.controller.restart();
     expect(any.launches[0]?.environment.FY_PORT).toBe('0');
+    // The real port is said once the daemon runs.
+    expect(any.out.text).toContain('fyd is on port 7873 (FY_PORT=0 asked for any free port)');
+  });
+
+  test('a blank shell FY_PORT is not set: the old daemon’s port is kept', async () => {
+    const h = await harness({ facts: { shellPort: '  ', homePort: undefined, recorded: on(7873) } });
+    await h.controller.restart();
+    expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd', '--port', '7873']);
+    expect(h.launches[0]?.environment.FY_PORT).toBeUndefined();
+  });
+
+  test('a bind that fails for another reason than a taken port is refused BEFORE the stop too', async () => {
+    const h = await harness({
+      portTaken: 'cannot be used: this user is not allowed to bind it',
+      facts: { shellPort: '81', homePort: undefined, recorded: on(7873) },
+    });
+    await expect(h.controller.restart()).rejects.toThrow(
+      'port 81 (named by FY_PORT in this shell) cannot be used: this user is not allowed to bind it, so nothing was changed: fyd keeps running on port 7873',
+    );
+    expect(h.trail.some(line => line.startsWith('signal') || line === 'spawn')).toBe(false);
+    expect(h.health()?.pid).toBe(4321);
   });
 
   test('a configured port that is taken is refused the same way, naming the configuration', async () => {
@@ -993,8 +1024,33 @@ describe('fy daemon restart keeps where the daemon binds', () => {
 
   test('a run record of another daemon (its pid is not the answering one) says nothing about this one', async () => {
     const h = await harness({ facts: { ...none, recorded: { ...on(7873), pid: 99 } } });
-    await h.controller.restart();
+    // The record keeps naming pid 99, so the new daemon is never seen to be this start; only what it was handed matters here.
+    await h.controller.restart().catch(() => undefined);
+    expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd']);
     expect('FY_PORT' in (h.launches[0]?.environment ?? {})).toBe(false);
+  });
+
+  test('an answer counts only from the process just started: another daemon on the port is not this start', async () => {
+    // The run record keeps naming the OLD pid, as it does when a different home's daemon answers on that port.
+    const h = await harness({ facts: { ...none, recorded: { ...on(7873), pid: 4321 } } });
+    const failure = await h.controller.restart().then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    expect(failure).toContain('fyd did not become ready within');
+    expect(failure).toContain('on port 7873');
+    expect(failure).toContain('pid 4322 is answering for /fake/user/fy (looked just now)');
+    expect(failure).toContain('then run fy daemon restart');
+    expect(h.out.text).not.toContain('restarted');
+  });
+
+  test('"the port moved" is said only after it really moved, never when the new daemon died', async () => {
+    const h = await harness({
+      facts: { shellPort: '7600', homePort: undefined, recorded: on(7873) },
+      diesAtStart: 'error: Failed to start server. Is port 7600 in use?\n',
+    });
+    await expect(h.controller.restart()).rejects.toThrow('could not start');
+    expect(h.out.text).not.toContain('->');
   });
 
   test('a service-managed daemon restarts as today: the manager decides, the facts are never used', async () => {
@@ -1026,16 +1082,26 @@ describe('fy daemon restart keeps where the daemon binds', () => {
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
     expect(failure).toContain('fyd could not start: port 7600 is already in use by another process');
-    expect(failure).toContain('No fyd is running for /fake/user/fy now');
+    expect(failure).toContain('No fyd is running for /fake/user/fy (looked just now)');
     // The log of an EARLIER run (port 7457) is never read as this start's reason.
     expect(failure).not.toContain('7457');
     expect(`${failure ?? ''}${h.out.text}`.toLowerCase()).not.toMatch(/restarted|reboot|computer/u);
   });
 
-  test('a new daemon that dies for a reason the log does not give keeps the old sentence', async () => {
-    const h = await harness({ running: false, diesAtStart: 'something else\n' });
-    await expect(h.controller.restart()).rejects.toThrow(
-      `fyd started but its process exited during startup; inspect ${h.layout.logFile}`,
+  test('a new daemon that dies for a reason the log does not give: the port, what is true now, and the next step', async () => {
+    const h = await harness({
+      running: false,
+      facts: { shellPort: '7600', homePort: undefined, recorded: undefined },
+      diesAtStart: 'something else\n',
+    });
+    const failure = await h.controller.restart().then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
+    expect(failure).toContain('fyd started but its process exited during startup on port 7600');
+    expect(failure).toContain('the log names no reason this command can read');
+    expect(failure).toContain('No fyd is running for /fake/user/fy (looked just now)');
+    expect(failure).toContain(`inspect ${h.layout.logFile}, then run fy daemon start`);
+    expect(failure).not.toContain('something else');
   });
 });

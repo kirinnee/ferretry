@@ -19,6 +19,7 @@ import {
   type UpdatePlan,
   type UpdateReport,
 } from '@ferretry/plugin-updates/contract';
+import type { RecordedBind } from '../daemon/restart-bind.ts';
 import type { InstalledDaemonBinary } from './machine.ts';
 import type { IClockPort, IDaemonOutput, IDaemonPrompt, IServiceFilePort } from './machine.ts';
 import { formatElapsed, type IProgress, NO_PROGRESS } from './progress.ts';
@@ -690,8 +691,12 @@ export class DaemonUpdater {
           : `run ${this.deps.clientName} daemon install from a new shell to point the service at ${applied.daemonPath}`;
       return await this.#commit(applied, `${name} updated to ${installed}${newer}; it was not running — ${next}`);
     }
+    // The address the old daemon has, read ONCE before the first stop: a failed update restarts a second time, and then nothing answers.
+    const incumbent = await this.deps.lifecycle.incumbent?.();
     const failure = await this.#restartInto(intent, applied.daemonPath, installed, options);
-    if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options);
+    if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options, incumbent);
+    const moved = await this.deps.lifecycle.movedFrom?.(incumbent);
+    if (moved !== undefined) this.deps.out.warn(moved);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
     return await this.#commit(applied, `${name} updated ${intent.current} → ${installed}${newer} in ${took}`);
   }
@@ -764,6 +769,7 @@ export class DaemonUpdater {
     applied: Extract<Applied, { kind: 'applied' }>,
     why: string,
     options: DaemonUpdateOptions,
+    incumbent?: RecordedBind,
   ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
     this.progress.start(`Rolling back to ${intent.current}`);
     const cannot = await applied.undo();
@@ -777,7 +783,9 @@ export class DaemonUpdater {
     try {
       if (applied.daemonPath === intent.daemon.path) {
         this.#guardRestart(intent, applied.daemonPath, options);
-        await this.deps.lifecycle.restart();
+        // The old build still serves (a restart refused before the stop never touched it): it is not restarted again.
+        if ((await this.deps.lifecycle.probe())?.version !== intent.current)
+          await this.deps.lifecycle.restart(incumbent === undefined ? undefined : { returnTo: incumbent });
       }
     } catch (error: unknown) {
       return {

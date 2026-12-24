@@ -2,6 +2,7 @@ import type { Health } from '@ferretry/kernel/contract';
 import { type DaemonUpdateView, DaemonUpdateViewSchema, type InstallFacts } from '@ferretry/plugin-updates/contract';
 import type { InstalledDaemonBinary } from '../../../src/lib/update/machine.ts';
 import type { CommandOutcome } from '../../../src/lib/update/machine.ts';
+import type { RecordedBind } from '../../../src/lib/daemon/restart-bind.ts';
 import type { UpdateActivity, UpdateObserver } from '../../../src/lib/update/activity.ts';
 import type {
   IDaemonUpdateViewPort,
@@ -304,9 +305,24 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
   }
 
   readonly restarts: (number | undefined)[] = [];
+  /** The address each restart was told to return to (`undefined` for an ordinary one). */
+  readonly returns: (RecordedBind | undefined)[] = [];
+  /** The address of the daemon that serves, as it is read before the first stop. */
+  incumbentBind: RecordedBind | undefined;
+  /** The line a restart that moved the port says once it ran there. */
+  movedLine: string | undefined;
 
-  restart(options?: { readonly ferretsKeepRunning?: number }): Promise<void> {
+  incumbent(): Promise<RecordedBind | undefined> {
+    return Promise.resolve(this.incumbentBind);
+  }
+
+  movedFrom(): Promise<string | undefined> {
+    return Promise.resolve(this.movedLine);
+  }
+
+  restart(options?: { readonly ferretsKeepRunning?: number; readonly returnTo?: RecordedBind }): Promise<void> {
     this.restarts.push(options?.ferretsKeepRunning);
+    this.returns.push(options?.returnTo);
     this.host.trail.push('restart');
     this.host.bringUp();
     return Promise.resolve();

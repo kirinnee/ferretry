@@ -148,6 +148,20 @@ describe('fy daemon restart of a daemon whose port only its environment named', 
     const after = await runRecord();
     expect(after.port).toBe(other);
     expect(after.port).not.toBe(before.port);
+    // Said once, after it really moved there, with what named the new port.
+    expect(restarted.err + restarted.out).toContain(
+      `port ${String(before.port)} -> ${String(other)} (named by FY_PORT in this shell)`,
+    );
+  }, 180_000);
+
+  test('FY_PORT=0 asks for any free port, and the port the daemon really got is said', async () => {
+    const restarted = await fy({ FY_PORT: '0' }, 'daemon', 'restart');
+    expect(restarted.code, restarted.err + restarted.out).toBe(0);
+    const after = await runRecord();
+    expect(after.port).toBeGreaterThan(0);
+    expect(restarted.err + restarted.out).toContain(
+      `on port ${String(after.port)} (FY_PORT=0 asked for any free port)`,
+    );
   }, 180_000);
 
   test('a port the restart would move to that is taken is refused BEFORE the stop: the old daemon keeps serving, same process', async () => {

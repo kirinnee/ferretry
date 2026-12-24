@@ -10,7 +10,17 @@ import type {
   LocalUpdateHealth,
 } from '../daemon/ports.ts';
 import { launchdThrottled, servesOutsideSupervisor } from '../daemon/probe.ts';
-import { movedPortLine, portTakenSentence, type RestartFacts, restartBindOf } from '../daemon/restart-bind.ts';
+import {
+  bindRefusedSentence,
+  decideRestartBind,
+  incumbentBindOf,
+  movedPortLine,
+  type RecordedBind,
+  type RestartBind,
+  type RestartFacts,
+  restartBindOf,
+  wayBackBind,
+} from '../daemon/restart-bind.ts';
 import { decideShutdown, defaultShutdownPolicy } from '../daemon/readiness.ts';
 import { UnsupportedServiceManagerError } from '../daemon/supervisor.ts';
 import type { IClockPort, IDaemonOutput, InstalledDaemonBinary } from './machine.ts';
@@ -31,8 +41,8 @@ export interface UpdateLifecycleDeps {
   verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
   /** Where a direct daemon binds, read before it is stopped (the same read `fy daemon restart` makes). Absent: today's start. */
   readonly restartFacts?: () => Promise<RestartFacts>;
-  /** Whether nothing holds `port` on `host` right now. Absent: not asked. */
-  readonly portFree?: (host: string, port: number) => Promise<boolean>;
+  /** Why nothing could listen on `port` of `host` right now, in plain words, or `undefined` when it could. Absent: not asked. */
+  readonly portProblem?: (host: string, port: number) => Promise<string | undefined>;
 }
 
 export class UpdateLifecycle implements IUpdateLifecyclePort {
@@ -46,8 +56,34 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
   executable(path: string): boolean {
     return this.deps.executable(path);
   }
+  /**
+   * Which build serves. An answer counts only when it is this home's own daemon: when the run record names a pid, an
+   * answer from another pid (another home's daemon that took the port) is not serving here.
+   */
   async probe(): Promise<LocalUpdateHealth | undefined> {
-    return await this.deps.health();
+    const health = await this.deps.health();
+    if (health === undefined || this.deps.restartFacts === undefined) return health;
+    const recorded = (await this.deps.restartFacts()).recorded;
+    return recorded !== undefined && recorded.pid !== health.pid ? undefined : health;
+  }
+
+  /** The address of the daemon that serves now, read BEFORE anything is stopped so a way back can return to it. */
+  async incumbent(): Promise<RecordedBind | undefined> {
+    if (this.deps.restartFacts === undefined) return undefined;
+    return incumbentBindOf(await this.deps.restartFacts(), (await this.deps.health())?.pid);
+  }
+
+  /** The line to say once the restarted daemon runs on another port than `was`: said after it really moved, never before. */
+  async movedFrom(was: RecordedBind | undefined): Promise<string | undefined> {
+    if (was === undefined || this.deps.restartFacts === undefined) return undefined;
+    const facts = await this.deps.restartFacts();
+    const now = facts.recorded;
+    if (now === undefined || now.port === was.port) return undefined;
+    const bind = decideRestartBind({ ...facts, recorded: was });
+    const name = this.deps.layout.daemonName;
+    return bind.port?.value === now.port
+      ? movedPortLine(name, bind)
+      : `${name} port ${String(was.port)} -> ${String(now.port)}`;
   }
   async verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void> {
     await this.deps.verifyIsolated(path, version, timeoutMs);
@@ -59,7 +95,7 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
     return launchdThrottled(await service.inspect()) ? 'launchd ProcessType is not Interactive' : undefined;
   }
 
-  async restart(): Promise<void> {
+  async restart(options: { readonly returnTo?: RecordedBind } = {}): Promise<void> {
     // Resolve before stopping: an absent executable must never cost the incumbent its uptime.
     const daemon = this.installed();
     await this.#serialized('restart', async () => {
@@ -72,18 +108,14 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
         if (servesOutsideSupervisor(await service.inspect(), health)) await this.#stop(this.deps.direct, health);
         await service.restartInPlace(daemon.path);
       } else {
-        // The update and its rollback restart a direct daemon on the port it had, exactly as `fy daemon restart` does.
-        const bind =
-          owner === this.deps.direct && this.deps.restartFacts !== undefined
-            ? restartBindOf(await this.deps.restartFacts(), health?.pid)
-            : undefined;
+        // The update restarts a direct daemon on the port it had, exactly as `fy daemon restart` does; its way BACK
+        // (`returnTo`) goes to the address read before the first stop, because by then nothing answers any more.
+        const bind = await this.#bindOf(owner, health, options.returnTo);
         if (bind?.refusal !== undefined) throw new Error(bind.refusal);
-        if (bind?.movesFrom !== undefined && bind.port !== undefined && this.deps.portFree !== undefined) {
-          if (!(await this.deps.portFree(bind.host, bind.port.value)))
-            throw new Error(portTakenSentence(this.deps.layout.daemonName, bind));
+        if (bind?.movesFrom !== undefined && bind.port !== undefined && this.deps.portProblem !== undefined) {
+          const problem = await this.deps.portProblem(bind.host, bind.port.value);
+          if (problem !== undefined) throw new Error(bindRefusedSentence(this.deps.layout.daemonName, bind, problem));
         }
-        const moved = bind === undefined ? undefined : movedPortLine(this.deps.layout.daemonName, bind);
-        if (moved !== undefined) this.deps.out.warn(moved);
         if (!(await this.#bringDown(owner, health)))
           this.deps.out.warn(`${this.deps.layout.daemonName} was not running; starting it`);
         await owner.start(
@@ -92,6 +124,16 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
         );
       }
     });
+  }
+
+  async #bindOf(
+    owner: IDaemonSupervisor,
+    health: LocalUpdateHealth | undefined,
+    returnTo: RecordedBind | undefined,
+  ): Promise<RestartBind | undefined> {
+    if (owner !== this.deps.direct || this.deps.restartFacts === undefined) return undefined;
+    if (returnTo !== undefined) return wayBackBind(returnTo);
+    return restartBindOf(await this.deps.restartFacts(), health?.pid);
   }
 
   async installAt(path: string): Promise<void> {

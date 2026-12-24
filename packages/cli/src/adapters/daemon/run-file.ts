@@ -1,4 +1,4 @@
-import { homePortAccepted, homePortAcceptedPath } from '@ferretry/kernel/contract/home-port';
+import { HOME_PORT_FILE, homePortAccepted, homePortAcceptedPath } from '@ferretry/kernel/contract/home-port';
 import { readFile } from 'node:fs/promises';
 import { parseDaemonRun } from '../../lib/address.ts';
 import type { RestartFacts } from '../../lib/daemon/restart-bind.ts';
@@ -38,9 +38,12 @@ export async function readRestartFacts(
   home: string,
 ): Promise<RestartFacts> {
   const run = parseDaemonRun(await readDaemonRunDocument(daemonRunPath(home)));
+  // The daemon reads the file on disk FIRST. With no file there is nothing in effect to name, whatever an old accepted
+  // record still says, so such a home has no configured port here.
+  const configured = (await readDaemonRunDocument(`${home}/${HOME_PORT_FILE}`)) !== undefined;
   return {
     shellPort: environment.FY_PORT,
-    homePort: await readHomePort(home),
+    homePort: configured ? await readHomePort(home) : undefined,
     recorded: run === undefined ? undefined : { host: run.host, port: run.port, pid: run.pid },
   };
 }

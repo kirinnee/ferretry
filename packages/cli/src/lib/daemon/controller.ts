@@ -38,8 +38,8 @@ import type {
 } from './ports.ts';
 import { servesOutsideSupervisor, livenessOf } from './probe.ts';
 import {
+  bindRefusedSentence,
   movedPortLine,
-  portTakenSentence,
   type RestartBind,
   type RestartFacts,
   restartBindOf,
@@ -130,10 +130,14 @@ class DaemonRestartRefusedError extends Error {
   }
 }
 
-/** What a start asked for, so a start that dies can be explained: its port, and where its log ended before it began. */
+/**
+ * What a start asked for, so a start that dies can be explained and only THIS start counts as serving: its port, where
+ * its log ended before it began, and the pid of the daemon it replaced.
+ */
 interface StartedDaemon {
   readonly port: number | undefined;
   readonly mark: number | undefined;
+  readonly previousPid: number | undefined;
 }
 
 class DaemonShutdownFailedError extends Error {
@@ -211,8 +215,8 @@ export interface DaemonControllerDeps {
   readonly progress?: IProgress;
   /** What a restart of a direct daemon knows about where it binds, read BEFORE anything is stopped. Absent: today's start. */
   readonly restartFacts?: () => Promise<RestartFacts>;
-  /** Whether nothing holds `port` on `host` right now. Absent: not asked. */
-  readonly portFree?: (host: string, port: number) => Promise<boolean>;
+  /** Why nothing could listen on `port` of `host` right now, in plain words, or `undefined` when it could. Absent: not asked. */
+  readonly portProblem?: (host: string, port: number) => Promise<string | undefined>;
 }
 
 export class DaemonController {
@@ -413,6 +417,7 @@ export class DaemonController {
     const bind = owner === this.deps.direct ? await this.#bindOfRestart(health) : undefined;
     await this.#refuseBadBind(bind);
     const ready = await this.#restartUnder(owner, daemon.path, health, note, bind);
+    await this.#saySettledPort(bind);
     this.deps.out.success(`${this.#name} restarted (pid ${String(ready.pid)})`);
   }
 
@@ -425,15 +430,36 @@ export class DaemonController {
 
   /**
    * A restart whose shell `FY_PORT` is no port, or that moves the port, is judged before it stops anything: a bad value is
-   * refused, and the new port must be free. A taken one is refused
-   * in one sentence and the old daemon keeps serving: a restart never leaves a home without a daemon for a reason that
-   * could be seen first.
+   * refused, and the new bind must work (a taken port, a port this user may not bind, a host that does not resolve).
+   * Any of them is refused in one sentence and the old daemon keeps serving: a restart never leaves a home without a
+   * daemon for a reason that could be seen first. The look cannot hold the port until the start (it is free again the
+   * moment the probe closes), so a pass says "free when looked at", and the failure words below cover the rest.
    */
   async #refuseBadBind(bind: RestartBind | undefined): Promise<void> {
     if (bind?.refusal !== undefined) throw new DaemonRestartRefusedError(bind.refusal);
-    if (bind?.movesFrom === undefined || bind.port === undefined || this.deps.portFree === undefined) return;
-    if (await this.deps.portFree(bind.host, bind.port.value)) return;
-    throw new DaemonRestartRefusedError(portTakenSentence(this.#name, bind));
+    if (bind?.movesFrom === undefined || bind.port === undefined || this.deps.portProblem === undefined) return;
+    const problem = await this.deps.portProblem(bind.host, bind.port.value);
+    if (problem === undefined) return;
+    throw new DaemonRestartRefusedError(bindRefusedSentence(this.#name, bind, problem));
+  }
+
+  /** Said only once the new daemon really runs: that the port moved, and the real port of an `FY_PORT=0` start. */
+  async #saySettledPort(bind: RestartBind | undefined): Promise<void> {
+    if (bind === undefined) return;
+    const moved = movedPortLine(this.#name, bind);
+    if (moved !== undefined) this.deps.out.warn(moved);
+    if (bind.environment.FY_PORT !== '0') return;
+    const now = (await this.deps.restartFacts?.())?.recorded;
+    if (now !== undefined)
+      this.deps.out.warn(`${this.#name} is on port ${String(now.port)} (FY_PORT=0 asked for any free port)`);
+  }
+
+  /** What is true of this home's daemon, LOOKED AT now (never assumed), for a failure to say. */
+  async #lookedAt(): Promise<string> {
+    const answering = await this.deps.health.probe();
+    return answering === undefined
+      ? `No ${this.#name} is running for ${this.deps.layout.stateHome} (looked just now)`
+      : `${this.#name} pid ${String(answering.pid)} is answering for ${this.deps.layout.stateHome} (looked just now)`;
   }
 
   /** Why the new daemon died, in plain words: its port and the reason when its log names one. */
@@ -441,10 +467,17 @@ export class DaemonController {
     const log = this.deps.layout.logFile;
     const text = started?.mark === undefined ? undefined : await this.deps.logs.since?.(log, started.mark);
     const reason = startupFailureReason(text, started?.port);
-    if (reason === undefined) return `${this.#name} started but its process exited during startup; inspect ${log}`;
+    const state = await this.#lookedAt();
+    if (reason === undefined) {
+      const port = started?.port === undefined ? '' : ` on port ${String(started.port)}`;
+      return (
+        `${this.#name} started but its process exited during startup${port}; the log names no reason this command can read. ` +
+        `${state}; inspect ${log}, then run ${this.deps.clientName} daemon start`
+      );
+    }
     return (
-      `${this.#name} could not start: ${reason.sentence}. No ${this.#name} is running for ` +
-      `${this.deps.layout.stateHome} now; free the port or name another, then run ${this.deps.clientName} daemon start (log: ${log})`
+      `${this.#name} could not start: ${reason.sentence}. ${state}; free the port or name another, then run ` +
+      `${this.deps.clientName} daemon start (log: ${log})`
     );
   }
 
@@ -463,8 +496,6 @@ export class DaemonController {
   ): Promise<LocalUpdateHealth> {
     const service = this.deps.service;
     if (service === undefined || owner !== service || service.restartInPlace === undefined) {
-      const moved = bind === undefined ? undefined : movedPortLine(this.#name, bind);
-      if (moved !== undefined) this.deps.out.warn(moved);
       if (!(await this.#bringDown(owner, health, note)))
         this.deps.out.warn(`${this.#name} was not running; starting it`);
       await this.#holdDaemonClosure(executable);
@@ -472,7 +503,7 @@ export class DaemonController {
       const handle = await this.#step(`Starting ${this.#name}`, () =>
         owner.start(executable, bind === undefined ? undefined : { environment: bind.environment, argv: bind.argv }),
       );
-      return await this.#awaitReady(owner, handle, { port: bind?.port?.value, mark });
+      return await this.#awaitReady(owner, handle, { port: bind?.port?.value, mark, previousPid: health?.pid });
     }
     const orphan = await this.#orphanOf(owner, health);
     if (orphan !== undefined) await this.#stopOrphan(owner, orphan);
@@ -757,7 +788,12 @@ export class DaemonController {
   ): Promise<LocalUpdateHealth> {
     let state = beginReadinessWait(this.deps.clock.now());
     while (true) {
-      const health = await this.deps.health.probe();
+      const probed = await this.deps.health.probe();
+      // An answer that is not THIS start (another home's daemon on the port meanwhile) is not this daemon coming up.
+      const health =
+        probed !== undefined && owner === this.deps.direct && !(await this.#isThisStart(probed, started))
+          ? undefined
+          : probed;
       if (health !== undefined && owner === this.deps.direct) return health;
       const report = await owner.inspect(handle);
       // An answer from a daemon the manager did not start is not THIS start coming up.
@@ -773,8 +809,9 @@ export class DaemonController {
         throw new DaemonStartupFailedError(await this.#exitedSentence(started));
       }
       if (decision.kind === 'timeout') {
+        const port = started?.port === undefined ? '' : ` on port ${String(started.port)}`;
         throw new DaemonStartupFailedError(
-          `${this.#name} did not become ready within ${String(Math.round(this.readiness.deadlineMs / 1_000))}s; inspect ${this.deps.layout.logFile}`,
+          `${this.#name} did not become ready within ${String(Math.round(this.readiness.deadlineMs / 1_000))}s${port}; inspect ${this.deps.layout.logFile} (${await this.#lookedAt()}), then run ${this.deps.clientName} daemon restart`,
         );
       }
       state = decision.state;
@@ -785,6 +822,16 @@ export class DaemonController {
       }
       await this.deps.clock.sleep(this.readiness.cadenceMs);
     }
+  }
+
+  /**
+   * Whether the daemon that answers is the one this restart just started: not the one it replaced, and the one this home's
+   * own run record names. A daemon of another home that came up on the same port meanwhile answers too, and is not it.
+   */
+  async #isThisStart(health: LocalUpdateHealth, started: StartedDaemon | undefined): Promise<boolean> {
+    if (started === undefined || this.deps.restartFacts === undefined) return true;
+    if (health.pid === started.previousPid) return false;
+    return (await this.deps.restartFacts()).recorded?.pid === health.pid;
   }
 
   /** Ask the daemon to stop and confirm it actually did, escalating once a polite stop has had time. */
