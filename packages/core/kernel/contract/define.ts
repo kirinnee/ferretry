@@ -393,6 +393,9 @@ export function judgeLoosening<Shape>(
   }
 }
 
+/** A sentence a def says about a file: a plain string (its fix is the default of its kind) or one that brings its own fix. */
+export type ConfigNote = string | { readonly message: string; readonly fix: string };
+
 interface ConfigBase<Shape> {
   readonly kind: 'config';
   readonly schema: z.ZodType<Shape>;
@@ -404,7 +407,15 @@ interface ConfigBase<Shape> {
    * What a file that checks says is "not active yet": a key it may still NAME (so no file is refused) that nothing acts on.
    * `fy config check` shows each sentence as a warning on that file. Given the file as written, before defaults; never throws.
    */
-  notes?(written: unknown): readonly string[];
+  notes?(written: unknown, name?: string): readonly ConfigNote[];
+  /**
+   * What a SAVE may not put into this file, beyond its schema: a key the file may still carry that nothing acts on, and so
+   * must not be newly written or changed (an accepted setting that does nothing is worse than a refused one). Called by
+   * the one place every writer shares (an agent, `fy config`, the app's editors, a plugin's own route) with the value in
+   * effect before (`undefined` for a new file), the value that would be written and the file's name (a collection item's id).
+   * A save that leaves the key as it was, or takes it out, must answer nothing. Never throws; each sentence refuses the save.
+   */
+  refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
   /** Person-only and passkey-checked (`plugins.yaml`, `gate.yaml`). */
   readonly personOnly?: true;
   /**
@@ -457,7 +468,8 @@ export function defineConfig<Shape>(spec: {
    * throws on it is held for the owner (`judgeLoosening`), so an older inline one fails closed.
    */
   loosens(before: Shape | undefined, after: Shape): readonly string[];
-  notes?(written: unknown): readonly string[];
+  notes?(written: unknown, name?: string): readonly ConfigNote[];
+  refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;
 }): ConfigFileDef<Shape>;
@@ -468,7 +480,8 @@ export function defineConfig<Shape>(spec: {
   readonly schema: z.ZodType<Shape>;
   readonly axis: CapabilityAxis;
   loosens(before: Shape | undefined, after: Shape): readonly string[];
-  notes?(written: unknown): readonly string[];
+  notes?(written: unknown, name?: string): readonly ConfigNote[];
+  refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;
   readonly originKey?: true;

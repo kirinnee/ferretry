@@ -1,10 +1,13 @@
 import { describe, it } from 'bun:test';
 import type { Task, TaskId, TaskResponse, TaskStartResponse, TaskView } from '../../../contract/index.ts';
+import { FerretTitleSchema } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import {
   BoardError,
   TaskStartRefused,
+  ferretStartOf,
+  sessionTitleOf,
   startOnTask,
   startOnTaskBrief,
   type NewFerretOnTask,
@@ -77,7 +80,7 @@ describe('starting a ferret on a card', () => {
     should(result).eql({ card: 'F1', ferret: 'new-1', started: true });
     should(started).have.length(1);
     should(started[0]?.card.id).equal('F1');
-    should(started[0]?.name).equal('Board store');
+    should(started[0]?.title).equal('Board store');
     should(started[0]?.prompt).startWith('The owner asked you to take over task &F1.');
     should(started[0]?.prompt).containEql('Your task: &F1');
     should(started[0]?.prompt).containEql('build the board');
@@ -674,5 +677,72 @@ describe('the brief of a ferret started on a card', () => {
     should(brief).not.containEql('Why it exists:');
     should(brief).not.containEql('How to test:');
     should(brief).not.containEql('Status:');
+  });
+});
+
+describe('sessionTitleOf', () => {
+  it('should keep a title that fits as it is', () => {
+    should(sessionTitleOf('Badge colour 🚀 页面')).equal('Badge colour 🚀 页面');
+  });
+
+  it('should count UTF-16 units like the schema, never cutting through the middle of an emoji', () => {
+    // 119 letters then an emoji (two units): the emoji does not fit, so it is left out whole.
+    should(sessionTitleOf(`${'a'.repeat(119)}🚀 more`)).equal('a'.repeat(119));
+    // 70 emoji are 140 units: 60 of them fit.
+    const cut = sessionTitleOf('🚀'.repeat(70)) ?? '';
+    should(cut.length).equal(120);
+    should(Array.from(cut)).have.length(60);
+  });
+
+  it('should keep a family emoji or a flag whole at the edge of the cut', () => {
+    const family = '👨‍👩‍👧‍👦';
+    should(sessionTitleOf(`${'a'.repeat(109)}${family}${family}`)).equal(`${'a'.repeat(109)}${family}`);
+    const flag = '🇯🇵';
+    should(sessionTitleOf(`${'a'.repeat(119)}${flag}`)).equal('a'.repeat(119));
+  });
+
+  it('should trim what the cut leaves behind', () => {
+    should(sessionTitleOf(`${'a'.repeat(119)} tail`)).equal('a'.repeat(119));
+  });
+
+  it('should give no title when nothing is left', () => {
+    should(sessionTitleOf('   ')).equal(undefined);
+    should(sessionTitleOf('')).equal(undefined);
+  });
+});
+
+describe('what the board asks Ferrets for when he starts a ferret on a task', () => {
+  const TITLES: readonly string[] = [
+    'Badge colour',
+    'Ship the badge 🚀 today',
+    '修复徽章颜色',
+    'Fix: "badge" & \'footer\'',
+    '!!! ???',
+    `${'a'.repeat(119)}🚀tail`,
+    '🚀'.repeat(70),
+    `${'a'.repeat(119)} tail`,
+    '👨‍👩‍👧‍👦'.repeat(30),
+    'x'.repeat(200),
+    'Same title',
+    'Badge colour 🚲 page 颜色',
+  ];
+
+  for (const title of TITLES) {
+    it(`should ask for no name, and a title the schema takes: ${Array.from(title).slice(0, 24).join('')}`, () => {
+      const request = ferretStartOf({ folder: '/work', prompt: 'do it', title });
+
+      should(request).not.have.property('name');
+      should(request.by).equal('board');
+      const given = (request as { options?: { title?: string } }).options?.title;
+      should(given).not.equal(undefined);
+      should(FerretTitleSchema.safeParse(given).success).equal(true);
+    });
+  }
+
+  it('should ask for no title at all when nothing is left of it', () => {
+    const request = ferretStartOf({ folder: '/work', prompt: 'do it', title: '   ' });
+
+    should(request).not.have.property('name');
+    should(request).not.have.property('options');
   });
 });
