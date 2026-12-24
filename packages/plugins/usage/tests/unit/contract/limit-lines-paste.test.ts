@@ -3,7 +3,7 @@ import type { Log } from '@ferretry/kernel/contract';
 import { config, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { budgetNote, budgetRefusal } from '@ferretry/plugin-logins/contract';
-import { parse } from 'yaml';
+import { readConfigText } from '@ferretry/std/yaml';
 import { USAGE_CONFIG, UsageFileSchema } from '../../../contract/config.ts';
 
 /**
@@ -34,7 +34,7 @@ const pasted = async (shown: string) => {
   });
   await files.reload();
   // The file checks (no issue; a first zone waits for the owner's yes, which is not what is under test), and its text means exactly this.
-  return { issues: files.status().issues, value: UsageFileSchema.parse(parse(text)) };
+  return { issues: files.status().issues, value: UsageFileSchema.parse((readConfigText(text) as { read: { value: unknown } }).read.value) };
 };
 
 const linesOf = (message: string | undefined): string => (message ?? '').split('\n').slice(1).join('\n');

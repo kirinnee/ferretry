@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { readConfigText } from '@ferretry/std/yaml';
 import { budgetNote, budgetRefusal, exactAmount, usageYamlLines } from '../../contract/budget-place.ts';
 
 /** A limit written in a login file is measured by nobody: a new one is refused, an old one warns, both name the lines for config/usage.yaml. */
@@ -20,7 +21,11 @@ describe('a spend limit written in a login file', () => {
   });
 
   test('an id that would not read back as the same string is quoted, by the yaml library’s own rule', async () => {
-    const { parse } = await import('yaml');
+    const parse = (text: string): unknown => {
+      const read = readConfigText(text);
+      if (!read.ok) throw new Error('the lines are not YAML');
+      return read.read.value;
+    };
     for (const id of ['001', '0x10', '1e5', 'true', 'null', 'walk-2', 'y']) {
       const lines = usageYamlLines(id, { daily: { hard: 5 } });
       expect(Object.keys((parse(lines) as { budgets: Record<string, unknown> }).budgets)).toEqual([id]);

@@ -402,8 +402,8 @@ export const LOGINS_HEALTH = defineState({
  */
 export function loginLoosening(
   id: string,
-  before: Pick<LoginFile, 'allowAutoMove'> | undefined,
-  after: Pick<LoginFile, 'allowAutoMove'> | undefined,
+  before: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
+  after: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
 ): readonly string[] {
   // The mark "allowed for automatic moves" widens what the Warden does on its own: turning it on (absent or false → true)
   // waits for the owner, a NEW file that carries it included. Turning it off, or deleting the file, only tightens.
