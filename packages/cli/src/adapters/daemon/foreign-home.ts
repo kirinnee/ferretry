@@ -12,7 +12,19 @@ const FOUR_RELEASE = 'v4.297.4';
  */
 export const FOUR_TO_FIVE_PAGE = 'https://github.com/kirinnee/ferretry/blob/main/docs/migration/v4-to-v5-prompt.md';
 
-const SCRIPT_LINE = `curl -fsSL https://github.com/kirinnee/ferretry/releases/download/${FOUR_RELEASE}/install.sh | VERSION=${FOUR_RELEASE} bash`;
+/** One argument for a POSIX shell: single quotes, a single quote inside becomes '\''. */
+function shellQuote(text: string): string {
+  return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/**
+ * The release installer of Ferretry 4 is Bash (`set -o pipefail`, `[[`): under `sh` (dash) it stops before it installs anything. It
+ * installs to ~/.local/bin unless BIN_DIR names another folder, so a program that lives elsewhere is put back THERE.
+ */
+function scriptLine(directory: string | undefined, defaultBinDirectory: string): string {
+  const where = directory === undefined || directory === defaultBinDirectory ? '' : ` BIN_DIR=${shellQuote(directory)}`;
+  return `curl -fsSL https://github.com/kirinnee/ferretry/releases/download/${FOUR_RELEASE}/install.sh | VERSION=${FOUR_RELEASE}${where} bash`;
+}
 
 const ARCH_OF_THIS_MACHINE = '$(case "$(uname -m)" in aarch64 | arm64) echo arm64 ;; *) echo amd64 ;; esac)';
 
@@ -21,14 +33,15 @@ const ARCH_OF_THIS_MACHINE = '$(case "$(uname -m)" in aarch64 | arm64) echo arm6
  * whole block. A remark never stands on a command line (see `wayBackNote`). A method that cannot be placed gets the release
  * script, which works over any of them.
  */
-export function wayBackLines(method: InstallMethod): readonly string[] {
+export function wayBackLines(method: InstallMethod, defaultBinDirectory = '', binary = 'fy'): readonly string[] {
   switch (method.kind) {
     case 'homebrew':
       return [`brew uninstall --cask ${method.cask}`, 'brew install --cask kirinnee/ferretry/ferretry@4'];
     case 'nix-profile':
       return [`nix profile remove ${method.element}`, `nix profile install github:kirinnee/ferretry/${FOUR_RELEASE}`];
     case 'nix-shell':
-      return [`nix shell github:kirinnee/ferretry/${FOUR_RELEASE}`];
+      // `nix shell` alone opens a NEW shell and the next pasted line would wait outside it: the restart goes inside, as one command.
+      return [`nix shell github:kirinnee/ferretry/${FOUR_RELEASE} --command ${binary} daemon restart`];
     case 'nix-module':
       return [];
     case 'system-package': {
@@ -41,8 +54,9 @@ export function wayBackLines(method: InstallMethod): readonly string[] {
         : [`sudo rpm -Uvh --oldpackage ${base}${ARCH_OF_THIS_MACHINE}.rpm`];
     }
     case 'standalone':
+      return [scriptLine(method.directory, defaultBinDirectory)];
     case 'unknown':
-      return [SCRIPT_LINE];
+      return [scriptLine(undefined, defaultBinDirectory)];
   }
 }
 
@@ -59,7 +73,13 @@ export function wayBackNote(method: InstallMethod): string | undefined {
 }
 
 /** The whole answer: the kernel's sentence, then the way back, then the page. `restart` ends the block, as installing 4 again needs it. */
-export function foreignHomeAnswer(sentence: string, method: InstallMethod, binary: string, isFour = true): string {
+export function foreignHomeAnswer(
+  sentence: string,
+  method: InstallMethod,
+  binary: string,
+  isFour = true,
+  defaultBinDirectory = '',
+): string {
   // A folder without layout-version is not Ferretry 4's (a 5.0 folder that lost its home.json, or somebody's own): no way back to 4.
   if (!isFour) return [sentence, '', `To move to Ferretry 5 on purpose, follow ${FOUR_TO_FIVE_PAGE}`].join('\n');
   const note = wayBackNote(method);
@@ -68,9 +88,12 @@ export function foreignHomeAnswer(sentence: string, method: InstallMethod, binar
     '',
     'To go back to Ferretry 4 (nothing in the folder was changed):',
     ...(note === undefined ? [] : [note]),
-    ...wayBackLines(method).map(line => `  ${line}`),
-    `  ${binary} daemon restart`,
-    `If you already ran \`${binary} daemon uninstall\`, run \`${binary} daemon install\` instead of the last line.`,
+    ...wayBackLines(method, defaultBinDirectory, binary).map(line => `  ${line}`),
+    // For `nix shell` the restart is part of the one command above (a pasted line after it would run outside that shell).
+    ...(method.kind === 'nix-shell' ? [] : [`  ${binary} daemon restart`]),
+    method.kind === 'nix-shell'
+      ? `If you already ran \`${binary} daemon uninstall\`, run that line again with \`${binary} daemon install\` in place of \`${binary} daemon restart\`.`
+      : `If you already ran \`${binary} daemon uninstall\`, run \`${binary} daemon install\` instead of the last line.`,
     '',
     `To move to Ferretry 5 on purpose, follow ${FOUR_TO_FIVE_PAGE}`,
   ].join('\n');
@@ -96,5 +119,5 @@ export async function foreignHomeAnswerFor(inputs: ForeignHomeInputs): Promise<s
     { product: inputs.product, homeDirectory: inputs.userHome, platform: inputs.platform ?? process.platform },
     inputs.selfPath,
   );
-  return foreignHomeAnswer(refusal.sentence, method, inputs.binary, refusal.isFour);
+  return foreignHomeAnswer(refusal.sentence, method, inputs.binary, refusal.isFour, `${inputs.userHome}/.local/bin`);
 }

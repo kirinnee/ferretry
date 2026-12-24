@@ -535,6 +535,11 @@ older_home_present() {
       run/daemon.lock) [ "${oh_size}" -le 65536 ] || return 0 ;;
       home.json.*.tmp)
         case "${oh_path}" in */*) return 0 ;; esac
+        # The kernel's HOME_JSON_TEMP: home.json.<one or more of A-Za-z0-9_->.tmp, nothing else between.
+        oh_mid="${oh_path#home.json.}"
+        oh_mid="${oh_mid%.tmp}"
+        [ -n "${oh_mid}" ] || return 0
+        case "${oh_mid}" in *[!A-Za-z0-9_-]*) return 0 ;; esac
         [ "${oh_size}" -le 4096 ] || return 0
         ;;
       *) return 0 ;;
@@ -565,10 +570,12 @@ refuse_older_home() {
 refuse_if_older_home() {
   rh_default="${HOME}/.ferretry"
   if older_home_present "${fy_home}"; then refuse_older_home "${fy_home}"; fi
-  if [ "${fy_home}" != "${rh_default}" ] && [ -x "${BIN_DIR}/${BINARY}" ]; then
+  # An fy that is there and does not clearly say 5 or newer (it cannot run, or says nothing) is treated as version 4: only a clear 5+ skips.
+  if [ "${fy_home}" != "${rh_default}" ] && { [ -e "${BIN_DIR}/${BINARY}" ] || [ -L "${BIN_DIR}/${BINARY}" ]; }; then
     rh_have="$("${BIN_DIR}/${BINARY}" --version 2>/dev/null | grep -Eo '[0-9]+[.][0-9]+[.][0-9]+' | head -n 1 || true)"
     case "${rh_have}" in
-    4.*)
+    [5-9].* | [1-9][0-9].*) ;;
+    *)
       if older_home_present "${rh_default}"; then
         refuse_older_home "${rh_default}" "This would replace Ferretry 4's own programs in ${BIN_DIR}; set BIN_DIR to another folder to have both."
       fi
@@ -707,13 +714,16 @@ main() {
   mkdir -p "${contents}"
   tar -xzf "${tmp}/${archive}" -C "${contents}"
 
-  # "latest" is 5 or newer only once it says so: the archive's own fy tells, before any file is copied.
-  if [ "${VERSION}" = "latest" ] && [ -x "${contents}/${BINARY}" ]; then
-    opened_version="$("${contents}/${BINARY}" --version 2>/dev/null | grep -Eo '[0-9]+[.][0-9]+[.][0-9]+' | head -n 1 || true)"
+  # "latest" goes on without the look only when the archive's own fy CLEARLY says 4.x, before any file is copied. An answer that is
+  # missing (an fy that cannot run: a temporary folder mounted noexec, no fy in the archive) or anything else looks at the home first.
+  if [ "${VERSION}" = "latest" ]; then
+    opened_version=""
+    if [ -x "${contents}/${BINARY}" ]; then
+      opened_version="$("${contents}/${BINARY}" --version 2>/dev/null | grep -Eo '[0-9]+[.][0-9]+[.][0-9]+' | head -n 1 || true)"
+    fi
     case "${opened_version}" in
-    [5-9].* | [1-9][0-9].*)
-      refuse_if_older_home
-      ;;
+    4.*) ;;
+    *) refuse_if_older_home ;;
     esac
   fi
 

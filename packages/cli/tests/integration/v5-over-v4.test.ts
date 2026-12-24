@@ -205,6 +205,20 @@ describe('fy beside a Ferretry 4 home', () => {
     should(await f.world.foreignHome?.({ actsHere: true })).be.a.String();
   });
 
+  // `fy x-<plugin> ...` asks the daemon for its commands first: the same early look, the same FY_URL rule.
+  it('should answer a `x-` added command with the sentence, connect to nothing and start nothing', async () => {
+    const f = await fixture('v4');
+    const code = await runFy(['x-anything', 'run'], f.world);
+    should(code).equal(1);
+    should(f.io.stderr()).containEql('Ferretry 5 does not read an older Ferretry');
+    should(f.spawned).deepEqual([]);
+  });
+  it('should NOT give the sentence to a `x-` command whose FY_URL names another computer', async () => {
+    const f = await fixture('v4', { FY_URL: 'http://203.0.113.9:9' });
+    await runFy(['x-anything', 'run'], f.world).catch(() => 1);
+    should(f.io.stderr()).not.containEql('Ferretry 5 does not read an older Ferretry');
+  });
+
   it('should name the way back for how THIS fy was installed (a plain binary: the 4.297.4 script)', async () => {
     const f = await fixture('v4');
     const said = (await f.world.foreignHome?.()) ?? '';
@@ -232,12 +246,18 @@ describe('the way back, per way of installing', () => {
     );
     should(lines({ kind: 'system-package', manager: 'dnf' })).containEql('sudo rpm -Uvh --oldpackage');
   });
+  it('should put the nix shell restart INSIDE the one command (a pasted second line would run outside that shell)', () => {
+    const said = foreignHomeAnswer('S', { kind: 'nix-shell' } as Parameters<typeof wayBackLines>[0], 'fy');
+    should(said).containEql('  nix shell github:kirinnee/ferretry/v4.297.4 --command fy daemon restart');
+    should(said.split('\n')).not.containEql('  fy daemon restart');
+    should(said).containEql('with `fy daemon install` in place of `fy daemon restart`');
+  });
   it('should give the release script for a plain binary and for an install it cannot place', () => {
     for (const method of [
       { kind: 'standalone', directory: '/home/a/.local/bin' },
       { kind: 'unknown', reason: 'x' },
     ] as const)
-      should(lines(method)).containEql('VERSION=v4.297.4 bash');
+      should(lines(method)).match(/VERSION=v4\.297\.4( BIN_DIR='[^']*')? bash/);
   });
   it('should end the answer with the restart and the page, after the kernel sentence', () => {
     const said = foreignHomeAnswer('THE SENTENCE', { kind: 'unknown', reason: 'x' }, 'fy');

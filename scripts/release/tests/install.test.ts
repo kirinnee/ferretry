@@ -1159,6 +1159,15 @@ const HOMES: Record<string, (home: string) => void> = {
     writeFileSync(join(home, 'run', 'daemon.lock'), '');
     writeFileSync(join(home, 'home.json.abc_123.tmp'), '{"format":1');
   },
+  // The kernel's HOME_JSON_TEMP is home.json.<one or more of A-Za-z0-9_->.tmp: nothing else, and not an empty middle.
+  'a temp name with a dot in the middle (home.json.alice.backup.tmp)': home => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'home.json.alice.backup.tmp'), '{}');
+  },
+  'a temp name with an empty middle (home.json..tmp)': home => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'home.json..tmp'), '{}');
+  },
   'a killed first boot plus one stranger file': home => {
     mkdirSync(join(home, 'config'), { recursive: true });
     writeFileSync(join(home, 'config', 'notes.txt'), 'mine');
@@ -1294,6 +1303,21 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
       expect(result.code).toBe(0);
     });
 
+    test('~/.ferretry is version 4 and the fy there cannot say its version: treated as version 4, stopped', async () => {
+      const result = await run({
+        ...five,
+        env,
+        prepareHome: home => {
+          mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+          writeExecutable(join(home, '.local', 'bin', 'fy'), 'exit 0');
+          v4?.(join(home, '.ferretry'));
+          mkdirSync(join(home, 'elsewhere'), { recursive: true });
+        },
+      });
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('set BIN_DIR to another folder to have both.');
+    });
+
     test('~/.ferretry is version 4 and there is no fy at all: as today, goes through', async () => {
       const result = await run({
         ...five,
@@ -1332,5 +1356,16 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
     });
     expect(asFour.code).toBe(0);
     expect(existsSync(join(asFour.binDir, 'fy'))).toBe(true);
+    // Turned round: an archive whose fy gives NO answer to --version (cannot run, says nothing) does not skip the look.
+    const noAnswer = await run({
+      fy: 'case "$1" in --version) exit 0 ;; *) exit 0 ;; esac',
+      prepareHome: olderHome,
+    });
+    expect(noAnswer.code).toBe(1);
+    expect(noAnswer.err).toContain(OLDER_HOME_REMEDY);
+    expect(existsSync(join(noAnswer.binDir, 'fy'))).toBe(false);
+    // ...but a machine WITHOUT an older home is never stopped by it.
+    const noAnswerClean = await run({ fy: 'case "$1" in --version) exit 0 ;; *) exit 0 ;; esac' });
+    expect(noAnswerClean.code).toBe(0);
   });
 });
