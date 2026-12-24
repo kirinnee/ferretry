@@ -15,7 +15,7 @@ import { ApiError, type ApiRequest, headersFrom, queryFrom } from '@ferretry/ker
 import { config, currentActor, currentStanding, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { configItemVerbs } from '@ferretry/kernel/manifest';
+import { configItemVerbs, MCP_ITEM_KEYS } from '@ferretry/kernel/manifest';
 import { PROJECT_SETTINGS_CONFIG } from '../../../../../plugins/projects/contract/index.ts';
 import { MCP_CONFIG } from '../../../../../plugins/mcp/contract/index.ts';
 import { ClientMachineGateway } from '../../../../../cli/src/lib/machine/gateway.ts';
@@ -948,6 +948,7 @@ describe('a ferret’s waiting PROGRAM is not put into effect by the owner’s w
       verbPrefix: 'mcp',
       client: m.client('host-admin') as never,
       io: { out: (text: string) => out.push(text), err: (text: string) => out.push(text) } as never,
+      keys: MCP_ITEM_KEYS,
       readText: (async () => '') as never,
       confirm: (async () => true) as never,
     });

@@ -127,7 +127,7 @@ describe('an agent writes an MCP server through config_write', () => {
       'command: tool-mcp\nargs:\n  - --safe\n  - --extra\n',
     ]) {
       const answer = await write(w, text);
-      expect(answer.summary).toContain('a changed MCP server will start `');
+      expect(answer.summary).toContain('a changed MCP server will start “');
       expect(inEffect(w.files, MCP, MCP_PATH)).toEqual(before);
     }
   });
