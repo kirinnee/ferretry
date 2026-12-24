@@ -42,11 +42,23 @@ function languageOf(dts: string): string {
 }
 
 /** The text `fy render guide face-types` prints. */
+/** `export const NAME = [...] as const;` as a union of its words: `'up' | 'down'`. A ferret reads the words, not the list. */
+function unionOf(source: string, name: string): string {
+  const list = new RegExp(`export const ${name} = \\[([^\\]]*)\\] as const;`, 'u').exec(source)?.[1];
+  if (list === undefined) throw new Error(`contract/face/types.ts has no ${name}`);
+  return list.split(',').map(word => word.trim()).filter(word => word !== '').join(' | ');
+}
+
+/** The `harness` of a ferret is a word, never a closed list: say so where a ferret reads it. */
+const HARNESS_LINE = '  readonly harness: string; // a short lowercase word such as "claude" or "codex"; more may come';
+
 export function faceTypesText(types: string, dts: string): string {
   const declarations = FACE_TYPE_NAMES.map(name => {
     const found = declarationOf(types, name);
     if (found === undefined) throw new Error(`contract/face/types.ts has no ${name}`);
-    return found;
+    if (name === 'FaceKey') return `type FaceKey = ${unionOf(types, 'FACE_KEYS')};`;
+    if (name === 'FacePlace') return `type FacePlace = ${unionOf(types, 'FACE_PLACES')};`;
+    return found.replace(/^  readonly harness: FaceHarness;$/mu, HARNESS_LINE);
   });
   return `${declarations.join('\n\n')}\n\n${languageOf(dts)}\n`;
 }
