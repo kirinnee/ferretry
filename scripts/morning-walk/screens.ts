@@ -10889,12 +10889,9 @@ async function s100(rig: Rig, w: World): Promise<void> {
           answer: 'deny',
         },
       ];
-      for (const [cols, rows] of [
-        [40, 50],
-        [120, 50],
-        [40, 24],
-        [120, 24],
-      ] as const) {
+      for (const [cols, rows] of (process.env.MW_S100_SIZES ?? '40x50,120x50,40x24,120x24')
+        .split(',')
+        .map(x => x.split('x').map(Number) as [number, number])) {
         const id = await newFerret(rig, m, `Card ${String(cols)}x${String(rows)}`, 'Wait for my next message.');
         await sleep(8000);
         const pane = paneOfFerret(id);
