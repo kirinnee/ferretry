@@ -223,8 +223,8 @@ describe.concurrent('the hosted app has two ways in, and only two', () => {
       'served-app without its status function',
       (t: string) =>
         t.replace(
-          "&& !failure() && !cancelled() && needs.gate.result == 'success' && needs.deploy.result == 'success'",
-          "&& needs.gate.result == 'success' && needs.deploy.result == 'success'",
+          "&& !failure() && !cancelled() && needs.gate.result == 'success' && needs.verify.result == 'success' && needs.deploy.result == 'success'",
+          "&& needs.gate.result == 'success' && needs.verify.result == 'success' && needs.deploy.result == 'success'",
         ),
       'every job with a skippable job in its ancestry must have !failure() && !cancelled()',
     ],
