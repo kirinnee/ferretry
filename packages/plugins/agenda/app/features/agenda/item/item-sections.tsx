@@ -1,0 +1,293 @@
+/**
+ * THE SECTIONS OF A LONG FORM: each question has its own words (a title and a body) and, right under them, its answer: the field control
+ * a form uses, so a field looks and works the same here. Nothing is required: "3 of 5 answered" and Send goes with what is answered.
+ *
+ * What he answered is kept on this device as ONE entry per machine, item and ROUND (a round that asks the same questions again opens blank,
+ * and two machines never share a draft): his answers, a fingerprint of each question's words, and any long text that had to leave. It is written
+ * only once he has answered something, and the page that takes the answer removes it (`forgetKept`). A section whose words (title, label or
+ * body) changed since he answered loses that answer, and the page names the question. A TEXT he wrote is never gone for good: it stays under its
+ * question (or, when the question was taken out, at the end) with Copy until the round is answered, also after another tab or a reload.
+ */
+
+import { useEffect, useId, useState } from 'react';
+import { useKept } from '../../../hooks/use-kept.ts';
+import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
+import {
+  answeredCount,
+  type FormDraft,
+  type FormField,
+  formReply,
+  isAnswered,
+  keepForm,
+  readKept,
+  restoreDraft,
+  withAnswer,
+} from '../../../lib/form-values.ts';
+import { currentRound, type ItemPageView } from '../../../lib/item-page.ts';
+import { Button, WorkProse } from '../../../shell.ts';
+import { Options } from '../ask-form.tsx';
+
+interface SectionsProps {
+  readonly read: AgendaRound;
+  readonly page: ItemPageView;
+  readonly owner: object;
+  readonly daemon: string;
+  /** The fields are off (the round is not open, or an answer is on its way). */
+  readonly disabled: boolean;
+  /** Send is off: also while the topic is read again, which must never close his keyboard by locking the fields. */
+  readonly sendDisabled?: boolean;
+  readonly pressed: string | null;
+  readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
+  /** Words wait in the message box: they are not sent with this. */
+  readonly wordsStay: boolean;
+}
+
+/** The place a long form's entry is kept under: the page that takes the answer removes this same key. */
+export const itemDraftKey = (daemon: string, id: string, round: number): string => `${daemon}/${id}/item/${round}`;
+
+/** A long text that left its question: what it was called then, and what he wrote. */
+type Wrote = Readonly<Record<string, { readonly title: string; readonly text: string }>>;
+
+interface Entry {
+  readonly form: string;
+  readonly sig: Readonly<Record<string, string>>;
+  readonly titles: Readonly<Record<string, string>>;
+  readonly wrote: Wrote;
+}
+
+const EMPTY: Entry = { form: '', sig: {}, titles: {}, wrote: {} };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const entryOf = (raw: string): Entry => {
+  if (raw === '') return EMPTY;
+  try {
+    const body: unknown = JSON.parse(raw);
+    if (!isRecord(body) || typeof body.form !== 'string') return EMPTY;
+    const strings = (value: unknown): Record<string, string> =>
+      isRecord(value)
+        ? Object.fromEntries(
+            Object.entries(value).filter((pair): pair is [string, string] => typeof pair[1] === 'string'),
+          )
+        : {};
+    const wrote: Record<string, { title: string; text: string }> = {};
+    if (isRecord(body.wrote))
+      for (const [id, each] of Object.entries(body.wrote))
+        if (isRecord(each) && typeof each.title === 'string' && typeof each.text === 'string')
+          wrote[id] = { title: each.title, text: each.text };
+    return { form: body.form, sig: strings(body.sig), titles: strings(body.titles), wrote };
+  } catch {
+    return EMPTY;
+  }
+};
+
+/** A short fingerprint of a section's words: a changed question is told from the same one by it. */
+const wordsOf = (section: { readonly title: string; readonly body: string }): string => {
+  let hash = 5381;
+  for (const char of `${section.title}\u0000${section.body}`)
+    hash = (Math.imul(hash, 33) + (char.codePointAt(0) ?? 0)) | 0;
+  return String(hash >>> 0);
+};
+
+/** Whether the kept answer of `id` was made for a text field (the shapes of the kept form say so: `[id, type, …]`). */
+const wasText = (shapes: readonly string[], id: string): boolean =>
+  shapes.some(shape => {
+    try {
+      const [at, type] = JSON.parse(shape) as [unknown, unknown];
+      return at === id && type === 'text';
+    } catch {
+      return false;
+    }
+  });
+
+/** What was answered in the closed round, by field id, when the read carries it. */
+const answeredValues = (read: AgendaRound): Readonly<Record<string, string | readonly string[]>> | undefined => {
+  const reply = (
+    read.agenda.rounds.at(-1) as { readonly reply?: { readonly answer?: { readonly values?: unknown } } } | undefined
+  )?.reply;
+  const values = reply?.answer?.values;
+  return typeof values === 'object' && values !== null
+    ? (values as Record<string, string | readonly string[]>)
+    : undefined;
+};
+
+/** The text he wrote that left its question: shown under it (or at the end), not counted, and copyable. */
+function WroteBlock({
+  title,
+  text,
+  named,
+}: {
+  readonly title: string;
+  readonly text: string;
+  readonly named: boolean;
+}) {
+  return (
+    <div className="fy-item__wrote" data-item-wrote="">
+      <p className="fy-item__line">{named ? `You wrote, for “${title}”:` : 'You wrote:'}</p>
+      <p className="fy-item__wroteText">{text}</p>
+      <Button
+        onClick={() => void globalThis.navigator?.clipboard?.writeText(text)}
+        size="sm"
+        type="button"
+        variant="quiet"
+      >
+        Copy
+      </Button>
+    </div>
+  );
+}
+
+export function ItemSections(props: SectionsProps) {
+  // One place a machine, an item and a round: a new round (or another machine) is a new draft, never the last one's.
+  const slot = itemDraftKey(props.daemon, props.read.id, currentRound(props.read));
+  return <SectionsBody key={slot} {...props} slot={slot} />;
+}
+
+function SectionsBody({
+  read,
+  page,
+  owner,
+  slot,
+  disabled,
+  sendDisabled,
+  pressed,
+  onAnswer,
+  wordsStay,
+}: SectionsProps & { readonly slot: string }) {
+  const open = read.state === 'open' && read.answering !== true;
+  const fields: readonly FormField[] = read.action.type === 'form' ? read.action.fields : [];
+  const [raw, write] = useKept<string>(owner, slot, { persist: true });
+  const entry = entryOf(raw);
+  const sig = Object.fromEntries(page.sections.map(section => [section.id, wordsOf(section)]));
+  const sigNow = JSON.stringify(sig);
+  const titles = Object.fromEntries(page.sections.map(section => [section.id, section.title]));
+  // Worked out ONCE, purely, from what is KEPT: the answers that stayed (fields that stayed AND words that stayed), and the text answers that
+  // left (a changed title, label or body, or a question taken out). None of it is on screen, counted or sent before the effect writes.
+  const kept = readKept(entry.form);
+  const restored = restoreDraft(fields, kept);
+  const changedWords = page.sections.filter(
+    section => entry.sig[section.id] !== undefined && entry.sig[section.id] !== sig[section.id],
+  );
+  const draft = changedWords.reduce<FormDraft>(
+    (held, section) => withAnswer(held, section.id, undefined),
+    restored.draft,
+  );
+  const leaving = Object.entries(kept?.draft ?? {}).filter(
+    ([id, answer]) =>
+      typeof answer === 'string' && answer !== '' && draft[id] === undefined && wasText(kept?.shapes ?? [], id),
+  );
+  const lostAll = Object.entries(kept?.draft ?? {}).filter(([id]) => draft[id] === undefined);
+  const wrote: Wrote = {
+    ...entry.wrote,
+    ...Object.fromEntries(
+      leaving.map(([id, text]) => [id, { title: entry.titles[id] ?? titles[id] ?? id, text: text as string }]),
+    ),
+  };
+  const text = (nextDraft: FormDraft, nextWrote: Wrote): string =>
+    Object.keys(nextDraft).length === 0 && Object.keys(nextWrote).length === 0
+      ? ''
+      : JSON.stringify({ form: keepForm(fields, nextDraft), sig, titles, wrote: nextWrote });
+  const [told, setTold] = useState(restored.changed);
+  const [named, setNamed] = useState<readonly string[]>([]);
+  // ONE effect, ONE write: only when the kept entry is not the form that is on the page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the pure result above is what is written; `raw`, `open` and the words are the signals
+  useEffect(() => {
+    if (!open || (!restored.changed && lostAll.length === 0 && changedWords.length === 0)) return;
+    if (restored.changed) setTold(true);
+    setNamed(held => [
+      ...held,
+      ...lostAll.map(([id]) => titles[id] ?? entry.titles[id] ?? id).filter(title => !held.includes(title)),
+    ]);
+    write(() => text(draft, wrote));
+  }, [raw, open, sigNow]);
+  // A round that is not open keeps nothing here: the page that took the answer removed it, and this is the safety for another device's.
+  useEffect(() => {
+    if (!open && raw !== '') write(() => '');
+  }, [open, raw, write]);
+  const base = useId();
+  const change = (next: FormDraft): void => write(() => text(next, wrote));
+  const count = answeredCount(fields, draft);
+  const given = open ? undefined : answeredValues(read);
+  const sectionIds = new Set(page.sections.map(section => section.id));
+  const orphans = Object.entries(wrote).filter(([id]) => !sectionIds.has(id));
+  return (
+    <div className="fy-item__sections" data-item-sections="">
+      {told && open ? (
+        <p className="fy-item__line" data-form-changed="" role="status">
+          The form changed. Answers to fields that stayed the same are kept.
+        </p>
+      ) : null}
+      {named.length > 0 && open ? (
+        <p className="fy-item__line" data-item-questions-changed="" role="status">
+          {named.length === 1 ? 'A question changed: ' : 'Questions changed: '}
+          {named.join(', ')}. The answer you gave {named.length === 1 ? 'to it is' : 'to them is'} gone.
+        </p>
+      ) : null}
+      {page.sections.map(section => {
+        const field = fields.find(each => each.id === section.id);
+        const answer = given?.[section.id];
+        const lostText = wrote[section.id];
+        return (
+          <section
+            aria-labelledby={`${base}-${section.id}`}
+            className="fy-item__section"
+            data-answered={field !== undefined && isAnswered(field, draft) ? '' : undefined}
+            data-section={section.id}
+            key={section.id}
+          >
+            <h3 className="fy-item__sectionTitle" id={`${base}-${section.id}`}>
+              {section.title}
+            </h3>
+            {section.body === '' ? null : (
+              <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} />
+            )}
+            {open && lostText !== undefined ? (
+              <WroteBlock named={false} text={lostText.text} title={section.title} />
+            ) : null}
+            {field === undefined ? null : open ? (
+              <div className="fy-item__answer">
+                {field.label === section.title ? null : (
+                  <p className="fy-item__fieldLabel" data-item-field-label="">
+                    {field.label}
+                  </p>
+                )}
+                <Options change={change} disabled={disabled} draft={draft} field={field} label={field.label} />
+              </div>
+            ) : answer === undefined ? null : (
+              <p className="fy-item__given" data-item-given="">
+                You answered: {typeof answer === 'string' ? answer : answer.join(', ')}
+              </p>
+            )}
+          </section>
+        );
+      })}
+      {open ? orphans.map(([id, each]) => <WroteBlock key={id} named text={each.text} title={each.title} />) : null}
+      {fields.length === 0 || !open ? null : (
+        <div className="fy-item__foot">
+          <p className="fy-item__count" data-item-count="" role="status">
+            {count.answered} of {count.total} answered
+          </p>
+          {wordsStay ? (
+            <p className="fy-item__line" data-item-words="">
+              Your words in the message box are not sent with a form. They stay there.
+            </p>
+          ) : null}
+          <Button
+            busy={pressed === 'form'}
+            className="fy-item__main"
+            data-item-send=""
+            disabled={(sendDisabled ?? disabled) || count.answered === 0}
+            onClick={() => {
+              if (!(sendDisabled ?? disabled) && count.answered > 0) onAnswer(read, formReply(fields, draft));
+            }}
+            type="button"
+            variant="primary"
+          >
+            Send
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

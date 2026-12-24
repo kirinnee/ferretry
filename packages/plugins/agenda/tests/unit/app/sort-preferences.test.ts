@@ -4,8 +4,10 @@ import {
   DEFAULT_SORT_PREFERENCES,
   laterUntil,
   parseSortPreferences,
+  resetSortPreferencesStore,
   SORT_PREFERENCES_SLOT,
   SortPreferencesStore,
+  sortPreferencesStore,
 } from '../../../app/lib/sort-preferences.ts';
 
 const memory = () => {
@@ -62,6 +64,39 @@ describe('SortPreferencesStore', () => {
     expect(store.get()).toMatchObject({ left: 'later', right: 'later', show: 'buttons' });
     expect(new SortPreferencesStore(storage).get()).toEqual(store.get());
     expect(storage.data.has(SORT_PREFERENCES_SLOT)).toBe(true);
+  });
+
+  it('works where the browser refuses its storage: the choice holds for this visit, and a listener that left hears nothing', () => {
+    const refused = (): never => {
+      throw new Error('The browser refuses its storage.');
+    };
+    const store = new SortPreferencesStore({ getItem: refused, setItem: refused });
+    expect(store.get()).toEqual(DEFAULT_SORT_PREFERENCES);
+    let heard = 0;
+    const leave = store.subscribe(() => heard++);
+    expect(store.set({ show: 'menu' }).show).toBe('menu');
+    leave();
+    store.set({ show: 'buttons' });
+    expect(store.get().show).toBe('buttons');
+    expect(heard).toBe(1);
+  });
+
+  it('is made even where asking for the storage throws', () => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get: () => {
+        throw new Error('The browser refuses its storage.');
+      },
+    });
+    try {
+      resetSortPreferencesStore();
+      expect(sortPreferencesStore().get()).toEqual(DEFAULT_SORT_PREFERENCES);
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
+      else Object.defineProperty(globalThis, 'localStorage', before);
+      resetSortPreferencesStore();
+    }
   });
 
   it('works with no storage', () => {
