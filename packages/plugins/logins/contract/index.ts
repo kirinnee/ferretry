@@ -394,8 +394,33 @@ export const LOGINS_HEALTH = defineState({
 
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
 
-const raised = (before: number, after: number, what: string): readonly string[] =>
-  after > before ? [`${what} goes up from ${String(before)} to ${String(after)}`] : [];
+/** `$5.00`: two decimals when that is the exact amount, else the number as written (`$5.004`, `$1e-21`), so rounding never hides a change. */
+const amountWords = (amount: number): string => {
+  const fixed = amount.toFixed(2);
+  return Number(fixed) === amount ? `$${fixed}` : `$${String(amount)}`;
+};
+
+/**
+ * One budget change in a login's OWN file, in plain words, one short sentence with no full stop (a reader puts it in a list or
+ * in brackets). It names the setting and promises no behaviour: the meter reads only `usage.yaml`'s budgets (docs/budgets.md),
+ * so what this file's budget does is not said here. `now` absent: the limit is removed. The login id is never changed.
+ */
+const budgetChangeWords = (
+  who: string,
+  period: (typeof BUDGET_PERIODS)[number],
+  level: 'trigger' | 'hard',
+  was: number,
+  now: number | undefined,
+): string => {
+  const what = level === 'hard' ? `the ${period} hard limit` : `the ${period} limit for new ferrets`;
+  const old = `(was ${amountWords(was)})`;
+  return now === undefined
+    ? `${who}: ${what} is removed ${old}`
+    : `${who}: ${what} goes up to ${amountWords(now)} ${old}`;
+};
+
+/** The leaf's rule gets no file name: its sentences say "This login". */
+const THIS_LOGIN = 'this login';
 
 /**
  * Today's `loginLoosening`, word for word. A login's budget loosens when a limit goes up or goes away: a period
@@ -420,15 +445,16 @@ export function loginLoosening(
       const was = before.budget?.[period]?.[level];
       const now = after.budget?.[period]?.[level];
       if (was === undefined) return [];
-      const what = `login "${id}"'s ${period} ${level === 'hard' ? 'hard limit' : 'trigger'} in dollars`;
-      return now === undefined ? [`${what} is removed (was ${String(was)})`] : raised(was, now, what);
+      // A login id is `[a-z0-9-]` (LOGIN_NAME): it cannot look like another sentence, so it is named unquoted.
+      const who = id === THIS_LOGIN ? 'This login' : `Login ${id}`;
+      return now === undefined || now > was ? [budgetChangeWords(who, period, level, was, now)] : [];
     }),
   );
   return [...marked, ...budget];
 }
 
 /** The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". */
-export const loginFileLoosens: Loosens<LoginFile> = (before, after) => loginLoosening('this login', before, after);
+export const loginFileLoosens: Loosens<LoginFile> = (before, after) => loginLoosening(THIS_LOGIN, before, after);
 
 /** `config/logins/<id>.yaml`. `configure`-axis: a remote editor needs `fleet.configure`. */
 export const LOGINS_CONFIG = configDef(
