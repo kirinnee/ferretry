@@ -60,9 +60,17 @@ const spec = (): string =>
   ].join('\n');
 
 /** The board's own view of Asks, composed the way the daemon composes it (`core/asks/daemon/index.ts`). */
-const boardView = (): AsksApiV2 => {
+const boardView = (tellFails?: { left: number }): AsksApiV2 => {
   const view = rig.service().view('board');
   const extra: Partial<AsksApiV2> = {
+    // A tell the outbox refuses `tellFails.left` times, then takes: the lead could not be told FOR NOW.
+    tell: async (ferret, text, sendId) => {
+      if (tellFails !== undefined && tellFails.left > 0) {
+        tellFails.left -= 1;
+        throw new Error('the outbox is not taking writes');
+      }
+      return (await view.tell?.(ferret, text, sendId)) ?? 'known';
+    },
     raiseAgenda: (agenda, requestMeta) => topics.raiseAgenda('board', agenda, requestMeta),
     standingTopic: input => topics.standingTopic('board', input),
     topicFields: topic => fields.topicFields(topic),
@@ -79,7 +87,17 @@ const boardView = (): AsksApiV2 => {
 };
 
 /** A topic the owner made, tasks standing at spec on it, the board's wiring over them, and its hook and feed registered with Asks. */
-const rigged = async (tasks: readonly { id: TaskId; askedBy: 'person' | 'agent' }[]) => {
+const rigged = async (
+  tasks: readonly {
+    id: TaskId;
+    askedBy: 'person' | 'agent';
+    owner?: string;
+    assignee?: string;
+    waitsOn?: readonly TaskId[];
+    done?: boolean;
+  }[],
+  options: { readonly dispatching?: boolean; readonly tellFails?: { left: number } } = {},
+) => {
   const made = await topics.createTopic(
     'asks',
     { topic: { title: 'Badges', premise: 'Badges.', tabs: [] } },
@@ -94,12 +112,18 @@ const rigged = async (tasks: readonly { id: TaskId; askedBy: 'person' | 'agent' 
       boardTask({
         id: task.id,
         askedBy: task.askedBy,
+        ...(task.owner === undefined ? {} : { owner: task.owner }),
+        ...(task.assignee === undefined ? {} : { assignee: task.assignee }),
+        ...(task.waitsOn === undefined
+          ? {}
+          : { dependsOn: task.waitsOn.map(on => ({ task: { id: on }, until: 'done-after' })) as never }),
         title: `Task ${task.id}`,
-        work: { kind: 'make', stage: 'spec', triage: record, topic },
+        work: { kind: 'make', stage: task.done === true ? 'done' : 'spec', triage: record, topic },
       }),
     ),
   );
-  const view = boardView();
+  const view = boardView(options.tellFails);
+  const notes: { task: string; text: string; requestId: string }[] = [];
   const wiring = specWiring({
     ports: {
       store: world.store,
@@ -113,6 +137,8 @@ const rigged = async (tasks: readonly { id: TaskId; askedBy: 'person' | 'agent' 
     } as never,
     host: world.board,
     asks: view,
+    dispatching: () => options.dispatching === true,
+    note: async (task, text, requestId) => void notes.push({ task, text, requestId }),
   });
   const applied = (outcome: Awaited<ReturnType<typeof wiring.apply>>): FeedOutcome =>
     outcome === undefined || outcome === 'applied'
@@ -170,7 +196,7 @@ const rigged = async (tasks: readonly { id: TaskId; askedBy: 'person' | 'agent' 
     if (found === undefined) throw new Error(`no agenda ${key}`);
     return found.id;
   };
-  return { made, world, wiring, hooked, drain, reply, agendas, agendaOf };
+  return { made, world, wiring, hooked, drain, reply, agendas, agendaOf, notes, view };
 };
 
 describe('the topic’s word, through real Asks', () => {
@@ -532,5 +558,289 @@ describe('Approve in place, over the real board and the real Asks', () => {
     );
     expect(refusal).toContain('has no spec waiting for a yes');
     expect(world.store.cards.get(id(23))?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
+  });
+});
+
+describe('what the owner decided about a plan is told to the task’s lead, through real Asks', () => {
+  /** The lines Asks holds to be typed into a ferret about one task: the real outbox of the real Asks, read where its delivery job reads it. */
+  const toldAbout = async (task: TaskId) => {
+    const read = await rig
+      .db()
+      .read<{ effect_id: string; payload: string }>("SELECT effect_id, payload FROM outbox WHERE kind = 'deliver'");
+    if (!read.ok) throw new Error('the outbox could not be read');
+    return read.value
+      .map(row => ({ effect: row.effect_id, ...(JSON.parse(row.payload) as { ferret: string; text: string }) }))
+      .filter(line => line.text.includes(`&${task}`));
+  };
+
+  const raised = async (task: TaskId, owner: string, options?: Parameters<typeof rigged>[1]) => {
+    const set = await rigged([{ id: task, askedBy: 'person', owner }], options);
+    await set.wiring.service.write(task, { markdown: spec() }, OWNER);
+    return { ...set, agenda: await set.agendaOf(`board.spec:${task}:v1`) };
+  };
+
+  test('Approve: the lead hears it once, after the answer is recorded and not before', async () => {
+    const { reply, drain, agenda } = await raised(id(61), 'lead-61');
+    await reply(agenda, 'approve');
+    // The hook Asks calls before it records the answer writes nothing and tells nobody.
+    expect(await toldAbout(id(61))).toEqual([]);
+    await drain();
+    expect(await toldAbout(id(61))).toEqual([
+      expect.objectContaining({
+        ferret: 'lead-61',
+        text: 'The owner approved the spec of &F61 (version 1): go on with it.',
+      }),
+    ]);
+  });
+
+  test('Change: the lead gets his words WHOLE, not cut where the note on the task is cut', async () => {
+    const { world, reply, drain, agenda } = await raised(id(62), 'lead-62');
+    // The most the app lets him write is 2,048 characters; with the words of the note around it, the task's note cuts the end of this.
+    const long = `${'make the lid smaller. '.repeat(90)}and keep the hinge.`;
+    expect(long.length).toBeGreaterThan(1990);
+    expect(long.length).toBeLessThanOrEqual(2048);
+    await reply(agenda, 'change', long);
+    await drain();
+    const told = await toldAbout(id(62));
+    expect(told).toHaveLength(1);
+    expect(told[0]?.ferret).toBe('lead-62');
+    // His text ends with a dot: no second dot before the next sentence.
+    expect(told[0]?.text).toBe(`The owner wants changes to the spec of &F62 (version 1): ${long} Write a new version.`);
+    // The note on the task is cut at 2,000; that is not what the lead reads.
+    expect(JSON.stringify(world.store.cards.get(id(62))?.history.filter(event => event.type === 'note'))).not.toContain(
+      'and keep the hinge',
+    );
+  });
+
+  test('Change: words with no dot at the end get one; a Change with no words says so and tells the lead to ask the owner', async () => {
+    const withWords = await raised(id(73), 'lead-73');
+    await withWords.reply(withWords.agenda, 'change', 'make it smaller');
+    await withWords.drain();
+    expect((await toldAbout(id(73))).map(line => line.text)).toEqual([
+      'The owner wants changes to the spec of &F73 (version 1): make it smaller. Write a new version.',
+    ]);
+    const noWords = await raised(id(74), 'lead-74');
+    await noWords.reply(noWords.agenda, 'change');
+    await noWords.drain();
+    expect((await toldAbout(id(74))).map(line => line.text)).toEqual([
+      'The owner wants changes to the spec of &F74 (version 1) but wrote no words: ask the owner what to change, then write a new version.',
+    ]);
+  });
+
+  test('Not now: the lead is told it is parked and not to go on', async () => {
+    const { reply, drain, agenda } = await raised(id(63), 'lead-63');
+    await reply(agenda, 'not-now');
+    await drain();
+    expect((await toldAbout(id(63))).map(line => line.text)).toEqual([
+      'The owner parked &F63 for now: do not go on with it until the owner asks for it.',
+    ]);
+  });
+
+  test('a replay, a second drain and the same click twice are still ONE line', async () => {
+    const { wiring, reply, drain, agenda } = await raised(id(64), 'lead-64');
+    await reply(agenda, 'approve', undefined, CLICK_1);
+    await reply(agenda, 'approve', undefined, CLICK_1).catch(() => undefined);
+    await drain();
+    // The feed is read from an old cursor again (a crash before it moved), and the wake-up replays: the same answer id.
+    for (const row of (await boardView().answers({})).rows)
+      await wiring.apply(entryOfKey(row.raiseKey ?? ''), row as never, true);
+    await drain();
+    expect(await toldAbout(id(64))).toHaveLength(1);
+  });
+
+  test('a lead that cannot be told for now: the answer waits, nothing is lost, and the next try tells it once', async () => {
+    const tellFails = { left: 1 };
+    const { world, reply, drain, agenda } = await raised(id(65), 'lead-65', { tellFails });
+    await reply(agenda, 'approve');
+    // The first drain says the answer was not finished (it throws, and the daemon's drain job says it once and goes on).
+    await drain().catch(() => undefined);
+    // The write is done and the lead is not told yet: the feed counts the answer as owed and tries it again.
+    expect(world.store.cards.get(id(65))?.work?.stage).toBe('work');
+    expect(await toldAbout(id(65))).toEqual([]);
+    await drain();
+    expect(await toldAbout(id(65))).toHaveLength(1);
+    expect(world.store.cards.get(id(65))?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
+  });
+
+  test('the board dying between the write and the send: the replay after the restart tells, and only once', async () => {
+    const tellFails = { left: 1 };
+    const { world, wiring, reply, agenda } = await raised(id(66), 'lead-66', { tellFails });
+    await reply(agenda, 'approve');
+    const row = (await boardView().answers({})).rows.find(each => each.raiseKey === 'board.spec:F66:v1');
+    // First delivery: the write is made, then the send fails (as a crash there would).
+    const first = await wiring.apply(entryOfKey(row?.raiseKey ?? ''), row as never, true);
+    expect(first).toMatchObject({ kind: 'transient' });
+    expect(world.store.cards.get(id(66))?.work?.stage).toBe('work');
+    // After the restart the same answer comes again: its write is found by the answer id, and the line is sent.
+    expect(await wiring.apply(entryOfKey(row?.raiseKey ?? ''), row as never, true)).toBe('applied');
+    expect(await wiring.apply(entryOfKey(row?.raiseKey ?? ''), row as never, true)).toBe('applied');
+    expect(await toldAbout(id(66))).toHaveLength(1);
+    expect(world.store.cards.get(id(66))?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
+  });
+
+  test('a replay whose words changed meanwhile (the dispatch switch turned) is "already told", not "try again": one line, and the next answer goes through', async () => {
+    const options = { dispatching: false };
+    // One rig for both tasks: the hook Asks calls is the one the last wiring registered.
+    const set = await rigged(
+      [
+        { id: id(78), askedBy: 'person', owner: 'lead-78' },
+        { id: id(79), askedBy: 'person', owner: 'lead-79' },
+      ],
+      options,
+    );
+    await set.wiring.service.write(id(78), { markdown: spec() }, OWNER);
+    await set.wiring.service.write(id(79), { markdown: spec() }, OWNER);
+    await set.reply(await set.agendaOf('board.spec:F78:v1'), 'approve');
+    await set.drain();
+    expect(await toldAbout(id(78))).toHaveLength(1);
+    // The board dies before the feed's cursor moved, the switch is turned, and the same answer comes again: the same send id, other words.
+    options.dispatching = true;
+    const row = (await boardView().answers({})).rows.find(each => each.raiseKey === 'board.spec:F78:v1');
+    expect(await set.wiring.apply(entryOfKey(row?.raiseKey ?? ''), row as never, true)).toBe('applied');
+    expect(await toldAbout(id(78))).toHaveLength(1);
+    // The answers that come after it are not held behind it.
+    await set.reply(await set.agendaOf('board.spec:F79:v1'), 'approve');
+    await set.drain();
+    expect(set.world.store.cards.get(id(79))?.work?.stage).toBe('work');
+    expect(await toldAbout(id(79))).toHaveLength(1);
+  });
+
+  test('an ended lead is told the same way: the line waits in Asks’ outbox for that ferret, which reaches an ended one', async () => {
+    const { reply, drain, agenda } = await raised(id(67), 'lead-ended');
+    await reply(agenda, 'approve');
+    await drain();
+    expect((await toldAbout(id(67))).map(line => line.ferret)).toEqual(['lead-ended']);
+  });
+
+  test('no lead that can be named: nobody is told, and the owner’s word is noted on the task where the page says to write a line', async () => {
+    const { notes, reply, drain, agenda } = await raised(id(68), 'not a ferret!');
+    await reply(agenda, 'approve');
+    await drain();
+    expect(await toldAbout(id(68))).toEqual([]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.task).toBe('F68');
+    expect(notes[0]?.text).toContain('could not tell the lead');
+    expect(notes[0]?.text).toContain('The owner approved the spec of &F68 (version 1)');
+  });
+
+  test('with the board’s own dispatch on, the lead is told the board starts it, not to do the work', async () => {
+    const { reply, drain, agenda } = await raised(id(69), 'lead-69', { dispatching: true });
+    await reply(agenda, 'approve');
+    await drain();
+    expect((await toldAbout(id(69))).map(line => line.text)).toEqual([
+      'The owner approved the spec of &F69 (version 1): the board starts it.',
+    ]);
+  });
+
+  test('fy task approve typed at the machine: the same line, once; a second press and a stale version tell nobody', async () => {
+    const { wiring, reply, drain, agenda } = await raised(id(70), 'lead-70');
+    await wiring.service.approve(id(70), { version: 1 }, OWNER);
+    // The same call is what the app's Approve button makes (the task page and the item's spec tab): the yes closes the agenda it
+    // answers, and an answer to that agenda after it is refused and tells nobody: one line, not two.
+    await reply(agenda, 'approve').catch(() => undefined);
+    await drain().catch(() => undefined);
+    await wiring.service.approve(id(70), { version: 1 }, OWNER).catch(() => undefined);
+    await wiring.service.approve(id(70), { version: 9 }, OWNER).catch(() => undefined);
+    const told = await toldAbout(id(70));
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toBe('The owner approved the spec of &F70 (version 1): go on with it.');
+  });
+
+  /** EVERYTHING Asks was told to deliver, unfiltered: to whom, and the exact words. */
+  const wholeOutbox = async () => {
+    const read = await rig
+      .db()
+      .read<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'deliver' ORDER BY rowid");
+    if (!read.ok) throw new Error('the outbox could not be read');
+    return read.value.map(row => {
+      const sent = JSON.parse(row.payload) as { ferret: string; text: string };
+      return { ferret: sent.ferret, text: sent.text };
+    });
+  };
+
+  // lizzette's condition for `board` among the tellers (PR 4744): the board tells the ONE lead of the ONE task the owner answered,
+  // that one sentence, and nobody and nothing else. The outbox is read whole: a line to another ferret or to a helper, or an
+  // extra line with other words (even one that names no task), cannot be filtered away unseen. The tests of this file share one Asks
+  // database, so "whole" is everything written since this test began (the outbox only grows: what stood before it is checked unchanged).
+  const WHOLE = [
+    {
+      choice: 'approve',
+      first: 81,
+      text: 'The owner approved the spec of &F81 (version 1): go on with it.',
+      words: undefined,
+    },
+    {
+      choice: 'change',
+      first: 85,
+      text: 'The owner wants changes to the spec of &F85 (version 1): make the lid round. Write a new version.',
+      words: 'make the lid round',
+    },
+    {
+      choice: 'not-now',
+      first: 89,
+      text: 'The owner parked &F89 for now: do not go on with it until the owner asks for it.',
+      words: undefined,
+    },
+  ] as const;
+  for (const each of WHOLE) {
+    test(`the whole outbox after ${each.choice}: exactly one row, to that task's own lead, with that exact sentence (bystanders with their own lead and helper hear nothing)`, async () => {
+      const older = await wholeOutbox();
+      const [target, bystander, helped] = [id(each.first), id(each.first + 1), id(each.first + 2)];
+      const set = await rigged([
+        { id: target, askedBy: 'person', owner: `lead-${each.first}`, assignee: `helper-${each.first}` },
+        { id: bystander, askedBy: 'person', owner: `lead-${each.first + 1}` },
+        { id: helped, askedBy: 'person', owner: `lead-${each.first + 2}`, assignee: `helper-${each.first + 2}` },
+      ]);
+      for (const task of [target, bystander, helped]) await set.wiring.service.write(task, { markdown: spec() }, OWNER);
+      expect(await wholeOutbox()).toEqual(older);
+
+      await set.reply(await set.agendaOf(`board.spec:${target}:v1`), each.choice, each.words);
+      await set.drain();
+      await set.drain();
+
+      const now = await wholeOutbox();
+      expect(now.slice(0, older.length)).toEqual(older);
+      expect(now.slice(older.length)).toEqual([{ ferret: `lead-${each.first}`, text: each.text }]);
+    });
+  }
+
+  test('a yes that leaves the task blocked names only what is still open (one dependency done long ago, one not)', async () => {
+    const set = await rigged([
+      { id: id(75), askedBy: 'person', owner: 'lead-75', waitsOn: [id(80), id(76)] },
+      { id: id(76), askedBy: 'person', owner: 'lead-75' },
+      { id: id(80), askedBy: 'person', owner: 'lead-75', done: true },
+    ]);
+    await set.wiring.service.write(id(75), { markdown: spec() }, OWNER);
+    await set.reply(await set.agendaOf('board.spec:F75:v1'), 'approve');
+    await set.drain();
+    expect(set.world.store.cards.get(id(75))?.work?.stage).toBe('spec');
+    expect((await toldAbout(id(75))).map(line => line.text)).toEqual([
+      'The owner approved the spec of &F75 (version 1): it still waits for &F76; go on when it is free.',
+    ]);
+  });
+
+  test('fy task approve when the lead cannot be told for now: the yes stands, the command does not fail, and the word is noted on the task', async () => {
+    const { notes, wiring } = await raised(id(77), 'lead-77', { tellFails: { left: 1 } });
+    await wiring.service.approve(id(77), { version: 1 }, OWNER);
+    expect(await toldAbout(id(77))).toEqual([]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.text).toContain('could not tell lead-77');
+    expect(notes[0]?.text).toContain('The owner approved the spec of &F77 (version 1): go on with it.');
+  });
+
+  test('a lead’s own yes is not the owner’s word: nobody is told "the owner approved"', async () => {
+    const { wiring } = await raised(id(71), 'lead-71');
+    await wiring.service
+      .approve(id(71), { version: 1 }, { kind: 'ferret', ferret: 'lead-71' } as never)
+      .catch(() => undefined);
+    expect(await toldAbout(id(71))).toEqual([]);
+  });
+
+  test('an answer to a version that was replaced is refused as stale and tells nobody', async () => {
+    const { wiring, reply, drain, agenda } = await raised(id(72), 'lead-72');
+    await reply(agenda, 'approve');
+    await wiring.service.write(id(72), { markdown: spec() }, OWNER);
+    await drain();
+    expect(await toldAbout(id(72))).toEqual([]);
   });
 });
