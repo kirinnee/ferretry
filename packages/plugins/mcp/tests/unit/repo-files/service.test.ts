@@ -942,9 +942,7 @@ describe('an ask does not outlive its reason', () => {
     // It runs: the approval starts nothing a second time, and its row and ask go.
     expect(w.w.resumed).toEqual([]);
     expect(w.w.state.waiting['ferret-1']).toBeUndefined();
-    expect(w.w.closed).toEqual([
-      ['ask-of-ferret-1', 'The ferret started without this approval, so nothing waits for it.'],
-    ]);
+    expect(w.w.closed).toEqual([['ask-of-ferret-1', 'Approved. Nothing waits for it any more.']]);
   });
 
   test('a ferret that is gone or archived closes the ask; a live move does not', async () => {
@@ -1390,7 +1388,7 @@ describe('starting again by itself when the first try after an approval is refus
     await w.advance(60_000);
     expect(w.resumed).toEqual(['ferret-1']);
     expect(w.state.waiting).toEqual({});
-    expect(w.closed).toEqual([['ask_1', 'The ferret was stopped, so nothing waits for this approval.']]);
+    expect(w.closed).toEqual([['ask_1', 'Approved. Nothing waits for it any more.']]);
     expect(w.logged.at(-1)).toBe('repo files: ferret-1 stopped');
   });
 
@@ -1672,7 +1670,7 @@ describe('starting again by itself when the first try after an approval is refus
     w.status = { stopped: false, stoppedOnPurpose: false, refusedStart: false, mark: 'm2' };
     await files.changed('ferret-1', 'started', false);
     expect(w.state.waiting).toEqual({});
-    expect(w.closed).toEqual([['ask_1', 'The ferret started without this approval, so nothing waits for it.']]);
+    expect(w.closed).toEqual([['ask_1', 'Approved. Nothing waits for it any more.']]);
     // The approval stands: the owner's yes to these files is what the ask was for.
     expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
   });

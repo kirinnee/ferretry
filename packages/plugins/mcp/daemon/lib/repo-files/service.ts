@@ -224,6 +224,8 @@ const FILE_LIST_LIMIT = 6_000;
 const NOTHING: RepoFilesState = 'none';
 const MOST_APPROVALS = 16;
 const MOST_LEFT_OUT_REMEMBERED = 512;
+/** The note of an ask that closes as approved because nothing waits for the owner's yes any more. */
+const APPROVED_NOTE = 'Approved. Nothing waits for it any more.';
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -803,8 +805,13 @@ export class RepoFiles {
     });
     // The owner's yes to these files is what the ask was for, whatever ended the last ferret that waited on it (stopped by hand, gone):
     // it closes as approved. With no approval standing (never given, revoked, other files) it is withdrawn.
+    // Its note says so too: "approved" and "without this approval" would contradict each other on the owner's agenda.
     if (withdrawn?.held.ask !== undefined)
-      await this.#closeIfUnwanted(withdrawn.held.ask, note, withdrawn.approved ? 'approved' : undefined);
+      await this.#closeIfUnwanted(
+        withdrawn.held.ask,
+        withdrawn.approved ? APPROVED_NOTE : note,
+        withdrawn.approved ? 'approved' : undefined,
+      );
   }
 
   /**
