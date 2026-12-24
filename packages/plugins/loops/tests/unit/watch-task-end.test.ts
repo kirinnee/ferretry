@@ -365,6 +365,43 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     expect(r.ran).toEqual(['F1']);
   });
 
+  test('a check that throws does not end the watch of a done task: the due check runs again and then ends it', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    r.endTask('F1', 'done');
+    r.script(() => {
+      throw new Error('the probe exploded');
+    });
+    await r.fire();
+    expect(r.warnings).toContain('a watch check failed');
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    r.time.advance(15_000);
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('ended');
+  });
+
+  test('a watch that cannot be ended says so and stays; the next pass ends it', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    r.endTask('F1', 'done');
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    const real = r.store.finish.bind(r.store);
+    let down = true;
+    r.store.finish = async (...args: Parameters<typeof real>) => {
+      if (down) throw new Error('the store is down');
+      return await real(...args);
+    };
+    await r.fire();
+    expect(r.warnings).toContain('a watch could not be ended');
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    down = false;
+    r.time.advance(MIN);
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('ended');
+    expect(r.woke).toEqual([]);
+  });
+
   test('a wake owed before the task was done is still retried, as today', async () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 3600 }), true);
