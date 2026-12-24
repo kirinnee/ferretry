@@ -7330,7 +7330,7 @@ async function s65(rig: Rig, w: World): Promise<void> {
           `[${String(width)}] (the page style: ${JSON.stringify(clamp)}) the page title (h1) of a ${String(HUGE.length)}-character notice: ${String(lines)} line(s), ${htext.length} characters shown: "${htext}"; ends ${/…$/u.test(htext) ? (/\s…$|[^\w]…$/u.test(htext) ? 'at a word with …' : 'INSIDE a word with …') : 'whole (no …)'}`,
         );
         void endsClean;
-        await shotAs('huge-notice-title', String(width));
+        await shotAs('huge-notice-page', String(width));
       }
       await p.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
       // the notice AFTER two questions
@@ -7361,6 +7361,56 @@ async function s65(rig: Rig, w: World): Promise<void> {
         `[390] the number beside Needs you: ${num} (before the notice it was ${numBefore}: the same number means the notice is not counted); positions: first question ${String(q1)}, second ${String(q2)}, notice ${String(nt)} (questions above the notice: ${String(q1 >= 0 && q2 >= 0 && (nt < 0 || (q1 < nt && q2 < nt)))})`,
       );
       await shotAs('first-page-notice-after-questions');
+    },
+  );
+}
+
+// ── S66 TRAIN E 4659 (169): Settings > this device > Agenda: the heading, the line above it, four options two by two ──
+async function s66(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S66',
+    'TRAIN E 169: Settings > this device > Agenda (heading size, divider, four options two by two) at 390 and 1280',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      for (const p of [w.phone, w.desk]) {
+        const wd = p.tag.includes('1280') ? '1280' : '390';
+        await go(p, m, 'settings', 4500);
+        const line = p.page.getByText(/In Sort quickly, show Skip and Later as/u).first();
+        if ((await line.count().catch(() => 0)) === 0) {
+          api.notSeen(`[${p.tag}] the Agenda settings line was not on Settings`);
+          continue;
+        }
+        const head = p.page.locator('section[aria-label="Agenda"] h2').first();
+        await head.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+        await sleep(800);
+        const info = await head
+          .evaluate(el => {
+            const cs = getComputedStyle(el);
+            const sec = el.closest('section');
+            const field = sec?.querySelector('fieldset[aria-label="Later"], fieldset:last-of-type');
+            const grid = [...(sec?.querySelectorAll('fieldset') ?? [])].map(f => ({
+              name: f.getAttribute('aria-label'),
+              display: getComputedStyle(f).display,
+              cols: getComputedStyle(f).gridTemplateColumns,
+              n: f.querySelectorAll('button,label,input').length,
+            }));
+            return {
+              fontSize: cs.fontSize,
+              borderTop: sec ? getComputedStyle(sec).borderTopWidth : null,
+              grid,
+              hasField: field !== null,
+            };
+          })
+          .catch(() => null);
+        api.seen(`[${p.tag}] the Agenda settings: ${JSON.stringify(info)}`);
+        const file = join(process.env.MW_OUT ?? '.', 'pictures', `${sha}-E-settings-agenda-${wd}.jpg`);
+        mkdirSync(join(process.env.MW_OUT ?? '.', 'pictures'), { recursive: true });
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      }
     },
   );
 }
@@ -7410,6 +7460,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S63')) await s63(rig, w);
     if (only?.includes('S64')) await s64(rig, w);
     if (only?.includes('S65')) await s65(rig, w);
+    if (only?.includes('S66')) await s66(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7456,6 +7507,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S63')) await s63(rig, w);
     if (only?.includes('S64')) await s64(rig, w);
     if (only?.includes('S65')) await s65(rig, w);
+    if (only?.includes('S66')) await s66(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
