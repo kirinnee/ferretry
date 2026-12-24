@@ -1,0 +1,132 @@
+/**
+ * AN AGENDA ITEM ANSWERED ON ANOTHER DEVICE WHILE THIS ONE WAS OFFLINE shows the truth when the connection is back: the page was open, the
+ * machine said "the asks changed" and this device never heard it, then the item was answered elsewhere. Made-up content.
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { createAgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
+import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
+import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+
+ensureDom();
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const FIELDS = [{ id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] }];
+const agendaOf = (state: 'open' | 'answered') => ({
+  id: 'A9',
+  etag: state === 'open' ? 'etag-1' : 'etag-2',
+  state,
+  waiting: 'owner',
+  topic: 'A7',
+  agenda: {
+    title: 'Night settings',
+    topic: 'A7',
+    premise: 'The night job needs your settings.',
+    context: '',
+    whereWeAre: 'Waiting for the form.',
+    links: { tasks: [], artifacts: [] },
+    rounds: [{ action: { type: 'form', fields: FIELDS } }],
+  },
+  action: { type: 'form', fields: FIELDS },
+});
+const askRow = (state: 'open' | 'answered') => row(9, { type: 'agenda', state, title: 'Night settings' });
+
+const setup = (inList: boolean) => {
+  const world = askWorld(inList ? { '': page([askRow('open')]) } : { '': page([]) });
+  world.daemon.asks.A9 = full(9, { type: 'agenda', from: undefined, about: { kind: 'machine' }, raiser: 'board', title: 'Night settings' });
+  world.daemon.agendas.A9 = agendaOf('open');
+  return tableOf(world);
+};
+const answeredElsewhere = (table: ReturnType<typeof tableOf>, bumpVersion: boolean): void => {
+  const { daemon } = table.world;
+  daemon.asks.A9 = full(9, {
+    type: 'agenda',
+    state: 'answered',
+    from: undefined,
+    about: { kind: 'machine' },
+    raiser: 'board',
+    title: 'Night settings',
+    version: bumpVersion ? 2 : 1,
+  });
+  daemon.agendas.A9 = agendaOf('answered');
+  daemon.pages = { '': page([]) };
+};
+/** The same machine with an event stream that can go away and come back, as the shell's feed does. */
+const withFeed = (table: ReturnType<typeof tableOf>) => {
+  let live = true;
+  const listeners = new Set<(on: boolean) => void>();
+  Object.assign(table.runtime.client, {
+    feed: {
+      isLive: () => live,
+      subscribeLive: (listener: (on: boolean) => void) => {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    },
+  });
+  const runtime = createAgendaRuntime(table.runtime.client as never, table.store, table.answers, {
+    now: () => Date.now(),
+    schedule: () => () => undefined,
+  });
+  const go = (on: boolean): void => {
+    live = on;
+    for (const listener of [...listeners]) listener(on);
+  };
+  return { runtime, go };
+};
+const open = async (runtime: ReturnType<typeof tableOf>['runtime']): Promise<HTMLElement> => {
+  mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={runtime} />);
+  await spin();
+  return mounted.container;
+};
+const offersTheForm = (root: ParentNode): boolean => root.querySelector('[data-form-send]') !== null;
+
+describe('an agenda item answered elsewhere while this device was offline', () => {
+  it('baseline: the event path closes the page (the machine said it live)', async () => {
+    const table = setup(true);
+    const root = await open(table.runtime);
+    expect(offersTheForm(root), root.textContent ?? '').toBe(true);
+    answeredElsewhere(table, true);
+    table.world.changed();
+    await spin(20);
+    expect(offersTheForm(root), root.textContent ?? '').toBe(false);
+  });
+
+  for (const bump of [true, false]) {
+    it(`the event was missed, the connection is back: the page reads again and says so (the ask's version moves: ${bump})`, async () => {
+      const table = setup(false);
+      const { runtime, go } = withFeed(table);
+      const root = await open(runtime);
+      expect(offersTheForm(root)).toBe(true);
+      go(false);
+      answeredElsewhere(table, bump);
+      go(true);
+      await spin(30);
+      expect(offersTheForm(root), root.textContent?.slice(0, 120) ?? '').toBe(false);
+    });
+  }
+
+  it('back online with nothing changed: a half-filled form stays as it was', async () => {
+    const table = setup(false);
+    const { runtime, go } = withFeed(table);
+    const root = await open(runtime);
+    const row = [...(root.querySelector('[data-form-field="region"]') as HTMLElement).querySelectorAll<HTMLElement>('label, button')].find(each =>
+      each.textContent?.includes('EU'),
+    );
+    await interact(() => (row?.querySelector<HTMLInputElement>('input') ?? row)?.click());
+    await spin();
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 1 answered');
+    go(false);
+    go(true);
+    await spin(30);
+    expect(offersTheForm(root)).toBe(true);
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 1 answered');
+  });
+});
