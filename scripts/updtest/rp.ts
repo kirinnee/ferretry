@@ -240,6 +240,12 @@ const paneTurn = async (p: { sock: string; target: string }, text: string): Prom
   return -1;
 };
 const stats = (xs: number[]): string => (xs.length === 0 ? 'none' : `n=${xs.length} min ${Math.min(...xs).toFixed(2)} s, median ${[...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]?.toFixed(2)} s, max ${Math.max(...xs).toFixed(2)} s${xs.includes(-1) ? ' (a -1 = never finished)' : ''}`);
+// UT_SIGSTOP=1: phase C is a literal SIGSTOP of this run's own daemon (pid from its own daemon.pid, checked to be a fyd) instead of the silent look-through
+const SIGSTOPMODE = process.env.UT_SIGSTOP === '1';
+let stoppedPid = 0;
+const muteOn = (): void => { if (!SIGSTOPMODE) { proxy?.mute(true); return; } proxyOff(); const pid = Number(readFileSync(join(process.env.UT_ROOT ?? '.', 'daemon.pid'), 'utf8').trim()); if (/fyd/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))) { process.kill(pid, 'SIGSTOP'); stoppedPid = pid; out(`  C  literal SIGSTOP sent to my own daemon pid ${pid}`); } };
+const muteOff = (): void => { if (!SIGSTOPMODE) { proxy?.mute(false); return; } if (stoppedPid > 0) { process.kill(stoppedPid, 'SIGCONT'); out(`  C  SIGCONT sent to pid ${stoppedPid}`); stoppedPid = 0; } proxyOn(); };
+process.on('exit', () => { if (stoppedPid > 0) { try { process.kill(stoppedPid, 'SIGCONT'); } catch { /* gone */ } } });
 const PANE_ERR = /curl|refused|No such file|timed out|couldn't connect|Failed to connect|hook.*(fail|error)|error:/i;
 /** A turn that makes Codex ask a permission: types it, looks at the pane after 8 s (does a question stand there?), answers it with Enter, waits for the idle prompt. */
 const paneAsk = async (p: { sock: string; target: string }, text: string): Promise<string> => {
@@ -296,7 +302,7 @@ if (ROWS.includes('r9')) {
     const st = await call('GET', `/v1/ferrets/${id}`);
     out(`  B  daemon back (ready=${up10.ready}); ferret state ${String(st.json?.state)}`);
     // C: the daemon there and silent (takes the report, never answers)
-    proxy?.mute(true);
+    muteOn();
     const c: number[] = [];
     const t2 = Date.now();
     for (let i = 0; i < 4; i++) c.push(await paneTurn(p, `hi C${i}`));
@@ -304,7 +310,7 @@ if (ROWS.includes('r9')) {
     out(`  C  daemon SILENT (listens, never answers): 4 turns + 1 compaction, seconds ${stats(c)}; reports seen ${mine().filter(s => s.muted).map(s => `${s.kind}:${s.status ?? 'no-answer'}`).join(', ')}; pane error text: ${PANE_ERR.test(shot(p))}`);
     out(`  C  permission while silent: ${await paneAsk(p, 'PERM c')}`);
     while (Date.now() - t2 < 62_000) await sleep(500);
-    proxy?.mute(false);
+    muteOff();
     out(`  C  after 62 s silent: pane error text: ${PANE_ERR.test(shot(p))}; pane alive: ${/Ask Codex to do anything/.test(shot(p))}`);
     const d: number[] = [];
     for (let i = 0; i < 3; i++) d.push(await paneTurn(p, `hi D${i}`));

@@ -695,6 +695,40 @@ if (ROWS.includes('r4621')) {
   out('  helper -> HTTP ' + h1.status); if (h1.status < 300) { const hid = String(h1.json?.id); out('  helper reply ' + await waitReply(hid, 'MK-H1', 90)); secs('helper', hid, 'MK-H1', heads(hid)); phr('helper', 'MK-H1'); }
 }
 
+// ================= c5: ROW 5, Claude Code half: stop/resume, Restart CLI, daemon restart in the middle of a turn: what the state says, second by second
+if (ROWS.includes('c5')) {
+  out('\n=== ROW 5 (Claude Code): state (record state / turnState) while a turn is interrupted');
+  await settle();
+  const turnOf = (id: string): string => { try { return String((JSON.parse(readFileSync(join(HOME, 'state/ferrets', id, 'state.json'), 'utf8')) as Record<string, unknown>).turnState ?? '-'); } catch { return '-'; } };
+  const replies = (id: string, mk: string): number => countIn(transcriptOf(id), `REPLY(${mk})`);
+  const watch = async (label: string, id: string, mk: string, secs: number, base: number): Promise<void> => {
+    const tl: string[] = []; let needs = 0; let replyAt = -1; let calmAt = -1;
+    for (let s = 0; s <= secs; s += 2) {
+      const st = String((await call('GET', `/v1/ferrets/${id}`).catch(() => ({ json: { state: 'daemon-away' } }))).json?.state); const ts = turnOf(id);
+      if (ts === 'needs-input') needs++;
+      if (replyAt < 0 && replies(id, mk) > base) replyAt = s;
+      if (replyAt >= 0 && calmAt < 0 && ts !== 'working' && st !== 'working') calmAt = s;
+      if (s % 4 === 0) tl.push(`${s}s ${st}/${ts}`);
+      await sleep(2000);
+    }
+    out(`  ${label}: ${tl.join(' | ')}`);
+    out(`  ${label}: samples saying needs-input (waiting) while no question was asked: ${needs}; reply seen at ${replyAt} s; state back to idle/your-turn at ${calmAt} s (${replyAt >= 0 && calmAt >= 0 ? calmAt - replyAt : 'n/a'} s after the reply); replies now ${replies(id, mk)}`);
+  };
+  const a = await startCC('C5-stop', 'SLOW10 MK-S1'); await sleep(8000);
+  out(`  stop mid-turn: ${(fy(TREE, ['stop', a]).out + '').replace(/\s+/g, ' ').slice(0, 100)}`);
+  await watch('after Stop', a, 'MK-S1', 14, 0);
+  out(`  resume: ${(fy(TREE, ['resume', a]).out + '').replace(/\s+/g, ' ').slice(0, 100)}`);
+  await watch('after resume', a, 'MK-S1', 50, replies(a, 'MK-S1'));
+  const b = await startCC('C5-restart', 'SLOW10 MK-S2'); await sleep(8000);
+  out(`  Restart CLI mid-turn: ${(fy(TREE, ['restart', b]).out + '').replace(/\s+/g, ' ').slice(0, 120)}`);
+  await watch('after Restart CLI', b, 'MK-S2', 60, 0);
+  const c = await startCC('C5-daemon', 'SLOW10 MK-S3'); await sleep(8000);
+  proxyOff(); await stopDaemon('SIGTERM'); const u5b = await startDaemon('c5b', TREE); proxyOn();
+  out(`  daemon restarted mid-turn (ready=${u5b.ready})`);
+  await watch('after the daemon restart', c, 'MK-S3', 60, 0);
+  proxyOff();
+}
+
 // ================= c8: ROW 8, Claude Code half: a ferret started BEFORE the swap (old build), in the middle of a turn, then the daemon is swapped for the joined build
 if (ROWS.includes('c8')) {
   out('\n=== ROW 8 (Claude Code): a ferret started on the OLD build, mid-turn, then the daemon is swapped to the new build');
@@ -732,6 +766,12 @@ if (ROWS.includes('c8')) {
   proxyOff();
 }
 
+// UT_SIGSTOP=1: phase C is a literal SIGSTOP of this run's own daemon (pid from its own daemon.pid, checked to be a fyd) instead of the silent look-through
+const SIGSTOPMODE = process.env.UT_SIGSTOP === '1';
+let stoppedPid = 0;
+const muteOn = (): void => { if (!SIGSTOPMODE) { proxy?.mute(true); return; } proxyOff(); const pid = Number(readFileSync(join(process.env.UT_ROOT ?? '.', 'daemon.pid'), 'utf8').trim()); if (/fyd/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))) { process.kill(pid, 'SIGSTOP'); stoppedPid = pid; out(`  C  literal SIGSTOP sent to my own daemon pid ${pid}`); } };
+const muteOff = (): void => { if (!SIGSTOPMODE) { proxy?.mute(false); return; } if (stoppedPid > 0) { process.kill(stoppedPid, 'SIGCONT'); out(`  C  SIGCONT sent to pid ${stoppedPid}`); stoppedPid = 0; } proxyOn(); };
+process.on('exit', () => { if (stoppedPid > 0) { try { process.kill(stoppedPid, 'SIGCONT'); } catch { /* gone */ } } });
 // ================= c9: ROW 9, Claude Code half: the daemon is AWAY (stopped 62 s; then there but silent 62 s) while a ferret ends turns, compacts and asks a permission
 if (ROWS.includes('c9')) {
   out('\n=== ROW 9 (Claude Code): the daemon is AWAY while a Claude Code ferret ends turns, compacts, asks a permission');
@@ -768,12 +808,12 @@ if (ROWS.includes('c9')) {
   out(`  B  after 62 s stopped: pane error text ${errText()}; tail: ${tail()}`);
   const up10 = await startDaemon('c9b', TREE); proxyOn(); await sleep(8000);
   out(`  B  daemon back (ready=${up10.ready}); ferret state ${(await record(id)).state}`);
-  proxy?.mute(true); const t2 = Date.now();
+  muteOn(); const t2 = Date.now();
   const C: number[] = []; for (let i = 0; i < 4; i++) C.push(await turn(`C${i}`));
   const cC = await compact();
   out(`  C  daemon SILENT (listens, never answers): 4 turns seconds ${stats(C)}; compaction ${cC.toFixed(1)} s; reports seen (no answer) ${(proxy?.seen ?? []).filter(s => s.muted).map(s => `${s.kind}:${s.status ?? 'no-answer'}`).join(', ') || 'none'}; pane error text ${errText()}; permission: ${await ask('c9c')}`);
   while (Date.now() - t2 < 62000) await sleep(500);
-  proxy?.mute(false);
+  muteOff();
   out(`  C  after 62 s silent: pane error text ${errText()}; tail: ${tail()}`);
   const D: number[] = []; for (let i = 0; i < 3; i++) D.push(await turn(`D${i}`)); await sleep(4000);
   out(`  D  daemon answering again: 3 turns seconds ${stats(D)}; reports since the unmute ${(proxy?.seen ?? []).filter(s => !s.muted).map(s => `${s.kind}:${s.status}`).join(', ') || 'none'}`);
