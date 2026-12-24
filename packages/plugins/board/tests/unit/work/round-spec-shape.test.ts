@@ -253,3 +253,88 @@ describe('readyForRounds', () => {
     expect(readMakeSpec(ready.markdown)).toEqual(readMakeSpec(shapeMakeSpec(ready.markdown).markdown));
   });
 });
+
+describe('shapeMakeSpec: where the program must not guess (the reading of lazaro)', () => {
+  test('ids behind a task box are read: no goal is renumbered and each check proves the goal of its own words', () => {
+    const shaped = shapeMakeSpec(
+      spec('- [ ] G2: b words\n- [ ] G1: a words', '- run: x (proves G1)\n- run: y (proves G2)'),
+    );
+    const read = checksOf(shaped.markdown);
+    expect(read.goals).toEqual([
+      { id: 'G2', text: 'b words' },
+      { id: 'G1', text: 'a words' },
+    ]);
+    expect(read.checks).toEqual([
+      { kind: 'run', command: 'x', proves: ['G1'] },
+      { kind: 'run', command: 'y', proves: ['G2'] },
+    ]);
+  });
+
+  test('an item without its own id that names a goal inside its words is not numbered', () => {
+    const text = spec('- G1: a\n- make sure G2 still holds', '- run: bun test (proves G1)');
+    expect(shapeMakeSpec(text).markdown).toBe(text);
+    expect(readMakeSpec(text).ok).toBe(false);
+  });
+
+  test('a sentence that starts with a tool word is not a command', () => {
+    for (const sentence of [
+      'make sure nothing breaks',
+      'go to the shop and look',
+      'task list is long',
+      'node is installed',
+    ]) {
+      const text = spec('- G1: a', `- ${sentence}`);
+      expect(shapeMakeSpec(text).markdown).toBe(text);
+    }
+    expect(checksOf(shapeMakeSpec(spec('- G1: a', '- make test')).markdown).checks).toEqual([
+      { kind: 'run', command: 'make test', proves: ['G1'] },
+    ]);
+  });
+
+  test('a word in ticks is a command only when it is a known tool or a path that runs', () => {
+    for (const word of ['`src/slugify.js`', '`unit`', '`slugify`']) {
+      const text = spec('- G1: a', `- ${word}`);
+      expect(shapeMakeSpec(text).markdown).toBe(text);
+    }
+    expect(checksOf(shapeMakeSpec(spec('- G1: a', '- `./scripts/check.sh`')).markdown).checks).toEqual([
+      { kind: 'run', command: './scripts/check.sh', proves: ['G1'] },
+    ]);
+  });
+
+  test('a ticked command followed by (proves G1) is a run line', () => {
+    const shaped = shapeMakeSpec(spec('- G1: a', '- `bun test` (proves G1)'));
+    expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
+  });
+
+  test('the same command with and without ticks is one check', () => {
+    const shaped = shapeMakeSpec(
+      spec('- G1: a\n- G2: b', '- run: bun test (proves G1)\n- run: `bun test` (proves G2)'),
+    );
+    expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1', 'G2'] }]);
+  });
+
+  test('a goal that wraps onto a second line is one goal: the line is indented, no word changes; after an empty line it is a sentence', () => {
+    const shaped = shapeMakeSpec(
+      spec('- G1: a goal that is long\ncontinues here\n- G2: b', '- run: bun test (proves G1, G2)'),
+    );
+    expect(shaped.markdown).toContain('- G1: a goal that is long\n  continues here\n- G2: b');
+    expect(readMakeSpec(shaped.markdown).ok).toBe(true);
+    const apart = spec('- G1: a\n\nA sentence on its own.', '- run: bun test (proves G1)');
+    expect(shapeMakeSpec(apart).markdown).toBe(apart);
+    expect(readMakeSpec(apart).ok).toBe(false);
+  });
+
+  test('a code block under Built check whose tool is not a known one is named in the refusal, with a copy that passes', () => {
+    const text = spec('- first', '```\nmytool --all\n```');
+    const ready = readyForRounds(text);
+    expect(ready.refusal).toContain('Copy these two sections');
+    expect(ready.refusal).toContain('- run: mytool --all');
+  });
+
+  test('an item with a comment on its line is left alone but its id is counted', () => {
+    const shaped = shapeMakeSpec(spec('- G1: a <!-- note -->\n- b', '- run: bun test'));
+    expect(shaped.markdown).toContain('- G1: a <!-- note -->\n- G2: b');
+    expect(shaped.markdown).toContain('(proves G1, G2)');
+    expect(readMakeSpec(shaped.markdown).ok).toBe(true);
+  });
+});

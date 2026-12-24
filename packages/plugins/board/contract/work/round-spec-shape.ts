@@ -49,7 +49,27 @@ const STRICT_PROVES = /\(\s*proves\s+G[0-9]+(?:\s*,\s*G[0-9]+)*\s*\)\s*$/iu;
 const LOOSE_PROVES =
   /^(.*?)[ \t]*(?:[-–—:,][ \t]*)?\(?[ \t]*proves[ \t]+(G[0-9]+(?:[ \t]*(?:,|and|&)[ \t]*G[0-9]+)*)[ \t]*\)?[ \t]*\.?$/iu;
 /** A line that is only a command the lead ran by hand: a known tool first, then words that look like arguments, nothing like a sentence. */
-const TOOL = /^(?:bun|bunx|npm|npx|pnpm|yarn|node|task|make|cargo|go|pytest|tsc|biome|knip|\.\/\S+|scripts\/\S+)$/u;
+const TOOL =
+  /^(?:bun|bunx|npm|npx|pnpm|yarn|node|deno|task|just|make|cargo|go|pytest|python|python3|uv|ruby|bundle|rake|mvn|gradle|dotnet|composer|nix|tsc|biome|knip|eslint|prettier|vitest|jest|ruff|mypy|\.\/\S+|scripts\/\S+)$/u;
+/** After a tool, a plain line needs one sign that it is a command and not a sentence: a flag, a path, a dot, a colon, or a verb of the trade. */
+const COMMAND_SIGN = /^(?:-|.*[/.:=@])/u;
+const COMMAND_VERBS = new Set([
+  'test',
+  'tests',
+  'run',
+  'build',
+  'lint',
+  'check',
+  'install',
+  'typecheck',
+  'format',
+  'compile',
+  'start',
+  'ci',
+  'i',
+]);
+/** A path that is run itself, `./x.sh` or `scripts/x.sh`: a command with no arguments. */
+const RUN_PATH = /^(?:\.\/|scripts\/)\S+$/u;
 const ARGUMENT = /^[A-Za-z0-9_./:=@%+~*-]+$/u;
 const SENTENCE_WORDS = new Set([
   'passes',
@@ -74,25 +94,34 @@ const MAX_COMMAND_WORDS = 12;
 
 const tickedInside = (body: string): string => WHOLE_TICKS.exec(body)?.[1] ?? body;
 
-const isBareCommand = (text: string): boolean => {
-  const words = text
+const wordsOfCommand = (text: string): string[] =>
+  text
     .trim()
     .replace(/^\$\s+/u, '')
     .split(/\s+/u);
-  const [first, ...rest] = words;
+
+/** A plain line (no ticks) that is a command: a known tool, arguments that look like arguments, and one sign it is not a sentence. */
+const isPlainCommand = (text: string): boolean => {
+  const [first, ...rest] = wordsOfCommand(text);
   return (
     first !== undefined &&
-    words.length <= MAX_COMMAND_WORDS &&
+    rest.length < MAX_COMMAND_WORDS &&
     TOOL.test(first) &&
-    rest.every(word => ARGUMENT.test(word) && !/[.,;:]$/u.test(word) && !SENTENCE_WORDS.has(word.toLowerCase()))
+    rest.every(word => ARGUMENT.test(word) && !/[.,;:]$/u.test(word) && !SENTENCE_WORDS.has(word.toLowerCase())) &&
+    (RUN_PATH.test(first) || rest.some(word => COMMAND_SIGN.test(word) || COMMAND_VERBS.has(word.toLowerCase())))
   );
 };
 
-/** One command, or several joined by `&&` where every part is one. */
-const isCommand = (text: string): boolean => {
-  const parts = text.split(/[ \t]*&&[ \t]*/u);
-  return parts.length > 0 && parts.every(part => isBareCommand(part));
+/** What is written between ticks or in a code block is a command when a known tool (or a path that runs) comes first; its words are free. */
+const isMarkedCommand = (text: string): boolean => {
+  const first = wordsOfCommand(text)[0];
+  return first !== undefined && TOOL.test(first);
 };
+
+/** One command, or several joined by `&&` where every part is one. */
+const parts = (text: string): string[] => text.split(/[ \t]*&&[ \t]*/u);
+const isCommand = (text: string): boolean => parts(text).every(part => isPlainCommand(part));
+const isMarked = (text: string): boolean => parts(text).every(part => isMarkedCommand(part));
 
 interface Check {
   readonly word: string;
@@ -120,24 +149,27 @@ const checkOf = (line: SpecLocatedLine): Check | undefined => {
   const base = { lead, index: line.index, proves };
   if (written?.[1] !== undefined)
     return { ...base, word: written[1], subject, detail: undefined, touched: boxed || loose };
-  if (subject !== '' && (WHOLE_TICKS.test(subject) || isCommand(subject)))
+  if (subject !== '' && (isMarked(WHOLE_TICKS.exec(subject)?.[1] ?? '') || isCommand(subject)))
     return { ...base, word: 'run', subject, detail: undefined, touched: true };
   // Exactly one command in ticks with words around it: the command is the check, the sentence stays under it, whole.
   const spans = [...subject.matchAll(/`([^`]+)`/gu)];
   const only = spans.length === 1 ? spans[0]?.[1] : undefined;
-  if (only !== undefined && isCommand(only))
+  if (only !== undefined && isMarked(only))
     return { ...base, word: 'run', subject: `\`${only}\``, detail: body, touched: true };
   return undefined;
 };
 
 /** One code block under `Built check` that is only commands, when the section holds no other check: a run line each. */
-const fencedChecks = (markdown: string): { readonly checks: Check[]; readonly drop: readonly number[] } | undefined => {
+const fencedChecks = (
+  markdown: string,
+  guess: boolean,
+): { readonly checks: Check[]; readonly drop: readonly number[] } | undefined => {
   const scanned = specSectionScan(markdown, 'Built check') ?? [];
   const delimiters = scanned.filter(line => line.delimiter);
   const content = scanned.filter(line => line.fenced && !line.delimiter && line.text.trim() !== '');
   if (delimiters.length !== 2 || content.length === 0) return undefined;
   const commands = content.map(line => line.text.trim().replace(/^\$\s+/u, ''));
-  if (!commands.every(command => isCommand(command))) return undefined;
+  if (!commands.every(command => (guess ? true : isMarked(command)))) return undefined;
   const checks: Check[] = content.map((line, at) => ({
     word: 'run',
     subject: commands[at] ?? '',
@@ -155,19 +187,45 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
   const edits = new Map<number, readonly string[]>();
   const changes: string[] = [];
 
+  // A line directly under an item (no empty line between) is part of it, as markdown shows it: it gets the indent the reader needs,
+  // never a word changed. After an empty line it is a sentence on its own, as before.
+  const wrapped = new Set<number>();
+  const continued = (lines: readonly SpecLocatedLine[]): void => {
+    let before: SpecLocatedLine | undefined;
+    let width = 0;
+    for (const line of lines) {
+      if (line.kind === 'item') width = line.lead.length;
+      const under =
+        before !== undefined &&
+        before.index + 1 === line.index &&
+        (before.kind !== 'prose' || wrapped.has(before.index));
+      if (line.kind === 'prose' && !line.commented && under && width > 0) {
+        wrapped.add(line.index);
+        edits.set(line.index, [`${' '.repeat(width)}${line.body}`]);
+      }
+      before = line;
+    }
+  };
+
   // `Done when`: every top-level item starts with its goal id.
   const goalLines = specSectionLocated(markdown, 'Done when') ?? [];
-  const items = goalLines.filter(
-    line =>
-      !line.commented &&
-      ((line.kind === 'item' && line.top) || (options.numberProse === true && line.kind === 'prose')) &&
-      line.body.replace(BOX, '').trim() !== '',
-  );
+  continued(goalLines);
   const bodyOf = (line: SpecLocatedLine): string => line.body.replace(BOX, '').trim();
   const leadOf = (line: SpecLocatedLine): string =>
     line.kind === 'item' ? line.lead.replace(BOX, '') : `${/^\s*/u.exec(line.source)?.[0] ?? ''}- `;
-  let highest = items.reduce((most, item) => Math.max(most, Number(ANY_GOAL_ID.exec(bodyOf(item))?.[1] ?? 0)), 0);
-  const goals: string[] = [];
+  const topItems = goalLines.filter(line => line.kind === 'item' && line.top && bodyOf(line) !== '');
+  const items = goalLines.filter(
+    line =>
+      !line.commented &&
+      ((line.kind === 'item' && line.top) ||
+        (options.numberProse === true && line.kind === 'prose' && !wrapped.has(line.index))) &&
+      bodyOf(line) !== '',
+  );
+  // A goal whose line holds a comment is left as written, but its id is still counted.
+  let highest = topItems.reduce((most, item) => Math.max(most, Number(ANY_GOAL_ID.exec(bodyOf(item))?.[1] ?? 0)), 0);
+  const goals: string[] = topItems
+    .filter(item => item.commented)
+    .flatMap(item => GOAL_LEAD.exec(tickedInside(bodyOf(item)))?.slice(0, 1) ?? []);
   const numbered: string[] = [];
   const fromProse: string[] = [];
   const spelled: string[] = [];
@@ -190,6 +248,8 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
       spelled.push(decorated[2]);
       continue;
     }
+    // Words that name a goal inside them (`make sure G2 still holds`): which goal this is cannot be told, so it is not numbered.
+    if (/\bG[0-9]+\b/u.test(body)) continue;
     highest += 1;
     const id = `G${String(highest)}`;
     edits.set(item.index, [`${lead}${id}: ${body}`]);
@@ -203,9 +263,11 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
 
   // `Built check`: every check a `run:` or `check:` line, a repeated one merged, and a check that names no goal proving them all.
   const found = specSectionLocated(markdown, 'Built check') ?? [];
+  continued(found);
   const checks: Check[] = [];
   for (const line of found) {
-    if (line.commented || line.kind === 'detail' || (line.kind === 'item' && !line.top)) continue;
+    if (line.commented || line.kind === 'detail' || (line.kind === 'item' && !line.top) || wrapped.has(line.index))
+      continue;
     const check = checkOf(line);
     if (check === undefined) continue;
     checks.push(check);
@@ -213,7 +275,7 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
       changes.push(`wrote \`run:\` before the command ${check.subject}`);
   }
   if (checks.length === 0) {
-    const fenced = fencedChecks(markdown);
+    const fenced = fencedChecks(markdown, options.numberProse === true);
     if (fenced !== undefined) {
       checks.push(...fenced.checks);
       for (const at of fenced.drop) edits.set(at, []);
@@ -225,7 +287,8 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
   const seen = new Map<string, Check>();
   const kept: Check[] = [];
   for (const check of checks) {
-    const key = `${check.word.toLowerCase()}\u0000${check.subject}`;
+    // The same command with and without ticks is one check (the reader names it by what is inside the ticks).
+    const key = `${check.word.toLowerCase()}\u0000${tickedInside(check.subject).trim()}`;
     const first = seen.get(key);
     if (first === undefined) {
       seen.set(key, check);
@@ -237,9 +300,10 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
     edits.set(check.index, []);
     changes.push(`merged the check ${check.subject}, listed twice, into one line`);
   }
+  const ordered = [...new Set(goals)].sort((left, right) => Number(left.slice(1)) - Number(right.slice(1)));
   if (goals.length > 0 && kept.length > 0 && kept.every(check => check.proves.length === 0)) {
     for (const check of kept) {
-      check.proves = [...goals];
+      check.proves = ordered;
       check.touched = true;
     }
     changes.push('named every goal as proved by every check (no check named a goal)');
@@ -263,6 +327,8 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
   if (kept.some(check => check.detail !== undefined))
     changes.push('kept the sentence around a command under its run line');
 
+  if (wrapped.size > 0)
+    changes.push(`indented ${String(wrapped.size)} line(s) that continue the item above (no word changed)`);
   if (edits.size === 0) return { markdown, changes: [] };
   const eol = markdown.includes('\r\n') ? '\r\n' : '\n';
   const lines = markdown.split(/\r?\n/u).flatMap((line, at) => edits.get(at) ?? [line]);
@@ -296,6 +362,19 @@ export interface ReadyForRounds {
   readonly refusal: string | undefined;
 }
 
+/** The commands in a code block under `Built check`, named, so the lead sees which ones to write as run lines. */
+const fenceNote = (markdown: string): string => {
+  const lines = (specSectionScan(markdown, 'Built check') ?? [])
+    .filter(line => line.fenced && !line.delimiter && line.text.trim() !== '')
+    .map(line => line.text.trim());
+  return lines.length === 0
+    ? ''
+    : `\nThe code block under \`Built check\` is an example and is never run; as run lines: ${lines
+        .slice(0, 5)
+        .map(command => `- run: ${command}`)
+        .join(' ')}`;
+};
+
 /** A make plan put in the form, and what is still wrong with it after that. */
 export const readyForRounds = (markdown: string): ReadyForRounds => {
   const shaped = shapeMakeSpec(markdown);
@@ -306,7 +385,7 @@ export const readyForRounds = (markdown: string): ReadyForRounds => {
     ...shaped,
     refusal:
       block === undefined
-        ? `${refusal}\nWrite each check as \`- run: <the command that shows it> (proves G1)\`: only you know the command.`
+        ? `${refusal}\nWrite each check as \`- run: <the command that shows it>\`: only you know the command. Leave the \`(proves ...)\` off and every check proves every goal.${fenceNote(markdown)}`
         : `${refusal}\nCopy these two sections over the ones in your plan (the rounds read them as they are):\n${block}`,
   };
 };

@@ -102,8 +102,8 @@ export default implementDaemon(manifest, {
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
-      // Rounds are in use while Loops contributes a taker of the work orders: only then is a make spec refused for what the rounds cannot read.
-      roundsInUse: () => ctx.hooks.contributions(WorkDispatch).length > 0,
+      // Rounds are in use while Loops contributes its live round ferrets through `board.round-roles` (the same question as the gate of a skipped review asks): only then is a make spec refused for what the rounds cannot read.
+      roundsInUse: () => ctx.hooks.contributions(RoundRoles).length > 0,
     });
     const { service } = world;
     // An owner's answer to an ask the board raised (a spec's yes, a topic's word) reaches the board BEFORE Asks marks it answered;
