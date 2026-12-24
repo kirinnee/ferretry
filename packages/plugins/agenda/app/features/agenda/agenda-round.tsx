@@ -5,9 +5,10 @@
  * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { isLong } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
 import type { FormReply } from '../../lib/form-values.ts';
@@ -18,24 +19,39 @@ import { squash } from '../../lib/ask-view.ts';
 
 export type RoundRead =
   | { readonly kind: 'reading' }
-  | { readonly kind: 'ready'; readonly round: AgendaRound }
-  | { readonly kind: 'failed' };
+  | {
+      readonly kind: 'ready';
+      readonly round: AgendaRound;
+      /** The last good read is kept while a later read failed: the page says so and offers `retry`. */
+      readonly lost?: true;
+      readonly retry?: () => void;
+    }
+  | { readonly kind: 'failed'; readonly retry?: () => void };
 
 /** Reads the agenda's round; `again` changes to read it afresh (after an answer, or when the row says it moved). */
 export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: boolean, again: string): RoundRead {
   const [read, setRead] = useState<RoundRead>({ kind: 'reading' });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is the re-read signal
+  const [tries, setTries] = useState(0);
+  const retry = useCallback(() => setTries(count => count + 1), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` and `tries` are the re-read signals
   useEffect(() => {
     if (!enabled) return;
     let live = true;
+    // One lost read never takes the item off the page: the last good round of THIS ask stays, with a line and a way to try again.
+    const failed = (): void =>
+      setRead(held =>
+        held.kind === 'ready' && held.round.id === id
+          ? { kind: 'ready', round: held.round, lost: true, retry }
+          : { kind: 'failed', retry },
+      );
     readAgendaRound(runtime.client, id).then(
-      round => live && setRead(round === undefined ? { kind: 'failed' } : { kind: 'ready', round }),
-      () => live && setRead({ kind: 'failed' }),
+      round => live && (round === undefined ? failed() : setRead({ kind: 'ready', round })),
+      () => live && failed(),
     );
     return () => {
       live = false;
     };
-  }, [runtime, id, enabled, again]);
+  }, [runtime, id, enabled, again, tries, retry]);
   return read;
 }
 
@@ -114,16 +130,21 @@ export function AgendaRoundWords({
   readonly onAsk?: ((label: string, text: string) => void) | undefined;
 }) {
   const { agenda } = round;
+  // An item (a round with a page) says what it leaves out in ONE place (`partShown`); its plain `context` only repeats the need and the tabs the
+  // item draws itself, so it is never drawn here. A round with no page is drawn exactly as before.
+  const page = itemPageOf(round);
   return (
     <div className="fy-ask-parts" data-agenda-round="" data-agenda-action={round.action.type}>
-      <AskSection
-        docKey={`agenda:${id}:premise`}
-        label="What this is about"
-        onAsk={onAsk}
-        part="about"
-        text={agenda.premise}
-      />
-      {agenda.context.trim() === '' ? null : (
+      {partShown(page, 'about') ? (
+        <AskSection
+          docKey={`agenda:${id}:premise`}
+          label="What this is about"
+          onAsk={onAsk}
+          part="about"
+          text={agenda.premise}
+        />
+      ) : null}
+      {agenda.context.trim() === '' || page !== undefined ? null : (
         <div data-agenda-context="">
           <AskSection
             docKey={`agenda:${id}:context`}
@@ -136,7 +157,7 @@ export function AgendaRoundWords({
         </div>
       )}
       {/* The daemon copies the premise here for every machine request: said once, not twice. */}
-      {squash(agenda.whereWeAre) === squash(agenda.premise) ? null : (
+      {partShown(page, 'where') && squash(agenda.whereWeAre) !== squash(agenda.premise) ? (
         <AskSection
           docKey={`agenda:${id}:where`}
           label="Where we are"
@@ -144,7 +165,7 @@ export function AgendaRoundWords({
           part="where"
           text={agenda.whereWeAre}
         />
-      )}
+      ) : null}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-part__label">Tasks</span>
