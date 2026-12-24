@@ -7889,6 +7889,7 @@ async function s72(rig: Rig, w: World): Promise<void> {
       mkdirSync(dir, { recursive: true });
       const helperA = await newFerret(rig, m, 'Formfiller', 'SAY: ready');
       await sleep(6000);
+      let formOneId = 'A1';
       const raise = async (title: string): Promise<void> => {
         const r = await rig.fy(m, [
           'agenda',
@@ -7913,6 +7914,7 @@ async function s72(rig: Rig, w: World): Promise<void> {
           helperA,
         ]);
         api.seen(`agenda add form "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 200)}`);
+        if (title === 'Walk form one') formOneId = /\^?(A\d+)/u.exec(r.out + r.err)?.[1] ?? 'A1';
       };
       await raise('Walk form one');
       await raise('Walk form two');
@@ -7944,49 +7946,37 @@ async function s72(rig: Rig, w: World): Promise<void> {
         return true;
       };
       const state = async (): Promise<string> => {
-        const radios = p.page.getByRole('radio');
-        const checks = p.page.getByRole('checkbox');
-        const boxes = p.page.getByRole('textbox');
-        const rc = await radios.count().catch(() => 0);
-        const cc = await checks.count().catch(() => 0);
-        const tc = await boxes.count().catch(() => 0);
-        const picked: string[] = [];
-        for (let i = 0; i < rc; i += 1)
-          if (
-            await radios
-              .nth(i)
-              .isChecked()
-              .catch(() => false)
-          )
-            picked.push(
-              await radios
-                .nth(i)
-                .innerText()
-                .catch(() => `radio ${String(i)}`),
-            );
-        const ticked: string[] = [];
-        for (let i = 0; i < cc; i += 1)
-          if (
-            await checks
-              .nth(i)
-              .isChecked()
-              .catch(() => false)
-          )
-            ticked.push(
-              await checks
-                .nth(i)
-                .innerText()
-                .catch(() => `box ${String(i)}`),
-            );
-        const typed: string[] = [];
-        for (let i = 0; i < tc; i += 1) {
-          const v = await boxes
-            .nth(i)
-            .inputValue()
-            .catch(() => '');
-          if (v !== '') typed.push(v);
-        }
-        return `radios ${String(rc)} (picked: ${picked.join('|') || 'none'}), checkboxes ${String(cc)} (ticked: ${ticked.join('|') || 'none'}), text boxes ${String(tc)} (typed: ${typed.join('|') || 'nothing'})`;
+        const read = await p.page
+          .evaluate(() => {
+            const mark = (el: Element): boolean =>
+              el.getAttribute('aria-checked') === 'true' ||
+              el.getAttribute('aria-pressed') === 'true' ||
+              (el as HTMLInputElement).checked === true;
+            const radios = [...document.querySelectorAll('[role="radio"], input[type="radio"]')];
+            const checks = [...document.querySelectorAll('[role="checkbox"], input[type="checkbox"]')];
+            const boxes = [...document.querySelectorAll('textarea, input[type="text"], [role="textbox"]')];
+            const label = (el: Element): string =>
+              (el.textContent ?? '').trim().slice(0, 30) || el.getAttribute('aria-label') || '?';
+            return {
+              rc: radios.length,
+              picked: radios.filter(mark).map(label),
+              cc: checks.length,
+              ticked: checks.filter(mark).map(label),
+              tc: boxes.length,
+              typed: boxes
+                .map(el => ((el as HTMLTextAreaElement).value ?? el.textContent ?? '').trim())
+                .filter(v => v !== ''),
+            };
+          })
+          .catch(() => ({
+            rc: -1,
+            picked: [] as string[],
+            cc: -1,
+            ticked: [] as string[],
+            tc: -1,
+            typed: [] as string[],
+          }));
+        return `radios ${String(read.rc)} (picked: ${read.picked.join('|') || 'none'}), checkboxes ${String(read.cc)} (ticked: ${read.ticked.join('|') || 'none'}), text boxes ${String(read.tc)} (typed: ${read.typed.join('|') || 'nothing'})`;
       };
       if (!(await open('Walk form one'))) {
         api.notSeen('the first form is not in the Inbox');
@@ -8017,7 +8007,9 @@ async function s72(rig: Rig, w: World): Promise<void> {
             .click({ timeout: 3000 })
             .catch(() => undefined),
         );
-      const box = p.page.getByRole('textbox').last();
+      const field = p.page.getByText(/Anything else to say/u).first();
+      await field.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+      const box = p.page.locator('textarea, input[type="text"]').first();
       await box.click({ timeout: 3000 }).catch(() => undefined);
       await p.page.keyboard.type('half written made-up words', { delay: 40 });
       await sleep(1500);
@@ -8054,7 +8046,7 @@ async function s72(rig: Rig, w: World): Promise<void> {
       const left = await open('Walk form two');
       api.seen(`form two after form one was sent: ${left ? await state() : 'not found'}`);
       await shot('7-form-two-after-send-of-one');
-      const shown = await rig.fy(m, ['agenda', 'show', '--session', helperA]);
+      const shown = await rig.fy(m, ['agenda', 'show', formOneId, '--session', helperA]);
       api.seen(`what the ferret reads: ${flat(shown.out + shown.err).slice(0, 900)}`);
     },
   );
