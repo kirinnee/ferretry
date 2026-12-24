@@ -10880,7 +10880,10 @@ async function s104(rig: Rig, w: World): Promise<void> {
             const sessions = join(m.home, 'state', 'ferrets', 'sessions', id);
             const convo = spawnSync(
               'bash',
-              ['-c', `ls -t ${join(m.parent, 'user-home')}/.claude/projects/*/*.jsonl 2>/dev/null | head -1`],
+              [
+                '-c',
+                `find ${m.parent} -maxdepth 9 -path '*projects*' -name '*.jsonl' -newer ${m.home}/config 2>/dev/null | head -1`,
+              ],
               { encoding: 'utf8' },
             ).stdout.trim();
             writeFileSync(
