@@ -138,11 +138,10 @@ describe("Ferretry's own rules as launch parts", () => {
     expect(new Set(ids(parts)).size).toBe(parts.length);
   });
 
-  it('read the switches the way the pane does: a shell part sets them too, but a plugin env part wins over a shell export of a FY_ name', async () => {
-    expect(ids(await ask({ mode: 'auto' }, shell({ FY_HYPERMEDIA: '1' })))).toContain(ownRuleId('hypermedia'));
-    expect(ids(await ask({ mode: 'interactive' }, shell({ FY_HYPERMEDIA: '0' })))).not.toContain(
-      ownRuleId('hypermedia'),
-    );
+  it('read the switches the way the pane does: a shell part sets none, before or after a plugin env part', async () => {
+    expect(ids(await ask({ mode: 'auto' }, shell({ FY_HYPERMEDIA: '1' })))).not.toContain(ownRuleId('hypermedia'));
+    expect(ids(await ask({ mode: 'interactive' }, shell({ FY_HYPERMEDIA: '0' })))).toContain(ownRuleId('hypermedia'));
+    expect(ids(await ask({}, shell({ FY_PACK: '1' })))).not.toContain(ownRuleId('pack'));
     expect(ids(await ask({}, env({ FY_PACK: '0' }), shell({ FY_PACK: '1' })))).not.toContain(ownRuleId('pack'));
     expect(ids(await ask({}, shell({ FY_PACK: '0' }), env({ FY_PACK: '1' })))).toContain(ownRuleId('pack'));
   });

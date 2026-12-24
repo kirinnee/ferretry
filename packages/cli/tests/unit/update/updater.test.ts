@@ -480,11 +480,14 @@ describe('DaemonUpdater — artifact binding', () => {
 
 describe('DaemonUpdater — major versions', () => {
   for (const kind of ['homebrew', 'nix-profile', 'nix-shell']) {
-    // Only v4 has a pinned cask, so a v5 Homebrew install is told no way to stay; nix can pin any release.
-    const stay = (message: string, nix: string) => {
-      // 5.x has a pinned cask of its own, so the way back names it (while 5.x is held the plain cask is version 4).
+    // Only Homebrew has a way to stay (the pinned cask of 4 and 5); nix has nothing to run to stay, and its release tag
+    // may not exist yet, so a nix refusal never carries a "nix profile install" line.
+    const stay = (message: string, _nix: string) => {
       if (kind === 'homebrew') should(message).containEql('brew install --cask kirinnee/ferretry/ferretry@5');
-      else should(message).containEql(nix);
+      else {
+        should(message).not.containEql('nix profile install');
+        should(message).not.containEql('To stay on');
+      }
     };
 
     it(`checks what an unpinnable ${kind} would install even with --to naming v5`, async () => {
@@ -705,12 +708,97 @@ describe('DaemonUpdater — nix profile', () => {
     should(h.host.running).equal('1.2.3');
   });
 
-  it('rolls back an upgrade that installed the wrong version, before any restart', async () => {
+  it('carries the old daemon’s address through the way back: read once before the first stop', async () => {
+    const h = harness('nix-profile');
+    const was = { host: '0.0.0.0', port: 7873, pid: 4321 };
+    h.lifecycle.incumbentBind = was;
+    h.host.restartFailures = 1;
+    await h.run();
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'restart', 'nix-rollback', 'restart']);
+    should(h.lifecycle.returns).deepEqual([undefined, was]);
+    should(h.report().outcome).equal('rolled-back');
+  });
+
+  it('the way back follows the address read inside the claim even when the start after it failed, and judges its own launch', async () => {
+    const h = harness('nix-profile');
+    const was = { host: '0.0.0.0', port: 7873, pid: 4321 };
+    h.lifecycle.incumbentBind = was;
+    h.lifecycle.failFirstRestart = new Error('fyd did not start');
+    await h.run();
+    should(h.lifecycle.returns).deepEqual([undefined, was]);
+    should(h.report().outcome).equal('rolled-back');
+    // The old build may write no run record: it is asked at the SAVED address, and only the process the way back launched counts.
+    should(h.lifecycle.probes.at(-1)).deepEqual({ launched: { pid: 5002 }, at: was });
+  });
+
+  it('the old build is "still serving" only when the SAVED address says so: another home\'s daemon of the same version is not it', async () => {
+    const h = harness('nix-profile');
+    const was = { host: '127.0.0.1', port: 7873, pid: 4321 };
+    h.lifecycle.incumbentBind = was;
+    h.lifecycle.failFirstRestart = new Error('fyd did not start');
+    // Ours is down; another daemon of the OLD version answers the general lookup at the fallback address.
+    h.lifecycle.foreign = { version: '1.2.3', pid: 9999 };
+    await h.run();
+    should(h.lifecycle.returns).deepEqual([undefined, was]);
+    should(h.lifecycle.probes.some(look => look.launched === undefined && look.at === was)).equal(true);
+    should(h.report().outcome).equal('rolled-back');
+  });
+
+  it('a daemon that answers at the saved address with ANOTHER pid is not the old build still serving', async () => {
+    const h = harness('nix-profile');
+    h.lifecycle.incumbentBind = { host: '127.0.0.1', port: 7873, pid: 4321 };
+    h.lifecycle.servingPid = 7777;
+    // The restart brings the OLD version up (not the installed one), so the update is rolled back.
+    h.host.serveOnce = ['1.2.3'];
+    await h.run();
+    should(h.lifecycle.restarts).have.length(2);
+  });
+
+  it('the very process that was serving (same pid at the saved address) is not restarted again', async () => {
+    const h = harness('nix-profile');
+    h.lifecycle.incumbentBind = { host: '127.0.0.1', port: 7873, pid: 4321 };
+    h.host.serveOnce = ['1.2.3'];
+    await h.run();
+    should(h.lifecycle.restarts).have.length(1);
+  });
+
+  it('judges the first restart by the process it launched, anywhere it answers', async () => {
+    const h = harness('nix-profile');
+    await h.run();
+    should(h.report().outcome).equal('succeeded');
+    should(h.lifecycle.probes.at(-1)).deepEqual({ launched: { pid: 5001 }, at: undefined });
+  });
+
+  it('says that the port moved only for an update that went through, once the new daemon runs', async () => {
+    const ok = harness('nix-profile');
+    ok.lifecycle.movedLine = 'fyd port 7873 -> 9000 (named by FY_PORT in this shell)';
+    await ok.run();
+    should(ok.report().outcome).equal('succeeded');
+    should(ok.out.text).containEql('fyd port 7873 -> 9000 (named by FY_PORT in this shell)');
+    const failed = harness('nix-profile');
+    failed.lifecycle.movedLine = 'fyd port 7873 -> 9000 (named by FY_PORT in this shell)';
+    failed.host.restartFailures = 1;
+    await failed.run();
+    should(failed.out.text).not.containEql('->');
+  });
+
+  it('rolls back an upgrade that installed the wrong version, before any restart: the daemon that serves is not restarted', async () => {
     const h = harness('nix-profile');
     h.packages.upgradeTo = '1.2.9';
     h.packages.sourceVersion = '1.3.0';
     await h.run();
-    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback', 'restart']);
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback']);
+    should(h.lifecycle.restarts).have.length(0);
+    should(h.report().outcome).equal('rolled-back');
+    should(h.host.running).equal('1.2.3');
+  });
+
+  it('names the wrong version it found when the upgrade left one', async () => {
+    const h = harness('nix-profile');
+    h.packages.upgradeTo = '1.2.9';
+    h.packages.sourceVersion = '1.3.0';
+    await h.run();
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback']);
     should(h.report().message).match(/^the upgrade left fyd at 1\.2\.9, not 1\.3\.0; rolled back/u);
   });
 
@@ -1116,7 +1204,8 @@ describe('DaemonUpdater — an install newer than the release offered', () => {
     h.packages.upgradeTo = '1.3.1';
     h.host.serveOnce = ['1.2.3'];
     await h.run();
-    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'restart', 'nix-rollback', 'restart']);
+    // The build that serves is the old one, so the way back does not restart it.
+    should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'restart', 'nix-rollback']);
     should(h.report().outcome).equal('rolled-back');
     should(h.report().message).startWith('the new fyd did not report 1.3.1 within 5s; rolled back to 1.2.3');
   });
@@ -1127,7 +1216,7 @@ describe('DaemonUpdater — an install newer than the release offered', () => {
       h.packages.upgradeTo = left;
       h.packages.sourceVersion = '1.3.0';
       await h.run();
-      should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback', 'restart']);
+      should(h.host.trail).deepEqual(['nix-upgrade:ferretry', 'nix-rollback']);
       should(h.report().outcome).equal('rolled-back');
       should(h.report().message).startWith(`the upgrade left fyd at ${left}, not 1.3.0; rolled back`);
     }
@@ -1169,7 +1258,8 @@ describe('DaemonUpdater — which version it offers', () => {
     const h = harness('nix-profile', { latest: new FakeLatest(failed, tag('1.3.0')) });
     await h.run();
     should(h.report()).match({ outcome: 'failed' });
-    should(h.report().message).containEql('nix profile install github:kirinnee/ferretry/v1.2.3');
+    should(h.report().message).not.containEql('nix profile install');
+    should(h.report().message).containEql('Your daemon stays on 1.2.3.');
     should(h.host.trail).deepEqual([]);
     const none = harness('nix-profile', { latest: new FakeLatest(failed, failed) });
     await none.run();
@@ -1372,6 +1462,46 @@ describe('DaemonUpdater — what it checks first', () => {
     should(h.report().message).equal(
       'fyd 1.3.0 is already up to date; its service definition is rewritten when it next starts',
     );
+  });
+
+  describe('no release of the running major yet', () => {
+    const SENTENCE = 'No 1.x release found yet. This looks like a test build.';
+    for (const kind of ['standalone', 'homebrew', 'nix-profile'] as const) {
+      it(`says only the sentence and that the daemon stays, on ${kind}: no "could not learn", no line to run`, async () => {
+        const h = harness(kind, { latest: new FakeLatest({ kind: 'failed', reason: SENTENCE }) });
+        await h.run();
+        should(h.report().message).equal(`${SENTENCE} Your daemon stays on 1.2.3.`);
+        should(h.report().message).not.containEql('could not learn');
+        should(h.report().message).not.containEql('nix profile install');
+        should(h.out.exitCode).equal(1);
+      });
+    }
+    it('--check says "none yet" and keeps the JSON fields', async () => {
+      const h = harness('standalone', { latest: new FakeLatest({ kind: 'failed', reason: SENTENCE }) });
+      await h.run({ check: true });
+      should(h.out.lines.some(line => line.includes(`latest: none yet (${SENTENCE})`))).be.true();
+      const json = harness('standalone', { latest: new FakeLatest({ kind: 'failed', reason: SENTENCE }) });
+      await json.run({ check: true, json: true });
+      should(JSON.parse(json.out.lines.at(-1)?.replace(/^ok: /u, '') ?? 'null')).match({
+        latest: null,
+        available: false,
+        failure: SENTENCE,
+      });
+    });
+    it('a real failure keeps its words', async () => {
+      const h = harness('standalone', { latest: new FakeLatest({ kind: 'failed', reason: 'GitHub answered 403' }) });
+      await h.run();
+      should(h.report().message).startWith('could not learn the latest release: GitHub answered 403');
+      const check = harness('standalone', {
+        latest: new FakeLatest({ kind: 'failed', reason: 'GitHub answered 403' }),
+      });
+      await check.run({ check: true });
+      should(
+        check.out.lines.some(line =>
+          line.includes('latest: unknown (could not learn the latest release: GitHub answered 403)'),
+        ),
+      ).be.true();
+    });
   });
 
   it('fails when the latest release cannot be learned', async () => {

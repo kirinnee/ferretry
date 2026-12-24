@@ -19,7 +19,16 @@
  * It catches every render error of the piece, not only a chunk error (the same choice as the shell's boundary): a piece
  * that throws while drawing is also better as one honest line than as a blank chat. The error is reported, never hidden.
  */
-import { Component, type ComponentType, createElement, type ErrorInfo, lazy, type ReactNode, Suspense } from 'react';
+import {
+  Component,
+  type ComponentType,
+  createElement,
+  type ErrorInfo,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useRef,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { flushPendingDrafts } from './composer/use-saved-draft.ts';
 import { useNoticeHost } from './lazy-notice-host.tsx';
@@ -126,25 +135,33 @@ export function lazyPiece<Props extends object>(
   const fresh = () => lazy(() => loadNow());
   // The piece every instance draws: shared, so a second row does not suspend again for a chunk the first already holds.
   const shared = { current: fresh() };
+  // The piece itself once `preload` has fetched it: an instance that mounts after that draws it at once. React holds a lazy piece's retry for
+  // 300 ms after a fallback, so a preloaded `React.lazy` would still open late the first time.
+  const ready: { current: ComponentType<Props> | null } = { current: null };
 
   function Piece(props: Props): ReactNode {
+    // Chosen when the instance mounts and kept, so a chunk that arrives while this one is open does not swap the component under it.
+    const piece = useRef<ComponentType<Props> | null>(null);
+    piece.current ??= ready.current ?? shared.current;
     return (
       <PieceBoundary notice={options.notice?.(props)} onDismiss={options.dismiss?.(props)} what={options.what}>
-        <Suspense fallback={options.fallback ?? null}>{createElement(shared.current, props)}</Suspense>
+        <Suspense fallback={options.fallback ?? null}>{createElement(piece.current, props)}</Suspense>
       </PieceBoundary>
     );
   }
 
   return Object.assign(Piece, {
     preload: async (): Promise<void> => {
-      await loadNow();
+      ready.current = (await loadNow()).default;
     },
     swapLoader: (next: LoadPiece<Props>): (() => void) => {
       loadNow = next;
       shared.current = fresh();
+      ready.current = null;
       return () => {
         loadNow = load;
         shared.current = fresh();
+        ready.current = null;
       };
     },
   });

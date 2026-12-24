@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stampGetStarted } from '@ferretry/std';
+import { PREVIEW_INSTALLER, stampGetStarted } from '@ferretry/std';
 import '../support/dom.ts';
 
 // Boots the page's own script in a DOM; `../support/dom.ts` is happy-dom.
@@ -10,17 +10,21 @@ const source = readFileSync(join(pluginDir, 'app/get-started/index.html'), 'utf8
 // The page as a RELEASE build serves it (FY_RELEASE_TAG=v5.0.1), the one a person copies from.
 const page = stampGetStarted(source, '5.0.1', 'v5.0.1');
 
+// The page as a TEST BUILD serves it (no release tag).
+const testBuild = stampGetStarted(source, '5.0.0', undefined);
+
 describe('the page script', () => {
   const script = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)][0]?.[1] ?? '';
-  const markup = page
-    .slice(page.indexOf('<body>') + '<body>'.length, page.indexOf('</body>'))
-    .replace(/<script>[\s\S]*?<\/script>/, '');
+  const markupOf = (html: string): string =>
+    html
+      .slice(html.indexOf('<body>') + '<body>'.length, html.indexOf('</body>'))
+      .replace(/<script>[\s\S]*?<\/script>/, '');
   let copied: string[] = [];
 
   /** Boot the page's own script against its own markup, the way a browser does. */
-  const boot = (userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)'): void => {
+  const boot = (userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)', html = page): void => {
     document.documentElement.className = '';
-    document.body.innerHTML = markup;
+    document.body.innerHTML = markupOf(html);
     copied = [];
     Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent });
     Object.defineProperty(navigator, 'clipboard', {
@@ -49,6 +53,17 @@ describe('the page script', () => {
     expect(visible()).toEqual(['brew']);
     boot('Mozilla/5.0 (X11; Linux x86_64)');
     expect(visible()).toEqual(['installer']);
+  });
+
+  it('opens the installer on a Mac too when the page is a test build, which has no Homebrew tab', () => {
+    boot(undefined, testBuild);
+    expect(visible()).toEqual(['installer']);
+    expect([...document.querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-method'))).toEqual([
+      'nix',
+      'home-manager',
+      'installer',
+    ]);
+    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-method')).toBe('installer');
   });
 
   it('shows one method at a time, by click or arrow key', () => {
@@ -122,10 +137,42 @@ describe('the stamped page', () => {
     expect(lines).toContain('nix profile install github:kirinnee/ferretry/rebuild/preview#v5');
     expect(preview).toContain('inputs.ferretry.url = &quot;github:kirinnee/ferretry/rebuild/preview&quot;;');
     expect(preview).toContain('.v5 ]');
-    // The Homebrew tab is the note alone: no commands at all.
-    const brewPanel = preview.slice(preview.indexOf('id="panel-brew"'), preview.indexOf('id="panel-nix"'));
-    expect(brewPanel).not.toContain('data-command');
-    expect(brewPanel).toContain('There is no Homebrew cask for 5.0 before its release');
+    // Homebrew is left out whole, tab and panel, as on the Connect page; a release build has both, and no marker is served.
+    for (const id of ['tab-brew', 'panel-brew']) {
+      expect(preview).not.toContain(id);
+      expect(page).toContain(`id="${id}"`);
+    }
+    for (const html of [preview, page]) expect(html).not.toContain('release-only');
+  });
+
+  it('names a test build as one, and a release by its version', () => {
+    expect(testBuild).toContain('<li>Test build of <strong>5.0</strong></li>');
+    expect(testBuild).not.toContain('This release');
+    expect(page).toContain('<li>This release <strong>v5.0.1</strong></li>');
+    expect(page).not.toContain('Test build');
+  });
+
+  it('says what is needed before the lines: the programs above the tabs, Nix with flakes above the Nix line', () => {
+    for (const html of [testBuild, page]) {
+      const text = html.replace(/\s+/gu, ' ');
+      const needs = text.indexOf('Needs git, tmux, curl, and Claude Code or Codex.');
+      expect(needs).toBeGreaterThan(-1);
+      expect(needs).toBeLessThan(text.indexOf('role="tablist"'));
+      const nix = text.indexOf('Needs Nix on this machine, with its <code>nix-command</code> and <code>flakes</code>');
+      expect(nix).toBeGreaterThan(text.indexOf('id="panel-nix"'));
+      expect(nix).toBeLessThan(text.indexOf('nix profile install'));
+    }
+  });
+
+  it('spells the test build line the same way in the page, the two documents and the installer itself', () => {
+    const root = join(pluginDir, '../../..');
+    for (const file of ['INSTALLATION.md', 'docs/updating.md', 'scripts/release/install.sh']) {
+      const curls = readFileSync(join(root, file), 'utf8')
+        .split('\n')
+        .filter(line => /curl .*v5-preview\/install\.sh/u.test(line))
+        .map(line => line.replace(/^#\s*/u, ''));
+      expect(curls).toEqual([PREVIEW_INSTALLER]);
+    }
   });
 
   /** Every command on the page that installs something, exactly as a person copies it. */
@@ -165,12 +212,12 @@ describe('the stamped page', () => {
     );
     expect(hrefs).toContain('https://github.com/kirinnee/ferretry/tree/rebuild/preview');
     expect(preview).not.toContain('Updates with <code>fy update</code>');
-    expect(preview).toContain('nix profile rollback');
+    expect(preview).not.toContain('nix profile rollback');
     expect(preview).not.toContain('%FY_');
     // A release build keeps main and its own note.
     const release = [...page.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
     expect(release).toContain('https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md');
-    expect(page).toContain('Updates with fy update, no config to edit.');
+    expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
   });
 
   /** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens. */
@@ -207,17 +254,42 @@ describe('the stamped page', () => {
     expect(page).toContain('blob/main/INSTALLATION.md"');
   });
 
-  it('tells a preview Nix reader the measured way to update and to go back, and nothing about fy update', () => {
+  it('tells a preview Nix reader to copy the folder first, gives the update line, links the section, promises no rollback', () => {
     const preview = stampGetStarted(source, '5.0.0', undefined);
-    const note = /<p class="note">(To take a newer build[^<]*)<\/p>/u.exec(preview)?.[1] ?? '';
-    expect(note).toContain('nix profile upgrade --refresh v5, then fy daemon restart');
-    expect(note).toContain('nix profile rollback, then fy daemon restart');
+    const note = /<p class="note">(Before you take a newer build[\s\S]*?)<\/p>/u.exec(preview)?.[1] ?? '';
+    expect(note).not.toBe('');
+    expect(note).toContain('copy your Ferretry folder');
+    expect(note).toContain('an older build can refuse a database that a newer one has changed');
+    expect(note).not.toContain('cannot read files');
+    expect(note.indexOf('stop the daemon (<code>fy daemon stop</code>)')).toBeGreaterThan(-1); // the stop is named, as a command
+    expect(note.indexOf('stop the daemon')).toBeLessThan(note.indexOf('copy your Ferretry folder')); // before the copy
+    expect(note).toContain('<code>nix profile upgrade --refresh v5</code>, then <code>fy daemon restart</code>');
+    // Every command is set in <code>, none of them marked to copy.
+    expect(note.match(/<code>/gu)?.length).toBe(3);
+    expect(note).not.toContain('data-command');
+    expect(note).not.toMatch(/rollback/iu);
+    expect(note).not.toMatch(/go back, run/iu);
     expect(note).not.toContain('install line again');
     expect(note).not.toContain('fy update');
+    expect(note.split('. ').length).toBeLessThanOrEqual(3);
     // The entry name in the note is the attribute of the install line.
     const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
     expect(entry).not.toBe('');
-    expect(note).toContain(`--refresh ${entry},`);
+    expect(note).toContain(`--refresh ${entry}</code>,`);
+    // The link goes to the preview branch and its anchor stands as a heading in docs/updating.md.
+    const link = /<a href="([^"]+)">Going back to an older build<\/a>/u.exec(note)?.[1] ?? '';
+    expect(link).toStartWith('https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#');
+    const anchor = link.split('#')[1] ?? '';
+    const headings = readFileSync(join(pluginDir, '../../../docs/updating.md'), 'utf8')
+      .split('\n')
+      .filter(line => /^#{2,4} /u.test(line))
+      .map(line => slug(line.replace(/^#+ /u, '')));
+    expect(headings).toContain(anchor); // a renamed heading turns this red
+  });
+
+  it('keeps the release note as it was', () => {
+    expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
+    expect(page).not.toContain('copy your Ferretry folder');
   });
 
   it('keeps the plain flake and the default package in a release build', () => {

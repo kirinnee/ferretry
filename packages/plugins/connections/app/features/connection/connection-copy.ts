@@ -76,7 +76,7 @@ export const carrierLines = (failures: readonly CarrierFailure[]): readonly Carr
 
 /**
  * How long a RELAY-ONLY machine may stay unreachable before the card offers "Pair again": about the time its backoff
- * has been at its ten-second ceiling for a good while. Measured from the first failure of the outage (`since`), so a
+ * has been at its ten-second longest wait for a good while. Measured from the first failure of the outage (`since`), so a
  * recovered machine that fails again starts the count anew.
  */
 export const PAIR_AGAIN_AFTER_MS = 10 * 60_000;

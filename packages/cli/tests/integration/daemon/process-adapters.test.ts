@@ -412,6 +412,23 @@ describe('streaming the daemon log to the terminal', () => {
     should(await log.exists(join(dir, 'missing.log'))).be.false();
   });
 
+  it('should mark where the log ends now, and read only what was written after the mark', async () => {
+    const dir = await temp();
+    const logFile = join(dir, 'daemon.log');
+    const log = new TailDaemonLog();
+    should(await log.mark(logFile)).equal(0);
+    await writeFile(logFile, 'old line\n');
+    const mark = await log.mark(logFile);
+    should(mark).equal('old line\n'.length);
+    await writeFile(logFile, 'old line\nnew line\n');
+    should(await log.since(logFile, mark)).equal('new line\n');
+  });
+
+  it('should say nothing was read after a mark when the log is not there', async () => {
+    const dir = await temp();
+    should(await new TailDaemonLog().since(join(dir, 'missing.log'), 0)).equal(undefined);
+  });
+
   it('should relay the whole log to standard output and report the reader exit code', async () => {
     const dir = await temp();
     const logFile = join(dir, 'daemon.log');
