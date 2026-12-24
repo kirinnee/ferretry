@@ -5,7 +5,7 @@ import { type ByteLink, type DaemonMessage, encodeMessage } from '../../contract
 import { type ServePhonesConfig, MAX_QUEUE, servePhones } from '../../agent/phones/serve.ts';
 import type { Listed } from '../../agent/phones/backend.ts';
 import { png } from '../support/png.ts';
-import { clock, daemonEnd } from '../support/phone-lane.ts';
+import { clock, daemonEnd, slowDecodes } from '../support/phone-lane.ts';
 import { PIXEL, SECOND, fakeBackend } from '../support/fake-backend.ts';
 
 function machine(
@@ -36,6 +36,21 @@ const open = async (m: ReturnType<typeof machine>, id = PIXEL.id, req = 1) => {
   m.end.send({ t: 'open', req, phone: id });
   await m.time.advance(0);
 };
+
+describe('the fake clock waits for a picture decode, not for a number of turns', () => {
+  test('a decode that outlasts 400 turns (the old fixed settle took 16 a time) is done when advance() returns: its picture is there', async () => {
+    slowDecodes(400);
+    try {
+      const m = machine([PIXEL]);
+      await m.time.advance(0);
+      await open(m, PIXEL.id, 1);
+      await m.time.advance(1_000);
+      expect(m.end.pictures.length).toBeGreaterThan(0);
+    } finally {
+      slowDecodes(0);
+    }
+  });
+});
 
 describe('listing', () => {
   test('the list is sent at once, only for running phones of a kind the hello offered, and again only when it changes', async () => {
