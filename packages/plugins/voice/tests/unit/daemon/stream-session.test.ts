@@ -2053,7 +2053,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     }
   });
 
-  test.each(['Stop.', 'wait', 'Hold on.'])(
+  test.each(['Stop.', 'wait', 'Hold on.', 'Stop it.'])(
     'a bare %p over a playing reply is the cut itself: dropped, never sent as words; the page cut nothing, so the stop and wait goes once after the bound',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
@@ -2068,7 +2068,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     },
   );
 
-  test.each(['Stop.', 'wait', 'Hold on.'])(
+  test.each(['Stop.', 'wait', 'Hold on.', 'Stop it.'])(
     'a bare %p dropped over the reply still gives the page its FINAL words: the page cuts on them, never on a lucky interim',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
@@ -2083,7 +2083,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     },
   );
 
-  test.each(['Stop.', 'Stop, uh.', 'Uh, stop.', 'Okay, stop.'])(
+  test.each(['Stop.', 'Stop, uh.', 'Uh, stop.', 'Okay, stop.', 'Stop it.'])(
     'a bare stop (%p) over a playing reply: the cut goes to the ferret once, as plain words to stop and wait, with no (voice) turn',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
@@ -2264,6 +2264,27 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       await r.talk(6_000);
       expect(r.sent).toHaveLength(1);
       expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
+    },
+  );
+
+  test.each([
+    ['the reply already played out', true],
+    ['no reply at all', false],
+  ] as const)(
+    '"Stop it." with %s is the person\'s words as always: sent as (voice) text, not the cut',
+    async (_label, withReply) => {
+      const r = await rig({ ...decoding('Stop it.'), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      if (withReply) {
+        say(r, 'Should I cancel the order?');
+        await r.talk(12_000);
+      }
+      await talkThenPause(r);
+      await r.talk(6_000);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Stop it.');
+      expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     },
   );
 

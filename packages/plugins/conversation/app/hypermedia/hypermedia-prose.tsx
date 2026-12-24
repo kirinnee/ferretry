@@ -9,8 +9,8 @@ import { PENDING_READING_ATTRIBUTE, PLAIN_TEXT_NOTE, PlainFallback, TOO_LARGE_NO
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
 import { PLUGIN_TEXT_INLINE_DEF, usePluginProse } from './plugin-text.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
-import { fileKeyPath } from './file-link.ts';
 import { ReferenceProofProvider } from './reference-proof.tsx';
+import { useFileLinks } from './use-file-links.ts';
 import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
@@ -107,8 +107,10 @@ const HypermediaDocument = memo(function HypermediaDocument({
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
   const { rich, box, line } = usePluginProse(read, plugins, arriving);
+  // The reading of a link inside a file comes only for a file's text, a moment after the file is drawn.
+  const fileLinks = useFileLinks(fileKey !== undefined);
   return (
-    <ReferenceProofProvider text={text} fileBase={fileKeyPath(fileKey)}>
+    <ReferenceProofProvider text={text} fileBase={fileLinks?.fileKeyPath(fileKey) ?? null} fileLinks={fileLinks}>
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""

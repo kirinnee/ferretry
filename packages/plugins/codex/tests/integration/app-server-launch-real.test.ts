@@ -11,14 +11,19 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appServerSocketPath, protocolPaneCommand, remoteAddress } from '../../daemon/lib/app-server/launch.ts';
+import { appServerSocketPath, protocolPaneScript, remoteAddress } from '../../daemon/lib/app-server/launch.ts';
 
-describe('protocolPaneCommand (run for real, with a stand-in codex)', () => {
+describe('protocolPaneScript (run for real as a file, with a stand-in codex)', () => {
   let root: string;
   let codex: string;
+  /** The script in a file of its own, as a launch starts it. Beside the home: some homes here are no folder. */
+  const asFile = (home: string, argv: readonly string[], looks?: number): string[] => {
+    const file = `${home}.pane.sh`;
+    writeFileSync(file, protocolPaneScript({ argv, home, ...(looks === undefined ? {} : { looks }) }), { mode: 0o600 });
+    return ['sh', file];
+  };
   const run = (home: string, argv: readonly string[], looks?: number) => {
-    const command = protocolPaneCommand({ argv, home, ...(looks === undefined ? {} : { looks }) });
-    return Bun.spawnSync([...command], {
+    return Bun.spawnSync(asFile(home, argv, looks), {
       env: { PATH: process.env.PATH ?? '', FAKE_ROOT: root },
       stdout: 'pipe',
       stderr: 'pipe',
@@ -48,6 +53,7 @@ describe('protocolPaneCommand (run for real, with a stand-in codex)', () => {
         '  if (: <&3) 2>/dev/null; then echo open; else echo closed; fi > "$FAKE_ROOT/app.fd3"',
         '  if [ -f "$FAKE_ROOT/mode-never" ]; then exec sleep 30; fi',
         '  if [ -f "$FAKE_ROOT/mode-dies" ]; then exit 3; fi',
+        '  while [ -f "$FAKE_ROOT/mode-waits" ]; do sleep 0.05; done',
         `  exec bun ${server} "\${3#unix://}"`,
         'fi',
         'printf "%s\\n" "$@" > "$FAKE_ROOT/tui.argv"',
@@ -96,7 +102,7 @@ describe('protocolPaneCommand (run for real, with a stand-in codex)', () => {
       symlinkSync(shell, join(bin, 'sh'));
       writeFileSync(join(root, 'mode-reads'), '');
       try {
-        const done = Bun.spawnSync([...protocolPaneCommand({ argv: tui(home), home })], {
+        const done = Bun.spawnSync(asFile(home, tui(home)), {
           env: { PATH: `${bin}:${process.env.PATH ?? ''}`, FAKE_ROOT: root },
           stdin: Buffer.from('typed into the pane'),
           stdout: 'pipe',
@@ -157,7 +163,7 @@ describe('protocolPaneCommand (run for real, with a stand-in codex)', () => {
     mkdirSync(home);
     writeFileSync(join(root, 'mode-slow'), '');
     rmSync(join(root, 'tui.argv'), { force: true });
-    const child = Bun.spawn([...protocolPaneCommand({ argv: tui(home), home })], {
+    const child = Bun.spawn(asFile(home, tui(home)), {
       env: { PATH: process.env.PATH ?? '', FAKE_ROOT: root },
       stdout: 'ignore',
       stderr: 'ignore',
@@ -183,6 +189,34 @@ describe('protocolPaneCommand (run for real, with a stand-in codex)', () => {
       rmSync(join(root, 'mode-slow'));
     }
   });
+
+  // Longer than what a shell reads ahead (8 KiB in dash): without the brace group both shells ran the changed text.
+  for (const shell of ['/bin/dash', '/bin/bash'].filter(existsSync))
+    test(`a file changed while the ferret starts changes nothing in it, under ${shell}`, async () => {
+      const home = join(root, `home changed ${shell.slice(5)}`);
+      mkdirSync(home);
+      const argv = [...tui(home), '-c', `long="${'a'.repeat(40_000)}"`];
+      const [, file = ''] = asFile(home, argv);
+      writeFileSync(join(root, 'mode-waits'), '');
+      for (const name of ['app.argv', 'tui.argv']) rmSync(join(root, name), { force: true });
+      const child = Bun.spawn([shell, file], {
+        env: { PATH: process.env.PATH ?? '', FAKE_ROOT: root },
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
+      try {
+        for (let n = 0; n < 500 && !existsSync(join(root, 'app.argv')); n++) await Bun.sleep(10);
+        // In place, so the shell's open file is the changed one.
+        writeFileSync(file, 'touch "$FAKE_ROOT/hijacked"\n'.repeat(4_000));
+        rmSync(join(root, 'mode-waits'));
+        expect(await child.exited).toBe(0);
+        expect(existsSync(join(root, 'tui.argv'))).toBe(true);
+        expect(existsSync(join(root, 'hijacked'))).toBe(false);
+      } finally {
+        rmSync(join(root, 'mode-waits'), { force: true });
+        child.kill();
+      }
+    });
 
   test('a server that never opens its socket ends the launch within the bound, and says why', () => {
     writeFileSync(join(root, 'mode-never'), '');

@@ -1,5 +1,6 @@
 # Test seconds per perf file, from a real `perf` job (scripts/ci/perf-split.ts splits the files across the perf
-# processes by these numbers; the same file swings 2-3x between CI runs, so this is the MEAN of the runs it was refreshed from: 4 nightly runs of 2026-12-22). Refresh from the
+# processes by these numbers; the same file swings 2-3x between CI runs, so this is the MEAN of the runs it was refreshed from: 4 nightly runs of 2026-12-22; the rows of
+# config/perf-disk.txt: their wall seconds on the runner's disk, one run of 2026-12-24). Refresh from the
 # perf-results artifacts of several runs (--runs is how many runs the reports cover; a nightly run has one perf-results-<part>
 # artifact per part, a ci.yaml run one perf-results; one directory per artifact, so one run is its parts side by side):
 #   gh run download <run> -p 'perf-results*' -D /tmp/perf/<run> ; bun scripts/ci/perf-split.ts refresh --runs <n> config/perf-seconds.tsv /tmp/perf/*/*/attempt-1/process-*/junit.xml
@@ -10,8 +11,8 @@ packages/cli/tests/perf/sleep.test.ts	0.5
 packages/cli/tests/perf/startup.test.ts	0.5
 packages/cli/tests/perf/update/view.test.ts	6.0
 packages/core/asks/tests/perf/search/asks-search.perf.test.ts	0.6
-packages/core/asks/tests/perf/work/asks-index-fill.perf.test.ts	72.2
-packages/core/asks/tests/perf/work/asks-work.perf.test.ts	41.1
+packages/core/asks/tests/perf/work/asks-index-fill.perf.test.ts	253.0
+packages/core/asks/tests/perf/work/asks-work.perf.test.ts	102.0
 packages/core/ferrets/tests/perf/daemon/ferrets/deliver-turns.test.ts	0.4
 packages/core/ferrets/tests/perf/daemon/ferrets/last-snapshot-stop.test.ts	2.1
 packages/core/ferrets/tests/perf/daemon/session/filesystem/redacted-diff.test.ts	1.0
@@ -55,7 +56,7 @@ packages/plugins/board/tests/perf/cli/patch-document-bounds.test.ts	1.9
 packages/plugins/board/tests/perf/github/watcher-slices.test.ts	2.2
 packages/plugins/board/tests/perf/github/watcher-stall.test.ts	4.8
 packages/plugins/board/tests/perf/scale/board-scale.perf.test.ts	8.3
-packages/plugins/board/tests/perf/work/board-work.perf.test.ts	56.3
+packages/plugins/board/tests/perf/work/board-work.perf.test.ts	137.0
 packages/plugins/board/tests/perf/work/clash-settle.perf.test.ts	0.1
 packages/plugins/board/tests/perf/work/github-moves.perf.test.ts	0.4
 packages/plugins/board/tests/perf/work/task-index-fill.perf.test.ts	15.6

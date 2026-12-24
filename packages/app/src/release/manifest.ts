@@ -96,7 +96,7 @@ export const ReleaseManifestSchema = z
     version: z.string().regex(VERSION_PATTERN),
     commit: z.string().regex(/^[0-9a-f]{7,64}$/u),
     /**
-     * What orders releases: a counter CI owns and only ever raises (`pwa-pages.yaml` passes the
+     * What orders releases: a counter CI owns and only ever raises (`pwa-pages-v5.yaml` passes the
      * workflow run number). Never the clock, which is whatever whoever made the commit said it was.
      */
     sequence: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),

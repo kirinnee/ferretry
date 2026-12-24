@@ -5,13 +5,13 @@ import { PROJECTS_ROUTE, resolveProjectGroup } from '../lib/worktrees/project-gr
 import { on, text } from '../lib/verb-io.ts';
 import { defineVerbs } from './context.ts';
 
-export default defineVerbs(({ client, environment, verb, json, first }) => {
+export default defineVerbs(({ client, environment, verb, json, first, prompt }) => {
   const worktrees = (io: ConstructorParameters<typeof WorktreeController>[1]) =>
     new WorktreeController(
       new ClientWorktreeGateway(client),
       io,
-      { ask: async () => '' },
-      false,
+      { ask: async question => (await prompt?.(question)) ?? '' },
+      prompt !== undefined,
       environment.cwd ?? '/',
     );
   const list = verb(async (invocation, _presenter, io) => {

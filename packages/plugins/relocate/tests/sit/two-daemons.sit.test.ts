@@ -3,6 +3,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
 import { FULL_DEVICE_GRANTS, LIMITED_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { toBase64Url, WebCryptoSessionCrypto } from '@ferretry/kernel/session';
 import type { Machine } from '../../app/lib/move.ts';
@@ -124,7 +125,7 @@ async function sandbox(name: string): Promise<Sandbox> {
   );
   const port = await claimTestPort();
   const url = `http://127.0.0.1:${port}`;
-  const passkey = await testPasskey(full.id, 'https://ferretry.pages.dev', STAMP);
+  const passkey = await testPasskey(full.id, HOSTED_APP_ORIGIN, STAMP);
   await writeFile(
     path.join(home, 'state/access/passkeys.json'),
     JSON.stringify({ format: 1, passkeys: [passkey.record] }),

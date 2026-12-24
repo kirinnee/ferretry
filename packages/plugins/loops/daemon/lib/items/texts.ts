@@ -65,6 +65,10 @@ export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | '
       ? `${task}: your watch is stopped (the owner rejected it, or it ended); nothing runs.`
       : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: only the owner gives it, by typing the approve command himself.`;
 
+/** Why a watch's item closes when its task ended: the sentence the item carries, nothing is sent to anybody. */
+export const watchEndedWithTaskWords = (stage: 'dropped' | 'done' | 'superseded'): string =>
+  `The task was ${stage}, so the watch ended.`;
+
 /** Who wrote the newest stage move or drop of the task: a person, a ferret by name, or the daemon. */
 export type MovedBy =
   | { readonly kind: 'owner' }

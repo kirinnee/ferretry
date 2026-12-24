@@ -4,6 +4,7 @@ import { ApiError, headersFrom, jsonResponse, NoEffectError, queryFrom } from '.
 import type { ApiRequest, ApiResponse } from '../../../contract/http.ts';
 import type { PluginId } from '../../../contract/ids.ts';
 import { ONCE_CAPS, replayedResponse, requestStamp, storeResult } from '../../../contract/once.ts';
+import { NEWER_FILE_WORDS } from '../../../contract/newer-file.ts';
 import { dbFailureResponse } from '../../../worker-db/once.ts';
 import type { CallStanding, RouteDescriptor } from '../../../contract/route.ts';
 import { Dispatcher, type MountedRoute } from '../../../host/dispatch.ts';
@@ -473,6 +474,25 @@ describe('an unusable receipt store', () => {
     expect(told).toHaveLength(1);
     expect(receipts.trouble).toContain('left untouched');
     expect(opens).toBe(2); // a failed open is tried again by the next call, so a fixed file heals without a restart
+  });
+
+  test('a receipts.db another version wrote is told as that, with one remedy and no doubled stop', async () => {
+    const world = newWorld();
+    const told: string[] = [];
+    const { dispatcher } = open(world, {
+      troubled: cause => told.push(cause),
+      db: async () => {
+        throw new StoreDamagedError({ file: 'state/kernel/receipts.db', reason: 'schema', sentence: NEWER_FILE_WORDS });
+      },
+    });
+    const refused = await send(dispatcher, 'a', { a: 1 });
+    expect(refused.status).toBe(503);
+    const said = String(json(refused).error);
+    expect(said).toContain('was built by another version of Ferretry');
+    expect(said).not.toContain('..');
+    expect(said).not.toContain('Update Ferretry');
+    expect(said.match(/Stop the daemon/g)).toHaveLength(1);
+    expect(told).toHaveLength(1);
   });
 
   test('a receipt file past 1 GiB is a doctor warning', async () => {

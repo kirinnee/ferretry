@@ -20,6 +20,26 @@ const GPT_6_SOL = {
   defaultReasoningEffort: 'medium',
 };
 
+/** The hooks of the child's own `-c hooks=` flag as Codex lists them: a place with a trust entry is trusted. */
+function hooksOf(args: readonly string[]): readonly unknown[] {
+  const { hooks } = Bun.TOML.parse(args.find(word => word.startsWith('hooks=')) ?? 'hooks={}') as {
+    hooks: Record<string, { hooks: { command: string }[] }[]> & { state: Record<string, unknown> };
+  };
+  const labels = {
+    Stop: 'stop',
+    PermissionRequest: 'permission_request',
+    PreCompact: 'pre_compact',
+    PostCompact: 'post_compact',
+  };
+  return Object.entries(labels).flatMap(([event, label]) =>
+    (hooks[event] ?? []).map((group, at) => {
+      const key = `/<session-flags>/config.toml:${label}:${String(at)}:0`;
+      const trustStatus = key in hooks.state ? 'trusted' : 'untrusted';
+      return { key, command: group.hooks[0]?.command, enabled: true, trustStatus };
+    }),
+  );
+}
+
 /**
  * A spawn port whose child speaks just enough of the app-server handshake, noting where and how it was started.
  * `answers: false` makes a child that never answers (a hung read), so only the deadline or an abort ends it.
@@ -38,7 +58,7 @@ export function catalogSpawn(
     runBytes: async () => {
       throw new Error('not used');
     },
-    start: (program: string, _args: readonly string[], spawnOptions?: SpawnOptions): ChildHandle => {
+    start: (program: string, args: readonly string[], spawnOptions?: SpawnOptions): ChildHandle => {
       const cwd = typeof spawnOptions?.cwd === 'string' ? spawnOptions.cwd : undefined;
       // Asked at the instant of the start: a child started in a folder that is not there does not start at all.
       const cwdExisted =
@@ -71,6 +91,8 @@ export function catalogSpawn(
           const text = typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
           if (text.includes('"initialize"')) push(JSON.stringify({ id: 1, result: {} }));
           if (text.includes('"model/list"')) push(JSON.stringify({ id: 2, result: { data: [GPT_6_SOL] } }));
+          if (text.includes('"hooks/list"'))
+            push(JSON.stringify({ id: 2, result: { data: [{ hooks: hooksOf(args) }] } }));
         },
         kill: () => {
           record.kills += 1;

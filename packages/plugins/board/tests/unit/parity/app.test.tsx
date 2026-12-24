@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import type { PanelProps, PluginClient, RendererProps, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 import manifest from '../../../manifest.ts';
@@ -459,6 +460,37 @@ describe('the board page and its views', () => {
       'the side tab said something',
     );
     expect(root.querySelector('[data-task]')).toBeNull();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('The board could not be read');
+  });
+});
+
+describe('a board file another version wrote', () => {
+  const refusedWith = (message: string): PluginClient =>
+    ({
+      call: async () => {
+        throw Object.assign(new Error(message), { status: 503, code: 'unavailable' });
+      },
+      subscribe: () => () => undefined,
+    }) as unknown as PluginClient;
+  const sideTab = async (message: string) => {
+    const own = app.build?.({ manifest, client: refusedWith(message) });
+    return await draw<PanelProps>(
+      own?.panels['cards-of-ferret'],
+      { subject: LEAD },
+      node => (node.textContent ?? '') !== '',
+      'the side tab said something',
+    );
+  };
+
+  it('BoardSideTab: "changed by another version" words from the daemon are shown as they are, not "could not be read"', async () => {
+    const root = await sideTab(NEWER_FILE_WORDS);
+    const alert = root.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(alert).toContain(NEWER_FILE_WORDS);
+    expect(alert).not.toContain('could not be read');
+  });
+
+  it('BoardSideTab: any other 503 keeps the old words', async () => {
+    const root = await sideTab('the board cannot be reached right now');
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('The board could not be read');
   });
 });

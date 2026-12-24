@@ -786,7 +786,7 @@ describe('Pack mode teaching', () => {
     for (const step of [
       '`zz recommend`',
       '`zz new --runtime',
-      '`zz new --auto',
+      'lists usable models, most quota first, with start commands.',
       '--name "<short task title>"',
       '`zz wait <id>`',
       'Done ends a helper; to go on: `zz resume <id> "<message>"`.',
@@ -796,6 +796,9 @@ describe('Pack mode teaching', () => {
       '`zz stop children',
     ])
       should(teaching).containEql(step);
+    // `fy new --auto` cannot choose yet: the prompt must not promise that Ferretry chooses.
+    should(teaching).not.containEql('--auto');
+    should(teaching).not.containEql('Ferretry chooses');
     for (const code of [
       'out_of_quota',
       'not_logged_in',

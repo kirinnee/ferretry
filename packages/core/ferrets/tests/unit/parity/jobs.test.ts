@@ -183,6 +183,7 @@ async function host(
   const harness = new FakeHarness();
   const h = await testHost({
     everyDirectory: true,
+    stateHomeHolding: async path => (path.includes('/sessions/') ? '/homes/five' : undefined),
     plugins: [
       ferrets,
       harnessPlugin(harness),
@@ -386,6 +387,13 @@ describe('the turn watch (U4, ruling #27 Q3: mounted in Ferrets)', () => {
     const id = await start(h, 'fenn');
     const env = vault.asked.at(-1) ?? {};
     expect(env[QUESTION_FILE_VARIABLE]).toEndWith(`/sessions/${id}/question-asked.json`);
+    await h.stop();
+  });
+
+  test('a launch of any harness hands the pane the Ferretry home it belongs to (FY_HOME)', async () => {
+    const { h, vault } = await host();
+    await start(h, 'hale');
+    expect(vault.asked.at(-1)?.FY_HOME).toBe('/homes/five');
     await h.stop();
   });
 

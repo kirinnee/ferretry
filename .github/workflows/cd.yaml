@@ -111,6 +111,9 @@ jobs:
     if: ${{ !cancelled() && needs.main-only.result == 'success' && (((vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-')) && needs.compile.result == 'success' && needs.smoke-darwin.result == 'success') || ((vars.MACOS_SMOKE == 'skip' && !contains(github.ref_name, '-')) && needs.compile.result == 'skipped' && needs.smoke-darwin.result == 'skipped')) }}
     permissions:
       contents: write
+    # `held` is publish.sh's answer to "is this release held back from everybody?" (scripts/release/is-held.sh). `fury` reads it.
+    outputs:
+      held: ${{ steps.publish.outputs.held }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -124,6 +127,7 @@ jobs:
         with:
           shell: .#releaser
       - name: Compile, package, and publish the GitHub release and the cask
+        id: publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # publish.sh compiles the binaries GoReleaser archives (goreleaser-shim.sh swaps them in), so this is where the
@@ -153,8 +157,10 @@ jobs:
     timeout-minutes: 15
     name: Push Linux packages to Gemfury
     needs: goreleaser
-    # Not for a pre-release: a deb/rpm pushed to the apt/yum channel is what `apt upgrade` offers a v4 machine.
-    if: ${{ !cancelled() && needs.goreleaser.result == 'success' && !contains(github.ref_name, '-') }}
+    # Not for a pre-release, and not for a HELD release (a major that is not the one in scripts/release/everyone-major): a deb/rpm pushed to the
+    # apt/yum channel is what `apt upgrade` offers a v4 machine. Only an output that says exactly 'false' pushes, so a missing
+    # output (a job that never reached publish.sh's answer) pushes nothing.
+    if: ${{ !cancelled() && needs.goreleaser.result == 'success' && !contains(github.ref_name, '-') && needs.goreleaser.outputs.held == 'false' }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
