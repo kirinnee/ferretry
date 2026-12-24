@@ -94,6 +94,7 @@ import { currentRound, itemPageOf } from '../../lib/item-page.ts';
 import { itemDraftKey } from './item/item-sections.tsx';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
+import { GivenAnswers } from './given-answers.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -849,6 +850,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 closedHere={sawItOpen.current}
                 typing={typedWords || text.trim() !== ''}
               />
+            )}
+            {open || readyRound === undefined || readyRound.state === 'open' || itemPageOf(readyRound)?.type === 'long-form' ? null : (
+              <GivenAnswers round={readyRound} />
             )}
             {read.kind === 'ready' && read.lost === true ? (
               <div className="fy-ask-page__error" data-ask-lost="" role="alert">
