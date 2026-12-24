@@ -25,6 +25,8 @@ describe('the pixels of a built-in picture', () => {
       source(...PNG, 'acTL'),
       source('RIFF', size, 'WEBPVP8X', size, [2, 0, 0, 0, 9, 0, 0, 4, 0, 0]),
       source([0xff, 0xd8, 0xff, 0xc4, 0, 2]),
+      // Extra bytes before a marker, which browsers skip: read as one, they lead to a made-up size.
+      source([0xff, 0xd8, 0xff, 0xff, 0xe0, 0, 4, 1, 1, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1]),
       source('GIF89a'),
       'data:image/png;base64,=',
       'data:image/png;base64,',
