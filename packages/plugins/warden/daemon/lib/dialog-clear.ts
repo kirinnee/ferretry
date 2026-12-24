@@ -235,7 +235,14 @@ export class WardenDialogClear {
         const read = asked;
         const dialog =
           registered !== undefined && read?.id === watched.dialog.id && read.harness === registered ? read : undefined;
-        const rule = dialog === undefined ? undefined : ruleFor(dialog, rules);
+        // The live frame says which rule is ABOUT this screen: a rule whose own phrase the frame does not show is no match, and the
+        // next one is tried. A screen no rule is about is the command step's or the notice's, never dropped. A frame that cannot be
+        // read is handed on, as for unreadable words.
+        const live = dialog === undefined ? undefined : await this.ports.frame(sessionId);
+        const rule =
+          dialog === undefined || live === undefined
+            ? undefined
+            : ruleFor(dialog, rules, each => !(blocksAs(each, dialog, live) && !frameShows(each, dialog, live)));
         if (dialog === undefined || rule === undefined) {
           toTell.push(watched);
           continue;
