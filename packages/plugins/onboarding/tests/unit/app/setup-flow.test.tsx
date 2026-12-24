@@ -33,6 +33,8 @@ import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx
 import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
+import { endFinishing } from '../../../app/features/setup-flow/finishing.ts';
+import { leaveNotSaved, readNotSaved } from '../../../app/features/setup-flow/not-saved.ts';
 import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
@@ -135,7 +137,7 @@ function RepickPage({ step }: { readonly step: StepHost }): ReactNode {
 /** Whether the machine already has a project: project setup then passes itself over, as the real page does. */
 const machineHasProject = { value: false };
 /** The first ferret page started a ferret: it leaves where its conversation is (`firstFerretId`), as the real one does. */
-const startedFerret = { value: false };
+const startedFerret: { value: boolean; href?: string | undefined } = { value: false };
 /** A page that is shown and leaves nothing decided (Lessons with neither card picked): it says it is unfinished, like the real ones. */
 function UnfinishedPage({ step }: { readonly step: StepHost }): ReactNode {
   useEffect(() => {
@@ -156,7 +158,11 @@ function ProjectSetupPage({ step }: { readonly step: StepHost }): ReactNode {
     step.commit(async () =>
       step.remember(
         startedFerret.value
-          ? { openLabel: 'Open your ferret', openHref: '/d/fy_daemon_a/ferrets/f1/chat', firstFerretId: 'f1' }
+          ? {
+              openLabel: 'Open your ferret',
+              openHref: startedFerret.href ?? '/d/fy_daemon_a/ferrets/f1/chat',
+              firstFerretId: 'f1',
+            }
           : { openLabel: 'Open Atlas', openHref: '/d/fy_daemon_a/projects/p1', madeIds: 'p1' },
       ),
     );
@@ -167,11 +173,15 @@ function ProjectSetupPage({ step }: { readonly step: StepHost }): ReactNode {
  * A step the manifest declares `asked: false`: its page is never drawn, and the closing page runs the save it registers. Each
  * save records what it wrote, so a test can say what was written, in what order, and how many times.
  */
-const defaults: { writes: string[]; refuse: Set<string> } = { writes: [], refuse: new Set() };
+const defaults: { writes: string[]; refuse: Set<string>; hold?: Promise<void> | undefined } = {
+  writes: [],
+  refuse: new Set(),
+};
 function DefaultWritePage({ step, subject, value }: { step: StepHost; subject: string; value: string }): ReactNode {
   useEffect(() => {
     step.ready();
     step.commit(async () => {
+      if (defaults.hold !== undefined) await defaults.hold;
       defaults.writes.push(`${subject}=${value}`);
       if (defaults.refuse.has(subject)) throw new Error('locked');
     });
@@ -551,11 +561,20 @@ function setup(options: {
     removeItem: (key: string) => void store.delete(key),
   };
   const harness = deviceViewHarness({ plugin: 'onboarding', fragments: [] });
-  harness.setRows(
-    machines.map(machine =>
-      fakeReachRow({ daemon: machine.id, machine: machine.name, client: must(clients.get(machine.id), 'a client') }),
-    ),
-  );
+  /** Every machine this device reaches; `reach(false)`: none of them for the moment, as while the shell reads a machine's list again. */
+  const reach = (on: boolean): void =>
+    harness.setRows(
+      on
+        ? machines.map(machine =>
+            fakeReachRow({
+              daemon: machine.id,
+              machine: machine.name,
+              client: must(clients.get(machine.id), 'a client'),
+            }),
+          )
+        : [],
+    );
+  reach(true);
   const Flow = createSetupFlow(must(clients.get(must(machines[0], 'a machine').id), 'a client'), {
     storage: () => storage,
     now: () => AT,
@@ -586,11 +605,13 @@ function setup(options: {
       </WithSlotPanels>
     </harness.Harness>
   );
-  return { tree, answers, arrived, reads, scans, writes, store };
+  return { tree, answers, arrived, reads, scans, writes, store, reach };
 }
 
 let view: Mounted | undefined;
 afterEach(async () => {
+  endFinishing(A);
+  leaveNotSaved(A, new Map());
   await view?.unmount();
   view = undefined;
 });
@@ -2271,6 +2292,332 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     } finally {
       startedFerret.value = false;
     }
+  });
+
+  /** The first ferret has started and the setup is at its end, with these defaults still to settle; `gate` holds the machine's replies. */
+  const CHAT = '/d/fy_daemon_a/ferrets/f1/chat';
+  const toTheFerret = async (
+    defaults: readonly (readonly [plugin: string, id: string, title: string])[],
+    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps'> = {},
+  ) => {
+    window.history.replaceState(null, '', '/d/fy_daemon_a/onboarding/setup');
+    const run = finishingSetup(defaults, options);
+    view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    await next();
+    return run;
+  };
+  const finishingSetup = (
+    defaults: readonly (readonly [plugin: string, id: string, title: string])[],
+    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps' | 'holdSteps'> = {},
+  ) => {
+    const base = atlas();
+    const steps = defaults.map(([plugin, id, title], index) => ({
+      plugin,
+      id,
+      title,
+      order: 60 + index,
+      side: 'daemon' as const,
+      stepHost: true as const,
+      asked: false as const,
+      state: 'pending' as const,
+    }));
+    return setup({
+      machines: [{ ...base, steps: [...steps, ...base.steps] }],
+      storage: ledgerWithAppearance(),
+      ...options,
+    });
+  };
+  const asFerretStarts = async (body: () => Promise<void>): Promise<void> => {
+    startedFerret.value = true;
+    try {
+      await body();
+    } finally {
+      startedFerret.value = false;
+    }
+  };
+  const waiting = (): boolean => (view?.container.querySelector('[data-flow-opening]') ?? null) !== null;
+  /** On the ferret page, and the setup page taken down, as the app's router does. */
+  const leftForTheFerret = async (): Promise<void> => {
+    expect(window.location.pathname).toBe(CHAT);
+    await view?.unmount();
+    view = undefined;
+  };
+  const unsavedNames = (): readonly string[] => [...(readNotSaved().get(A)?.values() ?? [])];
+
+  it('goes to the ferret when the last answer is saved, in whatever order the replies land (it stood there for good)', async () => {
+    await asFerretStarts(async () => {
+      const held = new Map<string, () => void>();
+      const run = await toTheFerret(
+        [
+          ['warden', 'warden', 'Warden'],
+          ['lessons', 'lessons', 'Lessons'],
+        ],
+        { gate: (_state, step) => new Promise<void>(resolve => held.set(step, resolve)) },
+      );
+      await later(40);
+      // Both are settled and both records are out; the replies land one by one, each drawn by itself.
+      expect([...held.keys()].sort()).toEqual(['lessons', 'warden']);
+      expect(waiting()).toBe(true);
+      must(held.get('warden'), 'the warden record')();
+      await later(20);
+      // One reply is still out: a page that left now could not say that it failed.
+      expect(window.location.pathname).not.toBe(CHAT);
+      must(held.get('lessons'), 'the lessons record')();
+      await later(20);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(run.answers.map(answer => `${answer.step}:${answer.state}`).sort()).toEqual([
+        'lessons:done',
+        'warden:done',
+      ]);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('a machine that never answers holds the person 10 seconds at most, and what is not saved is kept to be said there', async () => {
+    await asFerretStarts(async () => {
+      const held: (() => void)[] = [];
+      await toTheFerret([['lessons', 'lessons', 'Lessons']], {
+        gate: () => new Promise<void>(resolve => held.push(resolve)),
+      });
+      await later(9_000);
+      expect(waiting()).toBe(true);
+      expect(window.location.pathname).not.toBe(CHAT);
+      await later(1_000);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Lessons']);
+      // The reply comes after all: it is saved, so nothing is said any more.
+      for (const release of held) release();
+      await later(20);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('a default whose page never says a word holds nobody longer either, and is named', async () => {
+    await asFerretStarts(async () => {
+      const run = await toTheFerret([['fake-pack', 'silent', 'Quiet step']]);
+      await later(10_100);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Quiet step']);
+      expect(run.answers.filter(answer => answer.state === 'done')).toEqual([]);
+    });
+  });
+
+  it('a default that had not run when the 10 seconds are over is named, and the setup opened again from Settings runs it', async () => {
+    await asFerretStarts(async () => {
+      // The first default runs alone, and it never says a word: the Warden's has not started.
+      const run = await toTheFerret([
+        ['fake-pack', 'silent', 'Quiet step'],
+        ['warden', 'warden', 'Warden'],
+      ]);
+      defaults.writes = [];
+      await later(9_600);
+      await leftForTheFerret();
+      await later(1_000);
+      expect(unsavedNames()).toEqual(['Quiet step', 'Warden']);
+      expect(defaults.writes).toEqual([]);
+      // Nothing is recorded for either, so both stay pending: what Settings › Setup counts (tests/unit/parity/app.test.tsx S-0504).
+      expect(run.answers).toEqual([]);
+    });
+    // "Open the setup steps" there: the same machine, a new page.
+    const [plugin, id] = ['warden', 'warden'];
+    const again = setup({
+      machines: [
+        {
+          ...atlas(),
+          steps: [
+            { plugin, id, title: 'Warden', order: 61, side: 'daemon', stepHost: true, asked: false, state: 'pending' },
+          ] as never,
+        },
+      ],
+      storage: ledgerWithAppearance(),
+    });
+    view = await mount(again.tree);
+    await later(200);
+    expect(defaults.writes).toEqual(['warden.warden=rules']);
+    expect(again.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done']);
+  });
+
+  it('"Open the ferret" goes there at once while it waits', async () => {
+    await asFerretStarts(async () => {
+      await toTheFerret([['lessons', 'lessons', 'Lessons']], { gate: () => new Promise<void>(() => undefined) });
+      await later(200);
+      expect(waiting()).toBe(true);
+      expect(buttonText('Open the ferret')).toBeDefined();
+      await press('[data-flow-open-now]');
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Lessons']);
+    });
+  });
+
+  it('a save under way when the person leaves is not cut off: it ends, is recorded done, and the line goes', async () => {
+    await asFerretStarts(async () => {
+      let release: () => void = () => undefined;
+      defaults.hold = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      defaults.writes.length = 0;
+      try {
+        const run = await toTheFerret([['warden', 'warden', 'Warden']]);
+        await later(1_000);
+        await press('[data-flow-open-now]');
+        await leftForTheFerret();
+        expect(unsavedNames()).toEqual(['Warden']);
+        expect(run.answers).toEqual([]);
+        release();
+        await later(100);
+        expect(defaults.writes).toEqual(['warden.warden=rules']);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done']);
+        expect(unsavedNames()).toEqual([]);
+      } finally {
+        defaults.hold = undefined;
+      }
+    });
+  });
+
+  it('a save of 12 seconds: the page leaves before, and when the save lands it is recorded done and the line goes', async () => {
+    await asFerretStarts(async () => {
+      let release: () => void = () => undefined;
+      defaults.hold = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      defaults.writes = [];
+      try {
+        const run = await toTheFerret([
+          ['warden', 'warden', 'Warden'],
+          ['lessons', 'lessons', 'Lessons'],
+        ]);
+        await later(9_600);
+        await leftForTheFerret();
+        await later(2_400);
+        expect(unsavedNames()).toEqual(['Warden', 'Lessons']);
+        // Nobody gave up on the save: nothing is recorded, not even "later".
+        expect(run.answers).toEqual([]);
+        release();
+        await later(100);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done']);
+        // Lessons had not run: it stays named, and pending on the machine.
+        expect(unsavedNames()).toEqual(['Lessons']);
+      } finally {
+        defaults.hold = undefined;
+      }
+    });
+  });
+
+  /** The Warden's default is being written when `act` happens; its write lands only after `release()`. */
+  const whileFinishing = async (
+    act: (run: Awaited<ReturnType<typeof toTheFerret>>, release: () => void) => Promise<void>,
+  ): Promise<void> =>
+    asFerretStarts(async () => {
+      let release: () => void = () => undefined;
+      defaults.hold = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      defaults.writes = [];
+      try {
+        const run = await toTheFerret([['warden', 'warden', 'Warden']]);
+        await later(500);
+        expect(waiting()).toBe(true);
+        await act(run, release);
+      } finally {
+        defaults.hold = undefined;
+      }
+    });
+
+  it('the machine gone for a moment and back while it finishes: the plan is not read again, and it leaves only when the default is written', async () => {
+    await whileFinishing(async (run, release) => {
+      const reads = run.reads.length;
+      await interact(() => run.reach(false));
+      await later(100);
+      expect(waiting()).toBe(true);
+      await interact(() => run.reach(true));
+      await later(200);
+      expect(waiting()).toBe(true);
+      expect(window.location.pathname).not.toBe(CHAT);
+      expect(run.reads.length).toBe(reads);
+      release();
+      await later(100);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(defaults.writes).toEqual(['warden.warden=rules']);
+      expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done']);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('drawn anew by the shell while it finishes: it goes on finishing, asks nothing again and writes the default', async () => {
+    await whileFinishing(async () => {
+      await view?.unmount();
+      defaults.hold = undefined;
+      const again = finishingSetup([['warden', 'warden', 'Warden']]);
+      view = await mount(<RouterProvider>{again.tree}</RouterProvider>);
+      expect(waiting()).toBe(true);
+      expect(view.container.querySelector('[data-flow-loading]')).toBeNull();
+      expect(pageKey()).toBeUndefined();
+      await later(200);
+      expect(defaults.writes).toEqual(['warden.warden=rules']);
+      expect(again.answers.map(answer => `${answer.step}:${answer.state}`)).toContain('warden:done');
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('drawn anew and its plan never read: it still leaves within the 10 seconds of the first wait, and names what was open', async () => {
+    await whileFinishing(async () => {
+      await later(4_500);
+      await view?.unmount();
+      const again = finishingSetup([['warden', 'warden', 'Warden']], { holdSteps: new Promise<void>(() => undefined) });
+      view = await mount(<RouterProvider>{again.tree}</RouterProvider>);
+      await later(3_000);
+      // An unread plan has nothing in it, which is not "nothing is open".
+      expect(waiting()).toBe(true);
+      expect(window.location.pathname).not.toBe(CHAT);
+      await later(2_000);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Warden']);
+    });
+  });
+
+  it('the wait names the place it goes to: a Settings page of Express is "Open Settings", not the ferret', async () => {
+    await asFerretStarts(async () => {
+      startedFerret.href = '/d/fy_daemon_a/settings/runtimes';
+      try {
+        await toTheFerret([['lessons', 'lessons', 'Lessons']], { gate: () => new Promise<void>(() => undefined) });
+        await later(500);
+        const cover = must(view?.container.querySelector('[data-flow-opening]'), 'the wait');
+        expect(cover.textContent).toContain('Opening Settings…');
+        expect(cover.querySelector('[data-flow-open-now]')?.textContent).toBe('Open Settings');
+        await press('[data-flow-open-now]');
+        expect(window.location.pathname).toBe('/d/fy_daemon_a/settings/runtimes');
+      } finally {
+        startedFerret.href = undefined;
+      }
+    });
+  });
+
+  it('a default the machine refused to write is never called done: it is left for later and named on the ferret page', async () => {
+    await asFerretStarts(async () => {
+      defaults.refuse.add('warden.warden');
+      try {
+        const run = await toTheFerret([['warden', 'warden', 'Warden']]);
+        await later(100);
+        expect(window.location.pathname).toBe(CHAT);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:later']);
+        expect(unsavedNames()).toEqual(['Warden']);
+      } finally {
+        defaults.refuse.clear();
+      }
+    });
+  });
+
+  it('a record the machine refuses keeps the end page, which says so with Try again', async () => {
+    await asFerretStarts(async () => {
+      await toTheFerret([['lessons', 'lessons', 'Lessons']], { failSteps: new Set(['lessons']) });
+      await later(10_500);
+      expect(window.location.pathname).not.toBe(CHAT);
+      expect(view?.container.querySelector('[data-flow-end] [role="alert"]')).not.toBeNull();
+      expect(view?.container.querySelector('[data-step-next]')?.textContent).toBe('Open your ferret');
+    });
   });
 
   it('without a router the first ferret still ends on the end page, which opens its conversation', async () => {
