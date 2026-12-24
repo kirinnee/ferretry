@@ -38,7 +38,12 @@ export type SettableValue =
       readonly more?: string;
     }
   /** A name only the device can check (a voice installed there): `fy` checks its length alone. */
-  | { readonly kind: 'named'; readonly maxLength: number };
+  | { readonly kind: 'named'; readonly maxLength: number }
+  /**
+   * A window of the day on this device's own clock, `22:00-07:00`, or `off`. It may wrap midnight. `fy` checks the two times
+   * (`readTimes`), so a ferret is told its shape and a card never shows a window nobody could mean.
+   */
+  | { readonly kind: 'times' };
 
 export interface SettableOption {
   readonly id: string;

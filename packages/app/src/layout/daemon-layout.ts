@@ -85,6 +85,12 @@ export class DaemonLayouts {
     void this.#read(daemon, watch);
   }
 
+  /** Reads a watched daemon's layout again now, without waiting for its `layouts.changed`; resolves when the answer is held. */
+  async refresh(daemon: string): Promise<void> {
+    const watch = this.#watches.get(daemon);
+    if (watch !== undefined) await this.#read(daemon, watch);
+  }
+
   /** Stops every watch (the daemon was unpaired, or the app is closing). */
   stop(daemon: string): void {
     const known = this.#watches.get(daemon);

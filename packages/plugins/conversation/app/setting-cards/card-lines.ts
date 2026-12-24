@@ -151,6 +151,49 @@ export function keepLines(lines: readonly CardLine[], at: number): readonly Kept
   return done.map(each => each.change);
 }
 
+/** Whether every one of these lines could also be kept for every device (the layout's). */
+export const keepsEverywhere = (lines: readonly CardLine[]): boolean =>
+  lines.length > 0 && lines.every(line => line.asked.here.binding?.everywhere?.available() === true);
+
+/**
+ * Keeps every offered line on the machine for every device, one after the other: each is a write to the machine, so each can
+ * be refused. A line that fails puts back the ones already kept (the failed one changed nothing) and says which.
+ */
+export async function keepEverywhere(lines: readonly CardLine[], at: number): Promise<readonly KeptChange[]> {
+  const done: { readonly change: KeptChange; readonly line: CardLine }[] = [];
+  for (const line of lines) {
+    const { here, card } = line.asked;
+    const { binding } = here;
+    if (line.state.kind !== 'offer' || binding?.everywhere === undefined) continue;
+    const { target } = line.state;
+    const old = binding.read();
+    try {
+      const mark = await binding.everywhere.write(target);
+      done.push({ line, change: { card, name: here.decl.name, old, value: target, mark, scope: 'everywhere', at } });
+    } catch (error) {
+      const stuck: string[] = [];
+      for (const each of [...done].reverse()) {
+        try {
+          await putBackEverywhere(each.line.asked.here, each.change);
+        } catch {
+          stuck.push(each.line.asked.here.decl.title);
+        }
+      }
+      const why = error instanceof Error ? error.message : 'the machine did not take it';
+      throw new Error(
+        `${stuck.length === 0 ? 'Nothing was changed.' : `Look at ${stuck.join(', ')} in Settings: it could not be put back.`} ${here.decl.title}: ${why}`,
+      );
+    }
+  }
+  return done.map(each => each.change);
+}
+
+/** Puts back a line kept for every device, here and on the machine; throws a sentence, and puts nothing back, when it was changed since. */
+export async function putBackEverywhere({ binding }: SettingHere, change: KeptChange): Promise<void> {
+  if (binding?.everywhere === undefined) return;
+  await binding.everywhere.undo(change.mark ?? '', change.value);
+}
+
 /** Puts back exactly what the device held before the press. */
 export function putBack({ binding }: SettingHere, change: KeptChange): void {
   if (binding === undefined) return;

@@ -20,6 +20,8 @@ const KeptChangeSchema = z.object({
   value: z.string().max(4_000),
   /** What puts back exactly the old state, where that is more than `old` (`SettingBinding.mark`). */
   mark: z.string().max(4_000).optional(),
+  /** `everywhere`: kept on the machine for every device, not only here; Undo then goes through the machine too. */
+  scope: z.literal('everywhere').optional(),
   at: z.number(),
   undone: z.literal(true).optional(),
 });

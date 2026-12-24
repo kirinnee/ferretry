@@ -250,6 +250,7 @@ export {
 export {
   type SettingBinding,
   type SettingBindingsProvider,
+  type SettingEverywhere,
   type SettingHere,
   type SettingPreviewer,
   useSettingsHere,

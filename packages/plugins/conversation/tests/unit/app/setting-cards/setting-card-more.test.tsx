@@ -1,0 +1,201 @@
+/**
+ * THE CARD'S TWO LATER SETTINGS: the layout, which can also be kept for every device (a write to the machine, with its own
+ * Undo that can be refused), and quiet hours, a window of the day with its two times edited in the card.
+ */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { memoryStore } from '@ferretry/app';
+import { interact, type Mounted, mount } from '@ferretry/app/testing';
+import { askedSettings } from '../../../../app/setting-cards/card-lines.ts';
+import { KeptChanges } from '../../../../app/setting-cards/kept-changes.ts';
+import { SettingCard } from '../../../../app/setting-cards/setting-card.tsx';
+import { type HeldSetting, held, MENU, MODE, QUIET, ran } from './card-kit.ts';
+
+const NOW = Date.parse('2026-12-23T23:00:00.000Z');
+const mounted: Mounted[] = [];
+afterEach(async () => {
+  for (const view of mounted.splice(0)) await view.unmount();
+});
+
+let chats = 0;
+const draw = async (words: string, settings: readonly HeldSetting[]) => {
+  chats += 1;
+  const ferret = `more-${String(chats)}`;
+  const asked = askedSettings(
+    [ran(words)],
+    settings.map(each => each.here),
+    ferret,
+  );
+  // The card takes no second press for half a second: the clock moves on between two presses, as a person's would.
+  let clock = NOW;
+  const view = await mount(
+    <SettingCard asked={asked} at={NOW} ferret={ferret} now={() => clock} record={new KeptChanges(memoryStore())} />,
+  );
+  mounted.push(view);
+  const button = (name: string): HTMLButtonElement | undefined =>
+    [...view.container.querySelectorAll('button')].find(each => each.textContent === name);
+  const labels = (): string[] => [...view.container.querySelectorAll('button')].map(each => each.textContent ?? '');
+  // A press that goes to the machine answers a turn later.
+  const press = async (name: string): Promise<void> => {
+    const found = button(name);
+    if (found === undefined) throw new Error(`no button "${name}" in: ${labels().join(' | ')}`);
+    clock += 1_000;
+    await interact(() => found.click());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  };
+  return {
+    view,
+    button,
+    labels,
+    press,
+    card: () => view.container.querySelector('[data-setting-card]') as HTMLElement,
+    text: () => view.container.textContent ?? '',
+  };
+};
+
+interface Machine {
+  readonly writes: string[];
+  readonly undos: (readonly [string, string])[];
+}
+
+/** The menu, held in memory, that can also be kept for every device through a machine of its own. */
+const menu = (start: string, behave: { available?: boolean; refuse?: string; refuseUndo?: string } = {}) => {
+  const machine: Machine = { writes: [], undos: [] };
+  const setting: HeldSetting = held(MENU, start, {
+    everywhere: {
+      available: () => behave.available ?? true,
+      write: async value => {
+        machine.writes.push(value);
+        if (behave.refuse !== undefined) throw new Error(behave.refuse);
+        setting.change(value);
+        return `was-${start}`;
+      },
+      undo: async (mark, value) => {
+        machine.undos.push([mark, value]);
+        if (behave.refuseUndo !== undefined) throw new Error(behave.refuseUndo);
+        setting.change(start);
+      },
+    },
+  });
+  return { setting, machine };
+};
+
+describe('On all my devices', () => {
+  test('is a second press beside the first, says what it does, and drawn it changes nothing', async () => {
+    const { setting, machine } = menu('side');
+    const { labels, text, card } = await draw('layout.menu bottom', [setting]);
+    expect(card().dataset['settingCard']).toBe('offer');
+    expect(labels()).toContain('On all my devices');
+    expect(labels()).toContain('Use A bar at the bottom here');
+    expect(text()).toContain('This device or all');
+    expect(text()).toContain('keeps it on your computer for every device at this screen width');
+    expect(text()).toContain('For this device, at this screen’s width.');
+    expect(setting.value).toBe('side');
+    expect(machine.writes).toEqual([]);
+  });
+
+  test('"here" is this device alone: nothing goes to the machine', async () => {
+    const { setting, machine } = menu('side');
+    const { press, text, card } = await draw('layout.menu bottom', [setting]);
+    await press('Use A bar at the bottom here');
+    expect(setting.value).toBe('bottom');
+    expect(machine.writes).toEqual([]);
+    expect(card().dataset['settingCard']).toBe('kept');
+    expect(text()).toContain('Only this device');
+  });
+
+  test('the second press writes to the machine once, says so, and Undo goes the machine’s way back', async () => {
+    const { setting, machine } = menu('side');
+    const { press, text, card, view, labels } = await draw('layout.menu bottom', [setting]);
+    await press('On all my devices');
+    expect(machine.writes).toEqual(['bottom']);
+    expect(setting.value).toBe('bottom');
+    expect(card().dataset['settingCard']).toBe('kept');
+    expect(text()).toContain('All my devices');
+    expect(view.container.querySelector('[role="status"]')?.textContent).toBe(
+      'Changed on all your devices: Menu place A bar at the bottom.',
+    );
+    expect(labels()).not.toContain('On all my devices');
+    await press('Undo');
+    // The note the machine gave when it wrote is what it is asked to undo with, and the value it was told to undo.
+    expect(machine.undos).toEqual([['was-side', 'bottom']]);
+    expect(setting.value).toBe('side');
+    expect(card().dataset['settingCard']).toBe('offer');
+  });
+
+  test('a refusal by the machine is a sentence on the card; nothing is kept and nothing changed', async () => {
+    const { setting, machine } = menu('side', { refuse: 'This machine’s layout cannot be reached.' });
+    const { press, view, card } = await draw('layout.menu bottom', [setting]);
+    await press('On all my devices');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('cannot be reached');
+    expect(machine.writes).toEqual(['bottom']);
+    expect(setting.value).toBe('side');
+    expect(card().dataset['settingCard']).toBe('offer');
+  });
+
+  test('an Undo the machine refuses stays kept, with the reason, and puts nothing back', async () => {
+    const { setting } = menu('side', { refuseUndo: 'Another device changed it since, so nothing was put back.' });
+    const { press, view, card } = await draw('layout.menu bottom', [setting]);
+    await press('On all my devices');
+    await press('Undo');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('Another device changed it');
+    expect(card().dataset['settingCard']).toBe('kept');
+    expect(setting.value).toBe('bottom');
+  });
+
+  test('is not offered while the machine cannot be reached, nor for a setting that is this device’s alone', async () => {
+    const away = menu('side', { available: false });
+    const first = await draw('layout.menu bottom', [away.setting]);
+    expect(first.labels()).not.toContain('On all my devices');
+    expect(first.labels()).toContain('Use A bar at the bottom');
+    const alone = held(MODE, 'light');
+    const second = await draw('look.mode dark', [alone]);
+    expect(second.labels()).not.toContain('On all my devices');
+  });
+
+  test('is not offered when one line of the card could not be kept there', async () => {
+    const { setting } = menu('side');
+    const { labels } = await draw('layout.menu=bottom look.mode=dark', [setting, held(MODE, 'light')]);
+    expect(labels()).not.toContain('On all my devices');
+    expect(labels()).toContain('Use these');
+  });
+});
+
+describe('quiet hours', () => {
+  const setInput = (element: HTMLInputElement, value: string): void => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  test('says that they silence everything on this device, and shows the two times to edit', async () => {
+    const quiet = held(QUIET, 'off');
+    const { text, view, labels } = await draw('notify.quiet-hours 22:00-07:00', [quiet]);
+    expect(text()).toContain('Quiet hours silence every notice on this device, “needs you” ones too.');
+    expect(text()).toContain('Only this device');
+    const times = [...view.container.querySelectorAll<HTMLInputElement>('input[type="time"]')];
+    expect(times.map(each => each.value)).toEqual(['22:00', '07:00']);
+    expect(labels()).toContain('Use 22:00 to 07:00');
+    expect(quiet.value).toBe('off');
+  });
+
+  test('a time edited before the press is the one kept; two equal times keep the last window', async () => {
+    const quiet = held(QUIET, 'off');
+    const { view, press, labels } = await draw('notify.quiet-hours 22:00-07:00', [quiet]);
+    const [from] = [...view.container.querySelectorAll<HTMLInputElement>('input[type="time"]')];
+    await interact(() => setInput(from as HTMLInputElement, '21:30'));
+    expect(labels()).toContain('Use 21:30 to 07:00');
+    await interact(() => setInput(from as HTMLInputElement, '07:00'));
+    expect(labels()).toContain('Use 21:30 to 07:00');
+    await press('Use 21:30 to 07:00');
+    expect(quiet.value).toBe('21:30-07:00');
+  });
+
+  test('"off" has no times to edit, and Undo of a window puts back what was there', async () => {
+    const quiet = held(QUIET, '22:00-07:00');
+    const off = await draw('notify.quiet-hours off', [quiet]);
+    expect(off.view.container.querySelectorAll('input')).toHaveLength(0);
+    await off.press('Use Off');
+    expect(quiet.value).toBe('off');
+    await off.press('Undo');
+    expect(quiet.value).toBe('22:00-07:00');
+  });
+});

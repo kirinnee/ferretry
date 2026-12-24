@@ -22,18 +22,46 @@ A plugin lists it in its manifest (`ui.settables`, `packages/core/kernel/manifes
 (`shell.settings`, `packages/app/src/shell/setting-bindings.ts`). A test fails a declared setting with no binding, and a binding
 that does not take a value it is said to take.
 
-| Field   | What it is                                                                                |
-| ------- | ----------------------------------------------------------------------------------------- |
-| `name`  | `<area>.<setting>`, such as `voice.speed`. It is the word in `fy` and never changes       |
-| `where` | `device`: kept in this browser, and only there                                            |
-| `title` | What Settings calls it. The box shows this, never the ferret's words                      |
-| `says`  | Words a person uses for it, for `fy setting find`                                         |
-| `value` | A number with a range and a step, a switch, a choice, or a name only the device can check |
-| `note`  | What the setting does not reach. `fy` tells the ferret and the box tells the person       |
-| `page`  | The Settings tab that holds it                                                            |
+| Field   | What it is                                                                                                               |
+| ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `name`  | `<area>.<setting>`, such as `voice.speed`. It is the word in `fy` and never changes                                      |
+| `where` | `device`: kept in this browser, and only there                                                                           |
+| `title` | What Settings calls it. The box shows this, never the ferret's words                                                     |
+| `says`  | Words a person uses for it, for `fy setting find`                                                                        |
+| `value` | A number with a range and a step, a switch, a choice, a window of the day (`times`), or a name only the device can check |
+| `note`  | What the setting does not reach. `fy` tells the ferret and the box tells the person                                      |
+| `page`  | The Settings tab that holds it                                                                                           |
 
-The first settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-button`, `voice.pause`, `look.mode`,
-`look.text-size` and `look.motion`.
+The settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-button`, `voice.pause`, `look.mode`,
+`look.text-size`, `look.motion`, `layout.menu`, `layout.density`, `notify.quiet-hours` and the five notices `notify.needs-you`,
+`notify.finished`, `notify.failed`, `notify.new-device` and `notify.prs`.
+
+### The layout, and "On all my devices"
+
+`layout.menu` (`side` or `bottom`) and `layout.density` are bound by the app's shell over this device's own layout store
+(`shell/layout-setting-bindings.ts`), because the shell owns that store.
+
+- **The key in force at this width.** A phone follows `phone.nav.side` and `phone.density` before `nav.side` and `density`, so
+  the binding reads and writes the one the screen it stands on follows.
+- **Undo removes a key that was not there.** A device that follows the machine has no key; the box keeps a note of what the
+  key held (`mark`) and `DeviceLayoutStore.restore` puts exactly that back, removing the key and an object it leaves empty.
+- **"On all my devices"** is a second press on the box, offered only when every line of it can be kept there and the machine's
+  Layouts and config routes are allowed. It is the person's own act, through today's route (`PATCH /v1/layouts/current`, the
+  write `fy layout set` makes), at the key of this width. This device's own key would hide the change, so the same press takes
+  it away. A ferret's credential is refused on that route and on the config write below (a test each).
+- **Its Undo** puts back both: the machine's key exactly as it was, by an edit of `layout.yaml` through the person's
+  `PUT /v1/config/file` (the PATCH can set a key and never remove one), and this device's own. It refuses, and puts nothing
+  back, when another device changed the layout since, or when this device chose its own since.
+- `layout.yaml`, `layouts/` and `themes/` stay closed to a ferret's own write: the box sets listed values by the press.
+
+### Notices and quiet hours
+
+The five notices and `notify.quiet-hours` are bound by Agenda over the one device filter store Settings writes
+(`features/chat-settings/setting-bindings.ts`). That store does not follow other tabs, so a press and an Undo read the storage
+first. `notify.quiet-hours` takes `22:00-07:00` (24 hours, this device's clock, it may pass midnight) or `off`. **Quiet hours
+hide every notice, "needs you" included, and only on this device**: the setting's note says so on the box and to the ferret,
+and turning "needs you" off warns before the press. The box shows the window's two times as fields, so a wrong guess is a
+touch. Undo gives back all three fields, also a window that was off.
 
 ## The words
 
@@ -69,6 +97,10 @@ nobody can see in the command. It reads `fy setting set` and `fy show`; another 
 
 ## Declared gaps
 
+- The small pictures of the layout page (`MiniShell`) and of the look are not in the box: they belong to the Layouts plugin and
+  the box may not import another plugin's views. The box says the change in words.
+- A box for the layout pressed at one width and undone at another still undoes the key it pressed, but shows "changed again
+  since" meanwhile, because it reads what this width draws.
 - The computer's own voice has no speed setting yet, so `voice.speed` says that it counts for replies the device reads itself.
 - Only settings of this device can be asked for, and each waits for the press; a setting that a ferret may change by itself
   needs its own words here and in the ferret's instruction. Settings of the computer are files ([config-files.md](config-files.md)).

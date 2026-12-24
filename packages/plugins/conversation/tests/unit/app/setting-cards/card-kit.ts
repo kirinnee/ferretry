@@ -70,3 +70,24 @@ export const ran = (words: string, more: Partial<ConversationRowFyCommand> = {})
   state: 'ended',
   ...more,
 });
+
+export const MENU = settable('layout.menu', {
+  where: 'device',
+  title: 'Menu place',
+  says: [],
+  value: {
+    kind: 'choice',
+    options: [
+      { id: 'side', label: 'In the side menu' },
+      { id: 'bottom', label: 'A bar at the bottom' },
+    ],
+  },
+  note: 'For this device, at this screen’s width.',
+});
+export const QUIET = settable('notify.quiet-hours', {
+  where: 'device',
+  title: 'Quiet hours',
+  says: [],
+  value: { kind: 'times' },
+  note: 'Quiet hours silence every notice on this device, “needs you” ones too. Other devices are not touched.',
+});

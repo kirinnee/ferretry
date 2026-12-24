@@ -53,7 +53,22 @@ describe('fy setting find and show', () => {
     const names = (said: string) => findSettings(settablesOf(registry), said.split(' ')).map(decl => decl.name);
     should(names('my voice is too fast')[0]).equal('voice.speed');
     should(names('make it dark')[0]).equal('look.mode');
+    should(names('put the menu at the bottom')[0]).equal('layout.menu');
+    should(names('it is too crowded, make the rows tighter')[0]).equal('layout.density');
+    should(names('stop pinging me at night')[0]).equal('notify.quiet-hours');
     should(names('bananas')).deepEqual([]);
+  });
+
+  it('should tell a ferret the shape of quiet hours, and ask for it as one word', async () => {
+    should((await run(['show', 'notify.quiet-hours'])).out)
+      .containEql('such as 22:00-07:00')
+      .and.containEql('every notice on this device, “needs you” ones too');
+    const asked = await run(['set', 'notify.quiet-hours', '22:00-07:00']);
+    should(asked.exit).equal(0);
+    should(asked.out).containEql('Quiet hours: 22:00 to 07:00');
+    const wrong = await run(['set', 'notify.quiet-hours', 'at night']);
+    should(wrong.exit).equal(2);
+    should(wrong.err).containEql('such as 22:00-07:00');
   });
 
   it('should print what it takes, and never pretend to know the value', async () => {

@@ -6,6 +6,8 @@ import { provideToShell, registeredSettingBindings } from '../../../src/connect/
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
+import { DEFAULT_LAYOUT } from '../../../src/layout/layout.ts';
+import { layoutBindings } from '../../../src/shell/layout-setting-bindings.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
 import type { ShellWindow } from '../../../src/shell/context.tsx';
@@ -27,6 +29,7 @@ const valuesOf = ({ value }: SettableDecl): readonly string[] => {
   if (value.kind === 'switch') return ['on', 'off'];
   if (value.kind === 'choice') return value.options.map(option => option.id);
   if (value.kind === 'named') return [];
+  if (value.kind === 'times') return ['22:00-07:00', 'off'];
   const digits = (String(value.step).split('.')[1] ?? '').length;
   const count = Math.round((value.max - value.min) / value.step);
   return Array.from({ length: count + 1 }, (_, index) => (value.min + index * value.step).toFixed(digits));
@@ -56,14 +59,21 @@ const client = { call: async () => ({}), subscribe: () => () => undefined } as u
 /** The bindings of one compiled package, as the shell would build them. */
 const bindingsOf = (entry: SurfaceEntry): Readonly<Record<string, SettingBinding>> =>
   entry.id === 'kernel'
-    ? lookBindings(new ThemePreferenceStore(memoryStore()), controlsOf())
+    ? {
+        ...lookBindings(new ThemePreferenceStore(memoryStore()), controlsOf()),
+        ...layoutBindings({
+          layouts: new DeviceLayoutStore(memoryStore()),
+          base: () => DEFAULT_LAYOUT,
+          viewport: () => 'wide',
+        }),
+      }
     : (registeredSettingBindings(generated.surfaces, entry.id)?.({ client, daemon: 'd1' }) ?? {});
 
 describe('the settings the compiled packages declare', () => {
   const declaring = generated.surfaces.filter(entry => (entry.manifest.ui?.settables ?? []).length > 0);
 
-  test('are there: the look and the voice', () => {
-    expect(declaring.map(entry => entry.id).sort()).toEqual(['kernel', 'voice']);
+  test('are there: the look and the layout, the notices and the voice', () => {
+    expect(declaring.map(entry => entry.id).sort()).toEqual(['agenda', 'kernel', 'voice']);
   });
 
   test.each(declaring.map(entry => [entry.id, entry] as const))(

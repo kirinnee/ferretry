@@ -10,13 +10,16 @@
  * contract hash (`scripts/gen/lib/hashes.ts`), and how a setting is stored is no business of a daemon.
  */
 import type { SettableDecl } from '@ferretry/kernel/manifest';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useRef, useSyncExternalStore } from 'react';
 import { deviceControls } from '../compose/device-controls.ts';
 import type { MotionPreference } from '../compose/controls.ts';
+import { DEFAULT_LAYOUT } from '../layout/layout.ts';
 import { daemonSettingsHref } from '../router/routes.ts';
 import type { AppHookContext } from '../surfaces/app-hooks.ts';
+import type { ShellRuntime } from './runtime.ts';
 import type { TextScale, ThemeMode, ThemePreferenceStore } from '../theme/preferences.ts';
 import { useOptionalShell } from './context.tsx';
+import { layoutBindings, type SharedLayout } from './layout-setting-bindings.ts';
 import { useOptionalDevice } from './device-context.tsx';
 import { APPEARANCE_TAB } from './settings-tab.ts';
 
@@ -46,6 +49,20 @@ export interface SettingBinding {
   readonly warning?: (value: string) => string | undefined;
   /** Lets the person hear or see a value without setting it; `undefined` while it cannot be shown truly. */
   readonly preview?: () => SettingPreviewer | undefined;
+  /**
+   * A setting that can also be kept for EVERY device of the person (the layout), as a second act of its own: a write to the
+   * machine, so it is async, can be refused, and has its own way back. Left out: the setting is this device's alone.
+   */
+  readonly everywhere?: SettingEverywhere;
+}
+
+export interface SettingEverywhere {
+  /** `false` while the machine's own settings cannot be reached from here. */
+  readonly available: () => boolean;
+  /** Keeps `value` for every device, and takes this device's own choice away so it does not hide it. Answers what Undo needs. */
+  readonly write: (value: string) => Promise<string>;
+  /** Puts back what `write` changed, here and on the machine. Throws a sentence, and puts nothing back, when it was changed since. */
+  readonly undo: (mark: string, value: string) => Promise<void>;
 }
 
 export interface SettingPreviewer {
@@ -101,6 +118,21 @@ export const lookBindings = (
 
 const noSubscription = (): (() => void) => () => undefined;
 
+/** The machine's Layouts and config route, when both may be reached on `daemon`; `undefined` when either may not. */
+function sharedLayoutOf(runtime: ShellRuntime, daemon: string): SharedLayout | undefined {
+  const layouts = runtime.client(daemon, 'layouts');
+  const kernel = runtime.client(daemon, 'kernel');
+  if (layouts === undefined || kernel === undefined) return undefined;
+  return {
+    layouts,
+    kernel,
+    refresh: async () => {
+      await runtime.layouts.refresh(daemon);
+      return runtime.layouts.current(daemon)?.layout;
+    },
+  };
+}
+
 /**
  * Every setting declared by the plugins of this app, with its binding on `daemon`. Empty outside a shell. It draws again
  * when a plugin starts or stops being allowed there, so a binding appears once its plugin's client does.
@@ -108,7 +140,24 @@ const noSubscription = (): (() => void) => () => undefined;
 export function useSettingsHere(daemon: string | undefined): readonly SettingHere[] {
   const runtime = useOptionalShell()?.runtime;
   const theme = useOptionalDevice()?.theme;
-  const look = useMemo(() => (theme === undefined ? {} : lookBindings(theme)), [theme]);
+  const shell = useOptionalShell();
+  // What a layout key sits on and the width it is drawn at change while the bindings stay: they read both when asked.
+  const live = useRef({ owner: shell?.owner, viewport: shell?.viewport ?? 'wide' });
+  live.current = { owner: shell?.owner, viewport: shell?.viewport ?? 'wide' };
+  const deviceLayouts = shell?.layouts;
+  const look = useMemo(() => {
+    if (theme === undefined) return {};
+    const layout =
+      deviceLayouts === undefined || runtime === undefined || daemon === undefined
+        ? {}
+        : layoutBindings({
+            layouts: deviceLayouts,
+            base: () => live.current.owner ?? DEFAULT_LAYOUT,
+            viewport: () => live.current.viewport,
+            shared: () => sharedLayoutOf(runtime, daemon),
+          });
+    return { ...lookBindings(theme), ...layout };
+  }, [theme, deviceLayouts, runtime, daemon]);
   const declaring = runtime?.surfaces.filter(entry => (entry.manifest.ui?.settables ?? []).length > 0) ?? [];
   // Which of them may run there, as one string: a store snapshot must be equal while nothing changed.
   const running = (): string =>

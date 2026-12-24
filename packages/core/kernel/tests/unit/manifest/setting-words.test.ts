@@ -6,7 +6,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   allowedValues,
   changeLabel,
+  clockOfMinute,
+  minutesOfTimes,
   readSettingRequests,
+  readTimes,
   settable,
   type SettingChange,
   steppedValue,
@@ -150,5 +153,51 @@ describe('the words a person reads', () => {
     expect(changeLabel({ decl: speed, change: { kind: 'step', by: -0.3 } })).toBe('Reading speed: slower (−0.3)');
     expect(changeLabel({ decl: size, change: { kind: 'step', by: 1 } })).toBe('Text size: bigger');
     expect(changeLabel({ decl: mode, change: { kind: 'value', value: 'dark' } })).toBe('Light or dark: Dark');
+  });
+});
+
+describe('a window of the day (quiet hours)', () => {
+  const quiet = settable('notify.quiet-hours', {
+    where: 'device',
+    title: 'Quiet hours',
+    says: ['night'],
+    value: { kind: 'times' },
+  });
+  const read = (...words: string[]) => {
+    const found = readSettingRequests(words, [quiet]);
+    return found.ok ? found.requests.map(({ change }) => change) : found.problem;
+  };
+
+  test.each([
+    ['22:00-07:00', '22:00-07:00'],
+    ['9:5-17:00', undefined],
+    ['9:05-17:00', '09:05-17:00'],
+    ['22:00 to 07:00', '22:00-07:00'],
+    ['22:00–07:00', '22:00-07:00'],
+    ['OFF', 'off'],
+  ])('reads %j as %j', (word, canonical) => {
+    expect(readTimes(word)).toBe(canonical);
+  });
+
+  test.each(['24:00-07:00', '22:60-07:00', '22:00-22:00', '22-07', '22:00', 'night', '', '22:00-07:00; rm'])(
+    'refuses %j: it is no window',
+    word => {
+      expect(readTimes(word)).toBeUndefined();
+    },
+  );
+
+  test('is asked for as one word, or refused with a sentence that says what it takes', () => {
+    expect(read('notify.quiet-hours', '22:00-07:00')).toEqual([value('22:00-07:00')]);
+    expect(read('notify.quiet-hours', 'off')).toEqual([value('off')]);
+    expect(read('notify.quiet-hours', 'at night')).toContain('such as 22:00-07:00');
+    expect(read('notify.quiet-hours', '--by', '1')).toContain('cannot move by "1"');
+  });
+
+  test('reads and says its two ends in minutes and in words', () => {
+    expect(minutesOfTimes('22:00-07:30')).toEqual({ start: 1_320, end: 450 });
+    expect(minutesOfTimes('off')).toBeUndefined();
+    expect(clockOfMinute(450)).toBe('07:30');
+    expect(valueLabel(quiet, '22:00-07:30')).toBe('22:00 to 07:30');
+    expect(valueLabel(quiet, 'off')).toBe('Off');
   });
 });

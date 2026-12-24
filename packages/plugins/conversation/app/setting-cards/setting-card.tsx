@@ -9,6 +9,7 @@
  */
 import { SettingSwitch, useSettingsHere } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
+import { clockOfMinute, minutesOfTimes, readTimes } from '@ferretry/kernel/manifest';
 import { ArrowRight, Minus, Plus } from 'lucide-react';
 import {
   type ReactNode,
@@ -30,13 +31,16 @@ import {
   type AskedSetting,
   type CardLine,
   deviceState,
+  keepEverywhere,
   keepLines,
+  keepsEverywhere,
   lineOf,
   movedBy,
   putBack,
+  putBackEverywhere,
   shown,
 } from './card-lines.ts';
-import { keptChanges, type KeptChanges } from './kept-changes.ts';
+import { type KeptChange, keptChanges, type KeptChanges } from './kept-changes.ts';
 import { isSuperseded, noteCard, subscribeToCards } from './newest-card.ts';
 
 /** A request nobody pressed for this long is history: it folds, so an old chat does not ask again. */
@@ -115,6 +119,8 @@ export function SettingCard({
   const [opened, setOpened] = useState(false);
   const [openedAt] = useState(now);
   const [failure, setFailure] = useState<string>();
+  /** A write to the machine is on its way: nothing else on the card can be pressed meanwhile. */
+  const [busy, setBusy] = useState(false);
   /** The height the card had when it was pressed: it keeps it while it is on screen, so nothing under it jumps. */
   const [height, setHeight] = useState<number>();
   const card = useRef<HTMLElement>(null);
@@ -149,6 +155,9 @@ export function SettingCard({
   const kept = lines.filter(line => line.state.kind === 'kept');
   const waits = lines.some(line => line.state.kind === 'offer' || line.state.kind === 'looking');
   const pressed = kept.length > 0;
+  // "On all my devices" is offered only where EVERY line of the card can be kept on the machine (the layout's), and only before a press.
+  const everywhereOffer = !pressed && offered.length > 0 && keepsEverywhere(offered);
+  const keptEverywhere = kept.some(line => line.state.kind === 'kept' && line.state.record.scope === 'everywhere');
 
   // The button that was pressed gives way to the next one: a keyboard stays where it was.
   useEffect(() => {
@@ -157,11 +166,14 @@ export function SettingCard({
     action.current?.focus({ preventScroll: true });
   });
 
-  const act = (run: () => void): void => {
+  /** Whether this press follows the last one so closely that it is the second half of a double press (a clock set back is not). */
+  const doubled = (): boolean => {
     const since = now() - lastPress.current;
     lastPress.current = now();
-    // A clock set back is not a second press.
-    if (since >= 0 && since < SECOND_PRESS_MS) return;
+    return since >= 0 && since < SECOND_PRESS_MS;
+  };
+  const act = (run: () => void): void => {
+    if (doubled()) return;
     setFailure(undefined);
     // An old card the person is using stays open, also after Undo.
     setOpened(true);
@@ -173,14 +185,52 @@ export function SettingCard({
       setFailure(error instanceof Error ? error.message : 'It did not work. Nothing was changed.');
     }
   };
+  /** The same, for a press that writes to the machine: it waits for the answer, and a refusal is a sentence on the card. */
+  const actLater = (run: () => Promise<void>): void => {
+    if (doubled()) return;
+    setFailure(undefined);
+    setOpened(true);
+    setHeight(card.current?.getBoundingClientRect().height);
+    focusNext.current = true;
+    setBusy(true);
+    run()
+      .catch((error: unknown) =>
+        setFailure(error instanceof Error ? error.message : 'It did not work. Nothing was changed.'),
+      )
+      .finally(() => setBusy(false));
+  };
   const use = (): void => act(() => record.keep(keepLines(offered, now())));
-  const undo = (): void =>
-    act(() => {
-      const back = kept.flatMap(line => (line.state.kind === 'kept' ? [{ line, change: line.state.record }] : []));
-      for (const { line, change } of back) putBack(line.asked.here, change);
-      record.undone(back.map(each => each.change));
-      setPicked({});
+  const useEverywhere = (): void =>
+    actLater(async () => {
+      record.keep(await keepEverywhere(offered, now()));
     });
+  const undo = (): void => {
+    const back = kept.flatMap(line => (line.state.kind === 'kept' ? [{ line, change: line.state.record }] : []));
+    if (!back.some(each => each.change.scope === 'everywhere')) {
+      act(() => {
+        for (const { line, change } of back) putBack(line.asked.here, change);
+        record.undone(back.map(each => each.change));
+        setPicked({});
+      });
+      return;
+    }
+    actLater(async () => {
+      const done: KeptChange[] = [];
+      try {
+        for (const { line, change } of back) {
+          if (change.scope === 'everywhere') await putBackEverywhere(line.asked.here, change);
+          else putBack(line.asked.here, change);
+          done.push(change);
+        }
+      } finally {
+        // What was put back is marked so, also when a later line refused; the line that refused stays kept, with its sentence.
+        if (done.length > 0) {
+          record.undone(done);
+          setPicked({});
+        }
+      }
+    });
+  };
 
   const heading = listed(asked.map(each => each.here.decl.title));
   if (waits && !pressed && !opened && (superseded || openedAt - at > OLD_AFTER_MS))
@@ -219,7 +269,9 @@ export function SettingCard({
     >
       <header className="fy-setting-head">
         <b id={titleId}>{asked.length === 1 ? heading : `${String(asked.length)} settings`}</b>
-        <span className="fy-setting-quiet">Only this device</span>
+        <span className="fy-setting-quiet">
+          {keptEverywhere ? 'All my devices' : everywhereOffer ? 'This device or all' : 'Only this device'}
+        </span>
       </header>
       <ul className="fy-setting-lines">
         {lines.map(line => {
@@ -242,9 +294,17 @@ export function SettingCard({
           {note}
         </p>
       ))}
+      {everywhereOffer ? (
+        <p className="fy-setting-note">
+          “On all my devices” keeps it on your computer for every device at this screen width. A device that chose its
+          own keeps it.
+        </p>
+      ) : null}
       {/* Always in the page, so its change is heard; the words above are the ones to see. */}
       <p className="sr-only" role="status">
-        {pressed ? `Changed on this device: ${kept.map(spoken).join(', ')}.` : ''}
+        {pressed
+          ? `Changed on ${keptEverywhere ? 'all your devices' : 'this device'}: ${kept.map(spoken).join(', ')}.`
+          : ''}
       </p>
       {forgets ? (
         <p className="fy-setting-note">This browser does not keep settings, so it holds until you reload.</p>
@@ -263,19 +323,26 @@ export function SettingCard({
           </RouteLink>
         )}
         {pressed ? (
-          <Button className="fy-setting-press" onClick={undo} ref={action}>
-            Undo
+          <Button className="fy-setting-press" disabled={busy} onClick={undo} ref={action}>
+            {busy ? 'Putting back…' : 'Undo'}
           </Button>
         ) : waits ? (
-          <Button
-            className="fy-setting-press"
-            disabled={offered.length === 0}
-            onClick={use}
-            ref={action}
-            variant="primary"
-          >
-            {asked.length > 1 ? 'Use these' : only === undefined ? 'Use it' : `Use ${targetText(only)}`}
-          </Button>
+          <span className="fy-setting-keeps">
+            {everywhereOffer ? (
+              <Button className="fy-setting-press" disabled={busy} onClick={useEverywhere}>
+                {busy ? 'Saving…' : 'On all my devices'}
+              </Button>
+            ) : null}
+            <Button
+              className="fy-setting-press"
+              disabled={offered.length === 0 || busy}
+              onClick={use}
+              ref={action}
+              variant="primary"
+            >
+              {`${asked.length > 1 ? 'Use these' : only === undefined ? 'Use it' : `Use ${targetText(only)}`}${everywhereOffer ? ' here' : ''}`}
+            </Button>
+          </span>
         ) : null}
       </div>
     </section>
@@ -321,7 +388,11 @@ function Line({
           )}
         </span>
         {!settled && (state.kind === 'offer' || state.kind === 'already') ? (
-          <Steppers here={here} onMove={onMove} target={state.target} />
+          here.decl.value.kind === 'times' ? (
+            <TimesEditor onMove={onMove} target={state.target} />
+          ) : (
+            <Steppers here={here} onMove={onMove} target={state.target} />
+          )
         ) : null}
         {named && open ? <SettingSwitch checked={chosen} labelledBy={nameId} onChange={onChoose} /> : null}
       </div>
@@ -367,6 +438,32 @@ function Words({ line: { asked, state } }: { readonly line: CardLine }): ReactNo
       <ArrowRight aria-hidden="true" size={14} />
       <span className="sr-only">, would be </span>
       <b className="fy-setting-value">{shown(here, state.target)}</b>
+    </span>
+  );
+}
+
+/** Quiet hours: the two times, each editable, so a wrong guess costs a touch and not another sentence. Nothing for `off`. */
+function TimesEditor({ target, onMove }: { readonly target: string; readonly onMove: (value: string) => void }) {
+  const fromId = useId();
+  const untilId = useId();
+  const span = minutesOfTimes(target);
+  if (span === undefined) return null;
+  const [from, until] = [clockOfMinute(span.start), clockOfMinute(span.end)];
+  // An emptied field, or two equal times, is no window: the card keeps the one it had.
+  const change = (start: string, end: string): void => {
+    const next = readTimes(`${start}-${end}`);
+    if (next !== undefined) onMove(next);
+  };
+  return (
+    <span className="fy-setting-times">
+      <label className="fy-setting-time" htmlFor={fromId}>
+        From
+        <input id={fromId} onChange={event => change(event.target.value, until)} type="time" value={from} />
+      </label>
+      <label className="fy-setting-time" htmlFor={untilId}>
+        Until
+        <input id={untilId} onChange={event => change(from, event.target.value)} type="time" value={until} />
+      </label>
     </span>
   );
 }

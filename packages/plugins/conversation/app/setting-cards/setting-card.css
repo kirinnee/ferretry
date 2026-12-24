@@ -122,3 +122,35 @@
   font-size: var(--text-sm, 13px);
   min-height: 44px;
 }
+/* Quiet hours: the two times, each a native time field at 44 px, side by side where there is room and stacked where not. */
+.fy-setting-times {
+  align-items: center;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.fy-setting-time {
+  align-items: center;
+  color: var(--fy-muted);
+  display: inline-flex;
+  font-size: var(--text-sm, 13px);
+  gap: 6px;
+}
+.fy-setting-time input {
+  background: var(--fy-bg);
+  border: var(--divider-width) solid var(--fy-border);
+  border-radius: var(--card-radius);
+  color: var(--fy-fg);
+  font: inherit;
+  min-height: max(var(--target-floor, 0px), 44px);
+  padding-inline: 8px;
+}
+/* The two ways to keep a change sit together at the foot: one button each, wrapping at 390 rather than shrinking. */
+.fy-setting-keeps {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}

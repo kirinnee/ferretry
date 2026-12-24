@@ -36,10 +36,46 @@ const PAIR = /^([a-z][a-z0-9-]*\.[a-z][a-z0-9-]*)=(.*)$/su;
 const numberText = (value: NumberValue, amount: number): string =>
   amount.toFixed((String(value.step).split('.')[1] ?? '').length);
 
+const TIMES = /^(\d{1,2}):(\d{2})\s*(?:-|–|to)\s*(\d{1,2}):(\d{2})$/iu;
+
+const minuteOf = (hours: string, minutes: string): number | undefined => {
+  const at = Number(hours) * 60 + Number(minutes);
+  return Number(hours) > 23 || Number(minutes) > 59 ? undefined : at;
+};
+
+const clock = (minute: number): string =>
+  `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+
+/**
+ * A window of the day as the one text it is kept and compared as: `22:00-07:00` (24 hours, two digits each), or `off`.
+ * `undefined` for anything else, and for two equal times, which no one means as "a window".
+ */
+export function readTimes(word: string): string | undefined {
+  const text = word.trim().toLowerCase();
+  if (text === 'off') return 'off';
+  const read = TIMES.exec(text);
+  const start = read === null ? undefined : minuteOf(read[1] as string, read[2] as string);
+  const end = read === null ? undefined : minuteOf(read[3] as string, read[4] as string);
+  return start === undefined || end === undefined || start === end ? undefined : `${clock(start)}-${clock(end)}`;
+}
+
+/** The two ends of a window text made by {@link readTimes}, in minutes after midnight; `undefined` for `off` or any other text. */
+export function minutesOfTimes(text: string): { readonly start: number; readonly end: number } | undefined {
+  const read = TIMES.exec(text);
+  const start = read === null ? undefined : minuteOf(read[1] as string, read[2] as string);
+  const end = read === null ? undefined : minuteOf(read[3] as string, read[4] as string);
+  return start === undefined || end === undefined ? undefined : { start, end };
+}
+
+/** Minutes after midnight as the text a window is made of (`07:00`). */
+export const clockOfMinute = (minute: number): string => clock(((Math.trunc(minute) % 1_440) + 1_440) % 1_440);
+
 /** What a setting takes, for a sentence: `0.8 to 2.0, slower, faster`. */
 export function allowedValues(decl: SettableDecl): string {
   const { value } = decl;
   if (value.kind === 'switch') return 'on, off';
+  if (value.kind === 'times')
+    return 'a window of the day on the device’s own clock, 24-hour, such as 22:00-07:00 (it may pass midnight), or off';
   if (value.kind === 'named') return `a name of at most ${String(value.maxLength)} characters`;
   const values =
     value.kind === 'choice'
@@ -54,6 +90,10 @@ export function valueLabel(decl: SettableDecl, text: string): string {
   if (value.kind === 'number') return `${text}${value.unit ?? ''}`;
   if (value.kind === 'switch') return text === 'on' ? 'On' : 'Off';
   if (value.kind === 'choice') return value.options.find(option => option.id === text)?.label ?? text;
+  if (value.kind === 'times') {
+    const window = minutesOfTimes(text);
+    return window === undefined ? 'Off' : `${clock(window.start)} to ${clock(window.end)}`;
+  }
   return text;
 }
 
@@ -80,6 +120,10 @@ const readChange = (decl: SettableDecl, word: string): SettingChange | undefined
     if (lower === value.more) return { kind: 'step', by: 1 };
     const option = value.options.find(each => each.id === lower || each.label.toLowerCase() === lower);
     return option === undefined ? undefined : { kind: 'value', value: option.id };
+  }
+  if (value.kind === 'times') {
+    const times = readTimes(word);
+    return times === undefined ? undefined : { kind: 'value', value: times };
   }
   const name = word.trim();
   // biome-ignore lint/suspicious/noControlCharactersInRegex: a name with a control character is what is refused here
