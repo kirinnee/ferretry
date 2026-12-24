@@ -10,12 +10,20 @@
  */
 import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
-import type { PinLeftOut } from './pin-settle.ts';
+import { leftOutSentences, type PinLeftOut } from './pin-settle.ts';
 import type { RepoFiles } from './service.ts';
 
 /** The sentence for the ferret when exception rules were left out of the pinned settings. */
 const leftOutText = (leftOut: PinLeftOut): string =>
-  `This repository's settings files hold ${leftOut.count} permission exception rule(s) (a rule starting with !) in ${leftOut.files.join(', ')}. They are not applied here, because more than one of those files denies or asks about something and the exceptions cannot be told apart once joined. Everything those files deny or ask about stays denied or asked: ask the person if you need one of those paths.`;
+  [
+    "Some of this repository's settings were left out of this ferret's launch:",
+    ...leftOutSentences(leftOut),
+    ...(leftOut.exceptions.count > 0
+      ? [
+          'Everything those files deny or ask about stays denied or asked: ask the person if you need one of those paths.',
+        ]
+      : []),
+  ].join(' ');
 
 export class RepoFilesGate implements LaunchPartSource {
   readonly required = true;

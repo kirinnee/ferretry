@@ -92,11 +92,17 @@ changes three things, so the pin settles them first: (1) an exception rule (`Rea
 opens only what its OWN file denies live, but joined it opens what another file denies, so when two or more documents hold deny or ask rules (of
 any tool), the exception rules of every document are left out — with one such document the pin is exactly what live is. The one case that
 becomes stricter than live is a file with its own deny plus exception beside a second file that also denies or asks something; never looser.
-(2) The join keeps the first of equal rules but live the last counts, so each list keeps its last copy. (3) An odd value in one file (a `permissions`
-that is no object, a `deny`, `ask` or `allow` that is no list, a `hooks` that is no object or an event that is no list, a `model` that is no
-text) replaces the other file's value or stops Claude making any call, so it is left out of the pin (and an `allow` beside an odd value is not
-carried). What a person is shown and approves is of the files as they are. When exceptions were left out, the start says so to the ferret and in
-the log, by file names and a number, never a rule.
+(2) The join keeps the first of equal rules but live the last counts, so each list keeps its last copy (one pass, so a very long list costs
+no more than its length). (3) A value of the wrong shape in one file replaces the other file's value (a `sandbox` or `env` that is no object,
+a `deny` that is no list: the other file's own is lost) or stops Claude making any call (a `model` that is no text, a `permissions`, `deny`,
+`ask` or `allow` of the wrong shape, a hook group or handler of the wrong shape: a `matcher` or `if` that is no text, a `timeout` that is no
+number, a command handler without a text `command`), so it is left out of the pin: at every depth, a value that is no object never replaces an
+object and one that is no list never replaces a list, and the fields Claude checks are checked as it checks them. Where live skips a hook of the
+wrong shape the pin leaves exactly it out (measured); a prompt, agent or http handler and an unknown handler type stay as they are, and so does
+a rule text Claude skips by itself (measured on 2.1.327 and 2.1.353: a malformed or lower-case rule, `Bash(:*)`, `(x)`, an escaped or plain bracket
+changes nothing). A document that lost anything for its shape does not carry its `allow` either. What a person is shown and approves is of the
+files as they are. Whatever is left out is said to the ferret (the start instruction) and in one log line, by file name, a number and a fixed
+field word (`permissions`, `hooks`, `model`, or "a setting"), never a rule or a value or a name from the repository.
 
 A repository with nothing to approve is pinned too (to its documents as read). A launch whose files cannot be read, or are not
 approved, is **refused**: it is never started on the live files. The documents live in the launch's memory and in the ferret's home

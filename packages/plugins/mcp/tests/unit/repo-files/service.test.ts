@@ -1064,7 +1064,7 @@ describe('exception rules and odd values in the pin (pin-settle.ts)', () => {
     const plain = world({ settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } } } });
     const { pin, read } = await both.files.read(subject());
     expect(pin?.documents.map(document => document.permissions)).toEqual([{ deny: [D] }, { deny: [] }]);
-    expect(pin?.leftOut).toEqual({ count: 1, files: ['.claude/settings.local.json'] });
+    expect(pin?.leftOut).toEqual({ exceptions: { count: 1, files: ['.claude/settings.local.json'] }, invalid: [] });
     // What is shown and approved: the same as a repository that only has the hook (the rules are no entry).
     expect(read.entries).toEqual((await plain.files.read(subject())).read.entries);
     expect(read.digest).toBe((await plain.files.read(subject())).read.digest);
@@ -1099,10 +1099,28 @@ describe('exception rules and odd values in the pin (pin-settle.ts)', () => {
     const first = await files.read(subject());
     await files.approve(subject(), first.read.digest as string);
     const pin = await files.gate(subject());
-    expect(pin?.leftOut?.count).toBe(1);
+    expect(pin?.leftOut?.exceptions.count).toBe(1);
     expect(w.logged).toHaveLength(1);
-    expect(w.logged[0]).toContain('1 exception rule(s) left out of .claude/settings.local.json');
+    expect(w.logged[0]).toContain(
+      '1 rule starting with ! (an exception to a deny or ask) in .claude/settings.local.json was left out',
+    );
     expect(w.logged[0]).not.toContain('open.txt');
+  });
+
+  test('a broken value that was left out is said too, by file and field, even when no exception was', async () => {
+    const { files, w } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { hooks: 'x', permissions: { allow: ['Read(ok)'] } },
+      },
+    });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    const pin = await files.gate(subject());
+    expect(pin?.leftOut?.invalid).toEqual([{ file: '.claude/settings.local.json', field: 'hooks' }]);
+    expect(w.logged).toHaveLength(1);
+    expect(w.logged[0]).toContain('The value of hooks in .claude/settings.local.json is not valid and was left out.');
+    expect(w.logged[0]).not.toContain('"x"');
   });
 
   test('nothing left out: nothing logged', async () => {
@@ -1121,11 +1139,14 @@ describe('the launch part that says exceptions were left out', () => {
     const quiet = await new RepoFilesGate({ gate: async () => pin }).parts(sampleLaunchSpec('claude-code'));
     expect(quiet.map(part => part.kind)).toEqual(['project-settings']);
     const loud = await new RepoFilesGate({
-      gate: async () => ({ ...pin, leftOut: { count: 2, files: ['.claude/settings.local.json'] } }),
+      gate: async () => ({
+        ...pin,
+        leftOut: { exceptions: { count: 2, files: ['.claude/settings.local.json'] }, invalid: [] },
+      }),
     }).parts(sampleLaunchSpec('claude-code'));
     expect(loud.map(part => part.kind)).toEqual(['project-settings', 'instruction']);
     const text = (loud[1] as { text: string }).text;
-    expect(text).toContain('2 permission exception rule(s)');
+    expect(text).toContain('2 rules starting with !');
     expect(text).toContain('.claude/settings.local.json');
   });
 });

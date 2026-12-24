@@ -36,7 +36,7 @@ import {
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
 import { coversOf } from '../catalog/trust.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../inventory/service.ts';
-import { settled, type PinLeftOut } from './pin-settle.ts';
+import { leftOutSentences, settled, type PinLeftOut } from './pin-settle.ts';
 import { anchorRulePaths, RulePathRefusal, sentenceAbout } from './rule-paths.ts';
 import {
   baselineOf,
@@ -130,7 +130,7 @@ export interface RepoFilesDeps {
 export interface RepoFilesPin {
   readonly documents: readonly Record<string, unknown>[];
   readonly directories: readonly string[];
-  /** Set only when exception rules were left out of the documents (pin-settle.ts): how many, and which files (never a rule). */
+  /** Set only when exception rules or invalid values were left out of the documents (pin-settle.ts): files, fields and numbers, never a rule or a value. */
   readonly leftOut?: PinLeftOut;
 }
 
@@ -162,7 +162,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** The one line a ferret's panel and its refusal start from: what is off, in which files. */
 function offLine(entries: readonly RepoFileEntry[], changed: boolean): string {
   const allFiles = filesOf(entries).join(', ');
-  const files = allFiles.length > 600 ? allFiles.slice(0, 600) + '… (review lists every file)' : allFiles;
+  const files = allFiles.length > 600 ? `${allFiles.slice(0, 600)}… (review lists every file)` : allFiles;
   const kinds = [
     entries.some(entry => entry.kind === 'hook') ? 'hooks' : undefined,
     entries.some(entry => entry.kind === 'env') ? 'environment variables' : undefined,
@@ -309,7 +309,7 @@ export class RepoFiles {
       if (first.pin === undefined) return undefined;
       if (first.pin.leftOut !== undefined)
         this.deps.log?.(
-          `Pinned repository settings of ferret ${subject.id}: ${first.pin.leftOut.count} exception rule(s) left out of ${first.pin.leftOut.files.join(', ')}.`,
+          `Pinned repository settings of ferret ${subject.id}: ${leftOutSentences(first.pin.leftOut).join(' ')}`,
         );
       return { ...first.pin, content: await this.#trusted(subject) };
     }

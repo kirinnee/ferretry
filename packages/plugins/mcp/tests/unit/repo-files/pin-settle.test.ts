@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { settled } from '../../../daemon/lib/repo-files/pin-settle.ts';
+import { leftOutSentences, settled } from '../../../daemon/lib/repo-files/pin-settle.ts';
 
 /**
  * The pin joins the repository's settings files into ONE file (docs/repo-trust.md › The pin). MEASURED with the real Claude (2.1.327): joined,
@@ -43,7 +43,7 @@ describe('an exception rule opens only what its own file denies: more than one h
       return [...(p.deny ?? []), ...(p.ask ?? [])];
     });
     expect(rules.filter(rule => rule.startsWith('Read(!'))).toEqual([]);
-    expect(result.leftOut?.count).toBeGreaterThan(0);
+    expect(result.leftOut?.exceptions.count).toBeGreaterThan(0);
   });
 
   test('every spelling of an exception is left out; an escaped one, another tool and an allow are not', () => {
@@ -67,12 +67,12 @@ describe('an exception rule opens only what its own file denies: more than one h
     );
     expect(permissionsOf(result)[0]).toEqual({ deny: ['Read(\\!x)', 'Bash(!x)', 'WebFetch(!x)', D] });
     expect(permissionsOf(result)[1]).toEqual({ ask: ['Edit(y)'], allow: ['Read(!z)'] });
-    expect(result.leftOut).toEqual({ count: 5, files: ['a.json'] });
+    expect(result.leftOut).toEqual({ exceptions: { count: 5, files: ['a.json'] }, invalid: [] });
   });
 
   test('what is left out is named by file and number, and a file that lost none is not named', () => {
     const result = settled(items(doc({ deny: [D, E] }), doc({ deny: ['Bash(x)'] }), doc({ ask: [E] })));
-    expect(result.leftOut).toEqual({ count: 2, files: ['a.json', 'c (main checkout)'] });
+    expect(result.leftOut).toEqual({ exceptions: { count: 2, files: ['a.json', 'c (main checkout)'] }, invalid: [] });
     expect(JSON.stringify(result.leftOut)).not.toContain('private');
   });
 
@@ -133,7 +133,128 @@ describe('an odd value is left out of the pin (it would replace the other file�
 
   test('the odd file’s valid deny and ask still count as holders', () => {
     const result = settled(items(doc({ deny: [D, E] }), doc({ deny: null, ask: ['Bash(x)'] })));
-    expect(result.leftOut?.count).toBe(1);
+    expect(result.leftOut?.exceptions.count).toBe(1);
+  });
+
+  test('every value left out is reported by file and field, never by its value; a document that lost anything loses its allow', () => {
+    const result = settled(
+      items(
+        doc({ deny: [D], allow: ['Read(ok)'] }, { hooks: 'x', model: 3 }),
+        doc({ deny: null, allow: ['Read(ok)'] }, { hooks: { PreToolUse: 'x', Stop: [] } }),
+        doc({ deny: ['Bash(z)'], allow: ['Read(ok)'] }),
+      ),
+    );
+    expect(result.leftOut?.invalid).toEqual([
+      { file: 'a.json', field: 'model' },
+      { file: 'a.json', field: 'hooks' },
+      { file: 'b.local.json', field: 'hooks' },
+      { file: 'b.local.json', field: 'permissions.deny' },
+    ]);
+    // A broken hooks or model costs the document its allow too; a clean document keeps it.
+    expect(result.documents.map(document => (document.permissions as { allow?: string[] }).allow)).toEqual([
+      undefined,
+      undefined,
+      ['Read(ok)'],
+    ]);
+    expect(JSON.stringify(result.leftOut)).not.toContain('"x"');
+  });
+
+  test('a broken value alone is reported too, with no exception left out', () => {
+    const result = settled(items(doc({ deny: [D] }, { model: 3 })));
+    expect(result.leftOut).toEqual({
+      exceptions: { count: 0, files: [] },
+      invalid: [{ file: 'a.json', field: 'model' }],
+    });
+    expect(leftOutSentences(result.leftOut as never)).toEqual([
+      'The value of model in a.json is not valid and was left out.',
+    ]);
+  });
+
+  test('the sentences say 1 rule and 2 rules, never rule(s)', () => {
+    const one = settled(items(doc({ deny: [D, E] }), doc({ deny: ['Bash(x)'] }))).leftOut;
+    const two = settled(items(doc({ deny: [D, E, 'Read(!z)'] }), doc({ deny: ['Bash(x)'] }))).leftOut;
+    expect(leftOutSentences(one as never)[0]).toContain('1 rule starting with ! (an exception to a deny or ask)');
+    expect(leftOutSentences(one as never)[0]).toContain('was left out');
+    expect(leftOutSentences(two as never)[0]).toContain('2 rules starting with ! (exceptions to a deny or ask)');
+    expect(leftOutSentences(two as never)[0]).toContain('were left out');
+    expect(leftOutSentences(two as never).join(' ')).not.toContain('rule(s)');
+  });
+
+  test('one file never wipes another file’s object or list, at any depth, whatever the field', () => {
+    const first = {
+      sandbox: { enabled: true, filesystem: { denyRead: ['/a'] } },
+      env: { A: '1' },
+      permissions: { deny: [D] },
+      zzOwn: { list: [1] },
+    };
+    const second = { sandbox: null, env: 5, permissions: { deny: ['Bash(x)'] }, zzOwn: { list: 'x' } };
+    const result = settled(items(first, second));
+    expect(result.documents[1]).toEqual({ permissions: { deny: ['Bash(x)'] }, zzOwn: {} });
+    // Fixed words only: the repository's own keys are all "a setting".
+    expect(result.leftOut?.invalid).toEqual([{ file: 'b.local.json', field: 'a setting' }]);
+    // Names of the repository's own keys (an unknown key, an env variable, an event) are never in a report.
+    expect(JSON.stringify(result.leftOut)).not.toContain('zzOwn');
+    expect(JSON.stringify(result.leftOut)).not.toContain('list');
+  });
+
+  test('an object or list replaces nothing when no earlier file holds one: a scalar there is the file’s own business', () => {
+    const lone = { env: 5, sandbox: null, zz: 'x' };
+    expect(settled(items(lone)).documents[0]).toBe(lone);
+  });
+
+  test('a value that replaces an earlier SCALAR with an object or a list is left alone', () => {
+    const result = settled(items({ zz: 'x', model: 'm' }, { zz: { a: 1 }, model: 'n' }));
+    expect(result.documents[1]).toEqual({ zz: { a: 1 }, model: 'n' });
+    expect(result.leftOut).toBeUndefined();
+  });
+
+  test.each([
+    ['an event whose list holds a string', { PreToolUse: ['x'] }],
+    ['a matcher that is no text', { PreToolUse: [{ matcher: 5, hooks: [] }] }],
+    ['a group whose hooks is no list', { PreToolUse: [{ matcher: 'Bash', hooks: 'x' }] }],
+    ['a handler with a type that is no text', { PreToolUse: [{ hooks: [{ type: 5, command: 'x' }] }] }],
+    ['a command handler without a command', { PreToolUse: [{ hooks: [{ type: 'command' }] }] }],
+    ['a command that is no text', { PreToolUse: [{ hooks: [{ type: 'command', command: 7 }] }] }],
+    ['an if that is no text', { PreToolUse: [{ hooks: [{ type: 'command', command: 'x', if: 3 }] }] }],
+    ['a timeout that is no number', { PreToolUse: [{ hooks: [{ type: 'command', command: 'x', timeout: 'a' }] }] }],
+  ])('a hook of the wrong shape is left out, as one thing: %s', (_name, hooks) => {
+    const good = { type: 'command', command: 'echo ok' };
+    const result = settled(items({ hooks: { ...hooks, Stop: [{ hooks: [good] }] } }));
+    const kept = result.documents[0]?.hooks as Record<string, { hooks: unknown[] }[]>;
+    expect(kept.Stop).toEqual([{ hooks: [good] }]);
+    expect(JSON.stringify(kept.PreToolUse ?? [])).not.toMatch(/"x"|\b7\b|"type":5/u);
+    expect(result.leftOut?.invalid).toEqual([{ file: 'a.json', field: 'hooks' }]);
+  });
+
+  test('a good hook, with matcher, if and timeout, is kept as it is', () => {
+    const good = {
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: 'Bash',
+            hooks: [
+              { type: 'command', command: 'x', if: 'Bash(ls)', timeout: 5 },
+              { type: 'prompt', prompt: 'p' },
+            ],
+          },
+        ],
+      },
+    };
+    expect(settled(items(good)).documents[0]).toBe(good);
+  });
+
+  test('a malformed rule text is no odd value: it is kept (measured: Claude loses only that rule)', () => {
+    const odd = doc({ deny: ['Bash(ls) x', '', 'Read('] });
+    expect(settled(items(doc({ deny: [D] }), odd)).documents[1]).toBe(odd);
+  });
+
+  test('a repository cannot hold the daemon up with a long list of rules (linear, not quadratic)', () => {
+    const many = Array.from({ length: 200_000 }, (_, at) => `Read(f${at % 50_000})`);
+    // Bounded by work, not by a clock: a pass per rule over 200,000 rules finishes, a pass per rule over the whole list would not (the unit timeout).
+    const result = settled(items(doc({ deny: many, ask: many })));
+    const kept = (result.documents[0]?.permissions ?? {}) as { deny?: string[] };
+    expect(kept.deny).toHaveLength(50_000);
+    expect(kept.deny?.[49_999]).toBe('Read(f49999)');
   });
 
   test('the input is never changed', () => {
