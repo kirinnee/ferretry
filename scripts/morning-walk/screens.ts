@@ -10280,6 +10280,115 @@ async function s97(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S98 WHAT KIRIN SEES WHILE A REAL PERMISSION QUESTION STANDS UNANSWERED (lizzette's question, dominik's order) ────────────────────
+async function s98(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S98',
+    'LOOKED AT: a real Claude Code permission question that nobody answers (Warden on, auto ferret): list, agenda, chat card, record, over 5 minutes',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const p = w.desk;
+      const ph = w.phone;
+      const real = (process.env.MW_REAL_CLAUDE ?? '') !== '';
+      api.seen(`the program in the pane: ${real ? 'the REAL Claude Code (made-up model)' : 'the STAND-IN'}`);
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      if (real) {
+        const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+        const etag = (() => {
+          try {
+            return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+          } catch {
+            return '';
+          }
+        })();
+        await rig.api(m, 'PUT', '/v1/config/file', {
+          path: 'harness-claude-code.yaml',
+          text: 'permissionMode: auto\n',
+          etag,
+        });
+        await rig.api(m, 'POST', '/v1/config/confirm', {});
+        mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+        writeFileSync(
+          join(PROJECT, '.claude', 'settings.json'),
+          JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }),
+        );
+      }
+      await go(p, m, 'settings/warden/warden', 4500);
+      for (const want of [false, true]) {
+        const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+        if ((await sw.isChecked().catch(() => undefined)) !== want)
+          await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(600);
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3500);
+      }
+      const id = await newFerret(rig, m, 'Stand Sky', 'Wait for my next message.');
+      await sleep(6000);
+      const t0 = Date.now();
+      await rig.sayAs(m, id, 'PERMIT: echo S98 >> permit-s98.txt ## Write one line to the demo file', 'owner');
+      const seenAt = (): number => Math.round((Date.now() - t0) / 1000);
+      const look = async (tag: string, shots: boolean): Promise<void> => {
+        const rec = await rig.api(m, 'GET', `/v1/ferrets/${id}`);
+        const j = (() => {
+          try {
+            return JSON.parse(rec.text) as Record<string, unknown>;
+          } catch {
+            return {} as Record<string, unknown>;
+          }
+        })();
+        const st = await rig.fy(m, ['status', id]);
+        const ag = await rig.api(m, 'GET', '/v1/agenda/open');
+        const agText = flat(ag.text);
+        const notices = (agText.match(/permission|approval|asks? to run|wants to run/giu) ?? []).length;
+        row(
+          `${tag}-record`,
+          `t+${String(seenAt())}s state=${String(j.state)} stateAt=${String(j.stateAt)} turnState=${String(j.turnState ?? '-')} permissionRequest=${String(/permissionRequest/u.test(flat(rec.text)))}`,
+        );
+        row(`${tag}-status`, `fy status: ${flat(st.out + st.err).slice(0, 260)}`);
+        row(
+          `${tag}-agenda-api`,
+          `agenda items mentioning a permission/approval/ask-to-run: ${String(notices)} (agenda text ${String(agText.length)} chars)`,
+        );
+        await go(p, m, '', 3500);
+        const listText = flat(await bodyText(p));
+        const at = listText.indexOf('Stand Sky');
+        row(
+          `${tag}-list1280`,
+          `ferret list: ${at >= 0 ? listText.slice(Math.max(0, at - 40), at + 220) : listText.slice(0, 300)}`,
+        );
+        await go(ph, m, 'agenda', 3500);
+        const agPhone = flat(await bodyText(ph));
+        row(`${tag}-agenda390`, `agenda page at 390: ${agPhone.slice(0, 260)}`);
+        await go(ph, m, chatPath(id), 4500);
+        const chat = flat(await bodyText(ph));
+        const wr = chat.indexOf('wants to run');
+        row(`${tag}-chat390`, `chat: ${wr >= 0 ? chat.slice(Math.max(0, wr - 40), wr + 360) : chat.slice(-380)}`);
+        if (shots) {
+          api.picture(await rig.shot(ph, `S98-chat-${tag}-w390`));
+          await go(ph, m, '', 3500);
+          api.picture(await rig.shot(ph, `S98-list-${tag}-w390`));
+          await go(p, m, '', 3000);
+          api.picture(await rig.shot(p, `S98-list-${tag}-w1280`));
+        }
+      };
+      for (const [at, tag, shots] of [
+        [8, 't8', true],
+        [30, 't30', false],
+        [90, 't90', false],
+        [300, 't300', true],
+      ] as const) {
+        while (Date.now() - t0 < at * 1000) await sleep(500);
+        await look(tag, shots);
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -10344,6 +10453,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S95')) await s95(rig, w);
     if (only?.includes('S96')) await s96(rig, w);
     if (only?.includes('S97')) await s97(rig, w);
+    if (only?.includes('S98')) await s98(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -10409,6 +10519,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S95')) await s95(rig, w);
     if (only?.includes('S96')) await s96(rig, w);
     if (only?.includes('S97')) await s97(rig, w);
+    if (only?.includes('S98')) await s98(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
