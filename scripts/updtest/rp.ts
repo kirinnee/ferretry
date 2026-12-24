@@ -660,6 +660,49 @@ if (ROWS.includes('r7')) {
   for (let i = 0; i < 60 && (transcript(b).match(/SYNTHETIC-REPLY/g) ?? []).length < 2; i++) await sleep(250);
   out(`  another ferret B answered a message sent right after the burst in ${((Date.now() - t0) / 1000).toFixed(1)} s (send exit ${s.code}); its replies ${(transcript(b).match(/SYNTHETIC-REPLY/g) ?? []).length}`);
 }
+// ================= r7b: dominik's question: when the report limiter is FULL (30 a minute), is a REAL turn-done or permission report refused, and does the ferret then stay 'working' (record state / turnState)?
+if (ROWS.includes('r7b')) {
+  out('\n=== ROW 7b: a real turn-done and a real permission question while the 30-a-minute limiter of that ferret is full');
+  await stopDaemon('SIGTERM');
+  const u7b = await startDaemon('rp7b', TREE);
+  proxyOn();
+  await sleep(14_000);
+  await setMode('auto');
+  const a = await startCodex('R7B-a', 'hi');
+  for (let i = 0; i < 40 && !transcript(a).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+  await sleep(4000);
+  const tokenA = envOfFerret(a)?.FY_SESSION_TOKEN;
+  const fill = async (): Promise<string> => {
+    let acc = 0, lim = 0, oth = 0;
+    for (let i = 0; i < 34; i++) {
+      const r = await fetch('http://localhost/v1/ferrets/hook-event', { unix: join(HOME, 'run/fyd.sock'), method: 'POST', headers: { authorization: `Bearer ${tokenA}`, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'turn-done' }) } as RequestInit).catch(() => undefined);
+      if (r?.status === 202) acc++; else if (r?.status === 429) lim++; else oth++;
+      await sleep(60);
+    }
+    return `accepted ${acc}, refused 429 ${lim}, other ${oth}`;
+  };
+  const view = async (): Promise<string> => `${String((await call('GET', `/v1/ferrets/${a}`)).json?.state)}/${String(stateDoc(a)?.turnState ?? '-')}`;
+  const mineSeen = (since: number): string => (proxy?.seen ?? []).filter(s => s.tok === tokHash(tokenA ?? '') && s.at >= since).map(s => `${s.kind}:${s.status ?? 'none'}`).join(', ');
+  out(`  daemon ready=${u7b.ready}; ferret ${a} idle; limiter filled by my own turn-done calls: ${await fill()}`);
+  const t1 = Date.now();
+  out(`  fy send 'SLOW6 hi' (a real turn of about 6 s that ends INSIDE the same minute) -> ${fy(TREE, ['send', a, 'SLOW6 hi']).code}`);
+  const tl1: string[] = [];
+  for (let t = 0; t <= 40; t += 2) { tl1.push(`${t}s ${await view()}`); await sleep(2000); }
+  out(`  A real turn-done while full: record state/turnState: ${tl1.join(' | ')}`);
+  out(`  reports for it since the send (kind:status; 429 = refused): ${mineSeen(t1)}; reply count ${(transcript(a).match(/SYNTHETIC-REPLY/g) ?? []).length}`);
+  await sleep(Math.max(0, 70_000 - (Date.now() - t1)));
+  out(`  limiter refilled by my own calls again: ${await fill()}`);
+  const t2 = Date.now();
+  out(`  fy send 'PERM r7b' (permission question, mode ${process.env.UT_MODE ?? 'auto'}) -> ${fy(TREE, ['send', a, 'PERM r7b']).code}`);
+  const tl2: string[] = [];
+  for (let t = 0; t <= 24; t += 2) { const p = paneOf(a); const q = p !== undefined && /Would you like to run|Yes, proceed/i.test(shot(p)); tl2.push(`${t}s ${await view()} q=${q}`); await sleep(2000); }
+  out(`  A real permission question while full: ${tl2.join(' | ')}`);
+  out(`  reports for it since the send (kind:status): ${mineSeen(t2)}`);
+  const sd = stateDoc(a);
+  out(`  state document now: turnState=${String(sd?.turnState)} permissionRequest=${JSON.stringify(sd?.permissionRequest ?? null).slice(0, 120)}`);
+  proxyOff();
+}
+
 // ================= xl: daemon starts under CPU load — does the first Codex ferret get its report hooks?
 if (ROWS.includes('xl')) {
   out('\n=== ROW XL: daemon start under load (my own CPU burners), then a Codex ferret after 14 s: hooks overlay and reports');
