@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { stopWatch } from '../../contract/index.ts';
 import { taskEndOf } from '../../daemon/lib/watch/wiring.ts';
 import type { TaskEnd } from '../../daemon/lib/watch/timer.ts';
-import { quiet, spec, timerRig } from '../support/watch-rig.ts';
+import { quiet, spec, T0, timerRig } from '../support/watch-rig.ts';
 
 const MIN = 60_000;
 /** The two that end a watch at once. A DONE task lets the next due check run once more first. */
@@ -416,6 +416,97 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
   });
 });
 
+describe('a task whose plan was replaced: the watch rests', () => {
+  test('no probe, no wake, nothing deleted; after the yes it goes on', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    alarming(r);
+    r.failWake();
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 1 });
+    r.endTask('F1', 'rests');
+    r.restoreWake();
+    for (let i = 0; i < 3; i += 1) {
+      r.time.advance(MIN);
+      await r.fire();
+    }
+    expect(r.ran).toEqual(['F1']);
+    expect(r.woke).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 1 });
+    r.reopenTask('F1');
+    r.time.advance(MIN);
+    await r.fire();
+    expect(r.ran).toHaveLength(2);
+    expect(r.woke.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('a resting watch whose window ends on its day still ends', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60, window: { until: new Date(T0 + 10 * MIN).toISOString() } }), true);
+    r.endTask('F1', 'rests');
+    await r.fire();
+    r.time.advance(11 * MIN);
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('ended');
+  });
+
+  test('a Board that cannot be read does not rest the watch: it goes on as today', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec(), true);
+    alarming(r);
+    r.endTask('F1', 'rests');
+    r.setBoard('throws');
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect(r.woke).toHaveLength(1);
+  });
+});
+
+describe('the last wake of a done task whose last check could not run', () => {
+  test('says so, once, and the watch ends', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: { at: r.time.clock.now(), status: 'error' } }));
+    r.endTask('F1', 'done');
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).toContain('The task is done, so this was the last check');
+    expect((await r.store.get('F1'))?.state).toBe('ended');
+  });
+
+  test('a last check that ran well adds nothing to its words', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    alarming(r);
+    r.endTask('F1', 'done');
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).not.toContain('last check');
+  });
+});
+
+describe('an older owed wake of an approval that no longer matches', () => {
+  test('is deleted with the watch of a done task: its command is not the approved one any more', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 3600 }), true);
+    alarming(r);
+    r.failWake();
+    await r.fire();
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 1 });
+    r.db.exec("UPDATE watches SET spec_json = replace(spec_json, 'app.log', 'secrets.txt') WHERE task = 'F1'");
+    r.endTask('F1', 'done');
+    r.restoreWake();
+    r.time.advance(15_000);
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
+    expect(r.woke).toEqual([]);
+  });
+});
+
 describe('how the Board answers (taskEndOf)', () => {
   const card = (stage: string, dropped: unknown = null) => ({ work: { stage }, dropped });
   const ask = async (view: unknown) => await taskEndOf(() => ({ card: async () => view }) as never, 'F1');
@@ -441,6 +532,26 @@ describe('how the Board answers (taskEndOf)', () => {
       'failed',
     ])
       expect(await ask(card(stage))).toBeUndefined();
+  });
+
+  test('a replaced plan with no yes yet rests the watch; a task that never had a plan, or has a yes, does not', async () => {
+    const approvedByOwner = { type: 'spec-approved', version: 1, via: 'owner' };
+    const written = { type: 'spec-written', version: 2, bytes: 1, approver: 'owner' };
+    const withSpec = (version: number, approved: boolean, history: readonly object[]) => ({
+      work: { stage: 'spec', spec: { version, bytes: 1, ...(approved ? { approved: { by: 'owner' } } : {}) } },
+      dropped: null,
+      history,
+    });
+    // an owner's yes in the history, none on the plan that stands
+    expect(await ask(withSpec(2, false, [written, approvedByOwner]))).toBe('rests');
+    // a plan rewritten BEFORE anybody approved it
+    expect(await ask(withSpec(2, false, [written]))).toBeUndefined();
+    expect(await ask(withSpec(1, false, []))).toBeUndefined();
+    // the plan that stands has its yes
+    expect(await ask(withSpec(2, true, [written, approvedByOwner]))).toBeUndefined();
+    // a yes from the lead or from the rule that needs none is not the owner's
+    expect(await ask(withSpec(2, false, [{ ...approvedByOwner, via: 'lead' }]))).toBeUndefined();
+    expect(await ask({ work: { stage: 'spec' }, dropped: null, history: [] })).toBeUndefined();
   });
 
   test('a task the Board does not know, or no Board, says nothing', async () => {

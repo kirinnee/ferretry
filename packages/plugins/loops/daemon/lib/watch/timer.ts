@@ -31,6 +31,12 @@ const WAKE_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** The only ways a task ends a watch. Built, proven, held, parked and snoozed tasks keep theirs. */
 export type TaskEnd = 'dropped' | 'done' | 'superseded';
+/** What the Board says of a task: how it ended, or that its plan was replaced and the new one has no yes yet (the watch RESTS). */
+export type TaskRead = TaskEnd | 'rests';
+
+/** Said after the one last wake of a done task whose last check could not run properly (a folder gone, a command that failed). */
+const LAST_CHECK_NOTE =
+  " The task is done, so this was the last check and the watch has ended: the check itself could not run properly (for example the lead's folder is gone), so look at the result yourself.";
 
 export interface TimerDeps {
   readonly store: WatchStore;
@@ -49,7 +55,7 @@ export interface TimerDeps {
    * How the watch's task ended on the Board, when the Board SAYS it did for certain: dropped, done or superseded. `undefined` is "not
    * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
    */
-  readonly taskEnd: (task: string) => Promise<TaskEnd | undefined>;
+  readonly taskEnd: (task: string) => Promise<TaskRead | undefined>;
   /** The settings in effect now (`config/watch.yaml`). */
   readonly settings: () => { readonly brokenAfter: number; readonly maxProbes: number };
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
@@ -87,6 +93,9 @@ export class WatchTimer {
         continue;
       }
       if (step.kind !== 'run') continue;
+      // A task whose approved plan was replaced and whose new plan has no yes yet: the watch RESTS (no probe, no wake, nothing deleted). It
+      // goes on after the yes, and its window still ends on its day (the end above is not held back).
+      if (taskNow === 'rest') continue;
       // A done task and no standing approval (never approved, or no longer the approved one): there will never be a check to wait for, so the
       // watch ends now. A folder that cannot be read means "cannot tell" (the approval needs a folder to hold), and a lead not known yet
       // too: those go on to `eligible` and wait.
@@ -165,7 +174,10 @@ export class WatchTimer {
       // A wake already owed by an ACTIVE watch whose task was dropped or superseded is never sent: the watch ends, which deletes what it owed. A watch whose window
       // ended still delivers (the Board finishing its own task is how a window ends, not a reason to say nothing).
       const row = await this.deps.store.get(wake.task);
-      if (row?.state === 'active' && (await this.endedWithTask(row)) === 'stopped') continue;
+      if (row?.state === 'active') {
+        const now = await this.endedWithTask(row);
+        if (now === 'stopped' || now === 'rest') continue;
+      }
       // A watch whose window ended still sends what it owed when the task is DONE (that is how a window ends); one whose task was dropped or
       // superseded after that sends nothing.
       if (row?.state === 'ended') {
@@ -181,7 +193,7 @@ export class WatchTimer {
   }
 
   /** The Board's answer, or `undefined` when it cannot be read: an unreadable Board ends nothing. */
-  private async taskEnd(task: string): Promise<TaskEnd | undefined> {
+  private async taskEnd(task: string): Promise<TaskRead | undefined> {
     try {
       return await this.deps.taskEnd(task);
     } catch (error) {
@@ -197,10 +209,11 @@ export class WatchTimer {
    * ends it (`stopAfterDone`). Anything else, or a Board that cannot be read: `'open'`. Nothing brings a stopped watch back: a task that
    * returns needs a new start.
    */
-  private async endedWithTask(row: WatchRecord): Promise<'stopped' | 'done' | 'open'> {
+  private async endedWithTask(row: WatchRecord): Promise<'stopped' | 'done' | 'rest' | 'open'> {
     const end = await this.taskEnd(row.task);
     if (end === undefined) return 'open';
     if (end === 'done') return 'done';
+    if (end === 'rests') return 'rest';
     await this.stopForTask(row, end);
     return 'stopped';
   }
@@ -313,11 +326,12 @@ export class WatchTimer {
       // A task dropped or superseded while the probe ran: no wake. The Board is asked again right before the send, the last thing before it
       // (a done task still gets this one wake: it is the last, the watch ends after it).
       const taskAtSend = await this.endedWithTask(row);
-      if (taskAtSend === 'stopped') return undefined;
+      if (taskAtSend === 'stopped' || taskAtSend === 'rest') return undefined;
       done = taskAtSend === 'done';
       if (control.signal.aborted) return undefined;
       const sendId = wakeSendId(row.task, tick);
-      const message = wakeMessage(row.task, settled.wake);
+      const message =
+        wakeMessage(row.task, settled.wake) + (done && run.observation.status !== 'ok' ? LAST_CHECK_NOTE : '');
       if (!(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
     }
     if (control.signal.aborted) return undefined;

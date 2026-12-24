@@ -88,6 +88,13 @@ describe('a watch ends with its task, so none starts on a task that is over', ()
       expect((await r.store.get('F1'))?.state).toBe('active');
     });
 
+  test('a task whose plan was replaced (it rests) is open: a watch starts on it', async () => {
+    const r = await serviceRig();
+    r.endTask('F1', 'rests');
+    await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
+    expect((await r.store.get('F1'))?.state).toBe('active');
+  });
+
   test('a task that is still open starts as before', async () => {
     const r = await serviceRig();
     await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
