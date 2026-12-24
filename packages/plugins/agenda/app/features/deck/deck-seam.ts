@@ -18,6 +18,8 @@ export interface DeckFact {
   readonly later: LaterAct | null;
 }
 
+import type { Sent } from '../../lib/answer-words.ts';
+
 export interface AskDeckSeam {
   readonly facts: (fact: DeckFact) => void;
   /** The card's own menu puts off the item it shows, at the version it shows, through the deck (its lock, bar, Change and Undo). Absent in a test seam. */
@@ -25,7 +27,7 @@ export interface AskDeckSeam {
   /** A pressed answer is about to go: `false` when the deck is busy with another act (then nothing is sent), else the deck locks until it settles. */
   readonly onSending: (id: string) => boolean;
   /** The machine said yes: the card leaves and the bar says what was sent. */
-  readonly onSent: (id: string, label?: string) => void;
+  readonly onSent: (id: string, sent?: Sent) => void;
   /** The machine refused it: the card stays, with the page's own words, and the lock opens. */
   readonly onRefused: (id: string) => void;
   /** Nobody knows whether it arrived: the card stays and says so, and the lock opens. */

@@ -41,9 +41,9 @@ import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
-import { noteAnswered } from '../../lib/answered-notice.ts';
+import { noteAnswered, noteApproved } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
-import { NOT_SURE } from '../../lib/answer-words.ts';
+import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
   askAnswers,
@@ -170,13 +170,15 @@ const HOLDS_MORE =
 const ownsKeys = (target: EventTarget): boolean =>
   target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]') !== null;
 
-/** The words of a round's reply, for "With your ferret: …". */
-const roundLabel = (round: AgendaRound, reply: AgendaRoundReply): string | undefined =>
+/** What a round's reply sent, for "With your ferret: …" (or "Sent to your ferret." for a form). */
+const roundSent = (round: AgendaRound, reply: AgendaRoundReply): Sent | undefined =>
   reply.type === 'choice' && round.action.type === 'choice'
-    ? round.action.options.find(option => option.id === reply.choice)?.label
+    ? choiceSent(round.action.options.find(option => option.id === reply.choice)?.label)
     : reply.type === 'got-it'
-      ? 'Got it'
-      : undefined;
+      ? choiceSent('Got it')
+      : reply.type === 'form'
+        ? { sent: 'form' }
+        : undefined;
 
 /** What a Later left: when the item comes back (the machine has it), and whether another act on it is on its way. */
 interface LaterState {
@@ -326,7 +328,33 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       here.current = false;
     };
   }, []);
-  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', label?: string): Promise<void> => {
+  // An ask this page saw OPEN that its writer then closes with the owner's yes (a repository's commands approved on the page): at THAT
+  // moment, and only if nothing is unsent, the page leaves by itself and the place it goes back to says "Approved: <title>". With words
+  // or a file unsent, or a send on its way, it stays, says so on itself, keeps every word usable, and never leaves later by itself.
+  // A closed ask opened from the Log never leaves.
+  const sawOpen = useRef(false);
+  const wordsNow = useRef(words);
+  wordsNow.current = words;
+  const [approvedStays, setApprovedStays] = useState<string | null>(null);
+  useEffect(() => {
+    if (shown === undefined) return;
+    if (shown.state === 'open') {
+      sawOpen.current = true;
+      return;
+    }
+    if (!sawOpen.current || shown.closeReason !== 'approved' || deck !== undefined || !here.current) return;
+    sawOpen.current = false;
+    // The page cannot know the draft when the message box belongs on it but is not mounted, or has not said yet whether it is usable.
+    const cannotKnow = drawsComposer && usable !== false && (composer() === null || usable === undefined);
+    const unsent = cannotKnow || wordsNow.current() !== '' || composer()?.holdsMore?.() === true || giving.current;
+    if (unsent) {
+      setApprovedStays(shown.title);
+      return;
+    }
+    noteApproved(shown.title);
+    onBack();
+  }, [shown, deck, onBack, composer, drawsComposer, usable]);
+  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', sent?: Sent): Promise<void> => {
     if (subject === undefined || giving.current) return;
     if (deck?.onSending(id) === false) return;
     giving.current = true;
@@ -354,9 +382,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       // The machine has it. In a deck the deck moves on (its own bar says what was sent); on its own the page leaves by itself, and the
       // place it goes back to says what was sent. A doubt stays, with its sentence.
       if (outcome === 'sent') {
-        if (deck !== undefined) deck.onSent(id, label);
+        if (deck !== undefined) deck.onSent(id, sent);
         else {
-          noteAnswered(label);
+          noteAnswered(sent);
           if (here.current) onBack();
         }
       } else deck?.onUnknown(id);
@@ -382,7 +410,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       setHint(`Write it in the message box below, then press ${answer.label}.`);
       return;
     }
-    void give(answer.key, answer.body(said), said, answer.label);
+    void give(answer.key, answer.body(said), said, choiceSent(answer.label));
   };
   /** The deck's lock was taken when "Mark all as done" was pressed, before the answer itself. */
   const deckHeld = useRef(false);
@@ -434,9 +462,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       reload();
       setRoundTurn(turn => turn + 1);
       // In a deck the deck moves on; on its own the page leaves by itself, only while it is still open on this item.
-      if (deck !== undefined) deck.onSent(id, roundLabel(held, reply));
+      if (deck !== undefined) deck.onSent(id, roundSent(held, reply));
       else {
-        noteAnswered(roundLabel(held, reply));
+        noteAnswered(roundSent(held, reply));
         if (here.current) onBack();
       }
     } catch (failure) {
@@ -602,7 +630,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       return;
     }
     const said = shown.type === 'input' ? '' : words();
-    void give('not-needed', notNeededBody(shown, said), said, 'Not needed');
+    void give('not-needed', notNeededBody(shown, said), said, choiceSent('Not needed'));
   };
   const copyLink = (): void => {
     // The item's own address: in a deck the page's is the list's.
@@ -654,7 +682,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           </p>
         )
       ) : null}
-      {ownBox && (olderForm.state !== 'none' || answers.some(answer => answer.needsText)) ? (
+      {ownBox && (olderForm.state !== 'none' || answers.some(answer => answer.needsText) || text !== '') ? (
         <textarea
           aria-label="Your answer"
           className="fy-ask-page__note"
@@ -782,7 +810,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
-              {closedWord(subject)}
+              {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
             </p>
           ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
@@ -973,7 +1001,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                         setHint(`Too long by ${made.over} characters: shorten your words, nothing was sent.`);
                         return;
                       }
-                      void give('form', made.body, said, 'Answers');
+                      void give('form', made.body, said, { sent: 'form' });
                     }}
                     owner={runtime.store}
                     sending={phase.kind === 'sending'}
