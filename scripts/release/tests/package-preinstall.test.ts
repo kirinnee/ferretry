@@ -1,6 +1,6 @@
 /** `scripts/release/package-preinstall.sh`: a deb or rpm of Ferretry 5 that would replace a Ferretry 4 is refused before anything is unpacked. */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,7 +17,12 @@ function run(args: string[], rpmVersion?: string) {
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   if (rpmVersion !== undefined) {
-    writeFileSync(join(bin, 'rpm'), `#!/bin/sh\nprintf 'fy-%s-1.x86_64\\n' '${rpmVersion}'\n`);
+    // Answers only the question the script may ask, `rpm -q fy`, in rpm's real shape (name-version-release.arch); any other question (a
+    // `--qf` format, another package) gets nothing, as a script that leans on a macro would find out.
+    writeFileSync(
+      join(bin, 'rpm'),
+      `#!/bin/sh\n[ "$*" = "-q fy" ] && printf 'fy-%s-1.x86_64\\n' '${rpmVersion}'\nexit 0\n`,
+    );
     chmodSync(join(bin, 'rpm'), 0o755);
   }
   const result = Bun.spawnSync(['sh', SCRIPT, ...args], { env: { PATH: `${bin}:/usr/bin:/bin` } });
@@ -25,6 +30,16 @@ function run(args: string[], rpmVersion?: string) {
 }
 
 describe('package-preinstall.sh', () => {
+  test('holds no percent sign: rpm expands macros in a script it carries, so a version macro would name the NEW package', () => {
+    expect(readFileSync(SCRIPT, 'utf8')).not.toContain('%');
+  });
+
+  test('reads the installed rpm only as `rpm -q fy`, in the real shapes (4.297.4, 5.0.0, 5.0.0~rc.1)', () => {
+    expect(run(['2'], '4.297.4').code).toBe(1);
+    expect(run(['2'], '5.0.0').code).toBe(0);
+    expect(run(['2'], '5.0.0~rc.1').code).toBe(0);
+  });
+
   test('a deb upgrade from 4.x is refused with the sentence, nothing said about changing anything', () => {
     const result = run(['upgrade', '4.297.4']);
     expect(result.code).toBe(1);
