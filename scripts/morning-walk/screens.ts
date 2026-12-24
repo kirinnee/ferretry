@@ -10879,6 +10879,22 @@ async function s100(rig: Rig, w: World): Promise<void> {
               `buttons: Allow once ${String(hasAllow)}, Deny ${String(hasDeny)}, a terminal way named ${String(hasTerm)}; card text: ${at >= 0 ? body.slice(Math.max(0, at - 30), at + 900) : body.slice(-500)}`,
             );
             api.picture(await rig.shot(p, `S100-${c.key}-pane${String(cols)}x${String(rows)}-w${label}`));
+            if (!hasAllow) {
+              const openTerm = p.page.getByRole('button', { name: /open the terminal/i }).first();
+              const named = (await openTerm.count().catch(() => 0)) > 0;
+              if (named) {
+                const here = p.page.url();
+                await openTerm.click({ timeout: 6000 }).catch(() => undefined);
+                await sleep(4000);
+                const after = flat(await bodyText(p));
+                row(
+                  `${tag}-terminal${label}`,
+                  `"Open the terminal" pressed: url before …${here.slice(-60)} after …${p.page.url().slice(-80)}; page says: ${after.slice(0, 360)}`,
+                );
+                api.picture(await rig.shot(p, `S100-${c.key}-terminal-pane${String(cols)}x${String(rows)}-w${label}`));
+                await go(p, m, chatPath(id), 3500);
+              } else row(`${tag}-terminal${label}`, 'no "Open the terminal" button on the card');
+            }
           }
           const press = async (): Promise<void> => {
             const b = w.desk.page
