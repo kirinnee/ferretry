@@ -14,6 +14,7 @@ const ASK_OWNERS_HOOK = 'conversation.ask-owners';
 
 type ViewName =
   | 'home'
+  | 'face'
   | 'list'
   | 'new-ferret'
   | 'move'
@@ -77,6 +78,7 @@ export default provideToShell(
         instructions: panel('instructions', 'createInstructionsPanel', client),
         'home-ferrets': panel('home', 'createHomeFerretsPanel', client),
         'home-parked': panel('home', 'createHomeParkedPanel', client),
+        'face-feed': panel('face', 'createFaceFeedPanel', client),
         'needs-you': notDrawnPerDaemon,
       },
     }),
