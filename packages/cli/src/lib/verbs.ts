@@ -144,6 +144,24 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
   },
   { verb: 'config guide', summary: 'print the built-in "Set up Ferretry" skill (a SKILL.md)', args: [] },
   {
+    verb: 'setting find',
+    summary: 'the settings a person can ask a ferret for in the chat: “my voice is too fast”',
+    args: [
+      { name: 'words', help: 'what the person said; every setting when left out', optional: true, variadic: true },
+    ],
+  },
+  {
+    verb: 'setting show',
+    summary: 'what one setting takes and where it is kept',
+    args: [{ name: 'name', help: 'the setting, like voice.speed' }],
+  },
+  {
+    verb: 'setting set',
+    summary: 'ask the person for a change: they get a button in the chat (nothing changes by itself)',
+    args: [{ name: 'change', help: '<name> <value>, or <name>=<value> several times', variadic: true }],
+    options: [{ flag: '--by <amount>', help: 'move a number by this much, like -0.3, when its value is not known' }],
+  },
+  {
     verb: 'daemon status',
     summary: 'is the daemon up, which build, which plugins agree',
     args: [],
