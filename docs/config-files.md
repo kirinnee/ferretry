@@ -302,6 +302,16 @@ so a last good version survives a restart and a confirmed loosening is not asked
 unreadable record reads as empty — every file judged against the defaults — which holds back any loosening
 until it is confirmed again.
 
+**One bad file stops nothing else; the version in effect decides.** A login file that waits for the owner (a hand edit that
+loosens it) or has a mistake goes on giving the version in effect — the old one while an edit waits, the last good one while it
+is broken — to every reader: a launch, a change, a publish of the runtimes on it, the test and the usage read. Runtimes on
+other logins never notice. A login with no version in effect at all (its first file never checked) is set aside alone, with
+the runtimes that name it. The one thing a login still withholds is a variable of its version in effect that looks like a raw
+secret: the login then keeps no variables for a home (names only, never a value), a change that would write a home with a
+stand-in is refused naming `config/logins/<id>.yaml`, and no wrapper, home or manifest is ever written with a stand-in. Settings ›
+Runtimes says it for both states in the same words: `config/logins/<id>.yaml waits for your yes`, or `has a mistake in line N.
+The last good version is used.`
+
 The watcher reads a fingerprint of the tree (size, modification time and inode per file) when one of the
 tree's directories reports a file event, and every 30 seconds anyway for an event the platform lost — once
 a second where there are no file events — and loads after a 300 ms quiet period. Every directory is
