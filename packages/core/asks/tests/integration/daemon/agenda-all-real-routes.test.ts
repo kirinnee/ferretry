@@ -38,6 +38,19 @@ beforeAll(async () => {
 });
 afterAll(async () => await rig.dispose());
 
+/** Nine made-up questions, each its own: the daemon refuses a question that looks like one already open. */
+const TOPICS = ['Release plan', 'Speed numbers', 'Docs sweep', 'Server tidy', 'Colour picks', 'Quiet notes'];
+const QUESTIONS = [
+  'Which day for the release?',
+  'Keep the speed cache?',
+  'Rename the runner module?',
+  'Cut page three of the guide?',
+  'Keep the old search index?',
+  'Delete last month’s logs?',
+  'Move the data disk?',
+  'Blue or green buttons?',
+  'Turn dark mode on?',
+];
 const LEAD = 'f-lead' as FerretId;
 const OTHER = 'f-other' as FerretId;
 const OWNER = ownerStanding('cli');
@@ -133,7 +146,7 @@ describe('fy agenda all over the real routes', () => {
     const ids: string[] = [];
     for (let at = 1; at <= 6; at++) {
       const made = json(
-        await call('POST', '/v1/topics', lead, { topic: topicBody(`Topic ${at}`, `Where topic ${at} stands.`) }),
+        await call('POST', '/v1/topics', lead, { topic: topicBody(TOPICS[at - 1] as string, `Where ${TOPICS[at - 1]} stands.`) }),
       ) as { id: string };
       ids.push(made.id);
     }
@@ -141,10 +154,11 @@ describe('fy agenda all over the real routes', () => {
     const spread = [0, 0, 1, 1, 2, 2, 3, 4, 5];
     const items: string[] = [];
     for (const [at, topicAt] of spread.entries()) {
-      const made = json(
-        await call('POST', '/v1/agendas', lead, { agenda: agendaBody(ids[topicAt] as string, `Question ${at + 1}`) }),
-      ) as { id: string };
-      items.push(made.id);
+      const response = await call('POST', '/v1/agendas', lead, {
+        agenda: agendaBody(ids[topicAt] as string, QUESTIONS[at] as string),
+      });
+      expect([response.status, response.status === 200 ? '' : response.body]).toEqual([200, '']);
+      items.push((json(response) as { id: string }).id);
     }
     // somebody else's topic with an item: never on this page
     const foreign = json(
@@ -153,12 +167,13 @@ describe('fy agenda all over the real routes', () => {
     await call('POST', '/v1/agendas', ferretStanding(OTHER), { agenda: agendaBody(foreign.id, 'Foreign question') });
     // the owner answers one while the lead is busy
     const target = items[2] as string;
-    const read = json(await call('GET', `/v1/agendas/${target}`, OWNER)) as { etag: string };
+    // The etag is read as the ferret that raised it: the owner's read is the older shape, which carries none.
+    const read = json(await call('GET', `/v1/agendas/${target}`, lead)) as { etag: string };
     const answer = await call('POST', `/v1/agendas/${target}/answer`, OWNER, {
       etag: read.etag,
       reply: { type: 'choice', choice: 'yes' },
     });
-    expect(answer.status).toBe(200);
+    expect([answer.status, answer.status === 200 ? '' : answer.body]).toEqual([200, '']);
     answered.push(target);
     // The old board: a form he filled in, a choice with a note beside it, a task he marked Done, raised by the lead and answered by him.
     const asks = rig.service();
@@ -205,7 +220,7 @@ describe('fy agenda all over the real routes', () => {
       signal: new AbortController().signal,
     });
     expect(page).toContain('6 open topics');
-    for (const at of [1, 2, 3, 4, 5, 6]) expect(page).toContain(`Topic ${at}`);
+    for (const title of TOPICS) expect(page).toContain(title);
     expect(page).not.toContain('Not mine');
     expect(page).not.toContain('Foreign question');
     expect(page).toContain(`${answered[0]}  [choice]  ANSWERED by him, your turn`);
@@ -224,7 +239,7 @@ describe('fy agenda all over the real routes', () => {
     expect(page).toMatch(/Pick the region .*he form answered: 1\. Which region: EU/u);
     expect(page).toMatch(/Keep the cache .*he chose "Keep"/u);
     expect(page).toMatch(/Do the cleanup .*he marked it done, or answered in his own words/u);
-    expect(page.indexOf('Pick the region')).toBeLessThan(page.indexOf('Topic 1'));
+    expect(page.indexOf('Pick the region')).toBeLessThan(page.indexOf('Release plan'));
   });
 
   test('an item made through the one door (the body `fy agenda add --file` sends) is on the page, and an answered one names the new way to finish it', async () => {
