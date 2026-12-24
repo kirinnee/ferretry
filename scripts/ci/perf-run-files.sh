@@ -24,6 +24,11 @@ set -euo pipefail
 # happens, and each file has a hard wall cap, FY_PERF_FILE_SECONDS (default 420, over the slowest real file; 0 = no cap): past
 # it scripts/test/stall-watch.ts kills the file's process tree saying `GROUP TIMEOUT: group <the file>`, the file fails (a synthetic
 # failed case, as any process that failed without naming a test) and the share goes on with the next file.
+# Both marker lines are ALSO appended to console.log: perf-tier.sh cuts one file's share of it between them, to say why a file that was
+# killed, and so is not re-run, failed.
+#
+# A FILE THAT WRITES GIGABYTES RUNS ON THE DISK. The files named in config/perf-disk.txt (FY_PERF_DISK_LIST) run with FY_TEST_TMP_BASE
+# unset, so their homes are under /tmp: CI's tmpfs is half the runner's memory and they fill it before they have measured anything.
 out_dir="${1:?output directory required}"
 shift
 [[ $# -ge 1 ]] || { echo "❌ usage: $0 <out-dir> <test-file>..." >&2 && exit 2; }
@@ -36,19 +41,30 @@ total=$#
 share="$(basename "${out_dir}")"
 file_seconds="${FY_PERF_FILE_SECONDS:-420}"
 [[ ${file_seconds} =~ ^[0-9]+$ ]] || { echo "❌ FY_PERF_FILE_SECONDS must be a whole number of seconds (0 = no cap)" >&2 && exit 2; }
+disk_list="${FY_PERF_DISK_LIST:-config/perf-disk.txt}"
+[[ -f ${disk_list} && -r ${disk_list} ]] || { echo "❌ ${disk_list} is not readable: it names the files that need a disk" >&2 && exit 2; }
 for file in "$@"; do
   one="${out_dir}/files/$(printf '%03d' "${index}")"
   mkdir -p "${one}"
   index=$((index + 1))
   code=0
-  echo "▶ perf ${share} file ${index}/${total}: ${file#./}"
+  echo "▶ perf ${share} file ${index}/${total}: ${file#./}" | tee -a "${out_dir}/console.log"
   started="$(date +%s)"
+  base="${FY_TEST_TMP_BASE:-}"
+  # 0 = listed, 1 = not listed; anything else is a list that could not be read, never "not listed".
+  listed=0
+  grep -qxF -- "${file#./}" "${disk_list}" || listed=$?
+  case "${listed}" in
+  0) base="" ;;
+  1) ;;
+  *) echo "❌ ${disk_list} could not be read (grep exit ${listed})" >&2 && exit 2 ;;
+  esac
   # FY_TEST_GROUP names the file in the kill message; the group cap IS the file cap (one process per file).
-  FY_TEST_GROUP="${file#./}" FY_TEST_GROUP_SECONDS="${file_seconds}" FY_TEST_FILE_SECONDS="${file_seconds}" \
+  FY_TEST_TMP_BASE="${base}" FY_TEST_GROUP="${file#./}" FY_TEST_GROUP_SECONDS="${file_seconds}" FY_TEST_FILE_SECONDS="${file_seconds}" \
     ./scripts/test/swept.sh bun scripts/test/stall-watch.ts "${FY_TEST_STALL_SECONDS:-300}" -- \
     bun test --config=bunfig.perf.toml --timeout 120000 --reporter=junit --reporter-outfile="${one}/junit.xml" "${file}" \
     >>"${out_dir}/console.log" 2>&1 || code=$?
-  echo "■ perf ${share} file ${index}/${total}: ${file#./} exit ${code} in $(($(date +%s) - started)) s"
+  echo "■ perf ${share} file ${index}/${total}: ${file#./} exit ${code} in $(($(date +%s) - started)) s" | tee -a "${out_dir}/console.log"
   # A killed file (stalled, or over its cap) says why NOW, in the job log: its last lines and the watcher's diagnosis.
   if [[ ${code} -eq 124 ]]; then
     echo "⏱ perf ${share}: ${file#./} was KILLED (stalled, or over FY_PERF_FILE_SECONDS=${file_seconds}); the end of its output:"

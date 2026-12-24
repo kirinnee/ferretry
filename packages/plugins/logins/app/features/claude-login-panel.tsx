@@ -69,6 +69,11 @@ export interface ClaudeLoginPanelProps {
   readonly copy?: ClipboardWriter;
   /** What one sign-in covers, and what to say once it is done. */
   readonly wording: LoginPanelWording;
+  /**
+   * The small form, for a card that already says whose sign-in this is (a chat's): no heading of its own on screen, what the
+   * sign-in covers comes last, and on a narrow card no picture between the link and the paste field.
+   */
+  readonly compact?: boolean;
   className?: string;
 }
 
@@ -110,6 +115,7 @@ export function ClaudeLoginPanel({
   install,
   copy = browserClipboardWriter(),
   wording,
+  compact = false,
   className,
 }: ClaudeLoginPanelProps) {
   // One line, masked like a password, never in React state or in the DOM's attributes: the shared secret field.
@@ -139,9 +145,9 @@ export function ClaudeLoginPanel({
       aria-labelledby={`claude-login-${loginId}`}
       data-claude-login={state}
       data-claude-login-identity={loginId}
-      className={cn('kt-panel overflow-hidden', className)}
+      className={cn(compact ? 'min-w-0' : 'kt-panel overflow-hidden', className)}
     >
-      <header className="border-b border-border bg-surface-2 px-panel py-3">
+      <header className={compact ? 'sr-only' : 'border-b border-border bg-surface-2 px-panel py-3'}>
         <div className="flex min-w-0 items-start gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-accent bg-accent-soft text-accent">
             <KeyRound size={20} aria-hidden="true" />
@@ -155,11 +161,13 @@ export function ClaudeLoginPanel({
         </div>
       </header>
 
-      <div className="space-y-4 p-panel">
-        <div className="flex items-start gap-2 rounded-panel border border-border bg-surface-2 px-panel py-2 text-ui leading-base text-muted">
-          <ShieldCheck size={17} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
-          <p className="m-0">{wording.coverage}</p>
-        </div>
+      <div className={compact ? 'space-y-3' : 'space-y-4 p-panel'}>
+        {compact ? null : (
+          <div className="flex items-start gap-2 rounded-panel border border-border bg-surface-2 px-panel py-2 text-ui leading-base text-muted">
+            <ShieldCheck size={17} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
+            <p className="m-0">{wording.coverage}</p>
+          </div>
+        )}
 
         {refusal === null || waitingForCode ? null : (
           <p
@@ -176,7 +184,7 @@ export function ClaudeLoginPanel({
         {state === 'idle' || state === 'starting' ? (
           // L299: the idle card is the page's idle layout (steps beside the how-to picture), so Start sits in one place on both.
           <div className="fy-sd-host" data-claude-login-start="">
-            <div className="fy-sd-layout">
+            <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
               <div className="fy-sd-steps space-y-3" data-sign-in-steps="">
                 <p className="m-0 text-ui leading-base text-muted">
                   Open the link, sign in, then bring the code Claude shows back here.
@@ -204,7 +212,7 @@ export function ClaudeLoginPanel({
         {flow?.state === 'awaiting-code' ? (
           <div className="fy-sd-host" data-claude-login-code="">
             <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
-              <div className="fy-sd-layout">
+              <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
                 <div className="fy-sd-steps space-y-4" data-sign-in-steps="">
                   <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
                     <p className="m-0 text-meta font-semibold text-accent">1 · Open this link anywhere</p>
@@ -304,6 +312,12 @@ export function ClaudeLoginPanel({
               </Button>
             </div>
           </div>
+        ) : null}
+
+        {compact && state !== 'complete' ? (
+          <p className="m-0 text-meta leading-base text-muted" data-sign-in-coverage="">
+            {wording.coverage}
+          </p>
         ) : null}
       </div>
     </section>

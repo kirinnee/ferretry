@@ -36,6 +36,7 @@ import { useListScope } from './use-list-scope.ts';
 import { useNeedsYou } from './use-needs-you.ts';
 import { ferretOfRoute } from '../header/header-paths.ts';
 import { useListDaemon } from './use-list-daemon.ts';
+import { useListOffline } from './list-offline.tsx';
 import { useListFreeze, useSettledRows } from './settled-rows.ts';
 import { useListExtras } from './use-list-extras.ts';
 import { useListPlace } from './use-list-place.ts';
@@ -122,6 +123,7 @@ export function FerretListBody({
   // The phone's page list keeps its place (`use-list-place.ts`): the scroll box is a state because it is not drawn until the list is read.
   const [listBox, setListBox] = useState<HTMLDivElement | null>(null);
   useListPlace(listBox, daemon, useDeviceViewport() === 'phone');
+  const offline = useListOffline(daemon, read.kind === 'loading' && !locked);
   if (daemon === undefined) return null;
   const onNavigate = router === null ? undefined : (to: string) => router.navigate(to);
   const navigation = onNavigate === undefined ? {} : { onNavigate };
@@ -136,7 +138,8 @@ export function FerretListBody({
       </button>
     </div>
   );
-  if (read.kind === 'loading') return locked ? lockedLine : <Loading kind="page" compact label="Reading ferrets…" />;
+  if (read.kind === 'loading')
+    return locked ? lockedLine : (offline ?? <Loading kind="page" compact label="Reading ferrets…" />);
   if (read.kind === 'failed' && locked) return lockedLine;
   if (read.kind === 'failed')
     return (

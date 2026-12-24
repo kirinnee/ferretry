@@ -10,8 +10,8 @@
  * Three rules the daemon side already enforces and this must not undo:
  *   - unknown is not zero. A wrapper with no usage record renders an explicit
  *     "quota —", never a confident "0%".
- *   - an auth failure is not a quota. `authOk === false` means the wrapper
- *     needs logging in, which is a different problem and says so.
+ *   - an auth failure is not a quota. `authOk === false` means the login
+ *     needs a person (a sign-in, or its key), which is a different problem and says so.
  *   - AT LIMIT is not merely "100%". It is the state that stops work, so it
  *     takes the one piece of real colour and weight in this component.
  *
@@ -99,7 +99,7 @@ export function quotaChip(quota: Quota | null | undefined, minPercent: number): 
       weeklyPercent: undefined,
       weeklyResetAt: undefined,
     };
-  // At limit or signed out with no figure reaching it: the readout's own sentence ("at limit", "quota auth!") stands alone.
+  // At limit or signed out with no figure reaching it: the readout's own sentence ("at limit", "login needs you") stands alone.
   const fiveWins = five >= week;
   return {
     ...quota,
@@ -155,9 +155,9 @@ export function QuotaReadout({
     return (
       <span
         className={cn('mono shrink-0 text-warn', className)}
-        title="this wrapper is not logged in — the fleet reports no usage. Sign its login in under Settings › Machines › Sign-ins."
+        title="Usage is not known: this login needs you. Open it under Settings › Machines › Logins."
       >
-        quota auth!
+        login needs you
       </span>
     );
   }

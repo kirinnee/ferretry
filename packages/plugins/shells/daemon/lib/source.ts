@@ -56,6 +56,16 @@ export function parseFlakeMetadataSource(
   return ok({ url: doc.url, rev, ...(narHash === undefined ? {} : { narHash }) });
 }
 
+/** The revision `nix flake metadata --json` locked, whatever the address looks like (the default `nixpkgs` is a tarball whose address names none). */
+export function lockedRevOf(text: string): string | undefined {
+  try {
+    const rev = (JSON.parse(text) as { locked?: { rev?: unknown } } | null)?.locked?.rev;
+    return typeof rev === 'string' && /^[0-9a-f]{40}$/u.test(rev) ? rev : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseFlakeMetadata(text: string, prefetchedHash?: unknown): Result<FlakeFacts, string> {
   const source = parseFlakeMetadataSource(text);
   if (!source.ok) return source;
