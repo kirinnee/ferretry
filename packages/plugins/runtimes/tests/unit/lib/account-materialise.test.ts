@@ -766,6 +766,19 @@ describe('materialiseFleet', () => {
     should(wrapperOf(result, 'claude-default')).containEql(reason);
   });
 
+  it('should refuse, never fall back to a plain command, for the harness whose tool could not be looked for', () => {
+    // Act
+    const result = plan(modelOf(), { notLookedFor: ['claude'] });
+
+    // Assert: the sentence in the row and in the wrapper; the other harness still launches.
+    const reason = 'Ferretry could not look for Claude Code on this machine; it looks again by itself';
+    should(result.manifest.accounts[0]).match({ available: false, unavailableReason: reason });
+    should(result.manifest.accounts[1]).match({ available: true, unavailableReason: null });
+    should(wrapperOf(result, 'claude-default'))
+      .containEql(`echo 'ferretry: claude-default cannot start: ${reason}' >&2\nexit 1`)
+      .and.not.containEql('exec claude');
+  });
+
   it('should have each wrapper exec the harness path the caller resolved, per harness', () => {
     // Arrange
     const model = modelOf();
