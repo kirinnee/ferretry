@@ -122,3 +122,22 @@
   font-size: var(--text-sm, 13px);
   min-height: 44px;
 }
+/* The computer's card (computer-card.tsx): its button comes and goes with what the file says, and its foot keeps its height. */
+.fy-setting-card[data-setting-place='computer'] .fy-setting-foot {
+  min-height: 44px;
+}
+.fy-setting-text summary {
+  align-content: center;
+  color: var(--fy-accent);
+  cursor: pointer;
+  font-size: var(--text-sm, 13px);
+  min-height: 44px;
+}
+.fy-setting-text p {
+  font-size: var(--text-sm, 13px);
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

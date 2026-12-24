@@ -6,6 +6,9 @@
  * Every word on it is this app's own (the declared setting's title, values and note): what the ferret wrote is only looked
  * up (`card-lines.ts`), never drawn. It starts nothing by itself — not when it is drawn, not after a reload, not on a second
  * device. An older card for the same setting, and one from long ago, is one line until it is opened again.
+ *
+ * A setting of the COMPUTER is another card (`computer-card.tsx`): the ferret's command changed it already, and its card says
+ * what is so now and puts it back.
  */
 import { SettingSwitch, useSettingsHere } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
@@ -36,6 +39,7 @@ import {
   putBack,
   shown,
 } from './card-lines.ts';
+import { ComputerSettingCards } from './computer-card.tsx';
 import { keptChanges, type KeptChanges } from './kept-changes.ts';
 import { isSuperseded, noteCard, subscribeToCards } from './newest-card.ts';
 
@@ -49,25 +53,38 @@ export function RowSettingCard({ entry }: { readonly entry: TranscriptEntry }) {
   const place = useRowSlotPlace();
   const commands = useMemo(() => rowFyCommands(entry).filter(command => command.words[0] === 'setting'), [entry]);
   if (place === null || commands.length === 0) return null;
-  return <SettingRequestCard commands={commands} saidAt={entry.at} {...place} />;
+  return <SettingRequestCard commands={commands} entry={entry} saidAt={entry.at} {...place} />;
 }
 
 /** What the commands ask for, as this app knows it on this machine; nothing when that is no setting at all. */
 function SettingRequestCard({
   commands,
+  entry,
   saidAt,
   daemon,
   ferret,
 }: {
   readonly commands: readonly ConversationRowFyCommand[];
+  readonly entry: TranscriptEntry;
   readonly saidAt: number | undefined;
   readonly daemon: string;
   readonly ferret: string;
 }) {
-  const asked = askedSettings(commands, useSettingsHere(daemon), ferret);
-  if (asked.length === 0) return null;
+  const settings = useSettingsHere(daemon);
+  const asked = askedSettings(
+    commands,
+    settings.filter(here => here.decl.where === 'device'),
+    ferret,
+  );
+  const computer = <ComputerSettingCards entry={entry} settings={settings} />;
+  if (asked.length === 0) return computer;
   const began = commands.map(command => Date.parse(command.ts ?? '')).find(Number.isFinite);
-  return <SettingCard asked={asked} at={began ?? saidAt ?? 0} ferret={ferret} />;
+  return (
+    <>
+      <SettingCard asked={asked} at={began ?? saidAt ?? 0} ferret={ferret} />
+      {computer}
+    </>
+  );
 }
 
 /** Draws again when any of these settings changes, here or in another tab, or when the record does. */
