@@ -23,7 +23,7 @@ const KEY = `made-up-key-${crypto.randomUUID()}`;
 const NSLEEP = Number(process.env.UT_NSLEEP ?? '8');
 
 // ---------------- the made-up model server
-type Req = { rules?: string; tools?: number; tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
+type Req = { model?: string; rules?: string; tools?: number; tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
 const reqs: Req[] = [];
 const flatText = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
 const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
@@ -60,7 +60,7 @@ const server = Bun.serve({
     else if (/SHELLCHK/.test(prompt)) { kind = 'SHELLCHK'; if (k === 0) command = 'echo "PATHFULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; echo "SHELLCHK program=$(command -v hello || echo MISSING) fy=$(command -v fy || echo MISSING) PATH-FULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; timeout 30 fy signal done "shell check ok" >> ' + process.env.UT_ROOT + '/marker-shell 2>&1; echo "SIGNAL-EXIT=$?" >> ' + process.env.UT_ROOT + '/marker-shell'; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
     if (stream && (body.tools?.length ?? 0) > 0 && !nested) { bodies.push({ at: Date.now(), prompt, text }); if (bodies.length > 120) bodies.shift(); }
-    reqs.push({ at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
+    reqs.push({ model: String(body.model ?? ''), at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
@@ -724,7 +724,7 @@ if (ROWS.includes('h4635')) {
     for (const [n, l] of [['changed', ch], ['added', ad], ['removed', rm]] as const) if (l.length > 0) out(`     ${n}: ${l.slice(0, 14).join(' | ').slice(0, 900)}${l.length > 14 ? ' …(+' + (l.length - 14) + ')' : ''}`);
   };
   const whichL = (id: string): string => String(envOfFerret(id)?.ANTHROPIC_BASE_URL ?? 'no process').replace(/^.*\//, '');
-  const mkL = (id: string, preset = 'custom-gateway'): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--preset', preset, '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}/x-${id}`]); return `login ${id} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)}`; };
+  const mkL = (id: string, preset = 'custom-gateway'): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--preset', preset, '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}/x-${id}`, '--env', `ANTHROPIC_MODEL=model-of-${id}`]); return `login ${id} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)}`; };
   for (const id of ['cc-a', 'cc-b', 'cc-c', 'cc-d']) out('  ' + mkL(id)); out('  ' + mkL('cc-x', 'litellm'));
   await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
   out('  login cc-c disabled (an unusable target): ' + (fy(TREE, ['login', 'disable', 'cc-c', '--yes']).code));
@@ -790,6 +790,7 @@ if (ROWS.includes('h4635')) {
     for (let i = 0; i < 40 && !(await waitReply(F1, 'MK-F1', 1)); i++) await sleep(3000);
     out('  ' + send(F1, 'MK-F1b after the move')); out(`  F1 answers the next message on the old login: ${await waitReply(F1, 'MK-F1b', 70)}`);
     const rs1 = fy(TREE, ['restart', F1]); out(`  Restart CLI F1 -> ${rs1.code}: ${(rs1.out + rs1.err).replace(/\s+/g, ' ').slice(0, 200)}`); await sleep(22000);
+    out(`  MODEL F1 asked for BEFORE the move (MK-F1 turn): ${[...new Set(reqs.filter(r => /MK-F1\b/.test(r.prompt) || /MK-F1b/.test(r.prompt)).map(r => r.model))].join(',') || '?'}; AFTER Restart CLI (MK-F1c): ${[...new Set(reqs.filter(r => /MK-F1c/.test(r.prompt)).map(r => r.model))].join(',') || '?'}; F3 (rb1 on cc-b, never touched) asked for ${[...new Set(reqs.filter(r => /MK-F3/.test(r.prompt)).map(r => r.model))].join(',') || '?'}`);
     out(`  F1 after Restart CLI: login ${whichL(F1)} (x-cc-b = comes back on the new login); ${send(F1, 'MK-F1c after restart')}; answers ${await waitReply(F1, 'MK-F1c', 70)}`);
     const rs2 = fy(TREE, ['restart', F2]); out(`  Restart CLI F2 (its runtime ra2 was removed) -> ${rs2.code}: ${(rs2.out + rs2.err).replace(/\s+/g, ' ').slice(0, 260)}`);
     out(`  F2 still running: ${(await record(F2)).state}; F3 untouched, answers: ${send(F3, 'MK-F3b')} ${await waitReply(F3, 'MK-F3b', 60)}`);
