@@ -67,6 +67,8 @@ type SharedPort = Pick<SharedController, 'list' | 'browse' | 'unlock' | 'openIte
   Partial<Pick<SharedController, 'removeSavedCopy' | 'closeItem'>>;
 
 const GUTTER_CLASS = 'px-4 sm:px-5';
+const PHONE_MENU_ROOM_CLASS =
+  'max-[767.98px]:ps-[max(1rem,calc(var(--chat-menu-w,0px)+var(--pad-control-x)*0.8+var(--stroke-control)))] max-[767.98px]:min-h-[var(--chat-head-h,0px)]';
 const COLUMN_CLASS = 'w-full max-w-[680px]';
 
 export interface AddSkillsPageProps {
@@ -306,7 +308,10 @@ export function AddSkillsPage({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col" data-add-skills-page="">
-      <div className={`flex shrink-0 flex-wrap items-center gap-2 pt-2 ${GUTTER_CLASS}`}>
+      {/* On a phone the menu button hangs over the start of this first row (the frame's `--chat-menu-w`, `--chat-head-h`):
+          the row leaves room for it (the Back button is pulled out by its own padding, so the room adds that back). Wider than a phone
+          nothing changes. */}
+      <div className={`flex shrink-0 flex-wrap items-center gap-2 pt-2 ${GUTTER_CLASS} ${PHONE_MENU_ROOM_CLASS}`}>
         <Button
           type="button"
           size="sm"
