@@ -74,6 +74,8 @@ export interface LeftLine {
   readonly since: string;
   readonly waitingFor: QueueWaitingFor;
   readonly parent?: FerretId;
+  /** The money door held it when it left (memory only, never stored): the notices to its lead then name the money check, not the memory. */
+  readonly money?: true;
 }
 
 /**
@@ -226,13 +228,14 @@ export class StartLine {
     const at = this.order.findIndex(each => each.id === ferret);
     if (at < 0) return undefined;
     const left = this.order.splice(at, 1)[0] as Waiting;
-    this.moneyWait.delete(ferret);
+    const money = this.moneyWait.delete(ferret);
     this.ports.show(ferret, undefined);
     this.reshowFrom(at);
     return {
       since: left.since,
       waitingFor: left.waitingFor,
       ...(left.parent === undefined ? {} : { parent: left.parent }),
+      ...(money ? { money: true as const } : {}),
     };
   }
 

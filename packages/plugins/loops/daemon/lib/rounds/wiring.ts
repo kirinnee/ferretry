@@ -171,7 +171,7 @@ export function buildRounds(input: {
   });
   // The bound lets go of a hung step after 15 s but cannot stop it: a new one starts only when the last one has ended, so a send that never
   // answers adds nothing every tick.
-  const itemsOnce = oneAtATime();
+  const itemsOnce = oneAtATime({ nowMs: () => kernel.clock.nowMs(), warn: what => warn(what, {}) });
   kernel.jobs.add({
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },

@@ -9,6 +9,7 @@ import {
   moneyScopeLabel,
   moneyDayRecovery,
   moneyStopSentence,
+  moneyLeadEndedSentence,
   MONEY_CHANGE_USUAL,
 } from '../../../contract/money-words.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
@@ -151,7 +152,9 @@ export function MoneyCard({
                 ? sentWords(press.words, held.words)
                 : next === 'started'
                   ? 'Sent. The rounds go on.'
-                  : 'Sent. The lead starts the rounds again.',
+                  : run.lead?.ended === true
+                    ? `Sent. ${moneyLeadEndedSentence(run.lead.name)}`
+                    : 'Sent. The lead starts the rounds again.',
           },
         });
       } else if (choice === 'detach') {
@@ -373,7 +376,7 @@ function MoneyBody({
         const scope = run.money?.refusal?.scope ?? value.scope;
         if (go)
           meanings.add(
-            `${half ? 'Start the rounds again' : 'Go on'}: ${run.continuation?.kind === 'hold' ? 'the lead starts the rounds again.' : 'the rounds start again.'}`,
+            `${half ? 'Start the rounds again' : 'Go on'}: ${run.continuation?.kind === 'hold' ? (run.lead?.ended === true ? `the lead ${run.lead.name} has ended. Write to it: your message starts it again.` : 'the lead starts the rounds again.') : 'the rounds start again.'}`,
           );
         if (change) {
           meanings.add('New spec: the task waits until a new spec is approved.');
@@ -457,6 +460,11 @@ function MoneyBody({
                       : run.sentence}
                   </p>
                 )}
+                {run.lead?.ended === true && run.continuation?.kind === 'hold' ? (
+                  <p className="fy-ask-card__line" data-money-lead-ended={run.lead.id}>
+                    {moneyLeadEndedSentence(run.lead.name)}
+                  </p>
+                ) : null}
                 {run.recovery === 'day' ? (
                   <p className="fy-ask-card__line">
                     {moneyDayRecovery(run.money?.refusal?.laterAtMs ?? value.resetsAtMs)}

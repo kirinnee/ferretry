@@ -178,7 +178,9 @@ test('d2: Ferrets never answers about 12 members: all twelve are asked side by s
 
 test('g6: a step that hangs is not started again while it still runs; when it has ended, the next one runs', async () => {
   const { oneAtATime } = await import('../../daemon/lib/bounded.ts');
-  const once = oneAtATime();
+  let clock = 0;
+  const warned: string[] = [];
+  const once = oneAtATime({ nowMs: () => clock, warn: what => warned.push(what) });
   let started = 0;
   let release = () => {};
   const hang = once(async () => {
@@ -189,8 +191,30 @@ test('g6: a step that hangs is not started again while it still runs; when it ha
   });
   expect(await once(async () => (started += 1))).toBeUndefined();
   expect(started).toBe(1);
+  expect(warned).toHaveLength(1);
   release();
   await hang;
+  await once(async () => (started += 1));
+  expect(started).toBe(2);
+});
+
+test('k2: a step that NEVER answers shuts the door for five minutes at most, and says so each minute; then a new one runs', async () => {
+  const { oneAtATime } = await import('../../daemon/lib/bounded.ts');
+  let clock = 0;
+  const warned: string[] = [];
+  const once = oneAtATime({ nowMs: () => clock, warn: what => warned.push(what) });
+  let started = 0;
+  void once(async () => {
+    started += 1;
+    await new Promise<void>(() => {});
+  });
+  for (let minute = 1; minute <= 4; minute += 1) {
+    clock = minute * 60_000;
+    expect(await once(async () => (started += 1))).toBeUndefined();
+  }
+  expect(started).toBe(1);
+  expect(warned.length).toBeGreaterThanOrEqual(4);
+  clock = 5 * 60_000;
   await once(async () => (started += 1));
   expect(started).toBe(2);
 });

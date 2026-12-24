@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { moneyWorld } from '../support/money-world.ts';
+import { moneyLeadEndedSentence } from '../../contract/money-words.ts';
 import { moneyRecovery } from '../../daemon/lib/rounds/money-recovery.ts';
 import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, effectiveLimits } from '../../contract/index.ts';
 
@@ -243,4 +244,21 @@ test('R19: an unreadable spend is told in words, and a day limit names its owner
   expect(day?.recovery).toBe('day');
   expect(day?.sentence).toContain('$4.00');
   expect(day?.sentence).toContain('$3.00');
+});
+
+test('W-2: the recovery says whether the lead has ended, so the card can say who to write to instead of "the lead starts the rounds again"', async () => {
+  const w = await world();
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.lead).toBeUndefined();
+  const record = { id: w.run.lead, name: 'Invented lead', state: 'working' } as never;
+  w.records.set(w.run.lead, record);
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.lead).toEqual({
+    id: w.run.lead,
+    name: 'Invented lead',
+    ended: false,
+  });
+  w.records.set(w.run.lead, { ...(record as object), state: 'stopped' } as never);
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.lead).toMatchObject({ ended: true });
+  expect(moneyLeadEndedSentence('Invented lead')).toBe(
+    'The lead Invented lead has ended. Write to it: your message starts it again.',
+  );
 });

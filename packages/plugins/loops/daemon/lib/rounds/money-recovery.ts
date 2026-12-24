@@ -149,8 +149,16 @@ export function moneyRecovery(input: {
                   );
               }
             }
+            // The lead that holds the task: when it has ENDED, Loops' own message to it is never delivered (a message from Loops never
+            // starts a stopped ferret), so the card must say who to write to instead of promising that "the lead starts the rounds again".
+            const leadRecord = await input.ferrets.get(latest.lead as FerretId).catch(() => undefined);
+            const lead =
+              leadRecord === undefined
+                ? undefined
+                : { id: leadRecord.id as string, name: leadRecord.name, ended: leadRecord.state === 'stopped' };
             return {
               ...named,
+              ...(lead === undefined ? {} : { lead }),
               ...(recovery === 'count' ? { usedUsd: undefined, limitUsd: undefined } : {}),
               state,
               sentence,

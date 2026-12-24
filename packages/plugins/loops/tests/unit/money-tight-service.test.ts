@@ -115,6 +115,42 @@ test('d1: just under the limit with a living builder, a helper asked at the door
   expect(await w.store.stops()).toHaveLength(1);
 });
 
+test('k1: the 45 minutes belong to the SEAT: another seat’s first refusal begins its own wait', async () => {
+  const w = await moneyWorld();
+  await w.add('builder', 2.8);
+  const fresh = () =>
+    w.spends.set('builder', { ...(w.spends.get('builder') as object), readAtMs: w.r.fakes.now } as never);
+  expect((await w.money.check(w.run, true, 'seat-A')).kind).toBe('refuse');
+  // Nobody asks for 46 minutes (the reviewers read), then ANOTHER seat is due: it waits its own time, never an old one's.
+  w.r.fakes.advance(ROUND_TIMES.reviewMs + 60_000);
+  fresh();
+  expect((await w.money.check(w.run, true, 'seat-B')).kind).toBe('refuse');
+  expect(await w.store.stops()).toHaveLength(0);
+  w.r.fakes.advance(ROUND_TIMES.reviewMs + 1_000);
+  fresh();
+  expect((await w.money.check(w.run, true, 'seat-B')).kind).toBe('stop');
+  expect(await w.store.stops()).toHaveLength(1);
+});
+
+test('k6/g1: $2.50 with a living reviewer: refused at 0 and after the role time one stop and one item, in true words', async () => {
+  const w = await moneyWorld();
+  await w.add('builder', 2.4);
+  const builder = w.records.get('builder');
+  if (builder === undefined) throw new Error('no builder');
+  w.records.set('builder', { ...builder, state: 'stopped', stateAt: new Date(w.r.fakes.now).toISOString() } as never);
+  await w.add('reviewer', 0.1);
+  const fresh = () =>
+    w.spends.set('reviewer', { ...(w.spends.get('reviewer') as object), readAtMs: w.r.fakes.now } as never);
+  expect((await w.money.check(w.run, true, 'seat-2')).kind).toBe('refuse');
+  w.r.fakes.advance(ROUND_TIMES.reviewMs + 1_000);
+  fresh();
+  const last = await w.money.check(w.run, true, 'seat-2');
+  if (last.kind === 'allow') throw new Error('expected a stop');
+  expect(last.kind).toBe('stop');
+  expect(last.sentence).toBe('Used $2.50 of $3.00. The rest is kept for ferrets of this run that are still open.');
+  expect(await w.store.stops()).toHaveLength(1);
+});
+
 test('g2: a look with unknown spend does not reset the wait either: stopped after one role time all the same', async () => {
   const w = await moneyWorld();
   await w.add('builder', 2.8);

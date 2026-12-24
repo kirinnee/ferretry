@@ -13,15 +13,33 @@ export function bounded<T>(after: After, ms: number, what: string, work: () => P
 }
 
 /** Runs `work` only when the last run of it has ENDED: `bounded` lets go of a hung step but cannot stop it, so a new one each tick would pile up. */
-export function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T | undefined> {
-  let running = false;
+export function oneAtATime(options: {
+  readonly nowMs: () => number;
+  readonly warn: (what: string) => void;
+  /** After this long a hung one no longer shuts the door: a new one may start (at most one stuck copy per period). */
+  readonly stuckMs?: number;
+}): <T>(work: () => Promise<T>) => Promise<T | undefined> {
+  const stuckMs = options.stuckMs ?? 5 * 60_000;
+  let current: { readonly at: number } | undefined;
+  let warnedAt = Number.NEGATIVE_INFINITY;
   return async work => {
-    if (running) return undefined;
-    running = true;
+    const now = options.nowMs();
+    if (current !== undefined) {
+      if (now - current.at < stuckMs) {
+        if (now - warnedAt >= 60_000) {
+          warnedAt = now;
+          options.warn('the last run of this step has not ended yet; another was not started');
+        }
+        return undefined;
+      }
+      options.warn('the last run of this step hung for five minutes; a new one was started');
+    }
+    const mine = { at: now };
+    current = mine;
     try {
       return await work();
     } finally {
-      running = false;
+      if (current === mine) current = undefined;
     }
   };
 }

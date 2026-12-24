@@ -592,6 +592,39 @@ describe('a member the money door could not answer yet', () => {
     expect(f.shown.get('a')).not.toContain('money');
   });
 
+  test('the lead’s notice names the money check when the money door held the member last, never the memory', async () => {
+    const f = fixture(FILES());
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    await f.tick.run(signal);
+    f.state.stays.delete('a');
+    await f.tick.run(signal);
+    expect(f.told).toHaveLength(1);
+    expect(f.told[0]?.text).toContain('for the money check of its task');
+    expect(f.told[0]?.text).not.toContain('memory');
+  });
+
+  test('k4: a member the door held in THIS look keeps its words when the machine then holds; the next look that never reaches the door clears them', async () => {
+    const files = new Map<string, QueuedStart>([
+      ['a', doc('2026-12-22T10:00:00.000Z', 'lead')],
+      ['b', doc('2026-12-22T10:01:00.000Z', 'other')],
+    ]);
+    const f = fixture(files);
+    f.state.leads.set('other', 'alive');
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    f.state.during = () => {
+      f.state.hold = HELD;
+    };
+    await f.tick.run(signal);
+    expect(f.shown.get('a')).toContain('waiting for the money check');
+    f.state.during = undefined;
+    await f.tick.run(signal);
+    expect(f.shown.get('a')).not.toContain('money');
+  });
+
   test('the machine is read again after a stay, and an aborted look stops at once', async () => {
     const files = new Map<string, QueuedStart>([
       ['a', doc('2026-12-22T10:00:00.000Z', 'lead')],

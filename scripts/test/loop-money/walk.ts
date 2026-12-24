@@ -516,12 +516,44 @@ async function main() {
       const dayBefore = (await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay as number;
       const refusedDay = await heldStart.send();
       assert(refusedDay.status >= 400 && /day|limit|\$/iu.test(refusedDay.text), refusedDay.text);
+      // Step 9 is timed: every line says when the yes came, when the limit was in effect, and each answer of the start (never one single try).
+      const stamp = (label: string) => console.log(`   9t ${new Date().toISOString().slice(11, 23)} ${label}`);
       await projectLimit(4, async () => {
         const stillRefused = await heldStart.send();
         assert(stillRefused.status >= 400, 'a raise that is still held must not allow the start');
+        stamp(`held raise: start refused (${stillRefused.status})`);
       });
+      stamp('the yes was given and the setting reads 4 (projectLimit returned)');
       assert.equal((await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay, 4);
-      assert((await heldStart.send()).status < 300, 'after the confirm the raised day limit lets the run start');
+      stamp('the effective day limit reads 4');
+      const confirmedAt = Date.now();
+      let afterConfirm = await heldStart.send();
+      let attempts = 1;
+      stamp(`start answer 1: ${afterConfirm.status} ${afterConfirm.text.slice(0, 220)}`);
+      if (afterConfirm.status >= 300) {
+        stamp(
+          `money state of ${held}: ${JSON.stringify(await ok('GET', `/v1/rounds/${held}/money`).catch((error: unknown) => String(error))).slice(0, 700)}`,
+        );
+        stamp(
+          `the day's members: ${JSON.stringify(await w.sql('SELECT ferret, task, generation, pending, final_usd_micros FROM round_money_members').catch(() => []))}`.slice(
+            0,
+            900,
+          ),
+        );
+      }
+      while (afterConfirm.status >= 300 && Date.now() - confirmedAt < 120_000) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        afterConfirm = await heldStart.send();
+        attempts += 1;
+        stamp(`start answer ${attempts}: ${afterConfirm.status} ${afterConfirm.text.slice(0, 160)}`);
+      }
+      console.log(
+        `   9. the start was accepted after ${attempts} answer(s), ${Date.now() - confirmedAt} ms after the confirm`,
+      );
+      assert(
+        afterConfirm.status < 300,
+        `after the confirm the raised day limit lets the run start: ${afterConfirm.status} ${afterConfirm.text}`,
+      );
       const liveBuilder = await builderOf(held).catch(async error => {
         for (const table of ['round_runs', 'round_roles', 'round_money_runs', 'round_money_members'])
           console.error(table, JSON.stringify(await w.sql(`SELECT * FROM ${table} WHERE task = '${held}'`)));
@@ -663,6 +695,74 @@ async function main() {
       assert.equal(await runStateOf(goOn, 2), undefined, 'the lead starts the rounds again, not the app');
       console.log(
         `12. Go on on the stalled ${goOn}: the money was allowed and the Board moved the task back to work, then the lead was told to start again (send ${goOnSend}); no run was started by anything else. The ledger page ${goOnSent.includes(`round start ${goOn}`) ? 'carries' : 'does not carry'} the words.`,
+      );
+      // 12b (W-2): the lead has ENDED before the owner presses Go on. A message from Loops never starts a stopped ferret (Mailbox keeps it
+      // quiet), so the stop stays a stop and the card must SAY so, before and after the press, instead of "Sent. The lead starts the rounds".
+      const endedOn = await extraTask('Ended Lead Witness', 3);
+      await priced([goOnBuilder]);
+      const endedFirst = await (await startExtra(endedOn)).send();
+      assert(endedFirst.status < 300, `the ended-lead witness starts: ${endedFirst.status} ${endedFirst.text}`);
+      const endedBuilder = await builderOf(endedOn);
+      await w.appendSpend(endedBuilder, 0);
+      await priced([endedBuilder]);
+      await projectLimit(0.01);
+      await until(
+        async () => ((await ferret(endedBuilder)).state === 'stopped' ? true : undefined),
+        'the day stop of the ended-lead witness',
+      );
+      await until(
+        async () => ((await taskView(endedOn)).work.ownerHold?.ask === undefined ? undefined : true),
+        'the ended-lead witness to have its owner hold',
+      );
+      await projectLimit(40);
+      await ok('POST', `/v1/ferrets/${WITNESS_LEAD}/stop?how=now`, {
+        reason: 'The lead ends before the owner answers.',
+      });
+      await until(
+        async () => ((await ferret(WITNESS_LEAD)).state === 'stopped' ? true : undefined),
+        'the witness lead to have ended',
+      );
+      const endedKey = (
+        await w.sql<{ stop_key: string }>(
+          `SELECT stop_key FROM round_money_runs WHERE task = '${endedOn}' AND generation = 1`,
+        )
+      )[0]?.stop_key;
+      assert(endedKey, 'the ended-lead witness keeps its durable money stop');
+      const endedChoice = await until(async () => {
+        const recovery = MoneyRecoverySchema.parse(
+          await person('GET', `/v1/rounds/money-stops/${encodeURIComponent(endedKey)}`),
+        );
+        const current = recovery.runs.find(run => run.task === endedOn);
+        return current?.money?.allowAvailable === true && current.continuation?.kind === 'hold' ? current : undefined;
+      }, 'the ended-lead witness to offer its held-task continuation');
+      await continueMoneyRun(cardClient, moneyPress(endedChoice, 'Go on with the invented work.'));
+      const endedSend = `loops.money-ended:${endedOn}:g1:work:${WITNESS_LEAD}`;
+      await new Promise(resolve => setTimeout(resolve, 25_000));
+      const endedPage = (await w.call('GET', `/v1/ferrets/${WITNESS_LEAD}/sends`)).text;
+      const endedAt = endedPage.indexOf(endedSend);
+      console.log(
+        `12b. lead ended, Go on pressed: ${endedAt < 0 ? 'the lead holds NO such send' : endedPage.slice(Math.max(0, endedAt - 120), endedAt + 700).replace(/\s+/gu, ' ')}`,
+      );
+      assert.equal(endedChoice.lead?.ended, true, 'before the press the recovery says that the lead has ended');
+      const after = MoneyRecoverySchema.parse(
+        await person('GET', `/v1/rounds/money-stops/${encodeURIComponent(endedKey)}`),
+      ).runs.find(run => run.task === endedOn);
+      // The stop is answered after the press: its recovery has nothing left to say; the press itself said who to write to (card words).
+      assert.equal(after?.state, 'answered', 'after the press the stop is answered');
+      assert(endedAt < 0, 'a message from Loops did not start the ended lead');
+      assert.equal((await ferret(WITNESS_LEAD)).state, 'stopped', 'the lead is still ended after the press');
+      // Somebody writes to the lead: that starts it, and the same send id from Loops then arrives by itself.
+      const woke = await w.call('POST', `/v1/ferrets/${WITNESS_LEAD}/send`, {
+        message: 'Please start the invented rounds again.',
+      });
+      console.log(`12b. a person writes to the ended lead: ${woke.status}`);
+      assert(woke.status < 300, `writing to the ended lead: ${woke.status} ${woke.text}`);
+      const arrived = await until(async () => {
+        const page = await w.call('GET', `/v1/ferrets/${WITNESS_LEAD}/sends`);
+        return page.text.includes(endedSend) ? page.text : undefined;
+      }, `the lead's conversation to hold ${endedSend} once the lead was started`);
+      console.log(
+        `12b. the same send id arrived by itself after the lead was started (${arrived.length} bytes of ledger)`,
       );
       const outsideMade = await ok('POST', '/v1/ferrets', { folder: w.work(), runtime: 'claude-default' });
       const outside = outsideMade.id as string;

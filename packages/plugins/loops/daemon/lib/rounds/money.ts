@@ -1,7 +1,7 @@
 /** Money admission is a pure read of membership and Usage's figures. It never maintains a running total. */
 import type { EffectiveLimits, Limit } from '../../../contract/effective.ts';
 import type { LoopMoneyRefusal } from '@ferretry/core-ferrets/contract';
-import { moneyLimitSentence, moneyNearSentence } from '../../../contract/money-words.ts';
+import { moneyLimitSentence, moneyNearSentence, moneyOwnKeptSentence } from '../../../contract/money-words.ts';
 
 export const MONEY_UNKNOWN_GRACE_MS = 5 * 60_000;
 /** Opus 5.6: measured p95 $1.109472 per rolling minute, rounded up. Capped below for small limits. */
@@ -216,7 +216,10 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       refusal: tight.scope.endsWith('-day')
         ? { kind: 'later', scope: tight.scope, laterAtMs: day.endMs }
         : { kind: 'needs-yes', scope: tight.scope },
-      sentence: moneyNearSentence(tight.scope, tight.usedUsd, tight.limit.value),
+      sentence:
+        tight.usedUsd + Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, tight.limit.value / 10) < tight.limit.value
+          ? moneyOwnKeptSentence(tight.scope, tight.usedUsd, tight.limit.value)
+          : moneyNearSentence(tight.scope, tight.usedUsd, tight.limit.value),
     };
   // A limit that is FINAL (not even one reserve fits) is named before one that only other ferrets' reserves fill and that passes by
   // itself: otherwise the answer says "passes" for hours while the run's own limit is the real one.

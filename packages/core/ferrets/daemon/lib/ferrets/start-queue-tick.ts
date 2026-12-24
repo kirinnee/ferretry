@@ -53,6 +53,11 @@ export interface StartQueueTickPorts {
   readonly log: Pick<Log, 'warn'>;
 }
 
+/** What the member waited for, in the lead's words: the money check when the money door held it last, else what the stored entry says. */
+function waitedFor(left: LeftLine): string {
+  return left.money === true ? 'the money check of its task' : waitingForWords(left.waitingFor);
+}
+
 /** `6 min`, or `under a minute`. Pure. */
 function waitedWords(left: LeftLine, nowMs: number): string {
   const minutes = Math.max(0, Math.round((nowMs - Date.parse(left.since)) / 60_000));
@@ -61,17 +66,17 @@ function waitedWords(left: LeftLine, nowMs: number): string {
 
 /** `nova started after waiting 6 min for memory.` Pure. */
 export function startedNotice(name: string, left: LeftLine, nowMs: number): string {
-  return `${name} started after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}.`;
+  return `${name} started after waiting ${waitedWords(left, nowMs)} for ${waitedFor(left)}.`;
 }
 
 /** `nova could not start after waiting 6 min for memory: <why>. Do it yourself, or ask again.` Pure. */
 export function failedNotice(name: string, left: LeftLine, nowMs: number, reason: string): string {
-  return `${name} could not start after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}: ${reason}. Do it yourself, or ask again.`;
+  return `${name} could not start after waiting ${waitedWords(left, nowMs)} for ${waitedFor(left)}: ${reason}. Do it yourself, or ask again.`;
 }
 
 /** `nova never started: it was cancelled after waiting 6 min for memory.` Pure. */
 export function cancelledNotice(name: string, left: LeftLine, nowMs: number): string {
-  return `${name} never started: it was cancelled after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}. Do it yourself, or ask again.`;
+  return `${name} never started: it was cancelled after waiting ${waitedWords(left, nowMs)} for ${waitedFor(left)}. Do it yourself, or ask again.`;
 }
 
 /**
@@ -124,11 +129,13 @@ export class StartQueueTick {
     // never holds the others back. A member that stays costs NO CPU slot (the spacing it took is given back) and the door is asked once
     // per lead (one run) in a look: the other helpers of a lead that passed are skipped, so ten helpers of a slow Loops cost one answer.
     const passed = new Set<FerretId>();
+    // A member the door held in THIS look keeps its words: only a look that never reached the door says the computer is why it waits.
+    let stayed = false;
     for (const next of waiting) {
       if (signal.aborted) return;
       if (next.parent !== undefined && passed.has(next.parent)) continue;
       if (hold === undefined) {
-        this.ports.line.computerHolds();
+        if (!stayed) this.ports.line.computerHolds();
         return;
       }
       const spacing: { at: number | undefined; seen: number | undefined; looks: number } = {
@@ -138,7 +145,7 @@ export class StartQueueTick {
       };
       if (hold.holdStarts) {
         if (!this.cpuOnlyMayStart(hold, next.since)) {
-          this.ports.line.computerHolds();
+          if (!stayed) this.ports.line.computerHolds();
           return;
         }
         this.spaceCpuOnly();
@@ -148,6 +155,7 @@ export class StartQueueTick {
         return undefined;
       });
       if (done === 'stays') {
+        stayed = true;
         this.lastCpuOnlyAt = spacing.at;
         this.lastObservedAt = spacing.seen;
         this.cpuOnlyLooks = spacing.looks;

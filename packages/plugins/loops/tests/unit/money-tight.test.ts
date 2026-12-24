@@ -132,7 +132,7 @@ describe('g1: this run’s own members that hold a reserve fill the limit too', 
     expect(later.kind).toBe('stop');
     if (later.kind !== 'stop') throw new Error('expected a stop');
     expect(later.onlyThisRun).toBe(true);
-    expect(later.sentence).toBe('Used $2.50 of $3.00. Too little is left to start the next ferret.');
+    expect(later.sentence).toBe('Used $2.50 of $3.00. The rest is kept for ferrets of this run that are still open.');
   });
 
   test('the reserves of ANOTHER run never start the wait and never make a stop: the start passes', () => {

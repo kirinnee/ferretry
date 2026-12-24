@@ -89,6 +89,8 @@ const READ_BOUND_MS = 5_000;
 
 /** How long one step may hold the money lane while it does not answer. */
 const LANE_HOLD_MS = 15_000;
+/** How long one settlement may hang before a new one of the same key is let in. */
+const SETTLEMENT_STUCK_MS = 5 * 60_000;
 
 export class MoneyService implements RoundMoney {
   #tail: Promise<unknown> = Promise.resolve();
@@ -97,9 +99,10 @@ export class MoneyService implements RoundMoney {
   readonly #lastClosingObservation = new Map<string, number>();
   readonly #inFlight = new Set<string>();
   readonly #foreignTold = new Set<string>();
-  readonly #settlements = new Map<string, { work: Promise<void>; warnedAt: number }>();
+  readonly #settlements = new Map<string, { work: Promise<void>; warnedAt: number; startedAt: number }>();
   /** When a run first waited for a living member just under a limit (`MONEY_LIVE_WAIT_MS`). */
-  readonly #tightSince = new Map<string, number>();
+  /** When the wait just under a limit began, and for WHICH seat: another seat's first refusal begins its own 45 minutes. */
+  readonly #tightSince = new Map<string, { readonly seat: string | undefined; readonly since: number }>();
   readonly #source;
   #seeded = false;
   #repairBatch: readonly Promise<void>[] = [];
@@ -214,7 +217,7 @@ export class MoneyService implements RoundMoney {
           : (await this.members(null, [run])).find(
               member => member.unlaunched && member.intent === intent && same(member, run),
             );
-      return await this.checkLocked(run, start, undefined, pending?.id, true, undefined, start);
+      return await this.checkLocked(run, start, undefined, pending?.id, true, undefined, start, intent);
     });
   }
 
@@ -387,6 +390,7 @@ export class MoneyService implements RoundMoney {
     persistStop = true,
     provided?: MoneyReading,
     settleTight = false,
+    seat?: string,
   ): Promise<MoneyDecision> {
     const saved = await this.deps.store.run(run.task, run.generation);
     if (saved?.stopKey !== null && saved?.stopKey !== undefined) {
@@ -456,8 +460,9 @@ export class MoneyService implements RoundMoney {
     // gave its verdict has no time limit, a helper none at all, and what is used never falls). Then it is the same stop. In memory only:
     // a restart starts the wait again, never cuts it short.
     if (decision.kind === 'refuse' && decision.tightWaits === true) {
-      const since = this.#tightSince.get(key) ?? now;
-      this.#tightSince.set(key, since);
+      const held = this.#tightSince.get(key);
+      const since = held !== undefined && held.seat === seat ? held.since : now;
+      this.#tightSince.set(key, { seat, since });
       if (now - since >= MONEY_LIVE_WAIT_MS) decision = ask(true);
     } else if (settleTight && (decision.kind === 'allow' || decision.unknown !== true)) this.#tightSince.delete(key);
     const missing = decision.kind !== 'allow' && decision.observeUnknown === true;
@@ -909,14 +914,18 @@ export class MoneyService implements RoundMoney {
     work: () => Promise<void>,
   ): Promise<void> {
     const pending = this.#settlements.get(key);
-    if (pending !== undefined) {
+    if (pending !== undefined && this.deps.nowMs() - pending.startedAt < SETTLEMENT_STUCK_MS) {
       if (this.deps.nowMs() - pending.warnedAt >= 60_000) {
         pending.warnedAt = this.deps.nowMs();
         this.deps.warn('a money settlement is still running; another was not started', detail);
       }
       return;
     }
-    const held = { work: Promise.resolve().then(work), warnedAt: this.deps.nowMs() };
+    // One that has hung for five minutes no longer shuts this settlement: a new one starts (at most one stuck copy per five minutes), and
+    // the old one's late end never clears the new one's mark.
+    if (pending !== undefined)
+      this.deps.warn('a money settlement hung for five minutes; a new one was started', detail);
+    const held = { work: Promise.resolve().then(work), warnedAt: this.deps.nowMs(), startedAt: this.deps.nowMs() };
     this.#settlements.set(key, held);
     const clear = () => {
       if (this.#settlements.get(key) === held) this.#settlements.delete(key);

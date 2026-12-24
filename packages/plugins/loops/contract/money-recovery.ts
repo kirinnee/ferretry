@@ -23,6 +23,8 @@ export const MoneyRecoveryRunSchema = z.strictObject({
   continuation: MoneyContinuationSchema.optional(),
   hold: z.strictObject({ ask: z.string() }).optional(),
   canChangeTask: z.boolean().optional(),
+  /** The lead that holds the task, when it has ENDED: a message from Loops never starts a stopped ferret, so only a person writing to it does. */
+  lead: z.strictObject({ id: z.string(), name: z.string(), ended: z.boolean() }).optional(),
   members: z.array(z.strictObject({ id: z.string(), name: z.string() })),
 });
 export type MoneyRecoveryRun = z.infer<typeof MoneyRecoveryRunSchema>;

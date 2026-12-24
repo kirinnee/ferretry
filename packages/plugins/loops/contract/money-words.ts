@@ -64,6 +64,15 @@ export function moneyStopSentence(
   return passes === true ? moneyKeptSentence(scope, usedUsd, limitUsd) : moneyNearSentence(scope, usedUsd, limitUsd);
 }
 
+/** A stop made while only this run's OWN open members fill the limit (one reserve would still fit): it never says "too little". */
+export function moneyOwnKeptSentence(
+  scope: 'run' | 'task-day' | 'project-day' | 'machine-day',
+  usedUsd: number,
+  limitUsd: number,
+): string {
+  return `${scope === 'run' ? 'Used' : `${moneyNearWho(scope)} used`} $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}. The rest is kept for ferrets of this run that are still open.`;
+}
+
 /** Below the limit, with room for one more ferret, but money kept for other ferrets' late spend fills it: that is all it says. */
 export function moneyKeptSentence(
   scope: 'run' | 'task-day' | 'project-day' | 'machine-day',
@@ -72,6 +81,10 @@ export function moneyKeptSentence(
 ): string {
   return `${scope === 'run' ? 'Used' : `${moneyNearWho(scope)} used`} $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}. The rest is kept for other ferrets that may still spend.`;
 }
+
+/** The lead has ended: a message from Loops never starts a stopped ferret, so only a person writing to it does. Said before and after the press. */
+export const moneyLeadEndedSentence = (name: string): string =>
+  `The lead ${name} has ended. Write to it: your message starts it again.`;
 
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 
