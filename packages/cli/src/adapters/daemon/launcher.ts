@@ -20,11 +20,14 @@ export interface LaunchPorts {
   /** Whether a path is an executable file — the fact `resolveDaemonBinaryPath` judges a pinned daemon by. */
   readonly executable: (path: string) => boolean;
   readonly which: (name: string) => string | null;
-  /** Starts a process detached from this one, its output discarded. */
+  /**
+   * Starts a process detached from this one, its output discarded. It may hand back how the process ended (`exited`: its exit
+   * code), so a daemon that stops at once (it refused its home: exit 78) is told to the person instead of waited for.
+   */
   readonly spawnDetached: (
     command: readonly string[],
     environment: Readonly<Record<string, string | undefined>>,
-  ) => void;
+  ) => void | { readonly exited: Promise<number | null> };
   readonly probe: () => Promise<Probe>;
   readonly sleep: (milliseconds: number) => Promise<void>;
   readonly nowMs: () => number;
@@ -68,13 +71,31 @@ export async function launchDaemon(ports: LaunchPorts): Promise<LaunchResult> {
       started: false,
       why: `cannot find ${DAEMON_BINARY} beside this program or on PATH; install it, or start it yourself`,
     };
-  ports.spawnDetached([binary], ports.environment);
+  // A fake that returns nothing is fine: only a process handle has an end to watch.
+  const child = ports.spawnDetached([binary], ports.environment) as
+    | { readonly exited: Promise<number | null> }
+    | undefined;
+  const ended: { code: number | null | undefined } = { code: undefined };
+  void child?.exited.then(
+    code => {
+      ended.code = code;
+    },
+    () => undefined,
+  );
   const until = ports.nowMs() + WAIT_MS;
   let last: Probe = await ports.probe();
-  while (last.state === 'down' && ports.nowMs() < until) {
+  // Only a non-zero end is a refusal: a daemon may hand its work to a child and end with 0 while it starts.
+  const failedAtOnce = (): boolean => typeof ended.code === 'number' && ended.code !== 0;
+  while (last.state === 'down' && ports.nowMs() < until && !failedAtOnce()) {
     await ports.sleep(LOOK_MS);
     last = await ports.probe();
   }
+  // The daemon is gone and nothing answers: it refused to start (exit 78 is its refusal of a home). Its own sentence is in its log.
+  if (last.state === 'down' && failedAtOnce())
+    return {
+      started: false,
+      why: `${DAEMON_BINARY} stopped at once (exit ${String(ended.code)}${ended.code === 78 ? ': it refused to start' : ''}); its own words are in the log under the home's logs/`,
+    };
   return last.state === 'up'
     ? { started: true, baseUrl: last.baseUrl }
     : {

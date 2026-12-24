@@ -25,7 +25,7 @@ describe('runSignIn', () => {
   it('should show the page, take the pasted code and finish signed in', async () => {
     // Arrange
     const world = fakeWorld({
-      answers: ['  the-code  '],
+      hidden: ['  the-code  '],
       gateway: {
         startSignIn: () => flow(),
         signInStatus: queue([awaitingCode(), awaitingCode(), complete()]),
@@ -39,7 +39,7 @@ describe('runSignIn', () => {
     // Assert
     should(signedIn).be.true();
     should(world.gateway.called('submitSignInCode')[0]?.args).eql(['flow-1', 'the-code']);
-    should(world.prompt.questions).eql(['Paste the code the page shows:']);
+    should(world.hiddenQuestions).eql(['Paste the code the page shows (it is not shown here): ']);
     should(world.out.text('report')).equal(`Open this page and sign in:\n  ${URL}`);
     should(world.out.text('success')).equal('Signed in. claude-you is ready to use.');
     should(world.slept.every(ms => ms === SIGN_IN_POLL_MS)).be.true();
@@ -48,7 +48,7 @@ describe('runSignIn', () => {
   it('should say it picked up a sign-in already running, and how to start over instead', async () => {
     // Arrange — a sign-in the browser started; this terminal lands on the same one.
     const world = fakeWorld({
-      answers: ['the-code'],
+      hidden: ['the-code'],
       gateway: {
         startSignIn: () => awaitingCode({ resumed: true }),
         submitSignInCode: () => ({ outcome: 'accepted', flow: complete() }),
@@ -79,7 +79,7 @@ describe('runSignIn', () => {
 
   it('should ask again when the code was not accepted', async () => {
     const world = fakeWorld({
-      answers: ['bad', 'good'],
+      hidden: ['bad', 'good'],
       gateway: {
         startSignIn: () => awaitingCode(),
         submitSignInCode: queue([
@@ -89,13 +89,13 @@ describe('runSignIn', () => {
       },
     });
     should(await runSignIn(world.deps, 'claude-you')).be.true();
-    should(world.prompt.questions).have.length(2);
+    should(world.hiddenQuestions).have.length(2);
     should(world.out.text('warn')).match(/not accepted/);
   });
 
   it('should keep waiting when nobody can say whether the code arrived', async () => {
     const world = fakeWorld({
-      answers: ['code'],
+      hidden: ['code'],
       gateway: {
         startSignIn: () => awaitingCode(),
         submitSignInCode: () => ({ outcome: 'unconfirmed', reason: 'The sign-in may have ended.' }),
@@ -108,7 +108,7 @@ describe('runSignIn', () => {
 
   it('should stop and exit non-zero when the code is refused or empty', async () => {
     const refused = fakeWorld({
-      answers: ['code'],
+      hidden: ['code'],
       gateway: {
         startSignIn: () => awaitingCode(),
         submitSignInCode: () => ({ outcome: 'conflict', reason: 'Already finished.' }),
@@ -119,9 +119,25 @@ describe('runSignIn', () => {
     should(refused.gateway.called('cancelSignIn')).have.length(1);
     should(refused.out.exitCode).equal(1);
 
-    const empty = fakeWorld({ answers: [''], gateway: { startSignIn: () => awaitingCode() } });
+    const empty = fakeWorld({ hidden: [''], gateway: { startSignIn: () => awaitingCode() } });
     should(await runSignIn(empty.deps, 'claude-you')).be.false();
     should(empty.out.text('error')).match(/No code was given/);
+  });
+
+  it('should stop the sign-in too when the read is broken off, and pass the interrupt on', async () => {
+    for (const start of [() => awaitingCode(), () => linkAwaiting()]) {
+      const world = fakeWorld({ gateway: { startSignIn: start } });
+      const deps = { ...world.deps, promptHidden: async () => Promise.reject(new Error('interrupted')) };
+      await should(runSignIn(deps, 'claude-you')).be.rejectedWith('interrupted');
+      should(world.gateway.called('cancelSignIn')).have.length(1);
+      should(world.gateway.called('submitSignInCode')).be.empty();
+    }
+  });
+
+  it('should never read a code where it would be shown', async () => {
+    const world = fakeWorld({ answers: ['the-code'], gateway: { startSignIn: () => awaitingCode() } });
+    await should(runSignIn(world.deps, 'claude-you')).be.rejectedWith(/needs a person to paste a code/);
+    should(world.prompt.questions).be.empty();
   });
 
   it('should refuse a Claude sign-in off a terminal and stop it', async () => {
@@ -178,7 +194,7 @@ describe('runSignIn', () => {
 
   it('should ask for the address a Codex link sign-in ends on, and finish when Codex does', async () => {
     const world = fakeWorld({
-      answers: ['  http://localhost:1455/auth/callback?code=c&state=s  '],
+      hidden: ['  http://localhost:1455/auth/callback?code=c&state=s  '],
       gateway: {
         startSignIn: () => linkAwaiting({ deviceCode: 'unavailable' }),
         submitSignInCode: () => ({ outcome: 'accepted', flow: codex({ state: 'finishing' }) }),
@@ -190,7 +206,7 @@ describe('runSignIn', () => {
       'flow-1',
       'http://localhost:1455/auth/callback?code=c&state=s',
     ]);
-    should(world.prompt.questions).eql(['Paste the address of the page that did not load:']);
+    should(world.hiddenQuestions).eql(['Paste the address of the page that did not load (it is not shown here): ']);
     should(world.out.text('warn')).match(/does not allow device codes/);
     should(world.out.text('report')).match(
       /Open this page on any device and sign in:\n {2}https:\/\/auth\.openai\.com/,
@@ -201,7 +217,7 @@ describe('runSignIn', () => {
 
   it('should ask again, with the reason, when the address is refused', async () => {
     const world = fakeWorld({
-      answers: ['http://localhost:1455/partial', 'http://localhost:1455/auth/callback?code=c&state=s'],
+      hidden: ['http://localhost:1455/partial', 'http://localhost:1455/auth/callback?code=c&state=s'],
       gateway: {
         startSignIn: () => linkAwaiting(),
         submitSignInCode: queue([
@@ -211,14 +227,14 @@ describe('runSignIn', () => {
       },
     });
     should(await runSignIn(world.deps, 'codex-you')).be.true();
-    should(world.prompt.questions).have.length(2);
+    should(world.hiddenQuestions).have.length(2);
     should(world.out.text('warn')).equal('That address has no sign-in code in it.');
     should(world.out.lines.filter(line => line.text.includes('auth.openai.com'))).have.length(1);
   });
 
   it('should read the sign-in back when the address arrives too late or nobody can say', async () => {
     const late = fakeWorld({
-      answers: ['http://localhost:1455/auth/callback?code=c&state=s'],
+      hidden: ['http://localhost:1455/auth/callback?code=c&state=s'],
       gateway: {
         startSignIn: () => linkAwaiting(),
         submitSignInCode: () => ({ outcome: 'conflict', reason: 'this login has already finished' }),
@@ -228,7 +244,7 @@ describe('runSignIn', () => {
     should(await runSignIn(late.deps, 'codex-you')).be.true();
 
     const unknown = fakeWorld({
-      answers: ['http://localhost:1455/auth/callback?code=c&state=s'],
+      hidden: ['http://localhost:1455/auth/callback?code=c&state=s'],
       gateway: {
         startSignIn: () => linkAwaiting(),
         submitSignInCode: () => ({ outcome: 'unconfirmed', reason: 'Codex was no longer listening.' }),
@@ -240,7 +256,7 @@ describe('runSignIn', () => {
   });
 
   it('should stop when no address is given, and refuse a link sign-in off a terminal', async () => {
-    const empty = fakeWorld({ answers: [''], gateway: { startSignIn: () => linkAwaiting() } });
+    const empty = fakeWorld({ hidden: [''], gateway: { startSignIn: () => linkAwaiting() } });
     should(await runSignIn(empty.deps, 'codex-you')).be.false();
     should(empty.out.text('error')).match(/No address was given/);
     should(empty.gateway.called('cancelSignIn')).have.length(1);
@@ -251,7 +267,8 @@ describe('runSignIn', () => {
 
   it('should offer a link when a device code fails, and sign in with one when asked', async () => {
     const world = fakeWorld({
-      answers: ['Y', 'http://localhost:1455/auth/callback?code=c&state=s'],
+      answers: ['Y'],
+      hidden: ['http://localhost:1455/auth/callback?code=c&state=s'],
       gateway: {
         startSignIn: queue([
           codex({
@@ -279,14 +296,15 @@ describe('runSignIn', () => {
     should(declined.out.exitCode).equal(1);
 
     const link = fakeWorld({
-      answers: ['http://localhost:1455/auth/callback?code=c&state=s'],
+      hidden: ['http://localhost:1455/auth/callback?code=c&state=s'],
       gateway: {
         startSignIn: () => linkAwaiting(),
         submitSignInCode: () => ({ outcome: 'accepted', flow: failed }),
       },
     });
     should(await runSignIn(link.deps, 'codex-you')).be.false();
-    should(link.prompt.questions).have.length(1);
+    should(link.prompt.questions).be.empty();
+    should(link.hiddenQuestions).have.length(1);
   });
 
   describe('a sign-in that finished but whose login was not found', () => {

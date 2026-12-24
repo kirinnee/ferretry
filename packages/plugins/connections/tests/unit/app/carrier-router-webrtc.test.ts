@@ -12,6 +12,8 @@ import { describe, expect, test } from 'bun:test';
 import { createBrowserRelayDial, type RelayCarrierSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import type { WebRtcAttempt } from '../../../app/lib/webrtc-carrier.ts';
 import type { BrowserNetwork, HandTimers, ScriptedHost } from '../../support/browser-network.ts';
+import { ABSENT_BELIEVED_MS } from '../../../app/carriers/router.ts';
+import { reconnectDelayMs } from '../../../app/lib/connection-health.ts';
 import { carriedOver, rig } from '../../support/router-rig.ts';
 
 const DIRECT_HOST = 'laptop.example.test';
@@ -181,6 +183,54 @@ describe('R677 WebRTC through the dialer', () => {
     expect(w.script?.attempts[0]?.signal.aborted).toBe(true);
     expect(carriedOver(w.r.fx)).toEqual(['/v1/projects relay']);
     w.r.fx.layer.close();
+  });
+});
+
+describe('a relay that has just said the machine is away', () => {
+  test('is not asked a second time by the same walk: the offer and the relay leg share one arrival', async () => {
+    let now = 1_000;
+    let arrivals = 0;
+    const hosts: Record<string, ScriptedHost> = {
+      [DIRECT_HOST]: { kind: 'dead' },
+      [RELAY_HOST]: { kind: 'absent', code: 4404 },
+      [PEER_HOST]: { kind: 'carries', carrier: 'webrtc' },
+    };
+    const lane: { offer?: (path: string) => Promise<Response> } = {};
+    const r = await rig(
+      hosts,
+      [{ kind: 'relay', url: RELAY }],
+      'auto',
+      null,
+      network => url => {
+        if (new URL(url).host === RELAY_HOST) arrivals += 1;
+        return network.openSocket(url);
+      },
+      (_fx, network, timers) => ({
+        now: () => now,
+        webrtc: scriptedDialer(network, timers, 'needs-introducer').dialer,
+        introduce: () => async path => await (lane.offer?.(path) ?? Promise.reject(new Error('no lane'))),
+      }),
+    );
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+    // The offer is a real request of its own: a session on the control lane, over the same relay.
+    lane.offer = async path =>
+      new Response(null, { status: (await transport.request({ method: 'POST', path })).status });
+    const ask = () =>
+      transport.request({ method: 'GET', path: '/v1/projects' }).then(
+        answer => answer.status,
+        (error: Error) => error.message,
+      );
+
+    expect(await ask()).toContain('no daemon holds this rendezvous (4404)');
+    expect(arrivals).toBe(1);
+
+    // The answer is old by the first retry of the outage, which really asks: the machine may be back.
+    expect(ABSENT_BELIEVED_MS).toBeLessThan(reconnectDelayMs(0, 0));
+    now += ABSENT_BELIEVED_MS;
+    hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay' };
+    expect(await ask()).toBe(200);
+    r.fx.layer.close();
   });
 });
 

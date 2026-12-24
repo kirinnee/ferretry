@@ -207,6 +207,8 @@ export interface AccountDocumentReading {
   readonly derivedRuntimes?: ReadonlySet<string>;
   /** The profiles that exist only because Ferretry generates them (no file holds them); absent: none known. */
   readonly derivedProfiles?: ReadonlySet<string>;
+  /** The model a runtime of a login is pinned to; absent: not known. */
+  readonly pinnedModelOf?: AccountChangeFacts['pinnedModelOf'];
   /**
    * The writes that move the configuration files from this model to `next` (docs/config-files.md):
    * each changed file rewritten key by key with its comments kept, each file `next` drops removed —
@@ -271,6 +273,8 @@ export interface FleetCatalogServiceDeps {
   ids(): Promise<RuntimeIds | undefined>;
   /** The harness command this daemon's one rule resolves. Nothing is launched to find it. */
   locate(harness: HarnessKind): string | undefined;
+  /** Why "not found" says nothing about this harness's tool (`harness-facts.ts`). Absent: it always counts. */
+  toolSilent?(harness: HarnessKind): 'failed' | 'unasked' | undefined;
   /** What each harness's own plugin hands Runtimes, read live. Absent: no plugin gives any. */
   kits?(): ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /**
@@ -662,6 +666,9 @@ export class FleetCatalogService {
       const rows = missingRows(published, plan.manifest);
       if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
     }
+    // While the plugins start a runtime would be written without its models, so the list stays: the publish after the start follows.
+    const rows = (published as FleetManifest | undefined)?.accounts ?? [];
+    if (rows.some(row => this.deps.toolSilent?.(row.kind) === 'unasked')) return 'skipped';
     if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
       return 'unchanged';
     try {
@@ -686,6 +693,9 @@ export class FleetCatalogService {
   async propose(change: AccountChange, caller?: ExecutorCaller): Promise<AccountChangeView> {
     const reading = await this.#read();
     const staged = await this.#stage(reading, change, caller);
+    // The page asks again at every pick: only its newest answer holds one of the few places for changes awaiting review.
+    if (change.kind === 'profile.remove')
+      this.#changes.drop(held => held.kind === 'profile.remove' && held.name === change.name);
     const record = this.#proposals(() =>
       this.#changes.open({
         revision: reading.revision,
@@ -1005,6 +1015,7 @@ export class FleetCatalogService {
         ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
         ...(reading.derivedRuntimes === undefined ? {} : { derivedRuntimes: reading.derivedRuntimes }),
         ...(reading.derivedProfiles === undefined ? {} : { derivedProfiles: reading.derivedProfiles }),
+        ...(reading.pinnedModelOf === undefined ? {} : { pinnedModelOf: reading.pinnedModelOf }),
         ...(await this.#modelCatalogs()),
         ...runtimeFacts,
       });

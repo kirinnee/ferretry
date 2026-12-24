@@ -17,6 +17,9 @@ when a ferret is created).
 | Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))                 |
 | Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                           |
 
+**One secret is not live: the key of a ferret's own login.** The CLI is handed it at launch and keeps it, so a ferret that was running
+when the key changed is refused until it is restarted. It gets the **restart-needed** mark, and the login's page names it.
+
 The model, effort and fast switches go through `POST /v1/ferrets/:id/runtime` (Runtimes mounts it, Ferrets serves it over the
 ferret's own harness). **A person may switch any ferret; a ferret may switch only itself and its helpers (its descendants), never its lead** — anyone else
 is refused `403 forbidden`. A harness that cannot be switched while it runs answers `422 runtime_control_unsupported`.
@@ -161,6 +164,15 @@ another login all apply them, because all four build the launch the same way:
 | Compact memory at, per ferret or per runtime                      | the launch's `--settings` (Claude) or `-c` (Codex) ([compact-at.md](compact-at.md))                                                                                       |
 | Replies: a runtime's `channel` (Live or Normal)                   | Codex: every launch (start, resume, revive); an ACP harness: only when the ferret is created. Nothing reaches a running ferret ([reply-streaming.md](reply-streaming.md)) |
 
+A Codex login made with **its own model provider and key** (a DeepSeek key, say) is read the same way: at every launch the
+ferret reads its login's template and puts the provider's `-c model_providers.…` flags in front of the profile's own flags — the key
+is never a flag, only the variable that holds it is named — through the one builder the runtime's wrapper uses
+(`packages/plugins/logins/contract/codex-provider.ts`). A provider or model the profile's own settings name wins, the model the
+launch asks for wins over the provider's, an unset `{VARIABLE}` in its base URL refuses the launch in the provider's own words, and a
+withheld template or a failed read starts the ferret as a plain login (said in the log, never a value). The provider is part of the
+`settings` fingerprint only when there is one, so a login without one reads exactly as before. Not carried: the model catalog file
+the wrapper also hands Codex (a declared GAP).
+
 A restart **keeps the conversation, the model, the effort and fast mode** the ferret is on — including a model the
 owner switched to with `/model` — unless the person restarting it picks another.
 
@@ -241,16 +253,16 @@ next launch".
 
 **A Claude ferret that goes on in another conversation by itself is followed.** The ferret's reader opens the conversation
 its home names, and only a launch writes that name, so a ferret whose Claude moves to another conversation while it runs
-used to be read at the old file for good: a sent message never counted as read and was typed again, up to four times.
+used to be read at the old file for good: a sent message never counted as read and could be typed a second time.
 Claude does this at its screen "This session belongs to another account" > Copy and continue and at `/clear`. Each writes a
 NEW `<new id>.jsonl` in the SAME project folder whose first records include a lineage line (measured on Claude 2.1.353):
 `{"type":"derived-from","v":1,"sessionId":"<new id>","sessions":[{"type":"claude_code_session","id":"<earlier>","via":"<how>"},…]}`,
-oldest first. `via` is `clear` for a `/clear`, `branch` for Copy and continue (`fork` and `compact` entries can follow), and `background`
+oldest first. `via` is `clear` for a `/clear`, `branch` for Copy and continue (`fork` and `compact` entries can follow), `resume` for a conversation that was resumed before (it repeats that conversation's own id), and `background`
 for a `/fork` that runs in the background. The ferret's own hooks report the id Claude hands them (`SessionStart` for every
 source and `UserPromptSubmit`, below), and Ferrets follows it only on **proof by lineage**: the file is a plain file (never a link)
 in the same project folder, every record in the front of it names that id, and its FIRST `derived-from` line has `v` 1 and
 that id as `sessionId`, lists the conversation Ferrets holds, and every entry from the held conversation's first place to the
-end has a `via` in {`clear`, `branch`, `fork`, `compact`}. A `background` step, an unknown `via` or an odd shape is "no". A file with
+end has a `via` in {`clear`, `branch`, `fork`, `compact`, `resume`}. A `background` step, an unknown `via` or an odd shape is "no". A file with
 no `derived-from` line at all (an older Claude) is proved only by the old mark: every carried record says
 `forkedFrom: {sessionId: <held id>}`. Time proves nothing: a file that merely began after the launch is not this ferret's. A file whose complete records say nothing yet about where it came from (no lineage line and no mark) is still being started: the proof answers "not there yet", so the ten-second retry looks again and nothing is journalled early.
 Only the front of the file is read (4 MiB), and any doubt, error or odd shape is "no". The proof also says whether a `clear`
@@ -268,8 +280,18 @@ id is being retried is not lost: it is looked at once more when the first ends. 
 **A background copy says nothing:** Claude's `/fork` runs outside the pane WITH the ferret's hooks and credential, and sets
 `CLAUDE_JOB_DIR` (the pane never has it); every report command, state reports such as `Stop` included, sends nothing at all when it
 is set, so a background copy's turn is never taken for the ferret's.
-**Declared gaps:** `/resume` onto an OLDER conversation inside Claude is not followed, because nothing proves that
-conversation was this ferret's; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
+**Back onto an earlier conversation of its own** (`/clear`, then `/resume` of the old one in the same pane) is proved the other
+way round: the file of the conversation Ferrets HOLDS lists the reported one, and every step from there to its end is one of
+the same five. The reported file must be a plain file in the project folder, in good shape, that only does not name the held
+conversation. That lineage does not say whose the earlier conversation was (a fork's source is another ferret's), so the
+ferret's OWN journal must also say it was in it: a `session.conversation_followed` from it or to it. The journal is
+read whole (one over 16 MiB is a no), and one line in it that cannot be read, is torn, is another ferret's or is out of order makes the answer no. The record and lease rules above hold too. A report of the old conversation that arrives late, after the new one was followed, therefore moves the record back until the
+next report of the new one moves it forward again.
+**Declared gaps:** `/resume` onto a conversation that is not in the held one's lineage, or that this ferret's journal does not
+name, is not followed, because nothing proves it was this ferret's. That also refuses a conversation that WAS its own when a crash cut
+the line short (no `from`, or no line at all), or when the ferret passed through it while the daemon did not follow (the line then
+names only the two ends); the record stays on the newer one; an ARCHIVED ferret's record is not asked whether it names the
+conversation, so a person's `/resume` onto the conversation of an archived fork is followed; a Claude that writes no lineage line (seen on 2.1.353 with no login and a stand-in model) has its `/clear` refused after ten seconds; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
 its new file names the old one), and its messages keep being read from the conversation Ferretry holds. After a daemon restart
 the "done" memory is gone: the next report re-checks the home and the leases once (the follow journal line may then be missing for a switch a crash cut short).
 
@@ -318,9 +340,8 @@ switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did:
   its home holds a part `ferretry-rules-missing` that says so and tells it to tell the person (Restart CLI tries again), and the
   daemon log says it. If only Pack mode's routing line cannot be worked out, Pack mode stays on, the routing line is left out, the
   part `ferretry-pack-routing-missing` says so, and the log says it (Packs sets `FY_PACK_ROUTING_FAILED=1`).
-- **The switches are read as the pane reads them**: `env` and `shell` launch parts, the last one winning, EXCEPT that a plugin's `env` part
-  wins over a person's shell export of a `FY_*` name (the pane and this source fold the same way); a switch nobody set is off
-  (hypermedia: on for an interactive ferret).
+- **The switches are read as the pane gets them**: from `env` launch parts, the last one winning. A development shell's `FY_*` names
+  are left out of the pane, so they turn no rule on or off here; a switch nobody set is off (hypermedia: on for an interactive ferret).
 - **Words a Codex ferret replays after a resume** (its earlier turns hold the rules it was started with) may differ from today's files
   until its next Restart CLI: the launch rewrites `AGENTS.md`, never the conversation already held.
 - **When a running ferret gets them**: at its next launch (a Restart CLI, a resume after a stop, a move, a revive). A ferret that is
@@ -407,6 +428,7 @@ thing that can apply something, and the daemon says WHICH in words. There are ex
 | `harness`  | the harness version installed now differs from the one the CLI was started from (the old binary runs until relaunch) | "Claude Code was upgraded (2.1.4 → 2.1.9)"         |
 | `runtime`  | the ferret's runtime is not the one it was launched with                                                             | "runtime changed to work"                          |
 | `login`    | the ferret's login is not the one it was launched with                                                               | "login changed to spare"                           |
+| `login`    | a key its login refers to was stored again after the launch: the CLI holds the old one                               | "the key of studio changed"                        |
 | `model`    | the model the ferret is set to launch with is not the one it was launched with                                       | "model changed to sonnet"                          |
 | `settings` | the harness says its own launch settings the person edits (permission mode, settings, hooks) drifted                 | "launch settings changed (permission mode, hooks)" |
 
@@ -661,9 +683,10 @@ ferret" is "sweep now".
 The report hooks are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**.
 Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
 are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
-sweep forward). **Codex sends none of these signals today**: its reporters are built but no launch adds them until the owner
-has said yes to trusting them ([harness-dialogs.md](harness-dialogs.md)). The route, the kinds and the Warden side here are
-the shared half.
+sweep forward). **Codex sends `turn-done`, `waiting-permission` and both compaction kinds** from four hooks that
+Ferretry approves in the launch command, on Codex 0.170 or newer once that executable has passed a check, so not in a
+launch in the daemon's first seconds or the first one after a Codex update ([harness-dialogs.md](harness-dialogs.md)); it has no idle hook. The route,
+the kinds and the Warden side here are the shared half.
 
 ## Declared gaps
 

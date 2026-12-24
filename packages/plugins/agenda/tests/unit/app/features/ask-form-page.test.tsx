@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 
@@ -219,6 +220,110 @@ describe('answering a form in the app', () => {
     await mounted?.unmount();
     root = await open(table);
     expect(root.querySelector('[data-form-changed]')).toBeNull();
+  });
+
+  describe('what was typed for a reworded question is never erased (it waits beside the form under the OLD question)', () => {
+    const rewordRestart = FIELDS.map(each =>
+      each.id === 'restart' ? { id: 'restart', type: 'yesno', label: 'Keep it running?' } : each,
+    );
+    const reload = async (table: ReturnType<typeof tableOf>): Promise<HTMLElement> => {
+      flushKept();
+      await mounted?.unmount();
+      return open(tableOf(table.world));
+    };
+
+    it('a reworded question: his Yes stays under the OLD wording, is not filled in, survives a reload, and Remove takes it for good', async () => {
+      const table = setup();
+      let root = await open(table);
+      await pick(root, 'region', 'EU');
+      await pick(root, 'restart', 'Yes');
+      flushKept();
+      await mounted?.unmount();
+      table.world.daemon.agendas.A9 = round(rewordRestart, 'etag-2');
+      root = await open(table);
+      const left = field(root, 'restart').querySelector('[data-left-words]');
+      expect(left?.textContent).toContain('You had typed for the old question:');
+      expect(left?.textContent).toContain('Restart at night?');
+      expect(left?.textContent).toContain('Yes');
+      expect(field(root, 'restart').querySelectorAll('[aria-pressed="true"]')).toHaveLength(0);
+      expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 5 answered');
+      expect(root.querySelector('[data-form-changed]')?.textContent).toContain(
+        'What you had typed for the others is shown below.',
+      );
+      // After a reload the words are still there (they were written beside the draft).
+      root = await reload(table);
+      expect(field(root, 'restart').querySelector('[data-left-words]')?.textContent).toContain('Restart at night?');
+      // Remove: gone now and after a reload.
+      await click(root, '[data-left-remove]');
+      await spin();
+      expect(root.querySelector('[data-left-words]')).toBeNull();
+      root = await reload(table);
+      expect(root.querySelector('[data-left-words]')).toBeNull();
+    });
+
+    it('a field that is gone altogether leaves its words once, at the end of the form', async () => {
+      const table = setup();
+      let root = await open(table);
+      await typeInto(field(root, 'note').querySelector('textarea') as HTMLTextAreaElement, 'A word for the ferret');
+      flushKept();
+      await mounted?.unmount();
+      table.world.daemon.agendas.A9 = round(
+        FIELDS.filter(each => each.id !== 'note'),
+        'etag-2',
+      );
+      root = await open(table);
+      const blocks = root.querySelectorAll('[data-left-words]');
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]?.closest('[data-form-field]')).toBeNull();
+      expect(blocks[0]?.textContent).toContain('Anything else?');
+      expect(blocks[0]?.textContent).toContain('A word for the ferret');
+    });
+
+    it('reworded twice: both stay, newest first', async () => {
+      const table = setup();
+      let root = await open(table);
+      await pick(root, 'restart', 'Yes');
+      flushKept();
+      await mounted?.unmount();
+      table.world.daemon.agendas.A9 = round(rewordRestart, 'etag-2');
+      root = await open(table);
+      await pick(root, 'restart', 'No');
+      flushKept();
+      await mounted?.unmount();
+      const again = FIELDS.map(each =>
+        each.id === 'restart' ? { id: 'restart', type: 'yesno', label: 'Run all night?' } : each,
+      );
+      table.world.daemon.agendas.A9 = round(again, 'etag-3');
+      root = await open(table);
+      const texts = [...root.querySelectorAll('[data-left-words]')].map(each => each.textContent ?? '');
+      expect(texts).toHaveLength(2);
+      expect(texts[0]).toContain('Keep it running?');
+      expect(texts[0]).toContain('No');
+      expect(texts[1]).toContain('Restart at night?');
+      expect(texts[1]).toContain('Yes');
+    });
+
+    it('a NEW ROUND shows what was half typed for the round before, and Remove takes it away', async () => {
+      const table = setup();
+      let root = await open(table);
+      await pick(root, 'region', 'EU');
+      flushKept();
+      await mounted?.unmount();
+      const next = round(FIELDS, 'etag-2');
+      next.agenda.rounds = [next.agenda.rounds[0], next.agenda.rounds[0]] as never;
+      table.world.daemon.agendas.A9 = next;
+      root = await open(table);
+      const earlier = root.querySelector('[data-earlier-words]');
+      expect(earlier?.textContent).toContain('You had typed for an earlier question:');
+      expect(earlier?.textContent).toContain('Which region?');
+      expect(earlier?.textContent).toContain('EU');
+      expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
+      await click(root, '[data-earlier-words] [data-left-remove]');
+      await spin();
+      expect(root.querySelector('[data-earlier-words]')).toBeNull();
+      root = await reload(table);
+      expect(root.querySelector('[data-earlier-words]')).toBeNull();
+    });
   });
 
   it('a next round of the same shape opens blank: the last round picks never carry over', async () => {

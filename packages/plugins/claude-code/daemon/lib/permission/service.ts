@@ -1,4 +1,4 @@
-import type { FormKey, RunnerRequestOutcome } from '@ferretry/core-ferrets/contract';
+import { commandNotWhole, type FormKey, type RunnerRequestOutcome } from '@ferretry/core-ferrets/contract';
 import type { PermissionAnswerRequest, PermissionAnswerResult, PermissionRequest } from '../../../contract/index.ts';
 import { parsePermissionPrompt, permissionAnswerKeys, recordedPermissionId } from '../pane/permission-prompt.ts';
 
@@ -125,7 +125,9 @@ export class PermissionAnswerService {
     if (keys === undefined)
       throw new PermissionAnswerError(
         'invalid_choice',
-        `the prompt has no choice ${answer.kind === 'choice' ? answer.number : ''}`.trim(),
+        commandNotWhole(shown)
+          ? 'the command could not be read whole, so it can only be denied here; to allow it, answer it at the terminal. Nothing was sent.'
+          : `the prompt has no choice ${answer.kind === 'choice' ? answer.number : ''}`.trim(),
         shown,
       );
     const gone = (after: PermissionRequest | undefined): boolean => after?.id !== wanted;
