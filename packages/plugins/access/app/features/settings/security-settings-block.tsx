@@ -354,6 +354,8 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     from: 'switch' | 'form',
   ): Promise<void> => {
     const ticket = begin();
+    // What the machine held when this save started: a refusal compares the fields it sent against it, once.
+    const began = seen.current;
     out.current = [...out.current, ...fields];
     const release = (): void => {
       const rest = [...out.current];
@@ -397,12 +399,34 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       const sentence = securityFailureSentence(reason, view.widenCommand, { field, value: asked ?? '' });
       if (from === 'form') setFormFailure(sentence);
       else setSwitchStatus({ field: field as SecuritySwitchField, tone: 'err', text: sentence });
+      // The fields this save sent were exempt from the compare while it was out, so a read that brought a value moved
+      // elsewhere meanwhile was taken in silently: whatever the reason it was refused for, compare them once, now.
+      const now = seen.current;
+      const movedUnderneath =
+        began === undefined || now === undefined
+          ? []
+          : fields.filter(
+              sent =>
+                draftsNow.current[sent as NumericSecuritySetting] !== undefined &&
+                began.settings[sent] !== now.settings[sent],
+            );
+      if (movedUnderneath.length > 0) {
+        setDrafts(current =>
+          Object.fromEntries(
+            Object.entries(current).filter(([key]) => !movedUnderneath.includes(key as SecuritySettingField)),
+          ),
+        );
+        setFormFailure(SETTING_MOVED_SENTENCE);
+      }
       // The setting changed: read it again, so the page shows what holds before Save is pressed.
       if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE) {
         const again = begin();
         await fetchSecuritySettings(client).then(
           fresh => {
             answered({ view: fresh });
+            // The compare clears what an earlier answer said about a value; the refusal of THIS switch is still true.
+            if (from === 'switch')
+              setSwitchStatus({ field: field as SecuritySwitchField, tone: 'err', text: sentence });
             commit(again, { client, view: fresh }, false);
             setDrafts(current =>
               Object.fromEntries(
