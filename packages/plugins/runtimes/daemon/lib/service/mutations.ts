@@ -1139,9 +1139,10 @@ export function browserPortsWords(setting: BrowserPortsSetting): string {
  * What a removal says about the ferrets still running on the runtimes it moves or removes, as measured with the real programs
  * (Dec 23): a running ferret finishes its turn and answers its next message on the OLD login, whichever way its runtime goes.
  * A moved runtime's ferret takes the new login when it is restarted; a removed runtime's ferret cannot be restarted or resumed
- * (the runtime is gone). A ferret on a SIGN-IN may stop answering within some days, when that sign-in needs renewing (Codex was
- * measured to; Claude Code's own renewal was not), so it is told to restart or move soon. A key's value stays put. The ferrets
- * are named, up to three, then "and N more".
+ * (the runtime is gone). A ferret on a SIGN-IN may stop answering within some days, when that sign-in needs renewing, so it is told
+ * to restart or move soon. Measured for ONE tool only: it reads its sign-in through a link in the ferret's home that goes with the
+ * login; the other's own renewal was not measured, so the warning says "may". A key's value stays put. The ferrets are named, up
+ * to three, then "and N more".
  */
 function runningSentences(
   facts: AccountChangeFacts,
@@ -1149,37 +1150,43 @@ function runningSentences(
   removals: readonly string[],
   signIn: boolean,
 ): string[] {
-  const on = (names: readonly string[]) => names.flatMap(name => facts.runningByRuntime?.[name] ?? []);
-  const places = (names: readonly string[]) =>
-    names.filter(name => (facts.runningByRuntime?.[name]?.length ?? 0) > 0).length;
+  const sessionsOf = (name: string) => facts.runningByRuntime?.[name] ?? [];
   const who = (sessions: readonly { readonly id: string; readonly name?: string | undefined }[]): string => {
     const shown = sessions.slice(0, 3).map(session => session.name ?? session.id);
     const more = sessions.length - shown.length;
-    const head = shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
-    return more > 0 ? `${shown.join(', ')} and ${String(more)} more` : (head ?? '');
+    if (more > 0) return `${shown.join(', ')} and ${String(more)} more`;
+    return shown.length === 1 ? (shown[0] ?? '') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
   };
-  const warning = (one: boolean, then: string): string =>
-    `A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: ${then}`.replace(
-      '{it}',
-      one ? 'it' : 'them',
-    );
   const out: string[] = [];
-  const moved = on(switches.map(([name]) => name));
-  if (moved.length > 0) {
-    const one = moved.length === 1;
-    const targets = [...new Set(switches.map(([, to]) => to))];
+  // The worst news first: a removed runtime's ferrets cannot be restarted or resumed. Each runtime is named, so two are never confused.
+  const gone = removals.filter(name => sessionsOf(name).length > 0);
+  for (const name of gone) {
+    const running = sessionsOf(name);
+    const one = running.length === 1;
     out.push(
-      `${counted(moved.length, 'ferret')} ${one ? 'is' : 'are'} running on ${places(switches.map(([name]) => name)) === 1 ? 'this runtime' : 'these runtimes'}: ${who(moved)}. ${one ? 'It keeps' : 'They keep'} running on the old login until you restart ${one ? 'it' : 'them'}; then ${one ? 'it uses' : 'they use'} ${targets.length === 1 ? `login ${targets[0]}` : 'the login each runtime moved to'}.`,
+      `${counted(running.length, 'ferret')} ${one ? 'is' : 'are'} running on ${name}: ${who(running)}. ${one ? 'It keeps' : 'They keep'} running, but ${one ? 'it cannot' : 'they cannot'} be restarted or resumed: move ${one ? 'it' : 'them'} to another runtime first.`,
     );
-    if (signIn) out.push(warning(one, 'restart {it} soon.'));
   }
-  const gone = on(removals);
-  if (gone.length > 0) {
-    const one = gone.length === 1;
+  const moved = switches.filter(([name]) => sessionsOf(name).length > 0);
+  for (const [name, to] of moved) {
+    const running = sessionsOf(name);
+    const one = running.length === 1;
     out.push(
-      `${counted(gone.length, 'ferret')} ${one ? 'is' : 'are'} running on ${places(removals) === 1 ? 'this runtime' : 'these runtimes'}: ${who(gone)}. ${one ? 'It keeps' : 'They keep'} running, but ${one ? 'it cannot' : 'they cannot'} be restarted or resumed: move ${one ? 'it' : 'them'} to another runtime first.`,
+      `${counted(running.length, 'ferret')} ${one ? 'is' : 'are'} running on ${name}: ${who(running)}. ${one ? 'It keeps' : 'They keep'} running on the old login until you restart ${one ? 'it' : 'them'}; then ${one ? 'it uses' : 'they use'} login ${to}.`,
     );
-    if (signIn) out.push(warning(one, 'move {it} to another runtime soon.'));
+  }
+  if (signIn && (gone.length > 0 || moved.length > 0)) {
+    const total = [...gone, ...moved.map(([name]) => name)].reduce((sum, name) => sum + sessionsOf(name).length, 0);
+    const them = total === 1 ? 'it' : 'them';
+    const then =
+      gone.length > 0 && moved.length > 0
+        ? `restart or move ${them} soon`
+        : gone.length > 0
+          ? `move ${them} to another runtime soon`
+          : `restart ${them} soon`;
+    out.push(
+      `A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: ${then}.`,
+    );
   }
   return out;
 }

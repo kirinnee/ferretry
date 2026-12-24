@@ -971,7 +971,7 @@ describe('credential.remove (the Runtimes half)', () => {
     should(edit.summary).equal('Remove login claude-b, removing 1 runtime');
     should(edit.consequences).eql([
       'Removes 1 runtime: second. Their past sessions stay in history.',
-      '1 ferret is running on this runtime: s1. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+      '1 ferret is running on second: s1. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
       'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: move it to another runtime soon.',
     ]);
   });
@@ -990,16 +990,15 @@ describe('credential.remove (the Runtimes half)', () => {
     );
     should(edit.summary).equal('Remove login claude-b, switching 1 runtime to claude-a and removing 1 runtime');
     should(edit.consequences.slice(2)).eql([
-      '1 ferret is running on this runtime: s1. It keeps running on the old login until you restart it; then it uses login claude-a.',
-      'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart it soon.',
-      '1 ferret is running on this runtime: s2. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
-      'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: move it to another runtime soon.',
+      '1 ferret is running on third: s2. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+      '1 ferret is running on second: s1. It keeps running on the old login until you restart it; then it uses login claude-a.',
+      'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart or move them soon.',
     ]);
     const switchedOnly = derive(remove({ switchRuntimes: { second: 'claude-a' } }), {
       runningByRuntime: { second: [{ id: 's1' } as never] },
     });
     should(switchedOnly.consequences[1]).equal(
-      '1 ferret is running on this runtime: s1. It keeps running on the old login until you restart it; then it uses login claude-a.',
+      '1 ferret is running on second: s1. It keeps running on the old login until you restart it; then it uses login claude-a.',
     );
   });
 
@@ -1027,22 +1026,22 @@ describe('credential.remove (the Runtimes half)', () => {
 
     it('1 ferret: named, with the plain time in the warning', () => {
       should(said(['Ada']).slice(-2)).eql([
-        '1 ferret is running on this runtime: Ada. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+        '1 ferret is running on second: Ada. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
         'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: move it to another runtime soon.',
       ]);
     });
 
     it('3 ferrets: all three named; 4 ferrets: three and "and 1 more"', () => {
       should(said(['Ada', 'Bo', 'Cy'])[1]).equal(
-        '3 ferrets are running on this runtime: Ada, Bo and Cy. They keep running, but they cannot be restarted or resumed: move them to another runtime first.',
+        '3 ferrets are running on second: Ada, Bo and Cy. They keep running, but they cannot be restarted or resumed: move them to another runtime first.',
       );
       should(said(['Ada', 'Bo', 'Cy', 'Di'])[1]).equal(
-        '4 ferrets are running on this runtime: Ada, Bo, Cy and 1 more. They keep running, but they cannot be restarted or resumed: move them to another runtime first.',
+        '4 ferrets are running on second: Ada, Bo, Cy and 1 more. They keep running, but they cannot be restarted or resumed: move them to another runtime first.',
       );
     });
 
     it('a ferret without a name is told by its id', () => {
-      should(said([undefined])[1]).match(/running on this runtime: id0\./u);
+      should(said([undefined])[1]).match(/running on second: id0\./u);
     });
 
     it('moved and removed together are said apart, each with its own names and warning', () => {
@@ -1051,12 +1050,45 @@ describe('credential.remove (the Runtimes half)', () => {
         { runningByRuntime: { second: named('Ada', 'Bo'), third: named('Cy') } },
         modelOf({ runtimes: { ...documentOf().runtimes, third: { credential: 'claude-b', profile: 'plain' } } }),
       );
-      should(edit.consequences.slice(-4)).eql([
-        '2 ferrets are running on this runtime: Ada and Bo. They keep running on the old login until you restart them; then they use login claude-a.',
-        'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart them soon.',
-        '1 ferret is running on this runtime: Cy. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
-        'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: move it to another runtime soon.',
+      should(edit.consequences.slice(-3)).eql([
+        '1 ferret is running on third: Cy. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+        '2 ferrets are running on second: Ada and Bo. They keep running on the old login until you restart them; then they use login claude-a.',
+        'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart or move them soon.',
       ]);
+    });
+
+    it('worst news first: a removed runtime’s ferrets come before a moved one’s, whatever the order in the request', () => {
+      const edit = derive(
+        remove({
+          id: 'claude-b',
+          switchRuntimes: { second: 'claude-a', fourth: 'claude-a' },
+          removeRuntimes: ['third'],
+        }),
+        { runningByRuntime: { second: named('Ada'), fourth: named('Bo'), third: named('Cy') } },
+        modelOf({
+          runtimes: {
+            ...documentOf().runtimes,
+            third: { credential: 'claude-b', profile: 'plain' },
+            fourth: { credential: 'claude-b', profile: 'plain' },
+          },
+        }),
+      );
+      const running = edit.consequences.filter(line => line.includes('running on'));
+      should(running[0]).match(/running on third: Cy\. It keeps running, but it cannot be restarted/u);
+      should(running).have.length(3);
+    });
+
+    it('no runtime is named twice and the sign-in warning is said once', () => {
+      const edit = derive(
+        remove({ id: 'claude-b', switchRuntimes: { second: 'claude-a', fourth: 'claude-a' } }),
+        { runningByRuntime: { second: named('Ada', 'Bo'), fourth: named('Cy') } },
+        modelOf({ runtimes: { ...documentOf().runtimes, fourth: { credential: 'claude-b', profile: 'plain' } } }),
+      );
+      const text = edit.consequences.join('\n');
+      should(text.match(/running on second/gu)).have.length(1);
+      should(text.match(/running on fourth/gu)).have.length(1);
+      should(text.match(/may stop answering/gu)).have.length(1);
+      should(text).not.match(/this runtime|these runtimes/u);
     });
 
     it('a key gets no sign-in warning; nothing running says nothing', () => {
@@ -1065,7 +1097,7 @@ describe('credential.remove (the Runtimes half)', () => {
         { runningByRuntime: { 'on-key': named('Ada') } },
         model(),
       );
-      should(onKey.consequences.join(' ')).match(/1 ferret is running on this runtime: Ada/u);
+      should(onKey.consequences.join(' ')).match(/1 ferret is running on on-key: Ada/u);
       should(onKey.consequences.join(' ')).not.match(/sign-in/u);
       should(derive(remove({ id: 'claude-b', removeRuntimes: ['second'] })).consequences.join(' ')).not.match(
         /running on/u,
