@@ -17,6 +17,9 @@ when a ferret is created).
 | Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))                 |
 | Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                           |
 
+**One secret is not live: the key of a ferret's own login.** The CLI is handed it at launch and keeps it, so a ferret that was running
+when the key changed is refused until it is restarted. It gets the **restart-needed** mark, and the login's page names it.
+
 The model, effort and fast switches go through `POST /v1/ferrets/:id/runtime` (Runtimes mounts it, Ferrets serves it over the
 ferret's own harness). **A person may switch any ferret; a ferret may switch only itself and its helpers (its descendants), never its lead** — anyone else
 is refused `403 forbidden`. A harness that cannot be switched while it runs answers `422 runtime_control_unsupported`.
@@ -407,6 +410,7 @@ thing that can apply something, and the daemon says WHICH in words. There are ex
 | `harness`  | the harness version installed now differs from the one the CLI was started from (the old binary runs until relaunch) | "Claude Code was upgraded (2.1.4 → 2.1.9)"         |
 | `runtime`  | the ferret's runtime is not the one it was launched with                                                             | "runtime changed to work"                          |
 | `login`    | the ferret's login is not the one it was launched with                                                               | "login changed to spare"                           |
+| `login`    | a key its login refers to was stored again after the launch: the CLI holds the old one                               | "the key of studio changed"                        |
 | `model`    | the model the ferret is set to launch with is not the one it was launched with                                       | "model changed to sonnet"                          |
 | `settings` | the harness says its own launch settings the person edits (permission mode, settings, hooks) drifted                 | "launch settings changed (permission mode, hooks)" |
 
