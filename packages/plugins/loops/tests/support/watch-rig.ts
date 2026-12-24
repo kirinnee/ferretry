@@ -25,8 +25,12 @@ export const memoryWakeState = () => {
     },
     update: async (file: unknown, fn: (current: WatchWakesFile | undefined) => WatchWakesFile) => {
       if (file !== WATCH_WAKES_STATE) throw new Error('only the wake file is declared here');
-      if (damaged || readOnly) return { ok: false as const, error: { kind: 'damaged' } };
-      value = WatchWakesFileSchema.parse(fn(value));
+      if (damaged) return { ok: false as const, error: { kind: 'damaged' } };
+      const next = fn(value);
+      // The real port answers ok WITHOUT writing when the change returns the very object it was given.
+      if (next === value) return { ok: true as const, value };
+      if (readOnly) return { ok: false as const, error: { kind: 'damaged' } };
+      value = WatchWakesFileSchema.parse(next);
       return { ok: true as const, value };
     },
   };

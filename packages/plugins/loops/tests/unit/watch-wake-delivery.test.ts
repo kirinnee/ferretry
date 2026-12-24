@@ -133,6 +133,36 @@ describe('asked again directly before the send', () => {
     expect(r.woke).toHaveLength(1);
   });
 
+  test('an already loaded batch is never paired with a replacement start', async () => {
+    const r = await rig();
+    r.failWake();
+    await r.fire();
+    const loaded = await r.store.unsent(10, 0);
+    expect(loaded).toHaveLength(1);
+    const row = await r.store.get('F1');
+    await r.store.finish('F1', row!, 'stopped', row!.stats, undefined);
+    r.time.advance(HOUR);
+    await r.start('F1', spec({ rules: [{ kind: 'contains', text: 'ERROR' }] }), true, 1); // a new, approved start
+    r.store.unsent = async () => loaded; // the batch was read before the replacement
+    r.restoreWake();
+    await r.fire();
+    expect(r.woke).toHaveLength(0);
+  });
+
+  test('a stop that lands during the checks of a retry sends nothing', async () => {
+    const r = await rig();
+    r.failWake();
+    await r.fire();
+    r.restoreWake();
+    const read = r.wakes.read.bind(r.wakes);
+    r.wakes.read = async (...args: Parameters<typeof read>) => {
+      r.timer.abort('F1');
+      return await read(...args);
+    };
+    await r.timer.tick();
+    expect(r.woke).toHaveLength(0);
+  });
+
   test('an owed wake of an earlier start is never sent under a new start that waits for approval', async () => {
     const r = await rig();
     r.failWake();

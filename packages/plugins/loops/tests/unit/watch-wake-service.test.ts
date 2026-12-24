@@ -145,6 +145,32 @@ describe('a write that fails shows on the row', () => {
   });
 });
 
+describe('the write warning clears only when a write really goes through', () => {
+  test('a refused change (no write at all) does not clear it', async () => {
+    const r = await rig();
+    await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
+    r.wakeState.unwritable();
+    await r.wakes.reserveWake({
+      task: 'F1',
+      generation: 1,
+      nowMs: T0,
+      tick: T0,
+      reported: undefined,
+      setReported: false,
+    });
+    // Another start holds the entry (a newer generation): the change returns the file as it is, and the port writes nothing.
+    await r.wakes.reserveWake({
+      task: 'F1',
+      generation: 0,
+      nowMs: T0,
+      tick: T0,
+      reported: undefined,
+      setReported: false,
+    });
+    expect((await r.service.show('F1')).notes.join(' ')).toContain('cannot be read or written');
+  });
+});
+
 describe('a watch the limit stopped starts again only by a person', () => {
   test("a ferret's start is refused; the owner's is not, and starts a new, empty count", async () => {
     const r = await rig();

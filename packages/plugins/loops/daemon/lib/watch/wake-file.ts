@@ -95,9 +95,16 @@ export class WakeFile {
   /** Every write goes through here so a failed one (readable but unwritable: no space, no permission) is remembered per watch and shown. */
   private async write(task: string, fn: (current: WatchWakesFile | undefined) => WatchWakesFile) {
     try {
-      const result = await this.state.update(WATCH_WAKES_STATE, fn);
-      if (result.ok) this.#failed.delete(task);
-      else this.#failed.add(task);
+      // The state port answers ok WITHOUT writing when the change returns the very object it was given (a refused change): that is no
+      // proof that the file can be written, so only a change that really went through clears the warning.
+      let changed = false;
+      const result = await this.state.update(WATCH_WAKES_STATE, current => {
+        const next = fn(current);
+        changed = next !== current;
+        return next;
+      });
+      if (!result.ok) this.#failed.add(task);
+      else if (changed) this.#failed.delete(task);
       return result;
     } catch (error) {
       this.#failed.add(task);

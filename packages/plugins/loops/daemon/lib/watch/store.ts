@@ -86,6 +86,8 @@ export interface NewWatch {
 /** A wake that was not sent: kept so it is sent again by itself, with the same send id. */
 export interface UnsentWake {
   readonly task: string;
+  /** The start the delivery was queued under: a replacement start is never paired with it. */
+  readonly generation: number;
   readonly lead: string;
   readonly tickAt: number;
   readonly sendId: string;
@@ -355,7 +357,7 @@ export class WatchStore {
   async unsent(limit: number, notBeforeMs: number): Promise<readonly UnsentWake[]> {
     return unwrap(
       await this.db.page<UnsentWake>(
-        `SELECT u.task AS task, w.lead AS lead, u.tick_at AS tickAt, u.send_id AS sendId, u.message AS message
+        `SELECT u.task AS task, w.generation AS generation, w.lead AS lead, u.tick_at AS tickAt, u.send_id AS sendId, u.message AS message
            FROM unsent_wakes u JOIN watches w ON w.task = u.task
            WHERE w.state <> 'stopped' AND u.tick_at >= ? ORDER BY u.tick_at, u.task LIMIT ?`,
         [notBeforeMs, limit],

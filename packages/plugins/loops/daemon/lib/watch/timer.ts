@@ -55,6 +55,8 @@ export interface TimerDeps {
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
   readonly #settling = new Set<Promise<void>>();
+  /** Counts stops and shutdowns: a retry (it has no probe to abort) sends nothing when one landed during its checks. */
+  #cancels = 0;
 
   constructor(private readonly deps: TimerDeps) {}
 
@@ -131,11 +133,13 @@ export class WatchTimer {
 
   /** A stop reached the daemon: the probe in flight is killed and its result will not be recorded. */
   abort(task: string): void {
+    this.#cancels += 1;
     this.#flying.get(task)?.abort();
   }
 
   /** The daemon is stopping: nothing runs on. */
   shutdown(): void {
+    this.#cancels += 1;
     for (const control of this.#flying.values()) control.abort();
   }
 
@@ -147,8 +151,10 @@ export class WatchTimer {
   private async retryWakes(): Promise<void> {
     const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, 0);
     for (const wake of waiting) {
+      const cancels = this.#cancels;
       const row = await this.deps.store.get(wake.task);
-      if (row === undefined) continue;
+      // The delivery belongs to the start it was queued under: a replacement start (a new generation) is never paired with it.
+      if (row === undefined || row.generation !== wake.generation) continue;
       // Dropped, never sent: a lead told a day late is told nothing useful, (an owed wake of an EARLIER start is gone: a start deletes it in its own transaction).
       if (wake.tickAt < this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS) {
         await this.deps.store.sent(wake.task, wake.tickAt);
@@ -167,6 +173,8 @@ export class WatchTimer {
       if (reserved.kind !== 'ok') continue;
       // Asked again directly before the send: the reservation was awaited, and the stamp stays when this says no (one too many, never one too few).
       if ((await this.standing(row)) === undefined) continue;
+      // A stop or shutdown that landed during the checks sends nothing (retries have no probe to abort, so the timer counts cancellations).
+      if (cancels !== this.#cancels) continue;
       if (await this.send(wake.lead as FerretId, wake.sendId, wake.message))
         await this.deps.store.sent(wake.task, wake.tickAt);
     }
