@@ -15,6 +15,8 @@
 
 /** How long a dropped essential session counts as wanted: above the longest wait of its owner between two dials (15 s). */
 export const PLACE_WAIT_MS = 20_000;
+/** How long a page that found no place says so when nobody asks again: long above every owner's wait. */
+export const REFUSAL_STANDS_MS = 60_000;
 /** How long the first extra of a page that just loaded waits for an essential session nobody has asked for yet. */
 export const FIRST_ASK_MS = 3_000;
 /** How long the extras stay away after the relay had no place for one, doubled each time up to the second number. */
@@ -86,12 +88,13 @@ export class Places {
   /** It opened, or nobody wants it any more. */
   settled(key: string): void {
     this.#wanted.delete(key);
+    this.#refused.delete(key);
     this.#look();
   }
 
-  /** The carrier dropped an essential session, or could not reach the machine: what the relay said about places is over. */
+  /** The carrier dropped an essential session, or could not reach the machine: what the relay said about places is over, for all. */
   dropped(key: string): void {
-    this.#refused.delete(key);
+    this.#refused.clear();
     this.want(key);
   }
 
@@ -102,6 +105,11 @@ export class Places {
     this.#refused.set(key, this.now());
     this.#look();
     return false;
+  }
+
+  /** Whether `key` is known to have no place. */
+  without(key: string): boolean {
+    return this.#refused.has(key);
   }
 
   /** Whether the relay had no place for `key` so short ago that asking again is only one more dial. */
@@ -177,7 +185,7 @@ export class Places {
   #look(): void {
     const now = this.now();
     for (const [key, until] of this.#wanted) if (until <= now) this.#wanted.delete(key);
-    for (const key of this.#refused.keys()) if (!this.#wanted.has(key)) this.#refused.delete(key);
+    for (const [key, at] of this.#refused) if (at + REFUSAL_STANDS_MS <= now) this.#refused.delete(key);
     for (const request of [...this.#waiting]) {
       if (!this.#open()) break;
       this.#waiting.delete(request);
@@ -188,8 +196,7 @@ export class Places {
     if (this.#timer !== undefined) clearTimeout(this.#timer);
     // Only what time alone can change needs a clock: a refusal its owner never asked again for, and a pause that runs out.
     const next: number[] = [];
-    if (this.#refused.size > 0)
-      next.push(Math.max(...[...this.#refused.keys()].map(key => this.#wanted.get(key) ?? 0)));
+    if (this.#refused.size > 0) next.push(Math.max(...this.#refused.values()) + REFUSAL_STANDS_MS);
     if (this.#waiting.size > 0 && this.#trying === undefined)
       next.push(Math.max(this.#pausedUntil, ...this.#wanted.values()));
     this.#timer = next.length === 0 ? undefined : setTimeout(() => this.#look(), Math.max(0, Math.min(...next) - now));
