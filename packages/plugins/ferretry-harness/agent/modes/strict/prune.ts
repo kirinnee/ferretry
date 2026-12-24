@@ -35,7 +35,7 @@ export const prune = (messages: readonly Message[], now: number): PruneResult =>
     if (message === undefined) continue;
     if (message.role === 'user') turns++;
     if (turns < 2) continue;
-    if (message.role === 'assistant' && message.summary === true) break walk;
+    if (message.role === 'assistant' && message.summary === true) break;
     for (let p = message.parts.length - 1; p >= 0; p--) {
       const part = message.parts[p];
       if (part === undefined || part.type !== 'tool') continue;

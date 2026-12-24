@@ -4,7 +4,7 @@
  * it and the next read is a 200 with a new tag. `refuse` makes the next read fail the way a daemon refuses.
  */
 import type { PluginConditionalAnswer, PluginConditionalInit } from '@ferretry/kernel/manifest';
-import { DaemonCallError, type UsageClient } from '../../../../app/shell.ts';
+import type { DaemonCallError, UsageClient } from '../../../../app/shell.ts';
 
 interface HeldAsk {
   readonly route: string;
