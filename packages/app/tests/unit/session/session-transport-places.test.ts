@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { CarrierSocketEvents } from '../../../src/session/session-transport.ts';
+import { SESSION_CONCLUDED_CLOSE_CODE } from '../../../src/client/transport.ts';
 import { SessionTransport } from '../../../src/session/session-transport.ts';
 import { decodeFrame, FRAME_KINDS, RELAY_CLOSE_CODES, SESSION_PROTOCOL_ID } from '../../../src/session/wire/index.ts';
 import {
@@ -29,6 +30,8 @@ async function relay(limit: number, says = 'session limit reached') {
   /** Who holds a place, as `<page>:<path>`. */
   const held = new Map<number, string>();
   const refused: string[] = [];
+  /** Streams the machine itself refuses, each with its status: it is locked, or knows no such stream. */
+  const denied = new Map<string, number>();
   let dialled = 0;
   const page = (name: string) => {
     const dial = (events: CarrierSocketEvents) => {
@@ -56,6 +59,14 @@ async function relay(limit: number, says = 'session limit reached') {
             if (decoded.frame.kind === FRAME_KINDS.handshake) return deliver(await daemon.answer(copy));
             if (decoded.frame.kind !== FRAME_KINDS.data) return;
             const record = (await daemon.receive(copy)) as Record<string, unknown>;
+            const status = record.t === 'stream' ? denied.get(String(record.path)) : undefined;
+            // The machine says no and ends the session itself, which frees the place.
+            if (status !== undefined) {
+              deliver(await daemon.record({ t: 'stream-refused', protocol: SESSION_PROTOCOL_ID, status, body: '{}' }));
+              held.delete(id);
+              events.onClose(SESSION_CONCLUDED_CLOSE_CODE, 'the session is over');
+              return;
+            }
             if (record.t === 'auth' || record.t === 'stream') {
               held.set(id, `${name}:${record.t === 'auth' ? 'requests' : String(record.path)}`);
               deliver(
@@ -104,6 +115,7 @@ async function relay(limit: number, says = 'session limit reached') {
   return {
     page,
     refused,
+    denied,
     dialled: () => dialled,
     holds: (name: string) =>
       [...held.values()]
@@ -144,6 +156,26 @@ describe('pages of one machine over a relay with eight places', () => {
     expect(holds('one')).toHaveLength(5);
     // The extra of the second page asked once and stays away.
     expect(refused).toEqual(['two']);
+  });
+
+  test.each([
+    ['a locked machine refuses its news and its rows until the unlock', ['/v1/bus', '/v1/sync'], 401],
+    ['a device without sync is refused its rows', ['/v1/sync'], 404],
+  ])('%s: the extras open all the same, and all five are there when it lets them in', async (_what, paths, status) => {
+    const { page, holds, denied } = await relay(8);
+    for (const path of paths) denied.set(path, status);
+    const one = page('one');
+    chat(one);
+    await settle();
+    one.stream('/v1/drafts', 'ask');
+    await settle();
+    const answered = ['/v1/bus', '/v1/drafts', '/v1/events', '/v1/sync', 'requests'];
+    expect(holds('one')).toEqual(answered.filter(path => !paths.includes(path)));
+    expect(one.transport.crowded()).toBe(false);
+    denied.clear();
+    for (const path of paths) one.stream(path);
+    await settle();
+    expect(holds('one')).toEqual(answered);
   });
 
   test('a reload of the second page beside a full first one gets the same three again', async () => {
