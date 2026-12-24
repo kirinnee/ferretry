@@ -29,8 +29,9 @@ function scriptLine(directory: string | undefined, defaultBinDirectory: string):
 const ARCH_OF_THIS_MACHINE = '$(case "$(uname -m)" in aarch64 | arm64) echo arm64 ;; *) echo amd64 ;; esac)';
 
 /**
- * How to put Ferretry 4 back, for the way THIS program was installed: COMMANDS only, one per line, in order, so a person can paste the
- * whole block. A remark never stands on a command line (see `wayBackNote`). A method that cannot be placed gets the release
+ * The STEPS to put Ferretry 4 back, for the way THIS program was installed, in order, commands only (a remark never stands on a
+ * command line: see `wayBackNote`). They are shown as ONE line joined by ` && ` (`wayBackLine`): a command that asks for anything
+ * (sudo's password, apt's question, the installer's own) eats the next pasted line. A method that cannot be placed gets the release
  * script, which works over any of them.
  */
 export function wayBackLines(method: InstallMethod, defaultBinDirectory = '', binary = 'fy'): readonly string[] {
@@ -49,7 +50,7 @@ export function wayBackLines(method: InstallMethod, defaultBinDirectory = '', bi
       return method.manager === 'apt'
         ? [
             `curl -fsSLO ${base}$(dpkg --print-architecture).deb`,
-            `sudo apt install --allow-downgrades ./fy_${FOUR_RELEASE.slice(1)}_linux_$(dpkg --print-architecture).deb`,
+            `sudo apt install -y --allow-downgrades ./fy_${FOUR_RELEASE.slice(1)}_linux_$(dpkg --print-architecture).deb`,
           ]
         : [`sudo rpm -Uvh --oldpackage ${base}${ARCH_OF_THIS_MACHINE}.rpm`];
     }
@@ -58,6 +59,15 @@ export function wayBackLines(method: InstallMethod, defaultBinDirectory = '', bi
     case 'unknown':
       return [scriptLine(undefined, defaultBinDirectory)];
   }
+}
+
+/**
+ * The way back as the ONE line a person pastes: the steps joined by ` && `, ending in `<binary> daemon restart` (which installing 4 again
+ * needs). A `nix shell` step already ends in that restart, inside the shell it opens, so nothing is added there.
+ */
+export function wayBackLine(method: InstallMethod, defaultBinDirectory = '', binary = 'fy'): string {
+  const steps = wayBackLines(method, defaultBinDirectory, binary);
+  return (method.kind === 'nix-shell' ? steps : [...steps, `${binary} daemon restart`]).join(' && ');
 }
 
 /** A remark that belongs before the commands (no indent, never inside the pasted block), or `undefined`. */
@@ -72,7 +82,7 @@ export function wayBackNote(method: InstallMethod): string | undefined {
   }
 }
 
-/** The whole answer: the kernel's sentence, then the way back, then the page. `restart` ends the block, as installing 4 again needs it. */
+/** The whole answer: the kernel's sentence, then the way back, then the page. The way back is ONE pasteable line. */
 export function foreignHomeAnswer(
   sentence: string,
   method: InstallMethod,
@@ -88,12 +98,8 @@ export function foreignHomeAnswer(
     '',
     'To go back to Ferretry 4 (nothing in the folder was changed):',
     ...(note === undefined ? [] : [note]),
-    ...wayBackLines(method, defaultBinDirectory, binary).map(line => `  ${line}`),
-    // For `nix shell` the restart is part of the one command above (a pasted line after it would run outside that shell).
-    ...(method.kind === 'nix-shell' ? [] : [`  ${binary} daemon restart`]),
-    method.kind === 'nix-shell'
-      ? `If you already ran \`${binary} daemon uninstall\`, run that line again with \`${binary} daemon install\` in place of \`${binary} daemon restart\`.`
-      : `If you already ran \`${binary} daemon uninstall\`, run \`${binary} daemon install\` instead of the last line.`,
+    `  ${wayBackLine(method, defaultBinDirectory, binary)}`,
+    `If you already ran \`${binary} daemon uninstall\`, end that line with \`${binary} daemon install\` instead of \`${binary} daemon restart\`.`,
     '',
     `To move to Ferretry 5 on purpose, follow ${FOUR_TO_FIVE_PAGE}`,
   ].join('\n');

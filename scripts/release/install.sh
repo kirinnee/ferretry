@@ -557,7 +557,7 @@ OH_EOF
 refuse_older_home() {
   oh_extra="${2:-}"
   echo "❌ ${1} is not empty and has no home.json, so Ferretry will not use or change it." >&2
-  echo "   Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first \`fy daemon uninstall\` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then \`fy daemon install\`, and Ferretry starts empty. Or point FY_HOME at another folder." >&2
+  echo "   Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first \`fy daemon uninstall\` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then run this install line again, and Ferretry starts empty. Or point FY_HOME at another folder." >&2
   if [ -n "${oh_extra}" ]; then echo "   ${oh_extra}" >&2; fi
   echo "   Nothing of Ferretry was installed or changed." >&2
   echo "   To move to Ferretry 5 on purpose: https://github.com/kirinnee/ferretry/blob/main/docs/migration/v4-to-v5-prompt.md" >&2

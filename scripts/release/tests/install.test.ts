@@ -21,6 +21,7 @@ import {
   type HomeEntry,
   type HomeProbe,
   OLDER_HOME_REMEDY,
+  OLDER_HOME_REMEDY_BY_INSTALLER,
   decideHome,
   scanHomeEntries,
 } from '../../../packages/core/kernel/contract/home.ts';
@@ -1232,7 +1233,7 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
         result.code === 1 && result.err.includes('Nothing of Ferretry was installed or changed.');
       expect(installerRefused).toBe(refuses && !hasHomeJson);
       if (installerRefused) {
-        expect(result.err).toContain(OLDER_HOME_REMEDY);
+        expect(result.err).toContain(OLDER_HOME_REMEDY_BY_INSTALLER.installLine);
         expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
         expect(existsSync(join(result.binDir, 'fyd'))).toBe(false);
         expect(result.calls).toEqual([]);
@@ -1348,7 +1349,7 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
       prepareHome: olderHome,
     });
     expect(asFive.code).toBe(1);
-    expect(asFive.err).toContain(OLDER_HOME_REMEDY);
+    expect(asFive.err).toContain(OLDER_HOME_REMEDY_BY_INSTALLER.installLine);
     expect(existsSync(join(asFive.binDir, 'fy'))).toBe(false);
     const asFour = await run({
       fy: 'case "$1" in --version) echo "fy 4.297.4" ;; *) exit 0 ;; esac',
@@ -1362,10 +1363,66 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
       prepareHome: olderHome,
     });
     expect(noAnswer.code).toBe(1);
-    expect(noAnswer.err).toContain(OLDER_HOME_REMEDY);
+    expect(noAnswer.err).toContain(OLDER_HOME_REMEDY_BY_INSTALLER.installLine);
     expect(existsSync(join(noAnswer.binDir, 'fy'))).toBe(false);
     // ...but a machine WITHOUT an older home is never stopped by it.
     const noAnswerClean = await run({ fy: 'case "$1" in --version) exit 0 ;; *) exit 0 ;; esac' });
     expect(noAnswerClean.code).toBe(0);
+  });
+});
+
+describe('the installer last step does not lead in a circle', () => {
+  const five = { releases: [['v5.0.0', true]] as const, env: { VERSION: 'v5.0.0' } };
+  const v4 = HOMES['version 4 (layout-version, no home.json)'];
+  const fourFyInBin = (home: string) => {
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+    writeExecutable(join(home, '.local', 'bin', 'fy'), 'echo "fy 4.297.4"');
+  };
+
+  test('it says "run this install line again" (Ferretry 5 is not in place yet, so fy is still 4), and no other last step', async () => {
+    const result = await run({
+      ...five,
+      prepareHome: home => {
+        fourFyInBin(home);
+        v4?.(join(home, '.ferretry'));
+      },
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('then run this install line again, and Ferretry starts empty.');
+    expect(result.err).not.toContain('then `fy daemon install`');
+    expect(
+      OLDER_HOME_REMEDY_BY_INSTALLER.installLine.replace('run this install line again', '`fy daemon install`'),
+    ).toBe(OLDER_HOME_REMEDY);
+  });
+
+  test('WALKED: refused; the folder moved aside; the SAME line again with the 4 fy still in BIN_DIR installs 5 and starts it', async () => {
+    const refused = await run({
+      ...five,
+      prepareHome: home => {
+        fourFyInBin(home);
+        v4?.(join(home, '.ferretry'));
+      },
+    });
+    expect(refused.code).toBe(1);
+    expect(readFileSync(join(refused.binDir, 'fy'), 'utf8')).toContain('fy 4.297.4');
+    // The person's step: move ~/.ferretry aside (here: it is simply not there), then the same line.
+    const again = await run({ ...five, prepareHome: fourFyInBin });
+    expect(again.code).toBe(0);
+    expect(again.err).not.toContain('Nothing of Ferretry was installed or changed.');
+    expect(readFileSync(join(again.binDir, 'fy'), 'utf8')).not.toContain('fy 4.297.4');
+    expect(again.calls[0]?.startsWith('daemon install |')).toBe(true);
+  });
+});
+
+describe('the cask block says the Homebrew last step', () => {
+  const yaml = readFileSync(join(import.meta.dir, '..', '..', '..', '.goreleaser.yaml'), 'utf8');
+  const raised =
+    /raise "#\{home\} is not empty and has no home\.json, so Ferretry will not use or change it\. (.*?) Nothing of Ferretry was installed or changed\."/u.exec(
+      yaml,
+    )?.[1];
+
+  test('its sentence is the Homebrew one of the kernel, word for word, and does not offer FY_HOME (Homebrew never sees it)', () => {
+    expect(raised).toBe(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew);
+    expect(raised).not.toContain('FY_HOME');
   });
 });

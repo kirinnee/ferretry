@@ -12,6 +12,7 @@ import should from 'should';
 import {
   FOUR_TO_FIVE_PAGE,
   foreignHomeAnswer,
+  wayBackLine,
   wayBackLines,
   wayBackNote,
 } from '../../src/adapters/daemon/foreign-home.ts';
@@ -243,7 +244,7 @@ describe('the way back, per way of installing', () => {
   });
   it('should say, for apt, to downgrade to the 4.297.4 deb (the way back seen to work), for dnf to downgrade to the rpm', () => {
     should(lines({ kind: 'system-package', manager: 'apt' })).containEql(
-      'sudo apt install --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb',
+      'sudo apt install -y --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb',
     );
     should(lines({ kind: 'system-package', manager: 'dnf' })).containEql('sudo rpm -Uvh --oldpackage');
   });
@@ -251,7 +252,7 @@ describe('the way back, per way of installing', () => {
     const said = foreignHomeAnswer('S', { kind: 'nix-shell' } as Parameters<typeof wayBackLines>[0], 'fy');
     should(said).containEql('  nix shell github:kirinnee/ferretry/v4.297.4 --command fy daemon restart');
     should(said.split('\n')).not.containEql('  fy daemon restart');
-    should(said).containEql('with `fy daemon install` in place of `fy daemon restart`');
+    should(said).containEql('end that line with `fy daemon install` instead of `fy daemon restart`');
   });
   it('should give the release script for a plain binary and for an install it cannot place', () => {
     for (const method of [
@@ -263,7 +264,7 @@ describe('the way back, per way of installing', () => {
   it('should end the answer with the restart and the page, after the kernel sentence', () => {
     const said = foreignHomeAnswer('THE SENTENCE', { kind: 'unknown', reason: 'x' }, 'fy');
     should(said.startsWith('THE SENTENCE\n')).equal(true);
-    should(said).containEql('  fy daemon restart');
+    should(said).containEql('&& fy daemon restart');
   });
 });
 
@@ -282,7 +283,10 @@ describe('every way-back line can be pasted', () => {
     it(`should hold only commands on every indented line (${method.kind}${'manager' in method ? ` ${method.manager}` : ''})`, () => {
       const answer = foreignHomeAnswer('S', method as Parameters<typeof wayBackLines>[0], 'fy');
       const indented = answer.split('\n').filter(line => line.startsWith('  '));
-      should(indented.length).be.aboveOrEqual(1);
+      // ONE command line for every method: a command that asks for anything (sudo, apt, the installer) eats the next pasted line.
+      should(indented.length).equal(1);
+      should(indented[0]).containEql('daemon restart');
+      should(wayBackLine(method as Parameters<typeof wayBackLines>[0])).equal(indented[0]?.trim());
       for (const line of indented) {
         const parsed = Bun.spawnSync(['sh', '-n', '-c', line.trim()]);
         should(parsed.exitCode).equal(0);
@@ -298,7 +302,7 @@ describe('every way-back line can be pasted', () => {
       'fy',
     );
     should(answer).containEql(
-      'If you already ran `fy daemon uninstall`, run `fy daemon install` instead of the last line.',
+      'If you already ran `fy daemon uninstall`, end that line with `fy daemon install` instead of `fy daemon restart`.',
     );
     should(answer).containEql('\nIf the Ferretry 5 upgrade was the last change');
   });
