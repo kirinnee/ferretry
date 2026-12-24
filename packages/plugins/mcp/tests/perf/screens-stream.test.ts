@@ -4,7 +4,7 @@ import { ProbeInbox, ProbeInput } from '../../daemon/features/screens/stream.ts'
 
 /** Measure the daemon parser separately from socket coalescing: the producer hands it literal one-byte pieces. */
 for (const sse of [false, true])
-  test(`a 2 MiB ${sse ? 'SSE' : 'stdio'} page in one-byte pieces keeps each input step below 20 ms`, async () => {
+  test(`a 2 MiB ${sse ? 'SSE' : 'stdio'} page in one-byte pieces keeps the p90 input step and gap within 20 ms`, async () => {
     const inbox = new ProbeInbox(() => Bun.sleep(1));
     inbox.expect(1);
     const input = new ProbeInput(sse, () => Bun.sleep(1));

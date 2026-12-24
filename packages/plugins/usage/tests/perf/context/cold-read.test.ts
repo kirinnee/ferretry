@@ -109,7 +109,7 @@ for (const [name, bytes, members] of [
   ['60-ferret pack', MiB, 60],
   ['1 GB transcript', 1024 * MiB, 1],
 ] as const) {
-  test(`a cold ${name} keeps memory bounded and yields the main thread within 50 ms`, async () => {
+  test(`a cold ${name} keeps memory bounded and holds the main thread for a p90 within 50 ms`, async () => {
     const subject = await fixture(bytes, members);
     try {
       const baseline = process.memoryUsage().rss;

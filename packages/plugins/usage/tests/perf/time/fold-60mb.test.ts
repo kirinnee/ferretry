@@ -65,7 +65,7 @@ const cycle = (n: number): string => {
     .join('\n')}\n`;
 };
 
-test('a made-up 60 MB transcript folds with bounded memory and no long hold of the main thread', async () => {
+test('a made-up 60 MB transcript folds with bounded memory and a p90 hold of the main thread within 50 ms', async () => {
   const root = await mkdtemp(join(tmpdir(), 'time-60mb-'));
   const path = join(root, 'transcript.jsonl');
   let text = '';
