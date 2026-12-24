@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { FerretId } from '@ferretry/kernel/contract';
+import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
 import {
-  compactionExtrasOf,
   type LaunchSpec,
   type Runner,
   type RunnerHandle,
@@ -11,7 +10,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, type Result } from '@ferretry/std';
-import { buildCodexLaunchArgv, codexCompactPrompt, codexExecChain } from '../../lib/index.ts';
+import { buildCodexLaunchArgv, CODEX_COMPACT_PROMPT_FILE, codexExecChain } from '../../lib/index.ts';
 import {
   appServerSocketPath,
   protocolPaneCommand,
@@ -86,6 +85,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     uncommitted,
     ensureHome,
     poolHistory,
+    say,
     options,
   } = context;
   /**
@@ -151,6 +151,23 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
   };
 
   /**
+   * The file with the compaction prompt `prepareHome` wrote, or nothing when it is not there: Codex does not start on a missing one, so
+   * the launch then leaves Codex's own prompt in charge and says so.
+   */
+  const compactPromptFile = async (home: RootHandle, ferret: FerretId): Promise<string | undefined> => {
+    try {
+      const file = home.resolve(CODEX_COMPACT_PROMPT_FILE);
+      if (file.ok && (await home.lstat(file.value))?.kind === 'file') return file.value;
+    } catch {
+      /* said below: a look that fails must never refuse a start */
+    }
+    say(
+      `Ferret ${ferret} starts with Codex's own compaction prompt: the file with Ferretry's is not in its Codex home.`,
+    );
+    return undefined;
+  };
+
+  /**
    * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
    * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
    * Codex keeps its databases: `codex queue` reaches the running TUI only through one of them.
@@ -160,6 +177,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     executable: string,
     permissionMode: HarnessConfig['permissionMode'],
     sqliteHome: string,
+    promptFile: string | undefined,
     channel: LaunchChannel,
     resume?: string,
   ): Promise<readonly string[]> => {
@@ -183,7 +201,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       executable,
       settingsFlags: settingsFlags(items),
       mcpServers: pinnedMcpServers(spec.parts, items),
-      compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
+      ...(promptFile === undefined ? {} : { compactPromptFile: promptFile }),
       harnessFlags: [
         ...codexPermissionArguments(permissionMode),
         ...codexFixedArguments(permissionMode, spec.folder),
@@ -249,7 +267,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     const permissionMode = permissionModeNow();
     const location = await locate();
     if (location.outcome !== 'located') return err('unavailable');
-    await ensureHome(spec);
+    const home = await ensureHome(spec);
     // The pool's database folder for a pooled ferret; Codex's own default (its home) otherwise, said out loud.
     const pooledSqlite = await poolHistory(spec.ferret);
     // Read FRESH at every launch (a start, a resume, a revive): a runtime changed since the last one is followed now.
@@ -263,6 +281,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       location.path,
       permissionMode,
       pooledSqlite ?? spec.home,
+      await compactPromptFile(home, spec.ferret),
       channel,
       harnessConversation,
     );

@@ -205,7 +205,7 @@ describe('a ferret asks for a tool on a real host', () => {
     expect(ran.json, JSON.stringify(ran.json)).toMatchObject({ exitCode: 0, stdout: 'ran sts whoami\n' });
   }, 60_000);
 
-  test('a changed first-install offer refuses Allow and keeps the ask open', async () => {
+  test('a changed first-install offer refuses Approve and keeps the ask open', async () => {
     const store = new StubAsksV2Store();
     const { host, home } = await boot(store);
     await addElsewhere(host);
@@ -223,7 +223,7 @@ describe('a ferret asks for a tool on a real host', () => {
     expect((await call(host, 'GET', '/v1/tools', 'owner')).json.installs).toHaveLength(1);
   }, 30_000);
 
-  test('Not now installs nothing, and a later need after that is a new ask', async () => {
+  test('Reject installs nothing, and a later need after that is a new ask', async () => {
     const store = new StubAsksV2Store();
     const { host } = await boot(store);
     await addElsewhere(host);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { WardenLogin } from '../../../app/wire.ts';
 import {
+  wardenCapBackAt,
   wardenExhaustionLabel,
   wardenInvestigationHead,
   wardenLoginProblem,
@@ -163,5 +164,24 @@ describe('wardenPacedUntil', () => {
     expect(wardenPacedUntil(paced, 'jev', { timeZone: 'Asia/Singapore' })).toBe('Fri 3:00 PM GMT+8');
     expect(wardenPacedUntil(paced, 'jev', { timeZone: 'UTC' })).toBe('Fri 7:00 AM UTC');
     expect(wardenPacedUntil(paced, 'investigation')).toBeUndefined();
+  });
+});
+
+describe('wardenCapBackAt', () => {
+  it('should word the next 00:00 UTC after the spend’s day in the viewer’s zone, with the day', () => {
+    // Arrange
+    const today = { day: '2026-07-31' };
+    const nextDay = { day: '2026-08-01' };
+
+    // Act / Assert
+    expect(wardenCapBackAt(today, { timeZone: 'America/Los_Angeles' })).toBe('Fri, Jul 31, 5:00 PM PDT');
+    expect(wardenCapBackAt(nextDay, { timeZone: 'America/Los_Angeles' })).toBe('Sat, Aug 1, 5:00 PM PDT');
+    expect(wardenCapBackAt(today, { timeZone: 'Asia/Singapore' })).toBe('Sat, Aug 1, 8:00 AM GMT+8');
+    expect(wardenCapBackAt(today, { timeZone: 'UTC' })).toBe('Sat, Aug 1, 12:00 AM UTC');
+  });
+
+  it('should say tomorrow when the day cannot be read', () => {
+    // Arrange / Act / Assert
+    expect(wardenCapBackAt({ day: 'not a day' }, { timeZone: 'UTC' })).toBe('tomorrow');
   });
 });

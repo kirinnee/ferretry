@@ -369,7 +369,9 @@ describe('WardenOverview', () => {
       const text = view.container.textContent ?? '';
 
       // Assert
-      expect(text).toContain('LLM cap hit — flags wait for you until midnight UTC');
+      expect(text).toMatch(
+        /Full checks paused until [A-Z][a-z]{2}, (?:Jul 31|Aug 1), \d+:00 [AP]M [A-Z]+ \(today’s cap is reached\) — new flags wait for you/u,
+      );
       expect(button(view.container, 'Sweeping…').disabled).toBe(true);
     } finally {
       await view.unmount();
