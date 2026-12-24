@@ -39,7 +39,7 @@ export const headline = (preview: ProjectRemovalPreview): string => {
   const count = going(preview).length;
   // Unknown is never none: where reading failed, "none" is not what Ferretry knows.
   if (count === 0 && preview.unreadable.length > 0)
-    return 'Ferretry could not check this project’s worktrees, so it cannot say whether there are any.';
+    return `Ferretry could not check this project’s worktrees, so it cannot say whether there are any${preview.worktrees.length > 0 ? ' more' : ''}.`;
   return count === 0
     ? 'No worktrees to delete.'
     : `${count} ${plural(count, 'worktree', 'worktrees')} will be deleted.`;

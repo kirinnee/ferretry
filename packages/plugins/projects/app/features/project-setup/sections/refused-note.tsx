@@ -7,19 +7,28 @@
  */
 import { ConfirmToSee } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MAY_NOT_LOOK_NOTE, type OutsideAsk, OUTSIDE_HOME_NOTE, UNLOCK_FAILED_NOTE } from '../outside-home.ts';
+import {
+  MAY_NOT_LOOK_NOTE,
+  type OutsideAsk,
+  OUTSIDE_HOME_NOTE,
+  STILL_REFUSED_NOTE,
+  UNLOCK_FAILED_NOTE,
+} from '../outside-home.ts';
 
 type Kind = 'checking' | 'outside' | 'inside' | 'not-allowed' | 'failed';
+type Found = 'waiting' | 'not-allowed' | 'inside';
 
 export interface RefusedNoteProps {
   readonly ask: OutsideAsk | undefined;
   /** The daemon let the folder through after the press: scan again. */
   readonly onUnlocked: () => void;
+  /** A press already let the folder through and the scan after it was refused again: no button can help, and none is drawn. */
+  readonly pressedBefore?: boolean;
   /** The sentence for a refusal that is not the outside-home one. */
   readonly otherwise: string;
 }
 
-export function RefusedNote({ ask, onUnlocked, otherwise }: RefusedNoteProps) {
+export function RefusedNote({ ask, onUnlocked, otherwise, pressedBefore = false }: RefusedNoteProps) {
   const [kind, setKind] = useState<Kind>(ask === undefined ? 'inside' : 'checking');
   const pressing = useRef(false);
   useEffect(() => {
@@ -33,10 +42,10 @@ export function RefusedNote({ ask, onUnlocked, otherwise }: RefusedNoteProps) {
     ask
       .outside()
       .then(outside =>
-        outside ? ask.probe().then(seen => (seen === 'not-allowed' ? 'not-allowed' : 'outside')) : 'inside',
+        outside ? ask.probe().then(seen => (seen === 'not-allowed' || seen === 'waiting' ? seen : 'inside')) : 'inside',
       )
       .then(
-        found => current && setKind(found),
+        (found: Found) => current && setKind(found === 'waiting' ? 'outside' : found),
         () => current && setKind('inside'),
       );
     return () => {
@@ -51,6 +60,7 @@ export function RefusedNote({ ask, onUnlocked, otherwise }: RefusedNoteProps) {
         pressing.current = false;
         if (result === 'allowed') onUnlocked();
         else if (result === 'not-allowed') setKind('not-allowed');
+        else if (result === 'unreadable') setKind('inside');
       },
       () => {
         pressing.current = false;
@@ -60,6 +70,13 @@ export function RefusedNote({ ask, onUnlocked, otherwise }: RefusedNoteProps) {
   }, [ask, onUnlocked]);
 
   if (kind === 'checking') return null;
+  // The press let this device in and the scan was still refused: say so, and draw no button that cannot help.
+  if (pressedBefore && (kind === 'outside' || kind === 'failed'))
+    return (
+      <p className="m-0 text-meta text-warn" data-repos-note="" data-repos-refused="still">
+        {STILL_REFUSED_NOTE}
+      </p>
+    );
   if (kind === 'outside' || kind === 'failed')
     return (
       <div data-repos-outside={kind}>

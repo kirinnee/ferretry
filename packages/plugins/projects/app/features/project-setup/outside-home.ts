@@ -23,8 +23,15 @@ export const MAY_NOT_LOOK_NOTE = 'This device may not look there.';
 /** What it says when the press could not be carried out (the read failed for another reason). */
 export const UNLOCK_FAILED_NOTE = 'Could not ask for the unlock just now. Try again.';
 
-/** How a press ended: the daemon let the folder through, it refused for good, or the person has not confirmed yet. */
-export type UnlockResult = 'allowed' | 'not-allowed' | 'waiting';
+/** What it says when a press let the folder through and the scan right after it was refused again: no button can help. */
+export const STILL_REFUSED_NOTE = 'Ferretry could not look into this folder, so repos may be missing.';
+
+/**
+ * What a look at the project's folder found: the daemon lets this device in (`allowed`), refuses it for good by a grant
+ * (`not-allowed`), wants the passkey step-up first (`waiting`), or refuses for a reason of the folder itself — gone,
+ * unreadable, too large, private (`unreadable`), which is not about this device at all.
+ */
+export type UnlockResult = 'allowed' | 'not-allowed' | 'waiting' | 'unreadable';
 
 export interface OutsideAsk {
   /** Whether the project's folder is outside the daemon's home folder; rejects when that cannot be told. */
@@ -41,9 +48,18 @@ export const isInsideFolder = (path: string, folder: string): boolean => {
   return path === base || path.startsWith(base === '/' ? '/' : `${base}/`);
 };
 
-/** A refusal that is not for want of the step-up: the grant itself is off (a `--limited` device, say). */
+const is403 = (cause: unknown): boolean =>
+  typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 403;
+
+/** A refusal that is not for want of the step-up: a GRANT is off (a `--limited` device, say; Gate's codes all start `grant_`). */
 const refusedForGood = (cause: unknown): boolean =>
-  typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 403 && !isStepUpRefusal(cause);
+  is403(cause) &&
+  !isStepUpRefusal(cause) &&
+  typeof cause === 'object' &&
+  cause !== null &&
+  'code' in cause &&
+  typeof cause.code === 'string' &&
+  cause.code.startsWith('grant_');
 
 export const outsideAskFor = (client: ProjectsClient, projectPath: string): OutsideAsk => {
   /** One listing of the project's own folder, as a press (`quiet: false`: the step-up may be asked for) or quietly. */
@@ -54,6 +70,7 @@ export const outsideAskFor = (client: ProjectsClient, projectPath: string): Outs
     } catch (cause) {
       if (isStepUpRefusal(cause)) return 'waiting';
       if (refusedForGood(cause)) return 'not-allowed';
+      if (is403(cause)) return 'unreadable'; // the folder itself (gone, unreadable, too large, private), not this device
       throw cause;
     }
   };

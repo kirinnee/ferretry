@@ -54,6 +54,12 @@ describe('the unlock press', () => {
     expect(await outsideAskFor(waiting, '/work/app').unlock()).toBe('waiting');
     const never = scripted({ [LIST]: refusal(403, 'off', 'grant_refused') });
     expect(await outsideAskFor(never, '/work/app').unlock()).toBe('not-allowed');
+    // A refusal that is the FOLDER's own (gone, unreadable, too large, private) is not about this device: neither word.
+    for (const code of ['folder_refused', 'folder_too_large', 'private_folder']) {
+      const folder = scripted({ [LIST]: refusal(403, 'the folder', code) });
+      expect(await outsideAskFor(folder, '/work/app').unlock()).toBe('unreadable');
+      expect(await outsideAskFor(folder, '/work/app').probe()).toBe('unreadable');
+    }
     const broken = scripted({ [LIST]: refusal(500, 'boom') });
     await expect(outsideAskFor(broken, '/work/app').unlock()).rejects.toThrow('boom');
   });

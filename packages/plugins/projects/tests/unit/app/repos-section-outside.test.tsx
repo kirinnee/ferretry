@@ -5,6 +5,7 @@ import {
   MAY_NOT_LOOK_NOTE,
   type OutsideAsk,
   OUTSIDE_HOME_NOTE,
+  STILL_REFUSED_NOTE,
   UNLOCK_FAILED_NOTE,
   type UnlockResult,
 } from '../../../app/features/project-setup/outside-home.ts';
@@ -111,14 +112,48 @@ describe('a scan that was refused for a device the machine never lets in', () =>
     await m.unmount();
   });
 
-  it('offers the unlock when the quiet look says the passkey is what is missing, or that the folder is open now', async () => {
-    for (const seen of ['waiting', 'allowed'] as const) {
+  it('offers the unlock only when the quiet look says the passkey is what is missing', async () => {
+    const r = rig([refused()], { probe: () => Promise.resolve('waiting') });
+    const m = await mount(<ReposSection read={r.read} {...(r.outside ? { outside: r.outside } : {})} />);
+    await settleUntil(() => text(m).includes(OUTSIDE_HOME_NOTE), 'the offer', interact);
+    expect(button(m)).toBeDefined();
+    await m.unmount();
+  });
+
+  it('keeps the old sentence and no button when the device is let in (the refusal is one unreadable subfolder) or the folder itself is refused', async () => {
+    for (const seen of ['allowed', 'unreadable'] as const) {
       const r = rig([refused()], { probe: () => Promise.resolve(seen) });
       const m = await mount(<ReposSection read={r.read} {...(r.outside ? { outside: r.outside } : {})} />);
-      await settleUntil(() => text(m).includes(OUTSIDE_HOME_NOTE), `the offer (${seen})`, interact);
-      expect(button(m)).toBeDefined();
+      await settleUntil(() => text(m).includes(COULD_NOT_READ), `the old sentence (${seen})`, interact);
+      expect(m.container.querySelector('[data-confirm-to-see]')).toBeNull();
+      expect(text(m)).not.toContain(OUTSIDE_HOME_NOTE);
+      expect(text(m)).not.toContain(MAY_NOT_LOOK_NOTE);
+      expect(text(m)).not.toContain(NONE);
       await m.unmount();
     }
+  });
+
+  it('keeps the old sentence when the press itself finds the folder refused for its own reasons', async () => {
+    const r = rig([refused()], { unlock: () => Promise.resolve('unreadable') });
+    const m = await mount(<ReposSection read={r.read} {...(r.outside ? { outside: r.outside } : {})} />);
+    await settleUntil(() => text(m).includes(OUTSIDE_HOME_NOTE), 'the outside sentence', interact);
+    await interact(() => button(m).dispatchEvent(clickEvent()));
+    await settleUntil(() => text(m).includes(COULD_NOT_READ), 'the old sentence', interact);
+    expect(m.container.querySelector('[data-confirm-to-see]')).toBeNull();
+    await m.unmount();
+  });
+
+  it('after a press that let the folder through, a scan that is refused AGAIN says so and draws no button (passkey on every action)', async () => {
+    const r = rig([refused(), refused()], {});
+    const m = await mount(<ReposSection read={r.read} {...(r.outside ? { outside: r.outside } : {})} />);
+    await settleUntil(() => text(m).includes(OUTSIDE_HOME_NOTE), 'the offer', interact);
+    await interact(() => button(m).dispatchEvent(clickEvent()));
+    await settleUntil(() => text(m).includes(STILL_REFUSED_NOTE), 'the honest sentence', interact);
+    expect(r.reads()).toBe(2);
+    expect(m.container.querySelector('[data-confirm-to-see]')).toBeNull();
+    expect(text(m)).not.toContain(OUTSIDE_HOME_NOTE);
+    expect(text(m)).not.toContain(NONE);
+    await m.unmount();
   });
 });
 

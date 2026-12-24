@@ -36,12 +36,21 @@ export function ReposSection({ read, contains = [], onState, wait, outside }: Re
   const [state, setState] = useState<Read>(START);
   // Each read holds a ticket; a newer read (Try again) or leaving the page makes the older one's answer stale.
   const ticket = useRef(0);
+  // Whether the last scan came right after an unlock press that had let the folder through (cleared by an answer that is not refused).
+  const pressed = useRef(false);
+  const unlocked = useCallback(() => {
+    pressed.current = true;
+  }, []);
   const run = useCallback(() => {
     const mine = ++ticket.current;
     const live = (): boolean => ticket.current === mine;
     setState(START);
     read(progress => live() && setState({ phase: 'scanning', progress })).then(
-      answer => live() && setState({ phase: 'ready', answer }),
+      answer => {
+        if (!live()) return;
+        if (answer.truncatedBy !== 'refused') pressed.current = false;
+        setState({ phase: 'ready', answer });
+      },
       (cause: unknown) => live() && setState({ phase: 'failed', message: reasonOf(cause) }),
     );
   }, [read]);
@@ -104,7 +113,17 @@ export function ReposSection({ read, contains = [], onState, wait, outside }: Re
           </ul>
         </>
       )}
-      {refused ? <RefusedNote ask={outside} onUnlocked={run} otherwise={truncationNote('refused') ?? ''} /> : null}
+      {refused ? (
+        <RefusedNote
+          ask={outside}
+          onUnlocked={() => {
+            unlocked();
+            run();
+          }}
+          pressedBefore={pressed.current}
+          otherwise={truncationNote('refused') ?? ''}
+        />
+      ) : null}
       {note === undefined ? null : (
         <p className="m-0 text-meta text-warn" data-repos-note="">
           {note}
