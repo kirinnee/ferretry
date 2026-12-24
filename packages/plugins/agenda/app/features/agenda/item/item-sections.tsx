@@ -9,7 +9,7 @@
  * question (or, when the question was taken out, at the end) with Copy until the round is answered, also after another tab or a reload.
  */
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useKept } from '../../../hooks/use-kept.ts';
 import { LeftBlock, useUndo } from '../left-words.tsx';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
@@ -23,6 +23,7 @@ import {
   readKept,
   restoreDraft,
   withAnswer,
+  withLeftBack,
 } from '../../../lib/form-values.ts';
 import { currentRound, itemDraftKey, type ItemPageView } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
@@ -209,11 +210,36 @@ function SectionsBody({
       ? ''
       : JSON.stringify({ form: keepForm(fields, nextDraft, leftNow), sig, titles, wrote: nextWrote });
   /** Words left by a reworded or removed question that are not already shown as a long text that left; Remove takes one away for good. */
-  const shownLeft = leftNow.filter(each => !Object.values(wrote).some(had => had.text === each.answer));
+  const shownLeft = leftNow.filter(
+    each => !Object.entries(wrote).some(([wroteId, had]) => wroteId === each.id && had.text === each.answer),
+  );
   const undo = useUndo();
+  // What an Undo needs is what the page holds NOW, not what it held at the press.
+  const latest = useRef({ fields, sig, titles });
+  latest.current = { fields, sig, titles };
+  /** The entry as it stands now, with only the taken-away words added back (a newer long text of the same question sends the older one to the left list). */
+  const putBack = (held: string, back: readonly (typeof restored.left)[number][], backWrote?: readonly [string, Wrote[string]][]) => {
+    const now = entryOf(held);
+    const current = latest.current;
+    const wroteNow: Record<string, Wrote[string]> = { ...now.wrote };
+    const asLeft: (typeof restored.left)[number][] = [...back];
+    for (const [wroteId, each] of backWrote ?? []) {
+      if (Object.hasOwn(wroteNow, wroteId)) asLeft.push({ id: wroteId, question: each.title, answer: each.text });
+      else wroteNow[wroteId] = each;
+    }
+    return JSON.stringify({
+      form: withLeftBack(current.fields, now.form, asLeft),
+      sig: Object.keys(now.sig).length === 0 ? current.sig : now.sig,
+      titles: Object.keys(now.titles).length === 0 ? current.titles : now.titles,
+      wrote: wroteNow,
+    });
+  };
+  const closeUndo = undo.clear;
+  useEffect(() => {
+    if (!open) closeUndo();
+  }, [open, closeUndo]);
   const removeLeft = (gone: (typeof restored.left)[number]): void => {
-    const before = raw;
-    undo.hold(() => write(() => before));
+    undo.hold(() => write(held => putBack(held, [gone])));
     write(() =>
       JSON.stringify({
         form: keepForm(
@@ -231,10 +257,11 @@ function SectionsBody({
   const removeWrote = (id: string): void => {
     const gone = wrote[id];
     if (gone === undefined) return;
-    const before = raw;
-    undo.hold(() => write(() => before));
     const nextWrote = Object.fromEntries(Object.entries(wrote).filter(([key]) => key !== id));
-    const nextLeft = leftNow.filter(each => each.answer !== gone.text);
+    // The same words said once as a left line go with it, but only THIS question's: "Yes" of another question is another answer.
+    const taken = leftNow.filter(each => each.id === id && each.answer === gone.text);
+    const nextLeft = leftNow.filter(each => !taken.includes(each));
+    undo.hold(() => write(held => putBack(held, taken, [[id, gone]])));
     write(() =>
       Object.keys(draft).length === 0 && Object.keys(nextWrote).length === 0 && nextLeft.length === 0
         ? ''
@@ -273,7 +300,10 @@ function SectionsBody({
   const orphans = Object.entries(wrote).filter(([id]) => !sectionIds.has(id));
   // What is said is decided when it is drawn: a pick he answered again no longer asks, a question taken out is not asked for.
   const names = (list: readonly { readonly title: string }[]): string => list.map(each => `“${each.title}”`).join(', ');
-  const keptNamed = named.filter(each => each.kept);
+  // A question whose words he removed has nothing "kept below" any more, so it is no longer named as kept.
+  const keptNamed = named.filter(
+    each => each.kept && (Object.hasOwn(wrote, each.id) || shownLeft.some(one => one.id === each.id)),
+  );
   const pickNamed = named.filter(each => !each.kept);
   const again = pickNamed.filter(each => {
     const field = fields.find(one => one.id === each.id);
