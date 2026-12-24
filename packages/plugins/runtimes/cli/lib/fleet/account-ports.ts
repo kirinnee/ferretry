@@ -49,10 +49,7 @@ interface IAccountPrompt {
 export interface AccountCommandDeps {
   readonly gateway: IRuntimesGateway;
   readonly out: IAccountOutput;
-  /**
-   * Absent when nobody can be asked: a destructive change then needs `--yes`.
-   * GAP(kernel): `TerminalIo` has out/err/isTty and no way to read an answer, so the shipped wiring never sets this.
-   */
+  /** Absent when nobody can be asked (no terminal): a destructive change then needs `--yes`. */
   readonly prompt?: IAccountPrompt;
   /** The shipped command name, so every hint names a command that exists. */
   readonly binaryName: string;
