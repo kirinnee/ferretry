@@ -177,6 +177,10 @@
   border-radius: var(--radius-panel);
   background: var(--accent-soft);
 }
+/* A to-do and a long form answer in their own parts: the section is then left with nothing in it, and an empty tinted bar must not stand under them. */
+.fy-ask-need:empty {
+  display: none;
+}
 .fy-ask-need__label {
   color: var(--accent);
   font-size: var(--text-md);

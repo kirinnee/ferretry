@@ -4,6 +4,7 @@
  * again when Asks says it changed, and an agenda with no page is drawn as it always was. Made-up words only.
  */
 
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
@@ -286,6 +287,46 @@ describe('a page of the topic inside an item', () => {
       'Couldn’t read this page.',
     );
     expect(mounted.container.textContent).not.toContain('This page is not in the topic any more.');
+  });
+});
+
+describe('no empty bar under the item parts', () => {
+  it('a to-do and a long form leave the "answers" section with nothing in it, and the sheet hides what is empty', async () => {
+    for (const make of [() => agendaOf(todoPage()), () => agendaOf(longPage(), LONG_FORM)]) {
+      const { root } = await open(make());
+      const section = root.querySelector('[data-ask-answer]');
+      expect(section === null || section.childNodes.length === 0).toBe(true);
+      await mounted?.unmount();
+    }
+    const sheet = readFileSync(new URL('../../../../app/features/agenda/ask-page.css', import.meta.url), 'utf8');
+    expect(sheet).toMatch(/\.fy-ask-need:empty\s*\{\s*display:\s*none;/);
+  });
+
+  it('what has something to say still stands: a choice item keeps its options, and Not needed asks to close it', async () => {
+    const choice = await open(
+      agendaOf(
+        { type: 'choice', need: 'Pick the gate colour.', leftOut: [], tabs: [], ticks: { round: 1, done: {} } },
+        {
+          type: 'choice',
+          options: [
+            { id: 'moss', label: 'Moss' },
+            { id: 'plum', label: 'Plum' },
+          ],
+          recommended: 'moss',
+        },
+      ),
+    );
+    expect(choice.root.querySelector('[data-answer="moss"]')).not.toBeNull();
+    expect(choice.root.querySelector('[data-ask-answer]')?.childNodes.length ?? 0).toBeGreaterThan(0);
+    await mounted?.unmount();
+    const { root } = await open(agendaOf(todoPage()));
+    await click(root, '[data-ask-more]');
+    const notNeeded = [...document.body.querySelectorAll('[role="menu"] button')].find(
+      each => each.textContent === 'Not needed',
+    );
+    await interact(() => (notNeeded as HTMLElement | undefined)?.click());
+    expect(root.querySelector('[data-ask-answer] [data-ask-closing]')).not.toBeNull();
+    expect(root.textContent).toContain('Close it without an answer?');
   });
 });
 
