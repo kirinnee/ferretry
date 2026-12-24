@@ -2,7 +2,16 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
 import { attributeValue, cssAllowed, elementAllowed } from '../../../scripts/face-shell/list.ts';
+import { FACE_CSS_OUR_NAMES } from '../../../src/fy-render/bounds.ts';
+import { FY_RENDER_HTML_PAGE_TOKENS, FY_RENDER_HTML_TOKENS } from '../../../src/fy-render/html-kit.ts';
 import { faceKeyOf, readFromFace, readFromFrame } from '../../../src/face/frame/port.ts';
+
+describe('the names a face may use from the app', () => {
+  test('should be the ones the app hands to a page, one for one', () => {
+    const page: ReadonlySet<string> = new Set(FY_RENDER_HTML_PAGE_TOKENS);
+    should(FACE_CSS_OUR_NAMES).eql(FY_RENDER_HTML_TOKENS.filter(name => !page.has(name)));
+  });
+});
 
 describe('the elements of a face', () => {
   test('should draw plain elements and shapes, and nothing that loads, takes text or runs', () => {
@@ -43,7 +52,36 @@ describe('the attributes of a face', () => {
     ])
       for (const svg of [true, false]) should(attributeValue(svg, 'img', name, 'x')).be.null();
     should(attributeValue(false, 'div', 'tabindex', '1')).be.null();
+    for (const role of ['alert', ' Status ', 'dialog', 'x alert'])
+      should(attributeValue(false, 'div', 'role', role)).be.null();
+    should(attributeValue(false, 'div', 'role', 'list')).equal('list');
+    should(attributeValue(false, 'div', 'aria-live', 'assertive')).be.null();
+    should(attributeValue(false, 'div', 'aria-label', 'Wren')).equal('Wren');
     should(attributeValue(false, 'div', 'tabindex', '0')).equal('0');
+  });
+
+  test('should size a drawing with a number, px or % alone', () => {
+    for (const name of ['width', 'height']) {
+      for (const good of ['40', '12.5', '700px', '100%', '33.3%'])
+        should(attributeValue(true, 'svg', name, good)).equal(good);
+      for (const bad of [
+        'inherit',
+        'INHERIT',
+        'var(--h)',
+        'calc(100% - 0px)',
+        '100vh',
+        '10em',
+        'max-content',
+        '1e9',
+        '-5',
+        ' 100%',
+        '100%;',
+        '',
+      ])
+        should(attributeValue(true, 'svg', name, bad)).be.null();
+      // A shape inside the drawing has no box on the page.
+      should(attributeValue(true, 'rect', name, '10em')).equal('10em');
+    }
   });
 
   test('should take a picture only from inside the drawing, and never as SVG', () => {
@@ -73,6 +111,11 @@ describe('the attributes of a face', () => {
     ])
       should(attributeValue(true, 'rect', 'fill', value)).be.null();
     should(attributeValue(true, 'rect', 'transform', 'url(#sun)')).be.null();
+    // A colour on a group is handed down to every shape in it, and a clip is a reference or nothing.
+    should(attributeValue(true, 'g', 'fill', 'url(#sun)')).be.null();
+    should(attributeValue(true, 'g', 'fill', 'red')).equal('red');
+    should(attributeValue(true, 'g', 'mask', 'url(#sun)')).equal('url(#face-sun)');
+    for (const value of ['inherit', 'circle(9px)']) should(attributeValue(true, 'g', 'clip-path', value)).be.null();
   });
 });
 
@@ -80,6 +123,14 @@ describe('the values in the CSS of a face', () => {
   test('should allow the functions on the list', () => {
     for (const value of ['red', 'calc((1px + 2px) * 2)', 'linear-gradient(rgb(0 0 0), var(--sun))', 'TranslateX(3px)'])
       should(cssAllowed(value)).be.true();
+  });
+
+  test('should read a very long word once, not from each of its letters', () => {
+    const began = performance.now();
+    should(cssAllowed('a'.repeat(200_000))).be.true();
+    should(cssAllowed(`${'a'.repeat(200_000)}(`)).be.false();
+    // From every letter it took over half a minute; this is some milliseconds.
+    should(performance.now() - began).be.below(3_000);
   });
 
   test('should refuse every other function and every escape', () => {
@@ -91,6 +142,8 @@ describe('the values in the CSS of a face', () => {
       'var(--a, url(x))',
       'attr(x type(<url>))',
       '--f()',
+      'repeating-conic-gradient(red, blue)',
+      'translate3d(0, 0, 1px)',
       'u\\72l(x)',
     ])
       should(cssAllowed(value)).be.false();
