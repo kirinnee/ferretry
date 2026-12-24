@@ -3377,7 +3377,9 @@ async function s30(rig: Rig, w: World): Promise<void> {
             .first()
             .innerText()
             .catch(() => ''),
-        ).slice(0, 260);
+        )
+          .replace(/\s*Last \d+ days.*$/u, '')
+          .slice(0, 260);
         api.seen(`[${p.tag}] the Top sessions fold says: ${summary}`);
         api.picture(await rig.shot(p, 'S30-top-sessions-pack'));
       }
@@ -7667,12 +7669,25 @@ async function s69(rig: Rig, w: World): Promise<void> {
         if (u.includes('/v1/'))
           hits.push({ at: Date.now(), url: u.replace(/^https?:\/\/[^/]+/u, '').replace(/\?.*$/u, '') });
       });
+      const cdp = await p.page.context().newCDPSession(p.page);
+      await cdp.send('Network.enable');
+      const frames: { at: number; dir: 'out' | 'in'; bytes: number }[] = [];
+      cdp.on('Network.webSocketFrameSent', e =>
+        frames.push({ at: Date.now(), dir: 'out', bytes: e.response.payloadData.length }),
+      );
+      cdp.on('Network.webSocketFrameReceived', e =>
+        frames.push({ at: Date.now(), dir: 'in', bytes: e.response.payloadData.length }),
+      );
       await go(p, m, 'insights', 4000);
       const run = p.page.getByText(/Running now/u).first();
       if ((await run.count().catch(() => 0)) === 0) {
         api.notSeen(`[${p.tag}] no 'Running now' line on the Insights page: ${flat(await bodyText(p)).slice(0, 260)}`);
         return;
       }
+      const costNow = async (): Promise<string> => {
+        const r = await rig.api(m, 'GET', '/v1/usage/cost');
+        return r.status === 200 ? r.text : `HTTP ${String(r.status)}`;
+      };
       const line = async (): Promise<string> =>
         flat(
           await run
@@ -7687,15 +7702,29 @@ async function s69(rig: Rig, w: World): Promise<void> {
       const idle = hits.filter(h => h.at >= idleFrom);
       const groups = new Map<string, number>();
       for (const h of idle) groups.set(h.url, (groups.get(h.url) ?? 0) + 1);
+      const idleFrames = frames.filter(x => x.at >= idleFrom);
+      api.seen(
+        `[${p.tag}] IDLE 60 s: ${String(idleFrames.filter(x => x.dir === 'out').length)} frames sent and ${String(idleFrames.filter(x => x.dir === 'in').length)} received (${String(idleFrames.reduce((n, x) => n + x.bytes, 0))} bytes)`,
+      );
       api.seen(
         `[${p.tag}] IDLE 60 s with ${String(ids.length)} ferret(s) idle: ${String(idle.length)} daemon requests; by path: ${JSON.stringify([...groups.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8))}`,
       );
       // BUSY: every ferret works for ~45 s: how soon does the line follow, and how often?
       const t0 = Date.now();
       for (const id of ids) await rig.sayAs(m, id, 'WORK: 45');
+      const strip = (t: string): string => t.replace(/"computedAt":"[^"]*"/gu, '');
+      const c0 = await costNow();
+      api.seen(`[${p.tag}] the daemon's /v1/usage/cost at the start of BUSY: ${strip(c0).slice(0, 500)}`);
+      const costChanges: number[] = [];
+      let lastCost = strip(c0);
       const seenLines: { at: number; text: string }[] = [{ at: Date.now() - t0, text: await line() }];
       while (Date.now() - t0 < 50_000) {
         await sleep(500);
+        const c = strip(await costNow());
+        if (c !== lastCost) {
+          costChanges.push(Date.now() - t0);
+          lastCost = c;
+        }
         const text = await line();
         if (text !== seenLines[seenLines.length - 1]?.text) seenLines.push({ at: Date.now() - t0, text });
       }
@@ -7703,6 +7732,13 @@ async function s69(rig: Rig, w: World): Promise<void> {
       const gaps = changes.map((at, i) => at - (i === 0 ? 0 : (changes[i - 1] ?? 0)));
       api.seen(
         `[${p.tag}] BUSY 50 s with ${String(ids.length)} ferret(s): the line changed ${String(changes.length)} times; first change after ${String(changes[0] ?? -1)} ms; longest wait between changes ${String(Math.max(0, ...gaps))} ms; changes at (ms): ${changes.join(', ')}`,
+      );
+      api.seen(
+        `[${p.tag}] the DAEMON's cost answer changed ${String(costChanges.length)} times, at (ms): ${costChanges.slice(0, 20).join(', ')}; last: ${lastCost.slice(0, 400)}`,
+      );
+      const busyFrames = frames.filter(x => x.at >= t0);
+      api.seen(
+        `[${p.tag}] BUSY 50 s: ${String(busyFrames.filter(x => x.dir === 'out').length)} frames sent, ${String(busyFrames.filter(x => x.dir === 'in').length)} received`,
       );
       api.seen(`[${p.tag}] first and last line: ${seenLines[0]?.text} => ${seenLines[seenLines.length - 1]?.text}`);
       const busy = hits.filter(h => h.at >= t0 && h.url.includes('/v1/usage'));
