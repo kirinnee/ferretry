@@ -17,7 +17,7 @@ import { messageWithAttachments } from './lib/attachments-delivery.ts';
 import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
 import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.ts';
-import { type buildSendHalf, type UnwiredSend } from './send-half.ts';
+import type { buildSendHalf, UnwiredSend } from './send-half.ts';
 import { actRefusal, refusalCode, sendActRefusal } from './lib/send-refusals.ts';
 import { passiveState } from './lib/passive-lead.ts';
 

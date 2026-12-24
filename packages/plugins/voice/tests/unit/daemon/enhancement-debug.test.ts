@@ -8,7 +8,7 @@ import { TRACE_REDACTED } from '../../../contract/index.ts';
 import should from 'should';
 import { DEFAULT_CLEANUP_SETTINGS, enhancementErrorView } from '../../../daemon/lib/stt/enhancement.ts';
 import { type EnhancementReport, SttEnhancementService } from '../../../daemon/lib/stt/enhancer.ts';
-import { SttEnhancementError } from '../../../daemon/lib/stt/errors.ts';
+import type { SttEnhancementError } from '../../../daemon/lib/stt/errors.ts';
 import type {
   AuthorizedOutcome,
   EnhancementAuthorizer,
