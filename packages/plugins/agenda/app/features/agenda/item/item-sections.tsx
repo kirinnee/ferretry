@@ -24,7 +24,7 @@ import {
   restoreDraft,
   withAnswer,
 } from '../../../lib/form-values.ts';
-import { currentRound, type ItemPageView } from '../../../lib/item-page.ts';
+import { currentRound, itemDraftKey, type ItemPageView } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
 import { Options } from '../ask-form.tsx';
 
@@ -42,9 +42,6 @@ interface SectionsProps {
   /** Words wait in the message box: they are not sent with this. */
   readonly wordsStay: boolean;
 }
-
-/** The place a long form's entry is kept under: the page that takes the answer removes this same key. */
-export const itemDraftKey = (daemon: string, id: string, round: number): string => `${daemon}/${id}/item/${round}`;
 
 /** A long text that left its question: what it was called then, and what he wrote. */
 type Wrote = Readonly<Record<string, { readonly title: string; readonly text: string }>>;
@@ -182,19 +179,29 @@ function SectionsBody({
       leaving.map(([id, text]) => [id, { title: entry.titles[id] ?? titles[id] ?? id, text: text as string }]),
     ),
   };
+  // Every answer a reworded BODY dropped (a pick as well as a text) is kept in `left` too, under the question as it was: `wrote` has one place a
+  // question, so a body reworded twice would lose the first text, and a pick is no text at all. Words already left by a changed label stay as they are.
+  const dropped = changedWords.flatMap(section => {
+    const value = kept !== undefined && Object.hasOwn(kept.draft, section.id) ? kept.draft[section.id] : undefined;
+    const answer = (typeof value === 'string' ? value : (value ?? []).join(', ')).trim();
+    return answer === '' || restored.left.some(had => had.id === section.id && had.answer === answer)
+      ? []
+      : [{ id: section.id, question: entry.titles[section.id] ?? section.title, answer }];
+  });
+  const leftNow = [...dropped, ...restored.left];
   const text = (nextDraft: FormDraft, nextWrote: Wrote): string =>
-    Object.keys(nextDraft).length === 0 && Object.keys(nextWrote).length === 0
+    Object.keys(nextDraft).length === 0 && Object.keys(nextWrote).length === 0 && leftNow.length === 0
       ? ''
-      : JSON.stringify({ form: keepForm(fields, nextDraft, restored.left), sig, titles, wrote: nextWrote });
+      : JSON.stringify({ form: keepForm(fields, nextDraft, leftNow), sig, titles, wrote: nextWrote });
   /** Words left by a reworded or removed question that are not already shown as a long text that left; Remove takes one away for good. */
-  const shownLeft = restored.left.filter(each => !Object.values(wrote).some(had => had.text === each.answer));
+  const shownLeft = leftNow.filter(each => !Object.values(wrote).some(had => had.text === each.answer));
   const removeLeft = (gone: (typeof restored.left)[number]): void =>
     write(() =>
       JSON.stringify({
         form: keepForm(
           fields,
           draft,
-          restored.left.filter(each => each !== gone),
+          leftNow.filter(each => each !== gone),
         ),
         sig,
         titles,
@@ -303,7 +310,7 @@ function SectionsBody({
       {open ? orphans.map(([id, each]) => <WroteBlock key={id} named text={each.text} title={each.title} />) : null}
       {open
         ? shownLeft.map(each => (
-            <LeftBlock key={`${each.id}\u0000${each.answer}`} onRemove={() => removeLeft(each)} words={each} />
+            <LeftBlock key={`${each.id}\u0000${each.question}\u0000${each.answer}`} onRemove={() => removeLeft(each)} words={each} />
           ))
         : null}
       {fields.length === 0 || !open ? null : (

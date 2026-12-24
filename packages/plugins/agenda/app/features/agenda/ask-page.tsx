@@ -90,10 +90,10 @@ import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { forgetKept } from '../../hooks/use-kept.ts';
-import { currentRound, itemPageOf } from '../../lib/item-page.ts';
-import { itemDraftKey } from './item/item-sections.tsx';
+import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
+import { EarlierWords } from './left-words.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -832,6 +832,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
+            {open && readyRound !== undefined && readyRound.state === 'open' ? (
+              <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
+            ) : null}
             {open ? null : (
               <UnsentWords
                 daemon={daemon}

@@ -14,8 +14,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { type FormField, keptQuestions, readKept, unchangedFieldIds } from '../../lib/form-values.ts';
-import { currentRound, itemPageOf } from '../../lib/item-page.ts';
-import { itemDraftKey, wordsOf } from './item/item-sections.tsx';
+import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
+import { wordsOf } from './item/item-sections.tsx';
 
 /** One question and what was typed for it. */
 export interface UnsentLine {
@@ -104,6 +104,18 @@ const unsentLines = (input: {
       seen.add(each.id);
       const title = entry.titles[each.id] ?? each.question;
       lines.push({ title: sameWords ? title : `Typed for an earlier wording of “${title}”:`, text: each.answer });
+    }
+    // Words a changed question LEFT in the entry while his page was open (a reworded or removed question, a pick as well as a text): shown under the
+    // question as it was, never as an answer to the one that stands now.
+    for (const each of kept.left ?? []) {
+      const stands = input.fields.some(field => field.id === each.id) || entry.sigNow?.[each.id] !== undefined;
+      if (lines.some(line => line.text === each.answer && line.title.includes(each.question))) continue;
+      lines.push({
+        title: stands
+          ? `Typed for an earlier wording of “${each.question}”:`
+          : `Typed for a question that is not asked any more: “${each.question}”:`,
+        text: each.answer,
+      });
     }
   }
   // A long text that left its question (the question was reworded or went while his page was open) is by definition words typed for another wording.

@@ -272,7 +272,7 @@ export function AskForm({
               .filter(each => each.id === field.id)
               .map(each => (
                 <LeftBlock
-                  key={`${each.question}\u0000${each.answer}`}
+                  key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
                   onRemove={() => removeLeft(each)}
                   words={each}
                 />
@@ -281,7 +281,7 @@ export function AskForm({
         );
       })}
       {orphans.map(each => (
-        <LeftBlock key={`${each.id}\u0000${each.answer}`} onRemove={() => removeLeft(each)} words={each} />
+        <LeftBlock key={`${each.id}\u0000${each.question}\u0000${each.answer}`} onRemove={() => removeLeft(each)} words={each} />
       ))}
       <div className="fy-ask-form__foot">
         <p className="fy-ask-form__count" data-form-count="" role="status">
