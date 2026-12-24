@@ -270,6 +270,8 @@ export interface FleetCatalogServiceDeps {
   ids(): Promise<RuntimeIds | undefined>;
   /** The harness command this daemon's one rule resolves. Nothing is launched to find it. */
   locate(harness: HarnessKind): string | undefined;
+  /** Why "not found" says nothing about this harness's tool (`harness-facts.ts`). Absent: it always counts. */
+  toolSilent?(harness: HarnessKind): 'failed' | 'unasked' | undefined;
   /** What each harness's own plugin hands Runtimes, read live. Absent: no plugin gives any. */
   kits?(): ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /**
@@ -659,6 +661,9 @@ export class FleetCatalogService {
       const rows = missingRows(published, plan.manifest);
       if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
     }
+    // While the plugins start a runtime would be written without its models, so the list stays: the publish after the start follows.
+    const rows = (published as FleetManifest | undefined)?.accounts ?? [];
+    if (rows.some(row => this.deps.toolSilent?.(row.kind) === 'unasked')) return 'skipped';
     if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
       return 'unchanged';
     try {
