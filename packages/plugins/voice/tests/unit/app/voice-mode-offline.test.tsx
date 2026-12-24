@@ -90,6 +90,8 @@ describe('Voice mode while the machine is away', () => {
     await wait(100);
     expect(page.textContent).not.toContain('Reading the speech engine');
     expect(page.querySelector('[data-voice-engine-retry]')).toBeNull();
+    // No empty row with its own line where the loader would be.
+    for (const row of page.querySelectorAll('.fy-vs-body')) expect((row.textContent ?? '').trim()).not.toBe('');
     expect(page.querySelector('[role="alert"]')).toBeNull();
     expect(page.querySelector('[data-setting-id="voice-mode-pause"]')).not.toBeNull();
     const before = reads;
