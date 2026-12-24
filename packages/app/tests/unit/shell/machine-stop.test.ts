@@ -292,10 +292,12 @@ describe('the words of each page', () => {
     expect(stop.headline).toBe('This app and Orbstack machine are different builds');
     expect(stop.why).not.toContain('newer than this app');
     expect(stop.why).toContain('Both say version 5.0.0');
-    // `fy update` says "already up to date" on equal versions, so the page shows the nix profile upgrade that really moves it.
-    expect(stop.command).toBe('nix profile upgrade --refresh preview && fy daemon restart');
-    expect(stop.command).not.toBe('fy update');
-    expect(stop.why).toContain('nix profile list');
+    // `fy update` moves a branch install by revision; the nix line is the second way, for an older fy, with no fixed name.
+    expect(stop.command).toBe('fy update');
+    expect(stop.why).not.toContain('already up to date');
+    expect(stop.next).toContain('nix profile upgrade --refresh <name> && fy daemon restart');
+    expect(stop.next).toContain('nix profile list');
+    expect(stop.next).not.toContain('preview');
     expect(stop.primary.action).toBe('reload');
     expect(stop.reference).toBe(
       'Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
@@ -314,11 +316,13 @@ describe('the words of each page', () => {
     expect(stop.command).toBeUndefined();
   });
 
-  test('a machine older on the same version is told the nix upgrade, because `fy update` says it is up to date', () => {
-    expect(describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' }).command).toBe(
-      'nix profile upgrade --refresh preview && fy daemon restart',
-    );
-    expect(describeStop({ kind: 'needs-update', machine: 'laptop' }).command).toBe('fy update');
+  test('a machine older on the same version is told `fy update`, with the nix line as the second way for an older fy', () => {
+    const same = describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' });
+    expect(same.command).toBe('fy update');
+    expect(same.next).toContain('nix profile upgrade --refresh <name> && fy daemon restart');
+    const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
+    expect(plain.command).toBe('fy update');
+    expect(plain.next).toBeUndefined();
   });
 
   test('a reference with any other cause keeps its own words', () => {

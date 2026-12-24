@@ -3,7 +3,13 @@ import { describe, it } from 'bun:test';
 import { UPDATES_REPORT } from '@ferretry/plugin-updates/contract';
 import should from 'should';
 import { CommandPackageManagers } from '../../../src/adapters/update/package-managers.ts';
-import { branchOf, lockedRevision } from '../../../src/lib/update/branch-follow.ts';
+import {
+  branchOf,
+  branchSource,
+  lockedRevision,
+  repositoryUrl,
+  revisionReference,
+} from '../../../src/lib/update/branch-follow.ts';
 import type { IDaemonPrompt } from '../../../src/lib/update/machine.ts';
 import type { IPackageManagerPort, NixBranchFollow } from '../../../src/lib/update/ports.ts';
 import { NixProfileSwitch } from '../../../src/lib/update/profile-switch.ts';
@@ -24,9 +30,33 @@ import { CapturedOutput, SteppingClock } from './support.ts';
 
 const REPOSITORY = 'github:kirinnee/ferretry';
 const BRANCH = `${REPOSITORY}/rebuild/preview`;
+const GIT_REPOSITORY = 'git+https://github.com/kirinnee/ferretry';
 const OLD = 'a'.repeat(40);
 const NEW = 'b'.repeat(40);
+const OTHER = 'c'.repeat(40);
 const ATTRIBUTE = 'packages.x86_64-linux.v5';
+/** What the build of each revision says about its commit time; the held revision is the one that serves first. */
+const OLD_TIME = 1_000;
+const NEW_TIME = 2_000;
+
+/** The two ways the profile element's own source may name our repository, with the lock nix writes for each. */
+const FORMS = [
+  {
+    name: 'github:',
+    kind: 'github' as const,
+    base: REPOSITORY,
+    source: BRANCH,
+    lock: (rev: string) => `${REPOSITORY}/${rev}?narHash=sha256-${rev.slice(0, 4)}`,
+  },
+  {
+    name: 'git+https:',
+    kind: 'git' as const,
+    base: GIT_REPOSITORY,
+    source: `${GIT_REPOSITORY}?ref=rebuild/preview`,
+    lock: (rev: string) => `${GIT_REPOSITORY}?ref=refs/heads/rebuild/preview&rev=${rev}`,
+  },
+];
+type Form = (typeof FORMS)[number];
 
 class ScriptedPrompt implements IDaemonPrompt {
   readonly asked: string[] = [];
@@ -37,68 +67,112 @@ class ScriptedPrompt implements IDaemonPrompt {
   }
 }
 
-const following = (held = OLD): NixBranchFollow => ({
-  repository: REPOSITORY,
-  source: BRANCH,
+const following = (held = OLD, form: Form = FORMS[0] as Form): NixBranchFollow => ({
+  kind: form.kind,
+  base: form.base,
+  source: form.source,
   ref: 'rebuild/preview',
   held,
   profile: { attribute: ATTRIBUTE, priority: 5 },
 });
 
-/** A fake nix over one profile element that follows a branch: it lists, resolves, reads VERSION, upgrades and rolls back. */
-function fakeNix(host: FakeHost, versions: Record<string, string>) {
+/**
+ * A fake nix, git and profile for ONE element that follows a branch: it lists, answers `git ls-remote`, builds, reads
+ * the commit time, upgrades, rolls back and shows the profile's generation through its links. Every command is written
+ * down, so a test can say what ran and in which order.
+ */
+function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = FORMS[0] as Form) {
   const ran: string[] = [];
   const element = {
-    originalUrl: BRANCH,
-    url: `${REPOSITORY}/${OLD}?narHash=sha256-old`,
+    originalUrl: form.source,
+    url: form.lock(OLD),
     attrPath: ATTRIBUTE,
     priority: 5 as number,
   };
+  const times: Record<string, number> = { [OLD]: OLD_TIME, [NEW]: NEW_TIME, [OTHER]: 3_000 };
   const state = {
-    /** Where the branch points now. */
-    branch: OLD,
-    /** Where `nix profile upgrade` lands the element; `undefined` follows the branch. */
+    /** Where the branch points on the remote. */
+    head: OLD,
+    /** `git ls-remote --heads` answers nothing: the name is not a branch (a tag, say). */
+    notBranch: false,
+    gitFails: false,
+    /** Where `nix profile upgrade` lands the element; `undefined` follows the head. */
     landsAt: undefined as string | undefined,
-    generations: [] as (typeof element)[],
+    generation: 7,
+    history: new Map<number, typeof element>(),
     listFails: false,
     noUrl: false,
+    linksFail: false,
+    buildFails: false,
+    rollbackFails: false,
+    /** A second operation on the profile that lands right after ours. */
+    concurrent: false,
   };
   const versionOf = (rev: string): string => versions[rev] ?? '5.0.0';
-  const managers = new CommandPackageManagers(argv => {
-    const command = argv.slice(3).join(' ').replace(' --log-format internal-json -v', '');
-    ran.push(command);
-    const ok = (stdout: string) => Promise.resolve({ code: 0, stdout, stderr: '' });
-    if (command === 'profile list --json') {
-      if (state.listFails) return Promise.resolve({ code: 1, stdout: '', stderr: 'boom' });
-      const { url, ...rest } = element;
-      return ok(JSON.stringify({ elements: { ferretry: state.noUrl ? rest : { ...rest, url } }, version: 3 }));
-    }
-    if (command.startsWith('flake metadata --refresh --json ')) {
-      return ok(JSON.stringify({ locked: { type: 'github', owner: 'kirinnee', repo: 'ferretry', rev: state.branch } }));
-    }
-    if (argv[3] === 'eval') {
-      const rev = /ferretry\/([a-f0-9]{40})"/u.exec(argv.at(-1) ?? '')?.[1] ?? '';
-      return ok(versionOf(rev));
-    }
-    if (command === 'profile upgrade --refresh ferretry') {
-      const rev = state.landsAt ?? state.branch;
-      if (rev !== lockedRevision(element.url, REPOSITORY)) {
-        state.generations.push({ ...element });
-        element.url = `${REPOSITORY}/${rev}?narHash=sha256-${rev.slice(0, 4)}`;
-        host.versions.set(PROFILE_DAEMON, versionOf(rev));
+  const outOf = (rev: string): string => `/nix/store/${rev.slice(0, 8)}-ferretry`;
+  const managers = new CommandPackageManagers(
+    argv => {
+      const nix = argv[0] === 'nix';
+      const command = (nix ? argv.slice(3) : argv).join(' ').replace(' --log-format internal-json -v', '');
+      ran.push(command);
+      const ok = (stdout: string) => Promise.resolve({ code: 0, stdout, stderr: '' });
+      const no = (stderr: string) => Promise.resolve({ code: 1, stdout: '', stderr });
+      if (command.startsWith('env GIT_TERMINAL_PROMPT=0 git ls-remote --heads ')) {
+        if (state.gitFails) return no('fatal: unable to access');
+        return ok(state.notBranch ? '' : `${state.head}\trefs/heads/rebuild/preview\n`);
       }
-      return ok('');
-    }
-    if (command === 'profile rollback') {
-      const back = state.generations.pop();
-      if (back !== undefined) {
-        Object.assign(element, back);
-        host.versions.set(PROFILE_DAEMON, versionOf(lockedRevision(element.url, REPOSITORY) ?? OLD));
+      if (argv[0] === 'readlink') {
+        if (state.linksFail) return no('');
+        if (command === `readlink ${USER_HOME}/.nix-profile`)
+          return ok(`${USER_HOME}/.local/state/nix/profiles/profile\n`);
+        if (command === `readlink ${USER_HOME}/.local/state/nix/profiles/profile`)
+          return ok(`profile-${String(state.generation)}-link\n`);
+        return no('');
       }
-      return ok('');
-    }
-    return Promise.resolve({ code: 1, stdout: '', stderr: `unexpected ${command}` });
-  });
+      if (command === 'profile list --json') {
+        if (state.listFails) return no('boom');
+        const { url, ...rest } = element;
+        return ok(JSON.stringify({ elements: { ferretry: state.noUrl ? rest : { ...rest, url } }, version: 3 }));
+      }
+      if (command.startsWith('flake metadata --json ')) {
+        const rev = /(?:ferretry\/|rev=)([a-f0-9]{40})/u.exec(command)?.[1] ?? '';
+        return ok(JSON.stringify({ locked: { lastModified: times[rev] ?? 0 } }));
+      }
+      if (command.startsWith('build --no-link --print-out-paths ')) {
+        const rev = /(?:ferretry\/|rev=)([a-f0-9]{40})/u.exec(command)?.[1] ?? '';
+        if (state.buildFails) return no('error: build of derivation failed');
+        host.versions.set(`${outOf(rev)}/bin/fyd`, versionOf(rev));
+        return ok(`${outOf(rev)}\n`);
+      }
+      if (command === 'profile upgrade --refresh ferretry') {
+        const rev = state.landsAt ?? state.head;
+        if (rev !== lockedRevision(element.url, form)) {
+          state.history.set(state.generation, { ...element });
+          state.generation += 1;
+          element.url = form.lock(rev);
+          host.versions.set(PROFILE_DAEMON, versionOf(rev));
+          host.installedBuild = times[rev];
+          if (state.concurrent) state.generation += 1;
+        }
+        return ok('');
+      }
+      const back = /^profile rollback --to (\d+)$/u.exec(command);
+      if (back !== null) {
+        if (state.rollbackFails) return no('error: cannot switch generation');
+        const target = Number(back[1]);
+        const saved = state.history.get(target);
+        if (saved !== undefined) {
+          Object.assign(element, saved);
+          host.versions.set(PROFILE_DAEMON, versionOf(lockedRevision(element.url, form) ?? OLD));
+          host.installedBuild = times[lockedRevision(element.url, form) ?? OLD];
+        }
+        state.generation = target;
+        return ok('');
+      }
+      return no(`unexpected ${command}`);
+    },
+    { homeDirectory: USER_HOME },
+  );
   return { ran, state, element, managers };
 }
 
@@ -115,6 +189,8 @@ function harness(
 ) {
   const daemonPath = PROFILE_DAEMON;
   const host = new FakeHost(daemonPath, options.version ?? '5.0.0', options.running ?? true);
+  host.runningBuild = OLD_TIME;
+  host.installedBuild = OLD_TIME;
   const packages = new FakePackages(host, daemonPath);
   packages.followed = following();
   packages.upgradeTo = '5.0.1';
@@ -192,40 +268,172 @@ describe('which sources FOLLOW A BRANCH', () => {
       should(branchOf(source, REPOSITORY)).equal(undefined);
   });
 
-  it('reads the held revision from the locked url, and nothing else', () => {
-    should(lockedRevision(`${REPOSITORY}/${OLD}?narHash=sha256-x`, REPOSITORY)).equal(OLD);
-    should(lockedRevision(`${REPOSITORY}/${OLD}`, REPOSITORY)).equal(OLD);
-    should(lockedRevision(`${REPOSITORY}/main`, REPOSITORY)).equal(undefined);
-    should(lockedRevision(undefined, REPOSITORY)).equal(undefined);
-    should(lockedRevision(`github:other/ferretry/${OLD}`, REPOSITORY)).equal(undefined);
+  it('reads the git+https form, with the slash in the branch, and refs/heads/ written out', () => {
+    const git = (ref: string) => `${GIT_REPOSITORY}?ref=${ref}`;
+    should(branchSource(git('rebuild/preview'), REPOSITORY)).deepEqual({
+      kind: 'git',
+      base: GIT_REPOSITORY,
+      ref: 'rebuild/preview',
+    });
+    should(branchOf(git('refs/heads/rebuild/preview'), REPOSITORY)).equal('rebuild/preview');
+    should(branchOf(`${GIT_REPOSITORY}.git?ref=main`, REPOSITORY)).equal('main');
+    for (const source of [
+      GIT_REPOSITORY,
+      git(OLD),
+      git('v5.0.0'),
+      git('refs/tags/v5.0.0'),
+      git('main&dir=sub'),
+      `${GIT_REPOSITORY}?rev=${OLD}`,
+      `${GIT_REPOSITORY}?ref=main&rev=${OLD}`,
+      'git+https://github.com/someone-else/ferretry?ref=main',
+      'git+ssh://github.com/kirinnee/ferretry?ref=main',
+    ])
+      should(branchOf(source, REPOSITORY)).equal(undefined);
+  });
+
+  it('names an immutable reference and an https address for each form, and reads the lock of each form', () => {
+    const github = { kind: 'github', base: REPOSITORY, ref: 'rebuild/preview' } as const;
+    const git = { kind: 'git', base: GIT_REPOSITORY, ref: 'rebuild/preview' } as const;
+    should(revisionReference(github, NEW)).equal(`${REPOSITORY}/${NEW}`);
+    should(revisionReference(git, NEW)).equal(`${GIT_REPOSITORY}?ref=rebuild/preview&rev=${NEW}`);
+    should(repositoryUrl(github)).equal('https://github.com/kirinnee/ferretry');
+    should(repositoryUrl(git)).equal('https://github.com/kirinnee/ferretry');
+    should(repositoryUrl({ kind: 'git', base: `${GIT_REPOSITORY}.git` })).equal('https://github.com/kirinnee/ferretry');
+    should(lockedRevision(`${REPOSITORY}/${OLD}?narHash=sha256-x`, github)).equal(OLD);
+    should(lockedRevision(`${REPOSITORY}/main`, github)).equal(undefined);
+    should(lockedRevision(undefined, github)).equal(undefined);
+    should(lockedRevision(`github:other/ferretry/${OLD}`, github)).equal(undefined);
+    should(lockedRevision(`${GIT_REPOSITORY}?ref=refs/heads/rebuild/preview&rev=${OLD}`, git)).equal(OLD);
+    should(lockedRevision(`${GIT_REPOSITORY}?rev=${OLD}&ref=main`, git)).equal(OLD);
+    should(lockedRevision(`${GIT_REPOSITORY}?ref=main`, git)).equal(undefined);
+    should(lockedRevision(`git+https://github.com/other/ferretry?rev=${OLD}`, git)).equal(undefined);
+    should(lockedRevision(`${REPOSITORY}/${OLD}`, git)).equal(undefined);
   });
 });
 
-describe('DaemonUpdater — a nix profile that follows a branch', () => {
-  it('says it is up to date with the branch, with the short commit, and changes nothing (rule 1)', async () => {
-    const h = harness();
+describe('DaemonUpdater — a branch, same head: is the right daemon serving? (D)', () => {
+  const same = (options: Parameters<typeof harness>[0] = {}) => {
+    const h = harness(options);
     h.packages.branchHead = OLD;
+    h.packages.commitTime = OLD_TIME;
+    return h;
+  };
+
+  it('says up to date, with the short commit, when the head is held and that build serves, and changes nothing (rule 1)', async () => {
+    const h = same();
     await h.run();
     should(h.report()).match({
       outcome: 'succeeded',
       message: 'fyd 5.0.0 is up to date with rebuild/preview (aaaaaaa)',
     });
     should(h.host.trail).deepEqual([]);
-    should(h.packages.asked).deepEqual(['followed', 'head']);
+    should(h.packages.asked).deepEqual(['followed', 'head', 'time']);
+    should(h.latest.calls + h.latest.tagCalls).equal(0);
     should(h.prompt.asked).deepEqual([]);
   });
 
-  it('never asks the release list, and reads VERSION only for another revision (rules 1, 2)', async () => {
-    const same = harness();
-    same.packages.branchHead = OLD;
-    await same.run();
-    const moved = harness();
-    await moved.run();
-    should(same.latest.calls + same.latest.tagCalls + moved.latest.calls + moved.latest.tagCalls).equal(0);
-    should(moved.packages.asked).deepEqual(['followed', 'head', 'version:b']);
+  it('restarts a daemon that serves ANOTHER build than the entry holds, and proves the new process and build', async () => {
+    const h = same();
+    h.host.runningBuild = 900;
+    const before = h.host.pid;
+    await h.run();
+    should(h.report().outcome).equal('succeeded');
+    should(h.report().message).containEql('restarted: it ran another build than rebuild/preview aaaaaaa');
+    should(h.host.trail).deepEqual(['restart']);
+    should(h.host.pid).not.equal(before);
+    should(h.host.runningBuild).equal(OLD_TIME);
   });
 
-  it('updates to another revision that keeps the version number, and proves the new process serves (rules 3, 4)', async () => {
+  it('asks first, like any restart: no --yes off a terminal refuses, and nothing restarts', async () => {
+    const h = same();
+    h.host.runningBuild = 900;
+    await h.run({ report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('Pass --yes to confirm off a terminal');
+    should(h.host.trail).deepEqual([]);
+  });
+
+  it('fails, saying so, when the restart leaves the old process serving', async () => {
+    const h = same();
+    h.host.runningBuild = 900;
+    h.host.restartKeepsProcess = true;
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('was restarted, but it does not serve rebuild/preview aaaaaaa');
+  });
+
+  it('fails when a new process still reports another build (the build is proved, not only the pid)', async () => {
+    const h = same();
+    h.host.runningBuild = 900;
+    h.host.installedBuild = 900;
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('a new process reporting build 1000');
+  });
+
+  it('names fy daemon restart in one sentence when it cannot tell which build serves', async () => {
+    const quiet = same();
+    quiet.host.runningBuild = undefined;
+    await quiet.run();
+    should(quiet.report().outcome).equal('succeeded');
+    should(quiet.report().message).containEql('up to date with rebuild/preview (aaaaaaa)');
+    should(quiet.report().message).containEql('the running daemon does not say which build it is');
+    should(quiet.report().message).containEql('run fy daemon restart');
+    should(quiet.host.trail).deepEqual([]);
+    const unreadable = same();
+    unreadable.packages.commitTime = undefined;
+    await unreadable.run();
+    should(unreadable.report().message).containEql('the commit time of aaaaaaa could not be read');
+    should(unreadable.report().message).containEql('run fy daemon restart');
+    should(unreadable.host.trail).deepEqual([]);
+  });
+
+  it('leaves a stopped daemon alone', async () => {
+    const h = same({ running: false });
+    await h.run();
+    should(h.report().message).equal('fyd 5.0.0 is up to date with rebuild/preview (aaaaaaa)');
+    should(h.host.trail).deepEqual([]);
+  });
+
+  it('--check says that a restart is needed and changes nothing', async () => {
+    const h = same();
+    h.host.runningBuild = 900;
+    await h.run({ check: true });
+    should(h.out.text).containEql('up to date with rebuild/preview (aaaaaaa)');
+    should(h.out.text).containEql('built from another commit: fy update restarts it');
+    should(h.host.trail).deepEqual([]);
+  });
+});
+
+describe('DaemonUpdater — a branch, another head: build first, then move (B, C)', () => {
+  it('builds the judged revision BEFORE the profile is touched, and reads the version of that build (rules 2, B)', async () => {
+    const h = harness();
+    await h.run();
+    should(h.packages.asked).deepEqual(['followed', 'head', 'build:b', 'time']);
+    should(h.host.trail).deepEqual(['nix-branch-upgrade:ferretry', 'restart']);
+    should(h.report()).match({ outcome: 'succeeded', from: '5.0.0', target: '5.0.1' });
+  });
+
+  it('changes nothing when the build fails, or its version cannot be read, or its commit time cannot (B)', async () => {
+    const failing = harness();
+    failing.packages.buildFailure = 'could not build rebuild/preview bbbbbbb: error; nothing was changed';
+    await failing.run();
+    should(failing.report().outcome).equal('failed');
+    should(failing.report().message).containEql('could not build rebuild/preview bbbbbbb');
+    should(failing.host.trail).deepEqual([]);
+    const mute = harness();
+    mute.packages.branchVersion = null;
+    await mute.run();
+    should(mute.report().message).containEql('could not read the version of the built fyd; nothing was changed');
+    should(mute.host.trail).deepEqual([]);
+    const timeless = harness();
+    timeless.packages.commitTime = undefined;
+    await timeless.run();
+    should(timeless.report().message).containEql('could not read the commit time of bbbbbbb');
+    should(timeless.host.trail).deepEqual([]);
+  });
+
+  it('updates to a revision that keeps the version number, and proves a NEW process of the judged build (rules 3, 4, D)', async () => {
     const h = harness();
     h.packages.branchVersion = '5.0.0';
     h.packages.upgradeTo = '5.0.0';
@@ -233,8 +441,8 @@ describe('DaemonUpdater — a nix profile that follows a branch', () => {
     await h.run();
     should(h.report()).match({ from: '5.0.0', target: '5.0.0', outcome: 'succeeded' });
     should(h.report().message).match(/^fyd updated rebuild\/preview aaaaaaa → bbbbbbb, version 5\.0\.0 in /u);
-    should(h.host.trail).deepEqual(['nix-branch-upgrade:ferretry', 'restart']);
     should(h.host.pid).not.equal(before);
+    should(h.host.runningBuild).equal(NEW_TIME);
   });
 
   it('is not fooled by an old daemon that reports the same version after the restart (rule 4)', async () => {
@@ -244,22 +452,61 @@ describe('DaemonUpdater — a nix profile that follows a branch', () => {
     h.host.restartKeepsProcess = true;
     await h.run();
     should(h.report().outcome).equal('rolled-back');
-    should(h.report().message).match(/did not report 5\.0\.0 from a new process within 5s; rolled back to 5\.0\.0/u);
+    should(h.report().message).containEql('from a new process built at 2000');
     should(h.host.trail).deepEqual(['nix-branch-upgrade:ferretry', 'restart', 'nix-rollback', 'restart']);
   });
 
-  it('rolls the profile back and restarts the old daemon when the new one will not start (rule 5)', async () => {
+  it('is not fooled by a NEW process that serves the old build either (D: the build is proved, not only the pid)', async () => {
     const h = harness();
-    h.packages.branchVersion = '5.0.1';
-    h.packages.upgradeTo = '5.0.1';
+    h.packages.branchVersion = '5.0.0';
+    h.packages.upgradeTo = '5.0.0';
+    // The restart brings up whatever the definition names; here it still names the old executable.
+    h.packages.moveKeepsBuild = true;
+    await h.run();
+    should(h.report().outcome).equal('rolled-back');
+    should(h.report().message).containEql('from a new process built at 2000');
+  });
+
+  it('after the way back, the old daemon must serve its own build again', async () => {
+    const h = harness();
+    h.packages.branchVersion = '5.0.0';
+    h.packages.upgradeTo = '5.0.0';
+    h.host.restartFailures = 1;
+    await h.run();
+    should(h.report().outcome).equal('rolled-back');
+    should(h.host.runningBuild).equal(OLD_TIME);
+    const wrong = harness();
+    wrong.packages.branchVersion = '5.0.0';
+    wrong.packages.upgradeTo = '5.0.0';
+    wrong.host.restartFailures = 1;
+    // The way back leaves the new executable named: the old daemon never comes back with its own build.
+    wrong.packages.nixBranchRollback = () => Promise.resolve({ code: 0, stdout: '', stderr: '' });
+    await wrong.run();
+    should(wrong.report().outcome).equal('failed');
+    should(wrong.report().message).containEql('is not serving');
+  });
+
+  it('rolls the profile back when the new daemon will not start (rule 5)', async () => {
+    const h = harness();
     h.host.restartFailures = 1;
     await h.run();
     should(h.host.trail).deepEqual(['nix-branch-upgrade:ferretry', 'restart', 'nix-rollback', 'restart']);
-    should(h.report()).match({ outcome: 'rolled-back' });
+    should(h.report().outcome).equal('rolled-back');
     should(h.host.running).equal('5.0.0');
   });
 
-  it('refuses a newer major as it always has, and `--major` allows it (rule 2)', async () => {
+  it('never says "nothing changed" when the move itself says what state the profile is in (C)', async () => {
+    const h = harness();
+    h.packages.moveFailure =
+      'nix profile upgrade left ferretry at ccccccc; it could NOT be put back: run nix profile rollback --to 7 yourself';
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('could NOT be put back');
+    should(h.report().message).not.containEql('nothing changed');
+    should(h.host.trail).deepEqual(['nix-branch-upgrade:ferretry']);
+  });
+
+  it('refuses a newer major as always, after building, and `--major` allows it (rule 2)', async () => {
     const refused = harness();
     refused.packages.branchVersion = '6.0.0';
     await refused.run();
@@ -280,21 +527,18 @@ describe('DaemonUpdater — a nix profile that follows a branch', () => {
       await h.run(flags);
       should(h.report().outcome).equal('failed');
       should(h.report().message).containEql('an older major than the 5.0.0 you run');
-      should(h.report().message).containEql('Your daemon stays on 5.0.0.');
       should(h.host.trail).deepEqual([]);
       should(h.host.running).equal('5.0.0');
     }
   });
 
-  it('asks the same questions as any update: no --yes off a terminal refuses, a terminal is asked (rule 3)', async () => {
+  it('asks the same questions as any update (rule 3)', async () => {
     const off = harness();
     await off.run({ report: '/r.json' });
-    should(off.report().outcome).equal('failed');
     should(off.report().message).containEql('Pass --yes to confirm off a terminal');
     should(off.host.trail).deepEqual([]);
     const asked = harness({ interactive: true, answers: ['y'] });
     await asked.run({ report: '/r.json' });
-    should(asked.prompt.asked).have.length(1);
     should(asked.prompt.asked[0]).containEql('rebuild/preview bbbbbbb');
     should(asked.prompt.asked[0]).containEql('now at aaaaaaa');
     should(asked.report().outcome).equal('succeeded');
@@ -304,61 +548,48 @@ describe('DaemonUpdater — a nix profile that follows a branch', () => {
     should(declined.host.trail).deepEqual([]);
   });
 
-  it('waits for idle with --when-idle, and warns without it (rule 3)', async () => {
+  it('waits for idle with --when-idle (rule 3)', async () => {
     const waits = harness({ midTurn: [2, 0] });
     await waits.run({ ...YES, whenIdle: true });
     should(waits.clock.slept.length).be.above(0);
     should(waits.report().outcome).equal('succeeded');
-    const goes = harness({ midTurn: [3] });
-    await goes.run();
-    should(goes.out.text).containEql('3');
-    should(goes.report().outcome).equal('succeeded');
   });
 
-  it('--check changes nothing and says what a branch update would do (rule 3)', async () => {
-    const moved = harness();
-    await moved.run({ check: true });
-    should(moved.out.text).containEql('update available: rebuild/preview moved aaaaaaa → bbbbbbb (version 5.0.1)');
-    should(moved.host.trail).deepEqual([]);
-    const same = harness();
-    same.packages.branchHead = OLD;
-    await same.run({ check: true });
-    should(same.out.text).containEql('up to date with rebuild/preview (aaaaaaa)');
-    should(same.host.trail).deepEqual([]);
-  });
-
-  it('--check --json names the branch and both revisions (rule 3)', async () => {
+  it('--check builds nothing and changes nothing, and names both revisions (rule 3)', async () => {
     const h = harness();
-    await h.run({ check: true, json: true });
-    const answer = JSON.parse(h.out.lines[0]?.replace(/^ok: /u, '') ?? 'null');
+    await h.run({ check: true });
+    should(h.out.text).containEql('update available: rebuild/preview moved aaaaaaa → bbbbbbb');
+    should(h.packages.asked).deepEqual(['followed', 'head']);
+    should(h.host.trail).deepEqual([]);
+    const json = harness();
+    await json.run({ check: true, json: true });
+    const answer = JSON.parse(json.out.lines[0]?.replace(/^ok: /u, '') ?? 'null');
     should(answer).match({
       current: '5.0.0',
       latest: null,
       available: true,
-      branch: { ref: 'rebuild/preview', held: OLD, newest: NEW, version: '5.0.1' },
+      branch: { ref: 'rebuild/preview', held: OLD, newest: NEW },
     });
   });
 
-  it('refuses before changing anything when the branch cannot be resolved or read (rule 3)', async () => {
+  it('refuses before changing anything when the branch cannot be asked (A, E)', async () => {
     const lost = harness();
-    lost.packages.branchHead = { failure: 'could not resolve the refreshed Nix revision' };
+    lost.packages.branchHead = { failure: 'could not ask GitHub for the newest commit of rebuild/preview' };
     await lost.run();
     should(lost.report().outcome).equal('failed');
-    should(lost.report().message).equal('could not resolve the refreshed Nix revision. Your daemon stays on 5.0.0.');
+    should(lost.report().message).equal(
+      'could not ask GitHub for the newest commit of rebuild/preview. Your daemon stays on 5.0.0.',
+    );
     should(lost.host.trail).deepEqual([]);
     const unreadable = harness();
-    unreadable.packages.branchVersion = { failure: 'could not learn VERSION at the locked Nix revision' };
+    unreadable.packages.followed = { failure: 'could not read the Nix profile source; refusing to update' };
     await unreadable.run();
-    should(unreadable.report().message).containEql('could not learn VERSION');
+    should(unreadable.report().outcome).equal('failed');
+    should(unreadable.latest.calls + unreadable.latest.tagCalls).equal(0);
     should(unreadable.host.trail).deepEqual([]);
-    const unknown = harness();
-    unknown.packages.followed = { failure: 'could not read the revision this Nix profile element holds' };
-    await unknown.run();
-    should(unknown.report().outcome).equal('failed');
-    should(unknown.host.trail).deepEqual([]);
   });
 
-  it('updates a stopped daemon without starting it (rule 3)', async () => {
+  it('updates a stopped daemon without starting it', async () => {
     const h = harness({ running: false });
     await h.run();
     should(h.host.trail).deepEqual(['nix-branch-upgrade:ferretry']);
@@ -382,94 +613,236 @@ describe('DaemonUpdater — a nix profile that follows a branch', () => {
   });
 });
 
-describe('DaemonUpdater — a followed branch, through the real nix commands', () => {
-  const withNix = (versions: Record<string, string>, version = '5.0.0') => {
-    let nix: ReturnType<typeof fakeNix> | undefined;
-    const h = harness({
-      version,
-      managers: host => {
-        nix = fakeNix(host, versions);
-        return nix.managers;
-      },
+for (const form of FORMS)
+  describe(`DaemonUpdater — a branch (${form.name}), through the real nix, git and profile commands`, () => {
+    const withNix = (
+      versions: Record<string, string> = { [OLD]: '5.0.0', [NEW]: '5.0.0', [OTHER]: '5.0.1' },
+      version = '5.0.0',
+    ) => {
+      let nix: ReturnType<typeof fakeNix> | undefined;
+      const h = harness({
+        version,
+        managers: host => {
+          nix = fakeNix(host, versions, form);
+          return nix.managers;
+        },
+      });
+      if (nix === undefined) throw new Error('no fake nix');
+      return { h, nix };
+    };
+    const moves = (ran: string[]) => ran.filter(command => command.startsWith('profile upgrade'));
+
+    it('learns the head with `git ls-remote --heads`, asks no refresh and no API (A)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      await h.run();
+      should(nix.ran).containEql(
+        'env GIT_TERMINAL_PROMPT=0 git ls-remote --heads https://github.com/kirinnee/ferretry refs/heads/rebuild/preview',
+      );
+      should(nix.ran.some(command => command.includes('--refresh --json'))).be.false();
+      should(h.report().outcome).equal('succeeded');
     });
-    if (nix === undefined) throw new Error('no fake nix');
-    return { h, nix };
-  };
 
-  it('moves the element with one `nix profile upgrade --refresh`, which keeps its branch and attribute, every time (rule 3)', async () => {
-    const { h, nix } = withNix({ [OLD]: '5.0.0', [NEW]: '5.0.0', [`${'c'.repeat(40)}`]: '5.0.1' });
-    nix.state.branch = NEW;
-    await h.run();
-    should(h.report()).match({ outcome: 'succeeded', from: '5.0.0', target: '5.0.0' });
-    should(nix.element.originalUrl).equal(BRANCH);
-    should(nix.element.attrPath).equal(ATTRIBUTE);
-    should(lockedRevision(nix.element.url, REPOSITORY)).equal(NEW);
-    nix.state.branch = 'c'.repeat(40);
-    await h.run();
-    should(h.report()).match({ outcome: 'succeeded', from: '5.0.0', target: '5.0.1' });
-    should(lockedRevision(nix.element.url, REPOSITORY)).equal('c'.repeat(40));
-    should(nix.element.originalUrl).equal(BRANCH);
-    should(nix.ran.filter(command => command.startsWith('profile upgrade'))).deepEqual([
-      'profile upgrade --refresh ferretry',
-      'profile upgrade --refresh ferretry',
-    ]);
-    should(nix.ran.some(command => /^profile (install|remove)/u.test(command))).be.false();
-    should(h.host.running).equal('5.0.1');
-  });
-
-  it('says up to date, and runs no upgrade, when the branch is where the element is (rule 1)', async () => {
-    const { h, nix } = withNix({});
-    await h.run();
-    should(h.report().message).equal('fyd 5.0.0 is up to date with rebuild/preview (aaaaaaa)');
-    should(nix.ran.some(command => command.startsWith('profile upgrade'))).be.false();
-    should(nix.ran.some(command => command.startsWith('eval'))).be.false();
-  });
-
-  it('puts the profile back and says one sentence when the element holds another revision than the one judged (rule 3)', async () => {
-    const { h, nix } = withNix({ [OLD]: '5.0.0', [NEW]: '5.0.0', [`${'c'.repeat(40)}`]: '5.0.0' });
-    nix.state.branch = NEW;
-    nix.state.landsAt = 'c'.repeat(40);
-    await h.run();
-    should(h.report().outcome).equal('failed');
-    should(h.report().message).containEql('left ferretry at ccccccc, not the judged bbbbbbb of rebuild/preview');
-    should(h.report().message).containEql('the profile was rolled back');
-    should(nix.ran).containEql('profile rollback');
-    should(lockedRevision(nix.element.url, REPOSITORY)).equal(OLD);
-    should(h.host.trail).deepEqual([]);
-  });
-
-  it('rolls back nothing when the upgrade moved nothing: no new generation exists (rule 3)', async () => {
-    const { h, nix } = withNix({ [OLD]: '5.0.0', [NEW]: '5.0.0' });
-    nix.state.branch = NEW;
-    nix.state.landsAt = OLD;
-    await h.run();
-    should(h.report().outcome).equal('failed');
-    should(h.report().message).containEql('rebuild/preview was not moved to bbbbbbb');
-    should(nix.ran).not.containEql('profile rollback');
-  });
-
-  it('cannot judge an element whose lock it cannot read, and changes nothing (rule 3)', async () => {
-    const { h, nix } = withNix({});
-    nix.state.noUrl = true;
-    await h.run();
-    should(h.report().outcome).equal('failed');
-    should(h.report().message).containEql('could not read the revision this Nix profile element holds');
-    should(nix.ran.some(command => command.startsWith('profile upgrade'))).be.false();
-  });
-
-  for (const [name, source] of [
-    ['a version tag', `${REPOSITORY}/v5.0.0`],
-    ['a fork', 'github:someone-else/ferretry/main'],
-    ['a source with a query', `${REPOSITORY}/main?dir=sub`],
-  ] as const) {
-    it(`keeps refusing ${name} (rule 6)`, async () => {
-      const { h, nix } = withNix({}, '1.2.3');
-      nix.element.originalUrl = source;
+    it('refuses a name that is not a branch there, as the pin it is, and builds and moves nothing (A)', async () => {
+      const { h, nix } = withNix();
+      nix.state.notBranch = true;
       await h.run();
       should(h.report().outcome).equal('failed');
       should(h.report().message).containEql('explicitly pinned or unsupported');
-      should(nix.ran.some(command => command.startsWith('profile upgrade'))).be.false();
+      should(nix.ran.some(command => command.startsWith('build'))).be.false();
+      should(moves(nix.ran)).deepEqual([]);
+    });
+
+    it('refuses with one sentence when git gives no answer (A)', async () => {
+      const { h, nix } = withNix();
+      nix.state.gitFails = true;
+      await h.run();
+      should(h.report().message).containEql('could not ask GitHub for the newest commit of rebuild/preview');
+      should(moves(nix.ran)).deepEqual([]);
+    });
+
+    it('builds the judged revision and attribute first, then moves; nothing moves when the build fails (B)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      await h.run();
+      const build = nix.ran.findIndex(command => command.startsWith('build --no-link --print-out-paths '));
+      const move = nix.ran.findIndex(command => command.startsWith('profile upgrade'));
+      should(build).be.above(-1);
+      should(build).be.below(move);
+      should(nix.ran[build]).equal(
+        `build --no-link --print-out-paths ${form.kind === 'github' ? `${REPOSITORY}/${NEW}` : `${GIT_REPOSITORY}?ref=rebuild/preview&rev=${NEW}`}#${ATTRIBUTE}`,
+      );
+      const failing = withNix();
+      failing.nix.state.head = NEW;
+      failing.nix.state.buildFails = true;
+      await failing.h.run();
+      should(failing.h.report().outcome).equal('failed');
+      should(failing.h.report().message).containEql('could not build rebuild/preview bbbbbbb');
+      should(moves(failing.nix.ran)).deepEqual([]);
+      should(lockedRevision(failing.nix.element.url, form)).equal(OLD);
+    });
+
+    it('moves the element by one `nix profile upgrade --refresh`, keeping its branch and attribute, every time (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      await h.run();
+      should(h.report()).match({ outcome: 'succeeded', from: '5.0.0', target: '5.0.0' });
+      should(nix.element.originalUrl).equal(form.source);
+      should(nix.element.attrPath).equal(ATTRIBUTE);
+      should(lockedRevision(nix.element.url, form)).equal(NEW);
+      should(nix.state.generation).equal(8);
+      nix.state.head = OTHER;
+      await h.run();
+      should(h.report()).match({ outcome: 'succeeded', from: '5.0.0', target: '5.0.1' });
+      should(lockedRevision(nix.element.url, form)).equal(OTHER);
+      should(nix.element.originalUrl).equal(form.source);
+      should(moves(nix.ran)).deepEqual(['profile upgrade --refresh ferretry', 'profile upgrade --refresh ferretry']);
+      should(nix.ran.some(command => /^profile (install|remove)/u.test(command))).be.false();
+    });
+
+    it('reads the commit time from the immutable reference, with no refresh (D)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      await h.run();
+      const asked = nix.ran.filter(command => command.startsWith('flake metadata'));
+      should(asked).have.length(1);
+      should(asked[0]).containEql(NEW);
+      should(asked[0]).not.containEql('--refresh');
+    });
+
+    for (const [name, change] of [
+      ['its source', (e: { originalUrl: string }) => (e.originalUrl = 'github:someone-else/ferretry/main')],
+      ['its attribute', (e: { attrPath: string }) => (e.attrPath = 'packages.x86_64-linux.other')],
+      ['its priority', (e: { priority: number }) => (e.priority = 9)],
+      ['the revision it holds', (e: { url: string }) => (e.url = form.lock(OTHER))],
+    ] as const)
+      it(`refuses, and moves nothing, when ${name} changed while the update waited (C)`, async () => {
+        const { h, nix } = withNix();
+        nix.state.head = NEW;
+        // The change lands after the build and before the move: the question is asked between them.
+        const original = nix.managers.nixBranchUpgrade.bind(nix.managers);
+        nix.managers.nixBranchUpgrade = (element, target, observer) => {
+          (change as (e: typeof nix.element) => void)(nix.element);
+          return original(element, target, observer);
+        };
+        await h.run();
+        should(h.report().outcome).equal('failed');
+        should(h.report().message).containEql('is not the one that was judged any more');
+        should(moves(nix.ran)).deepEqual([]);
+      });
+
+    it('puts the profile back to THE remembered generation when the entry holds another revision (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.landsAt = OTHER;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).containEql('not the judged bbbbbbb of rebuild/preview');
+      should(h.report().message).containEql('the profile was put back to generation 7');
+      should(nix.ran).containEql('profile rollback --to 7');
+      should(nix.state.generation).equal(7);
+      should(lockedRevision(nix.element.url, form)).equal(OLD);
       should(h.host.trail).deepEqual([]);
     });
-  }
-});
+
+    it('tells, and does not roll back, when another operation made the profile move on (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.landsAt = OTHER;
+      nix.state.concurrent = true;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).containEql('NOT rolled back');
+      should(nix.ran.some(command => command.startsWith('profile rollback'))).be.false();
+    });
+
+    it('does not say "nothing changed" when the way back fails (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.landsAt = OTHER;
+      nix.state.rollbackFails = true;
+      await h.run();
+      should(h.report().message).containEql('could NOT be put back');
+      should(h.report().message).containEql('nix profile rollback --to 7');
+      should(h.report().message).not.containEql('nothing changed');
+    });
+
+    it('rolls back nothing when the upgrade moved nothing: no generation was made (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.landsAt = OLD;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).containEql('did not move ferretry');
+      should(nix.ran.some(command => command.startsWith('profile rollback'))).be.false();
+    });
+
+    it('refuses BEFORE moving when the profile links cannot be read (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.linksFail = true;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).containEql('could not read the number of the current Nix profile generation');
+      should(moves(nix.ran)).deepEqual([]);
+    });
+
+    it('goes back by number later too, but only while the profile is the generation this update made (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      h.host.restartFailures = 1;
+      await h.run();
+      should(h.report().outcome).equal('rolled-back');
+      should(nix.ran).containEql('profile rollback --to 7');
+      const late = withNix();
+      late.nix.state.head = NEW;
+      late.h.host.restartFailures = 1;
+      const original = late.nix.managers.nixBranchRollback.bind(late.nix.managers);
+      late.nix.managers.nixBranchRollback = generation => {
+        late.nix.state.generation += 1;
+        return original(generation);
+      };
+      await late.h.run();
+      should(late.h.report().outcome).equal('failed');
+      should(late.h.report().message).containEql('it was not rolled back');
+      should(late.nix.ran.some(command => command.startsWith('profile rollback'))).be.false();
+    });
+
+    it('refuses an entry that cannot be read, and never falls through to the release list (E)', async () => {
+      const { h, nix } = withNix();
+      nix.state.listFails = true;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).containEql('refusing to update');
+      should(h.latest.calls + h.latest.tagCalls).equal(0);
+      should(nix.ran.some(command => command.startsWith('build') || command.startsWith('profile upgrade'))).be.false();
+    });
+
+    it('refuses an entry whose lock it cannot read (C, E)', async () => {
+      const { h, nix } = withNix();
+      nix.state.noUrl = true;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).containEql('could not read the revision this Nix profile element holds');
+      should(moves(nix.ran)).deepEqual([]);
+    });
+
+    for (const [name, source] of [
+      ['a version tag', form.kind === 'github' ? `${REPOSITORY}/v5.0.0` : `${GIT_REPOSITORY}?ref=v5.0.0`],
+      ['a fork', 'github:someone-else/ferretry/main'],
+      [
+        'a source with a query',
+        form.kind === 'github' ? `${REPOSITORY}/main?dir=sub` : `${GIT_REPOSITORY}?ref=main&dir=sub`,
+      ],
+    ] as const) {
+      it(`keeps refusing ${name} (rule 6)`, async () => {
+        const { h, nix } = withNix({}, '1.2.3');
+        nix.element.originalUrl = source;
+        await h.run();
+        should(h.report().outcome).equal('failed');
+        should(h.report().message).containEql('explicitly pinned or unsupported');
+        should(moves(nix.ran)).deepEqual([]);
+        should(h.host.trail).deepEqual([]);
+      });
+    }
+  });

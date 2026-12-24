@@ -4,8 +4,22 @@ import type { CommandOutcome } from '../../lib/update/machine.ts';
 import { plainLine } from '../../lib/update/progress.ts';
 import type { UpdateObserver, UpdatePhase } from '../../lib/update/activity.ts';
 import { NixProgressTracker } from '../../lib/update/nix-progress.ts';
-import type { IPackageManagerPort, LockedNixTarget, NixBranchFollow, PackageVersion } from '../../lib/update/ports.ts';
-import { branchOf, lockedRevision, shortRevision } from '../../lib/update/branch-follow.ts';
+import type {
+  IPackageManagerPort,
+  LockedNixTarget,
+  NixBranchFollow,
+  NixBranchMove,
+  NixGeneration,
+  PackageVersion,
+} from '../../lib/update/ports.ts';
+import {
+  branchSource,
+  lockedRevision,
+  repositoryUrl,
+  revisionReference,
+  shortRevision,
+} from '../../lib/update/branch-follow.ts';
+import { lastLine } from '../../lib/update/profile-switch.ts';
 
 /** The experimental features every `nix profile` command needs, named so no host's config decides. */
 const NIX = ['nix', '--extra-experimental-features', 'nix-command flakes'] as const;
@@ -28,7 +42,10 @@ export type RunCommand = (argv: readonly string[], onLine?: (line: string) => vo
  * either way, down to a failed nix command's `stderr` being its messages in words rather than events.
  */
 export class CommandPackageManagers implements IPackageManagerPort {
-  constructor(private readonly run: RunCommand) {}
+  constructor(
+    private readonly run: RunCommand,
+    private readonly options: { readonly homeDirectory?: string } = {},
+  ) {}
 
   /** Make brew see the newest cask: tap it if it is gone, then `brew update`. Auto-update may not have run for a day. */
   async brewRefresh(tap: string, url: string, observer?: UpdateObserver): Promise<CommandOutcome> {
@@ -96,83 +113,149 @@ export class CommandPackageManagers implements IPackageManagerPort {
   ): Promise<NixBranchFollow | { readonly failure: string } | undefined> {
     try {
       const entry = await this.#profileEntry(element);
-      // A profile that cannot be read follows nothing this updater can judge: the rules it had still apply.
-      if ('failure' in entry) return undefined;
-      const ref = branchOf(entry.originalUrl, flake);
-      if (ref === undefined) return undefined;
-      const held = lockedRevision(entry.url, flake);
+      // An element that cannot be read cannot be judged either way: that is a refusal, never a fall through.
+      if ('failure' in entry) return { failure: `${entry.failure}; refusing to update` };
+      const branch = branchSource(entry.originalUrl, flake);
+      if (branch === undefined) return undefined;
+      const held = lockedRevision(entry.url, branch);
       if (held === undefined) return { failure: 'could not read the revision this Nix profile element holds' };
       return {
-        repository: flake,
+        kind: branch.kind,
+        base: branch.base,
         source: entry.originalUrl,
-        ref,
+        ref: branch.ref,
         held,
         profile: { attribute: entry.attrPath, priority: entry.priority },
       };
+    } catch {
+      return { failure: 'could not parse the Nix profile; refusing to update' };
+    }
+  }
+
+  async nixBranchHead(follow: NixBranchFollow): Promise<{ readonly revision: string } | { readonly failure: string }> {
+    // `git ls-remote --heads` names only real branches, asks no API (so no rate limit) and gives the 40-hex commit.
+    const answer = await this.run([
+      'env',
+      'GIT_TERMINAL_PROMPT=0',
+      'git',
+      'ls-remote',
+      '--heads',
+      repositoryUrl(follow),
+      `refs/heads/${follow.ref}`,
+    ]);
+    if (answer.code !== 0)
+      return {
+        failure: `could not ask GitHub for the newest commit of ${follow.ref} (git ls-remote failed: ${lastLine(answer.stderr) ?? `exit ${String(answer.code)}`})`,
+      };
+    const line = answer.stdout
+      .split('\n')
+      .map(text => text.trim().split(/\s+/u))
+      .find(([, name]) => name === `refs/heads/${follow.ref}`);
+    const revision = line?.[0];
+    if (revision === undefined || !/^[a-f0-9]{40}$/u.test(revision))
+      return {
+        failure:
+          'this Nix profile source is explicitly pinned or unsupported (its name is not a branch of the repository); change its source explicitly before updating',
+      };
+    return { revision };
+  }
+
+  async nixBranchBuild(
+    follow: NixBranchFollow,
+    revision: string,
+    observer?: UpdateObserver,
+  ): Promise<{ readonly outPath: string } | { readonly failure: string }> {
+    const reference = `${revisionReference(follow, revision)}#${follow.profile.attribute}`;
+    const built = await this.#nix(['build', '--no-link', '--print-out-paths'], reference, observer);
+    const outPath = built.stdout
+      .split('\n')
+      .map(line => line.trim())
+      .find(line => line.startsWith('/nix/store/'));
+    if (built.code !== 0 || outPath === undefined)
+      return {
+        failure: `could not build ${follow.ref} ${shortRevision(revision)}: ${lastLine(built.stderr) ?? `exit ${String(built.code)}`}; nothing was changed`,
+      };
+    return { outPath };
+  }
+
+  async nixBranchCommitTime(follow: NixBranchFollow, revision: string): Promise<number | undefined> {
+    try {
+      const metadata = await this.run([...NIX, 'flake', 'metadata', '--json', revisionReference(follow, revision)]);
+      if (metadata.code !== 0) return undefined;
+      return z
+        .object({ locked: z.object({ lastModified: z.number().int().nonnegative() }) })
+        .parse(JSON.parse(metadata.stdout)).locked.lastModified;
     } catch {
       return undefined;
     }
   }
 
-  async nixBranchHead(follow: NixBranchFollow): Promise<{ readonly revision: string } | { readonly failure: string }> {
-    try {
-      const revision = await this.#lockedRevision(follow.source, follow.repository);
-      return typeof revision === 'string' ? { revision } : revision;
-    } catch {
-      return { failure: 'could not parse the locked revision of the branch; refusing to update' };
-    }
-  }
-
-  async nixBranchTarget(
-    follow: NixBranchFollow,
-    revision: string,
-  ): Promise<LockedNixTarget | { readonly failure: string }> {
-    const reference = `${follow.repository}/${revision}`;
-    const version = await this.#versionAt(reference);
-    if (typeof version !== 'string') return version;
-    return {
-      source: follow.source,
-      reference,
-      version,
-      profile: follow.profile,
-      branch: { repository: follow.repository, ref: follow.ref, revision, held: follow.held },
-    };
-  }
-
-  async nixBranchUpgrade(element: string, target: LockedNixTarget, observer?: UpdateObserver): Promise<CommandOutcome> {
+  async nixBranchUpgrade(element: string, target: LockedNixTarget, observer?: UpdateObserver): Promise<NixBranchMove> {
     const branch = target.branch;
-    if (branch === undefined || target.profile === undefined)
-      return { code: 1, stdout: '', stderr: 'no branch or profile attribute was judged; refusing to update' };
-    const failed = (stderr: string): CommandOutcome => ({ code: 1, stdout: '', stderr });
-    // One `nix profile upgrade` is ONE new generation that keeps the element's source, attribute and priority by
-    // itself, so one `nix profile rollback` puts everything back. `--refresh` makes nix ask the branch again.
-    const before = await this.#profileEntry(element).catch(() => undefined);
-    if (before === undefined || 'failure' in before) return failed('could not read the Nix profile before updating');
-    const upgraded = await this.#nix(['profile', 'upgrade', '--refresh'], element, observer);
-    if (upgraded.code !== 0) return upgraded;
-    const after = await this.#profileEntry(element).catch(() => undefined);
-    const holds = after === undefined || 'failure' in after ? undefined : lockedRevision(after.url, branch.repository);
-    const kept =
-      after !== undefined &&
-      !('failure' in after) &&
-      after.originalUrl === target.source &&
-      after.attrPath === target.profile.attribute;
-    if (holds === branch.revision && kept) return upgraded;
-    // Nothing moved: no new generation exists, so there is nothing to roll back.
-    if (
-      after !== undefined &&
-      !('failure' in after) &&
-      after.url === before.url &&
-      after.originalUrl === before.originalUrl
-    )
+    const profile = target.profile;
+    const failed = (stderr: string): NixBranchMove => ({ code: 1, stdout: '', stderr });
+    if (branch === undefined || profile === undefined)
+      return failed('no branch or profile attribute was judged; refusing to update');
+    const judged = (entry: ProfileEntry): boolean =>
+      entry.originalUrl === target.source &&
+      entry.attrPath === profile.attribute &&
+      entry.priority === profile.priority;
+    const readEntry = async (): Promise<ProfileEntry | undefined> => {
+      const read = await this.#profileEntry(element).catch(() => undefined);
+      return read === undefined || 'failure' in read ? undefined : read;
+    };
+    // Right before the move: the entry must still be exactly the one that was judged.
+    const before = await readEntry();
+    if (before === undefined || !judged(before) || lockedRevision(before.url, branch) !== branch.held)
       return failed(
-        `nix profile upgrade left ${element} at ${shortRevision(branch.held)}; ${branch.ref} was not moved to ${shortRevision(branch.revision)}`,
+        'the Nix profile element is not the one that was judged any more (its source, attribute, priority or revision changed, or it cannot be read); nothing was changed. Run the update again',
       );
-    const rolled = await this.nixProfileRollback();
-    const saw = holds === undefined ? 'no readable revision' : shortRevision(holds);
+    const first = await this.#generation();
+    if (first === undefined)
+      return failed(
+        'could not read the number of the current Nix profile generation, so the update could not be undone; nothing was changed',
+      );
+    // One `nix profile upgrade` is ONE new generation and keeps the element's source, attribute and priority by itself.
+    const upgraded = await this.#nix(['profile', 'upgrade', '--refresh'], element, observer);
+    const second = await this.#generation();
+    if (upgraded.code !== 0) {
+      const said =
+        second === first
+          ? 'nothing was changed'
+          : `the profile is at generation ${shown(second)} (it was ${String(first)}) and was not rolled back`;
+      return { ...upgraded, stderr: `${upgraded.stderr}\n${said}` };
+    }
+    const after = await readEntry();
+    const holds = after !== undefined && judged(after) && lockedRevision(after.url, branch) === branch.revision;
+    if (holds && second === first + 1) return { ...upgraded, generation: { before: first, after: second } };
+    if (second === first)
+      return failed(
+        `nix profile upgrade did not move ${element}: it still holds ${shortRevision(lockedRevision(after?.url, branch) ?? branch.held)}, not ${shortRevision(branch.revision)} of ${branch.ref}; nothing was changed`,
+      );
+    const saw =
+      after === undefined ? 'an entry that cannot be read' : shortRevision(lockedRevision(after.url, branch) ?? '?');
+    const wrong = `nix profile upgrade left ${element} at ${saw}, not the judged ${shortRevision(branch.revision)} of ${branch.ref} (the branch may have moved meanwhile)`;
+    if (second !== first + 1)
+      return failed(
+        `${wrong}; the profile is at generation ${shown(second)} (it was ${String(first)}), which is not exactly the one this update made, so it was NOT rolled back: read nix profile history`,
+      );
+    const back = await this.nixBranchRollback({ before: first, after: second });
     return failed(
-      `nix profile upgrade left ${element} at ${saw}, not the judged ${shortRevision(branch.revision)} of ${branch.ref} (it may have moved meanwhile); ${rolled.code === 0 ? 'the profile was rolled back' : 'rollback failed; run nix profile rollback before retrying'}`,
+      back.code === 0
+        ? `${wrong}; the profile was put back to generation ${String(first)}`
+        : `${wrong}; it could NOT be put back (${lastLine(back.stderr) ?? `exit ${String(back.code)}`}): run nix profile rollback --to ${String(first)} yourself`,
     );
+  }
+
+  async nixBranchRollback(generation: NixGeneration): Promise<CommandOutcome> {
+    const present = await this.#generation();
+    if (present !== generation.after)
+      return {
+        code: 1,
+        stdout: '',
+        stderr: `the profile is at generation ${shown(present)}, not ${String(generation.after)}, which is the one this update made; it was not rolled back`,
+      };
+    return this.run([...NIX, 'profile', 'rollback', '--to', String(generation.before)]);
   }
 
   brewUpgrade(cask: string, observer?: UpdateObserver): Promise<CommandOutcome> {
@@ -277,6 +360,25 @@ export class CommandPackageManagers implements IPackageManagerPort {
     return parsed.data;
   }
 
+  /**
+   * The number of the profile generation now in force, read from the profile's own links
+   * (`~/.nix-profile` → `…/profile` → `profile-<n>-link`); `undefined` when they cannot be read.
+   */
+  async #generation(): Promise<number | undefined> {
+    const home = this.options.homeDirectory;
+    if (home === undefined) return undefined;
+    let link = `${home.replace(/\/+$/u, '')}/.nix-profile`;
+    for (let hop = 0; hop < 4; hop += 1) {
+      const read = await this.run(['readlink', link]);
+      const target = read.stdout.trim();
+      if (read.code !== 0 || target === '') return undefined;
+      const number = /(?:^|\/)profile-(\d+)-link$/u.exec(target)?.[1];
+      if (number !== undefined) return Number(number);
+      link = target.startsWith('/') ? target : `${link.slice(0, link.lastIndexOf('/') + 1)}${target}`;
+    }
+    return undefined;
+  }
+
   async #nix(verb: readonly string[], target: string, observer: UpdateObserver | undefined): Promise<CommandOutcome> {
     if (observer === undefined) return this.run([...NIX, ...verb, target]);
     const tracker = new NixProgressTracker();
@@ -295,6 +397,8 @@ function nixMessages(stderr: string): string {
   for (const line of stderr.split('\n')) reader.feed(line);
   return reader.messages.join('\n');
 }
+
+const shown = (generation: number | undefined): string => (generation === undefined ? 'unknown' : String(generation));
 
 /** What `nix profile list --json` says about one element. */
 interface ProfileEntry {

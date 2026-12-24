@@ -1,5 +1,6 @@
 /** Production composition copied from today's bin/program.ts: package managers, verified releases and lifecycle. */
 import { dirname, join } from 'node:path';
+import { z } from 'zod';
 import { createInterface } from 'node:readline/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
 import { DAEMON_RELEASE_KEYS } from '@ferretry/plugin-updates/contract';
@@ -30,6 +31,9 @@ import { GitHubLatestRelease } from './latest-release.ts';
 import { CommandPackageManagers } from './package-managers.ts';
 import { StandaloneRelease } from './standalone-release.ts';
 import { verifyIsolatedDaemon } from './isolated-probe.ts';
+
+/** What `GET /v1/health` says of the build: the commit time it was built from. */
+const BuildSchema = z.object({ build: z.number().int().nonnegative() }).strip();
 
 export interface UpdateMachineInputs {
   readonly environment: Environment;
@@ -113,6 +117,14 @@ export function buildUpdateMachine(
       : layout.manager === 'launchd'
         ? new LaunchdSupervisor(layout, processes, files, claims)
         : undefined;
+  // Always this home's own listener, as the kernel recorded it. FY_URL may name a forwarded or remote daemon.
+  const ownUrl = async (): Promise<string> =>
+    resolveDaemonUrl(
+      '',
+      parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
+      await readHomePort(inputs.home),
+      explicitHome(environment, inputs.home, inputs.clientName),
+    );
   const lifecycle = new UpdateLifecycle({
     layout,
     service,
@@ -135,16 +147,19 @@ export function buildUpdateMachine(
       verifyIsolatedDaemon(path, version, timeoutMs, environment.PATH ?? ''),
     health: async () => {
       try {
-        // Always this home's own listener, as the kernel recorded it. FY_URL may name a forwarded or remote daemon.
-        const url = resolveDaemonUrl(
-          '',
-          parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
-          await readHomePort(inputs.home),
-          explicitHome(environment, inputs.home, inputs.clientName),
-        );
-        const response = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(3_000) });
+        const response = await fetch(`${await ownUrl()}/healthz`, { signal: AbortSignal.timeout(3_000) });
         if (!response.ok) return undefined;
         return ServingSchema.parse(await response.json());
+      } catch {
+        return undefined;
+      }
+    },
+    // `/healthz` does not say it; `GET /v1/health` does (the commit time of the build). Asked only when a branch update needs it.
+    build: async () => {
+      try {
+        const response = await fetch(`${await ownUrl()}/v1/health`, { signal: AbortSignal.timeout(3_000) });
+        if (!response.ok) return undefined;
+        return BuildSchema.parse(await response.json()).build;
       } catch {
         return undefined;
       }
@@ -155,7 +170,9 @@ export function buildUpdateMachine(
     homeDirectory: userHome,
     platform: inputs.platform ?? process.platform,
   });
-  const packages = new CommandPackageManagers((argv, onLine) => processes.runStreaming(argv, onLine));
+  const packages = new CommandPackageManagers((argv, onLine) => processes.runStreaming(argv, onLine), {
+    homeDirectory: userHome,
+  });
   return {
     deps: {
       home: inputs.home,

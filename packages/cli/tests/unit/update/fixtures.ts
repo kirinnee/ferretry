@@ -13,6 +13,8 @@ import type {
   LatestReleaseAnswer,
   LockedNixTarget,
   NixBranchFollow,
+  NixBranchMove,
+  NixGeneration,
   PackageVersion,
   StagedRelease,
   StandaloneRefusal,
@@ -109,6 +111,10 @@ export class FakeHost {
   pid = 100;
   /** A restart that leaves the old process serving, as a daemon that never stopped does. */
   restartKeepsProcess = false;
+  /** The commit time the serving daemon says it was built from; `undefined` when it does not say. */
+  runningBuild: number | undefined;
+  /** The commit time of the executable the definition now names: what the next restart serves. */
+  installedBuild: number | undefined;
   readonly trail: string[] = [];
 
   constructor(daemonPath: string, version: string, running: boolean) {
@@ -126,6 +132,7 @@ export class FakeHost {
     if (this.restartKeepsProcess) return;
     this.pid += 1;
     this.running = this.serveOnce.length > 0 ? this.serveOnce.shift() : this.versions.get(this.definition);
+    this.runningBuild = this.installedBuild;
   }
 }
 
@@ -141,10 +148,22 @@ export class FakePackages implements IPackageManagerPort {
   readonly asked: string[] = [];
   /** What `nixFollowed` answers: a branch the element follows, why it cannot be judged, or nothing. */
   followed: NixBranchFollow | { readonly failure: string } | undefined;
-  /** The revision the followed branch resolves to now, or why it does not. */
+  /** The newest commit of the followed branch, or why it is not known. */
   branchHead: string | { readonly failure: string } = 'b'.repeat(40);
-  /** The version VERSION holds at the new revision; otherwise the usual source version. */
-  branchVersion: string | { readonly failure: string } | undefined;
+  /** The version the built daemon reports; otherwise the usual source version. `null`: it does not answer `--version`. */
+  branchVersion: string | null | undefined;
+  /** Why the build fails, when it does. */
+  buildFailure: string | undefined;
+  /** The commit time of the judged revision (and of the held one, when that is asked): `undefined` when unreadable. */
+  commitTime: number | undefined = 2_000;
+  /** A move that leaves the old executable named: the restart serves the old build again. */
+  moveKeepsBuild = false;
+  /** What the move says when it fails (the adapter's own sentence), when it does. */
+  moveFailure: string | undefined;
+  /** The generation numbers a move makes. */
+  generation: NixGeneration = { before: 7, after: 8 };
+  /** The build the profile held before a move, for the way back. */
+  #priorBuild: number | undefined;
 
   constructor(
     private readonly host: FakeHost,
@@ -165,6 +184,7 @@ export class FakePackages implements IPackageManagerPort {
   }
 
   #upgrade(): void {
+    this.#priorBuild = this.host.installedBuild;
     this.#previous = this.host.versions.get(this.daemonPath);
     if (this.upgradeTo !== undefined) this.host.versions.set(this.daemonPath, this.upgradeTo);
   }
@@ -203,22 +223,38 @@ export class FakePackages implements IPackageManagerPort {
     return Promise.resolve(typeof this.branchHead === 'string' ? { revision: this.branchHead } : this.branchHead);
   }
 
-  nixBranchTarget(follow: NixBranchFollow, revision: string): Promise<LockedNixTarget | { readonly failure: string }> {
-    this.asked.push(`version:${revision.slice(0, 1)}`);
-    const version = this.branchVersion ?? this.sourceVersion ?? this.upgradeTo ?? '1.3.0';
-    if (typeof version !== 'string') return Promise.resolve(version);
-    return Promise.resolve({
-      source: follow.source,
-      reference: `${follow.repository}/${revision}`,
-      version,
-      profile: follow.profile,
-      branch: { repository: follow.repository, ref: follow.ref, revision, held: follow.held },
-    });
+  nixBranchBuild(
+    _follow: NixBranchFollow,
+    revision: string,
+  ): Promise<{ readonly outPath: string } | { readonly failure: string }> {
+    this.asked.push(`build:${revision.slice(0, 1)}`);
+    if (this.buildFailure !== undefined) return Promise.resolve({ failure: this.buildFailure });
+    const outPath = `/nix/store/${revision.slice(0, 8)}-ferretry`;
+    const version =
+      this.branchVersion === undefined ? (this.sourceVersion ?? this.upgradeTo ?? '1.3.0') : this.branchVersion;
+    this.host.versions.set(`${outPath}/bin/fyd`, version ?? undefined);
+    return Promise.resolve({ outPath });
   }
 
-  nixBranchUpgrade(element: string, _target: LockedNixTarget, observer?: UpdateObserver): Promise<CommandOutcome> {
+  nixBranchCommitTime(): Promise<number | undefined> {
+    this.asked.push('time');
+    return Promise.resolve(this.commitTime);
+  }
+
+  nixBranchUpgrade(element: string, _target: LockedNixTarget, observer?: UpdateObserver): Promise<NixBranchMove> {
     this.#tell(observer);
-    return this.#ran(`nix-branch-upgrade:${element}`, () => this.#upgrade());
+    if (this.moveFailure !== undefined) {
+      this.host.trail.push(`nix-branch-upgrade:${element}`);
+      return Promise.resolve({ code: 1, stdout: '', stderr: this.moveFailure });
+    }
+    return this.#ran(`nix-branch-upgrade:${element}`, () => {
+      this.#upgrade();
+      if (!this.moveKeepsBuild) this.host.installedBuild = this.commitTime;
+    }).then(outcome => ({ ...outcome, generation: this.generation }));
+  }
+
+  nixBranchRollback(_generation: NixGeneration): Promise<CommandOutcome> {
+    return this.nixProfileRollback();
   }
 
   brewUpgrade(cask: string, observer?: UpdateObserver): Promise<CommandOutcome> {
@@ -236,7 +272,10 @@ export class FakePackages implements IPackageManagerPort {
   }
 
   nixProfileRollback(): Promise<CommandOutcome> {
-    return this.#ran('nix-rollback', () => this.host.versions.set(this.daemonPath, this.#previous));
+    return this.#ran('nix-rollback', () => {
+      this.host.versions.set(this.daemonPath, this.#previous);
+      this.host.installedBuild = this.#priorBuild;
+    });
   }
 
   nixProfileInstall(flake: string, _observer?: UpdateObserver, _target?: LockedNixTarget): Promise<CommandOutcome> {
@@ -364,6 +403,10 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
 
   staleDefinition(): Promise<string | undefined> {
     return Promise.resolve(this.stale);
+  }
+
+  servingBuild(): Promise<number | undefined> {
+    return Promise.resolve(this.host.running === undefined ? undefined : this.host.runningBuild);
   }
 
   probe(): Promise<(Health & { readonly pid?: number }) | undefined> {

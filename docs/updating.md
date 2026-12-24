@@ -168,28 +168,48 @@ Tags, other repositories and unsupported sources remain explicit user pins and r
 source change.
 
 **An install that follows a branch.** `nix profile install github:kirinnee/ferretry/rebuild/preview#v5`
-follows the branch `rebuild/preview`. Version numbers cannot tell such an install what is new: the
-branch can hold a new build under the same `5.0.0`. So `fy update` (the same command as `fy daemon update`)
-compares revisions and never asks the release list:
+follows the branch `rebuild/preview`; so does `nix profile install 'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview#v5'`.
+Both ways of naming our own repository are read from the profile element's own source, and a slash in the
+branch name is fine (a `refs/heads/` start is dropped). Version numbers cannot tell such an install what is
+new: the branch can hold a new build under the same `5.0.0`. So `fy update` (the same command as
+`fy daemon update`) compares revisions and never asks the release list:
 
-1. It resolves the branch once (`nix flake metadata --refresh`) and compares that revision with the one
-   the profile element holds now (`nix profile list --json`, the locked `url`). The same revision prints
-   `up to date with <branch> (<short commit>)` and changes nothing.
-2. A different revision has its `VERSION` read. A newer major is refused as always (`--major` allows
-   it). An **older** major is refused whatever you pass: such a machine never moves back to version 4.
-3. The usual questions follow (`--yes`, `--when-idle`, a running turn). Then one
-   `nix profile upgrade --refresh <element>` moves the element. Nix keeps its branch source, its
-   attribute (`#v5`) and its priority, so the next update works the same way. The update then reads
-   `nix profile list --json` again: if the element does not hold exactly the judged revision (the
-   branch moved while you were asked), it runs `nix profile rollback` and says so in one sentence.
-   If nothing moved, there is nothing to roll back and it only says so.
-4. The restart is proved by a **new serving process** (the `pid` that `/healthz` already gives) that
-   reports the judged version. Equal version numbers before and after (`5.0.0` and `5.0.0`) cannot
-   fool it. A failure after the switch rolls the profile back and restarts the old daemon, as for any
-   Nix update.
+1. **The head.** `git ls-remote --heads https://github.com/<owner>/<repo> refs/heads/<branch>` gives the
+   newest commit. It also proves the name is a branch: a tag (or any name that is not a branch there) stays
+   a pin and is refused. No git, or no answer: one sentence and nothing changes. It asks no GitHub API, so
+   it has no rate limit.
+2. **Same revision as the entry holds.** The update says `up to date with <branch> (<short commit>)`, and
+   changes nothing. One check first: the running daemon must be that build. The daemon says its build
+   (the commit time, `build` of `GET /v1/health`); the commit's own time is read with
+   `nix flake metadata --json <immutable reference>`. If they differ (somebody ran `nix profile upgrade` by hand, or
+   an update stopped before its restart) the update asks, restarts, and proves a new process of that build.
+   If either time cannot be read it says so in one sentence and names `fy daemon restart`.
+3. **Another revision: build first.** `nix build --no-link --print-out-paths <immutable reference>#<attribute>`,
+   then `<out>/bin/fyd --version`, all before the profile is touched. A build that fails, or a version that cannot be
+   read, changes nothing. A newer major is refused as always (`--major` allows it). An **older** major is
+   refused whatever you pass: such a machine never moves back to version 4.
+4. **The usual questions** (`--yes`, `--when-idle`, a running turn).
+5. **The move.** The profile generation number is remembered (read from the profile's own links; if they cannot
+   be read the update refuses before moving). Right before the move the entry is read again: its source,
+   attribute, priority and held revision must still be the judged ones, else the update refuses. Then one
+   `nix profile upgrade --refresh <element>` (Nix keeps its branch source, attribute and priority, so the next update
+   works the same way). Afterwards the entry must hold exactly the judged revision, in exactly the next generation.
+   If not, the update goes back with `nix profile rollback --to <remembered generation>`, and only while the profile is
+   still the generation this update made. Anything else (another operation moved the profile too) is only told, never
+   rolled back. A way back that fails says so and names the command. The words never claim "nothing changed" then.
+6. **Restart and proof.** A **new serving process** (the `pid` of `/healthz`) of the **judged build** (its `build`
+   equals the commit time of the judged revision), reporting the judged version. Equal version numbers before and
+   after cannot fool it. A failure after the switch rolls the profile back the same careful way and restarts the old
+   daemon, which must serve its own build again.
 
-`--check` says which of the two it found and changes nothing. Tags, forks, sources with a query and
-revision pins keep their rules above, and `--to` keeps the release path.
+An entry that cannot be read is a refusal with a sentence, never a fall through to the release list.
+`--check` says which of the cases it found, builds nothing and changes nothing. Tags, forks, sources with a query
+and revision pins keep their rules above, and `--to` keeps the release path.
+
+**A small gap that is accepted.** `nix profile upgrade --refresh` asks the branch again, so a push that lands between
+the head read and the upgrade can put a newer revision in the profile than the one that was built and judged. The
+check after the move catches it (the entry must hold the judged revision) and the profile goes back, but there is a
+short moment in which the unjudged revision is the one in force.
 
 Immediately before every restart, including service-definition repair and rollback, the updater reads
 the installed executable's version again. Without `--major`, an unexpectedly installed newer major is
