@@ -38,6 +38,7 @@ import { HostPrograms } from './adapters/host-programs.ts';
 import { NpmCodexLatest } from './adapters/npm-latest.ts';
 import { packageRunner } from './adapters/package-run.ts';
 import { HostCodexProbe } from './adapters/probe.ts';
+import { HostReportHooksCheck } from './adapters/report-hooks-check.ts';
 import { CodexAppServerCatalog } from './adapters/app-server-catalog.ts';
 import { HeldFastCatalog } from './adapters/held-catalog.ts';
 import {
@@ -74,6 +75,9 @@ const PIN_REFRESH_DELAY = seconds(30);
  * The read is one short child (about a second; the app-server exchange is capped at 10 s), so it does not need to wait.
  */
 const CATALOG_BOOT_DELAY = seconds(5);
+/** The job that asks the Codex on this host about Ferretry's report hooks, so that already the first ferret carries them. */
+const HOOKS_CHECK_JOB = 'codex-report-hooks-check';
+const HOOKS_CHECK_DELAY = seconds(5);
 
 export default implementDaemon(manifest, {
   build(ctx) {
@@ -125,7 +129,23 @@ export default implementDaemon(manifest, {
 
     const probeHome = kernel.roots.root('agent-homes', { subfolder: 'probe' }).resolve('');
     if (!probeHome.ok) throw new Error(`Codex's probe home could not be placed: ${probeHome.error}`);
-    const probe = new HostCodexProbe(kernel.spawn, host, probeHome.value, undefined, kernel.lifecycle.signal);
+    const probe = new HostCodexProbe(
+      kernel.spawn,
+      host,
+      probeHome.value,
+      undefined,
+      kernel.lifecycle.signal,
+      new HostReportHooksCheck({
+        spawn: kernel.spawn,
+        clock: kernel.clock,
+        workspace: kernel.roots.root('agent-homes', { subfolder: 'hooks-check' }),
+        runnable: path => host.runnable(path),
+        environment: name => host.environment(name),
+        clientVersion: manifest.version,
+        warn: message => kernel.log.warn(message),
+        signal: kernel.lifecycle.signal,
+      }),
+    );
 
     const service = new HarnessUpdateService({
       homeDirectory,
@@ -209,6 +229,16 @@ export default implementDaemon(manifest, {
       id: CATALOG_JOB,
       schedule: { onceAfterStart: true, delay: CATALOG_BOOT_DELAY },
       run: async signal => await catalog.refresh(signal),
+    });
+    // The answer is kept by `probe` per executable, exactly as when a launch asks: this only asks before the first one does.
+    // The child runs on in the background; a check that could not be made is made again by a later launch.
+    kernel.jobs.add({
+      id: HOOKS_CHECK_JOB,
+      schedule: { onceAfterStart: true, delay: HOOKS_CHECK_DELAY },
+      run: async () => {
+        const location = await locate();
+        if (location.outcome === 'located') await probe.launchVersion(location.path, kernel.clock);
+      },
     });
 
     const start: typeof service.start = async request => {
@@ -326,6 +356,8 @@ export default implementDaemon(manifest, {
       },
       locate,
       probe,
+      // The owner's yes of 2026-12-22 to Ferretry's own four, approved by their exact text and place (docs/harness-dialogs.md).
+      signalHooksTrusted: () => true,
       permissionMode: () => paths().permissionMode,
       historyHome: async () => {
         const home = await homeDirectory();

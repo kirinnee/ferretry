@@ -18,6 +18,7 @@ import { selectEverything } from '../support/selected.ts';
 import { fastLaunchVerified } from '../../daemon/lib/fast-mode.ts';
 import type { RuntimeModelChoice } from '../../daemon/lib/models.ts';
 import { CODEX_SIGNAL_HOOKS } from '../../daemon/lib/signal-hook.ts';
+import { OUR_HOOKS, ourTrust } from '../support/signal-trust.ts';
 
 const choice = (value: string, extra: Partial<RuntimeModelChoice> = {}): RuntimeModelChoice => ({
   value,
@@ -791,8 +792,30 @@ describe('the Codex harness: the channel a launch runs on', () => {
       const command = run.seen[0]?.spec.command ?? [];
       const overlays = command.filter(word => word.startsWith('hooks='));
       should(overlays).have.length(1);
-      should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: CODEX_SIGNAL_HOOKS });
+      should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: OUR_HOOKS });
       should([...world.written.values()].some(text => text.includes('hook-event'))).be.false();
+    });
+
+    it(`a typed ${name} keeps a settings item's "off" for one of our hooks in the home, and still carries all four`, async () => {
+      const off = { '/<session-flags>/config.toml:stop:0:0': { enabled: false } };
+      const world = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        new Map([['quiet', { settings: { hooks: { state: off } } }]]),
+        undefined,
+        undefined,
+        undefined,
+        async () => ({ state: 'ok', version: '0.170.0' }),
+        () => true,
+      );
+      const run = fakeRunner();
+      await world.harness.prepareHome(specOf());
+      await launch(world.harness, run.runner);
+      const overlay = run.seen[0]?.spec.command.find(word => word.startsWith('hooks=')) ?? '';
+      should(Bun.TOML.parse(overlay)).eql({ hooks: OUR_HOOKS });
+      const configs = [...world.written].filter(([path]) => path.endsWith('config.toml')).map(([, text]) => text);
+      should(configs.map(text => (Bun.TOML.parse(text) as { hooks?: unknown }).hooks)).eql([{ state: off }]);
     });
 
     for (const channel of ['typed', 'protocol'] as const) {
@@ -836,6 +859,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
             hooks: {
               ...CODEX_SIGNAL_HOOKS,
               Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
+              state: ourTrust({ Stop: 1 }),
             },
           });
         } else should(scriptOf(command)).containEql('hooks=');
@@ -869,14 +893,13 @@ describe('the Codex harness: the channel a launch runs on', () => {
           should(command[command.indexOf('--model') + 1]).equal('gpt-fast');
           should(command).containEql('model_reasoning_effort="high"');
           const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
-          should(Bun.TOML.parse(overlay)).eql({ hooks: CODEX_SIGNAL_HOOKS });
-          should(command.join(' ')).not.containEql('trusted_hash');
+          should(Bun.TOML.parse(overlay)).eql({ hooks: OUR_HOOKS });
         } else {
           const script = scriptOf(command);
           const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
           should(server).containEql('hooks=');
           for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
-          should(server).not.containEql('trusted_hash');
+          should(server.split('trusted_hash')).have.length(5);
           should(server).containEql('model_reasoning_effort="high"');
           should(script).containEql("'--model' 'gpt-fast'");
         }
