@@ -9,9 +9,12 @@
  *    chat itself hides the face for as long as it is open as well: failing safe costs a flicker and never a fake "Allow";
  *  - a plugin that says so through the feed (`FaceFeed.realAsk`).
  *
- * The check is `modalIsOpen(root)`: a function over the document, read at most once a frame while the page changes.
+ * The check is `modalIsOpen(root)`: a function over the document, read at most every 50 ms while the page changes.
  */
 const REAL_ASK_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"], dialog[open], [data-fy-real-ask]';
+
+/** The most often the document is read while it changes (the chat streams all the time): a modal shows within this. */
+const READ_GAP_MS = 50;
 
 /** Whether a modal of the app is open anywhere under `root`, ignoring `ignore` (our own parts). */
 export function modalIsOpen(root: ParentNode, ignore?: Element | null): boolean {
@@ -25,14 +28,14 @@ export function modalIsOpen(root: ParentNode, ignore?: Element | null): boolean 
 }
 
 /**
- * Follows the document and calls `changed(open)` when the answer differs from the last one. Coalesced to one read a frame.
+ * Follows the document and calls `changed(open)` when the answer differs from the last one. At most one read every 50 ms.
  * Returns the stop function.
  */
 export function watchRealAsk(root: HTMLElement, ignore: Element | null, changed: (open: boolean) => void): () => void {
   let last: boolean | undefined;
-  let frame: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const read = (): void => {
-    frame = undefined;
+    timer = undefined;
     const open = modalIsOpen(root, ignore);
     if (open !== last) {
       last = open;
@@ -40,11 +43,8 @@ export function watchRealAsk(root: HTMLElement, ignore: Element | null, changed:
     }
   };
   const schedule = (): void => {
-    if (frame !== undefined) return;
-    frame =
-      typeof requestAnimationFrame === 'function'
-        ? requestAnimationFrame(read)
-        : (setTimeout(read, 16) as unknown as number);
+    if (timer !== undefined) return;
+    timer = setTimeout(read, READ_GAP_MS);
   };
   read();
   const observer = new MutationObserver(schedule);
@@ -56,9 +56,6 @@ export function watchRealAsk(root: HTMLElement, ignore: Element | null, changed:
   });
   return () => {
     observer.disconnect();
-    if (frame !== undefined) {
-      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
-      else clearTimeout(frame);
-    }
+    if (timer !== undefined) clearTimeout(timer);
   };
 }

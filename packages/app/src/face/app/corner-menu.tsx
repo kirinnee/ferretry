@@ -12,6 +12,8 @@ export interface CornerMenuProps {
   readonly needsYou: number;
   readonly onBack: () => void;
   readonly onNormal: () => void;
+  /** Deletes everything this device keeps of the face. */
+  readonly onRemove: () => void;
   readonly onSettings: (() => void) | undefined;
   readonly onFind: (() => void) | undefined;
   readonly onNeeds: (() => void) | undefined;
@@ -78,6 +80,9 @@ export function CornerMenu(props: CornerMenuProps) {
           ) : null}
           <button type="button" role="menuitem" onClick={choose(props.onNormal)}>
             Normal look
+          </button>
+          <button type="button" role="menuitem" onClick={choose(props.onRemove)}>
+            Remove this look
           </button>
           {props.onSettings === undefined ? null : (
             <button type="button" role="menuitem" onClick={choose(props.onSettings)}>

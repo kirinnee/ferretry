@@ -6,7 +6,7 @@ import { provideToShell } from '../../../src/connect/provides.ts';
 import { isFaceFeed, type FaceFeedFerret } from '../../../src/face/app/feed.ts';
 import { ARM_MS } from '../../../src/face/app/hole.ts';
 import { lookStore, resetStartOfPage, setNotice } from '../../../src/face/app/look.ts';
-import { LIFE_MS, STARTING_KEY } from '../../../src/face/app/look-store.ts';
+import { LIFE_MS, LOOK_KEY, STARTING_KEY } from '../../../src/face/app/look-store.ts';
 import type { FaceWorld } from '../../../src/fy-render/bounds.ts';
 import { interact, type Mounted, must } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, pass } from '../shell/frame-fixtures.tsx';
@@ -276,7 +276,8 @@ describe('our real chat in the hole', () => {
     await pass(300);
     await interact(() => frame().onOpen(1));
     expect(chatBox(page).getAttribute('data-place')).toBe('whole');
-    expect(seen.worlds.at(-1)?.open === undefined).toBe(false);
+    await pass(300);
+    expect(seen.worlds.at(-1)?.open).toBe(1);
   });
 
   test('a number the app never gave out opens nothing', async () => {
@@ -375,6 +376,26 @@ describe('the corner button', () => {
     expect(window.localStorage.getItem(STARTING_KEY)).toBeNull();
     // The app below is reachable again.
     expect(page.querySelector('.fy-body')).not.toBeNull();
+  });
+});
+
+describe('what this device keeps', () => {
+  test('Remove this look deletes everything this device keeps of the face', async () => {
+    lookStore.choose(FACE);
+    lookStore.choose(FACE.replace('Garden', 'Second'));
+    const page = await open();
+    await pass(300);
+    expect(window.localStorage.getItem(LOOK_KEY)).not.toBeNull();
+    await interact(() => must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
+    const remove = [...page.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
+      item => item.textContent === 'Remove this look',
+    );
+    await interact(() => must(remove, 'Remove this look').click());
+    await pass(100);
+    expect(layer(page)).toBeNull();
+    expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
+    expect(window.localStorage.getItem(STARTING_KEY)).toBeNull();
+    expect(lookStore.look()).toBeUndefined();
   });
 });
 

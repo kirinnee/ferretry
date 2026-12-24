@@ -55,6 +55,17 @@ export function LookNoticeBar() {
         <button type="button" onClick={() => setNotice(undefined)}>
           Dismiss
         </button>
+        {kept === undefined ? null : (
+          <button
+            type="button"
+            onClick={() => {
+              lookStore.clear();
+              setNotice(undefined);
+            }}
+          >
+            Remove this look
+          </button>
+        )}
       </div>
     </div>
   );
