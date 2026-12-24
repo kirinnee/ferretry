@@ -748,6 +748,9 @@ export function chooseCredentialUsage(readings: readonly (CredentialUsageReading
   return { fiveHour: newest.fiveHour ?? {}, weekly: newest.weekly ?? {}, source: newest.source, at: newest.at };
 }
 
+/** How long a login FILE that appears waits after the last read of the same tool's terminal sign-in, by anybody. */
+export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
+
 /** How long each window lasts, for a reading whose company named no reset. */
 const WINDOW_MS = { fiveHour: 5 * 60 * 60 * 1_000, weekly: 7 * 24 * 60 * 60 * 1_000 } as const;
 
@@ -972,12 +975,25 @@ export class CredentialStatusService {
     });
   }
 
+  /** When each tool's terminal sign-in was last asked about, by anybody: what {@link readHostUsage} limits a file by. */
+  readonly #hostAskedAt = new Map<HarnessKind, number>();
+
   /**
    * The free usage read of a sign-in shared with the terminal, and the view after it. Its own door, because the owner
    * allowed that token for this read only: {@link observe} and {@link checkNow} (which a start also runs) never make it. The
    * answer is numbers and is not login evidence, so it never touches the status. A read that brings none keeps the last.
+   *
+   * A `person` (Check now, a finished sign-in) always reads. A login `file` that appears reads at most once in
+   * {@link HOST_FILE_READ_MS} for each tool, whatever the login is called: a ferret can write a login file, take it away and
+   * write it again, and must not make the owner's token go out as often as it likes.
    */
-  async readHostUsage(subject: CredentialSubject): Promise<CredentialStatusView> {
+  async readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView> {
+    const { harness } = subject.resolution;
+    const askedAt = this.#hostAskedAt.get(harness);
+    if (by === 'file' && askedAt !== undefined && this.ports.now() - askedAt < HOST_FILE_READ_MS)
+      return await this.#view(subject, false);
+    // Marked before anything waits, so two files that appear together are one read.
+    if (subject.resolution.store === 'host') this.#hostAskedAt.set(harness, this.ports.now());
     return await this.#flight.run(subject.id, async () => {
       if (subject.resolution.store === 'host' && this.ports.hostUsage !== undefined) {
         const activeUsage = await this.ports.hostUsage(subject.resolution.harness).catch(() => undefined);

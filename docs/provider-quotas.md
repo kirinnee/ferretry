@@ -40,9 +40,10 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   read once, at once, so what is left is known before anybody looks or works. A Claude or Codex sign-in gets its one free
   usage read then. A secret that changes asks the logins whose last reading failed for want of a good key. A login that is
   switched off is not asked, and an edit asks nobody.
-- **A sign-in shared with the person's terminal** (`store: host`): at two moments only, when it is added or signed in and when
-  a person presses **Check now** (owner decision 2026-12-23: that token for this read, "only for that"). Never by a ferret, a
-  list, a timer or a start, never a refresh, and an expired sign-in sends nothing. Each window is shown until it resets, because
+- **A sign-in shared with the person's terminal** (`store: host`): when a person presses **Check now** or finishes a sign-in, and
+  when its login file appears (owner decision 2026-12-23: that token for this read, "only for that"). A ferret cannot press
+  Check now here, but it can write a file, so files ask at most once in 10 minutes for each tool, whatever they are called.
+  Never by a list, a timer or a start, never a refresh, and an expired sign-in sends nothing. Each window is shown until it resets, because
   nobody reads it again by itself. No number comes from a Mac's keychain, a moved home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), an
   expired sign-in or a company that does not answer, and the row says so.
 - **The steady round** (`usage-steady-reads`): with the Warden running, every login with a key is read every 15 s while a

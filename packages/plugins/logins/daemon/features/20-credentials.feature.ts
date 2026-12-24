@@ -131,12 +131,12 @@ export default {
     late.view = view;
     // Only a sign-in: a key's quota is Usage's to read.
     // Announced once more when the read is over, so a page that shows the login reads it again.
-    late.newUsage = async id => {
+    late.newUsage = async (id, by) => {
       try {
         const login = await view(id as LoginId);
         if (login === undefined || login.store === 'environment') return;
         if (login.disabled !== undefined || login.status.word === 'needs_sign_in') return;
-        await credentials.readNewUsage(id);
+        await credentials.readNewUsage(id, by);
         kernel.events.publish(LoginChanged, { loginId: id as LoginId, change: 'status' });
       } catch {
         kernel.log.warn('logins: the quota of a new sign-in could not be read', { login: id });
