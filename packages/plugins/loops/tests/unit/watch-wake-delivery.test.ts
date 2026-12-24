@@ -146,7 +146,8 @@ describe('asked again directly before the send', () => {
     r.store.unsent = async () => loaded; // the batch was read before the replacement
     r.restoreWake();
     await r.fire();
-    expect(r.woke).toHaveLength(0);
+    // The replacement start's own check may wake (it is approved and sees ERROR); the OLD wake is never sent under it.
+    expect(r.woke.map(wake => wake.sendId)).not.toContain(loaded[0]?.sendId);
   });
 
   test('a stop that lands during the checks of a retry sends nothing', async () => {
