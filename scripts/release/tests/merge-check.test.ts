@@ -163,6 +163,23 @@ function mergeMainWith(w: World, message: string, edit: () => void): void {
   commit(w.work, message);
 }
 
+/** Sets the app address wherever the checked commit holds it today: the `preview_origin` line of the hosted-app-origin script while it has one, else the source module's default (once the default is the app's address). */
+function setAddress(w: World, origin: string): void {
+  const script = join(w.work, 'scripts/ci/hosted-app-origin.sh');
+  const source = join(w.work, 'packages/core/kernel/contract/hosted-app.ts');
+  const text = readFileSync(script, 'utf8');
+  if (/^preview_origin='/m.test(text))
+    writeFileSync(script, text.replace(/^preview_origin='[^']*'$/m, `preview_origin='${origin}'`));
+  else
+    writeFileSync(
+      source,
+      readFileSync(source, 'utf8').replace(
+        /^export const DEFAULT_HOSTED_APP_ORIGIN = '[^']*';$/m,
+        `export const DEFAULT_HOSTED_APP_ORIGIN = '${origin}';`,
+      ),
+    );
+}
+
 const V4_ADDRESS = `https://ferretry${'.'}pages.dev`;
 
 describe('merge-check.sh', () => {
@@ -303,25 +320,13 @@ describe('merge-check.sh', () => {
   test("red 7: the address read is version 4's own app, or is malformed", () => {
     const w = world();
     const v4 = candidateWith(w, 'v4-address', () =>
-      mergeMainWith(w, 'merge main, v4 address', () => {
-        const path = join(w.work, 'scripts/ci/hosted-app-origin.sh');
-        writeFileSync(
-          path,
-          readFileSync(path, 'utf8').replace(/^preview_origin='[^']*'$/m, `preview_origin='${V4_ADDRESS}'`),
-        );
-      }),
+      mergeMainWith(w, 'merge main, v4 address', () => setAddress(w, V4_ADDRESS)),
     );
     const a = run(w, v4, w.record(w.live));
     expect(a.code).toBe(1);
     expect(a.text).toContain("FAIL app address is version 4's own app");
     const bad = candidateWith(w, 'bad-address', () =>
-      mergeMainWith(w, 'merge main, bad address', () => {
-        const path = join(w.work, 'scripts/ci/hosted-app-origin.sh');
-        writeFileSync(
-          path,
-          readFileSync(path, 'utf8').replace(/^preview_origin='[^']*'$/m, "preview_origin='not an origin'"),
-        );
-      }),
+      mergeMainWith(w, 'merge main, bad address', () => setAddress(w, 'not an origin')),
     );
     const b = run(w, bad, w.record(w.live));
     expect(b.code).toBe(1);
