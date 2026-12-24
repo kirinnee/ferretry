@@ -16,8 +16,7 @@ export function DeckReporter({
 }) {
   // The page makes a new function on every render; the deck gets one that never changes for this item and calls the newest.
   const newest = useRef(later);
-  // Once an item is put off its page draws with no Later of its own; the act the bar holds (Undo, Change) must still work.
-  if (later !== null) newest.current = later;
+  newest.current = later;
   const canLater = later !== null;
   const stable = useRef<LaterAct>(
     until => newest.current?.(until) ?? Promise.reject(new Error('This item cannot be put off.')),
