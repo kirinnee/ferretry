@@ -109,7 +109,7 @@ describe('GitHubLatestRelease — a test build follows its own pre-releases', ()
     }).latest('5.0.0-rc.1');
     should(answer).deepEqual({
       kind: 'failed',
-      reason: 'GitHub named no published release',
+      reason: 'No 5.x release found yet. This looks like a test build.',
     });
   });
 });

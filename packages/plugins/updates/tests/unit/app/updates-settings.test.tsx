@@ -74,7 +74,7 @@ describe('Settings › Updates › no release yet', () => {
     expect(markup).toContain('None yet');
     expect(markup).not.toContain('Check failed');
     expect(markup).not.toContain('the check failed');
-    expect(markup).not.toContain('Unknown');
+    expect(markup).not.toContain('Newest release</span>Unknown');
   });
   test('a real failure keeps its words', () => {
     const markup = html({

@@ -70,7 +70,7 @@ describe('asking GitHub for the latest release', () => {
     });
     should(await read([entry('v4.297.4')], '5.0.0-rc.1')).eql({
       kind: 'failed',
-      reason: 'GitHub named no published release',
+      reason: 'No 5.x release found yet. This looks like a test build.',
     });
     should(seen.every(url => url.endsWith('/releases?per_page=20'))).be.true();
   });
