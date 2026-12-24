@@ -408,7 +408,8 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
           : fields.filter(
               sent =>
                 draftsNow.current[sent as NumericSecuritySetting] !== undefined &&
-                began.settings[sent] !== now.settings[sent],
+                began.settings[sent] !== now.settings[sent] &&
+                now.settings[sent] !== (patch as Readonly<Record<string, unknown>>)[sent],
             );
       if (movedUnderneath.length > 0) {
         setDrafts(current =>

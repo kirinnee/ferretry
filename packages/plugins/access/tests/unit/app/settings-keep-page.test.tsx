@@ -755,14 +755,45 @@ describe('Security limits: a typed number over a value that moved elsewhere', ()
     await shown.unmount();
   });
 
-  it('a save refused for another reason, after a read brought a value moved elsewhere: the typed number over it is dropped, with the sentence', async () => {
+  const FAILED_SAVES: ReadonlyArray<readonly [string, () => Error]> = [
+    ['refused (403)', refused],
+    ['failed (503)', () => new DaemonCallError(503, 'unavailable', 'The machine could not be reached.')],
+    ['connection closed', closed],
+  ];
+  for (const [how, failure] of FAILED_SAVES) {
+    it(`a save ${how}, after a read brought a value moved elsewhere: the typed number over it is dropped, with the sentence`, async () => {
+      const shown = await open(SECURITY);
+      await typed(shown.container, 'idleExpiryDays', '4');
+      const patch = holdAll({ 'PATCH /v1/security': failing(failure()) });
+      world.answers = {
+        ...SECURITY.first,
+        ...patch.answers,
+        'GET /v1/security': now(settingsWith({ idleExpiryDays: 1 })),
+      };
+      const save = shown.container.querySelector('[data-security-save="form"]') as HTMLElement;
+      await interact(async () => save.click());
+      await settleUntil(() => sent().length === 1, 'the save to be sent', runAsync);
+      await again();
+      await turns();
+      patch.release();
+      await settleUntil(
+        () => (shown.container.textContent ?? '').includes(SETTING_MOVED_SENTENCE),
+        'the moved-setting sentence',
+        runAsync,
+      );
+      expect(input(shown.container, 'idleExpiryDays').value, 'the typed 4 is gone, the machine says 1').toBe('1');
+      await shown.unmount();
+    });
+  }
+
+  it('a failed save where the machine now holds exactly the number that was sent does not say "Not saved" (the answer may have been lost)', async () => {
     const shown = await open(SECURITY);
     await typed(shown.container, 'idleExpiryDays', '4');
-    const patch = holdAll({ 'PATCH /v1/security': failing(refused()) });
+    const patch = holdAll({ 'PATCH /v1/security': failing(closed()) });
     world.answers = {
       ...SECURITY.first,
       ...patch.answers,
-      'GET /v1/security': now(settingsWith({ idleExpiryDays: 1 })),
+      'GET /v1/security': now(settingsWith({ idleExpiryDays: 4 })),
     };
     const save = shown.container.querySelector('[data-security-save="form"]') as HTMLElement;
     await interact(async () => save.click());
@@ -770,12 +801,21 @@ describe('Security limits: a typed number over a value that moved elsewhere', ()
     await again();
     await turns();
     patch.release();
-    await settleUntil(
-      () => (shown.container.textContent ?? '').includes(SETTING_MOVED_SENTENCE),
-      'the moved-setting sentence',
-      runAsync,
-    );
-    expect(input(shown.container, 'idleExpiryDays').value, 'the typed 4 is gone, the machine says 1').toBe('1');
+    await turns();
+    expect(shown.container.textContent ?? '').not.toContain(SETTING_MOVED_SENTENCE);
+    await shown.unmount();
+  });
+
+  it('a save refused with nothing moved keeps the typed number', async () => {
+    const shown = await open(SECURITY);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    world.answers = { ...SECURITY.first, 'PATCH /v1/security': failing(refused()) };
+    const save = shown.container.querySelector('[data-security-save="form"]') as HTMLElement;
+    await interact(async () => save.click());
+    await settleUntil(() => sent().length === 1, 'the save to be sent', runAsync);
+    await turns();
+    expect(input(shown.container, 'idleExpiryDays').value).toBe('4');
+    expect(shown.container.textContent ?? '').not.toContain(SETTING_MOVED_SENTENCE);
     await shown.unmount();
   });
 
