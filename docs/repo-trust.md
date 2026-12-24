@@ -54,7 +54,7 @@ proofs are `packages/plugins/mcp/tests/integration/repo-files-real.test.ts` and
   unpinned: all three reached the model; pinned: none did), and `--add-dir` does not bring them back. A `--plugin-dir` folder
   does: all three reached the model as a plugin, and no live project hook ran.
 - _Codex._ A repository's `.codex/hooks.json` hook does **not** run: Codex runs a hook only after its own hook trust (`[hooks.state]`),
-  which a ferret never gives (the Warden declines "Hooks need review", [harness-dialogs.md](harness-dialogs.md)). A repository's
+  which a ferret never gives to a repository's hook (only Ferretry's own four are approved; the Warden declines "Hooks need review", [harness-dialogs.md](harness-dialogs.md)). A repository's
   `.codex/rules/*.rules` file **does** run: a rule that says `allow` let `touch ran.txt` run in a read-only sandbox in a trusted
   folder. Only an untrusted folder turns the rules off, and that stops the ferret on the "Open restricted" screen no key answers.
   **No flag or configuration key of an interactive Codex points its rules at another file or turns the project's off**: the TUI

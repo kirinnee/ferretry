@@ -20,6 +20,7 @@
  * (a style never changes a colour, so a ratio is a property of the palette and the mode).
  */
 import { describe, expect, it } from 'bun:test';
+import { APP_PAIRS } from '../../src/theme/contrast-floor.ts';
 import {
   RENDER_KEYWORD_SLOTS,
   RENDER_PALETTE_TOKENS,
@@ -194,6 +195,37 @@ describe('every palette × mode meets the contract contrast', () => {
   it('pins nothing that no longer misses', () => {
     const seen = new Set([...observed]);
     expect(Object.keys(KNOWN).filter(key => !seen.has(key))).toEqual([]);
+  });
+});
+
+/** Every miss of the pairs the app promises beyond the contract (`APP_PAIRS`: the top bar, a bubble, the soft and strong accent, faint notes, the focus ring). */
+function appPairMisses(sources: ThemeSources, palette: string, mode: ThemeMode): readonly string[] {
+  const map = tokenMap(sources, { mode, palette, style: 'studio' });
+  const at = `theme/packs/palette/${palette}/palette.ts × ${mode}`;
+  const out: string[] = [];
+  for (const pair of APP_PAIRS) {
+    const ink = resolveColour(map, pair.ink);
+    const ground = resolveColour(map, pair.ground);
+    // A see-through ground is drawn on what the pair says, else on the panel (`card-bg`).
+    const under = resolveColour(map, 'over' in pair ? pair.over : 'card-bg');
+    if (!ink.ok || !ground.ok || !under.ok) {
+      out.push(`${at} | ${pair.ink} on ${pair.ground} | cannot be measured`);
+      continue;
+    }
+    const ratio = ratioOf(ink.colour, ground.colour, under.colour);
+    if (ratio < pair.floor)
+      out.push(`${at} | ${pair.ink} on ${pair.ground} | ${ratio.toFixed(2)}:1, needs ${pair.floor}:1`);
+  }
+  return out;
+}
+
+describe('every palette × mode meets the pairs the app adds', () => {
+  const observed: string[] = [];
+  for (const palette of PALETTES)
+    for (const mode of MODES) observed.push(...appPairMisses(sourcesOf('studio', palette.id), palette.id, mode));
+
+  it('has no miss that is not pinned (a theme that sets one colour of a pair is judged against the palette’s own other one)', () => {
+    expect(observed.filter(line => !(line in KNOWN))).toEqual([]);
   });
 });
 

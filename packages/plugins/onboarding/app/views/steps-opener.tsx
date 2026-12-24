@@ -17,13 +17,16 @@
  * - A machine whose steps cannot be READ (an error, an answer of the wrong shape, no answer in time) opens nothing too, but it is
  *   said out loud: one quiet line, "could not read this machine's setup", with Try again. It never claims the machine is set up or
  *   is not, because it does not know; nothing blocks, so a machine that is set up is still just open.
+ * - A setup that went to the ferret with steps the machine had not said are saved (not-saved.ts) is said here too, in one line on
+ *   whatever page the person is on, until it is dismissed, the setup is opened, or the machine says they are saved.
  */
 
 import { type DeviceViewProps, useDevicePaired, useEveryDaemon, useOptionalRouter } from '@ferretry/app';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { endpointsClient } from '@ferretry/kernel/manifest';
 import { OnboardingEndpoints, sideOf } from '../../contract/index.ts';
 import { setupFlowHref } from '../features/setup-flow/flow-href.ts';
+import { leaveNotSaved, readNotSaved, subscribeNotSaved } from '../features/setup-flow/not-saved.ts';
 import { unfinishedProjectSetup } from '../features/setup-flow/project-resume.ts';
 import { browserLedgerStorage } from '../features/setup-flow/use-setup-flow.ts';
 import { UnreadNotice, type UnreadBlock } from './unread-notice.tsx';
@@ -196,9 +199,28 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
     useEffect(() => {
       if (flowOf !== undefined && notices.some(notice => notice.daemon === flowOf)) letGo(flowOf);
     }, [flowOf, notices, letGo]);
+    const unsaved = useSyncExternalStore(subscribeNotSaved, readNotSaved);
+    const titleOf = (daemon: string): string =>
+      paired.find(machine => machine.daemon === daemon)?.title ?? 'this machine';
     const first = notices[0];
-    if (first === undefined) return null;
-    const name = paired.find(machine => machine.daemon === first.daemon)?.title ?? 'this machine';
+    if (first === undefined) {
+      const left = [...unsaved].find(
+        ([daemon]) => daemon !== flowOf && paired.some(machine => machine.daemon === daemon),
+      );
+      if (left === undefined) return null;
+      const [daemon, steps] = left;
+      return (
+        <UnreadNotice
+          key={`${daemon}:unsaved`}
+          machine={titleOf(daemon)}
+          kind="unsaved"
+          unsaved={[...new Set(steps.values())]}
+          onOpen={() => go.current(setupFlowHref(daemon, { phase: 'daemon', journey: 'add-daemon' }))}
+          onDismiss={() => leaveNotSaved(daemon, new Map())}
+        />
+      );
+    }
+    const name = titleOf(first.daemon);
     const retry = (): void => {
       if (trying !== undefined) return;
       const row = rows.find(candidate => candidate.daemon === first.daemon);

@@ -117,14 +117,17 @@ export function protocolWorkspaceArguments(
 }
 
 /**
- * The words that run a protocol launch, to follow the `env` (and the pinned `PATH` prefix) a launch is wrapped in:
- * `sh -c <script>`. The script starts the app-server in the background with its output in a log file, waits at most
- * {@link APP_SERVER_WAIT_LOOKS} looks for its socket, then supervises the TUI and server as children. Exit or HUP terminates both, with KILL after one second. A live
- * socket is never unlinked; a bounded proxy probe must fail before a stale socket is removed.
+ * The `sh` script that runs a protocol launch (`harness/parts/pane-script.ts` puts it in a file and starts that). It
+ * starts the app-server in the background with its output in a log file, waits at most {@link APP_SERVER_WAIT_LOOKS}
+ * looks for its socket, then supervises the TUI and server as children. Exit or HUP terminates both, with KILL after one
+ * second. A live socket is never unlinked; a bounded proxy probe must fail before a stale socket is removed.
+ *
+ * It is ONE brace group: `sh` reads a file piece by piece while it runs it, so without the braces a change to the file
+ * would change a ferret that is already running. A group is read to its end before its first command.
  *
  * `argv` is the TUI's whole argv, the executable first.
  */
-export function protocolPaneCommand(input: {
+export function protocolPaneScript(input: {
   readonly argv: readonly string[];
   readonly home: string;
   /** Original argv, before removing workspace flags the remote TUI refuses. */
@@ -135,13 +138,14 @@ export function protocolPaneCommand(input: {
   readonly panePath?: readonly string[];
   /** How many looks for the socket, one {@link APP_SERVER_WAIT_STEP_SECONDS} apart. Absent: {@link APP_SERVER_WAIT_LOOKS}. */
   readonly looks?: number;
-}): readonly string[] {
+}): string {
   const { argv, home, serverArgv = argv, serverOverrides = [], looks = APP_SERVER_WAIT_LOOKS, panePath = [] } = input;
   const executable = argv[0] as string;
   const socket = appServerSocketPath(home);
   const folder = `${home}/${APP_SERVER_FOLDER}`;
   const q = shellQuote;
-  const script = [
+  return [
+    '{',
     // A shell trace would print the environment into the pane.
     'set +x',
     // The pane's terminal, kept for the TUI. POSIX gives a background command /dev/null as stdin before its own redirections, so
@@ -209,6 +213,7 @@ export function protocolPaneCommand(input: {
     'wait "$fy_tui"',
     'fy_status=$?',
     'exit "$fy_status"',
+    '}',
+    '',
   ].join('\n');
-  return ['sh', '-c', script];
 }

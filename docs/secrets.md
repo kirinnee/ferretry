@@ -755,8 +755,8 @@ admin token. In order:
   FILES, not that. (5) A login whose file waits for a yes or is broken is published as a WITHHELD template (no variable names), so no
   keep-out flag is made for it while its launcher still carries the key; the template's own fix is Logins' (the version in effect decides),
   and the clean-up of old files covers it meanwhile. (6) The start-up sweep asks "stopped" twice, right before the removal, but a start
-  can still land in the milliseconds between; a ferret whose snapshot is removed under a running Codex is answered with a new one (the
-  measurement is below). (7) After the update a RUNNING keyed ferret is not restarted by itself: its launch record reads "a restart
+  can still land in the milliseconds between; a ferret whose snapshot is removed under a running Codex goes on without it, its commands
+  still work, and Codex writes a new one only at its next start (measured with Codex 0.170.0). (7) After the update a RUNNING keyed ferret is not restarted by itself: its launch record reads "a restart
   applies the change" (`launchSettings` drifts on the settings section) until it is restarted.
 - **The yaml log switches are cleared, and the daemon's workers are told so.** The `yaml` library prints every token it
   parses when `LOG_TOKENS` or `LOG_STREAM` is set, and a config text can hold a credential, so `fy`, `fyd` and the

@@ -35,7 +35,7 @@ export async function sweepStoppedSnapshots(ports: SnapshotSweepPorts): Promise<
     if (!(await ports.has(ferret))) continue;
     // ASKED AGAIN right before the removal: a start can land between the first look and here (there is no launch lock within reach of
     // this plugin), and a ferret that is no longer stopped keeps its folder; its own launch clears it. Codex of a start that lands after
-    // this second look would find no snapshot, which Codex answers with a new one (measured, docs/secrets.md).
+    // this second look runs on without its snapshot, and its commands still work; Codex writes a new one at its next start (measured, docs/secrets.md).
     if (!(await ports.stopped(ferret))) continue;
     if (await ports.clear(ferret)) cleared += 1;
   }

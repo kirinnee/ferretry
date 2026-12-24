@@ -136,15 +136,19 @@ screen_reader_detection_done = true
     const lifecycle = lifecyclePart({
       kernel: {
         state: { write: async (_def: unknown, record: unknown) => void records.push(record) },
-        log: { warn: () => undefined },
+        log: { warn: console.warn, info: () => undefined, debug: () => undefined },
       },
       locate: async () => ({ outcome: 'located', path: binary }),
       permissionModeNow: () => mode,
       settingsNow: async () => new Map(),
       hooksNow: async () => [],
       rollouts: { launched: async () => undefined },
-      // A home with nothing in it: every launch now looks for old shell snapshots in it.
-      ensureHome: async () => ({ resolve: () => ({ ok: false }) }),
+      ensureHome: async () => ({
+        resolve: (name: string) => ok(join(home, name)),
+        lstat: async () => undefined,
+        writeText: async (path: string, text: string) => await writeFile(path, text, { mode: 0o600 }),
+      }),
+      say: () => undefined,
       poolHistory: async () => undefined,
       options: { channel: async () => 'protocol', fyCommand: '/bin/false' },
     } as unknown as HarnessContext);

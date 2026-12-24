@@ -14,7 +14,7 @@ import { err, ok, type Result } from '@ferretry/std';
 import { buildCodexLaunchArgv, CODEX_COMPACT_PROMPT_FILE, codexExecChain } from '../../lib/index.ts';
 import {
   appServerSocketPath,
-  protocolPaneCommand,
+  protocolPaneScript,
   protocolWorkspaceArguments,
   remoteAddress,
   shellQuote,
@@ -53,6 +53,7 @@ import { codexSignalArguments } from '../../lib/signal-hook.ts';
 import { codexCorrelationArguments, codexCorrelationServerArguments } from '../../lib/transcript/rollout.ts';
 import { type CodexLaunchRollout, commitLaunchRecord, rolloutPosition } from '../launch-record.ts';
 import type { HarnessPart } from './context.ts';
+import { paneScriptWords } from './pane-script.ts';
 
 /**
  * The servers the launch decides completely (`pin`), by name, as the config each is written with. Never the reserved
@@ -295,13 +296,23 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       ...(pinPath && workspace === undefined ? panePathLaunchPrefix(spec.home) : []),
       ...(workspace === undefined
         ? argv
-        : protocolPaneCommand({
-            argv: workspace.argv,
-            serverArgv: argv,
-            home: spec.home,
-            serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
-            ...(pinPath ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home))) } : {}),
-          })),
+        : await paneScriptWords(
+            async () => await ensureHome(spec),
+            protocolPaneScript({
+              argv: workspace.argv,
+              serverArgv: argv,
+              home: spec.home,
+              serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
+              ...(pinPath ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home))) } : {}),
+            }),
+            why =>
+              kernel.log.warn(
+                `A Codex ferret's start script stands on its command line: its file could not be written (${why})`,
+                {
+                  ferret: spec.ferret,
+                },
+              ),
+          )),
     ];
   };
 
