@@ -172,7 +172,13 @@ export function startOfPage(pathname: string): ReturnType<LookStore['decideStart
   if (started !== undefined) return started;
   // `/look` is the way back and must always work: the address the page was LOADED at counts, also when the router has already moved on.
   started = lookStore.decideStart(isLookAddress(loadedPath()) || isLookAddress(pathname) ? '/look' : pathname);
-  if (started.mode === 'normal' && started.note !== undefined && started.note !== 'address') {
+  // `/look` with a look KEPT shows the line that offers Try again, Dismiss and Remove this look: with the look off nothing else in the app
+  // can delete its text. With nothing kept there is nothing to offer and no line.
+  if (
+    started.mode === 'normal' &&
+    started.note !== undefined &&
+    (started.note !== 'address' || lookStore.look() !== undefined)
+  ) {
     notice = { kind: 'start', note: started.note };
   }
   return started;

@@ -5,7 +5,7 @@ import { type FaceFrameProps, setFaceFrame, resetFaceFrame } from '../../../src/
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { isFaceFeed, type FaceFeedFerret } from '../../../src/face/app/feed.ts';
 import { ARM_MS } from '../../../src/face/app/hole.ts';
-import { chooseFace, lookStore, resetStartOfPage, setNotice } from '../../../src/face/app/look.ts';
+import { chooseFace, lookStore, resetStartOfPage, setNotice, startOfPage } from '../../../src/face/app/look.ts';
 import { oneLine, quotedTitle } from '../../../src/face/app/look-notice.tsx';
 import { COMPUTER_KEY, LOOK_KEY, STARTING_KEY } from '../../../src/face/app/look-store.ts';
 import type { FaceWorld } from '../../../src/fy-render/bounds.ts';
@@ -1156,6 +1156,32 @@ describe('the way back', () => {
     expect(document.querySelector('[data-fy-face-cover]')?.getAttribute('data-scope')).toBe('window');
     await pass(ARM_MS + 200);
     expect(document.querySelector('[data-fy-face-cover]')).toBeNull();
+  });
+
+  test('/look with a look KEPT but off: the line offers Remove this look, and pressing it deletes what this device keeps', async () => {
+    lookStore.choose(FACE);
+    lookStore.keepComputer('d1');
+    lookStore.turnOff();
+    expect(window.localStorage.getItem(LOOK_KEY)).not.toBeNull();
+    expect(window.localStorage.getItem(COMPUTER_KEY)).not.toBeNull();
+    startOfPage('/look');
+    const page = await open();
+    await pass(300);
+    expect(layer(page)).toBeNull();
+    const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
+    expect(line.textContent).toContain('This is the Normal look.');
+    await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Remove this look'), 'Remove this look').click());
+    expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
+    expect(window.localStorage.getItem(COMPUTER_KEY)).toBeNull();
+    expect(lookStore.look()).toBeUndefined();
+    expect(document.querySelector('.fy-face__notice')).toBeNull();
+  });
+
+  test('/look with nothing kept draws no line', async () => {
+    startOfPage('/look');
+    await open();
+    await pass(300);
+    expect(document.querySelector('.fy-face__notice')).toBeNull();
   });
 
   test('the words a face wrote are shown as a quotation and never run', async () => {
