@@ -1,14 +1,17 @@
 /**
  * `scripts/release/merge-check.sh`: the read-only check run just before the 5.0 merge commit goes to main. Small real git
- * repositories stand in for GitHub (a bare repository is `origin`); the live app's manifest is a file. Each of the five
- * checks has a case that turns it red on its own, and one case proves the script fetches `main` at that minute.
+ * repositories stand in for GitHub (a bare repository is `origin`); the checked commit carries the REAL hosted-app-origin and
+ * verify-pwa-release scripts and a throwaway signing key, and the live record is a local folder signed with that key (or a stub
+ * `curl` for the transport cases). Each check has a case that turns it red on its own.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, describe, expect, test } from 'bun:test';
 
-const SCRIPT = join(import.meta.dir, '..', 'merge-check.sh');
+const REPO = join(import.meta.dir, '..', '..', '..');
+const SCRIPT = join(REPO, 'scripts', 'release', 'merge-check.sh');
 const ENV = {
   ...process.env,
   GIT_AUTHOR_NAME: 't',
@@ -35,20 +38,48 @@ function write(work: string, path: string, text: string): void {
   writeFileSync(join(work, path), text);
 }
 
+function copyReal(work: string, path: string): void {
+  mkdirSync(join(work, path, '..'), { recursive: true });
+  copyFileSync(join(REPO, path), join(work, path));
+  chmodSync(join(work, path), 0o755);
+}
+
 function commit(work: string, message: string): string {
   git(work, 'add', '-A');
   git(work, 'commit', '-q', '--allow-empty', '-m', message);
   return git(work, 'rev-parse', 'HEAD');
 }
 
+const b64url = (buffer: Buffer): string => buffer.toString('base64url');
+
+interface Keys {
+  readonly publicPem: string;
+  readonly privatePem: string;
+}
+function newKeys(): Keys {
+  const pair = generateKeyPairSync('ed25519');
+  return {
+    publicPem: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    privatePem: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  };
+}
+
+/** The signature line the verifier reads: `<fingerprint of the public key>.<signature over the manifest bytes>`. */
+function signature(keys: Keys, manifest: string): string {
+  const der = createPublicKey(keys.publicPem).export({ type: 'spki', format: 'der' });
+  const fingerprint = b64url(createHash('sha256').update(der).digest());
+  return `${fingerprint}.${b64url(sign(null, Buffer.from(manifest), createPrivateKey(keys.privatePem)))}`;
+}
+
 interface World {
   readonly root: string;
   readonly work: string;
-  readonly origin: string;
   readonly live: string;
+  readonly keys: Keys;
   /** The good merge commit: 5.0's tree, main's Casks/, main merged in with `-s ours`. */
   readonly candidate: string;
-  readonly manifest: (commit: string) => string;
+  /** A folder holding a record for `commit`, signed with `keys` (the world's own by default). */
+  readonly record: (commit: string, keys?: Keys, trailing?: string) => string;
 }
 
 function world(): World {
@@ -56,17 +87,20 @@ function world(): World {
   dirs.push(root);
   const origin = join(root, 'origin.git');
   const work = join(root, 'work');
+  const keys = newKeys();
   git(root, 'init', '-q', '--bare', origin);
   git(root, 'init', '-q', '-b', 'base', work);
   write(work, 'Casks/ferretry.rb', 'version "4.291.18"\n');
   write(work, 'scripts/release/everyone-major', '4\n');
   write(work, 'app.txt', 'v4\n');
-  write(work, 'scripts/ci/hosted-app-origin.sh', "preview_origin='https://app.example.test'\n");
-  write(
-    work,
+  for (const path of [
+    'scripts/ci/hosted-app-origin.sh',
+    'scripts/ci/verify-pwa-release.sh',
     'packages/core/kernel/contract/hosted-app.ts',
-    "export const DEFAULT_HOSTED_APP_ORIGIN = 'https://default.example.test';\n",
-  );
+  ])
+    copyReal(work, path);
+  write(work, 'packages/app/release-signing-key.preview.pub', keys.publicPem);
+  write(work, 'packages/app/release-signing-key.pub', newKeys().publicPem);
   commit(work, 'base');
   // main moved on: a newer cask.
   git(work, 'checkout', '-q', '-b', 'main');
@@ -87,18 +121,29 @@ function world(): World {
   const candidate = git(work, 'rev-parse', 'HEAD');
   git(work, 'remote', 'add', 'origin', origin);
   git(work, 'push', '-q', 'origin', 'main:main', 'rebuild-after:rebuild/5.0-after');
-  const manifest = (c: string): string => {
-    const path = join(root, `manifest-${c.slice(0, 8)}.json`);
-    writeFileSync(path, JSON.stringify({ version: '5.0.0', commit: c }));
-    return path;
+  const record = (c: string, signer: Keys = keys, trailing = ''): string => {
+    const dir = mkdtempSync(join(root, 'record-'));
+    const manifest = JSON.stringify({ version: '5.0.0', commit: c }) + trailing;
+    writeFileSync(join(dir, 'release-manifest.json'), manifest);
+    // a signature over the JSON as a signer saw it, WITHOUT the trailing bytes
+    writeFileSync(
+      join(dir, 'release-manifest.sig'),
+      signature(signer, JSON.stringify({ version: '5.0.0', commit: c })),
+    );
+    return dir;
   };
-  return { root, work, origin, live, candidate, manifest };
+  return { root, work, live, keys, candidate, record };
 }
 
-function run(w: World, commit: string, manifest: string, remote = 'origin') {
+function run(w: World, commit: string, recordDir: string, opts: { cwd?: string; remote?: string; path?: string } = {}) {
   const out = Bun.spawnSync(['bash', SCRIPT, commit], {
-    cwd: w.work,
-    env: { ...ENV, MERGE_CHECK_MANIFEST: manifest, MERGE_CHECK_REMOTE: remote },
+    cwd: opts.cwd ?? w.work,
+    env: {
+      ...ENV,
+      MERGE_CHECK_RECORD_DIR: recordDir,
+      MERGE_CHECK_REMOTE: opts.remote ?? 'origin',
+      ...(opts.path === undefined ? {} : { PATH: `${opts.path}:${process.env.PATH ?? ''}` }),
+    },
   });
   return { code: out.exitCode, text: out.stdout.toString() + out.stderr.toString() };
 }
@@ -110,14 +155,23 @@ function candidateWith(w: World, name: string, build: () => void): string {
   return git(w.work, 'rev-parse', 'HEAD');
 }
 
+function mergeMainWith(w: World, message: string, edit: () => void): void {
+  git(w.work, 'merge', '-q', '-s', 'ours', '--no-commit', 'main');
+  git(w.work, 'checkout', 'main', '--', 'Casks/');
+  edit();
+  commit(w.work, message);
+}
+
+const V4_ADDRESS = `https://ferretry${'.'}pages.dev`;
+
 describe('merge-check.sh', () => {
-  test('green: all six lines OK, shas printed, exit 0', () => {
+  test('green: seven lines OK, the address read from the commit, shas printed, exit 0', () => {
     const w = world();
-    const r = run(w, w.candidate, w.manifest(w.live));
-    expect(r.code).toBe(0);
-    expect(r.text.match(/^OK /gm)?.length).toBe(6);
-    expect(r.text).toContain('OK   app address https://app.example.test');
+    const r = run(w, w.candidate, w.record(w.live));
     expect(r.text).not.toContain('FAIL');
+    expect(r.code).toBe(0);
+    expect(r.text.match(/^OK /gm)?.length).toBe(7);
+    expect(r.text).toContain('OK   app address https://ferretry-v5.pages.dev');
     expect(r.text).toContain(`used: commit=${w.candidate}`);
     expect(r.text).toContain(`main=${git(w.work, 'rev-parse', 'main')}`);
   });
@@ -128,7 +182,7 @@ describe('merge-check.sh', () => {
       git(w.work, 'checkout', 'main', '--', 'Casks/');
       commit(w.work, 'plain commit, main not merged');
     });
-    const r = run(w, c, w.manifest(w.live));
+    const r = run(w, c, w.record(w.live));
     expect(r.code).toBe(1);
     expect(r.text).toContain('FAIL main');
   });
@@ -138,82 +192,151 @@ describe('merge-check.sh', () => {
     const c = candidateWith(w, 'old-casks', () => {
       git(w.work, 'merge', '-q', '-s', 'ours', '-m', 'merge main, old casks', 'main');
     });
-    const r = run(w, c, w.manifest(w.live));
+    const r = run(w, c, w.record(w.live));
     expect(r.code).toBe(1);
     expect(r.text).toContain("FAIL Casks/ differs from main's");
   });
 
   test('red 3: tree differs from rebuild/5.0-after outside Casks/', () => {
     const w = world();
-    const c = candidateWith(w, 'extra-file', () => {
-      git(w.work, 'merge', '-q', '-s', 'ours', '--no-commit', 'main');
-      git(w.work, 'checkout', 'main', '--', 'Casks/');
-      write(w.work, 'extra.txt', 'x\n');
-      commit(w.work, 'merge main plus a stray file');
-    });
-    const r = run(w, c, w.manifest(w.live));
+    const c = candidateWith(w, 'extra-file', () =>
+      mergeMainWith(w, 'merge main plus a stray file', () => write(w.work, 'extra.txt', 'x\n')),
+    );
+    const r = run(w, c, w.record(w.live));
     expect(r.code).toBe(1);
     expect(r.text).toContain('FAIL tree differs');
   });
 
-  test('red 4: the live app commit is not an ancestor, or unreadable, or missing here', () => {
+  test('red 3b: a difference OUTSIDE the folder the script is run from is still found', () => {
+    const w = world();
+    const c = candidateWith(w, 'root-file', () =>
+      mergeMainWith(w, 'merge main plus a stray root file', () => write(w.work, 'stray-root.txt', 'x\n')),
+    );
+    mkdirSync(join(w.work, 'scripts', 'ci'), { recursive: true });
+    const r = run(w, c, w.record(w.live), { cwd: join(w.work, 'scripts', 'ci') });
+    expect(r.code).toBe(1);
+    expect(r.text).toContain('FAIL tree differs');
+  });
+
+  test('red 4: the live app commit is not an ancestor, or not in this repository', () => {
     const w = world();
     git(w.work, 'checkout', '-q', '-b', 'stranger', 'base');
     write(w.work, 'other.txt', 'o\n');
     const stranger = commit(w.work, 'a commit the candidate does not contain');
-    const notAncestor = run(w, w.candidate, w.manifest(stranger));
+    const notAncestor = run(w, w.candidate, w.record(stranger));
     expect(notAncestor.code).toBe(1);
-    expect(notAncestor.text).toContain('FAIL live app commit');
     expect(notAncestor.text).toContain('NOT an ancestor');
-    const garbage = join(w.root, 'garbage.json');
-    writeFileSync(garbage, 'not json');
-    expect(run(w, w.candidate, garbage).text).toContain('unreadable');
-    expect(run(w, w.candidate, join(w.root, 'absent.json')).code).toBe(1);
-    const unknown = 'f'.repeat(40);
-    expect(run(w, w.candidate, w.manifest(unknown)).text).toContain('is not in this repository');
+    const unknown = run(w, w.candidate, w.record('f'.repeat(40)));
+    expect(unknown.text).toContain('is not in this repository');
   });
 
-  test('the app address is read from the commit: the script first, then the source default, else red', () => {
+  test("red 5: the live record is not signed by the commit's key, or is not what was signed", () => {
     const w = world();
-    const noPreview = candidateWith(w, 'no-preview-origin', () => {
-      git(w.work, 'merge', '-q', '-s', 'ours', '--no-commit', 'main');
-      git(w.work, 'checkout', 'main', '--', 'Casks/');
-      write(w.work, 'scripts/ci/hosted-app-origin.sh', '#!/usr/bin/env bash\n');
-      commit(w.work, 'merge main, no preview origin');
-    });
-    expect(run(w, noPreview, w.manifest(w.live)).text).toContain('OK   app address https://default.example.test');
-    const nothing = candidateWith(w, 'no-origin-at-all', () => {
-      git(w.work, 'merge', '-q', '-s', 'ours', '--no-commit', 'main');
-      git(w.work, 'checkout', 'main', '--', 'Casks/');
-      write(w.work, 'scripts/ci/hosted-app-origin.sh', '#!/usr/bin/env bash\n');
-      write(w.work, 'packages/core/kernel/contract/hosted-app.ts', '// nothing\n');
-      commit(w.work, 'merge main, no origin anywhere');
-    });
-    const r = run(w, nothing, w.manifest(w.live));
+    const other = run(w, w.candidate, w.record(w.live, newKeys()));
+    expect(other.code).toBe(1);
+    expect(other.text).toContain('FAIL live record does not verify');
+    // a valid record followed by broken bytes: the signature no longer covers the bytes
+    const trailing = run(w, w.candidate, w.record(w.live, w.keys, '\n{broken'));
+    expect(trailing.code).toBe(1);
+    expect(trailing.text).toContain('FAIL live record does not verify');
+    expect(trailing.text).not.toContain('is an ancestor');
+  });
+
+  test('red 6: the live record is missing', () => {
+    const w = world();
+    const empty = join(w.root, 'empty');
+    mkdirSync(empty);
+    const r = run(w, w.candidate, empty);
     expect(r.code).toBe(1);
-    expect(r.text).toContain('FAIL app address not readable');
+    expect(r.text).toContain('FAIL live record could not be fetched');
   });
 
-  test('red 5: the fact file does not say 4', () => {
+  test('the network path: a fresh, uncached request that must answer 200 for both files', () => {
     const w = world();
-    const c = candidateWith(w, 'major-five', () => {
-      git(w.work, 'merge', '-q', '-s', 'ours', '--no-commit', 'main');
-      git(w.work, 'checkout', 'main', '--', 'Casks/');
-      write(w.work, 'scripts/release/everyone-major', '5\n');
-      commit(w.work, 'merge main, everybody gets 5');
+    const bin = join(w.root, 'bin');
+    const files = join(w.root, 'served');
+    mkdirSync(bin);
+    mkdirSync(files);
+    const good = w.record(w.live);
+    for (const name of ['release-manifest.json', 'release-manifest.sig'])
+      copyFileSync(join(good, name), join(files, name));
+    // a stub curl: writes the served file to -o and prints 200, or prints 404 when there is none; logs its arguments
+    writeFileSync(
+      join(bin, 'curl'),
+      [
+        '#!/usr/bin/env bash',
+        `echo "$*" >> ${join(w.root, 'curl.log')}`,
+        'out=""; url=""',
+        'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -w|-H|--max-time) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done',
+        'name="${url##*/}"; name="${name%%\\?*}"',
+        `if [ -f "${files}/$name" ]; then cp "${files}/$name" "$out"; printf 200; else : > "$out"; printf 404; fi`,
+      ].join('\n'),
+    );
+    chmodSync(join(bin, 'curl'), 0o755);
+    const ok = Bun.spawnSync(['bash', SCRIPT, w.candidate], {
+      cwd: w.work,
+      env: { ...ENV, PATH: `${bin}:${process.env.PATH ?? ''}` },
     });
-    const r = run(w, c, w.manifest(w.live));
+    expect(ok.stdout.toString()).toContain('OK   live record is signed');
+    const log = readFileSync(join(w.root, 'curl.log'), 'utf8');
+    expect(log).toContain('Cache-Control: no-cache');
+    expect(log).toContain('release-manifest.json?merge-check=');
+    expect(log).toContain('release-manifest.sig?merge-check=');
+    rmSync(join(files, 'release-manifest.sig'));
+    const missing = Bun.spawnSync(['bash', SCRIPT, w.candidate], {
+      cwd: w.work,
+      env: { ...ENV, PATH: `${bin}:${process.env.PATH ?? ''}` },
+    });
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stdout.toString()).toContain('release-manifest.sig: HTTP 404');
+    expect(missing.stdout.toString()).toContain('FAIL live record could not be fetched');
+  });
+
+  test("red 7: the address read is version 4's own app, or is malformed", () => {
+    const w = world();
+    const v4 = candidateWith(w, 'v4-address', () =>
+      mergeMainWith(w, 'merge main, v4 address', () => {
+        const path = join(w.work, 'scripts/ci/hosted-app-origin.sh');
+        writeFileSync(
+          path,
+          readFileSync(path, 'utf8').replace(/^preview_origin='[^']*'$/m, `preview_origin='${V4_ADDRESS}'`),
+        );
+      }),
+    );
+    const a = run(w, v4, w.record(w.live));
+    expect(a.code).toBe(1);
+    expect(a.text).toContain("FAIL app address is version 4's own app");
+    const bad = candidateWith(w, 'bad-address', () =>
+      mergeMainWith(w, 'merge main, bad address', () => {
+        const path = join(w.work, 'scripts/ci/hosted-app-origin.sh');
+        writeFileSync(
+          path,
+          readFileSync(path, 'utf8').replace(/^preview_origin='[^']*'$/m, "preview_origin='not an origin'"),
+        );
+      }),
+    );
+    const b = run(w, bad, w.record(w.live));
+    expect(b.code).toBe(1);
+    expect(b.text).toContain('FAIL app address not readable');
+  });
+
+  test('red 8: the fact file does not say 4', () => {
+    const w = world();
+    const c = candidateWith(w, 'major-five', () =>
+      mergeMainWith(w, 'merge main, everybody gets 5', () => write(w.work, 'scripts/release/everyone-major', '5\n')),
+    );
+    const r = run(w, c, w.record(w.live));
     expect(r.code).toBe(1);
     expect(r.text).toContain("FAIL scripts/release/everyone-major is '5'");
   });
 
   test('a failed fetch fails closed and a missing commit is refused', () => {
     const w = world();
-    const r = run(w, w.candidate, w.manifest(w.live), join(w.root, 'nowhere.git'));
+    const r = run(w, w.candidate, w.record(w.live), { remote: join(w.root, 'nowhere.git') });
     expect(r.code).toBe(1);
     expect(r.text).toContain('FAIL fetch');
     expect(r.text).not.toContain('OK ');
-    expect(run(w, 'nosuchrev', w.manifest(w.live)).text).toContain('FAIL commit');
+    expect(run(w, 'nosuchrev', w.record(w.live)).text).toContain('FAIL commit');
   });
 
   test('it fetches main at that minute: a main that moved after the candidate was cut fails', () => {
@@ -225,7 +348,7 @@ describe('merge-check.sh', () => {
     // the local branch name `main` is stale on purpose: reset it, so only the fetch can know the truth
     git(w.work, 'checkout', '-q', 'candidate');
     git(w.work, 'branch', '-f', 'main', 'base');
-    const r = run(w, w.candidate, w.manifest(w.live));
+    const r = run(w, w.candidate, w.record(w.live));
     expect(r.code).toBe(1);
     expect(r.text).toContain('FAIL main');
     expect(r.text).toContain("FAIL Casks/ differs from main's");
