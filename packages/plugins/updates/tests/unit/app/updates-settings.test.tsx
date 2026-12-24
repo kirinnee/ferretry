@@ -55,6 +55,43 @@ describe('Settings › Updates', () => {
   });
 });
 
+describe('Settings › Updates › no release yet', () => {
+  const none = (extra: Record<string, unknown> = {}) =>
+    html({
+      current: '5.0.0',
+      available: false,
+      check: {
+        state: 'failed',
+        checkedAt: '2026-10-18T09:00:00.000Z',
+        reason: 'No 5.x release found yet. This looks like a test build.',
+        ...extra,
+      },
+    });
+  test('the status hint is the sentence, the badge says No release yet, the newest is None yet, no "check failed"', () => {
+    const markup = none();
+    expect(markup).toContain('No 5.x release found yet. This looks like a test build.');
+    expect(markup).toContain('No release yet');
+    expect(markup).toContain('None yet');
+    expect(markup).not.toContain('Check failed');
+    expect(markup).not.toContain('the check failed');
+    expect(markup).not.toContain('Newest release</span>Unknown');
+  });
+  test('a real failure keeps its words', () => {
+    const markup = html({
+      available: false,
+      check: { state: 'failed', checkedAt: '2026-10-18T09:00:00.000Z', reason: 'GitHub answered 403' },
+    });
+    expect(markup).toContain('Check failed');
+    expect(markup).toContain('the check failed');
+    expect(markup).toContain('Unknown');
+  });
+  test('with an earlier good answer everything stays as it was', () => {
+    const markup = none({ lastKnown: { checkedAt: '2026-10-17T09:00:00.000Z', latest: LATEST } });
+    expect(markup).toContain('Check failed');
+    expect(markup).not.toContain('No release yet');
+  });
+});
+
 describe('Settings › Updates › This app', () => {
   const stamped = (remedy: BuildStanding['remedy'], unstamped = false): BuildStanding => ({ remedy, unstamped });
   const withApp = (

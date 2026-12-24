@@ -45,6 +45,10 @@ export const headline = (preview: ProjectRemovalPreview): string => {
     : `${count} ${plural(count, 'worktree', 'worktrees')} will be deleted.`;
 };
 
+/** What the page says while the delete runs: it is one request, so only how many are going and that the wait is for all. */
+export const deletingLine = (count: number): string =>
+  `Deleting ${count} ${plural(count, 'worktree', 'worktrees')}. This page waits until it is finished; each can take several seconds.`;
+
 /** "1 has 2 unpushed commits: feat-x" — the work that would be lost, or nothing when none would. */
 export const lossLine = (preview: ProjectRemovalPreview): string | undefined => {
   const some = going(preview).filter(hasUnpushed);

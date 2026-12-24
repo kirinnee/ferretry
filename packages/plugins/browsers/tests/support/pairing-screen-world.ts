@@ -57,6 +57,21 @@ if (q.get('showAt')) setTimeout(show, Number(q.get('showAt')));
 if (q.get('hideAt')) setTimeout(hide, Number(q.get('hideAt')));
 </script>`;
 
+/**
+ * A frame that changes its document at every `go(url)`: four times in place, and at every fifth change a NEW frame element takes its place.
+ *
+ * WHY THE FIFTH. A snapshot that meets a frame whose document is just loading is retried by Playwright after a FIXED 1, 2, 4, 8 and 8 s
+ * (`ariaSnapshotForFrame`), up to the read's own 30 s. On a frame that only ever changes in place, chance alone made one read last 0.1 s
+ * or 30 s, on an idle machine too. A frame that was taken out ends the retry at its first look, so a read waits 1 s at most. The
+ * documents still change every time, and a frame that goes counts as one too.
+ */
+const CHANGING_FRAME = `let changes = 0;
+          const go = url => {
+            const frame = document.getElementById('f');
+            if (++changes % 5 !== 0) { frame.src = url; return; }
+            const fresh = document.createElement('iframe'); fresh.id = 'f'; fresh.src = url; frame.replaceWith(fresh);
+          };`;
+
 export let root = '';
 export let site: ReturnType<typeof Bun.serve>;
 export let browser: BrowserSessionService;
@@ -166,8 +181,9 @@ export function pairingScreenWorld(): PairingScreenWorld {
           return html(
             '',
             `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
+          ${CHANGING_FRAME}
           let shown = false;
-          setInterval(() => { shown = !shown; document.getElementById('f').src = shown ? '/pair' : '/plain'; }, 60);
+          setInterval(() => { shown = !shown; go(shown ? '/pair' : '/plain'); }, 60);
         </script>`,
           );
         // The same page on FOREIGN documents only: nothing of the app is ever in it. Opened under `foreign.localhost`: every plain spelling of loopback is the app's origin, this one is not.
@@ -175,8 +191,9 @@ export function pairingScreenWorld(): PairingScreenWorld {
           return html(
             '',
             `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
+          ${CHANGING_FRAME}
           let other = false;
-          setInterval(() => { other = !other; document.getElementById('f').src = other ? '/d/m1?x=' + Date.now() : '/plain?x=' + Date.now(); }, Number(new URLSearchParams(location.search).get('every') ?? 60));
+          setInterval(() => { other = !other; go(other ? '/d/m1?x=' + Date.now() : '/plain?x=' + Date.now()); }, Number(new URLSearchParams(location.search).get('every') ?? 60));
         </script>`,
           );
         // An ordinary redirect of the app's own page, with no code anywhere: a new document replaces this one after 800 ms.

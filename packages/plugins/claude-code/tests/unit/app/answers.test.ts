@@ -8,9 +8,12 @@ import {
   harnessTrustNote,
 } from '../../../app/lib/harness-dialogs.ts';
 import {
+  COMMAND_UNREADABLE,
   PERMISSION_PROMPT_GONE,
   PermissionPromptGone,
   answerPermissionRequest,
+  hasNoAllowRow,
+  offeredOptions,
   permissionOptionWords,
   permissionPhrase,
   permissionWords,
@@ -161,7 +164,9 @@ describe('the plain words for a permission prompt', () => {
     expect(permissionPhrase(request({ action: 'run', what: 'curl -s https://example.com' }))).toBe(
       'run `curl -s https://example.com`',
     );
-    expect(permissionPhrase(request({ action: 'run', what: undefined }))).toBe('run a command');
+    expect(permissionPhrase(request({ action: 'run', what: undefined }))).toBe(
+      'run a command (the command could not be read, look at the terminal)',
+    );
     expect(permissionPhrase(request({ action: 'read', what: '/etc/hostname' }))).toBe('read /etc/hostname');
     expect(permissionPhrase(request({ action: 'edit', what: undefined }))).toBe('edit a file');
     expect(permissionPhrase(request({ action: 'create', what: undefined }))).toBe('create a file');
@@ -176,10 +181,18 @@ describe('the plain words for a permission prompt', () => {
       lead: 'Hadi wants to exit plan mode and start',
     });
     expect(permissionWords('Hadi', request({ action: 'run', what: undefined }))).toEqual({
-      lead: 'Hadi wants to run a command',
+      lead: `Hadi wants to run a command (${COMMAND_UNREADABLE})`,
     });
-    expect(permissionWords('Hadi', request({ action: 'other', tool: 'Task' }))).toEqual({
+    expect(permissionWords('Hadi', request({ action: 'run', what: undefined, detail: 'rm -rf x' }))).toEqual({
+      lead: `Hadi wants to run a command (${COMMAND_UNREADABLE})`,
+      raw: 'rm -rf x',
+    });
+    expect(permissionWords('Hadi', request({ action: 'other', tool: 'Task', what: undefined }))).toEqual({
       lead: 'Hadi needs permission to use Task',
+    });
+    expect(permissionWords('Hadi', request({ action: 'other', tool: 'Task', what: 'a row', detail: 'more' }))).toEqual({
+      lead: 'Hadi needs permission to use Task',
+      raw: 'a row\nmore',
     });
   });
 
@@ -189,5 +202,90 @@ describe('the plain words for a permission prompt', () => {
         .options.map(permissionOptionWords)
         .map(option => option.label),
     ).toEqual(['Allow once', 'Always allow', 'Deny']);
+  });
+
+  test('the harness’s "switch to auto mode" row is named for what it does, not "Always allow", even when broken over lines', () => {
+    const words = (label: string) => permissionOptionWords({ number: 3, label, kind: 'allow-always' });
+    expect(words('Yes, and switch to auto mode · auto mode handles these prompts for you').label).toBe(
+      'Allow and switch to auto mode',
+    );
+    expect(words('Yes, and switch to auto mode').secondary).toBe('Yes, and switch to auto mode');
+    expect(words('Yes, and switch to auto\nmode').label).toBe('Allow and switch to auto mode');
+    expect(words('Yes, and don’t ask again for: curl -s https://example.com').label).toBe('Always allow');
+    expect(permissionOptionWords({ number: 1, label: 'No, and switch to auto mode', kind: 'deny' }).label).toBe('Deny');
+  });
+
+  test('what a request carries besides its input is drawn even when the input was not found, and the runner’s "also sent" line of a run is a note', () => {
+    expect(permissionWords('Hadi', request({ action: 'use', what: undefined, detail: 'Tool: Save the note' }))).toEqual(
+      {
+        lead: expect.any(String),
+        note: 'Tool: Save the note',
+      },
+    );
+    // The runner's line stands in the reason slot (an empty first paragraph): drawn plain, by position and not by its first words.
+    expect(
+      permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: '\n\nalso sent: a terminal (not shown)' })),
+    ).toEqual({ lead: 'Hadi wants to run', what: 'ls', reason: 'also sent: a terminal (not shown)' });
+    // A description the pane read that happens to begin with those words is still what the agent said.
+    expect(permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'also sent: a terminal' }))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      says: 'also sent: a terminal',
+    });
+    // The pane's own detail of a run is still what the agent said, and nothing else.
+    expect(permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'rig work' }))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      says: 'rig work',
+    });
+  });
+
+  test('a command not known whole offers only Deny', () => {
+    const unread = request({ action: 'run', what: undefined, detail: 'rm -rf x' });
+    expect(offeredOptions(unread).map(option => option.kind)).toEqual(['deny']);
+    expect(offeredOptions(request()).map(option => option.kind)).toEqual(['allow', 'allow-always', 'deny']);
+    expect(offeredOptions(request({ action: 'run', what: 'ls' })).length).toBe(3);
+  });
+
+  test('a request the runner made deny-only (no allow row) offers one Deny, the two refusals on the wire being one answer', () => {
+    const held = request({
+      action: 'other',
+      what: 'echo a…',
+      options: [
+        { number: 1, label: 'Reject once', kind: 'deny' },
+        { number: 2, label: 'Cancel', kind: 'deny' },
+      ],
+    });
+    expect(hasNoAllowRow(held)).toBe(true);
+    expect(offeredOptions(held).map(option => option.number)).toEqual([1]);
+    expect(hasNoAllowRow(request())).toBe(false);
+  });
+
+  test('what the agent wrote and what the harness says stand apart from the command, never as it', () => {
+    const run = (detail?: string) =>
+      request({ action: 'run', what: 'ls', ...(detail === undefined ? {} : { detail }) });
+    expect(permissionWords('Hadi', run('rig work'))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      says: 'rig work',
+    });
+    expect(permissionWords('Hadi', run('rig work\n\nRule x applies.\n/permissions'))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      says: 'rig work',
+      reason: 'Rule x applies.\n/permissions',
+    });
+    expect(permissionWords('Hadi', run('\n\nRule x applies.'))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      reason: 'Rule x applies.',
+    });
+    expect(permissionWords('Hadi', run())).toEqual({ lead: 'Hadi wants to run', what: 'ls' });
+    // What a path request carries besides its path (the short fields of an edit, the length of the text not shown) is drawn apart.
+    expect(permissionWords('Hadi', request({ action: 'edit', detail: 'a note' }))).toEqual({
+      lead: 'Hadi wants to edit',
+      what: '/etc/hostname',
+      note: 'a note',
+    });
   });
 });

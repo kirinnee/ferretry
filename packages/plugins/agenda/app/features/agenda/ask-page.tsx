@@ -33,9 +33,16 @@ import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../.
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
-import { useKept } from '../../hooks/use-kept.ts';
+import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
-import { type AgendaRound, type AgendaRoundReply, answerAgendaRound, roundMatch } from '../../lib/agenda-round.ts';
+import {
+  type AgendaRound,
+  type AgendaRoundReply,
+  answerAgendaRound,
+  readAgendaRound,
+  roundMatch,
+} from '../../lib/agenda-round.ts';
+import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey, closedSentence } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
@@ -87,13 +94,16 @@ import { DeckReporter } from '../deck/deck-reporter.tsx';
 import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
 import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
+import { ChangeWords } from './change-words.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
-import { forgetKept } from '../../hooks/use-kept.ts';
-import { currentRound, itemPageOf } from '../../lib/item-page.ts';
-import { itemDraftKey } from './item/item-sections.tsx';
+import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
+import { EarlierWords } from './left-words.tsx';
+import { answeredLead } from './answered-by.ts';
+import { GivenAnswers } from './given-answers.tsx';
+import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
@@ -200,6 +210,26 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     persist: true,
   });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  /** The words typed in the box under Change (the Board's plan and spec question): kept on this device, so a reload brings the box back as it was. */
+  const changeKey = changeWordsKey(runtime.connection.daemonId, id);
+  const [changeWords, setChangeWords] = useKept<string>(runtime.store, changeKey, { persist: true });
+  /** Whether the box was left open or closed, kept beside the words: a cancelled box stays closed after a reload, an open one comes back open. */
+  const openKey = changeOpenKey(runtime.connection.daemonId, id);
+  const [openFlag, setOpenFlag] = useKept<string>(runtime.store, openKey, { persist: true });
+  const changeOpen = openFlag === 'open' || (openFlag === '' && changeWords !== '');
+  const setChangeOpen = (now: boolean): void => setOpenFlag(() => (now ? 'open' : 'closed'));
+  /** The caret goes into the box only when Change was pressed on this page, never after a reload. */
+  const [changeFocus, setChangeFocus] = useState(false);
+  /** A pick pressed while the box under Change holds words: it waits for the owner's word (Send anyway, or back to the words). */
+  const [changeHeld, setChangeHeld] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(
+    null,
+  );
+  /** The round of a send whose arrival is not known (a broken line): a later refusal as answered may be this device's own answer. */
+  const maybeSent = useRef<string | null>(null);
+  /** The question under the buttons: brought into view when it appears (above the box, so a phone shows it). */
+  const heldLine = useRef<HTMLParagraphElement | null>(null);
+  /** This page saw the item open: a block that shows later was brought about by the item closing under the owner. */
+  const sawItOpen = useRef(false);
   /** A line about the composer: what to type first, or that a reply went. */
   const [hint, setHint] = useState<string | null>(null);
   /** Which button was pressed, so only that one spins while the answer is on its way. */
@@ -221,6 +251,20 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const [roundTurn, setRoundTurn] = useState(0);
   // Read again after a reply, and when the ask itself was rewritten.
   const round = useAgendaRound(runtime, id, agenda, `${roundTurn}:${shown?.version ?? 0}`);
+  // The connection is back: the round is read once more, beside the ask (use-ask.ts), without touching a form being filled or an answer on its way.
+  useEffect(() => runtime.onBack?.(() => setRoundTurn(turn => turn + 1)), [runtime]);
+  // The question after Approve / Not now stands next to the pressed button: it is brought into view (the box below was just scrolled to the edge).
+  useEffect(() => {
+    if (changeHeld === null) return;
+    heldLine.current?.scrollIntoView?.({ block: 'nearest' });
+    // The harmless button takes the focus (a quick Enter must not approve): Back to the words.
+    heldLine.current?.querySelector<HTMLElement>('[data-ask-change-back]')?.focus({ preventScroll: true });
+  }, [changeHeld]);
+  /** "Try again": the ask AND its round are read once more. */
+  const readAgain = (): void => {
+    reload();
+    setRoundTurn(turn => turn + 1);
+  };
   /** An older form (a form ask that is no agenda object): its fields stand on the page, read from the ferret's own item. */
   const olderForm = useOlderForm(
     runtime,
@@ -338,6 +382,16 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const sawOpen = useRef(false);
   const wordsNow = useRef(words);
   wordsNow.current = words;
+  // Words kept on this device for this item (under Change, or a half-filled form) are unsent too; read when the ask closes, so a late render never misses them.
+  const keptNow = useRef((): boolean => false);
+  keptNow.current = (): boolean =>
+    changeWords.trim() !== '' ||
+    (readyRound === undefined
+      ? false
+      : [
+          `${daemon}/${readyRound.id}/form/${readyRound.agenda.rounds.length}`,
+          itemDraftKey(daemon, id, currentRound(readyRound)),
+        ].some(key => peekKept(runtime.store, key).trim() !== ''));
   const [approvedStays, setApprovedStays] = useState<string | null>(null);
   useEffect(() => {
     if (shown === undefined) return;
@@ -349,7 +403,12 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     sawOpen.current = false;
     // The page cannot know the draft when the message box belongs on it but is not mounted, or has not said yet whether it is usable.
     const cannotKnow = drawsComposer && usable !== false && (composer() === null || usable === undefined);
-    const unsent = cannotKnow || wordsNow.current() !== '' || composer()?.holdsMore?.() === true || giving.current;
+    const unsent =
+      cannotKnow ||
+      wordsNow.current() !== '' ||
+      keptNow.current() ||
+      composer()?.holdsMore?.() === true ||
+      giving.current;
     if (unsent) {
       setApprovedStays(shown.title);
       return;
@@ -443,11 +502,23 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       setHint(HOLDS_MORE);
       return;
     }
+    // Words typed under Change are never lost unsaid: a pick that cannot carry them waits and asks.
+    if (
+      !without &&
+      changeOpen &&
+      changeWords.trim() !== '' &&
+      !(reply.type === 'choice' && asksForWords({ raiser: subject?.raiser }, reply.choice))
+    ) {
+      setHint(null);
+      setChangeHeld({ etag: held.etag, reply });
+      return;
+    }
     if (words() !== '' && !without) {
       setHint(null);
       setHeldPick({ etag: held.etag, reply });
       return;
     }
+    setChangeHeld(null);
     setHeldPick(null);
     // A to-do's "Mark all as done" took the deck's lock when it was pressed (it waits for its ticks first): that lock is this send's.
     if (!deckHeld.current && deck?.onSending(id) === false) return;
@@ -461,6 +532,19 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       // The machine has TAKEN it: what was kept on this device for this round goes now, before the page leaves (an effect of a closing page may never run).
       forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(held)));
       forgetKept(runtime.store, `${daemon}/${held.id}/form/${held.agenda.rounds.length}`);
+      // Only a Change takes the words with it; any other pick leaves them, and the closed page shows them as not sent.
+      if (reply.type === 'choice' && asksForWords({ raiser: subject?.raiser }, reply.choice)) {
+        forgetKept(runtime.store, changeKey);
+        forgetKept(runtime.store, openKey);
+        setChangeWords(() => '');
+        setOpenFlag(() => '');
+      }
+      // An answer was taken and no words are left: the open/closed mark goes too.
+      if (changeWords.trim() === '') {
+        forgetKept(runtime.store, openKey);
+        setOpenFlag(() => '');
+      }
+      maybeSent.current = null;
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
@@ -472,15 +556,42 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       }
     } catch (failure) {
       // A refusal says its status; a line that broke without one leaves nobody knowing whether the machine took it.
+      if (mayHaveArrived(failure)) maybeSent.current = held.id;
       if (mayHaveArrived(failure)) deck?.onUnknown(id);
       else deck?.onRefused(id);
       // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
       setPressed(null);
-      setPhase({ kind: 'refused', message: wordsOf(failure) });
+      // Another device answered first: its answer is said in the option's own words (never an id), read again from the round.
+      let message = wordsOf(failure);
+      if ((failure as { readonly code?: unknown } | null)?.code === 'closed') {
+        const again = await readAgendaRound(runtime.client, held.id).catch(() => undefined);
+        message = closedSentence(again, maybeSent.current === held.id);
+      }
+      setPhase({ kind: 'refused', message });
       setRoundTurn(turn => turn + 1);
     } finally {
       giving.current = false;
     }
+  };
+  /** Change on the Board's question: the box opens in place; the words already in the message box move into it, and no question comes. */
+  const openChange = (): void => {
+    if (composer()?.holdsMore?.() === true) {
+      setHint(HOLDS_MORE);
+      return;
+    }
+    // Words wait in the page's own box and in the ferret's message box: both move in (own first), then both are empty.
+    const typed = [text.trim(), composer()?.draft().trim() ?? ''].filter(part => part !== '').join('\n\n');
+    if (typed !== '') {
+      setChangeWords(held => [held.trim(), typed].filter(part => part !== '').join('\n\n'));
+      composer()?.replaceDraft('', { focus: false });
+      setText(() => '');
+      setTypedWords(false);
+      setDraftIs(() => '');
+    }
+    setHint(null);
+    setHeldPick(null);
+    setChangeFocus(true);
+    setChangeOpen(true);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     // A menu drawn over the page still bubbles its keys here (a portal): they are the menu's.
@@ -514,6 +625,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   }
 
   const open = subject.state === 'open';
+  if (open) sawItOpen.current = true;
   // Facts still on their way hold the answers back: a rewritten ask is never approved beside what the last version said.
   const sendable =
     phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
@@ -561,7 +673,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         ? []
         : roundChoices(readyRound, reply => {
             // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
-            if (reply.type === 'choice' && reply.choice === match?.yes) {
+            if (reply.type === 'choice' && asksForWords(subject, reply.choice)) openChange();
+            else if (reply.type === 'choice' && reply.choice === match?.yes) {
               // The button is off until the word is right; the word goes with this one pick and nowhere else.
               if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
             } else if (reply.type !== 'later') void choose(readyRound, reply);
@@ -669,8 +782,69 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     ) : undefined;
   // Nothing is replied to a held change, so no "After you reply" line.
   const after = heldChange ? undefined : readyRound?.agenda.rounds.at(-1)?.after;
+  const changeShown =
+    changeOpen &&
+    open &&
+    readyRound !== undefined &&
+    roundIsOpen(readyRound) &&
+    readyRound.action.type === 'choice' &&
+    readyRound.action.options.some(option => asksForWords(subject, option.id));
   const note = (
     <>
+      {/* Directly above the box, next to the buttons that were pressed: below it the question would sit under the edge of a phone. */}
+      {changeHeld === null ||
+      !open ||
+      readyRound === undefined ||
+      readyRound.etag !== changeHeld.etag ||
+      !changeOpen ||
+      changeWords.trim() === '' ? null : (
+        <p className="fy-ask-page__line" data-ask-change-held="" ref={heldLine} role="status">
+          {CHANGE_HELD}{' '}
+          <Button
+            busy={sending}
+            disabled={!sendable || !roundIsOpen(readyRound)}
+            onClick={() => void choose(readyRound, changeHeld.reply, true)}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            Send anyway
+          </Button>{' '}
+          <Button data-ask-change-back="" onClick={() => setChangeHeld(null)} size="sm" type="button" variant="quiet">
+            Back to the words
+          </Button>
+        </p>
+      )}
+      {changeShown ? (
+        <ChangeWords
+          disabled={!sendable}
+          focusOnOpen={changeFocus}
+          id={`${daemon}/${id}`}
+          messageWords={typedWords || text.trim() !== ''}
+          // Cancel closes the box and keeps the words: Change again shows them, and nothing the owner typed is thrown away in one press.
+          onCancel={() => {
+            setChangeHeld(null);
+            // With no words left nothing is kept at all (the mark would only take one of the device's kept places).
+            if (changeWords.trim() === '') {
+              forgetKept(runtime.store, openKey);
+              setOpenFlag(() => '');
+            } else setChangeOpen(false);
+          }}
+          onSend={typed =>
+            void choose(
+              readyRound,
+              typed === '' ? { type: 'choice', choice: 'change' } : { type: 'choice', choice: 'change', text: typed },
+              true,
+            )
+          }
+          onWords={typed => {
+            setChangeHeld(null);
+            setChangeWords(() => typed);
+          }}
+          sending={sending}
+          words={changeWords}
+        />
+      ) : null}
       {inWords !== undefined && !ownBox && sendable ? (
         asking ? (
           <p className="fy-ask-page__line" data-ask-asking="" role="status">
@@ -821,10 +995,47 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
+            {readyRound !== undefined && !owned && subject.type !== 'input' ? (
+              <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
+            ) : null}
+            {open ? null : (
+              <UnsentWords
+                daemon={daemon}
+                hidden={
+                  owned ||
+                  subject.type === 'input' ||
+                  phase.kind === 'sending' ||
+                  phase.kind === 'sent' ||
+                  // An agenda is shown only once its round is read as closed too (a closed ask over a still-open round is a moment, not an end).
+                  (agenda && (readyRound === undefined || readyRound.state === 'open'))
+                }
+                id={id}
+                owner={runtime.store}
+                round={readyRound}
+                closedHere={sawItOpen.current}
+                typing={typedWords || text.trim() !== ''}
+              />
+            )}
+            {open ||
+            owned ||
+            subject.type === 'input' ||
+            readyRound === undefined ||
+            readyRound.state === 'open' ||
+            itemPageOf(readyRound)?.type === 'long-form' ? null : (
+              <GivenAnswers lead={answeredLead(readyRound, names)} round={readyRound} />
+            )}
+            {read.kind === 'ready' && read.lost === true ? (
+              <div className="fy-ask-page__error" data-ask-lost="" role="alert">
+                Couldn’t read this ask again, so this may be out of date.{' '}
+                <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
+                  Try again
+                </Button>
+              </div>
+            ) : null}
             {read.kind === 'failed' ? (
               <div className="fy-ask-page__error" role="alert">
                 Couldn’t read the whole ask: showing its summary.{' '}
-                <Button data-ask-read-again="" onClick={reload} size="sm" type="button" variant="quiet">
+                <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
                   Try again
                 </Button>
               </div>
@@ -859,7 +1070,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             {agenda && round.kind === 'ready' && round.lost === true ? (
               <p className="fy-ask-page__error" data-round-lost="" role="alert">
                 Couldn’t read this agenda again, so this may be out of date.{' '}
-                <Button onClick={round.retry} size="sm" type="button" variant="quiet">
+                <Button onClick={readAgain} size="sm" type="button" variant="quiet">
                   Try again
                 </Button>
               </p>
@@ -870,6 +1081,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
                 onAsk={onAsk}
+                answeredLead={answeredLead(readyRound, names)}
                 onRefresh={() => setRoundTurn(turn => turn + 1)}
                 onWorking={working}
                 wordsStay={text.trim() !== '' || typedWords}
@@ -883,7 +1095,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               <p className="fy-ask-page__error" data-round-failed="">
                 Couldn’t read this agenda’s round.{' '}
                 {round.retry === undefined ? null : (
-                  <Button onClick={round.retry} size="sm" type="button" variant="quiet">
+                  <Button onClick={readAgain} size="sm" type="button" variant="quiet">
                     Try again
                   </Button>
                 )}
@@ -916,7 +1128,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {need === undefined || owned ? null : (
+                {need === undefined || owned || itemPage !== undefined ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
                 <div className="fy-ask-page__after">{note}</div>
@@ -1028,7 +1240,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 )}
               </AskNeed>
             )}
-            {after === undefined ? null : (
+            {after === undefined || !open ? null : (
               <p className="fy-ask-page__line" data-agenda-after="">
                 After you reply: {after}
               </p>

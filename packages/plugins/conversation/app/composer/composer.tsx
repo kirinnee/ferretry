@@ -25,24 +25,15 @@ import {
   useMdComposePref,
   useReferenceSurface,
 } from '@ferretry/app';
-import {
-  Button,
-  escapeCloses,
-  ImageViewer,
-  readInputModality,
-  Spinner,
-  useInputModality,
-  useKeyboardOpen,
-  type ViewerImage,
-} from '@ferretry/app/ui';
+import { Button, escapeCloses, readInputModality, Spinner, useInputModality, useKeyboardOpen } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
+import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { useAppDraftNote } from './app-draft-note.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
-import { formatAttachmentSize } from './attachments.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
 import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
@@ -93,6 +84,7 @@ import {
 import { useSendOutbox } from './send-outbox-wiring.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
+import { useViewerImages } from './use-viewer-images.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
 import { type SharedDraftSendMark, sharedDraftTypingHint, useSharedDraft } from './use-shared-draft.ts';
@@ -1320,20 +1312,7 @@ export function Composer({
     setLocation(null);
   };
 
-  const viewerImages = sharedItems.entries.flatMap((entry): ViewerImage[] =>
-    entry.objectUrl
-      ? [
-          {
-            key: entry.localId,
-            src: entry.objectUrl,
-            failed: false,
-            alt: entry.file.name,
-            filename: entry.file.name,
-            meta: formatAttachmentSize(entry.size ?? entry.file.size),
-          },
-        ]
-      : [],
-  );
+  const viewerImages = useViewerImages(sharedItems.entries);
   const viewerAt = viewing === null ? -1 : viewerImages.findIndex(image => image.key === viewing);
   const modifierLabel = shortcutModifier();
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
@@ -1496,7 +1475,7 @@ export function Composer({
         />
       )}
       {viewerAt < 0 ? null : (
-        <ImageViewer
+        <LazyImageViewer
           images={viewerImages}
           index={viewerAt}
           onClose={() => setViewing(null)}

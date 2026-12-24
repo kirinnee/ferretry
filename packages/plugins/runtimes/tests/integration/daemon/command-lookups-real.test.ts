@@ -99,11 +99,11 @@ describe('the harness-aware lookup over real folders', () => {
     should(primed).equal(1);
   });
 
-  it('should prefer the pinned copy, and treat a pinned lookup that throws as a miss', async () => {
+  it('should prefer the pinned copy, and give no answer, never the copy on PATH, when the look for it fails', async () => {
     // Arrange
     const home = await folder();
     const onPath = await folder();
-    const onPathClaude = await program(onPath, 'claude');
+    await program(onPath, 'claude');
     const pinned = await program(join(home, 'downloads'), 'claude');
     const make = (pin: (name: string) => Promise<string | undefined> | undefined) =>
       harnessAwareWhich({
@@ -115,10 +115,13 @@ describe('the harness-aware lookup over real folders', () => {
 
     // Act / Assert
     should(await make(async () => pinned)('claude')).equal(pinned);
-    should(
-      await make(() => {
-        throw new Error('the pinned lookup broke');
-      })('claude'),
-    ).equal(onPathClaude);
+    const broken = make(() => {
+      throw new Error('the pinned lookup broke');
+    });
+    await should(broken('claude')).be.rejectedWith('the pinned lookup broke');
+    const cache = new CommandCache({ which: broken }, () => 1);
+    await cache.prime(['claude']);
+    should(cache.which('claude')).equal(undefined);
+    should(cache.silent('claude')).equal('failed');
   });
 });

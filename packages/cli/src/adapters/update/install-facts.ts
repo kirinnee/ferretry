@@ -1,6 +1,8 @@
 import { readlink, realpath } from 'node:fs/promises';
 import {
+  classifyInstallMethod,
   type InstallFacts,
+  type InstallMethod,
   parseNixProfileList,
   passesThroughHomeManagerPath,
   type SystemPackageManager,
@@ -38,6 +40,11 @@ export const boundedRun: BoundedRunner = async (argv, timeoutMs) => {
     return { code: 127, stdout: '', stderr: error instanceof Error ? error.message : String(error) };
   }
 };
+
+/** How THIS program was installed (Homebrew, a nix profile, a system package, a plain binary...): the facts, then the one classifier. */
+export async function classifyOwnInstall(options: HostInstallFactsOptions, selfPath: string): Promise<InstallMethod> {
+  return classifyInstallMethod(await new HostInstallFacts(options).facts({ path: selfPath, source: 'PATH' }));
+}
 
 export interface HostInstallFactsOptions {
   readonly product: string;

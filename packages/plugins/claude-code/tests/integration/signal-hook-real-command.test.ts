@@ -51,6 +51,28 @@ describe('the report command', () => {
     }
   });
 
+  it.each([
+    ['a state report', claudeSignalCommand('turn-done'), '{}'],
+    ['a conversation report', claudeConversationCommand(), '{"session_id":"c1","hook_event_name":"UserPromptSubmit"}'],
+  ])(
+    'reads no ~/.curlrc of the person: a trace asked for there leaves no file with the credential (%s)',
+    async (_name, command, stdin) => {
+      const home = await mkdtemp(join(tmpdir(), 'fyhook-'));
+      const daemon = await fakeDaemon(home);
+      try {
+        const trace = join(home, 'trace');
+        await writeFile(join(home, '.curlrc'), `trace = "${trace}"\n`);
+        await runHook(command, { HOME: home, CURL_HOME: home, FY_HOME: home, FY_SESSION_TOKEN: TOKEN }, { stdin });
+        await until(() => daemon.seen.length > 0);
+        should(daemon.seen.length).equal(1);
+        should(await Bun.file(trace).exists()).equal(false);
+      } finally {
+        daemon.stop();
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('exits 0 at once when the daemon is down or its socket is gone, however it fails', async () => {
     const home = await mkdtemp(join(tmpdir(), 'fyhook-'));
     try {

@@ -10,6 +10,7 @@ import { CODEX_OFFLINE_LAUNCH_ERROR, codexLaunchFailure } from '@ferretry/plugin
 import { resolveChannel } from '../../../runtimes/contract/channel.ts';
 import { CODEX_FACTS } from '../../daemon/lib/facts.ts';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
+import { launchText } from '../support/launch-text.ts';
 import { realClock } from '../support/ports.ts';
 import { codexCompactPrompt, tomlString, tomlTables } from '../../daemon/lib/index.ts';
 import { CODEX_LAUNCH_SETTINGS, CODEX_SETTINGS, CodexLaunchSettingsRecordSchema } from '../../contract/index.ts';
@@ -18,6 +19,7 @@ import { selectEverything } from '../support/selected.ts';
 import { fastLaunchVerified } from '../../daemon/lib/fast-mode.ts';
 import type { RuntimeModelChoice } from '../../daemon/lib/models.ts';
 import { CODEX_SIGNAL_HOOKS } from '../../daemon/lib/signal-hook.ts';
+import { OUR_HOOKS, ourTrust } from '../support/signal-trust.ts';
 
 const choice = (value: string, extra: Partial<RuntimeModelChoice> = {}): RuntimeModelChoice => ({
   value,
@@ -37,6 +39,9 @@ const FERRET = 'f1' as FerretId;
 const HOME = '/state/codex/agent-homes/f1' as FencedPath;
 const FOLDER = '/work/project' as FencedPath;
 
+/** Every text a launch of this file wrote, by path: what the command of a protocol launch only names. */
+const onDisk = new Map<string, string>();
+
 /** A ferret's home that remembers what was written into it, and which folders were made private. */
 function fakeRoots() {
   const written = new Map<string, string>();
@@ -50,7 +55,10 @@ function fakeRoots() {
     makeDirectory: async () => undefined,
     entries: async () => [],
     stat: async () => undefined,
-    writeText: async (path: FencedPath, text: string) => void written.set(path, text),
+    writeText: async (path: FencedPath, text: string) => {
+      written.set(path, text);
+      onDisk.set(path, text);
+    },
     ensurePrivateDirectory: async (path: FencedPath) => void privateDirectories.push(path),
   } as unknown as RootHandle;
   return { written, privateDirectories, roots: { root: () => handle } as unknown as KernelPorts['roots'] };
@@ -175,8 +183,11 @@ const ENV = {} as RunSpec['env'];
 
 const SOCKET = `${HOME}/fy/app.sock`;
 
-/** The script of a protocol launch: the last word of its command. */
-const scriptOf = (command: readonly string[]): string => command.at(-1) ?? '';
+/** The script of a protocol launch: what stands in the file its command names (`sh <file>`). */
+const scriptOf = (command: readonly string[]): string => onDisk.get(command.at(-1) ?? '') ?? '';
+
+/** Everything a launch says, its script included. Read it right after the launch: the next one writes the file anew. */
+const saidBy = (command: readonly string[] = []): string => launchText(command, file => onDisk.get(file) ?? '');
 
 describe('the Codex harness', () => {
   it('is keyed codex and spends the sign-ins Codex can use', () => {
@@ -335,7 +346,7 @@ describe('the Codex harness', () => {
       should(written.get(file)).equal(prompt);
       should(seen).have.length(2);
       for (const { call, spec: run } of seen) {
-        const line = run.command.join(' ');
+        const line = saidBy(run.command);
         // A protocol start runs two programs, the server and the window, and both are told.
         const programs = channel === 'protocol' && call === 'start' ? 2 : 1;
         should(line.split(`experimental_compact_prompt_file=${tomlString(file)}`)).have.length(programs + 1);
@@ -791,8 +802,30 @@ describe('the Codex harness: the channel a launch runs on', () => {
       const command = run.seen[0]?.spec.command ?? [];
       const overlays = command.filter(word => word.startsWith('hooks='));
       should(overlays).have.length(1);
-      should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: CODEX_SIGNAL_HOOKS });
+      should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: OUR_HOOKS });
       should([...world.written.values()].some(text => text.includes('hook-event'))).be.false();
+    });
+
+    it(`a typed ${name} keeps a settings item's "off" for one of our hooks in the home, and still carries all four`, async () => {
+      const off = { '/<session-flags>/config.toml:stop:0:0': { enabled: false } };
+      const world = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        new Map([['quiet', { settings: { hooks: { state: off } } }]]),
+        undefined,
+        undefined,
+        undefined,
+        async () => ({ state: 'ok', version: '0.170.0' }),
+        () => true,
+      );
+      const run = fakeRunner();
+      await world.harness.prepareHome(specOf());
+      await launch(world.harness, run.runner);
+      const overlay = run.seen[0]?.spec.command.find(word => word.startsWith('hooks=')) ?? '';
+      should(Bun.TOML.parse(overlay)).eql({ hooks: OUR_HOOKS });
+      const configs = [...world.written].filter(([path]) => path.endsWith('config.toml')).map(([, text]) => text);
+      should(configs.map(text => (Bun.TOML.parse(text) as { hooks?: unknown }).hooks)).eql([{ state: off }]);
     });
 
     for (const channel of ['typed', 'protocol'] as const) {
@@ -828,7 +861,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
         await world.harness.prepareHome(specOf());
         await launch(world.harness, run.runner);
         const command = run.seen[0]?.spec.command ?? [];
-        should(command.join(' ')).not.containEql(canary);
+        should(saidBy(command)).not.containEql(canary);
         should([...world.written.values()].some(text => text.includes(canary))).be.true();
         if (channel === 'typed' || name === 'resume') {
           const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
@@ -836,6 +869,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
             hooks: {
               ...CODEX_SIGNAL_HOOKS,
               Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
+              state: ourTrust({ Stop: 1 }),
             },
           });
         } else should(scriptOf(command)).containEql('hooks=');
@@ -869,14 +903,13 @@ describe('the Codex harness: the channel a launch runs on', () => {
           should(command[command.indexOf('--model') + 1]).equal('gpt-fast');
           should(command).containEql('model_reasoning_effort="high"');
           const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
-          should(Bun.TOML.parse(overlay)).eql({ hooks: CODEX_SIGNAL_HOOKS });
-          should(command.join(' ')).not.containEql('trusted_hash');
+          should(Bun.TOML.parse(overlay)).eql({ hooks: OUR_HOOKS });
         } else {
           const script = scriptOf(command);
           const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
           should(server).containEql('hooks=');
           for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
-          should(server).not.containEql('trusted_hash');
+          should(server.split('trusted_hash')).have.length(5);
           should(server).containEql('model_reasoning_effort="high"');
           should(script).containEql("'--model' 'gpt-fast'");
         }
@@ -902,7 +935,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
           );
           const run = fakeRunner();
           should((await launch(world.harness, run.runner)).ok).be.true();
-          const command = run.seen[0]?.spec.command.join(' ') ?? '';
+          const command = saidBy(run.seen[0]?.spec.command);
           should(command).not.containEql('hooks=');
           should(command).not.containEql('hook-event');
         });
@@ -933,7 +966,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
           const run = fakeRunner();
           should((await launch(world.harness, run.runner)).ok).be.true();
           should(run.seen).have.length(1);
-          should(run.seen[0]?.spec.command.join(' ')).not.containEql('hooks=');
+          should(saidBy(run.seen[0]?.spec.command)).not.containEql('hooks=');
         });
       }
     }
@@ -1013,9 +1046,11 @@ describe('the Codex harness: the channel a launch runs on', () => {
         );
         const [one, two] = [fakeRunner(), fakeRunner()];
         await launch(expected.harness, one.runner);
+        const wanted = saidBy(one.seen[0]?.spec.command);
         await launch(subject.harness, two.runner);
-        should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
-        should(two.seen[0]?.spec.command.join(' ').includes('--remote')).equal(liveRepliesOn && name === 'start');
+        const said = saidBy(two.seen[0]?.spec.command);
+        should(said).equal(wanted);
+        should(said.includes('--remote')).equal(liveRepliesOn && name === 'start');
       });
     it(`a typed runtime's ${name} argv is byte-identical to a launch that was never told a channel`, async () => {
       const bare = harnessOver(LOCATED, 'auto');
@@ -1049,10 +1084,9 @@ describe('the Codex harness: the channel a launch runs on', () => {
       }
       const script = scriptOf(command);
 
-      // The wrapper: the same env prefix, then one `sh -c` that carries the whole launch.
+      // The wrapper: the same env prefix, then `sh` and the file that carries the whole launch.
       should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`]);
-      should(command.slice(3, 5)).eql(['sh', '-c']);
-      should(command).have.length(6);
+      should(command.slice(3)).eql(['sh', `${HOME}/fy-pane.sh`]);
       // The TUI is the typed argv with --remote after the resume pair; every other word is the typed launch's.
       const tui = (script.split('\n').find(line => line.endsWith(' <&3 3<&- &')) ?? '')
         .slice(0, -"' <&3 3<&- &".length)
@@ -1202,7 +1236,8 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
       ? await harness.resume(specOf(), run.runner, ENV, 'thread-1')
       : await harness.start(specOf(), run.runner, ENV);
     should(started.ok).be.true();
-    return { command: run.seen[0]?.spec.command ?? [], written };
+    const command = run.seen[0]?.spec.command ?? [];
+    return { command, text: saidBy(command), written };
   };
   const shimsOf = (written: Map<string, string>) => [...written.keys()].filter(path => path.startsWith(SHIM_FOLDER));
 
@@ -1225,7 +1260,7 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
       for (const channel of ['typed', 'protocol'] as const) {
         const plain = await launchOf(channel, NONE);
         const failed = await launchOf(channel, broken);
-        should(failed.command).eql(plain.command);
+        should(failed.text).equal(plain.text);
         should(shimsOf(failed.written)).eql([]);
       }
     });
@@ -1236,7 +1271,7 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
 
       it(`${what} where another fy lies pins the pane's PATH, once, and writes the two apply_patch files for the program it starts`, async () => {
         const { command, written } = await launchOf(channel, ANOTHER, undefined, resume);
-        const pinned = command.join('\n');
+        const pinned = (channel === 'typed' || resume ? command : [scriptOf(command)]).join('\n');
         should(pinned).containEql(SHIM_FOLDER);
         // One place where the value is read, one place where it is handed on.
         should(pinned.split('shell_environment_policy.set.PATH=').length - 1).equal(1);
@@ -1258,9 +1293,9 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
       it(`${what} where no other fy lies is byte for byte the launch there was, and writes nothing`, async () => {
         const plain = await launchOf(channel, undefined, undefined, resume);
         const none = await launchOf(channel, NONE, undefined, resume);
-        should(none.command).eql(plain.command);
+        should(none.text).equal(plain.text);
         should(shimsOf(none.written)).eql([]);
-        should(plain.command.join('\n')).not.containEql('fy-path');
+        should(plain.text).not.containEql('fy-path');
       });
 
       it(`${what} leaves a PATH the chosen settings name to the person, as a document key or as a flag`, async () => {
@@ -1278,34 +1313,34 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
         ];
         for (const [, items] of named) {
           const pinned = await launchOf(channel, ANOTHER, items, resume);
-          should(pinned.command.join('\n')).not.containEql('fy-path');
-          should(pinned.command.join('\n')).not.containEql('fy_pp');
+          should(pinned.text).not.containEql('fy-path');
+          should(pinned.text).not.containEql('fy_pp');
           should(shimsOf(pinned.written)).eql([]);
         }
-        should(plain.command.join('\n')).not.containEql('fy-path');
+        should(plain.text).not.containEql('fy-path');
       });
 
       it(`${what} where the Codex program is not one plain path is not pinned, and says so by leaving the launch as it was`, async () => {
         const odd = { ...LOCATED, path: 'codex' };
         const plain = await launchOf(channel, undefined, undefined, resume, odd);
         const pinned = await launchOf(channel, ANOTHER, undefined, resume, odd);
-        should(pinned.command).eql(plain.command);
+        should(pinned.text).equal(plain.text);
         should(shimsOf(pinned.written)).eql([]);
       });
 
       it(`${what} of a sandboxed ferret is pinned only when a bwrap lies beside the program, else the launch is as it was`, async () => {
         const plain = await launchOf(channel, undefined, undefined, resume, LOCATED, 'auto');
         const none = await launchOf(channel, ANOTHER, undefined, resume, LOCATED, 'auto', false);
-        should(none.command).eql(plain.command);
+        should(none.text).equal(plain.text);
         should(shimsOf(none.written)).eql([]);
         const pinned = await launchOf(channel, ANOTHER, undefined, resume, LOCATED, 'auto', true);
-        should(pinned.command.join('\n')).containEql(SHIM_FOLDER);
+        should(pinned.text).containEql(SHIM_FOLDER);
         should(shimsOf(pinned.written)).have.length(2);
       });
 
       it(`${what} keeps the person's other shell_environment_policy.set values: only PATH is ever named`, async () => {
         const items = new Map([['own', { settings: { shell_environment_policy: { set: { FOO: 'bar' } } } }]]);
-        const pinned = (await launchOf(channel, ANOTHER, items, resume)).command.join('\n');
+        const pinned = (await launchOf(channel, ANOTHER, items, resume)).text;
         should(pinned).containEql(SHIM_FOLDER);
         should(pinned).not.containEql('shell_environment_policy.set.FOO');
       });

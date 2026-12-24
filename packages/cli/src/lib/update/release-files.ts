@@ -46,7 +46,10 @@ export function signedReleaseMessage(checksums: Uint8Array): Uint8Array<ArrayBuf
   return message;
 }
 
-/** The one-line installer a person runs instead, when a standalone self-update cannot be verified. */
-export function installerCommand(): string {
-  return `curl -fsSL https://github.com/${RELEASE_SLUG}/releases/latest/download/install.sh | bash`;
+/**
+ * The one-line installer a person runs instead, when a standalone self-update cannot be verified: the installer OF
+ * that version, because the installer's own default (`latest`) is version 4 while 5.x is held.
+ */
+export function installerCommand(version: string): string {
+  return `curl -fsSL https://github.com/${RELEASE_SLUG}/releases/download/v${version}/install.sh | VERSION=v${version} bash`;
 }

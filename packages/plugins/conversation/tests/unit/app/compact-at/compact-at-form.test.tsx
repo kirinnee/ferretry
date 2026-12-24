@@ -14,6 +14,7 @@ interface Harness {
   readonly saved: CompactAt[];
   readonly notes: string[];
   readonly closes: number[];
+  readonly refusals: unknown[];
   readonly submit: HTMLButtonElement;
 }
 
@@ -24,9 +25,11 @@ const open = async (
   const saved: CompactAt[] = [];
   const notes: string[] = [];
   const closes: number[] = [];
+  const refusals: unknown[] = [];
   const host: CompactAtFormHost = {
     close: () => closes.push(1),
     notify: note => notes.push(note),
+    refused: reason => refusals.push(reason),
   };
   mounted = await mount(
     <CompactAtForm
@@ -49,6 +52,7 @@ const open = async (
     saved,
     notes,
     closes,
+    refusals,
     submit: must(root.querySelector('[data-action-submit]'), 'submit button') as HTMLButtonElement,
   };
 };
@@ -133,13 +137,13 @@ describe('CompactAtForm', () => {
     expect(h.root.textContent).toContain('Tokens, at least 100k — for example 300k.');
   });
 
-  it('shows the daemon’s refusal and stays open', async () => {
+  it('hands the daemon’s refusal to its host and stays open', async () => {
     const h = await open({}, async () => {
       throw new Error('400k is larger than this model’s 200k window, so it could never trigger.');
     });
     await choose(h.root, '400000');
     await submitForm(h.root);
-    expect(h.root.textContent).toContain('larger than this model’s 200k window');
+    expect(String(h.refusals[0])).toContain('larger than this model’s 200k window');
     expect(h.closes).toEqual([]);
   });
 });
@@ -169,6 +173,6 @@ for (const fail of [false, true]) {
     expect(h.root.querySelector('form')?.hasAttribute('aria-busy')).toBe(false);
     expect(h.submit.querySelector('[data-spinner]')).toBeNull();
     expect(h.closes).toHaveLength(fail ? 0 : 1);
-    if (fail) expect(h.root.querySelector('[role="alert"]')?.textContent).toBe('Save refused');
+    expect(h.refusals.map(String)).toEqual(fail ? ['Error: Save refused'] : []);
   });
 }

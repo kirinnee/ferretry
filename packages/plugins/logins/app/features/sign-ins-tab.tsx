@@ -54,6 +54,7 @@ import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
 import { MissingKeyForms } from './missing-key-form.tsx';
 import { LoginSignIn } from './login-sign-in.tsx';
+import { OldKeyFerrets } from './old-key-ferrets.tsx';
 import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
 
@@ -93,7 +94,7 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
     return (
       <p className="m-0 text-meta text-muted" data-login-usage="unknown">
         {login.store === 'host'
-          ? 'This sign-in is shared with your terminal, so what is left on it is not read here. To see it, add a login and sign in here.'
+          ? 'No number yet. Check now reads it with your terminal’s sign-in. If none comes, there is no sign-in file in its usual place (a Mac keeps it in the keychain), the sign-in ran out, or the company did not answer.'
           : 'Usage not measured yet'}
       </p>
     );
@@ -333,6 +334,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
             reload={reload}
           />
         )}
+        {login.environment === undefined ? null : <OldKeyFerrets key={login.id} login={login} client={client} />}
         <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
       </div>
 

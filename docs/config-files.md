@@ -1057,11 +1057,10 @@ with a degraded banner when a board, the reports or the sweep could not be read.
 ## Settings that are saved but not in effect
 
 A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning
-(`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "Not in effect yet, so a
-change does nothing: how many lesson miners one run may start (maxMinersPerRun)." It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
+(`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "Not in effect yet: how many lesson miners one run may start (maxMinersPerRun). This version does not use it; a later update may, with the value that stands here." (several keys: "does not use them" and "the values that stand here"; the update is never promised, so a high amount written today is not a safe yes) It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
 key goes on this list only with two proofs: the trace of why it has no effect (no code reads it, or what reads it is wired so that it does nothing), and a
-test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `maxMinersPerRun` and
-`minSpawnGapMinutes`; `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
+test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `enabled`, `intervalMinutes`, `maxMinersPerRun` and
+`minSpawnGapMinutes` (nothing schedules a scan); `loops.yaml` `usdPerDay`, `runsPerDay`, `startsPerMinute` and `queueMax`; `loop-projects/<id>.yaml` `run.usd`, `perLoop.usdPerDay`, `perLoop.runsPerDay`, `perLoop.maxRuns`, `perLoop.concurrent`, `usdPerDay`, `runsPerDay`, `haltAfter` and `selfHalt` (only `concurrentRuns` and `run.minutes` are read); a `loops/<name>.yaml` that is on (nothing starts a run from a loop file); `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
 registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` (the Warden stops no background job and does not move a ferret while background jobs that block the move are running). A page that draws one of them says "not in
 effect yet" beside it. No stored value is dropped.
 
@@ -1196,7 +1195,7 @@ mode (docs/harness-dialogs.md). Not reached yet, each a declared GAP:
 write them, but **every add and every change is held** for the owner (each file's rule holds all of them, not only a
 loosening), because instructions are what a ferret is told and a hook is a shell command. The owner's write through `fy`, the app or
 `PUT /v1/config/file` is never held (a paired device confirms it with a passkey: saving or deleting an instructions item in the app
-asks for it before anything is written, because a change that is held is not written at all); a hand edit or a file copied onto disk is held like any unacknowledged edit until
+asks for it before anything is written, because a change that is held is not written at all; so does a change that takes a runtime off its login: moving it to another login, removing it, or removing a login with its runtimes moved or removed, one passkey bound to that staged change); a hand edit or a file copied onto disk is held like any unacknowledged edit until
 `fy config confirm`.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It

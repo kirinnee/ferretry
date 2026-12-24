@@ -11,6 +11,8 @@ Each line names the seam it waits on and who owns it. Nothing here is stood in f
   `start.decide` for a start that asked it, `fy new` without `--allow-scratch`). They return when Ferrets' helper start asks Packs
   for an order; copy them from today's `packages/daemon/src/lib/pack/service.ts` (and this package's history). Packs
   therefore needs no Vault, calls no host and names no secret.
+  Until then `fy new --auto` refuses and starts nothing: it cannot choose a model yet. The choosing returns as one Ferrets
+  hook (`start.choose`) that Packs takes with `automaticOrder`; a ferret meanwhile reads `fy recommend`, which lists the ready models, and names one with `--runtime`.
 - **Card reservation** (a helper started without `--card` gets a child card under the lead's focus card, as today):
   returns when Ferrets' helper start lands with `start.decide` carrying the brief and card, plus an additive Board
   `delegate`/`reserve` member. Packs → Board is an approved optional `uses` (D2 #15) with no call site until then.

@@ -118,7 +118,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
         answered: payload => void published.answered.push(payload),
         changed: payload => void published.changed.push(payload),
       },
-      tellers: options.tellers ?? new Set(['vault', 'accounts']),
+      tellers: options.tellers ?? new Set(['vault', 'accounts', 'board']),
       ...(options.reach === undefined ? {} : { reach: options.reach }),
       ...(options.applyDeadlineMs === undefined ? {} : { applyDeadlineMs: options.applyDeadlineMs }),
       ...(options.warn === undefined ? {} : { warn: options.warn }),

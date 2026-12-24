@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { PanelSlot } from '@ferretry/app';
-import { RouterProvider } from '@ferretry/app/testing';
+import { forgetPageLines, pageSays, RouterProvider } from '@ferretry/app/testing';
+import { pageLines } from '@ferretry/app/ui';
 import { ACTIONS_ROW_SLOT, type ActionsRowOffer, type ActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import type { ReactElement } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
-import { ActionToast } from '../../../../app/features/header/action-toast.tsx';
 import { DetailedFailure } from '../../../../app/features/header/ferret-operations.ts';
 import { ContextActionsMenu } from '../../../../app/features/list/context-actions-menu.tsx';
 import {
@@ -24,6 +24,7 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
   renderer = undefined;
+  forgetPageLines();
 });
 beforeEach(() => window.history.pushState(null, '', '/d/dm1'));
 
@@ -158,13 +159,11 @@ describe('the row actions host', () => {
     expect(rowItems(renderer)).not.toContain('mcp-add');
   });
 
-  it('hands a plugin row the menu\u2019s toast: what it notifies is the toast', () => {
+  it('hands a plugin row the page\u2019s line: what it notifies is said there', () => {
     const h = harness();
     renderer = render(inRouter(<FerretRowActionsHost {...hostProps(h)} />));
-    const toastText = (): unknown => (renderer as ReactTestRenderer).root.findByType(ActionToast).props.notice;
-    expect(toastText()).toBeNull();
     run(() => offeredTo(renderer as ReactTestRenderer).notify?.('Could not load the thing.'));
-    expect(toastText()).toBe('Could not load the thing.');
+    expect(pageSays()).toEqual(['Hadi: Could not load the thing.']);
   });
 
   it('the header\u2019s Actions panel hands a plugin row a toast too (its own is drawn on the floating surface)', async () => {
@@ -175,8 +174,9 @@ describe('the row actions host', () => {
     await settle();
     const notify = offeredTo(renderer).notify;
     expect(notify).toBeInstanceOf(Function);
-    // The same state setter the toast reads: saying a sentence neither throws nor changes what the slot is handed.
-    run(() => notify?.('Could not load the thing.'));
+    // The same function on every draw: a row whose own offer hangs on it would otherwise be offered, and the menu drawn, without end.
+    run(() => offeredTo(renderer as ReactTestRenderer).offer('thing', runRow('thing', [])));
+    expect(rowItems(renderer)).toContain('thing');
     expect(offeredTo(renderer).notify).toBe(notify);
   });
 
@@ -274,19 +274,17 @@ describe('the row actions host', () => {
     const h = harness();
     const root = await mountHost(hostProps(h));
     await click(root, '[data-ferret-action-item="copy-name"]');
-    expect(must(root.querySelector('[data-ferret-alert]'), 'the alert').textContent).toContain(
-      'Copying the name was blocked',
-    );
+    expect(pageSays('refused').join()).toContain('Copying the name was blocked');
 
     await mounted?.unmount();
     window.history.pushState(null, '', '/');
     const lost = await mountHost(hostProps(h));
     await click(lost, '[data-ferret-action-item="open"]');
     expect(window.location.pathname).toBe('/');
-    expect(must(lost.querySelector('[data-ferret-alert]'), 'the alert').textContent).toContain('no daemon');
+    expect(pageSays('refused').join()).toContain('no daemon');
   });
 
-  it('a 403 from Stop shows the alert line, not a crash', async () => {
+  it('a 403 from Stop is said on the page, not a crash', async () => {
     const h = harness();
     h.refuse.set(
       STOP,
@@ -298,24 +296,45 @@ describe('the row actions host', () => {
     expect(h.calls).toEqual([]);
     await click(root, '[data-menu-confirm-yes]');
     expect(h.calls).toEqual([STOP]);
-    const alert = must(root.querySelector('[data-ferret-alert]'), 'the alert');
-    expect(alert.getAttribute('role')).toBe('alert');
-    expect(alert.textContent).toContain('only the owner may stop a ferret');
+    expect(pageSays('refused')).toEqual(['Hadi was not stopped: only the owner may stop a ferret']);
     expect(closes).toEqual([true]);
   });
 
-  it('a settled form’s notice shows in the toast, which outlives the menu and can be dismissed', () => {
+  it('a settled form’s notice is said on the page, which outlives the menu and the whole row', () => {
     const h = harness();
     const props = (open: boolean): ReactElement => inRouter(<FerretRowActionsHost {...hostProps(h, { open })} />);
     renderer = render(props(true));
     run(() => renderer?.root.findByType(ContextActionsMenu).props.onNotice('Saved for Hadi'));
-    const status = (): string => String(renderer?.root.findByProps({ role: 'status' }).children.join('') ?? '');
-    expect(status()).toBe('Saved for Hadi');
+    expect(pageSays('answer')).toEqual(['Hadi: Saved for Hadi']);
     run(() => renderer?.update(props(false)));
-    expect(status()).toBe('Saved for Hadi');
-    run(() => renderer?.root.findByProps({ 'aria-label': 'Dismiss' }).props.onClick());
-    expect(status()).toBe('');
+    run(() => renderer?.unmount());
+    renderer = undefined;
+    expect(pageSays('answer')).toEqual(['Hadi: Saved for Hadi']);
   });
+
+  for (const [item, route, words] of [
+    ['stop', STOP, 'Hadi was not stopped: the daemon said no'],
+    ['restart', 'POST /v1/ferrets/:ferretId/move', 'Hadi was not restarted: the daemon said no'],
+  ] as const)
+    it(`a refused ${item} that arrives after the drawer is gone is still said, until it is tried again`, async () => {
+      const h = harness();
+      let refuse: (reason: Error) => void = () => undefined;
+      h.answers.set(route, new Promise((_, reject) => (refuse = reject)));
+      const root = await mountHost(hostProps(h));
+      await click(root, `[data-ferret-action-item="${item}"]`);
+      await click(root, '[data-menu-confirm-yes]');
+      await mounted?.unmount();
+      mounted = undefined;
+      refuse(new Error('the daemon said no'));
+      await settle();
+      expect(pageSays('refused')).toEqual([words]);
+
+      h.answers.set(route, ferretA);
+      const again = await mountHost(hostProps(h));
+      await click(again, `[data-ferret-action-item="${item}"]`);
+      await click(again, '[data-menu-confirm-yes]');
+      expect(pageSays()).toEqual([]);
+    });
 
   it('a failure that carries the daemon’s detail keeps it behind Details', async () => {
     const h = harness();
@@ -323,9 +342,9 @@ describe('the row actions host', () => {
     const root = await mountHost(hostProps(h));
     await click(root, '[data-ferret-action-item="stop"]');
     await click(root, '[data-menu-confirm-yes]');
-    const alert = must(root.querySelector('[data-ferret-alert]'), 'the alert');
-    expect(alert.textContent).toContain('the daemon said no');
-    expect(alert.querySelector('details pre')?.textContent).toBe('refused: pane busy');
+    expect(pageLines.read()).toMatchObject([
+      { kind: 'refused', name: 'Hadi', says: ': Stop ferret failed: the daemon said no', detail: 'refused: pane busy' },
+    ]);
   });
 
   it('Copy ferret id copies the id, and says so when the browser blocks it', async () => {
@@ -347,9 +366,7 @@ describe('the row actions host', () => {
     Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: undefined });
     const blocked = await mountHost(hostProps(h));
     await click(blocked, '[data-ferret-action-item="copy-id"]');
-    expect(must(blocked.querySelector('[data-ferret-alert]'), 'the alert').textContent).toContain(
-      'Copying the id was blocked',
-    );
+    expect(pageSays('refused').join()).toContain('Copying the id was blocked');
   });
 
   it('Restart CLI is a move onto the login it is on, and there is no way back to an earlier conversation', async () => {
@@ -360,7 +377,7 @@ describe('the row actions host', () => {
     await click(root, '[data-menu-confirm-yes]');
     expect(h.calls).toEqual(['POST /v1/ferrets/:ferretId/move']);
     expect(h.bodies[0]).toMatchObject({ agent: 'claude-main' });
-    expect(root.querySelector('[data-ferret-alert]')).toBeNull();
+    expect(pageSays()).toEqual([]);
 
     // The daemon refuses it every time (not built), so the menu does not offer it.
     expect(root.querySelector('[data-ferret-action-item="earlier-conversation"]')).toBeNull();
@@ -429,6 +446,24 @@ describe('the row actions host', () => {
       const root = await mountHost(hostProps(h, { ferret: lean }));
       expect(root.querySelector('[data-ferret-alert]')?.textContent).toContain('the ferret is gone');
       expect(items(root)).toEqual([]);
+    });
+
+    it('keeps the menu when a re-read fails', async () => {
+      const h = harness();
+      h.answers.set('GET /v1/ferrets/:ferretId', ferretA);
+      let changed: (change: unknown) => void = () => undefined;
+      const client = {
+        ...h.client,
+        subscribe: (_event: unknown, listener: (change: unknown) => void) => {
+          changed = listener;
+          return () => undefined;
+        },
+      } as unknown as LiveFerretsClient;
+      const root = await mountHost(hostProps(h, { client, ferret: lean }));
+      h.refuse.set('GET /v1/ferrets/:ferretId', Object.assign(new Error('no answer'), { status: 503 }));
+      await interact(() => changed({ ferret: 'a1' }));
+      await settle();
+      expect(items(root).length).toBeGreaterThan(0);
     });
 
     it('a whole summary needs no read', async () => {
