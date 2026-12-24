@@ -39,6 +39,14 @@ export default {
         if (!found.ok) throw new Error('the folder cannot name that file');
         await root.publish(found.value, new TextEncoder().encode(text), { mode });
       },
+      daemonPath: () => {
+        try {
+          const path = f.kernel.hostFacts.launchGuard().searchPath;
+          return typeof path === 'string' ? path : undefined;
+        } catch {
+          return undefined;
+        }
+      },
       daemon: async () => {
         try {
           return parseDaemonStamp(await f.kernel.hostFacts.procFile('self', 'stat'));

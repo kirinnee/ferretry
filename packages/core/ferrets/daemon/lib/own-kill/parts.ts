@@ -22,6 +22,12 @@ export interface OwnKillPorts {
   readonly isPrivate: () => Promise<boolean>;
   /** Whether both files are there as plain files (a deleted one is written again at the next launch). */
   readonly present: () => Promise<boolean>;
+  /**
+   * The daemon's own search path, or `undefined`/empty when it cannot be read. A part that puts a folder first on `PATH` makes the
+   * ferret's start SET a `PATH`; with no daemon path to put behind it the ferret would get the bare system one and may not find
+   * `claude`, `node` or `fy`, so the part is left out then. Never throws.
+   */
+  readonly daemonPath: () => string | undefined;
   /** This daemon's pid and start time (field 22 of its stat), or `undefined` when they cannot be read. */
   readonly daemon: () => Promise<OwnKillSeams['daemon']>;
   readonly warn: (message: string, fields: Record<string, string>) => void;
@@ -35,8 +41,8 @@ export interface OwnKillSource extends LaunchPartSource {
 }
 
 /**
- * The part for one launch. OPTIONAL: when the folder is not private or a file cannot be written, the launch goes on without
- * the pair and says so in one log line (a ferret without ours has the real `pkill`, as before this part existed).
+ * The part for one launch. OPTIONAL: when the folder is not private, a file cannot be written or the daemon's own PATH cannot be
+ * read, the launch goes on without the pair (no `pathPrepend`, exactly the start there was before this part) and says so in one log line (a ferret without ours has the real `pkill`, as before this part existed).
  * Only the two files are written, when their text changed or one is gone; nothing outside our own folder, never a person's file.
  */
 export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
@@ -70,6 +76,11 @@ export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
     folder: async () =>
       (await guarded("a terminal opens without Ferretry's pkill and killall")) ? ports.folder : undefined,
     async parts(): Promise<readonly LaunchPart[]> {
+      const own = ports.daemonPath();
+      if (own === undefined || own.trim() === '') {
+        ports.warn("a ferret starts without Ferretry's pkill and killall: the daemon's own PATH cannot be read", {});
+        return [];
+      }
       if (!(await guarded("a ferret starts without Ferretry's pkill and killall"))) return [];
       return [{ kind: 'pane-env', plugin: PLUGIN, env: { [OWN_KILL_ENV]: ports.folder }, pathPrepend: [ports.folder] }];
     },

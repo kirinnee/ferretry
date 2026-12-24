@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { chmod, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { OWN_KILL_ENV } from '../../../../contract/index.ts';
 import { OWN_KILL_NAMES, ownKillLaunchParts, type OwnKillPorts } from '../../../../daemon/lib/own-kill/parts.ts';
 import { parseDaemonStamp } from '../../../../daemon/lib/own-kill/daemon-stamp.ts';
@@ -19,6 +22,7 @@ function ports(
       published.push({ name, text, mode });
     },
     daemon: async () => ({ pid: 4242, start: '987654' }),
+    daemonPath: () => '/usr/local/bin:/usr/bin:/bin',
     warn: (message, fields) => warnings.push(`${message} ${JSON.stringify(fields)}`),
     ...over,
     published,
@@ -69,6 +73,58 @@ describe('the pkill and killall launch part', () => {
     });
     expect(await ownKillLaunchParts(broken).parts({} as never)).toEqual([]);
     expect(broken.warnings[0]).toContain('disk full');
+  });
+});
+
+describe('a start that cannot read the daemon’s own PATH', () => {
+  for (const [why, daemonPath] of [
+    ['a refused launch-guard fact', () => undefined],
+    ['an empty one', () => ''],
+    ['one of blanks', () => '  '],
+  ] as const) {
+    it(`leaves the part out (${why}): no PATH folder, so the start is exactly the one without it, and says so once`, async () => {
+      const p = ports({ daemonPath });
+      const parts = await ownKillLaunchParts(p).parts({} as never);
+      expect(parts).toEqual([]);
+      expect(p.warnings).toHaveLength(1);
+      expect(p.warnings[0]).toContain("the daemon's own PATH cannot be read");
+    });
+  }
+
+  it('puts the folder first when the daemon’s PATH is readable', async () => {
+    const parts = await ownKillLaunchParts(ports()).parts({} as never);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ kind: 'pane-env', pathPrepend: [FOLDER] });
+  });
+});
+
+describe('the folder holds only the two programs', () => {
+  it('after boot and any number of launches, a real folder lists exactly the two programs and nothing else, both plain executable files', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'fy-own-kill-folder-'));
+    try {
+      const source = ownKillLaunchParts(
+        ports({
+          folder,
+          publish: async (name, text, mode) => {
+            await writeFile(join(folder, name), text);
+            await chmod(join(folder, name), mode);
+          },
+          present: async () => (await readdir(folder)).length === OWN_KILL_NAMES.length,
+        }),
+      );
+      await source.refresh();
+      await source.parts({} as never);
+      await source.parts({} as never);
+      expect(await source.folder()).toBe(folder);
+      expect((await readdir(folder)).sort()).toEqual([...OWN_KILL_NAMES].sort());
+      for (const name of OWN_KILL_NAMES) {
+        const info = await stat(join(folder, name));
+        expect(info.isFile()).toBe(true);
+        expect(info.mode & 0o777).toBe(0o755);
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 });
 

@@ -418,6 +418,8 @@ profile that builds `PATH` from nothing (Debian's `/etc/profile` is known to, fo
 first again. There is no cure for that today; it is stated here and in the pull request, and a terminal opened before the daemon had
 the folder keeps what it has.
 
+**A start never gets a poorer `PATH` because of this.** The part puts our folder first and the daemon's own search path behind it. When the daemon's own search path cannot be read or is empty, the part is left out (no `PATH` is set by it, one log line says so) and the ferret starts exactly as it would without this feature, with the real `pkill`. The folder holds the two programs and nothing else.
+
 **Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as above (a start file that sets `PATH` from nothing, `direnv` or `nix develop` can put the real ones first again in a terminal or a new shell); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a file cannot be written; and is not applicable when ferret limits are off, or on a computer that is not Linux ("only on Linux: a ferret has no group of its own here, so they send nothing").
 
 **Measured, and not.** Run on test servers with real systemd scopes named as Ferretry names them, a stand-in `tmux: server` as the
