@@ -8276,19 +8276,9 @@ async function s73(rig: Rig, w: World): Promise<void> {
           'spec written',
           '--next',
           'try it',
-          '--session',
-          helper,
         ]);
-        await run([
-          'task',
-          'stage',
-          id,
-          wd === '390' ? 'plans' : 'spec',
-          '--reason',
-          'walk: the task moves while the item is open',
-          '--session',
-          helper,
-        ]);
+        if (wd === '390')
+          await run(['task', 'stage', id, 'parked', '--reason', 'walk: the task moves while the item is open']);
         await sleep(6000);
         say(`[${p.tag}] cards tab after the task moved`, await bodyText(p));
         await shot('3a-task-moved-while-open');
