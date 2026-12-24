@@ -8,7 +8,7 @@ set -euo pipefail
 # SHA-256 is over jq -cS plus its terminating newline.
 policy="${BASH_SOURCE[0]%/*}/token-jobs.json"
 status=0
-for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted,model-feed,model-feed-key}.yaml; do
+for workflow in .github/workflows/{pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted,model-feed,model-feed-key}.yaml; do
   [[ -f ${workflow} ]] || continue
   document="$(yq -o=json '.' "${workflow}")"
   # A job that can write to the repository is reviewed the same way: its token is a deployment credential too.
@@ -20,7 +20,8 @@ for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-ho
   while IFS= read -r job; do
     [[ -n ${job} ]] || continue
     ref="github.ref == 'refs/heads/main'"
-    [[ ${workflow} != .github/workflows/pwa-pages-v5.yaml ]] || ref="github.ref == 'refs/heads/rebuild/preview'"
+    # The hosted app's two ways in: the preview ref, or a stable tag (release-guards.sh spells the same text and holds it for every job).
+    [[ ${workflow} != .github/workflows/pwa-pages-v5.yaml ]] || ref="(github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')))"
     # The try app runs only from a dispatch on the base branch; its ref guard is the base ref AND the dispatch event.
     [[ ${workflow} != .github/workflows/pwa-pages-try.yaml ]] || ref="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
     # The model feed runs from rebuild/5.0-after (its own hourly clock; a schedule fires only from the default branch).

@@ -42,7 +42,6 @@ export function createHiddenPrompt(deps: HiddenPromptDeps): (question: string) =
   const { input } = deps;
   return async question => {
     if (!input.isTTY) return undefined;
-    deps.write(question);
     return await new Promise<string>((resolve, reject) => {
       const decoder = new TextDecoder();
       let typed: string[] = [];
@@ -126,6 +125,8 @@ export function createHiddenPrompt(deps: HiddenPromptDeps): (question: string) =
         input.on('close', onEnd);
         input.on('error', onError);
         stopListening = deps.onInterrupt(interrupt);
+        // Asked LAST: a line pasted the moment the question shows would still be echoed if raw mode came after it.
+        deps.write(question);
       } catch (error) {
         finish({ fail: error });
       }

@@ -32,6 +32,16 @@ const durianRoot = dirname(
   createRequire(join(packageRoot, '../../../package.json')).resolve('durian-hypermedia/package.json'),
 );
 
+/**
+ * How many tests the 91 fixtures are dealt into, each `it.concurrent` (a fixture goes to part `index % PARTS`). Measured on a
+ * test server (32 cores, load 30-150, file alone, three runs per row): 4 parts 32.6 / 35.1 s, 8 parts 24.7 / 24.3 s (12 parts
+ * 22.2 / 27.5 s: no clearer gain than 8). The work per fixture is CPU (opening a page) plus a fixed 250 / 500 ms look that
+ * stays as it was, so more parts let one part's wait be another's work.
+ */
+const PARTS = 8;
+/** How often `until` asks a page whether it is ready, in ms (it was 100: a page was ready up to 100 ms before the test noticed). */
+const READY_POLL_MS = 25;
+
 const SCENE_CSS = `
   html, body, #root { height: 100%; margin: 0; }
   .scene-chat { box-sizing: border-box; display: flex; flex-direction: column; inset: 0; position: fixed; }
@@ -196,13 +206,14 @@ const COLLECT = `(() => {
  * Waits for an expression to be true by asking the page, NOT with `page.waitForFunction`: that compiles its predicate in the
  * page with `new Function`, which the page's Trusted Types policy rightly refuses and counts as a violation of the very
  * thing under test. `evaluate` goes through the debugger protocol and touches nothing the page's policy governs.
- * Resolves `false` on the deadline (the caller's next assertion says what was missing).
+ * Resolves `false` on the deadline (the caller's next assertion says what was missing). It looks every `READY_POLL_MS`: that is
+ * how soon after a page is READY the test moves on (no deadline and no "nothing happens" wait is shortened by it).
  */
 const until = async (page: Page, expression: string, timeoutMs: number): Promise<boolean> => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if ((await page.evaluate(expression)) === true) return true;
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(READY_POLL_MS);
   }
   return false;
 };
@@ -316,13 +327,14 @@ describe('Durian’s fixtures inside a transcript, under the real policy', () =>
     expect(FIXTURES.filter(f => f.name.startsWith('hostile/')).length).toBe(18);
   });
 
-  // The 91 fixtures are split into 4 tests (every 4th fixture each); a fixture has its own context and page. The four tests are
-  // `it.concurrent`, so they overlap and the file takes the time of one quarter, and a failure names its fixtures. No fixture is dropped.
-  for (const part of [0, 1, 2, 3])
-    it.concurrent(`draws its quarter ${part + 1} of 4 of the fixtures with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
+  // The 91 fixtures are split into PARTS tests (every PARTS-th fixture each); a fixture has its own context and page. The tests are
+  // `it.concurrent`, so they overlap and the file takes the time of one part, and a failure names its fixtures. No fixture is dropped:
+  // every fixture is in exactly one part, each is still drawn in its own real Chromium page and judged by the same `expectClean`.
+  for (const part of Array.from({ length: PARTS }, (_, index) => index))
+    it.concurrent(`draws its part ${part + 1} of ${PARTS} of the fixtures with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
       const failures: string[] = [];
       const plain: string[] = [];
-      for (const { name } of FIXTURES.filter((_, index) => index % 4 === part)) {
+      for (const { name } of FIXTURES.filter((_, index) => index % PARTS === part)) {
         const visit = await open(`fixture=${encodeURIComponent(name)}`);
         try {
           await exercise(visit.page);

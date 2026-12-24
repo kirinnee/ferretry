@@ -3,10 +3,11 @@
  * change to make, stages it at Logins' own route and shows the daemon's own consequences before anything that removes
  * or signs out. `ChangeApplyPanel` is the last thing each shows: the button, the passkey sentence, the grant guidance.
  */
+import { PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { useEffect, useRef, useState } from 'react';
 import { changeRefusalExplanation, cn } from '../ui.ts';
-import type { LoginChangeView, LoginView } from '../../contract/index.ts';
+import { type LoginChangeView, type LoginView, REMOVE_IN_USE_SLOT } from '../../contract/index.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
 import { Button, ChangeApplyPanel, Segmented } from '../ui.ts';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -312,7 +313,17 @@ export function SignOutZone({ login, machineName, changes, reload }: PanelProps)
   );
 }
 
-/** Remove: stages the change first so the daemon's own consequences are on screen before the person confirms. */
+/** Whether a runtime the person set up (not one Ferretry made from the login by itself) still uses the login. */
+const usedByARuntime = (login: LoginView): boolean =>
+  login.usedBy.some(name => !(login.usedByDerived ?? []).includes(name));
+
+/**
+ * Remove: stages the change first so the daemon's own consequences are on screen before the person confirms.
+ *
+ * A login a runtime still uses cannot go on its own: the runtimes on it move to another login or go with it, in the same apply.
+ * That is Runtimes' (Logins cannot import it), so the zone OFFERS `logins.remove-in-use` and, where it is filled, hands the removal
+ * to it; where nothing is placed, the daemon's own sentence and "Keep it" stand as they always did.
+ */
 export function RemoveZone({
   login,
   machineName,
@@ -330,9 +341,21 @@ export function RemoveZone({
   // A card's confirmation has a way out in every state: reading what removing it does, refused, and asking to confirm.
   const onCard = askAtOnce && onKeep !== undefined;
   const [staged, setStaged] = useState<LoginChangeView | null>(null);
+  const daemon = changes.daemon;
+  const placed = useSlotHasUsablePanels(daemon ?? '', REMOVE_IN_USE_SLOT) && daemon !== undefined;
+  // The person is deciding what happens to the runtimes on it: Runtimes' panel holds the removal from here.
+  const [handedOver, setHandedOver] = useState(false);
+  const hand = (): void => {
+    changes.clear();
+    setHandedOver(true);
+  };
   const ask = async (): Promise<void> => {
+    if (placed && usedByARuntime(login)) return hand();
     const result = await changes.stage({ kind: 'login.remove', id: login.id });
-    if (result.kind === 'staged') setStaged(result.staged);
+    if (result.kind === 'staged') return setStaged(result.staged);
+    // Refused: a sentence is not a contract, so the logins are read again, and only what they say (a runtime on it) opens the choice.
+    const fresh = placed ? await changes.readLogin?.(login.id) : undefined;
+    if (fresh !== undefined && usedByARuntime(fresh)) hand();
   };
   // Once, when the card asks: a later render must not stage the same removal again.
   const asked = useRef(false);
@@ -349,6 +372,30 @@ export function RemoveZone({
       onRemoved();
     }
   };
+  if (handedOver && daemon !== undefined)
+    return (
+      <div
+        className="fy-lg-open flex w-full flex-col items-start gap-2"
+        data-login-remove-zone=""
+        data-login-remove-in-use=""
+      >
+        <PanelSlot
+          daemon={daemon}
+          slot={REMOVE_IN_USE_SLOT}
+          subject={login.id}
+          props={{
+            loginId: login.id,
+            name: login.label ?? login.email ?? login.id,
+            onRemoved,
+            onKeep: () => {
+              changes.clear();
+              setHandedOver(false);
+              onKeep?.();
+            },
+          }}
+        />
+      </div>
+    );
   return (
     <div className="fy-lg-open flex flex-col items-start gap-2" data-login-remove-zone="">
       <p className="m-0 text-meta leading-base text-muted" data-login-remove-hint="">

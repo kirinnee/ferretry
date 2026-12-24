@@ -55,6 +55,7 @@ import {
   type FormKey,
   isRecordedHarness,
   type RecordedFamily,
+  withoutKnownTip,
 } from '@ferretry/core-ferrets/contract';
 import {
   type CommandJudgement,
@@ -252,25 +253,17 @@ const lines = (frame: string): readonly string[] =>
     .map(line => line.replace(/^\s*[│|]\s?/u, '').trim())
     .filter(line => line !== '');
 
-/**
- * The ONE hint Claude draws right under the `Bash command` title (fixture claude-2.1.281-bash.txt). Only these exact words are
- * chrome, and only ABOVE the command: any other `Tip:` line is a line of the command. Spelled the same in Ferrets' reader.
- */
-const KNOWN_TIPS: ReadonlySet<string> = new Set([
-  'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below',
-]);
 const APPROVAL_NOTICE = 'This command requires approval';
 const FENCE = /^[╌┄-]{20,}$/u;
 
 /**
  * The command lines of a Bash dialog, from its non-empty lines between the title and the question. Chrome is accepted by
- * POSITION only: one known Tip as the first line (above the command) and, below it, one exact approval notice and one dash
+ * POSITION only: one known Tip (see {@link withoutKnownTip}: it may be broken over several lines, and then only if the lines walk exactly to its end) from the first line (above the command) and, below it, one exact approval notice and one dash
  * fence at the very end. Anything else, wherever it sits and whatever it starts with (`Tip:;rm -rf src`), is a line of the
  * command, so a hidden second line can never be mistaken for chrome.
  */
 export function commandLines(between: readonly string[]): readonly string[] {
-  const body = [...between];
-  if (KNOWN_TIPS.has(body[0] ?? '')) body.shift();
+  const body = [...withoutKnownTip(between)];
   let notice = false;
   let fence = false;
   for (;;) {

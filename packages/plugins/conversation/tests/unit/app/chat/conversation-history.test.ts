@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { JsonValueSchema } from '@ferretry/std';
 import type { ObjectView } from '@ferretry/app';
-import { ConversationHistory } from '../../../../app/chat/conversation-history.ts';
+import { ConversationHistory, GONE_ROWS_MS } from '../../../../app/chat/conversation-history.ts';
 import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
 
 const row = (id: string): ChatLogRow => ({
@@ -36,6 +36,135 @@ describe('log history joined with the shared sync store', () => {
     expect(history.get().rows).toEqual([]);
     expect(history.get().heldAt).toBeUndefined();
   });
+  test('rows stay on screen while a machine that has just started calls the log gone, and it goes on where it was', () => {
+    const history = new ConversationHistory({ page: async () => page([]) });
+    history.accept(view(['a', 'b']));
+    const missing = { ...view([], 0), value: undefined, version: undefined };
+    history.accept({ ...missing, status: 'gone' });
+    history.accept({ ...missing, status: 'loading' });
+    expect(history.get()).toMatchObject({ missing: true, status: 'live' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+    history.accept(view(['a', 'b', 'c']));
+    expect(history.get()).toMatchObject({ missing: false, status: 'live' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c']);
+  });
+  test('a wipe while the log is called gone leaves nothing standing: an empty chat that is loading', () => {
+    const history = new ConversationHistory({ page: async () => page([]) });
+    history.accept(view(['a']));
+    history.accept({ ...view([], 0), value: undefined, version: undefined, status: 'gone' });
+    history.accept({ ...view([], 0, 1), value: undefined, version: undefined, status: 'loading' });
+    expect(history.get()).toMatchObject({ status: 'loading', missing: false, rows: [] });
+  });
+  /** A chat with rows on screen whose log the machine has just called gone; `due` is the end of the wait, run by hand. */
+  const keptRows = (older: () => Promise<ReturnType<typeof page>> = async () => page([])) => {
+    const waits: { readonly ms: number; readonly run: () => void }[] = [];
+    const history = new ConversationHistory({
+      page: older,
+      after: (ms, run) => {
+        const wait = { ms, run };
+        waits.push(wait);
+        return () => {
+          if (waits.includes(wait)) waits.splice(waits.indexOf(wait), 1);
+        };
+      },
+    });
+    const missing = { ...view([], 0), value: undefined, version: undefined };
+    history.accept(view(['a', 'b']));
+    history.accept({ ...missing, status: 'gone' });
+    expect(history.get()).toMatchObject({ missing: true, status: 'live' });
+    return { history, missing, waits };
+  };
+  test('kept rows end after their time without any further answer: a lost link brings none', () => {
+    const { history, missing, waits } = keptRows();
+    expect(waits.map(wait => wait.ms)).toEqual([GONE_ROWS_MS]);
+    history.accept({ ...missing, status: 'loading' });
+    waits[0]?.run();
+    expect(history.get()).toMatchObject({ status: 'gone', missing: false, rows: [], heldAt: undefined });
+  });
+  test('more answers "gone" do not make that time longer', () => {
+    const { history, missing, waits } = keptRows();
+    const [first] = waits;
+    for (let answer = 0; answer < 4; answer += 1) {
+      history.accept({ ...missing, status: 'loading' });
+      history.accept({ ...missing, status: 'gone' });
+    }
+    expect(waits).toEqual([first!]);
+    expect(history.get().rows).toHaveLength(2);
+  });
+  test('the log itself, a wipe and leaving the chat each call the end off', () => {
+    const back = keptRows();
+    back.history.accept(view(['a', 'b', 'c']));
+    expect(back.waits).toEqual([]);
+    const wiped = keptRows();
+    wiped.history.accept({ ...wiped.missing, generation: 1, status: 'loading' });
+    expect(wiped.waits).toEqual([]);
+    const left = keptRows();
+    left.history.stop();
+    expect(left.waits).toEqual([]);
+    left.history.start();
+    expect(left.waits).toHaveLength(1);
+  });
+  test('an answer that cannot be read clears the kept rows', () => {
+    for (const status of ['unreadable', 'unsupported'] as const) {
+      const { history, missing, waits } = keptRows();
+      history.accept({ ...missing, status });
+      expect(history.get()).toMatchObject({ status, missing: false, rows: [] });
+      expect(waits).toEqual([]);
+    }
+    const { history } = keptRows();
+    history.accept({ ...view(['a', 'b']), value: 'not a log' });
+    expect(history.get()).toMatchObject({ status: 'unreadable', missing: false, rows: [] });
+  });
+  test('a log that comes back takes the place of every row kept, in one step', async () => {
+    const { history, missing } = keptRows(async () => page(['0', '9']));
+    await history.loadOlder();
+    expect(history.get().rows.length).toBeGreaterThan(2);
+    history.accept({ ...missing, status: 'loading' });
+    const drawn: number[] = [];
+    history.subscribe(() => void drawn.push(history.get().rows.length));
+    history.accept(view(['a', 'b']));
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+    expect(history.get().history).toBe('more');
+    expect(drawn).not.toContain(0);
+  });
+  test('a log that comes back shorter takes the rows behind its head away, also with an older page still on its way', async () => {
+    let finish!: (value: ReturnType<typeof page>) => void;
+    const { history, missing } = keptRows(
+      async () =>
+        await new Promise(resolve => {
+          finish = resolve;
+        }),
+    );
+    const older = history.loadOlder();
+    history.accept({ ...missing, status: 'loading' });
+    history.accept(view(['a'], 1));
+    expect(history.get()).toMatchObject({ status: 'live', missing: false });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a']);
+    finish(page(['0']));
+    await older;
+    expect(history.get().rows.map(row => row.id)).toEqual(['a']);
+  });
+  test('a log that is back but holds nothing yet does not blank the chat: the rows wait for its first ones', () => {
+    const { history, waits } = keptRows();
+    const nothing = { ...view([], 0), version: { epoch: 0, seq: 0 }, more: false };
+    history.accept(nothing);
+    history.accept({ ...nothing, status: 'stale' });
+    history.accept(nothing);
+    expect(history.get()).toMatchObject({ status: 'live', missing: true });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+    history.accept({ ...view(['a', 'b', 'c']), version: { epoch: 2, seq: 3 } });
+    expect(history.get()).toMatchObject({ status: 'live', missing: false });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c']);
+    expect(waits).toEqual([]);
+  });
+  test('a log that is back and still holds nothing when the time ends is an empty conversation, not a missing one', () => {
+    const { history, waits } = keptRows();
+    history.accept({ ...view([], 0), version: { epoch: 0, seq: 0 }, more: false });
+    waits[0]?.run();
+    expect(history.get()).toMatchObject({ status: 'live', missing: false, rows: [], history: 'start' });
+    history.accept({ ...view(['c']), version: { epoch: 2, seq: 1 } });
+    expect(history.get().rows.map(row => row.id)).toEqual(['c']);
+  });
   test('a log asked for again while it is gone keeps saying gone until there is an answer', () => {
     const history = new ConversationHistory({ page: async () => page([]) });
     const missing = { ...view([], 0), value: undefined, version: undefined };
@@ -59,6 +188,86 @@ describe('log history joined with the shared sync store', () => {
     expect(queries).toEqual([{}]);
     expect(history.get()).toMatchObject({ status: 'live', history: 'start' });
     expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+  });
+  /** The chat of a stopped ferret: the machine has no live rows of it, and its newest page was read. */
+  const endedRows = async (ids: string[], next: string | null = null) => {
+    const waits: number[] = [];
+    const history = new ConversationHistory({
+      page: async query => (query.before === undefined ? page(ids, next) : page(['A', 'B'])),
+      after: ms => {
+        waits.push(ms);
+        return () => undefined;
+      },
+    });
+    const missing = { ...view([], 0), value: undefined, version: undefined };
+    history.accept({ ...missing, status: 'gone' });
+    await history.loadOlder();
+    const drawn: string[][] = [];
+    history.subscribe(() => void drawn.push(history.get().rows.map(row => row.id)));
+    return { history, missing, waits, drawn };
+  };
+  test('an ended ferret with its rows drawn is still asked for, and more answers "gone" never take those rows away', async () => {
+    const { history, missing, waits, drawn } = await endedRows(['a', 'b']);
+    expect(history.get()).toMatchObject({ absent: true, status: 'live' });
+    for (let answer = 0; answer < 4; answer += 1) {
+      history.accept({ ...missing, status: 'loading' });
+      history.accept({ ...missing, status: 'gone' });
+    }
+    expect(history.get()).toMatchObject({ absent: true, missing: false, status: 'live', history: 'start' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+    expect(waits).toEqual([]);
+    expect(drawn).toEqual([]);
+  });
+  test('a resume brings the live rows behind the ones read, also behind older ones, and through a log that is still empty', async () => {
+    const { history, missing, drawn } = await endedRows(['C', 'D'], '1.67');
+    await history.loadOlder();
+    expect(history.get().rows.map(row => row.id)).toEqual(['A', 'B', 'C', 'D']);
+    history.accept({ ...missing, status: 'loading' });
+    history.accept({ ...view([], 0), version: { epoch: 0, seq: 0 }, more: false });
+    expect(history.get()).toMatchObject({ absent: true });
+    expect(history.get().rows).toHaveLength(4);
+    history.accept(view(['C', 'D', 'E']));
+    expect(history.get()).toMatchObject({ absent: false, missing: false, status: 'live' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['A', 'B', 'C', 'D', 'E']);
+    expect(drawn.filter(ids => ids.length < 2)).toEqual([]);
+  });
+  test('a resume whose log was written anew takes the place of the rows read before it', async () => {
+    const { history, drawn } = await endedRows(['a', 'b']);
+    const anew = [{ ...row('c'), version: { epoch: 2, seq: 1 } }];
+    history.accept({ ...view([]), value: JsonValueSchema.parse(anew), version: { epoch: 2, seq: 1 } });
+    expect(history.get()).toMatchObject({ absent: false, status: 'live' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['c']);
+    expect(drawn).toEqual([['c']]);
+  });
+  test('a ferret stopped again under an open chat: its page takes the place of the kept rows in one step, and it is asked for on', async () => {
+    const { history, missing, waits } = keptRows(async () => page(['a', 'b', 'c']));
+    expect(history.get().absent).toBe(true);
+    const drawn: number[] = [];
+    history.subscribe(() => void drawn.push(history.get().rows.length));
+    await history.replaceKept();
+    expect(waits).toEqual([]);
+    history.accept({ ...missing, status: 'loading' });
+    history.accept({ ...missing, status: 'gone' });
+    expect(history.get()).toMatchObject({ absent: true, missing: false, status: 'live', history: 'start' });
+    expect(drawn).toEqual([3]);
+    history.accept(view(['a', 'b', 'c', 'd']));
+    expect(history.get()).toMatchObject({ absent: false });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+  test('a page that is refused, is empty or comes too late leaves the kept rows to their time', async () => {
+    for (const older of [async () => await Promise.reject(new Error('refused')), async () => page([])]) {
+      const { history, waits } = keptRows(older);
+      await history.replaceKept();
+      expect(history.get()).toMatchObject({ absent: true, missing: true });
+      expect(history.get().rows).toHaveLength(2);
+      waits[0]?.run();
+      expect(history.get()).toMatchObject({ absent: true, missing: false, status: 'gone', rows: [] });
+    }
+    const late = keptRows(async () => page(['0']));
+    const reading = late.history.replaceKept();
+    late.history.accept(view(['a', 'b', 'c']));
+    await reading;
+    expect(late.history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c']);
   });
 
   test('an earlier page arriving after a search jump stays in its own place', async () => {

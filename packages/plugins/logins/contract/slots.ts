@@ -88,3 +88,34 @@ export function isWorksWithSlotProps(props: unknown): props is WorksWithSlotProp
 export const CLAUDE_CODE_SIGN_IN_SLOT = 'claude-code.sign-in' as const;
 export const CODEX_SIGN_IN_SLOT = 'codex.sign-in' as const;
 export const HARNESS_SIGN_IN_SLOTS = [CLAUDE_CODE_SIGN_IN_SLOT, CODEX_SIGN_IN_SLOT] as const;
+
+/**
+ * THE SLOT LOGINS OFFERS WHEN A LOGIN IS REMOVED WHILE RUNTIMES STILL USE IT. Which runtimes those are, which other logins could carry
+ * them and what a move or a removal does is Runtimes' (its `credential.remove` carries the move and the removal in ONE apply), and
+ * Logins cannot import Runtimes, so the card OFFERS this slot and mounts whatever is contributed; with none, the daemon's sentence
+ * and "Keep it" stand alone. The props are plain data and two callbacks: nothing but "removed" or "kept" comes back.
+ */
+export const REMOVE_IN_USE_SLOT = 'logins.remove-in-use' as const;
+
+/** What the remove-in-use slot hands its panels. */
+export interface RemoveInUseSlotProps {
+  /** The login's id. */
+  readonly loginId: string;
+  /** The login's name as its card says it. */
+  readonly name: string;
+  /** Told, carrying nothing, once the daemon removed the login (the runtimes it moved or removed went with the same apply). */
+  readonly onRemoved: () => void;
+  /** Told, carrying nothing, when the person keeps the login. */
+  readonly onKeep: () => void;
+}
+
+export function isRemoveInUseSlotProps(props: unknown): props is RemoveInUseSlotProps {
+  if (typeof props !== 'object' || props === null) return false;
+  const { loginId, name, onRemoved, onKeep } = props as Record<string, unknown>;
+  return (
+    typeof loginId === 'string' &&
+    typeof name === 'string' &&
+    typeof onRemoved === 'function' &&
+    typeof onKeep === 'function'
+  );
+}

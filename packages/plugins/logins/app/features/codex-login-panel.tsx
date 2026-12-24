@@ -71,6 +71,11 @@ export interface CodexLoginPanelProps {
   readonly copy?: ClipboardWriter;
   /** What one sign-in covers, and what to say once it is done. */
   readonly wording: LoginPanelWording;
+  /**
+   * The small form, for a card that already says whose sign-in this is (a chat's): no heading of its own on screen, what the
+   * sign-in covers comes last, and on a narrow card no picture between the link and the paste field.
+   */
+  readonly compact?: boolean;
   className?: string;
 }
 
@@ -124,6 +129,7 @@ export function CodexLoginPanel({
   linked,
   copy = browserClipboardWriter(),
   wording,
+  compact = false,
   className,
 }: CodexLoginPanelProps) {
   /** The pasted address lives only in the field's own value: read on submit, never held in state or markup. */
@@ -146,9 +152,9 @@ export function CodexLoginPanel({
       aria-labelledby={`codex-login-${loginId}`}
       data-codex-login={state}
       data-codex-login-identity={loginId}
-      className={cn('kt-panel overflow-hidden', className)}
+      className={cn(compact ? 'min-w-0' : 'kt-panel overflow-hidden', className)}
     >
-      <header className="border-b border-border bg-surface-2 px-panel py-3">
+      <header className={compact ? 'sr-only' : 'border-b border-border bg-surface-2 px-panel py-3'}>
         <div className="flex min-w-0 items-start gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-border bg-surface text-fg">
             <KeyRound size={20} aria-hidden="true" />
@@ -162,11 +168,13 @@ export function CodexLoginPanel({
         </div>
       </header>
 
-      <div className="space-y-4 p-panel">
-        <div className="flex items-start gap-2 rounded-panel border border-border bg-surface-2 px-panel py-2 text-ui leading-base text-muted">
-          <ShieldCheck size={17} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
-          <p className="m-0">{wording.coverage}</p>
-        </div>
+      <div className={compact ? 'space-y-3' : 'space-y-4 p-panel'}>
+        {compact ? null : (
+          <div className="flex items-start gap-2 rounded-panel border border-border bg-surface-2 px-panel py-2 text-ui leading-base text-muted">
+            <ShieldCheck size={17} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
+            <p className="m-0">{wording.coverage}</p>
+          </div>
+        )}
 
         {refusal === null ? null : (
           <p
@@ -250,7 +258,7 @@ export function CodexLoginPanel({
 
         {flow?.state === 'awaiting-callback' ? (
           <div className="fy-sd-host" data-codex-login-callback="">
-            <div className="fy-sd-layout">
+            <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
               <div className="fy-sd-steps space-y-4" data-sign-in-steps="">
                 {flow.deviceCode === 'unavailable' ? (
                   <p
@@ -371,6 +379,12 @@ export function CodexLoginPanel({
               )}
             </div>
           </div>
+        ) : null}
+
+        {compact && state !== 'complete' ? (
+          <p className="m-0 text-meta leading-base text-muted" data-sign-in-coverage="">
+            {wording.coverage}
+          </p>
         ) : null}
       </div>
     </section>

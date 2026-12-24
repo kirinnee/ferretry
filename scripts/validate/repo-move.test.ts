@@ -44,6 +44,11 @@ const TRACKED = [
   'INSTALLATION.md',
   'docs/updating.md',
   'scripts/release/install.sh',
+  // What the cask contract reads beside the casks: which major everybody gets, and who says so.
+  'scripts/release/everyone-major',
+  'scripts/release/is-held.sh',
+  'scripts/release/publish.sh',
+  '.github/workflows/cd.yaml',
   'scripts/validate/cli-contracts.sh',
   'scripts/local/move-repo.sh',
   'packages/plugins/updates/contract/release.ts',
@@ -359,6 +364,9 @@ describe('the move and the rename, then the repository’s own gates', () => {
     expect(JSON.parse(read(directory, 'package.json')).repository).toBe(`github:${SOURCE}`);
     expect(read(directory, 'Casks/newproduct.rb')).toContain(`https://github.com/${SOURCE}/releases/download/`);
     expect(read(directory, 'scripts/release/install.sh')).toContain(`REPO="${SOURCE}"`);
+    // Every major's cask moves with the plain one, name and content.
+    expect(existsSync(join(directory, `Casks/${PRODUCT}@4.rb`))).toBe(false);
+    expect(read(directory, 'Casks/newproduct@4.rb')).toContain('cask "newproduct@4" do');
     expect(await failing(directory)).toEqual([]);
 
     const moved = run(directory, '--owner', DEST_OWNER, '--repo', DEST_REPO, '--apply');

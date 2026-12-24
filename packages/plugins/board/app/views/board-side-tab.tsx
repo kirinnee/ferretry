@@ -17,6 +17,7 @@
  * no Not good, no lane menu), cannot be dragged and no lane takes a drop. The owner answers in the agenda.
  */
 
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { formatTaskRef } from '../../contract/index.ts';
 import { Columns3, List, Maximize2, Minimize2 } from 'lucide-react';
 import { type ReactElement, useState } from 'react';
@@ -181,7 +182,7 @@ export function BoardSideTab({
       {tasks.total === 0 ? (
         status === 'error' ? (
           <p className="fy-board-empty" role="alert">
-            The board could not be read.{' '}
+            {chat.newerFile === true ? NEWER_FILE_WORDS : 'The board could not be read.'}{' '}
             <button className="fy-board__retry" onClick={chat.refresh} type="button">
               Try again
             </button>

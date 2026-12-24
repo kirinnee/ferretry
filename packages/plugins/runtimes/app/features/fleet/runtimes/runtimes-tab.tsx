@@ -271,7 +271,7 @@ function RuntimePage({
           <a
             href={tabHref(currentDaemon(), machineName, 'sign-ins', runtime.credential.id)}
             onClick={followInApp}
-            className="text-cell font-semibold text-accent underline"
+            className="inline-flex min-h-[var(--target-floor)] w-fit items-center text-cell font-semibold text-accent underline"
             data-runtime-sign-in=""
           >
             {isKey ? 'Add key' : 'Sign in'}
@@ -287,7 +287,7 @@ function RuntimePage({
           <a
             href={tabHref(currentDaemon(), machineName, 'sign-ins', runtime.credential.id)}
             onClick={followInApp}
-            className="text-cell font-semibold text-accent underline"
+            className="inline-flex min-h-[var(--target-floor)] w-fit items-center text-cell font-semibold text-accent underline"
             data-runtime-change-key=""
           >
             Change key
