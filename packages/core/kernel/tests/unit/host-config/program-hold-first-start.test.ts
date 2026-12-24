@@ -42,7 +42,7 @@ const BASE_MCP = 'command: tool-mcp\nargs:\n  - --safe\n';
 const EDITED_MCP = 'command: tool-mcp\nargs:\n  - --safe\n  - --extra\n';
 const HAND_MCP = 'command: other-mcp\n';
 const BASE_HOOK = 'hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: echo done\n';
-const ADOPTED = '.adopted-for-agents';
+const ADOPTED = 'adopted-for-agents';
 
 const config = (path: string): string => `${HOME}/config/${path}`;
 

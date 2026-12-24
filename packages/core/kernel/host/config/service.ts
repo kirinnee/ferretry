@@ -512,14 +512,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   /**
    * The first start with the hold on programs, per kind of file. A kind that holds something for agents (`heldForAgents`) is
    * adopted ONCE: the files already there when this build first loads that kind are taken as in effect, whoever wrote them, and
-   * the fact is recorded in the accepted store (a record named `.adopted-for-agents/<claim>`, which no file path can be).
+   * the fact is recorded in the accepted store (a record named `adopted-for-agents/<claim>`, which no declared config path is).
    * So an update never stops or asks for what was already in use, whether its accepted record exists or not; a record that
    * is lost or unreadable as a whole means the marker is lost with it, and the next start adopts again (and says so). A single
    * file that is new after the marker is judged as new, as before. Cost: a file a ferret wrote into the folder in the window
    * before the first start of this build is adopted too; the line in the log is the only trace.
    */
   const adoptedSeen = new Set<string>();
-  const adoptedPath = (claim: string): string => `.adopted-for-agents/${claim}`;
+  const adoptedPath = (claim: string): string => `adopted-for-agents/${claim}`;
   const claimsToAdopt = async (): Promise<ReadonlySet<string>> => {
     const adopt = new Set<string>();
     for (const { def } of declarations) {
