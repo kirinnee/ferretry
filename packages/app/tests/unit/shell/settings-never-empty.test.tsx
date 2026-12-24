@@ -93,7 +93,7 @@ describe('every settings tab says something while its machine fails to answer', 
     });
     try {
       await settleFor(app.view.container);
-      const line = app.view.container.querySelector('[data-settings-offline]');
+      const line = app.view.container.querySelector('.fy-settings-page [data-settings-offline]');
       expect(line?.textContent).toContain(settingsOfflineWords('ws-host'));
       expect(line?.querySelector('[data-settings-look-again]')?.textContent).toBe('Look again now');
     } finally {
@@ -109,7 +109,7 @@ describe('every settings tab says something while its machine fails to answer', 
     });
     try {
       await settleFor(other.view.container);
-      expect(other.view.container.querySelector('[data-settings-offline]')).toBeNull();
+      expect(other.view.container.querySelector('.fy-settings-page [data-settings-offline]')).toBeNull();
     } finally {
       await other.view.unmount();
     }
@@ -123,7 +123,7 @@ describe('the offline line waits out the moment a machine is still being connect
     return bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads: 'never' });
   };
   const line = (app: Awaited<ReturnType<typeof boot>>): Element | null =>
-    app.view.container.querySelector('[data-settings-offline]');
+    app.view.container.querySelector('.fy-settings-page [data-settings-offline]');
 
   test('a machine that is live after 2 s never shows the line', async () => {
     const app = await boot();
@@ -228,10 +228,10 @@ describe('what a page has read stays through a short drop of the machine', () =>
     try {
       const machine = app.machine(MACHINE);
       const badge = (): Element | null => app.view.container.querySelector('[data-limits-badge]');
-      const line = (): Element | null => app.view.container.querySelector('[data-settings-offline]');
+      const line = (): Element | null => app.view.container.querySelector('.fy-settings-page [data-settings-offline]');
       const reads = (): number => machine.transport.requests.filter(r => r.path === '/v1/cgroups/config').length;
       await interact(async () => machine.transport.openFeed());
-      await pass(500);
+      await pass(MACHINE_AWAY_MS + 500);
       const card = badge();
       expect(card).not.toBeNull();
       const before = reads();
