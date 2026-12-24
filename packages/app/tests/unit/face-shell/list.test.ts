@@ -52,7 +52,7 @@ describe('the attributes of a face', () => {
     ])
       for (const svg of [true, false]) should(attributeValue(svg, 'img', name, 'x')).be.null();
     should(attributeValue(false, 'div', 'tabindex', '1')).be.null();
-    for (const role of ['alert', ' Status ', 'dialog']) should(attributeValue(false, 'div', 'role', role)).be.null();
+    for (const role of ['alert', ' Status ', 'dialog', 'x alert']) should(attributeValue(false, 'div', 'role', role)).be.null();
     should(attributeValue(false, 'div', 'role', 'list')).equal('list');
     should(attributeValue(false, 'div', 'aria-live', 'assertive')).be.null();
     should(attributeValue(false, 'div', 'aria-label', 'Wren')).equal('Wren');
