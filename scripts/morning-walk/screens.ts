@@ -10834,7 +10834,7 @@ async function s104(rig: Rig, w: World): Promise<void> {
         await rig.sayAs(m, id, `PERMIT: ${c.command} ## ${c.reason}`, 'owner');
         api.seen(`${clock()} ${key}: asked the ferret to run: ${c.command.slice(0, 70)}`);
         let last = '';
-        for (let i = 0; i < 30; i += 1) {
+        for (let i = 0; i < Number(process.env.MW_S104_LOOKS ?? '50'); i += 1) {
           await sleep(5000);
           const rec = await rig.api(m, 'GET', `/v1/ferrets/${id}`);
           let view = '';

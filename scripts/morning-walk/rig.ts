@@ -621,7 +621,9 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         FY_RELAY_DIRECTORY_ORIGIN: 'off',
         FY_UPDATE_CHECK: process.env.MW_UPDATE_CHECK ?? 'off',
         // holds one lane of the daemon's own jobs back for an hour; MW_BG_DELAY=off leaves it out (the Warden walk needs that lane)
-        ...(process.env.MW_BG_DELAY === 'off' ? {} : { FYD_BACKGROUND_DELAY_SECONDS: '3600' }),
+        ...(process.env.MW_BG_DELAY === 'off'
+          ? {}
+          : { FYD_BACKGROUND_DELAY_SECONDS: process.env.MW_BG_DELAY ?? '3600' }),
       };
       const machine: Machine = {
         name,
