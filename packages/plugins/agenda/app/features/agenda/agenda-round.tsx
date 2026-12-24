@@ -101,7 +101,10 @@ export function AgendaRoundForm({
   // One slot a ROUND (its place in the thread), never one an ask: a raiser that adds a next round of the same shape must find a blank form,
   // while a rewrite of the SAME round keeps its slot (and `restoreDraft` keeps the answers of the fields that did not change).
   const slot = `${daemon}/${round.id}/form/${round.agenda.rounds.length}`;
+  const earlier = Array.from({ length: round.agenda.rounds.length - 1 }, (_, at) => `${daemon}/${round.id}/form/${at + 1}`);
   return (
+    <>
+    <EarlierWords keys={earlier} owner={owner} />
     <AskForm
       disabled={disabled}
       fields={action.fields}
@@ -113,6 +116,7 @@ export function AgendaRoundForm({
       taken={taken}
       wordsStay={wordsStay}
     />
+    </>
   );
 }
 
