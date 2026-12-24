@@ -33,7 +33,12 @@ import { FY_RENDER_VISUAL_CASES } from './fy-render-visual-cases.ts';
 /** `?case=` selects a fixture. */
 const which = new URLSearchParams(location.search).get('case') ?? 'mermaid';
 
-const source = FY_RENDER_VISUAL_CASES[which];
+/** `?case=face`: a face file the test page hands in (`window.fyFaceFile`), drawn as an html block with the line of ours under it. */
+const faceFile = (window as unknown as { fyFaceFile?: string }).fyFaceFile;
+const source =
+  which === 'face' && faceFile !== undefined
+    ? `type: html\nalt: A new look for the whole app\n---\n${faceFile}`
+    : FY_RENDER_VISUAL_CASES[which];
 if (source === undefined) throw new Error(`no such fy-render fixture: ${which}`);
 
 // The look the app reads is three root attributes (`data-style`, `data-palette`, `data-mode`); the page also keeps
@@ -77,6 +82,15 @@ const readWorkspaceMedia: FyRenderWorkspaceReader = async path => {
   return { ok: true, bytes: new Uint8Array(await blob.arrayBuffer()) };
 };
 
+/** The line of ours only remembers the presses (`window.fyFaceCalls`): the app's own store is not in this scene. */
+const faceCalls: string[] = [];
+Object.assign(window, { fyFaceCalls: faceCalls });
+const faceActions = {
+  tell: (words: string) => void faceCalls.push(`tell:${words}`),
+  undo: () => void faceCalls.push('undo'),
+  use: (file: string) => void faceCalls.push(`use:${file.length}`),
+};
+
 const root = document.getElementById('root');
 if (root === null) throw new Error('the scene has no #root to mount into');
 
@@ -84,7 +98,7 @@ createRoot(root).render(
   <StrictMode>
     {/* An `.md` column, as in a transcript, so a fallback wears the ordinary fence's styling. */}
     <div className="scene-pad md">
-      <FyRenderBlock block={block} readWorkspaceMedia={readWorkspaceMedia} />
+      <FyRenderBlock block={block} face={faceActions} readWorkspaceMedia={readWorkspaceMedia} />
     </div>
   </StrictMode>,
 );
