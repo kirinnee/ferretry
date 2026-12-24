@@ -325,6 +325,8 @@ describe('our real chat in the hole', () => {
       box.value = '';
     });
     await interact(() => frame().onOpen(2));
+    // The face answers an open with the hole of the ferret it opened.
+    await interact(() => frame().onParts?.(parts(2)));
     await pass(FOLLOW);
     expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
   });
@@ -344,10 +346,12 @@ describe('our real chat in the hole', () => {
       expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-aaa-1');
       await interact(() => part.remove());
       await interact(() => frame().onOpen(2));
+      await interact(() => frame().onParts?.(parts(2)));
       await pass(FOLLOW);
       expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
       await interact(() => frame().onClose());
-      await pass(100);
+      await interact(() => frame().onParts?.(parts(1)));
+      await pass(FOLLOW);
     }
   });
 
@@ -711,13 +715,13 @@ describe('something real asks', () => {
     lookStore.choose(FACE);
     const page = await open();
     await interact(() => frame().onParts?.(parts(2)));
+    // It takes a press only after one quiet 750 ms, and the app below stays out of reach.
+    expect(inertNow(page)).toBe(true);
     await pass(FOLLOW);
     expect(frame().shown).toBe(false);
     expect(layer(page)?.hasAttribute('data-asking')).toBe(true);
     expect(chatBox(page).getAttribute('data-place')).toBe('whole');
     expect(chatBox(page).querySelector('.fy-face__name')?.textContent).toBe('The ferret “second” asks you something');
-    // It takes a press after one quiet 750 ms, and the app below stays out of reach.
-    expect(inertNow(page)).toBe(true);
     await pass(ARM_MS + 100);
     expect(inertNow(page)).toBe(false);
     expect(page.querySelector('.fy-body')?.closest('[inert]')).not.toBeNull();
