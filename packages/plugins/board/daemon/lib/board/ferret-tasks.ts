@@ -41,8 +41,8 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
-import { roundStartLine, unreviewedDoneWords } from '../work/review-gate.ts';
-import type { ReviewMarks } from '../work/review-marks.ts';
+import { roundStartLine, standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
+import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
 const MAX_ASK_LENGTH = MAX_TASK_BRIEF_LENGTH;
@@ -546,9 +546,11 @@ export class FerretTasks {
   private finishWords(task: Task, bin: string, ref: string): string {
     if (livePrs(task).some(pr => pr.state !== 'merged' && pr.state !== 'closed'))
       return `its PR is still open: wait for the merge (a green merge moves it to built), then \`${bin} task stage ${ref} done\``;
-    return task.work.kind === 'make'
-      ? `its rounds build it (${roundStartLine(task.id)}), and then \`${bin} task stage ${ref} done\``
-      : `\`${bin} task stage ${ref} done\``;
+    if (task.work.kind !== 'make') return `\`${bin} task stage ${ref} done\``;
+    // A helper's task under the owner's ask takes the quick path once that ask is triaged: built, then done. The owner's own ask is judged by its triage.
+    return task.parent !== null
+      ? `\`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\``
+      : `if you triaged it tiny: \`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\`; otherwise its plan, a yes, and its rounds build it (${roundStartLine(task.id)})`;
   }
 
   /**
@@ -629,14 +631,14 @@ export class FerretTasks {
   private async stillUnreviewed(ferret: string, task: Task): Promise<void> {
     try {
       if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
-      const standing = await this.ports.reviews.standing(task.id);
+      const standing = await reviewStandingOf(task, this.ports.reviews);
       const words = unreviewedDoneWords(task, standing);
       if (words === null) return;
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
         `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${words}`,
-        `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${standing.kind}`,
+        `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${standingKey(standing)}`,
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);

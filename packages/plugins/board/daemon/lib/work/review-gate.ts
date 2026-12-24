@@ -26,6 +26,8 @@ export type ReviewStanding =
   | { readonly kind: 'passed'; readonly specVersion: number }
   /** No pass. `noRounds` is set only when it is KNOWN that no review can run here (never guessed: unknown means rounds are possible). */
   | { readonly kind: 'none'; readonly noRounds?: NoRoundsWhy }
+  /** The task's plan is built by the merge of its pull requests (`Built check: merged green`): rounds do not read such a plan. `merged` = it has pull requests and every one of them is merged. */
+  | { readonly kind: 'merge-built'; readonly merged: boolean }
   /** Loops is switched off: there are no rounds to wait for, so nothing is held back (today's way). */
   | { readonly kind: 'off' }
   | { readonly kind: 'unreadable' };
@@ -36,7 +38,11 @@ export const roundStartLine = (id: string): string =>
 
 /** The one next step, in words a lead may act on before it reads anything else. */
 export const nobodyLookedWords = (id: string): string =>
-  `nobody else has looked at &${id} yet: start its rounds, they move it to built when they pass (${roundStartLine(id)}). If your change is already committed, take back your own commits of this task first (git revert, by name; never a reset, push nothing unsaid): the rounds build it from the plan`;
+  `nobody else has looked at &${id} yet: start its rounds, they move it to built when they pass (${roundStartLine(id)}). If your change is already committed, take back your own commits of this task first (git revert, by name; never a reset, push nothing unsaid; if a revert clashes, leave everything as it is and say so): the rounds build it from the plan`;
+
+/** A plan that the merge builds: no rounds read it, so the one next step is the merge, and no commit is taken back. */
+const mergeBuildsWords = (id: string): string =>
+  `&${id}'s plan is built by the merge: wait for its pull request to be merged green`;
 
 /** The refusal when it is KNOWN that no review can run: the owner gets an item, the ferret raises none. */
 const noRoundsWords = (id: string, why: NoRoundsWhy): string =>
@@ -52,6 +58,7 @@ const passedFor = (task: Task, standing: ReviewStanding): boolean =>
 /** The sentence that refuses a ferret's move of `task` to `to`, or `null` when the move is not held back by this rule. */
 export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStanding): string | null => {
   if (to !== 'built' || !heldAtWork(task) || standing.kind === 'off') return null;
+  if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
   if (standing.kind === 'none' && standing.noRounds !== undefined) return noRoundsWords(task.id, standing.noRounds);
@@ -61,8 +68,13 @@ export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStandin
 /** What a done said by a ferret leaves unsaid on `task` at work (it moves nothing), or `null` when the rule does not apply. */
 export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): string | null => {
   if (!heldAtWork(task) || standing.kind === 'off') return null;
+  if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
   if (standing.kind === 'none' && standing.noRounds !== undefined) return noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
+
+/** The kind of answer a standing gives, with the reason when one is known: the same done is told again when the answer is another. */
+export const standingKey = (standing: ReviewStanding): string =>
+  standing.kind === 'none' && standing.noRounds !== undefined ? `none-${standing.noRounds}` : standing.kind;

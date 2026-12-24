@@ -339,8 +339,8 @@ who does what"; the first turn of a start, a start, a claim, a merge notice and 
 spec or plans, at work or past it is never told. Never triaged: "triage it" with the command. Triaged but not at work: "it needs its
 spec and a yes". A merge on such a task tells the ferret that holds it, an interactive session too (typed, not only logged). A
 `fy signal done` on it tells the ferret that said it, or its lead, in words for who reads them: the ferret itself reads "triage it with the
-command, then say done again (`fy signal done`)"; a lead reading about its helper reads "triage it, then start its rounds (`fy round start <id> …`, they move it to built) and
-`fy task stage <id> done`" (with its PR still open: wait for the merge, a green merge moves it to built, then `done`: a stage move does not look at PRs)
+command, then say done again (`fy signal done`)"; a lead reading about its helper reads "triage it, then `fy task stage <id> built` and
+`done`" (a helper's task under the owner's ask takes the quick path, so no round judges it; for the owner's own ask the words say: tiny, built then done; otherwise its plan, a yes, and its rounds) (with its PR still open: wait for the merge, a green merge moves it to built, then `done`: a stage move does not look at PRs)
 and is told NOT to run `signal done` (it would end the lead and finish the task it has in focus). The done is not kept, so the
 second act is the one that finishes it. When his ask is triaged, tiny or not, the tasks a helper holds under it start (they stayed in
 New while it was untriaged); one that cannot start (it waits on another task, a file clash is enough) stays in New, its holder is told why
@@ -1200,8 +1200,11 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   <builder-runtime> --reviewer <reviewer-runtime>)". `fy signal done` at work with no pass moves nothing and tells its ferret (or its lead) the same words, as a done in New is
   told (its message key carries the spec version and the kind of answer, so a done on version 2 is not swallowed by the one on version 1). A file that cannot be read refuses a ferret's move by hand with its own words, naming `state/board/reviews.json`, and is never taken for a pass; but a real pass moves the task even when its mark cannot be written (the pass is the proof; a mark that cannot be written is thrown only when a wait refused the move, so the pass is asked again). When it is KNOWN that no review can run here (one runtime, a folder with no git, an empty part of a split plan: `WhyNoRounds`, asked of whoever knows, unknown = possible) the refusal says so and tells the ferret to raise nothing.
   **Held back by nothing:** the owner's move, the rounds' own pass, a merged green pull request, a quick task (the quick mark alone: a tiny task is held like any other), every kind but `make`, a task
-  that already stands at built (its move to proven or done keeps today's way, so old and merged tasks never hang), and a machine with Loops switched off (no round roles are
-  contributed, so there is nobody to wait for: `standing` answers `off`). Declared gaps: the words "Built, not reviewed" on the pages are a later piece; after a pass that a wait refused, the lead may commit more and then move the task by hand (the mark keeps the sha it passed on, for that later piece).
+  that already stands at built (its move to proven or done keeps today's way, so old and merged tasks never hang), and a machine where Loops is not live (switched off, or one that failed to start: no round roles are
+  contributed, so there is nobody to wait for: `standing` answers `off`). **A plan whose Built check is "merged green"** is built by the merge, which no round reads: a ferret
+  may move it once it has pull requests and every one is merged (checks that never read as passing, or a watch that is off, would otherwise leave nobody able to); no mark is
+  written, so the later piece shows it as "Built, not reviewed"; with one open or closed unmerged the refusal says "wait for its pull request to be merged green", with no rounds
+  line and no revert sentence. Declared gaps: the words "Built, not reviewed" on the pages are a later piece; after a pass that a wait refused, the lead may commit more and then move the task by hand (the mark keeps the sha it passed on, for that later piece).
 
 ### The spec and its yes
 

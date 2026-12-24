@@ -1,12 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
+import { type PrLink, type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import {
   type ReviewStanding,
   nobodyLookedWords,
   reviewRefusal,
   roundStartLine,
+  standingKey,
   unreviewedDoneWords,
 } from '../../../daemon/lib/work/review-gate.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
@@ -15,6 +16,7 @@ import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
 const SHA = 'b'.repeat(40);
+const MERGED_GREEN = '## Goal\n\nit is said\n\n## Built check\n\nmerged green\n';
 const OWNER = { kind: 'owner' } as const;
 const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
 const approved = (version: number) =>
@@ -51,7 +53,7 @@ describe('the rule: a ferret does not build a task nobody else has looked at', (
     const refused = reviewRefusal(make(), 'built', NONE);
 
     should(refused).equal(
-      'nobody else has looked at &F12 yet: start its rounds, they move it to built when they pass (fy round start F12 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>). If the change is already committed, take your commit back first (git revert): the rounds build it from the plan',
+      'nobody else has looked at &F12 yet: start its rounds, they move it to built when they pass (fy round start F12 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>). If your change is already committed, take back your own commits of this task first (git revert, by name; never a reset, push nothing unsaid): the rounds build it from the plan',
     );
     should(roundStartLine('F12')).equal(
       'fy round start F12 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>',
@@ -253,5 +255,78 @@ describe('when it is known that no review can run here', () => {
       'its own part of the plan is empty',
     );
     should(unreviewedDoneWords(make(), { kind: 'none', noRounds: 'no-git' })).containEql('no review can run here');
+  });
+});
+
+describe('a plan the merge builds: no round reads it, so no revert and no rounds line', () => {
+  const merged = (): Task =>
+    make({
+      spec: workSpecOf({ version: 2, markdown: MERGED_GREEN, approved: { via: 'owner', at: NOW, by: 'owner' } }),
+    });
+
+  it('should hold it until every pull request is merged, naming the merge and never the rounds or a revert', () => {
+    const words = reviewRefusal(merged(), 'built', { kind: 'merge-built', merged: false });
+
+    should(words).equal("&F12's plan is built by the merge: wait for its pull request to be merged green");
+    should(unreviewedDoneWords(merged(), { kind: 'merge-built', merged: false })).equal(words);
+  });
+
+  it('should let a ferret move it, as today, once every pull request is merged, with no mark', () => {
+    should(reviewRefusal(merged(), 'built', { kind: 'merge-built', merged: true })).be.null();
+    should(unreviewedDoneWords(merged(), { kind: 'merge-built', merged: true })).be.null();
+  });
+});
+
+describe('the key of a done told again', () => {
+  it('should differ with the kind of answer and with a known reason', () => {
+    should(standingKey({ kind: 'none' })).equal('none');
+    should(standingKey({ kind: 'none', noRounds: 'no-git' })).equal('none-no-git');
+    should(standingKey({ kind: 'unreadable' })).equal('unreadable');
+  });
+});
+
+describe('the door for a plan the merge builds', () => {
+  const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
+    url: 'https://github.com/o/r/pull/1',
+    number: 1,
+    repo: 'o/r',
+    state: 'merged',
+    draft: false,
+    checks: 'none',
+    checksRevision: 'c'.repeat(40),
+    mergedAt: NOW,
+    mergeSha: 'a'.repeat(40),
+    releasedIn: null,
+    polledAt: NOW,
+    ...overrides,
+  });
+  const withPrs = (prs: readonly PrLink[]): Task => {
+    const base = make({
+      spec: workSpecOf({ version: 2, markdown: MERGED_GREEN, approved: { via: 'owner', at: NOW, by: 'owner' } }),
+    });
+    return { ...base, links: { ...base.links, prs: [...prs] } };
+  };
+
+  it('should let the lead move it when every pull request is merged, though its checks never read as passing', async () => {
+    const world = workWorld([withPrs([pr()])]);
+    world.reviews.mode = 'on';
+
+    await world.work.move('F12' as TaskId, { stage: 'built' }, LEAD);
+
+    should(stage(world)).equal('built');
+    should(world.reviews.rows.size).equal(0);
+  });
+
+  it('should hold it while a pull request is open or closed unmerged, or when there is none', async () => {
+    for (const prs of [[pr({ state: 'open', mergedAt: null })], [pr(), pr({ state: 'closed', mergedAt: null })], []]) {
+      const world = workWorld([withPrs(prs)]);
+      world.reviews.mode = 'on';
+
+      const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, LEAD));
+
+      should(error.message).containEql('plan is built by the merge');
+      should(error.message).not.containEql('git revert');
+      should(stage(world)).equal('work');
+    }
   });
 });

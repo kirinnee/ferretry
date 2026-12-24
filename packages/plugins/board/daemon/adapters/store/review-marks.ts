@@ -24,7 +24,7 @@ export class KernelReviewMarks implements ReviewMarks {
     private readonly whyNoRounds?: WhyNoRounds,
   ) {}
 
-  async standing(task: TaskId): Promise<ReviewStanding> {
+  async standing(task: TaskId, stands?: number): Promise<ReviewStanding> {
     if (!this.loopsOn()) return { kind: 'off' };
     const read = await this.state.read(this.file);
     if (!read.ok) {
@@ -34,7 +34,9 @@ export class KernelReviewMarks implements ReviewMarks {
       return { kind: 'unreadable' };
     }
     const row = read.value?.tasks[task];
-    if (row !== undefined) return { kind: 'passed', specVersion: row.specVersion };
+    // Asked whenever no round passed the spec version that STANDS (a pass for an older version is no pass).
+    if (row !== undefined && (stands === undefined || row.specVersion === stands))
+      return { kind: 'passed', specVersion: row.specVersion };
     const noRounds = await this.whyNoRounds?.(task).catch(() => undefined);
     return noRounds === undefined ? { kind: 'none' } : { kind: 'none', noRounds };
   }
@@ -51,6 +53,9 @@ export class KernelReviewMarks implements ReviewMarks {
       const next = had === undefined || had.specVersion < mark.specVersion ? mark : had;
       return { format: 1 as const, tasks: { ...kept, [task]: next } };
     });
-    if (!updated.ok) throw new Error('the board review marks cannot be written');
+    if (!updated.ok) {
+      this.diagnostics.warn(`the board review mark of ${task} cannot be written: the pass is not kept`);
+      throw new Error('the board review marks cannot be written');
+    }
   }
 }

@@ -497,7 +497,7 @@ describe('the notice for a task still in New, followed with the real fy', () => 
     await fy('helper', 'signal', 'done', 'shipped it');
     const heard = (await heardBy('lead', `&${child.id} is still in New`)).join('\n');
     console.log(`lead heard about the helper:\n${heard}`);
-    expect(heard).toContain(`its rounds build it (fy round start ${child.id} --folder <path>`);
+    expect(heard).toContain(`fy task stage &${child.id} built`);
     expect(heard).toContain(`fy task stage &${child.id} done`);
     expect(heard).toContain('Do not run `fy signal done`');
     expect(await stageOf(child.id)).toBe('triage');

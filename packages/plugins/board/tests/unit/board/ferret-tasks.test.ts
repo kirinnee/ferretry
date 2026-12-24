@@ -1291,7 +1291,7 @@ describe("a ferret's done on the board", () => {
     // Assert
     should(told[0]?.ferret).equal('lead');
     should(told[0]?.message).containEql('fy task triage &F2 --kind');
-    should(told[0]?.message).containEql('its rounds build it (fy round start F2 --folder <path>');
+    should(told[0]?.message).containEql('fy task stage &F2 built');
     should(told[0]?.message).containEql('fy task stage &F2 done');
     should(told[0]?.message).containEql('Do not run `fy signal done`');
     should(told[0]?.message).not.containEql('then say done again');

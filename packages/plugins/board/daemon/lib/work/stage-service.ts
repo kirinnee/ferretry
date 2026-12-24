@@ -57,7 +57,7 @@ import { type Holds, holdsOf } from './holds.ts';
 import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
-import type { ReviewMarks } from './review-marks.ts';
+import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import {
   NEEDS_UNBLOCKED,
   stagedWork,
@@ -357,7 +357,7 @@ export class WorkService {
           // Only a FERRET's move to built waits for a passed round: the owner and the daemon are not asked.
           const review =
             caller.kind === 'ferret' && request.stage === 'built'
-              ? await this.ports.reviews.standing(held.id)
+              ? await reviewStandingOf(held, this.ports.reviews)
               : undefined;
           const decided = stagedWork(
             held,

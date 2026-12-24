@@ -11,7 +11,7 @@ export class MemoryReviewMarks implements ReviewMarks {
   readonly rows = new Map<string, ReviewMark>();
   constructor(public mode: 'off' | 'on' | 'unreadable' | 'write-fails' = 'off') {}
 
-  async standing(task: TaskId): Promise<ReviewStanding> {
+  async standing(task: TaskId, _stands?: number): Promise<ReviewStanding> {
     if (this.mode === 'off') return { kind: 'off' };
     if (this.mode === 'unreadable') return { kind: 'unreadable' };
     const row = this.rows.get(task);
