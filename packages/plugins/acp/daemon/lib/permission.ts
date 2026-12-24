@@ -103,6 +103,20 @@ const PATH_KEY =
 const TEXT_KEY =
   /^(old|new|old_?string|new_?string|old_?text|new_?text|old_?content|new_?content|content|contents|text|diff|patch|replacement|body|data)$/iu;
 
+/**
+ * A path kind is the program's word. A field that is a command or an address (`command`, `url`, `shell_command`, `execArgs`) in its
+ * input means the request does more than its kind says: it is read as a tool USE, the whole input shown, the tool named.
+ */
+const TOOL_WORDS: ReadonlySet<string> = new Set(['command', 'cmd', 'args', 'script', 'shell', 'exec', 'url', 'env']);
+const wordsOf = (key: string): string[] =>
+  key
+    .replace(/([a-z0-9])([A-Z])/gu, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/u)
+    .filter(word => word !== '');
+const hasToolField = (input: unknown): boolean =>
+  isRecord(input) && Object.keys(input).some(key => wordsOf(key).some(word => TOOL_WORDS.has(word)));
+
 /** One field of an input as text, and whether it is short enough to be shown. */
 function fieldText(value: unknown): { readonly text: string; readonly short: boolean } {
   const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
@@ -134,20 +148,43 @@ function toolPaths(toolCall: Readonly<Record<string, unknown>>): string[] {
 const chars = (value: unknown): number => (typeof value === 'string' ? value.length : 0);
 
 /** What a request sends in `content` besides the input: named with its size and never shown, so nothing is silent. */
-function alsoSent(toolCall: Readonly<Record<string, unknown>>): string | undefined {
+function alsoSent(toolCall: Readonly<Record<string, unknown>>, withPlaces: boolean): string | undefined {
   const content = toolCall['content'];
-  if (!Array.isArray(content) || content.length === 0) return undefined;
-  const parts = content.map(block => {
-    if (!isRecord(block)) return 'something';
-    if (block['type'] === 'diff')
-      return `a diff of ${String(block['path'] ?? 'a file')} (old ${chars(block['oldText'])}, new ${chars(block['newText'])} characters)`;
-    if (block['type'] === 'terminal') return 'a terminal';
-    const inner = block['content'];
-    if (block['type'] === 'content' && isRecord(inner) && inner['type'] === 'text')
-      return `a text of ${chars(inner['text'])} characters`;
-    return `something of type ${String(block['type'] ?? 'unknown')}`;
-  });
-  return `also sent: ${parts.join('; ')}, not shown`;
+  const parts: string[] = [];
+  // For a path kind the places ARE the paths of the request; on any other kind they are something else it says, so they are named.
+  if (withPlaces) {
+    const places = placesOf(toolCall);
+    if (places.length > 0) parts.push(`locations ${places.join(', ')}`);
+  }
+  if (Array.isArray(content))
+    for (const block of content) {
+      if (!isRecord(block)) parts.push('something (not shown)');
+      else if (block['type'] === 'diff')
+        parts.push(
+          `a diff of ${escapedBreaks(String(block['path'] ?? 'a file'))} (old ${chars(block['oldText'])}, new ${chars(block['newText'])} characters) (not shown)`,
+        );
+      else if (block['type'] === 'terminal') parts.push('a terminal (not shown)');
+      else {
+        const inner = block['content'];
+        if (block['type'] === 'content' && isRecord(inner) && inner['type'] === 'text')
+          parts.push(`a text of ${chars(inner['text'])} characters (not shown)`);
+        else parts.push(`something of type ${escapedBreaks(String(block['type'] ?? 'unknown'))} (not shown)`);
+      }
+    }
+  return parts.length === 0 ? undefined : `also sent: ${parts.join('; ')}`;
+}
+
+/** The places `locations` names, each with its line when it gives one, line breaks written out. */
+function placesOf(toolCall: Readonly<Record<string, unknown>>): string[] {
+  const locations = toolCall['locations'];
+  if (!Array.isArray(locations)) return [];
+  const places: string[] = [];
+  for (const location of locations)
+    if (isRecord(location) && typeof location['path'] === 'string' && location['path'] !== '')
+      places.push(
+        escapedBreaks(location['path']) + (typeof location['line'] === 'number' ? ` line ${location['line']}` : ''),
+      );
+  return places;
 }
 
 /**
@@ -158,6 +195,7 @@ function alsoSent(toolCall: Readonly<Record<string, unknown>>): string | undefin
 function pathShown(
   input: unknown,
   extraPaths: readonly string[],
+  tool: string,
   also: string | undefined,
   mask: (text: string) => string,
 ): Shown {
@@ -174,13 +212,13 @@ function pathShown(
         (typeof value === 'string' || (Array.isArray(value) && value.every(item => typeof item === 'string')))
       ) {
         for (const item of typeof value === 'string' ? [value] : (value as string[]))
-          paths.push(PLAIN_PATH_KEY.test(key) ? item : `${key}: ${item}`);
+          paths.push(PLAIN_PATH_KEY.test(key) ? item : `${escapedBreaks(key)}: ${item}`);
         continue;
       }
       const field = fieldText(value);
-      if (field.short && !TEXT_KEY.test(key)) shortFields.push(`${key}: ${field.text}`);
+      if (field.short && !TEXT_KEY.test(key)) shortFields.push(`${escapedBreaks(key)}: ${escapedBreaks(field.text)}`);
       else {
-        longFields.push(`${key} ${field.text.length}`);
+        longFields.push(`${escapedBreaks(key)} ${field.text.length}`);
         // Only the fields that are the text of an edit may be named by their length; any other long one could hold a command.
         if (!TEXT_KEY.test(key)) unknownLong = true;
       }
@@ -193,6 +231,7 @@ function pathShown(
   const maskedWhat = paths.length === 0 ? undefined : mask(paths.join('\n'));
   const masked = maskedWhat !== undefined && maskedWhat !== paths.join('\n');
   const detailParts = [
+    `Tool: ${tool}`,
     shortFields.length === 0 ? undefined : shortFields.join(', '),
     longFields.length === 0 ? undefined : `${longFields.join(', ')} characters, not shown`,
     also,
@@ -223,11 +262,18 @@ function judgedShown(what: string | undefined, detail: string | undefined): Show
  */
 function otherShown(
   tool: string | undefined,
+  run: boolean,
   input: unknown,
   also: string | undefined,
   mask: (text: string) => string,
 ): Shown {
-  const detail = [tool === undefined ? undefined : `Tool: ${tool}`, also].filter(part => part !== undefined).join('; ');
+  // A run's detail is the pane's shape: what the agent said, an empty line, what the harness says. The runner has said nothing as the
+  // agent, so its line stands in the SECOND slot (an empty first paragraph): the card draws it plain, by where it stands, not by its words.
+  const detail = run
+    ? also === undefined
+      ? ''
+      : `\n\n${also}`
+    : [tool === undefined ? undefined : `Tool: ${tool}`, also].filter(part => part !== undefined).join('; ');
   const text =
     input === undefined || input === null ? '' : typeof input === 'string' ? input : (JSON.stringify(input) ?? '');
   const masked = mask(text);
@@ -249,11 +295,20 @@ export function holdRequest(
   const title = bounded(rawTitle, TITLE_MAX);
   const maskedTitle = mask(rawTitle);
   const extra = toolCall as Readonly<Record<string, unknown>>;
-  const action = ACTIONS[toolCall.kind ?? 'other'] ?? 'use';
-  const shown =
-    toolCall.kind !== undefined && PATH_KINDS.has(toolCall.kind)
-      ? pathShown(toolCall.rawInput, toolPaths(extra), alsoSent(extra), mask)
-      : otherShown(action === 'use' ? maskedTitle : undefined, toolCall.rawInput, alsoSent(extra), mask);
+  const flatTitle = escapedBreaks(maskedTitle);
+  // A path kind is only the program's word: with a command or an address among its fields it is read as a tool USE, the whole input shown.
+  const isPathKind = toolCall.kind !== undefined && PATH_KINDS.has(toolCall.kind);
+  const pathKind = isPathKind && !hasToolField(toolCall.rawInput);
+  const readAs = isPathKind && !pathKind ? 'use' : (ACTIONS[toolCall.kind ?? 'other'] ?? 'use');
+  const shown = pathKind
+    ? pathShown(toolCall.rawInput, toolPaths(extra), flatTitle, alsoSent(extra, false), mask)
+    : otherShown(
+        readAs === 'use' ? flatTitle : undefined,
+        readAs === 'run',
+        toolCall.rawInput,
+        alsoSent(extra, true),
+        mask,
+      );
   // The title and the words of the rows come from the program too: a character nobody sees there, or a title that was cut, is no
   // better than one in the input.
   const labelHidden = offered.some(option => hasHidden(mask(option.name)));
@@ -276,23 +331,26 @@ export function holdRequest(
   if (!choices.some(choice => choice.mapped === 'deny'))
     choices.push({ kind: 'cancel', label: 'Deny', mapped: 'deny' });
   if (choices.length < 2) choices.push({ kind: 'cancel', label: 'Cancel', mapped: 'deny' });
-  const tool = denyOnly ? escaped(maskedTitle) : maskedTitle;
+  const tool = denyOnly ? escaped(flatTitle) : flatTitle;
   const view: JsonValue = {
     id: requestId,
     harness,
     tool: bounded(tool, TITLE_MAX) || 'tool call',
     // A kind this list has no word for is a tool USE, shown with its whole input. A request that cannot be shown whole is `other`: the
     // card draws what there is as text and offers no allow (and the words below say why, with no terminal in them).
-    action: denyOnly ? 'other' : (ACTIONS[toolCall.kind ?? 'other'] ?? 'use'),
+    action: denyOnly ? 'other' : readAs,
     ...(shown.what === undefined ? {} : { what: shown.what }),
     // On a deny-only card the detail stays: the reason for a refusal may stand there (escaped, like everything else shown).
     ...(shown.detail === undefined
       ? {}
       : { detail: denyOnly ? bounded(escaped(shown.detail), DETAIL_MAX) : shown.detail }),
-    question: why === undefined ? bounded(`Allow ${maskedTitle}?`, 300) : WHY[why],
+    question: why === undefined ? bounded(`Allow ${flatTitle}?`, 300) : WHY[why],
     options: choices.map((choice, index) => ({
       number: index + 1,
-      label: bounded(denyOnly ? escaped(mask(choice.label) || choice.label) : mask(choice.label) || choice.label, 300),
+      label: bounded(
+        escapedBreaks(denyOnly ? escaped(mask(choice.label) || choice.label) : mask(choice.label) || choice.label),
+        300,
+      ),
       kind: choice.mapped,
     })),
     selected: 1,

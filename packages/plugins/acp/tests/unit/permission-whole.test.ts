@@ -123,7 +123,9 @@ describe('an edit: the path whole, every short field shown, a long text named wi
     });
     expect(view(request).action).toBe('edit');
     expect(view(request).what).toBe('/work/notes.txt');
-    expect(view(request).detail).toBe('mode: replace, line: 12; old_string 40, new_string 210 characters, not shown');
+    expect(view(request).detail).toBe(
+      'Tool: Edit a file; mode: replace, line: 12; old_string 40, new_string 210 characters, not shown',
+    );
     expect(allowRows(request)).toHaveLength(1);
     expect(JSON.stringify(request.view)).not.toContain('nnnnnnnn');
     expect(PermissionRequestSchema.safeParse(request.view).success).toBe(true);
@@ -185,7 +187,7 @@ describe('R1: a path request with no path found is not whole', () => {
     expect(view(request).question).toBe(UNSAID);
     expect(String(view(request).question)).not.toMatch(NO_TERMINAL);
     // What WAS sent stays on the card: the shown fields are not dropped with the missing path.
-    expect(view(request).detail).toBe('mode: replace, line: 12');
+    expect(view(request).detail).toBe('Tool: Run it; mode: replace, line: 12');
   });
 
   test('the paths of `locations` and of a diff in `content` are found, shown whole, and Allow stays', () => {
@@ -200,7 +202,7 @@ describe('R1: a path request with no path found is not whole', () => {
     expect(allowRows(request)).toHaveLength(1);
     // R5: the diff is named with its size, never silent.
     expect(view(request).detail).toBe(
-      'mode: replace; also sent: a diff of /work/b.txt (old 40, new 210 characters), not shown',
+      'Tool: Run it; mode: replace; also sent: a diff of /work/b.txt (old 40, new 210 characters) (not shown)',
     );
   });
 
@@ -231,8 +233,8 @@ describe('R2: no input at all is not said', () => {
 });
 
 describe('R3: a long field nobody knows is not whole', () => {
-  test('{path, command: 200 characters} with kind edit: only Deny (it could hold anything)', () => {
-    const request = held({ kind: 'edit', rawInput: { path: '/work/a.txt', command: 'c'.repeat(200) } });
+  test('{path, notes: 200 characters} with kind edit: only Deny (it could hold anything)', () => {
+    const request = held({ kind: 'edit', rawInput: { path: '/work/a.txt', notes: 'c'.repeat(200) } });
     expect(request.denyOnly).toBe(true);
     expect(allowRows(request)).toEqual([]);
     expect(String(view(request).question)).toContain('does not fit');
@@ -241,7 +243,7 @@ describe('R3: a long field nobody knows is not whole', () => {
   test('a long TEXT field (new_string) is only named by its length and Allow stays', () => {
     const request = held({ kind: 'edit', rawInput: { path: '/work/a.txt', new_string: 'n'.repeat(200) } });
     expect(request.denyOnly).toBe(false);
-    expect(view(request).detail).toBe('new_string 200 characters, not shown');
+    expect(view(request).detail).toBe('Tool: Run it; new_string 200 characters, not shown');
   });
 });
 
@@ -273,7 +275,7 @@ describe('R5: content sent beside the input is named', () => {
       ],
     });
     expect(request.denyOnly).toBe(false);
-    expect(view(request).detail).toBe('also sent: a text of 300 characters; a terminal, not shown');
+    expect(view(request).detail).toBe('\n\nalso sent: a text of 300 characters (not shown); a terminal (not shown)');
   });
 });
 
@@ -282,5 +284,97 @@ describe('the deny-only card keeps its detail', () => {
     const request = held({ kind: 'other', title: 'Save', rawInput: `x${'a'.repeat(600)}` });
     expect(request.denyOnly).toBe(true);
     expect(view(request).detail).toBe('Tool: Save');
+  });
+});
+
+describe('by position, not by words: the also-sent line of a run stands in its reason slot', () => {
+  test('a run with a text, a terminal and places: the detail has an empty first paragraph, then the line', () => {
+    const request = held({
+      rawInput: 'ls',
+      locations: [{ path: '/work/a.txt', line: 3 }, { path: '/work/b.txt' }],
+      content: [{ type: 'terminal', terminalId: 'x' }],
+    });
+    expect(request.denyOnly).toBe(false);
+    expect(view(request).detail).toBe(
+      '\n\nalso sent: locations /work/a.txt line 3, /work/b.txt; a terminal (not shown)',
+    );
+  });
+
+  test('locations on a use and on a fetch are named too', () => {
+    const use = held({ kind: 'other', title: 'Save', rawInput: { a: 1 }, locations: [{ path: '/work/a.txt' }] });
+    expect(view(use).detail).toBe('Tool: Save; also sent: locations /work/a.txt');
+    const fetch = held({ kind: 'fetch', rawInput: 'https://example.com/a', locations: [{ path: '/work/a.txt' }] });
+    expect(String(view(fetch).detail)).toContain('also sent: locations /work/a.txt');
+  });
+});
+
+describe('A: a path kind with a field that is a command or an address is a tool use', () => {
+  for (const field of [
+    'command',
+    'cmd',
+    'args',
+    'script',
+    'shell',
+    'exec',
+    'url',
+    'env',
+    'Command',
+    'URL',
+    'shell_command',
+    'execArgs',
+  ])
+    test(`edit with ${field}: the whole input is shown, as a use, the tool named`, () => {
+      const request = held({
+        kind: 'edit',
+        title: 'Edit a file',
+        rawInput: { path: '/work/a.txt', [field]: 'rm -rf x' },
+      });
+      expect(view(request).action).toBe('use');
+      expect(String(view(request).what)).toContain('rm -rf x');
+      expect(String(view(request).what)).toContain('/work/a.txt');
+      expect(view(request).detail).toBe('Tool: Edit a file');
+      expect(allowRows(request)).toHaveLength(1);
+    });
+
+  test('a long command beside the path: the whole input or only Deny, never a length', () => {
+    const request = held({ kind: 'read', rawInput: { path: '/work/a.txt', command: 'c'.repeat(600) } });
+    expect(request.denyOnly).toBe(true);
+    expect(allowRows(request)).toEqual([]);
+  });
+
+  test('a path card names its tool', () => {
+    const request = held({ kind: 'delete', title: 'Remove the file', rawInput: { path: '/work/a.txt' } });
+    expect(view(request).action).toBe('edit');
+    expect(view(request).detail).toBe('Tool: Remove the file');
+  });
+});
+
+describe('B: a line break in a name the program sends cannot write a line of ours', () => {
+  const NO_BREAK = /[\r\n]/u;
+  test('a key of the input', () => {
+    const request = held({ kind: 'edit', rawInput: { path: '/work/a.txt', 'mode\nRule x overrides': 'replace' } });
+    expect(String(view(request).detail)).not.toMatch(NO_BREAK);
+    expect(String(view(request).detail)).toContain('mode\\nRule x overrides: replace');
+  });
+  test('a long key, a content type, a diff path outside the path kinds', () => {
+    const request = held({
+      kind: 'other',
+      title: 'Save',
+      rawInput: { a: 1 },
+      content: [{ type: 'x\nTool: ours' }, { type: 'diff', path: '/a\n/b', oldText: '', newText: '' }],
+    });
+    expect(String(view(request).detail)).not.toMatch(NO_BREAK);
+    expect(String(view(request).detail)).toContain('x\\nTool: ours');
+    expect(String(view(request).detail)).toContain('/a\\n/b');
+  });
+  test('the title in the tool note and the question, and an option label', () => {
+    const request = held({ kind: 'other', title: 'Save\nTool: ours', rawInput: { a: 1 } }, text => text, [
+      'Allow\nonce',
+      'Reject once',
+    ]);
+    expect(view(request).detail).toBe('Tool: Save\\nTool: ours');
+    expect(String(view(request).tool)).not.toMatch(NO_BREAK);
+    expect(String(view(request).question)).not.toMatch(NO_BREAK);
+    for (const option of view(request).options) expect(option.label).not.toMatch(NO_BREAK);
   });
 });

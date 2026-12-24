@@ -222,9 +222,16 @@ describe('the plain words for a permission prompt', () => {
         note: 'Tool: Save the note',
       },
     );
+    // The runner's line stands in the reason slot (an empty first paragraph): drawn plain, by position and not by its first words.
     expect(
-      permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'also sent: a terminal, not shown' })),
-    ).toEqual({ lead: 'Hadi wants to run', what: 'ls', note: 'also sent: a terminal, not shown' });
+      permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: '\n\nalso sent: a terminal (not shown)' })),
+    ).toEqual({ lead: 'Hadi wants to run', what: 'ls', reason: 'also sent: a terminal (not shown)' });
+    // A description the pane read that happens to begin with those words is still what the agent said.
+    expect(permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'also sent: a terminal' }))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      says: 'also sent: a terminal',
+    });
     // The pane's own detail of a run is still what the agent said, and nothing else.
     expect(permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'rig work' }))).toEqual({
       lead: 'Hadi wants to run',
