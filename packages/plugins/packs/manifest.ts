@@ -1,6 +1,6 @@
 import { AUDIT_KINDS, cap } from '@ferretry/core-gate/contract';
 import { ACTIONS_ROW_SLOT, FerretsPort, LaunchParts, StartDecide } from '@ferretry/core-ferrets/contract';
-import { definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route, settable, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   CONVERSATION_MODES_SLOT,
   CONVERSATION_ROW_SLOT,
@@ -11,6 +11,9 @@ import { LoginsPort } from '@ferretry/plugin-logins/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import {
+  DEFAULT_PACK_CONFIG,
+  MAX_ROUTING_PROMPT_CHARS,
+  PACK_MAX_DEPTH_CEILING,
   PACK_REPLACED,
   PACK_RUNS,
   PACK_SWITCHES,
@@ -227,6 +230,44 @@ export default definePlugin({
     screens: [],
     // Settings › Agents › Pack mode: the switch, who decides, the limits, the probe and the routing prompt.
     settings: [settingsTab('pack', { icon: 'users', group: 'agent-settings', label: 'Pack mode', order: 40 })],
+    // What a person can change by asking a ferret (`fy setting`): keys of `packs.yaml`. More helpers than before waits for the owner.
+    settables: [
+      settable('helpers.routing', {
+        where: 'computer',
+        title: 'Which model helpers use',
+        says: ['helper', 'helpers', 'model', 'models', 'pack', 'routing', 'sub-ferret', 'use'],
+        value: { kind: 'text', maxLength: MAX_ROUTING_PROMPT_CHARS },
+        note: 'It is one text for all kinds of work: read it first and keep every rule the person did not mention. It counts for ferrets started or restarted from now on.',
+        stored: { file: 'packs.yaml', key: ['routing', 'prompt'], clears: [['routing', 'suggested']] },
+        page: { tab: 'pack' },
+      }),
+      settable('helpers.at-once', {
+        where: 'computer',
+        title: 'Helpers at once',
+        says: ['helper', 'helpers', 'pack', 'many', 'parallel', 'sub-ferret'],
+        value: { kind: 'number', min: 0, max: 100, step: 1, less: 'fewer', more: 'more' },
+        note: 'For a ferret a person talks to; one that works alone has its own limit.',
+        stored: {
+          file: 'packs.yaml',
+          key: ['limits', 'interactiveChildren'],
+          unset: String(DEFAULT_PACK_CONFIG.limits.interactiveChildren),
+        },
+        page: { tab: 'pack' },
+      }),
+      settable('helpers.depth', {
+        where: 'computer',
+        title: 'Helpers of helpers',
+        says: ['helper', 'helpers', 'pack', 'depth', 'deep', 'levels'],
+        value: { kind: 'number', min: 1, max: PACK_MAX_DEPTH_CEILING, step: 1, less: 'less', more: 'more' },
+        note: '1: a helper starts none of its own. 2: it may, and those may not.',
+        stored: {
+          file: 'packs.yaml',
+          key: ['limits', 'maxDepth'],
+          unset: String(DEFAULT_PACK_CONFIG.limits.maxDepth),
+        },
+        page: { tab: 'pack' },
+      }),
+    ],
     panels: [
       // The Pack view: one ferret's family, as a Graph (a tree drawn downwards) or a List. It stands in the default side panels and also opens from "+" and the ferret menu.
       panel('ferret.side', { id: 'pack', order: 41 }),

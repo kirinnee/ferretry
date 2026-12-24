@@ -95,6 +95,7 @@ describe('readSettingRequests', () => {
     [['voice.speed', '-0'], 'does not take "-0"'],
     [['voice.speed', '1.2; rm'], 'does not take'],
     [['voice.speed', '1e0'], 'does not take'],
+    [['voice.voice', 'x'.repeat(200)], `does not take "${'x'.repeat(60)}…"; it takes a name`],
     [['voice.read-aloud', 'yes'], 'it takes on, off'],
     [['look.mode', 'blue'], 'it takes light, dark'],
     [['voice.voice', ' '], 'a name of at most 20 characters'],

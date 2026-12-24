@@ -7,7 +7,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { SecretsChanged } from '@ferretry/core-vault/contract';
-import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route, screen, settable, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
@@ -339,6 +339,18 @@ export default definePlugin({
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),
       // The account's quota on the composer's context row.
       panel('composer.tools', { id: 'composer-quota', order: 90 }),
+    ],
+    // What a person can change by asking a ferret (`fy setting`): a key of `usage.yaml`. Any change of it waits for the owner.
+    settables: [
+      settable('usage.time-zone', {
+        where: 'computer',
+        title: 'Time zone of budgets',
+        says: ['time', 'zone', 'timezone', 'budget', 'midnight', 'day', 'reset'],
+        value: { kind: 'named', maxLength: 64 },
+        note: 'Write it like America/Los_Angeles. A day and a week of a budget begin in it.',
+        stored: { file: 'usage.yaml', key: ['timeZone'] },
+        page: { tab: 'budgets' },
+      }),
     ],
     settings: [
       settingsTab('budgets', { icon: 'wallet', group: 'agents', label: 'Budgets', order: 70 }),

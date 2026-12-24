@@ -254,7 +254,9 @@ file is refused**, and every write edits only the changed keys so comments survi
 
 What a person sees and hears on their own device (the look, the voice) can be **asked for by a ferret, never set by one**:
 `fy setting set voice.speed slower` sends nothing, the app reads the checked words off the transcript and draws a box with a button, and
-the write is the person's press. The contract is [docs/chat-settings.md](docs/chat-settings.md).
+the write is the person's press. A named setting **of the computer** (`helpers.at-once`) is one key of a configuration file: the same
+command writes it through the agent's config door, where a loosening is held, and the chat shows what it is now with an Undo. The
+contract is [docs/chat-settings.md](docs/chat-settings.md).
 
 **Simple mode** (`simple: on` in `config/plugins.yaml`; `fy daemon simple on|off`; Settings › General) turns off every plugin,
 built-in ones too, and keeps only the core and a fixed chat set (`chatSet: true` in the manifest; closed by the
