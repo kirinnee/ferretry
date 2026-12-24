@@ -39,15 +39,15 @@ Walking the launched path's links therefore shows it (`passes through home-manag
   anything under `/run/current-system/sw/bin` (`environment.systemPackages`): no `home-manager-path`
   on the chain. Reported as a **nix-darwin** or **NixOS** module.
 
-| method           | how it is recognised                                                                                           | update                                                                         |
-| ---------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `homebrew`       | the resolved path is under `…/Caskroom/<cask>/`, where `<cask>` is `<product>`, `<product>@4` or `<product>@5` | **self**: `brew update`, `brew upgrade --cask <cask>`, restart                 |
-| `nix-profile`    | a store path reached through the user's nix profile, held by a profile element                                 | **self**: install a guarded locked revision, replace the element, then restart |
-| `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)                                   | **switch**: offer a nix profile install; never silently                        |
-| `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)                                     | **manual**: bump the flake input, then switch                                  |
-| `system-package` | `dpkg` or `rpm` owns the file (`/usr/bin/<daemon>` from the deb/rpm)                                           | **manual**: the exact `sudo apt`/`sudo dnf` command                            |
-| `standalone`     | a release archive or `install.sh` binary anywhere else                                                         | **self**: download, verify the signature, swap, keep a rollback                |
-| `unknown`        | a development build (`bun …/fyd.ts`) or anything the rules above do not recognise                              | **manual**: none — said so                                                     |
+| method           | how it is recognised                                                                                           | update                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `homebrew`       | the resolved path is under `…/Caskroom/<cask>/`, where `<cask>` is `<product>`, `<product>@4` or `<product>@5` | **self**: `brew update`, `brew upgrade --cask <cask>`, restart                  |
+| `nix-profile`    | a store path reached through the user's nix profile, held by a profile element                                 | **self**: install a guarded locked revision, replace the element, then restart  |
+| `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)                                   | **switch**: offer a nix profile install; never silently                         |
+| `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)                                     | **manual**: bump the flake input, then switch                                   |
+| `system-package` | `dpkg` or `rpm` owns the file (`/usr/bin/<daemon>` from the deb/rpm)                                           | **manual**: the exact `sudo apt`/`sudo dnf` command                             |
+| `standalone`     | a release archive or `install.sh` binary anywhere else                                                         | **self**: download, verify the signature, swap, keep a rollback of the programs |
+| `unknown`        | a development build (`bun …/fyd.ts`) or anything the rules above do not recognise                              | **manual**: none — said so                                                      |
 
 Two things deliberately do NOT self-update:
 
@@ -87,9 +87,11 @@ as a switch, not as an update.
   answer is capped at 1 MiB, in the daemon and in `fy`. **Only the newest 20 are read, on purpose:** once 5.x is being released
   the newest releases are 5.x, so the first page holds the newest of the running major; paging would cost megabytes for nothing.
   "Stable" is read from the tag itself — `vX.Y.Z`, no pre-release part, with the `v` — AND GitHub saying it is neither a draft nor a
-  pre-release. If the 20 newest releases hold none of the running major, the check is a **failed** one with the true reason ("GitHub's 20
-  newest releases hold none of version 5"), so the check time and the last good answer stay on screen; garbage, an empty list
-  and drafts only keep the old sentence ("GitHub did not name a published release"). The changelog link is the release page.
+  pre-release. If the list is read well and holds releases but none of the running major, the check stays a **failed** one (no new
+  state), with one sentence as its reason ("No 5.x release found yet. This looks like a test build."; the number is the running
+  major, "found" because only the 20 newest are read), so the check time and the last good answer stay on screen. Settings › Updates
+  and `fy` read it as "no release yet", not as a failure. Garbage, an empty list, drafts only, a refused answer and no network keep
+  their old sentences ("GitHub did not name a published release", "GitHub answered 403", "could not reach GitHub"). The changelog link is the release page.
 - **When**: once at boot, then at most every six hours — at the daemon's first look after that, which is
   never more than fifteen minutes late. A version compare only — nothing is
   downloaded until somebody asks for the update.
@@ -133,11 +135,37 @@ The test build turns the passkey off, keeps pairing codes for two hours and star
 
 - **Update to a newer commit of the branch:** _to be decided by the test run; no command is claimed here yet._
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
-- **Go back:** `nix profile rollback`, then `fy daemon restart` (the running daemon keeps the old binary until it restarts).
+- **Go back:** putting the old programs back is not enough, see [Going back to an older build](#going-back-to-an-older-build).
 - **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
 - **Both builds say `5.0.0`.** A version compare cannot tell the test build from the real one, or one commit from the next.
 
+### Going back to an older build
+
+A newer build may change the shape of a database in your Ferretry folder, for example by adding a table. An older build then refuses that database and leaves it as it is, and the part of Ferretry that needs it does not work.
+Putting the old programs back is therefore not enough.
+
+To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder `FY_HOME` names) made **before** the update, with the daemon stopped. What you did after the copy is not in it.
+
+Without a copy there is no safe way back. Keep your folder as it is and install the build that wrote it, or a newer one: a database that was only refused is still whole.
+
+<!-- going-back-lines: magaly -->
+
+Tested commands for this do not stand here yet. Until they do, do not go back without a copy.
+
 ## Major versions
+
+**A new major is held back from everybody until one line is changed.** `scripts/release/everyone-major` holds one number, the
+major that everybody gets (today `4`), and `scripts/release/is-held.sh` is the only place that says what "held" means: a release
+whose major is not that number (a 5.x now; a late 4.x repair once everybody has 5). A held release is published, but:
+
+- it is not GitHub's "latest" (so `releases/latest`, the installer and every v4 updater still see the 4.x release),
+- the plain Homebrew cask `ferretry` is not updated (it stays on 4.x),
+- nothing is pushed to the apt/yum channel.
+
+A person who wants a held major installs it by name: `brew install --cask kirinnee/ferretry/ferretry@5` (a stable 5.x release
+updates that cask, held or not, unless a newer 5.x on main has overtaken it; until the first one has run, install by the exact tag). If the fact file or the tag cannot be read, the release stops and nothing is published as open.
+To give everybody the next major, change the number in `scripts/release/everyone-major` (4 to 5) in a pull request titled
+`feat(release): ...`; the release it makes goes everywhere. Until a 5.x release has run, `Casks/ferretry@5.rb` does not exist.
 
 **The updater refuses a jump to a new major version.** From 5.x that means 6.0 and later. This
 applies to the latest release and to an explicit `fy update --to 6.0.0`, including `--yes`:
@@ -161,10 +189,14 @@ Use it as part of that release's migration instructions, after preparing the hom
 passes it.
 
 **Package managers bypass this guard.** Plain `brew upgrade`, `brew upgrade --cask ferretry` and
-tools such as topgrade still move the unversioned cask to the next major. So do `nix profile upgrade`
+tools such as topgrade move the unversioned cask to the major that everybody gets (while a new major is held, see above,
+that is still the old one; then the way to the new major is `ferretry@5`). The same holds for the others, once a major is for
+everybody. So do `nix profile upgrade`
 (including `--all`), a home-manager/nix-darwin/NixOS flake-input update followed by a switch,
 `apt upgrade`, `dnf upgrade`, and re-running `install.sh`. None calls the guarded updater. Keep
-those sources pinned until a migration is intended.
+those sources pinned until a migration is intended. While a major is held, the apt/yum repositories and the plain cask stay on
+the old major, and `install.sh` without a version takes GitHub's latest, which is the old major too; only a named version
+(`VERSION=v5.0.0`), `ferretry@5`, or Nix (which follows the main branch) reach the held one.
 
 ### The version judged is the version installed
 
@@ -189,7 +221,7 @@ After judging that version, Nix installs only `github:kirinnee/ferretry/<locked-
 The higher numeric priority gives the new element lower precedence, so the old binaries remain active.
 Then `nix profile remove <old-element>` switches to the new artifact. If removal fails, staging is
 rolled back. After a successful switch, one `nix profile rollback` restores the old element's precedence
-from the intermediate generation. A shell switch installs the locked reference directly.
+from the intermediate generation (the programs only). A shell switch installs the locked reference directly.
 
 **Nix updates leave a revision-pinned profile element, and guarded updates remain repeatable.**
 Plain `nix profile upgrade` cannot advance that immutable reference. `fy daemon update` and app updates
@@ -202,7 +234,8 @@ source change.
 Immediately before every restart, including service-definition repair and rollback, the updater reads
 the installed executable's version again. Without `--major`, an unexpectedly installed newer major is
 refused without restarting: the running daemon stays up, and the message names the way back —
-`nix profile rollback`, putting the previous binaries back, or for Homebrew reinstalling the previous release
+`nix profile rollback`, putting the previous binaries back, or for Homebrew reinstalling the previous release (these put back the programs only: see
+[Going back to an older build](#going-back-to-an-older-build))
 (a v4 install has the `ferretry@4` cask for it: `brew uninstall --cask ferretry && brew install --cask kirinnee/ferretry/ferretry@4 && fy daemon restart`). An unreadable
 version also refuses a restart. Manager installs must report exactly the judged version in the final
 health check; a newer major can never pass merely by being greater than the requested version.
@@ -213,6 +246,9 @@ and `brew upgrade`. In that remaining race, brew can still install the next majo
 (for a v4 install `brew uninstall --cask ferretry && brew install --cask kirinnee/ferretry/ferretry@4 && fy daemon restart`).
 
 ### Homebrew: the way back to v4
+
+There are three casks, and they conflict with each other (each links the same four programs): `ferretry` (what everybody gets),
+`ferretry@4` and `ferretry@5` (stable 5.x releases only, never a pre-release). The text below is about `ferretry@4`.
 
 Starting with the guarded v4 release, every **4.x release** generates and commits
 `Casks/ferretry@4.rb`, with that release's archive URLs and SHA-256 checksums. GoReleaser publishes
@@ -231,16 +267,19 @@ fy daemon restart
 The two casks install the same executable names, so remove the unversioned cask first. If migration
 already happened, restore the v4 home backup as the migration prompt explains before restarting v4.
 An unmigrated v4 home needs no conversion to run v4 again. The `@4` cask follows v4 patch and minor releases;
-`brew upgrade` of the plain `ferretry` cask continues to follow the latest major.
+`brew upgrade` of the plain `ferretry` cask follows the major that everybody gets (`scripts/release/everyone-major`), not a held one.
+The committed plain cask has no `ferretry@5` line in its conflicts: a person who installs `ferretry@5` is checked by that cask's own list.
 
 A `ferretry@4` package cannot deliver v5. Both `fy daemon update --major --to 5.0.0` and a latest-v5
 update with `--major` refuse before refreshing or changing anything. After preparing the home as
 the migration explains, switch the cask explicitly:
 
 ```bash
-brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry
+brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry@5
 fy daemon restart
 ```
+
+`ferretry@5` is the way while 5.x is held (the plain cask is still 4.x then). Once 5 is for everybody the plain `ferretry` cask is 5.x too, and either works.
 
 On a normal Homebrew install, the v4 launchd plist records the selected PATH link, usually
 `/opt/homebrew/bin/fyd`, without resolving it into a versioned Caskroom path. The cask swap relinks
@@ -279,7 +318,8 @@ Every self-update is the same transaction:
    report that installed version within 30 seconds. Wrong, unreadable or older versions fail validation.
    A newly discovered newer major leaves the running daemon up and prints recovery instructions.
 6. **Roll back** when it does not: `nix profile rollback`, or putting the previous standalone binary
-   back, then restart again and confirm the previous version serves.
+   back, then try to restart and check whether the previous version serves. That puts back the programs only, and a version that answers does not prove that every database
+   opened: see [Going back to an older build](#going-back-to-an-older-build).
 7. **Report** the outcome. The new daemon reads the report file and shows it in the app.
 
 The restart in step 4 is made by the `fy` that is running the update — the **previous** release — so
@@ -422,7 +462,7 @@ uses the original daemon's running state and state-home path, durably recorded b
 recovery starts or restarts that home's daemon through the normal lifecycle and checks it reports the restored version before clearing
 the journal or looking up a release. If it was stopped, recovery leaves it stopped, **unless** a daemon is running that reports another version than the restored one: the owner started it
 from the build that never proved itself, so recovery restarts it on the restored set and says so. A failure leaves `restored` for the next invocation and
-says how to get out for the journal's recorded home (`FY_HOME=<that home> fy daemon logs`, then `FY_HOME=<that home> fy daemon restart` until it reports the restored version), then run `fy update` again; that retry finishes once the recorded home already reports the restored version and restarts nothing.
+says how to get out for the journal's recorded home (`FY_HOME=<that home> fy daemon logs`, then `FY_HOME=<that home> fy daemon restart` until it reports the restored version), then run `fy update` again; that retry finishes once the recorded home already reports the restored version and restarts nothing. If the restored version refuses a database, more restarts do not help: see [Going back to an older build](#going-back-to-an-older-build).
 Recovery restores a previously running daemon even if the owner deliberately stopped it after the crash: the journal preserves the
 state before the interrupted update, and cannot distinguish a later owner stop from that interruption; the command says so before starting it.
 Journals from earlier builds of this change without that field retain the health-probe behavior: restart only if a daemon answers now.

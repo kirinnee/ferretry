@@ -21,6 +21,14 @@ import { buildVerbTable, expandAlias, resolveVerb, type VerbEntry, type VerbTabl
 import type { IDaemonPrompt } from './update/machine.ts';
 import type { CliWorld } from './world.ts';
 
+/** The verbs that still work beside a folder of an older Ferretry: they end its service or only read, and never connect or start one. */
+const WORKS_BESIDE_AN_OLDER_HOME: ReadonlySet<string> = new Set([
+  'daemon stop',
+  'daemon uninstall',
+  'daemon which',
+  'daemon logs',
+]);
+
 /**
  * The shell's own verb lines and the loaders of their handlers. The line is the key, exactly as `shellVerbLines`
  * (verbs.ts) spells it. Each handler is imported only when its verb runs: the shell's verbs reach the daemon controller,
@@ -176,6 +184,19 @@ export async function runFy(argv: readonly string[], world: CliWorld): Promise<n
   }
 }
 
+/**
+ * The one early look, shared by every path that can connect to or start a daemon: when the folder of an older Ferretry stands here,
+ * says so with the way back and returns the exit code; `undefined` when this `fy` may go on. A `daemon ...` verb acts on THIS
+ * computer whatever FY_URL says (`actsHere`); any other verb talks to the daemon FY_URL names, and when that is another computer the
+ * folder here is none of its business (see `foreignHome`).
+ */
+async function sayWhenBesideAnOlderHome(world: CliWorld, actsHere: boolean): Promise<number | undefined> {
+  const foreign = await world.foreignHome?.({ actsHere });
+  if (foreign === undefined) return undefined;
+  world.io.err(`${foreign}\n`);
+  return EXIT.failure;
+}
+
 async function dispatch(argv: readonly string[], world: CliWorld): Promise<number> {
   const { io, identity } = world;
   const leading = leadingFlags(argv);
@@ -194,8 +215,12 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     io.out(`${renderRootHelp(identity.binary, table, { ...surfaces.titles })}\n`);
     return EXIT.ok;
   }
-  if (/^x-[a-z][a-z0-9-]{0,39}$/u.test(leading.rest[0] ?? ''))
+  if (/^x-[a-z][a-z0-9-]{0,39}$/u.test(leading.rest[0] ?? '')) {
+    // An added command asks the daemon for its list first: the same early look as every other verb that connects.
+    const beside = await sayWhenBesideAnOlderHome(world, false);
+    if (beside !== undefined) return beside;
     return await runAddedCommand(leading.rest, world, leading.asOwner, surfaces);
+  }
   const asked = helpRequest(table, leading.rest);
   if (asked !== undefined) {
     if (asked.kind === 'unknown') return unknownVerb(world, asked.resolution);
@@ -232,6 +257,12 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   if (asksForHelp(resolved.rest)) {
     io.out(`${renderVerbHelp(identity.binary, entry, table)}\n`);
     return EXIT.ok;
+  }
+  // A home of an older Ferretry is looked at ONCE, before anything connects, starts a daemon or touches a service: the verbs that
+  // end version 4's service (stop, uninstall) and the ones that only read (which, logs) go on; everything else says why and how to go back.
+  if (!WORKS_BESIDE_AN_OLDER_HOME.has(entry.line)) {
+    const beside = await sayWhenBesideAnOlderHome(world, entry.words[0] === 'daemon');
+    if (beside !== undefined) return beside;
   }
   const invocation = parseArgs(resolved.rest, declaredSwitches(entry.options));
   // An option the verb does not declare is refused here, before anything connects or runs: a verb reads only the names

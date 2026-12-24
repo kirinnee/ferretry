@@ -385,3 +385,26 @@ jobs:
     uses: ./.github/workflows/rolling-preview.yaml
     with:
       sha: ${{ github.sha }}
+
+  # THE NIGHTLY SERVED-APP CHECK. A Cloudflare helper in front of an accepted address (Email Address Obfuscation, analytics, a script
+  # helper) can be switched on LATER and change the bytes the app is served as, which the app then refuses. Once a night, every
+  # accepted address must serve the signed release byte for byte (scripts/ci/check-served-app.sh; pwa-pages-v5.yaml's `served-app`
+  # runs the same check after each deploy). Only the schedule (and a dispatch of this file) runs it, never a push. It holds no secret.
+  served-app:
+    name: The served app is the signed release
+    timeout-minutes: 15
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Check every accepted address
+        run: |
+          set -euo pipefail
+          origins="$(./scripts/ci/hosted-app-origin.sh --accepted)"
+          while IFS= read -r origin; do
+            ./scripts/ci/check-served-app.sh "${origin}"
+          done <<<"${origins}"

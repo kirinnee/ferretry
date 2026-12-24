@@ -88,14 +88,14 @@ const noVersion = (): number => 0;
  */
 export function useAppBuildStanding(): BuildStanding | undefined {
   const runtime = useOptionalShell()?.runtime;
-  const machine = useViewPlace()?.machine;
+  const daemon = useViewPlace()?.daemon;
   // Re-read when the runtime changes (a health read lands after the first draw).
   useSyncExternalStore(
     runtime?.subscribe ?? noSubscription,
     runtime?.version ?? noVersion,
     runtime?.version ?? noVersion,
   );
-  return runtime === undefined || machine === undefined ? undefined : runtime.buildStanding(machine);
+  return runtime === undefined || daemon === undefined ? undefined : runtime.buildStanding(daemon);
 }
 
 export function useShell(): ShellModel {

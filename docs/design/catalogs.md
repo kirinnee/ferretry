@@ -136,7 +136,7 @@ sequenceDiagram
     OA->>Owner: link and QR, drawn locally, copy button
 ```
 
-- The link is `https://ferretry.pages.dev/join#v1;url=…;fp=…;code=…`. It is the pairing fragment's
+- The link is `https://ferretry-v5.pages.dev/join#v1;url=…;fp=…;code=…`. It is the pairing fragment's
   grammar and codec ([../pairing.md](../pairing.md#the-link-names-no-rendezvous-the-device-finds-one-itself)),
   under a different path so the app knows it is a share and not a pairing. **The code never enters a
   path or query.** The QR follows every rule in [../pairing.md](../pairing.md#the-qr-code-is-a-live-credential):
@@ -366,7 +366,7 @@ sequenceDiagram
 ### 2.8 Public registries and multi-use codes
 
 **Public.** The owner switches a registry to public (a passkey for that act). The link has no code:
-`https://ferretry.pages.dev/registry#v1;url=…;fp=…;registry=<id>`.
+`https://ferretry-v5.pages.dev/registry#v1;url=…;fp=…;registry=<id>`.
 
 ```mermaid
 sequenceDiagram
@@ -521,7 +521,7 @@ name }], carriers, passkeyWindowEndsAt, memberUnlockDays }`. Like the pairing re
 ### 3.2 Member passkeys and the member unlock
 
 The member passkey ceremony reuses the daemon's own verifier (`packages/daemon/src/lib/passkeys/`).
-RP ID = the app origin's hostname (`ferretry.pages.dev`), the same as device passkeys, because it is
+RP ID = the app origin's hostname (`ferretry-v5.pages.dev`), the same as device passkeys, because it is
 the same app.
 
 - `user.id` = the **member id**, so every passkey of one member files under one person.
