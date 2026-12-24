@@ -22,7 +22,7 @@ Homebrew (macOS):
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-brew install --cask ferretry
+brew install --cask ferretry@5
 fy setup
 ```
 
@@ -55,7 +55,7 @@ darwin-rebuild switch --flake .
 The one-line installer (any Mac or Linux) puts both programs in `~/.local/bin`:
 
 ```bash
-curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5.0.0/install.sh | VERSION=v5.0.0 bash
 PATH="$HOME/.local/bin:$PATH" fy setup
 ```
 
@@ -90,30 +90,11 @@ fy setup --yes
 PATH="$HOME/.local/bin:$PATH" fy setup --yes
 ```
 
-## Debian / Ubuntu (apt)
+## Debian, Ubuntu, Fedora and RHEL (apt, dnf): later
 
-Releases push `.deb` packages to the `kirinnee97` Gemfury repository:
-
-```bash
-echo "deb [trusted=yes] https://apt.fury.io/kirinnee97/ /" | sudo tee /etc/apt/sources.list.d/fury.list
-sudo apt update
-sudo apt install fy
-```
-
-## Fedora / RHEL / CentOS (yum)
-
-The same releases push `.rpm` packages to the matching Yum repository:
-
-```bash
-sudo tee /etc/yum.repos.d/fury.repo <<'EOF'
-[fury]
-name=Gemfury kirinnee97
-baseurl=https://yum.fury.io/kirinnee97/
-enabled=1
-gpgcheck=0
-EOF
-sudo dnf install fy
-```
+Not offered yet. The apt and dnf packages give **version 4** while 5.x is held, so no 5.x install line points at them. They come later,
+from the same Gemfury repositories: `deb [trusted=yes] https://apt.fury.io/kirinnee97/ /` with `sudo apt install fy`, and
+`https://yum.fury.io/kirinnee97/` with `sudo dnf install fy`. Until then use the installer script above.
 
 ## Homebrew (macOS)
 
@@ -121,8 +102,10 @@ The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-brew install --cask ferretry
+brew install --cask ferretry@5
 ```
+
+`ferretry@5` is the 5.x cask. The plain `ferretry` and `ferretry@4` casks give version 4 while 5.x is held.
 
 ## Nix
 
@@ -189,7 +172,7 @@ fetches a binary itself.
 
 | Install route      | How `cloudflared` arrives                                                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask ferretry` installs it.                                                                      |
+| Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask ferretry@5` installs it.                                                                    |
 | Nix                | The `fyd` package names the store's own `cloudflared` through `FY_CLOUDFLARED`; nothing to install.                                                                |
 | deb / rpm          | Recommended, not required: neither distribution ships it by default. Add [Cloudflare's package repository](https://pkg.cloudflare.com/) and install `cloudflared`. |
 | One-line installer | Install `cloudflared` yourself (your package manager, or Cloudflare's releases) so it is on the daemon's `PATH`, or point `FY_CLOUDFLARED` at it.                  |
@@ -217,7 +200,7 @@ fy daemon update           # update the way it was installed, restart, and roll 
 ```
 
 Homebrew and nix profile installs, and standalone binaries, update themselves: `fy daemon update`
-runs `brew update` then `brew upgrade --cask ferretry`, or `nix profile upgrade`, restarts the daemon, and checks that the
+runs `brew update` then `brew upgrade --cask kirinnee/ferretry/ferretry@5` (the cask it was installed from), or `nix profile upgrade`, restarts the daemon, and checks that the
 new version serves within 30 seconds — rolling back the nix profile or the previous binary when it does
 not. A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
 fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon install` offers the same).
@@ -227,13 +210,13 @@ is pinned by your own configuration, or needs `sudo`.
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
 
 ```bash
-brew update && brew upgrade --cask ferretry && fy daemon restart
+brew update && brew upgrade --cask ferretry@5 && fy daemon restart
 ```
 
 If the tap is wedged, remove it and install again:
 
 ```bash
-brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry
+brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry@5
 ```
 
 `fy daemon status` says how the daemon was installed and when an update is available, and the app
@@ -311,8 +294,10 @@ Downloads the right archive for your OS/arch, verifies the checksum, and install
 `fyd` to `~/.local/bin` (override with `BIN_DIR`):
 
 ```bash
-curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5.0.0/install.sh | VERSION=v5.0.0 bash
 ```
+
+The address and `VERSION=` name the release to install; change `5.0.0` for another 5.x. Do not use `releases/latest`: while 5.x is held it is still version 4, and the installer's own default (`latest`) installs version 4 too.
 
 What it may change on your machine, and only after a yes:
 

@@ -24,8 +24,13 @@ export interface ConversationSourceDeps {
   /**
    * Whether the Tail host is down. A tail that holds nothing while it is down is NOT an empty conversation: the object is gone (the
    * chat says so and asks again), never a page that reads "the beginning". Rows already held stay readable.
+   * `ready`: a daemon that has just started has no tail of any ferret YET; until it resolves nobody is told an object is gone.
    */
-  readonly host?: { down(): boolean; onDown(listener: () => void): () => void };
+  readonly host?: {
+    down(): boolean;
+    onDown(listener: () => void): () => void;
+    readonly ready?: (() => Promise<void>) | undefined;
+  };
 }
 
 /** A tail that holds nothing yet. No record has epoch 0, so the first one to arrive makes a follower take a fresh page. */
@@ -48,6 +53,10 @@ export function conversationSource(deps: ConversationSourceDeps): SyncSource {
 
   return {
     kind: CONVERSATION_SYNC_KIND,
+    // Read at each use: a source whose host has no standing yet answers at once.
+    get ready() {
+      return deps.host?.ready;
+    },
     allows: (id, request) => deps.mayRead(ferretOf(id), request) && tailOf(id) !== undefined,
     head: id => {
       const tail = tailOf(id);

@@ -43,6 +43,7 @@ function world(asking: 'stamp' | 'tail-file' | 'both' = 'stamp') {
       },
       lifecycle: { onStop: stop => void stops.push(stop) } as TailsDeps['kernel']['lifecycle'],
     },
+    loaded: async () => undefined,
     registry: {
       list: () => ferrets as never,
       get: id => ferrets.find(ferret => ferret.id === id) as never,
