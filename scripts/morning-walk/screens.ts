@@ -7295,15 +7295,20 @@ async function s65(rig: Rig, w: World): Promise<void> {
         await p.page.setViewportSize({ width, height: 844 }).catch(() => undefined);
         await go(p, m, 'agenda', 4500);
         await dismissNotNow(p);
-        await p.page
-          .getByText(/^Updates/u)
-          .first()
-          .click({ timeout: 3000 })
-          .catch(() => undefined);
-        await sleep(1000);
+        // open the notice ON ITS OWN PAGE the way the D7 step did: the plain list, then a press on the row
         const hrow = p.page.getByText(/Nothing to do: the infrastructure/u).first();
+        if ((await hrow.count().catch(() => 0)) === 0)
+          await p.page
+            .getByText(/^Updates/u)
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+        await sleep(800);
         await hrow.click({ timeout: 4000 }).catch(() => undefined);
         await sleep(3000);
+        api.seen(
+          `[${String(width)}] after the press, the address: ${p.page.url().replace(m.daemonId, '<d>')}; page text: ${flat(await bodyText(p)).slice(0, 260)}`,
+        );
         const hh = p.page
           .locator('h1, h2')
           .filter({ hasText: /Nothing to do: the infrastructure/u })
