@@ -42,21 +42,26 @@ export function endedWhy(row: Pick<LoginNoticeRow, 'waiting'>): string {
     : head;
 }
 
-/** The details, one point per line: why it ended, and what happens to the ferrets waiting. */
+/**
+ * What the ferrets waiting for a login need after it works again: nothing starts them, the person does, from their chat. A
+ * stopped one goes on with the button only (its message box is shut); a running one with either, and may show no button.
+ */
+const GO_ON = 'Then open the chat of each ferret waiting for it and press Go on, or send it a message.';
+
+/** The details, one point per line: why it ended, and what the ferrets waiting need. */
 export function endedContext(row: Pick<LoginNoticeRow, 'id' | 'label'>, reason: LoginEndedReason): string {
-  return [whole(row), REASON[reason], 'Ferrets waiting for it carry on by themselves once it works again.'].join('\n');
+  return [whole(row), REASON[reason], GO_ON].join('\n');
 }
 
-export const ENDED_HOW_TO_RESOLVE =
-  'Sign it in again from Settings › Logins. Ferrets waiting for it carry on by themselves.';
+export const ENDED_HOW_TO_RESOLVE = `Sign it in again from Settings › Logins, or from a chat that waits for it. ${GO_ON}`;
 
-/** What the item says as it closes: "claude-4 is signed in again", with how many ferrets carry on. */
-export function restoredWords(row: Pick<LoginNoticeRow, 'id' | 'label'>, resumed: number | undefined): LoginWords {
+/** What the item says as it closes: "claude-4 is signed in again", with how many ferrets were waiting and wait for a word. */
+export function restoredWords(row: Pick<LoginNoticeRow, 'id' | 'label'>, waited: number | undefined): LoginWords {
   return {
     subject: `${name(row, 28)} is signed in again`,
     why:
-      resumed !== undefined && resumed > 0
-        ? `Nothing to do. ${ferrets(resumed)} ${resumed === 1 ? 'carries' : 'carry'} on.`
+      waited !== undefined && waited > 0
+        ? `${ferrets(waited)} waited for it. Open ${waited === 1 ? 'its chat' : 'their chats'} and press Go on, or send a message.`
         : 'Nothing to do. It works again.',
     context: whole(row),
   };

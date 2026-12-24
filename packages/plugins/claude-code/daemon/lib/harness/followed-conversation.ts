@@ -8,7 +8,8 @@
  *   {"type":"derived-from","v":1,"sessionId":"<new>","sessions":[{"type":"claude_code_session","id":"<earlier>","via":"<how>"}, …]}
  *
  * oldest first: `/clear` (via `clear`), Copy and continue at "This session belongs to another account" (via `branch`; a later
- * record adds `fork`, and `compact` entries repeat an id) and `/fork` (via `background`: it runs OUTSIDE the pane, so it is
+ * record adds `fork`, and `compact` and `resume` entries repeat an id: a conversation that was compacted, or that a relaunch
+ * resumed, names itself so) and `/fork` (via `background`: it runs OUTSIDE the pane, so it is
  * never this ferret's own conversation). The proof is that LINEAGE: the file says it is the reported conversation, the
  * conversation Ferrets holds is in the list, and every step from there to the end is one this ferret itself takes. The held id
  * may stand earlier in the list, so a `/clear` missed while the daemon was down is caught up.
@@ -16,7 +17,8 @@
  * An older Claude writes no such record: its Copy and continue marks every carried record `forkedFrom: {sessionId}`, and that
  * naming the held conversation is the proof. Nothing proves a `/clear` on such a Claude (a new file with no mark at all), so
  * it is not followed. Everything else is "no": a mark naming ANOTHER conversation, a record of another `sessionId`, a line
- * that does not parse, an odd shape. A `/resume` onto an older conversation inside Claude matches neither and is not followed.
+ * that does not parse, an odd shape. A `/resume` BACK onto an earlier conversation of the ferret matches neither; the part then
+ * asks this same judgment the other way round (the held conversation's file, and whether it came from the reported one).
  */
 
 /** Why a file was not taken: one plain sentence, journalled once per id. */
@@ -31,12 +33,18 @@ export type FollowJudgement =
       readonly why: string;
       /** Nothing in the window says where the file came from YET: Claude may not have written its lineage line, so look again. */
       readonly pending?: true;
+      /** The file is in good shape and only does not name the held conversation: it may be an EARLIER one (the way back). */
+      readonly unnamed?: true;
     };
 
 const no = (why: string): FollowJudgement => ({ proved: false, why });
+const unnamed = (why: string): FollowJudgement => ({ proved: false, why, unnamed: true });
 
-/** The steps a ferret takes itself. `background` (a `/fork` outside its pane), anything unknown or an odd entry is no. */
-const OWN_STEPS: ReadonlySet<string> = new Set(['clear', 'branch', 'fork', 'compact']);
+/**
+ * The steps a ferret takes itself. `background` (a `/fork` outside its pane), anything unknown or an odd entry is no. `resume`
+ * proves nothing alone: a `/resume` onto another conversation is refused because the held one is not in that file's list.
+ */
+const OWN_STEPS: ReadonlySet<string> = new Set(['clear', 'branch', 'fork', 'compact', 'resume']);
 
 /** The records of a window's complete lines. `undefined`: a complete line that is not a JSON object (any doubt is a no). */
 export function windowRecords(bytes: Uint8Array): readonly Record<string, unknown>[] | undefined {
@@ -72,17 +80,20 @@ function judgeLineage(record: Record<string, unknown>, reported: string, bound: 
   const { v, sessionId, sessions } = record;
   if (v !== 1 || sessionId !== reported || !Array.isArray(sessions))
     return no('the file’s derived-from record is not one this ferret can read');
-  const steps: { readonly id: unknown; readonly via: unknown }[] = [];
+  const steps: { readonly id: string; readonly via: string }[] = [];
   for (const entry of sessions as unknown[]) {
-    if (typeof entry !== 'object' || entry === null)
+    const { type, id, via } = (entry ?? {}) as { type?: unknown; id?: unknown; via?: unknown };
+    if (type !== 'claude_code_session' || typeof id !== 'string' || id === '' || typeof via !== 'string' || via === '')
       return no('the file’s derived-from record has an entry that cannot be read');
-    const { id, via } = entry as { id?: unknown; via?: unknown };
     steps.push({ id, via });
   }
   const from = steps.findIndex(step => step.id === bound);
-  if (from < 0) return no('the file was not derived from this ferret’s conversation');
+  if (from < 0) {
+    const why = 'the file was not derived from this ferret’s conversation';
+    return steps.length > 0 ? unnamed(why) : no(why);
+  }
   const taken = steps.slice(from);
-  if (!taken.every(step => typeof step.via === 'string' && OWN_STEPS.has(step.via)))
+  if (!taken.every(step => OWN_STEPS.has(step.via)))
     return no(
       'the file was made by a step this ferret does not take itself (a background copy, or one Ferretry does not know)',
     );
@@ -107,14 +118,19 @@ export function judgeFollowed(input: {
   const derived = records.find(record => record.type === 'derived-from');
   if (derived !== undefined) return judgeLineage(derived, reported, bound);
   let namesBound = false;
+  let namesOther = false;
   for (const record of records) {
     const from = forkedFromOf(record);
     if (from === undefined) return no('a record of the file carries a mark that cannot be read');
     if (from === bound) namesBound = true;
-    else if (from !== null) return no('the file was carried from a conversation that is not this ferret’s');
+    else if (from !== null) namesOther = true;
+  }
+  if (namesOther) {
+    const why = 'the file was carried from a conversation that is not this ferret’s';
+    return namesBound ? no(why) : unnamed(why);
   }
   if (namesBound) return { proved: true, cleared: false };
   // Here no record carries a mark (one that names another conversation was refused above): complete records and no lineage line and no mark at all, so the file is still being started (the lineage line may come after
   // the first records), or an older Claude's /clear, which never says. The retry looks again; ten seconds later it is "no".
-  return { proved: false, why: 'the file does not say where it came from yet', pending: true };
+  return { proved: false, why: 'the file does not say where it came from yet', pending: true, unnamed: true };
 }

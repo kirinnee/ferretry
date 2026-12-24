@@ -60,7 +60,7 @@ describe('the GitHub stable release read', () => {
     const only4 = answering(() => Response.json([entry('v4.297.4')]));
     should(await source(only4.port, '5.0.0').latest()).deepEqual({
       kind: 'failed',
-      reason: "GitHub's 20 newest releases hold none of version 5",
+      reason: 'No 5.x release found yet. This looks like a test build.',
     });
   });
 
@@ -178,17 +178,25 @@ describe('the preview channel read', () => {
     should((await preview(port).latest()).kind).equal('ok');
   });
 
-  it('says so when the list names nothing of this major', async () => {
+  it('says "no 5.x release found yet" when the list holds releases, none of this major', async () => {
     const { port } = answering(() => Response.json([list[0]]));
     should(await preview(port).latest()).deepEqual({
       kind: 'failed',
-      reason: 'GitHub did not name a published release',
+      reason: 'No 5.x release found yet. This looks like a test build.',
     });
+  });
+
+  it('keeps the old words for garbage, an empty list and drafts only', async () => {
+    for (const body of [[], [{ nonsense: true }], [{ ...list[0], draft: true }], 'nope'])
+      should(await preview(answering(() => Response.json(body)).port).latest()).deepEqual({
+        kind: 'failed',
+        reason: 'GitHub did not name a published release',
+      });
   });
 });
 
 describe('a list with nothing of the running major', () => {
-  const NONE_OF_5 = "GitHub's 20 newest releases hold none of version 5";
+  const NONE_OF_5 = 'No 5.x release found yet. This looks like a test build.';
 
   it('is a failed check with a true reason, so the check time and the last good answer stay', async () => {
     const in4and6 = [entry('v6.1.0'), entry('v4.297.4'), entry('v4.297.3')];

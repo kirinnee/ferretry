@@ -17,6 +17,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  type HomeEntry,
+  type HomeProbe,
+  OLDER_HOME_REMEDY,
+  OLDER_HOME_REMEDY_BY_INSTALLER,
+  decideHome,
+  scanHomeEntries,
+} from '../../../packages/core/kernel/contract/home.ts';
 
 const SCRIPT = join(import.meta.dir, '..', 'install.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
@@ -44,6 +52,8 @@ const REAL_TOOLS = [
   'chmod',
   'true',
   'sha256sum',
+  'find',
+  'wc',
   'shasum',
 ];
 
@@ -69,7 +79,7 @@ const writeExecutable = (path: string, body: string): void => {
 interface Case {
   readonly os?: 'Linux' | 'Darwin';
   readonly arch?: 'x86_64' | 'arm64';
-  /** Stub programs on PATH, by name; tmux and git are present unless set to `null`. */
+  /** Stub programs on PATH, by name; tmux and git (and the real curl) are present unless set to `null`. */
   readonly stubs?: Record<string, string | null>;
   readonly env?: Record<string, string>;
   /** Tags the fake release host serves (each with its own archive and checksums); `v5-preview` also gets a `preview.txt`. */
@@ -93,6 +103,8 @@ interface Case {
   readonly realPty?: boolean;
   /** Files that already exist in HOME before the run, by name. */
   readonly homeFiles?: Record<string, string>;
+  /** Makes the user's home look as a case needs (called with HOME, after `homeFiles`): the folder of an older Ferretry, say. */
+  readonly prepareHome?: (home: string) => void;
   /** Feed the script on stdin, the way `curl … | sh` does, optionally cut off after this many characters. */
   readonly pipe?: { readonly cutAt?: number };
 }
@@ -115,7 +127,7 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   mkdirSync(tools, { recursive: true });
   writeFileSync(log, '');
   for (const name of REAL_TOOLS) {
-    const real = Bun.which(name);
+    const real = spec.stubs?.[name] === null ? undefined : Bun.which(name);
     if (real) symlinkSync(real, join(tools, name));
   }
   const os = spec.os ?? 'Linux';
@@ -130,9 +142,12 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   const archiveName = `fy_${os.toLowerCase()}_${arch === 'x86_64' ? 'amd64' : 'arm64'}.tar.gz`;
   const contents = join(root, 'contents');
   mkdirSync(contents);
+  // The installer asks the archive's own fy for its version before it copies anything ("latest" is 5 or newer only once it says
+  // so): that question is not one of the calls a case counts, so a stub that does not answer it itself answers it first.
+  const fyBody = spec.fy ?? 'echo "$* | FY_DAEMON_BIN=${FY_DAEMON_BIN:-} | PATH=${PATH%%:*}" >>"$LOG"; exit 0';
   writeExecutable(
     join(contents, 'fy'),
-    spec.fy ?? 'echo "$* | FY_DAEMON_BIN=${FY_DAEMON_BIN:-} | PATH=${PATH%%:*}" >>"$LOG"; exit 0',
+    fyBody.includes('--version') ? fyBody : `[ "\${1:-}" = --version ] && { echo "fy 5.0.0"; exit 0; }\n${fyBody}`,
   );
   writeExecutable(join(contents, 'fyd'), 'exit 0');
   const downloads = join(root, 'releases');
@@ -157,6 +172,7 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   for (const [name, body] of Object.entries(spec.homeFiles ?? {})) writeFileSync(join(home, name), body);
+  spec.prepareHome?.(home);
   const ttyFile = join(root, 'tty');
   if (spec.answers !== undefined) writeFileSync(ttyFile, spec.answers);
   const command = spec.realPty
@@ -700,6 +716,75 @@ describe('install.sh installs a missing tmux and git after one question', () => 
   });
 });
 
+describe('install.sh on a computer without curl (an Ubuntu desktop, reached with wget)', () => {
+  /** apt-get that puts the real curl on PATH when it is asked for, and stub tmux and git, like the real package would. */
+  const aptGet = [
+    'echo "apt-get $*" >>"$LOG"',
+    'case "$*" in install*curl*) ln -s "$REAL_CURL" "${0%/*}/curl" ;; esac',
+    `case "$*" in install*tmux*) for t in tmux git; do printf '#!/bin/sh\\nexit 0\\n' >"\${0%/*}/$t"; chmod +x "\${0%/*}/$t"; done ;; esac`,
+  ].join('\n');
+  const tools = {
+    curl: null,
+    'apt-get': aptGet,
+    ln: `exec ${Bun.which('ln') ?? '/bin/ln'} "$@"`,
+    sudo: SUDO,
+    id: USER_ID,
+  };
+  const env = { REAL_CURL: Bun.which('curl') ?? '/usr/bin/curl' };
+
+  test('curl, git and tmux missing: one question names all three, one install, and the download then works', async () => {
+    const result = await run({ stubs: { ...tools, tmux: null, git: null }, env, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('curl is missing. This installer downloads fy with it.');
+    expect(result.out).toContain('Install curl, git and tmux now? [Y/n]');
+    expect(result.calls.filter(call => call.startsWith('apt-get'))).toEqual([
+      'apt-get update',
+      'apt-get install -y curl git tmux',
+    ]);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('only curl missing: the question and the install name only curl', async () => {
+    const result = await run({ stubs: tools, env, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('Install curl now? [Y/n]');
+    expect(result.calls).toContain('apt-get install -y curl');
+  });
+
+  test('curl and one more missing reads as two names', async () => {
+    const result = await run({ stubs: { ...tools, tmux: null }, env, answers: 'y\n' });
+    expect(result.out).toContain('Install curl and tmux now? [Y/n]');
+  });
+
+  test('no: the curl line is printed, nothing is downloaded, and skipping the check is not offered', async () => {
+    const result = await run({ stubs: { ...tools, tmux: null }, env, answers: 'n\n' });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('sudo apt install curl');
+    expect(result.err).toContain('Then run this installer again.');
+    expect(result.err).not.toContain('FY_INSTALL_SKIP_PREFLIGHT');
+    expect(result.out).not.toContain('downloading');
+  });
+
+  test('an account that may not install programs gets one line for the administrator, with curl in it', async () => {
+    const result = await run({
+      stubs: { ...tools, tmux: null, git: null, sudo: SUDO_REFUSES },
+      env,
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('apt-get update && apt-get install -y curl git tmux');
+    expect(result.err).not.toContain('FY_INSTALL_SKIP_PREFLIGHT');
+  });
+
+  test('FY_INSTALL_SKIP_PREFLIGHT=1 still says that curl is missing, before any download', async () => {
+    const result = await run({ stubs: tools, env: { ...env, FY_INSTALL_SKIP_PREFLIGHT: '1' } });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('curl is missing. This installer downloads fy with it.');
+    expect(result.err).toContain('sudo apt install curl');
+    expect(result.out).not.toContain('downloading');
+  });
+});
+
 describe('install.sh on a Mac', () => {
   const mac = { os: 'Darwin', arch: 'arm64' } as const;
   const shim = { FY_INSTALL_MAC_GIT_SHIM: '__TOOLS__/git' };
@@ -1115,5 +1200,298 @@ describe('install.sh for an account that cannot use sudo', () => {
     expect(result.code).toBe(1);
     expect(result.err).not.toContain('This account may not install programs.');
     expect(result.err).toContain('that command failed');
+  });
+});
+
+// ---- Ferretry 5 over a home of an older Ferretry ----------------------------------------------------------------
+
+/** The made-up homes both the kernel and the installer are asked about. `write` makes one under `home`. */
+const HOMES: Record<string, (home: string) => void> = {
+  'version 4 (layout-version, no home.json)': home => {
+    mkdirSync(join(home, 'logs'), { recursive: true });
+    writeFileSync(join(home, 'layout-version'), '2\n');
+    writeFileSync(join(home, 'logs', 'fyd.log'), 'fyd 4.297.4 ready\n');
+  },
+  'what a living version 4 writes into a NEW folder': home => {
+    mkdirSync(join(home, 'state', 'board'), { recursive: true });
+    writeFileSync(join(home, 'health-events.jsonl'), '{}\n');
+    writeFileSync(join(home, 'monitor.json'), '{}\n');
+    writeFileSync(join(home, 'state', 'board', 'sweep.json'), '{}\n');
+  },
+  'a Ferretry 5 home': home => {
+    writeFileSync(join(home, 'home.json'), '{"format":1,"createdBy":"t","createdAt":"2026-12-24T00:00:00.000Z"}');
+    writeFileSync(join(home, 'layout-version'), 'whatever\n');
+  },
+  'an empty folder': () => {},
+  'a killed first boot (only our folders and lock)': home => {
+    for (const folder of ['config', 'state', 'state/kernel', 'run', 'logs'])
+      mkdirSync(join(home, folder), { recursive: true });
+    writeFileSync(join(home, 'run', 'daemon.lock'), '');
+    writeFileSync(join(home, 'home.json.abc_123.tmp'), '{"format":1');
+  },
+  // The kernel's HOME_JSON_TEMP is home.json.<one or more of A-Za-z0-9_->.tmp: nothing else, and not an empty middle.
+  'a temp name with a dot in the middle (home.json.alice.backup.tmp)': home => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'home.json.alice.backup.tmp'), '{}');
+  },
+  'a temp name with an empty middle (home.json..tmp)': home => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'home.json..tmp'), '{}');
+  },
+  'a killed first boot plus one stranger file': home => {
+    mkdirSync(join(home, 'config'), { recursive: true });
+    writeFileSync(join(home, 'config', 'notes.txt'), 'mine');
+  },
+};
+
+/** The kernel's own answer for a folder: the same scan and `decideHome` the daemon uses. */
+async function kernelRefuses(folder: string): Promise<boolean> {
+  const { existsSync, lstatSync, readdirSync } = await import('node:fs');
+  if (!existsSync(folder)) return false;
+  const top = readdirSync(folder);
+  const homeJson = join(folder, 'home.json');
+  const probe: HomeProbe = existsSync(homeJson)
+    ? { kind: 'home-json', text: readFileSync(homeJson, 'utf8') }
+    : top.length === 0
+      ? { kind: 'empty' }
+      : {
+          kind: 'no-home-json',
+          entries: await scanHomeEntries(
+            {
+              lstat: async path => {
+                try {
+                  const info = lstatSync(path);
+                  return {
+                    kind: info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'link',
+                    size: info.size,
+                  } as {
+                    kind: HomeEntry['kind'];
+                    size: number;
+                  };
+                } catch {
+                  return undefined;
+                }
+              },
+              list: async path => readdirSync(path),
+            },
+            folder,
+            top,
+          ),
+        };
+  return decideHome(folder, probe).kind === 'refuse';
+}
+
+describe('install.sh meets the home of an older Ferretry before it copies anything', () => {
+  const five = { releases: [['v5.0.0', true]] as const, env: { VERSION: 'v5.0.0' } };
+
+  for (const [name, write] of Object.entries(HOMES)) {
+    test(`agrees with the kernel's decideHome on: ${name}`, async () => {
+      let folder = '';
+      const result = await run({
+        ...five,
+        prepareHome: home => {
+          folder = join(home, '.ferretry');
+          mkdirSync(folder, { recursive: true });
+          write(folder);
+        },
+      });
+      const refuses = await kernelRefuses(folder);
+      // Only the "not empty, no home.json" refusal is the installer's; a broken home.json is the daemon's own sentence.
+      const hasHomeJson = existsSync(join(folder, 'home.json'));
+      const installerRefused =
+        result.code === 1 && result.err.includes('Nothing of Ferretry was installed or changed.');
+      expect(installerRefused).toBe(refuses && !hasHomeJson);
+      if (installerRefused) {
+        expect(result.err).toContain(OLDER_HOME_REMEDY_BY_INSTALLER.installLine);
+        expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+        expect(existsSync(join(result.binDir, 'fyd'))).toBe(false);
+        expect(result.calls).toEqual([]);
+      } else {
+        expect(result.code).toBe(0);
+        expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+      }
+    });
+  }
+
+  test('a missing home is a machine without Ferretry: installs as today', async () => {
+    const result = await run(five);
+    expect(result.code).toBe(0);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('FY_HOME elsewhere is looked at instead of ~/.ferretry: a version 4 home there stops it, one only at ~/.ferretry does not', async () => {
+    const v4 = HOMES['version 4 (layout-version, no home.json)'];
+    const there = await run({
+      ...five,
+      prepareHome: home => {
+        mkdirSync(join(home, 'elsewhere'), { recursive: true });
+        v4?.(join(home, 'elsewhere'));
+      },
+      env: { VERSION: 'v5.0.0', FY_HOME: '__TOOLS__/../home/elsewhere' },
+    });
+    expect(there.code).toBe(1);
+    expect(there.err).toContain('Nothing of Ferretry was installed or changed.');
+    const notThere = await run({
+      ...five,
+      prepareHome: home => v4?.(join(home, '.ferretry')),
+      env: { VERSION: 'v5.0.0', FY_HOME: '__TOOLS__/../home/elsewhere' },
+    });
+    expect(notThere.code).toBe(0);
+  });
+
+  describe('FY_HOME elsewhere while the fy already installed is a 4.x', () => {
+    const v4 = HOMES['version 4 (layout-version, no home.json)'];
+    /** A 4.x fy already in BIN_DIR, and ~/.ferretry holding `kind` of home. */
+    const withInstalledFour =
+      (mine: ((home: string) => void) | undefined, version = '4.297.4') =>
+      (home: string) => {
+        mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+        writeExecutable(join(home, '.local', 'bin', 'fy'), `echo "fy ${version}"`);
+        mine?.(join(home, '.ferretry'));
+        mkdirSync(join(home, 'elsewhere'), { recursive: true });
+      };
+    const env = { VERSION: 'v5.0.0', FY_HOME: '__TOOLS__/../home/elsewhere' };
+
+    test('~/.ferretry is version 4 and the fy there is a 4.x: stopped, nothing replaced', async () => {
+      const result = await run({ ...five, env, prepareHome: withInstalledFour(v4) });
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('Nothing of Ferretry was installed or changed.');
+      // "point FY_HOME elsewhere" is a circle here (the person just did): the way out is another BIN_DIR.
+      expect(result.err).toContain("This would replace Ferretry 4's own programs in");
+      expect(result.err).toContain('set BIN_DIR to another folder to have both.');
+      expect(readFileSync(join(result.binDir, 'fy'), 'utf8')).toContain('fy 4.297.4');
+    });
+
+    test('the person moved ~/.ferretry aside although fy is still a 4.x: goes through', async () => {
+      const result = await run({ ...five, env, prepareHome: withInstalledFour(undefined) });
+      expect(result.code).toBe(0);
+      expect(readFileSync(join(result.binDir, 'fy'), 'utf8')).not.toContain('fy 4.297.4');
+    });
+
+    test('~/.ferretry is version 4 but the fy there is already a 5.x: as today, goes through', async () => {
+      const result = await run({ ...five, env, prepareHome: withInstalledFour(v4, '5.0.0') });
+      expect(result.code).toBe(0);
+    });
+
+    test('~/.ferretry is version 4 and the fy there cannot say its version: treated as version 4, stopped', async () => {
+      const result = await run({
+        ...five,
+        env,
+        prepareHome: home => {
+          mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+          writeExecutable(join(home, '.local', 'bin', 'fy'), 'exit 0');
+          v4?.(join(home, '.ferretry'));
+          mkdirSync(join(home, 'elsewhere'), { recursive: true });
+        },
+      });
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('set BIN_DIR to another folder to have both.');
+    });
+
+    test('~/.ferretry is version 4 and there is no fy at all: as today, goes through', async () => {
+      const result = await run({
+        ...five,
+        env,
+        prepareHome: home => {
+          v4?.(join(home, '.ferretry'));
+          mkdirSync(join(home, 'elsewhere'), { recursive: true });
+        },
+      });
+      expect(result.code).toBe(0);
+    });
+  });
+
+  test('installing a version 4 (VERSION=v4.297.4) is never stopped by a version 4 home', async () => {
+    const result = await run({
+      releases: [['v4.297.4', true]],
+      env: { VERSION: 'v4.297.4' },
+      prepareHome: home => HOMES['version 4 (layout-version, no home.json)']?.(join(home, '.ferretry')),
+    });
+    expect(result.code).toBe(0);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('"latest" is judged by what it turns out to be, before any file is copied: 5 stops, 4 goes on', async () => {
+    const olderHome = (home: string) => HOMES['version 4 (layout-version, no home.json)']?.(join(home, '.ferretry'));
+    const asFive = await run({
+      fy: 'case "$1" in --version) echo "fy 5.0.0" ;; *) exit 0 ;; esac',
+      prepareHome: olderHome,
+    });
+    expect(asFive.code).toBe(1);
+    expect(asFive.err).toContain(OLDER_HOME_REMEDY_BY_INSTALLER.installLine);
+    expect(existsSync(join(asFive.binDir, 'fy'))).toBe(false);
+    const asFour = await run({
+      fy: 'case "$1" in --version) echo "fy 4.297.4" ;; *) exit 0 ;; esac',
+      prepareHome: olderHome,
+    });
+    expect(asFour.code).toBe(0);
+    expect(existsSync(join(asFour.binDir, 'fy'))).toBe(true);
+    // Turned round: an archive whose fy gives NO answer to --version (cannot run, says nothing) does not skip the look.
+    const noAnswer = await run({
+      fy: 'case "$1" in --version) exit 0 ;; *) exit 0 ;; esac',
+      prepareHome: olderHome,
+    });
+    expect(noAnswer.code).toBe(1);
+    expect(noAnswer.err).toContain(OLDER_HOME_REMEDY_BY_INSTALLER.installLine);
+    expect(existsSync(join(noAnswer.binDir, 'fy'))).toBe(false);
+    // ...but a machine WITHOUT an older home is never stopped by it.
+    const noAnswerClean = await run({ fy: 'case "$1" in --version) exit 0 ;; *) exit 0 ;; esac' });
+    expect(noAnswerClean.code).toBe(0);
+  });
+});
+
+describe('the installer last step does not lead in a circle', () => {
+  const five = { releases: [['v5.0.0', true]] as const, env: { VERSION: 'v5.0.0' } };
+  const v4 = HOMES['version 4 (layout-version, no home.json)'];
+  const fourFyInBin = (home: string) => {
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+    writeExecutable(join(home, '.local', 'bin', 'fy'), 'echo "fy 4.297.4"');
+  };
+
+  test('it says "run this install line again" (Ferretry 5 is not in place yet, so fy is still 4), and no other last step', async () => {
+    const result = await run({
+      ...five,
+      prepareHome: home => {
+        fourFyInBin(home);
+        v4?.(join(home, '.ferretry'));
+      },
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('then run this install line again, and Ferretry starts empty.');
+    expect(result.err).not.toContain('then `fy daemon install`');
+    expect(
+      OLDER_HOME_REMEDY_BY_INSTALLER.installLine.replace('run this install line again', '`fy daemon install`'),
+    ).toBe(OLDER_HOME_REMEDY);
+  });
+
+  test('WALKED: refused; the folder moved aside; the SAME line again with the 4 fy still in BIN_DIR installs 5 and starts it', async () => {
+    const refused = await run({
+      ...five,
+      prepareHome: home => {
+        fourFyInBin(home);
+        v4?.(join(home, '.ferretry'));
+      },
+    });
+    expect(refused.code).toBe(1);
+    expect(readFileSync(join(refused.binDir, 'fy'), 'utf8')).toContain('fy 4.297.4');
+    // The person's step: move ~/.ferretry aside (here: it is simply not there), then the same line.
+    const again = await run({ ...five, prepareHome: fourFyInBin });
+    expect(again.code).toBe(0);
+    expect(again.err).not.toContain('Nothing of Ferretry was installed or changed.');
+    expect(readFileSync(join(again.binDir, 'fy'), 'utf8')).not.toContain('fy 4.297.4');
+    expect(again.calls[0]?.startsWith('daemon install |')).toBe(true);
+  });
+});
+
+describe('the cask block says the Homebrew last step', () => {
+  const yaml = readFileSync(join(import.meta.dir, '..', '..', '..', '.goreleaser.yaml'), 'utf8');
+  const raised =
+    /raise "#\{home\} is not empty and has no home\.json, so Ferretry will not use or change it\. (.*?) Nothing of Ferretry was installed or changed\."/u.exec(
+      yaml,
+    )?.[1];
+
+  test('its sentence is the Homebrew one of the kernel, word for word, and does not offer FY_HOME (Homebrew never sees it)', () => {
+    expect(raised).toBe(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew);
+    expect(raised).not.toContain('FY_HOME');
   });
 });

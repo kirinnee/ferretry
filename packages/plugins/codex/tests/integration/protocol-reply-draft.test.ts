@@ -229,7 +229,7 @@ test.each(['stop', 'credential'] as const)(
       expect(proxy.proxies).toHaveLength(1);
       box.live(true);
       await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
-      expect(box.commands.at(-1)?.command).not.toContain('--remote');
+      expect(box.texts.at(-1)).not.toContain('--remote');
       expect(await harness.replyDraft!(spec.ferret, signal)).toBeUndefined();
       expect(proxy.proxies).toHaveLength(1);
       expect(server.resumed).toHaveLength(1);
@@ -287,7 +287,7 @@ test.each(['stop', 'credential'] as const)(
       expect(await harness.replyDraft!(spec.ferret, signal)).toBeUndefined();
       expect(proxy.proxies).toHaveLength(0);
       await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
-      expect(box.commands.at(-1)?.command).not.toContain('--remote');
+      expect(box.texts.at(-1)).not.toContain('--remote');
       expect(await harness.replyDraft!(spec.ferret, signal)).toBeUndefined();
       expect(proxy.proxies).toHaveLength(0);
     } finally {

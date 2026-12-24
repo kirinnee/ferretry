@@ -49,7 +49,8 @@ fi
 sid=""
 prev=""
 for arg in "$@"; do
-  [ "${prev}" = "--session-id" ] && sid="${arg}"
+  # A resumed conversation goes on in its own file, as the real CLI does.
+  { [ "${prev}" = "--session-id" ] || [ "${prev}" = "--resume" ]; } && sid="${arg}"
   prev="${arg}"
 done
 [ -n "${sid}" ] || sid="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || date +%s)"
