@@ -7471,6 +7471,99 @@ async function s67(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S68 TRAIN E 4593: a topic with two pages and a data page: the 'Pages' tab at 390 (a table and a chart), and 1280 ──
+async function s68(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S68',
+    'TRAIN E 4593: a topic with a Status page and a data page (table + chart views): the Pages tab at 390, the data page, and 1280',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const body = [
+        '| Build | Go | Rust | Stage |',
+        '| --- | --: | --- | --- |',
+        '| alpha | 9.4 | 7 | done |',
+        '| beta | 8 | 6.5 | doing |',
+        '| gamma | 7.25 | 5 | todo |',
+        '',
+        '```views',
+        '- id: speed',
+        '  as: chart',
+        '  title: Speed',
+        '  columns: [Go, Rust]',
+        '  unit: ms',
+        '- id: by-stage',
+        '  as: board',
+        '  title: By stage',
+        '  by: Stage',
+        '```',
+        '',
+      ].join('\n');
+      const doc = {
+        title: 'Walk speed topic',
+        premise: 'made up for the walk: how fast the made-up builds are',
+        context: 'nothing real, made-up numbers',
+        tabs: [
+          { id: 'status', title: 'Status', type: 'status', body: 'Building the **page**. Nothing real.' },
+          { id: 'speed-data', title: 'Speed data', type: 'data', body },
+        ],
+      };
+      const file = join(dir, '..', 'walk-topic.json');
+      writeFileSync(file, JSON.stringify(doc));
+      const r = await rig.fy(m, ['topic', 'new', '--file', file]);
+      rig.log(`topic new: exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 200)}`);
+      await sleep(5000);
+      for (const p of [w.phone, w.desk]) {
+        const wd = p.tag.includes('1280') ? '1280' : '390';
+        const shot = async (name: string): Promise<void> => {
+          const f = join(dir, `${sha}-E-${name}-${wd}.jpg`);
+          await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+          rig.log(`picture ${f}`);
+          api.picture(f);
+        };
+        await go(p, m, 'agenda?place=topics', 4500);
+        await dismissNotNow(p);
+        const row = p.page.getByText(/Walk speed topic/u).first();
+        if ((await row.count().catch(() => 0)) === 0) {
+          api.notSeen(
+            `[${p.tag}] the topic was not on the Topics list (topic new said: ${flat(r.out + r.err).slice(0, 160)})`,
+          );
+          continue;
+        }
+        await row.click({ timeout: 4000 }).catch(() => undefined);
+        await sleep(3000);
+        api.seen(`[${p.tag}] the topic page: ${flat(await bodyText(p)).slice(0, 300)}`);
+        await shot('topic-first');
+        const pages = p.page.getByRole('tab', { name: /^Pages/u }).first();
+        const pagesBtn = (await pages.count().catch(() => 0)) > 0 ? pages : p.page.getByText(/^Pages$/u).first();
+        if ((await pagesBtn.count().catch(() => 0)) > 0) {
+          await pagesBtn.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(1500);
+          api.seen(`[${p.tag}] the Pages tab: ${flat(await bodyText(p)).slice(0, 300)}`);
+          await shot('topic-pages-tab');
+        } else api.seen(`[${p.tag}] no 'Pages' tab (at 1280 the pages are tabs in the row)`);
+        const data = p.page.getByText(/^Speed data$/u).first();
+        if ((await data.count().catch(() => 0)) > 0) {
+          await data.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2500);
+          api.seen(`[${p.tag}] the data page: ${flat(await bodyText(p)).slice(0, 420)}`);
+          await shot('topic-data-page');
+          const chart = p.page.getByRole('button', { name: /^Speed/u }).first();
+          if ((await chart.count().catch(() => 0)) > 0) {
+            await chart.click({ timeout: 3000 }).catch(() => undefined);
+            await sleep(1500);
+            api.seen(`[${p.tag}] the chart view: ${flat(await bodyText(p)).slice(0, 300)}`);
+            await shot('topic-data-chart');
+          }
+        } else api.notSeen(`[${p.tag}] no 'Speed data' page to open`);
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -7518,6 +7611,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S65')) await s65(rig, w);
     if (only?.includes('S66')) await s66(rig, w);
     if (only?.includes('S67')) await s67(rig, w);
+    if (only?.includes('S68')) await s68(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7566,6 +7660,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S65')) await s65(rig, w);
     if (only?.includes('S66')) await s66(rig, w);
     if (only?.includes('S67')) await s67(rig, w);
+    if (only?.includes('S68')) await s68(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
