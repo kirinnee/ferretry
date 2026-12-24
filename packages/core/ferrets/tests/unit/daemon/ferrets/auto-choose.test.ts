@@ -18,6 +18,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
@@ -29,7 +30,7 @@ import { NO_ASKS } from '../../../support/no-asks.ts';
 type Chooser = (input: StartChooseInput) => Promise<StartChoice>;
 
 /** Runtimes: `rt-a` and `rt-b` start; `rt-down` is a runtime the machine cannot start now. */
-const resolve = async (runtime: string): Promise<RuntimeStartResolution> =>
+const resolve = async (runtime: string, ..._rest: unknown[]): Promise<RuntimeStartResolution> =>
   runtime === 'rt-down'
     ? { ok: false, sentence: `runtime ${runtime} cannot start now: its login needs signing in` }
     : { ok: true, harness: 'claude-code', login: runtime === 'rt-a' ? 'login-a' : 'login-b' };
@@ -113,6 +114,7 @@ function fixture(chooseStart: Chooser | undefined, after?: (delayMs: number, fir
     asks: NO_ASKS,
   };
   return {
+    ports,
     registry,
     harness,
     decided,
@@ -274,5 +276,85 @@ describe('a start that asked Ferretry to choose', () => {
     expect(f.registry.list()).toEqual([]);
     // The other candidate was never even asked about.
     expect(f.decided.map(row => row.runtime)).toEqual(['rt-b']);
+  });
+
+  test('a start that waits in the line keeps the choice by name, so releasing it can never choose again or use the default', async () => {
+    const f = fixture(chooses('rt-a', { alternatives: [alt('rt-b', 'model-y')] }));
+    f.ports.machineHold = () => ({ reason: 'memory', holdStarts: true, shedOptional: true });
+    const files = new Map<string, unknown>();
+    const line = new StartLine({
+      save: async (ferret, queued) => {
+        files.set(ferret, queued);
+      },
+      read: async ferret => files.get(ferret) as never,
+      remove: async ferret => {
+        files.delete(ferret);
+      },
+      show: (ferret, waiting) => f.registry.putQueued(ferret, waiting),
+      now: () => T0,
+    });
+    f.service.bindStartLine(line);
+    const started = await f.service.start(request(), PERSON_ORIGIN);
+    expect(started.ok).toBe(true);
+    expect(f.harness.launched).toEqual([]);
+    expect(line.size()).toBe(1);
+    const kept = JSON.stringify([...files.values()]);
+    expect(kept).toContain('"runtime":"rt-a"');
+    expect(kept).toContain('"model":"model-x"');
+    expect(kept).not.toContain('"auto"');
+    expect(kept).not.toContain('rt-default');
+    // Asked once for the choice: waiting in the line is not a reason to ask again.
+    expect(f.asked).toHaveLength(1);
+  });
+
+  test('a limited helper is refused once, with the sentence a named start gets, and nothing is written', async () => {
+    const f = fixture(chooses('rt-a', { alternatives: [alt('rt-b', 'model-y')] }));
+    const limited = { allow: false as const, reason: 'a helper may not start more helpers' };
+    f.ports.decide = async () => limited;
+    const viaAuto = await f.service.start(request(), PERSON_ORIGIN);
+    const named = await f.service.start({ folder: '/work', by: 'owner', runtime: 'rt-a' }, PERSON_ORIGIN);
+    expect(viaAuto.ok).toBe(false);
+    expect(named.ok).toBe(false);
+    if (!viaAuto.ok && !named.ok) expect(viaAuto.error.reason).toBe(named.error.reason);
+    expect(f.registry.list()).toEqual([]);
+    expect(f.harness.launched).toEqual([]);
+  });
+
+  test('a thrown or late check in the runtime step ends the start; the next named model is not tried', async () => {
+    const f = fixture(chooses('rt-throws', { alternatives: [alt('rt-a', 'model-y')] }));
+    const checked: string[] = [];
+    f.ports.runtimeStart = async runtime => {
+      checked.push(runtime);
+      if (runtime === 'rt-throws') throw new Error('plugin blew up');
+      return await resolve(runtime);
+    };
+    const started = await f.service.start(request(), PERSON_ORIGIN);
+    expect(started.ok).toBe(false);
+    expect(checked).toEqual(['rt-throws']);
+    expect(f.registry.list()).toEqual([]);
+    expect(f.harness.launched).toEqual([]);
+  });
+
+  test('a rule about the caller inside the runtime step (a harness it named that the runtime does not run) ends the start', async () => {
+    const f = fixture(chooses('rt-a', { alternatives: [alt('rt-b', 'model-y')] }));
+    const checked: string[] = [];
+    f.ports.runtimeStart = async (runtime, ...rest) => {
+      checked.push(runtime);
+      return { ...(await resolve(runtime, ...rest)), harness: 'codex' } as RuntimeStartResolution;
+    };
+    const started = await f.service.start({ ...request(), harness: 'claude-code' }, PERSON_ORIGIN);
+    expect(started.ok).toBe(false);
+    expect(checked).toEqual(['rt-a']);
+    expect(f.registry.list()).toEqual([]);
+  });
+
+  test('once the runtime step has passed, a later refusal never leads to a second start', async () => {
+    const f = fixture(chooses('rt-a', { alternatives: [alt('rt-down', 'model-y'), alt('rt-b', 'model-z')] }));
+    f.ports.decide = async () => ({ allow: false, reason: 'the owner’s money stop is on' });
+    const started = await f.service.start(request(), PERSON_ORIGIN);
+    expect(started.ok).toBe(false);
+    if (!started.ok) expect(started.error.reason).toBe('the owner’s money stop is on');
+    expect(f.registry.list()).toEqual([]);
+    expect(f.harness.launched).toEqual([]);
   });
 });

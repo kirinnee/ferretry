@@ -1316,6 +1316,7 @@ export class FerretsService
     let chosenWhy: string | undefined;
     let resolved: Result<RuntimeAccount | undefined, StartFailure> | undefined;
     let asked: string | undefined;
+    const ended = { value: false };
     for (const [index, pick] of picks.value.entries()) {
       request = pick.request;
       const fallback = await this.defaultRuntimeFor(request);
@@ -1327,6 +1328,7 @@ export class FerretsService
           harness: request.harness,
           login: request.login,
           ...(admission.released === undefined ? {} : { relaunch: true as const }),
+          ended,
         },
         undefined,
         launchMode(request.options?.mode),
@@ -1341,7 +1343,7 @@ export class FerretsService
         chosenWhy = skipped.length === 0 ? pick.why : `${pick.why ?? ''} Skipped: ${skipped.join('; ')}.`.trim();
         break;
       }
-      if (picks.value.length === 1) return err(refusal);
+      if (picks.value.length === 1 || ended.value) return err(refusal);
       skipped.push(`${request.options?.model ?? asked} on ${asked}: ${refusal.reason}`);
       if (index === picks.value.length - 1)
         return failed(
@@ -3475,6 +3477,12 @@ export class FerretsService
       readonly login?: string | undefined;
       /** The name comes from a record, not from a person. */
       readonly relaunch?: true;
+      /**
+       * For a `--auto` start: set to `true` when the refusal is NOT Runtimes' own plain answer about the runtime (a thrown or
+       * late check, a harness or login the caller named, the auto-launch check, an unreadable account), so the start ends there
+       * and never goes on to the next named model.
+       */
+      readonly ended?: { value: boolean };
     },
     stored?: string,
     mode?: 'auto' | 'interactive',
@@ -3498,16 +3506,21 @@ export class FerretsService
       return ok(undefined);
     }
     if (this.ports.runtimeStart === undefined) return ok(undefined);
+    const unchecked: RuntimeStartResolution = {
+      ok: false,
+      sentence: `runtime ${runtime} could not be checked, so the ferret was not started`,
+    };
+    const late: RuntimeStartResolution = {
+      ok: false,
+      sentence: `could not check runtime ${runtime} in time; try again`,
+    };
     const answer = await this.withinDeadline(
-      this.ports.runtimeStart(runtime, asked.harness, mode).catch(
-        (): RuntimeStartResolution => ({
-          ok: false,
-          sentence: `runtime ${runtime} could not be checked, so the ferret was not started`,
-        }),
-      ),
-      { ok: false, sentence: `could not check runtime ${runtime} in time; try again` },
+      this.ports.runtimeStart(runtime, asked.harness, mode).catch(() => unchecked),
+      late,
     );
+    if ((answer === unchecked || answer === late) && asked.ended) asked.ended.value = true;
     if (!answer.ok) return failed('refused', answer.sentence);
+    if (asked.ended) asked.ended.value = true;
     // A record holds the stored name. Found by a name somebody GAVE, that runtime is another one that is only called the same now.
     if (asked.relaunch === true && answer.runtime !== undefined)
       return failed('refused', `there is no runtime ${runtime} on this machine any more; pick a runtime to continue`);
