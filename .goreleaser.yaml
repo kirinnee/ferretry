@@ -111,7 +111,7 @@ release:
     - glob: scripts/release/install.sh
 
 # The cask is committed INTO THIS REPO under Casks/ (no separate homebrew-tap repo):
-#   brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew install --cask ferretry
+#   brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew install --cask kirinnee/ferretry/ferretry   (the full name: Homebrew refuses the short one from an untrusted tap)
 homebrew_casks:
   - &release_cask
     name: ferretry

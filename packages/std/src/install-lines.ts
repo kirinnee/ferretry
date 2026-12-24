@@ -11,8 +11,12 @@
  * all give version 4: no line here may use them.
  */
 
-/** The Homebrew cask of the 5.x line. */
-export const BREW_CASK = 'ferretry@5';
+/**
+ * The Homebrew cask of the 5.x line, by its FULL name (tap and cask). Homebrew 7 refuses the short name (`ferretry@5`) from a tap
+ * a person has not trusted ("Refusing to load cask ... from untrusted tap") and installs nothing; the full name trusts this one
+ * cask by itself and asks nothing. Seen on a fresh Mac, 2026-12-24.
+ */
+export const BREW_CASK = 'kirinnee/ferretry/ferretry@5';
 
 /** The release a tag names (`v5.0.1` -> `5.0.1`), or `undefined` for the preview, an rc, an unset tag or a spelling without the v. */
 export const releaseVersionOfTag = (tag: string | undefined): string | undefined =>
