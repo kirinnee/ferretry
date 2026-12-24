@@ -643,7 +643,8 @@ the owner's `~/.claude`, a repo's settings or the home's `settings.json`:
 | `SessionStart` (every source), `UserPromptSubmit`         | `conversation-seen`  |
 
 Each runs ONE command that posts `{"kind": …}` to `POST /v1/ferrets/hook-event` on the daemon's own Unix socket
-(`$FY_HOME/run/fyd.sock`), as the ferret: `FY_SESSION_TOKEN`, handed to `curl` on its standard input so it is never on a
+(`$FY_HOME/run/fyd.sock`; the launch hands every pane the home of its own daemon as `FY_HOME`, which a plain `fy` in the
+pane finds the daemon by too), as the ferret: `FY_SESSION_TOKEN`, handed to `curl` on its standard input so it is never on a
 command line. The `curl` runs in the background with a 1 s connect and 2 s total limit and every stream closed, and the
 command **exits 0 on every path** (no credential, no home, no `curl`, a daemon that is down, restarting or silent), so a
 daemon that is away never blocks or slows the harness; a report that does not arrive costs the Warden one minute (its
