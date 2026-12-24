@@ -1,0 +1,60 @@
+name: Face proof in real Safari
+
+# A THROWAWAY OF ONE PROOF (packages/app/tests/face-proof): does the code of a face have a way out in real Safari? It starts only when
+# somebody pushes the branch named here, which nothing else listens to, and it must not land: piece 1 decides where a lasting Safari
+# check belongs (docs/standards/ci-cd, "macOS runner shortage").
+on:
+  push:
+    branches: [proof/face-worker-mac]
+
+jobs:
+  proof:
+    name: Safari, the walls
+    timeout-minutes: 70
+    permissions:
+      contents: read
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Install dependencies
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - name: Send the proof's names to its own counter
+        run: |
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/test
+          sudo safaridriver --enable
+          sw_vers
+      - name: The proof
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 3000 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --plain
+  cost:
+    name: Safari, what a drawing costs
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Install dependencies
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - name: Send the proof's names to its own counter
+        run: |
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/test
+          sudo safaridriver --enable
+          sw_vers
+      - name: Every way round the counting
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 3300 bun packages/app/tests/face-proof/cost.ts safari --ways-round
+      - name: Every other drawing
+        if: ${{ !cancelled() }}
+        env:
+          KINDS: >-
+            words only;box-shadow 40px, 60 x 30;text-shadow 20px;blur 8px, 60 x 30;svg masks;svg clips in clips;long svg paths;keyframes on layout;flex in flex;grid in grid;inline blocks in one another;five grids in one another;five tables in one another;twenty flex boxes in one another;gradients in one element;shadows on one element;before and after;words from a rule;small dashes;a mask of many shapes;large letters;a group far wider than its box;small, then scaled up;grows by an overshoot;grows after a while;a blur scaled by zoom;a shadow scaled up;letters with a shadow, scaled up;a gradient scaled up;a blur in a scaled drawing;a blur scaled in a box without a size;many colours in one gradient;many colours in a line;many colours in rings;many colours behind names;many colours in small rings;many colours in a repeated circle;ten layers of many colours;small gradients of two hundred colours;small gradients of sixty colours;many colours in a drawn gradient;wavy lines under words;balanced words;pretty words;floats of all sizes;grids with many columns;grids as wide as can be;grids with written columns;a thing on a far line;cells of nine by nine;five clips in one another;wide cells;columns of words;a picture that unpacks;costly selectors
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 3300 bun packages/app/tests/face-proof/cost.ts safari --only "$KINDS"
