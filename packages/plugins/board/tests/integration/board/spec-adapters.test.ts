@@ -108,7 +108,7 @@ describe('AsksSpecAsks', () => {
     });
 
     const agenda = (raised[0] as Raised).input.agenda;
-    should(agenda.title).equal('Approve the spec of Two lines of words');
+    should(agenda.title).equal('Approve the plan: Two lines of words');
     should(agenda.context).containEql('The spec of &F2');
   });
 

@@ -66,6 +66,7 @@ import {
 } from './spec-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
+import { topicWordDue } from './topic-word-rule.ts';
 
 export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
@@ -264,6 +265,8 @@ export class SpecService {
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
     await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
+    // The topic's own word comes AFTER the owner's yes to a plan that is not the topic's first, as its own item (never before).
+    if (caller.kind === 'owner') await this.topicWord(done.task, caller, true);
     // The lead hears what the owner decided; a lead's own yes is not the owner's word.
     if (caller.kind === 'owner') {
       // Still at its spec after the yes OF THIS VERSION (a newer one has no approval): it waits, and the lead is told on what (the
@@ -733,15 +736,12 @@ export class SpecService {
   private async ensureAsks(task: Task, caller: BoardCaller): Promise<void> {
     const spec = task.work?.spec;
     if (spec === undefined) return;
-    // The topic's word does not depend on whether THIS spec needs a yes: a spec that runs on, and every other way a task reaches work, ask it too.
-    await this.topicWord(task, caller);
     if (task.work?.stage !== 'spec' || spec.approved !== undefined) return;
     let decided = await this.decide(task, spec.markdown ?? '');
     if (decided.topic === undefined && decided.approver === 'owner') {
       // Not started from a topic of its own: the project's one standing approvals topic carries it (the top task holds the topic).
       if (await this.putOnStandingTopic(task, caller)) {
         const placed = (await this.ports.store.get(task.id)) ?? task;
-        await this.topicWord(placed, caller);
         decided = await this.decide(placed, spec.markdown ?? '');
       }
     }
@@ -811,16 +811,32 @@ export class SpecService {
   }
 
   /**
-   * The topic's own word ("keep going on its own / ask me every time"), raised when work first starts on the topic: the first task
-   * to reach a spec or work, whichever way it got there. Once per topic (the agenda's entry is the topic's), and only while the topic
-   * has no word yet. A task with no topic has none to ask; a question that cannot be raised is a note, never a failed move.
+   * The topic's own word ("keep going on its own / ask me every time"), raised only by the rule in `topic-word-rule.ts`: not at the first
+   * plan of a topic ("ask me every time" is the default and needs no question), but after the owner's yes to the SECOND plan that needed
+   * one, and never once the topic has a word. Once per topic (the agenda's entry is the topic's). A task with no topic has none to ask; a
+   * question that cannot be raised is a note, never a failed move. `needsYes`: the plan this call follows was one that needed the owner.
    */
-  async topicWord(task: Task, caller: BoardCaller): Promise<void> {
+  async topicWord(task: Task, caller: BoardCaller, needsYes = false): Promise<void> {
     try {
-      const topic = (await this.topTask(task)).work?.topic;
+      const top = await this.topTask(task);
+      const topic = top.work?.topic;
       if (topic === undefined) return;
       const fields = await this.topics.fieldsOf(topic);
-      if (fields?.autonomy !== undefined) return;
+      if (fields?.autonomy !== undefined || !needsYes) return;
+      const cards = (await this.ports.store.read('all')).cards;
+      const topOf = (card: Task): Task => {
+        let current = card;
+        for (let steps = 0; current.parent !== null && steps < 64; steps += 1) {
+          const next = cards.find(each => each.id === (current.parent as { id: TaskId }).id);
+          if (next === undefined) break;
+          current = next;
+        }
+        return current;
+      };
+      const onTopic = cards
+        .filter(card => card.work?.spec !== undefined && topOf(card).work?.topic?.id === topic.id)
+        .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
+      if (!topicWordDue({ wordKnown: false, needsYes, task: task.id as string, onTopic })) return;
       await this.asks.autonomy({ topic });
     } catch (error) {
       await this.noteFailure(
