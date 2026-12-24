@@ -46,6 +46,8 @@ function world(
   let unreadable: string | undefined;
   const raised: unknown[] = [];
   const closed: [string, string][] = [];
+  /** The reason each close was made with: `approved` only for a started ferret, never for a refusal or a stop. */
+  const closedReasons: [string, string][] = [];
   const resumed: string[] = [];
   const facts: string[] = [];
   const reads: string[] = [];
@@ -67,6 +69,7 @@ function world(
     unreadable: (message: string | undefined) => (unreadable = message),
     raised,
     closed,
+    closedReasons,
     resumed,
     facts,
     reads,
@@ -129,8 +132,9 @@ function world(
         raised.push(request);
         return world.askId(request.ferret);
       },
-      close: async (id, note) => {
+      close: async (id, note, reason) => {
         closed.push([id, note]);
+        closedReasons.push([id, reason ?? 'withdrawn']);
       },
     },
     redact: async text => world.secrets.reduce((masked, secret) => masked.split(secret).join('••••'), text),
@@ -475,6 +479,7 @@ describe('starting the refused ferrets again', () => {
     expect(done.resumed).toBe(2);
     expect(w.resumed.sort()).toEqual(['ferret-1', 'ferret-2']);
     expect(w.closed).toEqual([['ask_1', 'Approved: the ferret starts again by itself.']]);
+    expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
     expect(w.state.waiting).toEqual({});
   });
 
@@ -849,6 +854,7 @@ describe('an ask does not outlive its reason', () => {
     await w.files.changed('ferret-1', 'stopped', false);
     expect(w.w.state.waiting['ferret-1']).toBeUndefined();
     expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret was stopped, so nothing waits for this approval.']]);
+    expect(w.w.closedReasons).toEqual([['ask-of-ferret-1', 'withdrawn']]);
   });
 
   test('a REFUSED start leaves the ferret stopped by itself: the ask stays', async () => {
