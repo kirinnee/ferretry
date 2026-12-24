@@ -61,7 +61,7 @@ export interface FerretRowActionsHostProps {
   readonly anchor: MenuAnchor;
   /** A touch press: the menu is a bottom sheet. */
   readonly touch: boolean;
-  /** Whether the menu is on screen. A contributor's dialog and status line outlive it. */
+  /** Whether the menu is on screen. A contributor's dialog outlives it. */
   readonly open: boolean;
   readonly onClose: () => void;
   /** Hands focus back to the row the menu came from; false when that row left the page. */

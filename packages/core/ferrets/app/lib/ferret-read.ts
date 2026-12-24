@@ -7,8 +7,8 @@ import { daemonOfClient } from '@ferretry/app';
 import { noteFerretName } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FerretsChanged, type FerretSummary, FerretSummarySchema } from '../../contract/index.ts';
-import { displayCallsign } from './callsign.ts';
 import { callFailure, type LiveFerretsClient } from './client.ts';
+import { ferretLabel } from './ferret-title.ts';
 
 const FERRET_ROUTE = 'GET /v1/ferrets/:ferretId';
 
@@ -52,7 +52,7 @@ export function useFerret(client: LiveFerretsClient, subject: string | undefined
       if (subject === undefined) return;
       try {
         const ferret = await readFerret(client, subject);
-        noteFerretName(daemonOfClient(client), subject, displayCallsign(ferret.name) || ferret.id);
+        noteFerretName(daemonOfClient(client), subject, ferretLabel(ferret));
         if (isCurrent()) setRead({ kind: 'ready', ferret });
       } catch (reason) {
         if (isCurrent()) setRead({ kind: 'failed', failure: failureOf(reason) });

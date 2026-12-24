@@ -16,6 +16,7 @@ import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
 import { displayCallsign } from '../../lib/callsign.ts';
+import { ferretLabel } from '../../lib/ferret-title.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import { browserClipboardWriter } from '../../ui.ts';
 import { CORE_FERRET_ACTIONS, type CoreActionContext, FERRET_ACTION_IDS } from './core-actions.ts';
@@ -41,6 +42,7 @@ import { type ActionFailure, failureSentence } from './use-action-menu.ts';
 
 /** How the page's line goes on after the ferret's name when one of these acts was refused; any other says its own sentence. */
 const REFUSED: Readonly<Record<string, string>> = {
+  [FERRET_ACTION_IDS.rename]: 'was not renamed',
   [FERRET_ACTION_IDS.restart]: 'was not restarted',
   [FERRET_ACTION_IDS.resume]: 'was not resumed',
   [FERRET_ACTION_IDS.stop]: 'was not stopped',
@@ -87,12 +89,18 @@ export function useFerretActions(
   const name = displayCallsign(ferret.name) || ferret.id;
   const machine = daemonOfClient(client) ?? daemon;
   const about = useCallback((act: string) => ({ daemon: machine, ferret: ferret.id, act }), [machine, ferret.id]);
-  const answer = (act: string, sentence: string | undefined): void => {
-    if (sentence === undefined) pageLines.drop(about(act));
-    else pageLines.say(about(act), { kind: 'answer', name, says: `: ${sentence}` });
-  };
+  const label = ferretLabel(ferret);
+  const answer = useCallback(
+    (act: string, sentence: string | undefined): void => {
+      if (sentence === undefined) pageLines.drop(about(act));
+      else pageLines.say(about(act), { kind: 'answer', name: label, says: `: ${sentence}` });
+    },
+    [about, label],
+  );
+  // Stable: a plugin's row may name it among what its own offer hangs on, and an offer draws this menu again.
+  const notify = useCallback((sentence: string): void => answer('form', sentence), [answer]);
   const refused = (act: string, reason: unknown): void =>
-    pageLines.say(about(act), { kind: 'refused', name, says: ` ${REFUSED[act]}: ${failureSentence(reason)}` });
+    pageLines.say(about(act), { kind: 'refused', name: label, says: ` ${REFUSED[act]}: ${failureSentence(reason)}` });
   const refusal = useRestartRefusal(
     view => {
       answer(FERRET_ACTION_IDS.restart, view.notice);
@@ -125,8 +133,8 @@ export function useFerretActions(
 
   const fail = useCallback(
     (sentence: string, detail?: string): void =>
-      pageLines.say(about('other'), { kind: 'refused', name, says: `: ${sentence}`, detail }),
-    [about, name],
+      pageLines.say(about('other'), { kind: 'refused', name: label, says: `: ${sentence}`, detail }),
+    [about, label],
   );
 
   const act = async (id: string, work: () => Promise<unknown>): Promise<void> => {
@@ -168,6 +176,7 @@ export function useFerretActions(
     renderRename: (host: FerretActionFormHost) => (
       <RenameForm
         ferret={ferret}
+        gone={reason => refused(FERRET_ACTION_IDS.rename, reason)}
         host={host}
         rename={async patch => {
           const renamed = await renameFerret(client, ferret.id, patch);
@@ -190,7 +199,7 @@ export function useFerretActions(
   const report: ActionFailure = (sentence, detail, reason, action) => {
     if (refusal.capture(reason)) return;
     if (action !== undefined && REFUSED[action] !== undefined && detail === undefined) refused(action, reason);
-    else pageLines.say(about(action ?? 'other'), { kind: 'refused', name, says: `: ${sentence}`, detail });
+    else pageLines.say(about(action ?? 'other'), { kind: 'refused', name: label, says: `: ${sentence}`, detail });
   };
 
   return {
@@ -200,7 +209,7 @@ export function useFerretActions(
     context,
     sections,
     offer: offered.offer,
-    notify: sentence => answer('form', sentence),
+    notify,
     panel: refusal.panel,
     report,
   };

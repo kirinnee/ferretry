@@ -28,7 +28,6 @@ import {
 } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import type { ListedFerret } from '../../../contract/index.ts';
-import { displayCallsign } from '../../lib/callsign.ts';
 import { FERRET_ACTION_IDS } from '../header/core-actions.ts';
 import { setFerretPinned } from '../header/ferret-operations.ts';
 import { failureSentence } from '../header/use-action-menu.ts';
@@ -169,7 +168,7 @@ export function FerretListBody({
     setFerretPinned(client, ferret.id, pinned).then(reread, (reason: unknown) =>
       pageLines.say(about, {
         kind: 'refused',
-        name: displayCallsign(ferret.name) || ferret.id,
+        name: ferretTitles(ferret).title,
         says: ` was not ${pinned ? 'pinned' : 'unpinned'}: ${failureSentence(reason)}`,
       }),
     );
