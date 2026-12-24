@@ -17,7 +17,7 @@ import { LOOPS_SCHEMA } from '../../daemon/lib/schema.ts';
 import { MoneyStore } from '../../daemon/lib/rounds/money-store.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
 
-// Exact prefix/hash of base 3d4eb4daca. Editing an old statement makes this proof fail, even if today's fresh file opens.
+// Exact prefix/hash recorded by eeb5088d52. Editing an old statement fails this proof even if a fresh file opens.
 const BASE_COUNT = 56;
 const BASE_HASH = '8b8e911aaf9666045474b34210635f4d83cb0de5fd512f4e3cacc986a3466179';
 
@@ -46,6 +46,14 @@ test('the real worker appends money tables to a base-build file and keeps its lo
   old.run(
     "INSERT INTO round_roles (task, round, ferret, role, lead, started_at) VALUES ('F12', 1, 'invented-builder', 'builder', 'invented-lead', 1)",
   );
+  old.run(
+    "INSERT INTO requests (caller, request_id, digest, result, version, at) VALUES ('invented', 'old-request', 'd', 'null', 1, 1)",
+  );
+  old.run("INSERT INTO outbox (effect_id, kind, payload) VALUES ('old-effect', 'invented', '{}')");
+  const before = ['loops', 'round_runs', 'rounds', 'round_roles', 'requests', 'outbox'].map(table => ({
+    table,
+    rows: old.query(`SELECT * FROM ${table} ORDER BY 1, 2`).all(),
+  }));
   old.close();
   const real = bunWorkers();
   const workers: WorkersPort = {
@@ -71,6 +79,9 @@ test('the real worker appends money tables to a base-build file and keeps its lo
     expect(tables.ok).toBe(true);
     if (!tables.ok) throw new Error(tables.error.kind);
     expect(tables.value.map(row => row.name)).toContain('round_money_members');
+    for (const entry of before)
+      expect(await db.read(`SELECT * FROM ${entry.table} ORDER BY 1, 2`)).toEqual({ ok: true, value: entry.rows });
+    expect(await db.read('SELECT * FROM round_money_runs')).toEqual({ ok: true, value: [] });
     const money = new MoneyStore(new LoopsStore(db), db);
     await money.backfill();
     expect(await money.hasRunFor('F12', 3)).toBe('unknown');

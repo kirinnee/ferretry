@@ -171,7 +171,7 @@
 }
 .fy-money-card__run {
   gap: var(--gap-sm);
-  padding-block: var(--gap-lg);
+  padding-block: calc(2 * var(--gap-md));
 }
 .fy-money-card__run:first-child {
   border-top: 0;
@@ -183,7 +183,8 @@
   min-height: max(44px, var(--control-h));
   white-space: normal;
 }
-.fy-money-card [data-money-go] {
+.fy-money-card [data-money-go],
+.fy-money-card [data-money-reload] {
   align-self: stretch;
   flex: 0 0 auto;
 }
@@ -202,7 +203,7 @@
 }
 .fy-money-card__steps {
   margin: 0;
-  padding-left: var(--gap-lg);
+  padding-left: var(--gap-md);
   color: var(--muted);
 }
 .fy-money-card__steps li + li {
@@ -237,11 +238,11 @@
 }
 .fy-money-card__steps {
   list-style-type: decimal;
-  list-style-position: outside;
+  list-style-position: inside;
 }
 .fy-money-card__amount {
   margin: 0;
-  font-size: var(--text-xl);
+  font-size: var(--text-display);
   font-weight: var(--weight-strong);
   color: var(--fg);
 }

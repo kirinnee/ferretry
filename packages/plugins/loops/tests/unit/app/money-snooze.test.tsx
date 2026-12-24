@@ -88,7 +88,7 @@ test('Unreadable live card: stored words remain and Read again retries the read'
   expect(sent(READ)).toHaveLength(2);
 });
 
-test('Maleigha: after a certain refusal, changed words go with a new continuation identity and allow only once', async () => {
+test('After a certain refusal, changed words go with a new continuation identity and allow only once', async () => {
   const HOLD = 'POST /v1/board/tasks/:taskId/hold';
   const ALLOW = 'POST /v1/rounds/:task/money/allow';
   const { client, sent } = fakeClient({
@@ -109,7 +109,7 @@ test('Maleigha: after a certain refusal, changed words go with a new continuatio
   expect(requestIdOf(sent(HOLD)[1])).not.toBe(requestIdOf(sent(HOLD)[0]));
 });
 
-test('Maleigha: an uncertain continuation retains its identity and says which words were sent', async () => {
+test('An uncertain continuation retains its identity and says which words were sent', async () => {
   const HOLD = 'POST /v1/board/tasks/:taskId/hold';
   const ALLOW = 'POST /v1/rounds/:task/money/allow';
   const { client, sent } = fakeClient({
@@ -129,6 +129,29 @@ test('Maleigha: an uncertain continuation retains its identity and says which wo
   expect(sent(ALLOW)).toHaveLength(1);
   expect(sent(HOLD)[1]?.init?.body).toMatchObject({ words: 'first words' });
   expect(requestIdOf(sent(HOLD)[1])).toBe(requestIdOf(sent(HOLD)[0]));
+  expect(root.textContent).toContain('Sent with your first words: first words. Not sent: changed words.');
+});
+
+test('A failed reread keeps the last known day turn under Leave stopped', async () => {
+  const turn = Date.now() + 24 * 60 * 60_000;
+  const { client } = fakeClient({
+    [READ]: (_init, n) => {
+      if (n > 1) throw refused(503, 'The live run could not be read.');
+      return {
+        ...value,
+        scope: 'project-day',
+        resetsAtMs: turn,
+        runs: [{ ...one('F12'), recovery: 'day', money: { ...one('F12').money, allowAvailable: false } }],
+      };
+    },
+    'POST /v1/board/tasks/:taskId/hold': () => ({}),
+  });
+  const root = await draw(client);
+  const before = root.querySelector('.fy-money-card__leave .fy-ask-card__line')?.textContent;
+  expect(before).toContain('9:00 AM');
+  await press(root, '[data-money-choice="new-spec"]');
+  expect(root.querySelector('[data-money-reread]')).not.toBeNull();
+  expect(root.querySelector('.fy-money-card__leave .fy-ask-card__line')?.textContent).toBe(before);
 });
 
 test('D9: after a certain refusal the reread replaces an obsolete hold with the new direct start', async () => {

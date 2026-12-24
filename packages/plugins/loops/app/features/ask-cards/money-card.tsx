@@ -140,7 +140,12 @@ export function MoneyCard({
         update(run.task, {
           outcome: {
             kind: 'done',
-            words: next === 'started' ? 'Sent. The rounds go on.' : 'Sent. The lead starts the rounds again.',
+            words:
+              press.continuation.kind === 'hold' && press.words.trim() !== held.words.trim()
+                ? `Sent with your first words: ${press.words.trim()}. Not sent: ${held.words.trim()}.`
+                : next === 'started'
+                  ? 'Sent. The rounds go on.'
+                  : 'Sent. The lead starts the rounds again.',
           },
         });
       } else if (choice === 'detach') {
@@ -196,10 +201,7 @@ export function MoneyCard({
 
   const until =
     snoozePress.current?.until ??
-    moneySnoozeAt(
-      now,
-      state.kind === 'ready' && state.value.scope.endsWith('-day') ? state.value.resetsAtMs : undefined,
-    );
+    moneySnoozeAt(now, lastRead.current?.scope.endsWith('-day') ? lastRead.current.resetsAtMs : undefined);
   const comesBack = `${new Date(until).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}, 9:00 AM`;
   const leave = async () => {
     if (stored.ask === undefined || snoozing.current || busy.current.size > 0) return;
