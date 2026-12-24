@@ -10,6 +10,8 @@ import {
   CardMoved,
   CardMoving,
   RoundRoles,
+  RoundMoney,
+  ROUND_MONEY_KEY,
   WorkDispatch,
   type TaskRef,
   TaskProgressToolInputSchema,
@@ -94,6 +96,12 @@ export default implementDaemon(manifest, {
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
       conversation: () => ctx.uses.conversation.current(),
+      roundMoney: {
+        read: (project, markdown) => {
+          const source = ctx.hooks.provider(RoundMoney, ROUND_MONEY_KEY);
+          return source === 'unavailable' ? undefined : source.read(project, markdown);
+        },
+      },
       // `card.moving`: takers say yes or no to a task changing lanes, asked by the service at its one write, whatever
       // moved the task; the first no wins, with its reason.
       moving: async ({ card: task, ...rest }) => await ctx.hooks.decide(CardMoving, { task: task, ...rest }),

@@ -65,6 +65,14 @@ import {
 } from './spec-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
+import { roundsStops, type RoundMoneyAllowance } from '../../../contract/rounds-stops.ts';
+import { specMoneyIdentity, type SpecMoneyApproval } from './money-approval.ts';
+
+/** Trusted route evidence. No public Board port or request body accepts this field. */
+export interface SpecMoneyProof {
+  readonly version: number;
+  readonly usd: number;
+}
 
 export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
@@ -80,6 +88,7 @@ export interface SpecTopics {
 }
 
 export interface SpecApprovalDraft {
+  readonly money?: RoundMoneyAllowance;
   readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind'> };
   /** The topic the agenda is raised on: the task's own top task's. */
   readonly topic: AskRef;
@@ -112,6 +121,7 @@ export interface SpecAsks {
 
 /** What stopping running work needs: E6's pause at the end of the round. Absent until E6 lands: the note names who to stop. */
 export interface SpecEffects {
+  money?(task: Task): RoundMoneyAllowance | undefined;
   pause?(ids: readonly TaskId[]): Promise<void>;
 }
 
@@ -143,8 +153,9 @@ interface Context {
   readonly caller: BoardCaller;
 }
 interface Stored {
+  readonly moneyApproval?: SpecMoneyApproval;
   readonly task: Task;
-  readonly response: Pick<WorkSpecResponse, 'approval' | 'made'>;
+  readonly response: Pick<WorkSpecResponse, 'approval' | 'made' | 'moneySentence'>;
   readonly retriage: readonly TaskId[];
   readonly stopped: readonly TaskId[];
 }
@@ -224,6 +235,7 @@ export class SpecService {
     request: WorkApproveRequest,
     caller: BoardCaller,
     requestId?: string,
+    moneyProof?: SpecMoneyProof,
   ): Promise<WorkSpecResponse> {
     const done = await this.act(id, caller, requestId, { approve: request }, async (held, context) => {
       const work = this.requireTriaged(held);
@@ -240,7 +252,26 @@ export class SpecService {
         );
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
-      return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
+      const money = this.effects.money?.(held);
+      if (money?.refusal !== undefined) throw new BoardError('invalid', money.refusal);
+      if (request.maxUsd !== undefined) {
+        if (request.version !== spec.version || money?.requestedUsd !== request.maxUsd)
+          throw new BoardError('version-conflict', 'The version or money amount changed: read the spec again.');
+        if (
+          request.maxUsd > money.settingUsd &&
+          (context.standing !== 'owner-human' ||
+            moneyProof?.version !== spec.version ||
+            moneyProof.usd !== request.maxUsd)
+        )
+          throw new BoardError('forbidden', 'Allow more money from the app on a paired device, with your passkey.');
+      }
+      return await this.approved(
+        held,
+        decided,
+        context.standing === 'owner-human' ? 'owner' : 'lead',
+        context,
+        moneyProof,
+      );
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
     await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
@@ -256,7 +287,19 @@ export class SpecService {
     const held = (await this.ports.store.get(id)) ?? this.missing(id);
     const work = held.work;
     const spec = work?.spec;
+    const money = this.effects.money?.(held);
+    const approvedMoneyUsd = await this.ports.store.approvedMoneyUsd(held);
     const none = (version: number | null): WorkSpecState => ({
+      ...(money === undefined
+        ? {}
+        : {
+            money,
+            moneyAtSetting:
+              spec?.approved !== undefined &&
+              approvedMoneyUsd === undefined &&
+              money.requestedUsd !== undefined &&
+              money.requestedUsd > money.settingUsd,
+          }),
       task: { id: held.id },
       stage: work?.stage ?? 'triage',
       version,
@@ -271,7 +314,7 @@ export class SpecService {
     if (work.stage !== 'spec') return none(spec.version);
     const decided = await this.decide(held, spec.markdown ?? '');
     const answer = approvalAnswer(decided.approver, false, decided.reasons);
-    let canApprove = true;
+    let canApprove = money?.refusal === undefined;
     try {
       this.requireMaySay(held, decided, await this.host.standing(caller, held));
     } catch {
@@ -491,6 +534,7 @@ export class SpecService {
         const version = task.work?.spec?.version ?? 0;
         return {
           task,
+          ...(stored.moneyApproval === undefined ? {} : { moneyApproval: stored.moneyApproval }),
           result: { task, response, stopped: stored.stopped, version, current: true },
           answer: { response, stopped: stored.stopped, version },
         };
@@ -622,12 +666,26 @@ export class SpecService {
     decided: Decided,
     via: 'owner' | 'lead' | 'none',
     context: Context,
+    moneyProof?: SpecMoneyProof,
   ): Promise<Stored> {
     const work = task.work as WorkBlock;
     const spec = work.spec;
     if (spec === undefined) throw new BoardError('invalid', `${formatTaskRef(task)} has no spec to approve`);
     const by = via === 'owner' ? 'owner' : context.caller.kind === 'ferret' ? context.caller.ferret : undefined;
-    const approvedSpec = { ...spec, approved: { via, at: context.now, ...(by === undefined ? {} : { by }) } };
+    const money = this.effects.money?.(task);
+    if (money?.refusal !== undefined) throw new BoardError('invalid', money.refusal);
+    const moneyUsd =
+      via === 'owner' && moneyProof?.version === spec.version && moneyProof.usd === money?.requestedUsd
+        ? moneyProof.usd
+        : undefined;
+    const approvedSpec = {
+      ...spec,
+      approved: {
+        via,
+        at: context.now,
+        ...(by === undefined ? {} : { by }),
+      },
+    };
     let written = withEvent(
       freeSpecDecision({ ...task, work: { ...work, spec: approvedSpec } }, context.now),
       { type: 'spec-approved', version: spec.version, via, ...(by === undefined ? {} : { by }) },
@@ -657,9 +715,27 @@ export class SpecService {
         context,
       );
     } else if (moved.error.code !== 'blocked-by') throw new BoardError(moved.error.code, moved.error.message);
+    const identity = specMoneyIdentity(written);
     return {
       task: written,
+      ...(moneyUsd === undefined || identity === undefined
+        ? {}
+        : {
+            moneyApproval: {
+              ...identity,
+              usd: moneyUsd,
+              at: context.now,
+            },
+          }),
       response: {
+        ...(money === undefined
+          ? {}
+          : {
+              moneySentence:
+                money.requestedUsd !== undefined && money.requestedUsd > money.settingUsd && moneyUsd === undefined
+                  ? `Approved. The amount stays at $${money.settingMaximumUsd.toFixed(2)} (${money.settingSource}): allow more from the app on a paired device.`
+                  : roundsStops(money, false, true),
+            }),
         approval: approvalAnswer(via === 'none' ? 'none' : decided.approver, true, decided.reasons),
         made: [],
       },
@@ -711,6 +787,7 @@ export class SpecService {
     try {
       if (decided.approver === 'owner')
         await this.asks.approval({
+          ...(this.effects.money?.(task) === undefined ? {} : { money: this.effects.money?.(task) }),
           task,
           topic: decided.topic,
           version: spec.version,

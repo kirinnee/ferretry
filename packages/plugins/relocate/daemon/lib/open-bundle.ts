@@ -1,4 +1,4 @@
-import { FERRET_READABLE_FOLDERS } from '@ferretry/core-ferrets/contract';
+import { FERRET_READABLE_FOLDERS, LOOP_RUN_TRANSFER_FILE } from '@ferretry/core-ferrets/contract';
 import {
   AEAD_KEY_BYTES,
   AEAD_NONCE_BYTES,
@@ -77,6 +77,7 @@ function pathAllowed(kind: BundleEntryKind, path: string): boolean {
     case 'worktree-changes':
       return path === 'changes.diff';
     case 'session':
+      if (path === LOOP_RUN_TRANSFER_FILE) return true;
       return (
         isPlainRelativePath(path) &&
         path.includes('/') &&
@@ -218,11 +219,21 @@ export async function openBundle(input: {
     counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
     if (entry.size > RELOCATE_MAX_FILE_BYTES)
       throw new BundleRefused('the bundle holds a file larger than a move allows');
-    if (offset + entry.size > all.length) throw new BundleRefused('the bundle is shorter than its manifest says');
+    const stamp = entry.kind === 'session' && entry.path === LOOP_RUN_TRANSFER_FILE;
+    if (offset + entry.size > all.length)
+      throw new BundleRefused(
+        stamp
+          ? 'The moved run stamp is missing. Its work is kept: start a new ferret in its work folder yourself.'
+          : 'the bundle is shorter than its manifest says',
+      );
     const bytes = all.slice(offset, offset + entry.size);
     offset += entry.size;
     if (toHex(await crypto.sha256(bytes)) !== entry.sha256)
-      throw new BundleRefused(`${entry.path} does not match its hash: nothing was written`);
+      throw new BundleRefused(
+        stamp
+          ? 'The moved run stamp differs from the move’s record. Its work is kept: start a new ferret in its work folder yourself.'
+          : `${entry.path} does not match its hash: nothing was written`,
+      );
     entries.push({ kind: entry.kind, path: entry.path, bytes });
   }
   if (offset !== all.length) throw new BundleRefused('the bundle holds bytes its manifest does not name');

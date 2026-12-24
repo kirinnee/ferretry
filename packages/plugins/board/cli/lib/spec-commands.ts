@@ -117,6 +117,7 @@ export class SpecController {
     });
     if (flags.json === true) return this.deps.output.success(asJson(response));
     this.deps.output.success(`${formatTaskRef(response.card)} spec: ${approvalLine(response)}`);
+    if (response.moneySentence !== undefined) this.deps.output.success(response.moneySentence);
   }
 
   async supersede(idText: string, flags: SpecFlags): Promise<void> {

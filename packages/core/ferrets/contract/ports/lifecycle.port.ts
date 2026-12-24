@@ -16,6 +16,7 @@ import {
 import type { AgentJob } from '../move.ts';
 import type { RunnerHandle } from '../kinds.ts';
 import type { PackedConversation } from '../kinds/harness.ts';
+import type { LoopRunMembership, LoopMoneyRefusal } from '../hooks/loop-start.hook.ts';
 
 /**
  * The most free-form harness flags one start may carry, and the longest one may be (today's `protocol/src/lib/
@@ -185,7 +186,7 @@ export interface StartRequest {
 export const START_NEVER_RAN = 'start_never_ran';
 
 export type StartFailure =
-  | { readonly code: 'refused' | 'unservable_model'; readonly reason: string } // a start.decide taker said no, or a test-mode runner refused a real harness (`real_harness`) (`unservable_model`: what the start asked of its model cannot be given)
+  | { readonly code: 'refused' | 'unservable_model'; readonly reason: string; readonly money?: LoopMoneyRefusal } // a start.decide taker said no, or a test-mode runner refused a real harness (`real_harness`) (`unservable_model`: what the start asked of its model cannot be given)
   | { readonly code: 'folder'; readonly reason: string } // WorkFolders refused the folder
   | { readonly code: 'harness_unavailable' | 'runner_unavailable' | 'login_unavailable'; readonly reason: string }
   /** A well-shaped harness key that no installed plugin declares: the request is wrong, not the machine (a 4xx, never a 503). */
@@ -293,6 +294,8 @@ export interface MoveOptions {
 export interface StartCall {
   readonly requestId: string;
   readonly digest?: string;
+  /** Trusted plugin-call metadata: Loops' own role starts or Relocate's validated carried stamp. Never an HTTP field. */
+  readonly loopRun?: LoopRunMembership;
 }
 
 /** The refusal codes of a conditional stop (HTTP 409 `ApiError.code`): nothing was stopped and nothing was written. */
@@ -317,6 +320,10 @@ export interface StopOnly {
 
 /** Starting, stopping, resuming, adopting and moving a ferret: the lifecycle the Ferrets service owns. */
 export interface LifecycleApi {
+  /** Loops alone stamps active records at upgrade and clears memberships after a normal run end. */
+  setLoopRun?(ferret: FerretId, run: LoopRunMembership | undefined): Promise<void>;
+  /** Loops' repair step re-reads the side file; true means missing (an ended file is false). */
+  refreshLoopRun?(ferret: FerretId): Promise<boolean>;
   /**
    * Starts a ferret FOR `origin`: who the start is for, as the admitted credential decided it (required, no default). An
    * agent's start never binds a folder inside the daemon's state home.

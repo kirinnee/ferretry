@@ -1,0 +1,72 @@
+/** The same measured amount and limit in a stop, its item, the card and a refused start. */
+export { MONEY_CHANGE_USUAL } from '@ferretry/plugin-board/contract';
+export const specMoneySteps = [
+  'Press New spec.',
+  'Approve it with a higher amount.',
+  'Come back here and press Go on.',
+] as const;
+export const SPEC_MONEY_RECOVERY = `${specMoneySteps.map((step, index) => `${index + 1}. ${step}`).join('\n')}\nWhat this task used today counts toward the new amount.`;
+
+export function moneyLimitSentence(
+  scope: 'run' | 'task-day' | 'project-day' | 'machine-day',
+  usedUsd: number,
+  limitUsd: number,
+  setBy?: string,
+): string {
+  const used = `$${usedUsd.toFixed(2)}`;
+  const limit = `$${limitUsd.toFixed(2)}`;
+  if (setBy === 'spec') return `Used ${used}. The spec allows ${limit}.`;
+  const owner =
+    scope === 'run'
+      ? 'one run'
+      : scope === 'task-day'
+        ? 'this task'
+        : scope === 'project-day'
+          ? 'this project'
+          : 'all loops on this machine';
+  if (scope !== 'run') {
+    const subject =
+      scope === 'task-day' ? 'This task' : scope === 'project-day' ? 'This project' : 'All loops on this machine';
+    return `${subject} used ${used} today. ${scope === 'machine-day' ? 'Their' : 'Its'} limit is ${limit} a day.`;
+  }
+  return `Used ${used}. The limit for ${owner} is ${limit}${scope === 'run' ? '' : ' a day'}.`;
+}
+
+export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
+
+/** Midnight is the device's (or the supplied Usage zone's); another day boundary names its local day and time. */
+export function moneyDayRecovery(at: number, timeZone?: string): string {
+  const options = timeZone === undefined ? {} : { timeZone };
+  const parts = new Intl.DateTimeFormat('en-US', {
+    ...options,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(at);
+  const midnight =
+    parts.find(part => part.type === 'hour')?.value === '00' &&
+    parts.find(part => part.type === 'minute')?.value === '00';
+  const turn = midnight
+    ? 'midnight'
+    : new Intl.DateTimeFormat(undefined, { ...options, weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(
+        at,
+      );
+  return `The day starts again at ${turn}. Then press Go on here. ${MONEY_RAISE_LIMIT}`;
+}
+
+export function moneyScopeLabel(
+  scope: 'run' | 'task-day' | 'project-day' | 'machine-day' | 'unknown',
+  setBy?: string,
+): string {
+  if (setBy === 'spec') return 'The spec sets this limit.';
+  if (scope === 'unknown') return 'Spend could not be read.';
+  const owner =
+    scope === 'run'
+      ? 'one run'
+      : scope === 'task-day'
+        ? 'this task'
+        : scope === 'project-day'
+          ? 'this project'
+          : 'all loops on this machine';
+  return `The limit for ${owner}${scope === 'run' ? '' : ' a day'}.`;
+}

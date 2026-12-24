@@ -1054,6 +1054,21 @@ against today's cap — even with the LLM layer off, because the owner asked. `G
 a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
 with a degraded banner when a board, the reports or the sweep could not be read.
 
+## Loops money limits
+
+`loops.yaml` sets the machine’s dollars and runs a day. `loop-projects/<project>.yaml` sets a run’s dollars and the task’s dollars and runs a day;
+project day limits stay on top. A make task’s run counts as its loop. The tightest applicable limit wins.
+
+Loops adds Usage’s transcript list prices for its role ferrets and every helper below them, including subscription logins. It excludes the lead.
+A session crossing midnight counts whole on both days, using the same time zone as Usage’s login budgets. Completed membership costs stay frozen
+when a ferret is archived or used by hand later. The stop checks every 15 seconds; Usage rereads after about 10 seconds and requests may still be in flight.
+The highest measured rolling minute was $2.77 for each live Opus ferret ($8.31 for three); this is a measurement, not an upper bound.
+
+A stopped run keeps its work and needs the owner’s yes before more rounds. Unknown spend admits no new start and stops live work after five observed
+minutes. A spec may name `## Limits` and `- money: $25`; a fresh paired-device passkey approves a lift above settings, for that exact spec version and amount.
+The project and machine day ceilings remain. Usage’s login budget operates separately. Limits cover starts through Ferretry; a raw program launched
+by hand or daemon files changed by the same operating-system user are outside this control. Details: [Loops money limits](loops-money.md).
+
 ## Settings that are saved but not in effect
 
 A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning
@@ -1065,13 +1080,13 @@ test where changing the value changes nothing. One proof is "not sure" and gets 
 registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` (the Warden stops no background job and does not move a ferret while background jobs that block the move are running). A page that draws one of them says "not in
 effect yet" beside it. No stored value is dropped.
 
-**Loops.** `loops.yaml` `usdPerDay`, `runsPerDay`, `startsPerMinute` and `queueMax`, and in `loop-projects/<project>.yaml` `run.usd`, `perLoop.*`,
-`haltAfter`, `selfHalt`, `usdPerDay` and `runsPerDay` are saved, shown and held, but the round runner is told only `concurrentRuns` and
-`run.minutes`; `effectiveLimits` has no caller. Today that matters little because no round starts by itself (a loop file's triggers are
-drawn, never fired; a round opens only when the owner or the lead ferret asks, and `tests/unit/round-starts-guard.test.ts` turns red the
-day that changes). A round started by hand is stopped by a login that is off or over its limit in `usage.yaml` (a new ferret is refused past its soft limit, a running one is stopped past its hard limit),
-`run.minutes`, `concurrentRuns` and the round breaker; it is not stopped by those dollar and run limits, nor by `work.yaml`'s daily limit, which
-only holds back what the Board starts itself. `fy loop settings` and the file check say so in the same words.
+**Loops.** Six loop limits are saved, shown and held, and nothing reads them yet: `loops.yaml` `startsPerMinute` and `queueMax`, and in
+`loop-projects/<project>.yaml` `perLoop.maxRuns`, `perLoop.concurrent`, `haltAfter` and `selfHalt`. The money per run, per task, per project and
+across all loops on the machine a day, the runs a day, `run.minutes` and `concurrentRuns` work ([loops-money.md](loops-money.md)), so they get no warning.
+The file check says so once per file and `fy loop settings` prints the same line, with what does stop a round. A login over its limit in
+`usage.yaml` also stops its ferrets; `work.yaml`'s daily limit does not stop a round, it only holds back what the Board starts itself. No round
+starts by itself today (a loop file's triggers are drawn, never fired), and `tests/unit/round-starts-guard.test.ts` turns red the day that changes.
+When a builder makes one of the six work, it takes the limit out of `contract/not-in-effect.ts`.
 
 ## Copy and Export
 
