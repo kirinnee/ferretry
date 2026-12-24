@@ -56,6 +56,8 @@ export const workWorld = (
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     readonly money?: SpecEffects['money'];
+    /** Told once for each thing the owner decided about a plan: the lead's line. */
+    readonly told?: SpecEffects['told'];
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
   } = {},
@@ -143,6 +145,7 @@ export const workWorld = (
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
     ...(options.money === undefined ? {} : { money: options.money }),
+    ...(options.told === undefined ? {} : { told: options.told }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
   const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller), options.startRefused);

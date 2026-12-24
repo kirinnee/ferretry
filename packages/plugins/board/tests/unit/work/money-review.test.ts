@@ -94,3 +94,36 @@ test('R15: the same spec cannot receive a second yes at the setting over its exi
   expect(w.store.writes).toHaveLength(writes);
   expect((await w.board.view(id)).card.approvedMoneyUsd).toBe(25);
 });
+
+test('the lead is told once of an approval with an amount, the same as of one without', async () => {
+  const told: string[] = [];
+  const w = workWorld(
+    [
+      boardTask({
+        askedBy: 'person',
+        work: {
+          kind: 'make',
+          stage: 'spec',
+          triage: triage(),
+          topic: TOPIC,
+          spec: workSpecOf({ version: 3, markdown: '# Spec\n## Limits\n- money: $25\n' }),
+        },
+      }),
+    ],
+    {
+      money: () => ({
+        requestedUsd: 25,
+        settingUsd: 3,
+        maximumUsd: 25,
+        settingMaximumUsd: 3,
+        source: 'spec',
+        settingSource: 'the project’s setting',
+      }),
+      told: async event => {
+        told.push(`${event.verb}:${event.task.id}:v${String(event.version)}`);
+      },
+    },
+  );
+  await w.spec.approve(id, { version: 3, maxUsd: 25 }, { kind: 'owner' }, undefined, { version: 3, usd: 25 });
+  expect(told).toEqual(['approve:F1:v3']);
+});

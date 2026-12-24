@@ -123,7 +123,7 @@ export class StubAsksV2Store {
   readonly answers: AskAnswerV2[] = [];
   readonly answered: StubAnswered[] = [];
   readonly sources = new Map<string, AskSourceV2>();
-  readonly tellers = new Set<string>(['vault', 'accounts']);
+  readonly tellers = new Set<string>(['vault', 'accounts', 'board']);
   readonly told = new Set<string>();
   /** Who started whom: sub-ferret → its lead. */
   readonly leads = new Map<string, string>();
