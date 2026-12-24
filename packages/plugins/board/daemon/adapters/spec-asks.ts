@@ -60,15 +60,15 @@ export class AsksSpecAsks implements SpecAsks {
             action: {
               type: 'choice',
               options: [
-                { id: SPEC_APPROVE, label: 'Approve', detail: 'The spec is right: start the work.' },
-                { id: SPEC_CHANGE, label: 'Change', detail: 'It needs changes: the lead writes a new version.' },
+                { id: SPEC_APPROVE, label: 'Approve', detail: 'The spec is right: the task moves on.' },
+                { id: SPEC_CHANGE, label: 'Change', detail: 'It needs changes: a new version has to be written.' },
                 { id: SPEC_NOT_NOW, label: 'Not now', detail: 'Park the task until you ask for it again.' },
               ],
               recommended: SPEC_APPROVE,
-              why: 'Approve starts the work when you say yes; Change or Not now keep it from starting.',
+              why: 'Your yes lets the task move on; Change or Not now keep it back.',
             },
             after: [
-              'Approve starts the work, Change sends it back to its lead for a new version, Not now parks the task.',
+              'Approve moves the task on, Change keeps it at its spec, Not now parks it. If its ferret does not go on by itself, write it a line.',
               ...(draft.task.work?.kind === 'make' ? [ROUNDS_STOPS] : []),
             ].join(' '),
           },

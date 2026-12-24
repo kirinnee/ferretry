@@ -29,7 +29,7 @@ export {
   agendaFormProblems,
   type AgendaFormField,
 } from '../snapshot/agenda.ts';
-export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
+export { ANSWER_ON_ITEM, parseAgendaMessage } from '../snapshot/agenda-message.ts';
 export * from './delivery.ts';
 export * from './document.ts';
 
