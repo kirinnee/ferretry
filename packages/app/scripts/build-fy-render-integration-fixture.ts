@@ -45,6 +45,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
+import { writeFaceShell } from './build-face-shell.ts';
 import { buildFyRenderShell } from './build-fy-render-libs.ts';
 
 const packageRoot = resolve(import.meta.dir, '..');
@@ -66,6 +67,8 @@ export interface FyRenderFixtureManifest {
   readonly mcpApp: string;
   readonly appCss: string;
   readonly appJs: string;
+  /** The sealed page of a face (`build-face-shell.ts`). */
+  readonly face: string;
 }
 
 export const FY_RENDER_FIXTURE_MANIFEST_NAME = 'fy-render-fixture.json';
@@ -148,6 +151,7 @@ export const buildFyRenderIntegrationFixture = async (
     appCss: appCssPath,
     appJs: appJsPath,
     directory,
+    face: await writeFaceShell(directory),
     html: artifacts.html,
     mcpApp: artifacts.mcpApp,
     lottie: artifacts.lottie,
