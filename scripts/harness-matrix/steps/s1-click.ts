@@ -252,6 +252,20 @@ export const s1c: StepDef = {
 
       // b. the same Start again, program back
       const firstLeft = (facts.first as { left: boolean }).left;
+      const press2At = Date.now();
+      // from the second press on, the page is read every 250 ms for up to 90 s: when does the task first stand on it (the page asks again by itself)
+      let shownAfterMs = -1;
+      let readingOn = !firstLeft;
+      const reader = (async (): Promise<void> => {
+        while (readingOn && Date.now() - press2At < 90_000) {
+          const body = await bodyText().catch(() => '');
+          if (body.includes('CLICK-FIRST-TASK-7731')) {
+            shownAfterMs = Date.now() - press2At;
+            return;
+          }
+          await sleep(250);
+        }
+      })();
       facts.second = firstLeft
         ? { skipped: 'the first press already left the form (the refusal did not hold)' }
         : await press('press-2-again');
@@ -276,7 +290,11 @@ export const s1c: StepDef = {
         const path = seen?.userTexts.map(t => /(\S+\/turns\/turn-\d+\.md)/u.exec(t)?.[1]).find(p => p !== undefined);
         facts.turnFileHasTask =
           path !== undefined && existsSync(path) && readFileSync(path, 'utf8').includes('CLICK-FIRST-TASK-7731');
-        facts.chatShowsTask = (await bodyText()).includes('CLICK-FIRST-TASK-7731');
+        // the page keeps reading the transcript by itself: it has 90 s from the second press to show the task; the seconds it took are a fact
+        await reader;
+        readingOn = false;
+        facts.chatShowsTask = shownAfterMs >= 0;
+        facts.chatShowedAfterMs = shownAfterMs;
       }
       facts.problemsAtEnd = opened.problems().slice(0, 8);
     } catch (error) {
