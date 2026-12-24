@@ -55,9 +55,12 @@ import {
   type PickerSleeper,
   type RuntimeSwitchPlan,
 } from '../peers/harness.ts';
+import { COMPACT_ALREADY_RUNNING, COMPACT_UNSURE, type CompactScreen, readCompactScreen } from './compact-screen.ts';
 import {
+  CommandNotProvedError,
   type RuntimeInjector,
   type RuntimePane,
+  type RuntimePaneObservation,
   type RuntimePickerTransport,
   type RuntimeQuarantinePatch,
   type RuntimeRepository,
@@ -70,6 +73,20 @@ import {
 export const HARNESS_PICKER_COMMAND = '/model';
 /** The harness-native context command. It is not a message and never advances the turn. */
 export const HARNESS_COMPACT_COMMAND = '/compact';
+
+/** How many more looks a `/compact` that drew no status line yet gets, and how far apart. Bounded: nothing here waits for the compaction itself. */
+const COMPACT_LOOKS = 3;
+const COMPACT_LOOK_MS = 700;
+
+/** One look at the pane after `/compact`: the pane as read, and what its screen says about the compaction. */
+interface CompactLook {
+  readonly pane: RuntimePaneObservation;
+  readonly screen: CompactScreen;
+}
+
+/** Nothing seen yet, and the pane is still there to be looked at again. */
+const isUnknownAndAlive = (look: CompactLook | undefined): boolean =>
+  look === undefined || (look.screen.kind === 'unknown' && look.pane.alive && !look.pane.dead);
 
 /** Whether the session runs Codex. A harness with no case is refused by name, never read as the other one. */
 const runsCodex = (harness: string): boolean => byRecordedHarness(harness, { claude: () => false, codex: () => true });
@@ -266,6 +283,44 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
   }
 
   /**
+   * Types `/compact`, and answers from what the program SHOWS about the compaction rather than from the delivery's label.
+   *
+   * The delivery names a frame `turn-started` when it shows a status line, and a compaction draws one for as long as it
+   * runs (Claude `Compacting conversation…`, Codex `Compacting`). Reading that as "the harness took /compact for a model
+   * turn" reported a working compaction as failed, and the person pressed again and compacted twice. So:
+   *
+   *   - the program's own refusal on screen (too little to compact, failed, canceled) is a refusal, in plain words;
+   *   - the program took the text (`handled-local`), or draws its compaction status line: done, success;
+   *   - the text was typed and never proved, or it started something that is not a compaction we can see: NOT
+   *     "failed" — nothing proves that — but the one sentence that says to look first, and the request id stays
+   *     begun, so the same id can never type a second `/compact`;
+   *   - a pane that is gone, and a typing the harness refused outright, still say so.
+   */
+  async #injectCompact(tmuxSession: string): Promise<void> {
+    const outcome = await this.ports.injector.deliver(tmuxSession, HARNESS_COMPACT_COMMAND).catch((error: unknown) => {
+      if (error instanceof CommandNotProvedError) throw new SessionRuntimeError('unsettled', COMPACT_UNSURE);
+      throw new SessionRuntimeError('failed', failureMessage(error));
+    });
+    let looked = await this.#lookAtCompaction(tmuxSession);
+    // A status line a moment away from being drawn is waited for, a little; a pane that took the text as a command needs none.
+    for (let again = 0; outcome === 'turn-started' && again < COMPACT_LOOKS && isUnknownAndAlive(looked); again += 1) {
+      await this.ports.sleeper.sleep(COMPACT_LOOK_MS);
+      looked = await this.#lookAtCompaction(tmuxSession);
+    }
+    if (looked?.screen.kind === 'refused') throw new SessionRuntimeError('refused', looked.screen.reason);
+    if (outcome === 'handled-local' || looked?.screen.kind === 'running') return;
+    if (looked !== undefined && (!looked.pane.alive || looked.pane.dead))
+      throw new SessionRuntimeError('failed', 'the harness exited right after /compact was typed');
+    throw new SessionRuntimeError('unsettled', COMPACT_UNSURE);
+  }
+
+  /** One look at the pane after `/compact`; a look that cannot be taken proves nothing and is `undefined`. */
+  async #lookAtCompaction(tmuxSession: string): Promise<CompactLook | undefined> {
+    const pane = await this.ports.pane.state(tmuxSession).catch(() => undefined);
+    return pane === undefined ? undefined : { pane, screen: readCompactScreen(pane.visible) };
+  }
+
+  /**
    * Types the plan's command, then lets the harness answer a question that command raised (Claude Code's "Switch model?", for
    * the model just asked for). That runs ONLY after Ferretry's own Submit went (the harness consumed the command, `handled-local`):
    * when typing failed or the command was read as a turn, no Submit of ours is proved, so a confirm on screen may be a
@@ -357,6 +412,10 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
 
     const launch = await this.#launch(id);
     const pane = await this.ports.pane.state(launch.tmuxSession);
+    // A second press while one compaction runs never types a second `/compact`: it is told so, before the pane is
+    // asked anything else (a compacting pane is not at an idle prompt, which would only say "wait").
+    if (request.action === 'compact' && pane.alive && !pane.dead && readCompactScreen(pane.visible).kind === 'running')
+      throw new SessionRuntimeError('busy', COMPACT_ALREADY_RUNNING);
     const unusable = paneRefusal(pane);
     if (unusable !== undefined) throw unusable;
 
@@ -365,7 +424,7 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
       // compacting twice discards context nobody asked to lose — and it is the arm whose bookkeeping
       // can still fail after the harness has already done the work.
       if ((await spend()) === 'settled') return { performed: false };
-      await this.#inject(launch.tmuxSession, HARNESS_COMPACT_COMMAND);
+      await this.#injectCompact(launch.tmuxSession);
       await this.ports.repository.journal(id, 'control.session_command', {
         harness: current.config.harness,
         command: 'compact',
