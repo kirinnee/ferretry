@@ -188,6 +188,16 @@ describe('SettingCard', () => {
     expect(speed.value).toBe('1.1');
   });
 
+  test('a double press on "Open again" opens the card and sets nothing', async () => {
+    const speed = held(SPEED, '1.1');
+    const { press } = await draw('voice.speed slower', [speed], { at: NOW - 24 * 60 * 60_000 });
+    await press('Open again');
+    await press('Use 1.0x', 200);
+    expect(speed.value).toBe('1.1');
+    await press('Use 1.0x');
+    expect(speed.value).toBe('1.0');
+  });
+
   test('a card nobody pressed since yesterday is folded', async () => {
     const { card } = await draw('voice.speed slower', [held(SPEED, '1.1')], { at: NOW - 24 * 60 * 60_000 });
     expect(card().dataset['settingCard']).toBe('folded');
