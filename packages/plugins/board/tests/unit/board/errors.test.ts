@@ -56,6 +56,6 @@ describe('board errors', () => {
     // Assert
     should(asNewer.message).equal(NEWER_FILE_WORDS);
     should(asBusy.message).equal(BOARD_UNAVAILABLE_MESSAGE);
-    should(asBusy.detail).equal('the tasks could not be read');
+    should(asBusy.detail).equal('the tasks could not be read (busy)');
   });
 });
