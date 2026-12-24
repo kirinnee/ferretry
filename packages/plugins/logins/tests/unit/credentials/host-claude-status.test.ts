@@ -12,6 +12,8 @@ import {
   InMemoryCredentialStatusStore,
   localCredentialFacts,
   type CredentialStatusPorts,
+  HOST_FILE_READ_MS,
+  usageStillRunning,
   type HostCredentialFacts,
 } from '../../../daemon/lib/credentials/credential-status.ts';
 import type { CredentialMaterial } from '../../../daemon/lib/shared/identity.ts';
@@ -144,5 +146,129 @@ describe('CredentialStatusService on a Claude login kept in the terminal', () =>
     should((await service(undefined).view(host)).status.reason).equal('host_terminal');
     const codex = { id: 'codex-host', resolution: { harness: 'codex', store: 'host', unavailable: 'x' } } as const;
     should((await service(async () => read(DEAD_ENDED)).view(codex)).status.reason).equal('host_terminal');
+  });
+});
+
+describe('what is left on a sign-in kept in the terminal', () => {
+  const HOUR = 3_600_000;
+  const subject = (harness: 'claude' | 'codex') =>
+    ({ id: `${harness}-host`, resolution: { harness, store: 'host', unavailable: 'x' } }) as const;
+  const world = (hostUsage?: CredentialStatusPorts['hostUsage'], heads = new InMemoryCredentialStatusStore()) => {
+    let now = NOW;
+    const service = new CredentialStatusService({
+      local: async () => {
+        throw new Error('a host login has no owned store');
+      },
+      passiveUsage: async () => undefined,
+      activeUsage: async () => {
+        throw new Error('no network');
+      },
+      refresh: { refresh: async () => ({ outcome: 'unavailable', reason: 'no' }) },
+      heads,
+      ...(hostUsage === undefined ? {} : { hostUsage }),
+      now: () => now,
+      usageIntervalMs: 60_000,
+    });
+    return { service, at: (next: number) => (now = next) };
+  };
+  const reading = (usedPercent: number, resetAt?: number) => ({
+    source: 'anthropic-usage' as const,
+    at: NOW,
+    fiveHour: { usedPercent, ...(resetAt === undefined ? {} : { resetAt }) },
+  });
+
+  it('should be read by its own door only: neither the usage pass nor a check a start shares ever asks', async () => {
+    const asked: string[] = [];
+    const { service } = world(async harness => {
+      asked.push(harness);
+      return reading(42);
+    });
+    for (const harness of ['claude', 'codex'] as const) {
+      await service.observe(subject(harness));
+      await service.checkNow(subject(harness));
+      await service.view(subject(harness));
+    }
+    should(asked).eql([]);
+    should((await service.readHostUsage(subject('codex'), 'person')).usage.fiveHour).eql({ usedPercent: 42 });
+    should(asked).eql(['codex']);
+  });
+
+  it('should let login files ask once in ten minutes for each tool, whatever they are called, and a person always', async () => {
+    const asked: string[] = [];
+    const { service, at } = world(async harness => {
+      asked.push(harness);
+      return reading(42);
+    });
+    const named = (id: string, harness: 'claude' | 'codex' = 'claude') => ({ ...subject(harness), id });
+    await Promise.all(['one', 'two'].map(async id => await service.readHostUsage(named(id), 'file')));
+    for (const id of ['one', 'three', 'one']) await service.readHostUsage(named(id), 'file');
+    should(asked).eql(['claude']);
+    await service.readHostUsage(named('four', 'codex'), 'file');
+    should(asked).eql(['claude', 'codex']);
+
+    at(NOW + HOST_FILE_READ_MS - 1);
+    await service.readHostUsage(named('one'), 'file');
+    should(asked).have.length(2);
+    await service.readHostUsage(named('one'), 'person');
+    should(asked).have.length(3);
+    // A person's read counts too: ten minutes from THAT one.
+    at(NOW + HOST_FILE_READ_MS);
+    await service.readHostUsage(named('one'), 'file');
+    should(asked).have.length(3);
+    at(NOW + 2 * HOST_FILE_READ_MS);
+    await service.readHostUsage(named('one'), 'file');
+    should(asked).have.length(4);
+  });
+
+  it('should drop the last numbers when a read brings none or fails (the terminal may hold another account now), and never touch the status', async () => {
+    for (const second of [async () => undefined, async () => await Promise.reject(new Error('fake-access'))]) {
+      const answers = [async () => reading(100), second];
+      const { service } = world(async () => await (answers.shift() ?? (async () => undefined))());
+      const first = await service.readHostUsage(subject('claude'), 'person');
+      should(first.usage.fiveHour).eql({ usedPercent: 100 });
+      const after = await service.readHostUsage(subject('claude'), 'person');
+      should(after.usage).eql({ fiveHour: {}, weekly: {} });
+      should((await service.view(subject('claude'))).usage).eql({ fiveHour: {}, weekly: {} });
+      should(after.status).match({ word: 'ready', reason: 'host_terminal' });
+      should(after.status).not.have.property('lastCheckedAt');
+    }
+  });
+
+  it('should keep the number by tool: every login on that sign-in shows it, and no other login ever does', async () => {
+    const heads = new InMemoryCredentialStatusStore();
+    // The login "work" was one Ferretry keeps, at 100%; its file now says it is the terminal's (same id).
+    await heads.write('work', { activeUsage: reading(100) });
+    const { service } = world(async () => reading(42), heads);
+    const work = { ...subject('claude'), id: 'work' };
+    should((await service.view(work)).usage).eql({ fiveHour: {}, weekly: {} });
+
+    await service.readHostUsage(subject('claude'), 'person');
+    should((await service.view(work)).usage.fiveHour).eql({ usedPercent: 42 });
+    should((await service.view(subject('codex'))).usage).eql({ fiveHour: {}, weekly: {} });
+    // And the terminal's number is written under no login's name.
+    should((await heads.read('claude-host'))?.activeUsage).be.undefined();
+    should((await heads.read('work'))?.activeUsage).eql(reading(100));
+  });
+
+  it('should do nothing for a login of another kind, or where nothing reads it', async () => {
+    const { service } = world();
+    should((await service.readHostUsage(subject('claude'), 'person')).usage).eql({ fiveHour: {}, weekly: {} });
+  });
+
+  it('should show a window only until it resets, so an old "100%" ends with it', async () => {
+    const { service, at } = world(async () => reading(100, NOW + HOUR));
+    await service.readHostUsage(subject('claude'), 'person');
+    at(NOW + HOUR - 1);
+    should((await service.view(subject('claude'))).usage.fiveHour.usedPercent).equal(100);
+    at(NOW + HOUR);
+    should((await service.view(subject('claude'))).usage).eql({ fiveHour: {}, weekly: {} });
+  });
+
+  it('should end a window whose company named no reset after its own length', () => {
+    const both = { source: 'codex-usage' as const, at: NOW, fiveHour: { usedPercent: 1 }, weekly: { usedPercent: 2 } };
+    should(usageStillRunning(both, NOW + 5 * HOUR - 1)).eql(both);
+    should(usageStillRunning(both, NOW + 5 * HOUR)).eql({ source: 'codex-usage', at: NOW, weekly: { usedPercent: 2 } });
+    should(usageStillRunning(both, NOW + 7 * 24 * HOUR)).eql({ source: 'codex-usage', at: NOW });
+    should(usageStillRunning(undefined, NOW)).be.undefined();
   });
 });
