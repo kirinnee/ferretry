@@ -197,6 +197,8 @@ export const makeWorld = (options: WorldOptions): World => {
     FY_LOCAL_MODELS: 'off',
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
     FY_UPDATE_CHECK: 'off',
+    // a diagnostic switch (HM_FY_HOME=1): name the state home in the daemon's environment, so a ferret's pane carries it too
+    ...(process.env.HM_FY_HOME === '1' ? { FY_HOME: fyHome } : {}),
   };
 
   let child: ReturnType<typeof Bun.spawn> | undefined;

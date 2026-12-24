@@ -37,15 +37,16 @@ export const s3: StepDef = {
     ).join('\n');
     const leadNonce = newNonce();
     const lead = await startFerret(ctx, { name: 'EarlyLead', prompt: `${leadNonce} Start four helpers.\n${runs}` });
-    // a helper is told apart by the name the lead gave it (EarlyH1..4); that its first task is really its own is checked by the nonce count
+    // the world holds the lead and its four helpers only; the lead starts them one after the other, so the k-th ferret to appear is helper k
+    // (the daemon names a ferret itself, whatever --name says). That its first task is really its own is checked by the nonce count below.
     const found = new Map<number, { id: string; at: number }>();
     const watch = waitFor(
       'four helpers',
       async () => {
         const known = new Set([...found.values()].map(h => h.id));
         for (const f of (await listFerrets(ctx)).filter(x => !known.has(x.id) && x.id !== lead.id)) {
-          const k = Number(/^EarlyH([1-4])$/u.exec(f.name)?.[1] ?? 0);
-          if (k > 0 && !found.has(k)) found.set(k, { id: f.id, at: Date.now() });
+          const k = found.size + 1;
+          if (k <= OFFSETS_MS.length) found.set(k, { id: f.id, at: Date.now() });
         }
         return found.size >= OFFSETS_MS.length;
       },

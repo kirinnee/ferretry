@@ -7,7 +7,8 @@
  * command ended, and each message arrived exactly once and was answered (and stands in the program's own transcript).
  * Fault it would have caught: after 5de75ef1ea -> e3756e9fd3 a running ferret's tools were refused ("Asks … differs between fy and the daemon").
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
+import { Agent, request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import {
   type Facts,
@@ -25,9 +26,167 @@ import { buildFiles, sha256File } from '../world.ts';
 
 const CALLS = 'CALL: terminal_list {}\nCALL: browser_list {}\nRUN: fy status --subtree; echo "fy-rc=$?"';
 
-export const s9: StepDef = {
-  id: '9',
-  name: 'Update in the middle of a turn: tools and queue',
+/** One sample of the daemon's door during the swap: when, and what answered (an HTTP status, or why nothing did). */
+interface Sample {
+  readonly at: number;
+  readonly s: string;
+}
+
+const askDoor = (target: string, init: Record<string, unknown>): Promise<string> =>
+  fetch(target, { signal: AbortSignal.timeout(300), ...init }).then(
+    r => String(r.status),
+    (e: unknown) => (e instanceof Error && e.name === 'TimeoutError' ? 'timeout' : 'refused'),
+  );
+
+/**
+ * One request on ONE connection that stays open between samples (keep-alive), with a made-up ferret-shaped credential: a daemon that
+ * stopped listening can still answer a connection it had already accepted. Says what came back, or how the connection ended.
+ */
+const askKept = (agent: Agent, url: string): Promise<string> =>
+  new Promise(done => {
+    const u = new URL(`${url}/v1/ferrets`);
+    const req = httpRequest(
+      {
+        agent,
+        host: u.hostname,
+        port: u.port,
+        path: u.pathname,
+        headers: { authorization: 'Bearer fys_made-up-probe' },
+        timeout: 300,
+      },
+      res => {
+        res.resume();
+        res.on('end', () => done(String(res.statusCode)));
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      done('timeout');
+    });
+    req.on('error', (e: NodeJS.ErrnoException) => done(e.code === 'ECONNREFUSED' ? 'refused' : (e.code ?? 'error')));
+    req.end();
+  });
+
+/**
+ * The NAMES (never the values) of the FY_ variables in the environment of the program's own process: found by its working folder (this
+ * world's project) and its command line. Says whether the ferret's pane could find its daemon by name (FY_HOME, FY_PORT, FY_URL).
+ */
+const paneEnvNames = (project: string, program: string): string => {
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/u.test(n))) {
+    try {
+      if (readlinkSync(`/proc/${pid}/cwd`) !== project) continue;
+      const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/gu, ' ');
+      if (!cmd.includes(program) || cmd.includes('fyd')) continue;
+      const names = readFileSync(`/proc/${pid}/environ`, 'utf8')
+        .split('\0')
+        .map(l => l.split('=')[0] ?? '')
+        .filter(n => n.startsWith('FY_'))
+        .sort();
+      return `${program} pid ${pid}: ${names.join(' ')}`;
+    } catch {
+      // a process that ended while it was read
+    }
+  }
+  return 'program process not found';
+};
+
+/** What the ferret's pane shows (its last lines), read from the daemon's own private tmux socket in this world: for the reader, never judged. */
+const paneText = (home: string): string[] => {
+  const found = Bun.spawnSync(['find', home, '-type', 's', '-name', '*tmux*'], { stdout: 'pipe', stderr: 'ignore' })
+    .stdout.toString()
+    .split('\n')
+    .filter(l => l !== '');
+  const out: string[] = [];
+  for (const socket of found) {
+    const panes = Bun.spawnSync(['tmux', '-S', socket, 'list-panes', '-a', '-F', '#{pane_id}'], {
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+      .stdout.toString()
+      .split('\n')
+      .filter(l => l !== '');
+    for (const pane of panes) {
+      const shown = Bun.spawnSync(['tmux', '-S', socket, 'capture-pane', '-p', '-J', '-t', pane, '-S', '-60'], {
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
+        .stdout.toString()
+        .split('\n')
+        .map(l => l.trimEnd())
+        .filter(l => l !== '')
+        .slice(-22);
+      out.push(`--- pane ${pane}`, ...shown.map(l => l.slice(0, 160)));
+    }
+  }
+  return out;
+};
+
+/** The pid the run file names (the file `fy` and the tools read to find the daemon): 'none' when the file is not there. */
+const runFilePid = (file: string): string => {
+  try {
+    const pid: unknown = (JSON.parse(readFileSync(file, 'utf8')) as { pid?: unknown }).pid;
+    return typeof pid === 'number' ? String(pid) : 'unreadable';
+  } catch {
+    return 'none';
+  }
+};
+
+/**
+ * Ask the daemon's doors every 40 ms, with no credential: a serving daemon says 401, a daemon that is down says refused. Both
+ * listeners are asked (the loopback port and the owner-only socket `run/fyd.sock`), and the run file's pid is read beside them.
+ */
+const watchDoor = (url: string, home: string): { stop: () => Sample[] } => {
+  const samples: Sample[] = [];
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  let on = true;
+  const loop = async (): Promise<void> => {
+    while (on) {
+      const at = Date.now();
+      const [port, sock, kept, wellKnown] = await Promise.all([
+        askDoor(`${url}/v1/ferrets`, {}),
+        askDoor('http://localhost/v1/ferrets', { unix: `${home}/run/fyd.sock` }),
+        askKept(agent, url),
+        askDoor('http://127.0.0.1:7457/v1/ferrets', {}),
+      ]);
+      samples.push({
+        at,
+        s: `new connection ${port}, socket ${sock}, kept-open connection ${kept}, port 7457 ${wellKnown}, run file pid ${runFilePid(`${home}/run/daemon.json`)}`,
+      });
+      await sleep(40);
+    }
+  };
+  void loop();
+  return {
+    stop: () => {
+      on = false;
+      agent.destroy();
+      return samples;
+    },
+  };
+};
+
+/** The door's changes only: [seconds from the swap start, what answered from then on]. */
+const transitions = (samples: readonly Sample[], from: number): string[] => {
+  const out: string[] = [];
+  let last = '';
+  for (const x of samples) {
+    if (x.s === last) continue;
+    last = x.s;
+    out.push(`${((x.at - from) / 1000).toFixed(2)} s: ${x.s}`);
+  }
+  return out;
+};
+
+interface Variant {
+  readonly id: string;
+  readonly name: string;
+  /** Row A: the queued message is said only after the new daemon serves. Row B (the original): it is said 1.5 s before the swap, so its tools run inside the restart gap. */
+  readonly afterServe: boolean;
+}
+
+const makeStep9 = (v: Variant): StepDef => ({
+  id: v.id,
+  name: v.name,
   startsOn: 'before',
   cannot: ctx =>
     ctx.buildBefore === undefined ? 'no build before was given (--before <compiled build folder>)' : undefined,
@@ -45,8 +204,11 @@ export const s9: StepDef = {
       id !== '' &&
       (await waitFor('sleep running', () => ctx.model.of(id).some(s => s.asked.includes('sleep 40')), 90_000, 200));
     await sleep(4000);
-    const queued = send(ctx, id, `${queuedNonce} words\n${CALLS}`);
+    const door = watchDoor(ctx.world.url, join(ctx.world.userHome, '.ferretry'));
+    const queuedSendAt = Date.now();
+    let queued = v.afterServe ? { code: -1, out: 'not sent yet' } : send(ctx, id, `${queuedNonce} words\n${CALLS}`);
     await sleep(1500);
+    const paneEnv = paneEnvNames(ctx.world.project, 'claude');
     const oldPid = ctx.world.pid();
     const oldExe = existsSync(`/proc/${String(oldPid)}/exe`) ? sha256File(`/proc/${String(oldPid)}/exe`) : '';
     const swapStart = Date.now();
@@ -55,6 +217,14 @@ export const s9: StepDef = {
     const up = await ctx.world.startDaemon('after');
     const swapDone = Date.now();
     ctx.log(`updated in ${String(swapDone - swapStart)} ms (daemon ${up.ready ? 'ready' : 'NOT READY'})`);
+    if (v.afterServe) {
+      // row A: the new daemon answers its door first, then the message is said
+      await waitFor('door serving', () => up.ready, 30_000, 100);
+      await sleep(1000);
+      queued = send(ctx, id, `${queuedNonce} words\n${CALLS}`);
+    }
+    await sleep(8000);
+    const paneAfterUpdate = paneText(join(ctx.world.userHome, '.ferretry'));
     const queuedAnswered = await waitFor('queued answered', () => answeredNonce(ctx, id, queuedNonce), 180_000, 400);
     const firstPhaseDone = Date.now();
     // 45 s later: the same tools, and one more message
@@ -63,8 +233,31 @@ export const s9: StepDef = {
     const lateAnswered = await waitFor('late answered', () => answeredNonce(ctx, id, lateNonce), 120_000, 400);
     const said = await waitSaid(ctx, [first, queuedNonce, lateNonce]);
     const after = ctx.model.of(id).filter(s => s.at > swapDone);
+    const samples = door.stop();
+    // who answered 'unauthorized', and when (seconds from the swap start): the request that carries the refused result says when the answer came back
+    const requests = ctx.model.of(id);
+    const refused = requests
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => r.results.some(x => x.error && /unauthori[sz]ed/iu.test(x.text)))
+      .map(
+        ({ r, i }) =>
+          `call ${(((requests[i - 1]?.at ?? r.at) - swapStart) / 1000).toFixed(2)} s, answer back ${((r.at - swapStart) / 1000).toFixed(2)} s`,
+      );
     const wantedExe = sha256File(buildFiles(ctx.buildAfter).fyd ?? '');
+    // a ferret's pane has no state home: when the run file is gone it dials the well-known port, where ANOTHER daemon on this server
+    // (a second Ferretry) answers "unauthorized" in milliseconds. That is the rig's server, not the build: said as RIG, never as red.
+    const foreignOn7457 = samples.some(x => /port 7457 \d{3}/u.test(x.s));
+    const wordSaid = refused.length > 0;
+    // only a pane that really has no FY_HOME is excused: a build that puts FY_HOME into the pane carries the cure, and the word is then red
+    // even with a foreign daemon on the port (the cure's own proof); a pane that could not be read is never excused
+    const paneKnown = paneEnv.startsWith('claude pid');
+    const paneHasHome = /\bFY_HOME\b/u.test(paneEnv);
     return {
+      ...(wordSaid && foreignOn7457 && paneKnown && !paneHasHome
+        ? {
+            rig: 'a foreign daemon listens on 127.0.0.1:7457 on this server and the ferret asked it while the daemon was away (its pane has no FY_HOME, so it dials the well-known port): "unauthorized" is that daemon, not the build under test',
+          }
+        : {}),
       started: lead.status < 300 && id !== '',
       workingBeforeUpdate: working,
       queuedSend: queued,
@@ -87,6 +280,25 @@ export const s9: StepDef = {
       // the long command leaves a file when it is done: whatever the program says about it, the file says if the update let it end
       sleepEnded: existsSync(join(ctx.world.project, 'SLEPT-9')),
       requestsAfterUpdate: after.length,
+      // for the reader: the order of things around the swap (seconds from its start; the door is asked without a credential)
+      timeline: {
+        queuedSentAt: ((queuedSendAt - swapStart) / 1000).toFixed(2),
+        swapMs: swapDone - swapStart,
+        door: transitions(samples, swapStart),
+        refusedAnswers: refused,
+        paneEnvNames: paneEnv,
+        foreignDaemonOn7457: foreignOn7457,
+        paneHasFyHome: paneHasHome,
+        paneAfterUpdate,
+        paneAtEnd: paneText(join(ctx.world.userHome, '.ferretry')),
+      },
     };
   },
-};
+});
+
+export const s9 = makeStep9({ id: '9', name: 'Update in the middle of a turn: tools and queue', afterServe: false });
+export const s9a = makeStep9({
+  id: '9a',
+  name: 'Update in the middle of a turn: a message said after the new daemon serves',
+  afterServe: true,
+});

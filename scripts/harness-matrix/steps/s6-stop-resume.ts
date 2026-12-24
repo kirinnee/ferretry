@@ -37,7 +37,9 @@ export const s6: StepDef = {
     const said = await waitSaid(ctx, [first, second]);
     const last = lastSeen(ctx, s.id);
     // the conversation the program holds after the resume still has the first task AND the second message, each as its own user text
-    const kept = (last?.userTexts ?? []).filter(t => t.includes(first) || t.includes(second)).length;
+    // (the first task is a pointer to its file: its nonce is counted through the file it points at, as `typed` does)
+    const keptFirst = last === undefined ? 0 : (last.typed[first] ?? 0);
+    const keptSecond = last === undefined ? 0 : (last.typed[second] ?? 0);
     return {
       started: s.status < 300 && s.id !== '',
       firstAnswered,
@@ -53,7 +55,7 @@ export const s6: StepDef = {
       firstTypedAfterResume: typedNonce(ctx, s.id, first),
       secondTyped: typedNonce(ctx, s.id, second),
       requestsAfterResume: ctx.model.of(s.id).length - requestsBefore,
-      historyKept: kept >= 2,
+      historyKept: keptFirst === 1 && keptSecond === 1,
     };
   },
 };

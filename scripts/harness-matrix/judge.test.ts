@@ -205,6 +205,15 @@ describe('B: step 9', () => {
     red(judge('9', nine({ oldExeWasOtherBuild: false })), /nothing was updated/);
   });
   it('the old daemon never ended', () => red(judge('9', nine({ daemonStopped: false })), /old daemon did not end/));
+  it('row 9a (a message said after the new daemon serves) is judged by the same rules', () => {
+    green(judge('9a', nine()));
+    red(judge('9a', nine({ newPid: false })), /same pid/);
+  });
+  it('a foreign daemon on the well-known port is the rig, never red', () => {
+    const reason = 'a foreign daemon listens on 127.0.0.1:7457';
+    expect(judge('9', nine({ rig: reason })).rig).toBe(reason);
+    expect(judge('9', nine({ rig: reason })).pass).toBe(false);
+  });
 });
 describe('B: step 10', () => {
   const run = {
@@ -265,6 +274,16 @@ describe('B: step 11', () => {
       judge('11', base(mk([call('mcp__m__matrix_ping', 'MATRIX-MCP-ANSWER'), call('Skill', 'Unknown skill', true)]))),
       /did not return the skill text/,
     ));
+  it('Claude answers the Skill call with "Launching skill" and hands the text over after it: green only when the body reached the model', () => {
+    const launched = mk([
+      call('mcp__matrix-mcp__matrix_ping', 'MATRIX-MCP-ANSWER from x'),
+      call('Skill', 'Launching skill: matrix-skill'),
+      call('Bash', 'Permission to use Bash with command touch has been denied', true),
+      call('Bash', 'ls: cannot access'),
+    ]);
+    green(judge('11', base({ ...launched, skillBody: true })));
+    red(judge('11', base({ ...launched, skillBody: false })), /did not return the skill text/);
+  });
   it('a touch that failed for another reason is not a denial; no result at all is not a denial', () => {
     red(judge('11d', base(mk([call('Bash', 'touch: cannot touch: No such file', true)]))), /not with a denial/);
     red(judge('11d', base(mk([]))), /never ran the forbidden command/);

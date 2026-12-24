@@ -32,11 +32,11 @@ import { s1c } from './steps/s1-click.ts';
 import { s2 } from './steps/s2-first-message.ts';
 import { s3 } from './steps/s3-early-messages.ts';
 import { s6 } from './steps/s6-stop-resume.ts';
-import { s9 } from './steps/s9-update-mid-turn.ts';
+import { s9, s9a } from './steps/s9-update-mid-turn.ts';
 import { makeWorld } from './world.ts';
 
 const PROGRAMS: Record<string, Program> = { 'claude-code': claude, claude, codex };
-const STEPS: readonly StepDef[] = [s1, s1c, s2, s3, s6, s9, s10, s11, x1, x2];
+const STEPS: readonly StepDef[] = [s1, s1c, s2, s3, s6, s9, s9a, s10, s11, x1, x2];
 /** A probe is a diagnostic, never part of a run unless it is named. */
 const isProbe = (id: string): boolean => id.startsWith('x');
 

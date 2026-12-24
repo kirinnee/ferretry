@@ -312,7 +312,14 @@ const judge11 = (facts: Facts): Verdict => {
       problems.push('skill: the profile names the skill but the first request does not list it');
     if (claude) {
       const skill = calls.find(c2 => c2.call === 'Skill');
-      if (skill === undefined || skill.error || !skill.text.includes('MATRIX-SKILL-BODY'))
+      // Claude Code answers the call with "Launching skill: <name>" and hands the skill text to the model right after it: the text
+      // must have reached the model (its requests hold the body), and the call itself must not be an error ("Unknown skill")
+      if (
+        skill === undefined ||
+        skill.error ||
+        /unknown skill/iu.test(skill.text) ||
+        !(skill.text.includes('MATRIX-SKILL-BODY') || facts.skillBody === true)
+      )
         problems.push(
           `skill: the Skill call did not return the skill text (${skill?.text.slice(0, 120) ?? 'no Skill call'})`,
         );
@@ -433,6 +440,7 @@ const judges: Record<string, (facts: Facts) => Verdict> = {
   '3': judge3,
   '6': judge6,
   '9': judge9,
+  '9a': judge9,
   '10': judge10,
   '11': judge11,
   '11d': judge11d,

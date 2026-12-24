@@ -140,7 +140,9 @@ const toolIndex = (tools: unknown): ToolIndex => {
 type Event =
   | { kind: 'user'; text: string }
   | { kind: 'result'; text: string; error: boolean }
-  | { kind: 'call'; name: string };
+  | { kind: 'call'; name: string }
+  /** What the model itself said earlier in this conversation (a final text), so a task already answered is not answered twice. */
+  | { kind: 'said'; text: string };
 
 interface Conversation {
   /** the names of the tools the program called after the newest pointer, in order */
@@ -152,6 +154,8 @@ interface Conversation {
   /** nonce -> how many user texts carry it (directly, or through the file they point at) */
   readonly typed: Record<string, number>;
   readonly instructions: string;
+  /** The task and message nonces this conversation holds, oldest first, that the model has not answered yet (the newest is always among them). */
+  readonly pending: readonly string[];
 }
 
 /** The conversation of a `/v1/messages` request. */
@@ -161,8 +165,11 @@ const readMessages = (body: Json): Conversation => {
   for (const message of list(body.messages)) {
     const m = obj(message);
     if (m.role === 'assistant') {
-      for (const block of list(m.content))
+      if (typeof m.content === 'string') events.push({ kind: 'said', text: m.content });
+      for (const block of list(m.content)) {
         if (obj(block).type === 'tool_use') events.push({ kind: 'call', name: text(obj(block).name) });
+        else if (obj(block).type === 'text') events.push({ kind: 'said', text: text(obj(block).text) });
+      }
       continue;
     }
     if (m.role !== 'user') continue;
@@ -196,7 +203,8 @@ const readResponses = (body: Json): Conversation => {
       const t = flatten(i.content);
       userTexts.push(t);
       events.push({ kind: 'user', text: t });
-    } else if (i.type === 'function_call') events.push({ kind: 'call', name: text(i.name) });
+    } else if (i.type === 'message' && i.role === 'assistant') events.push({ kind: 'said', text: flatten(i.content) });
+    else if (i.type === 'function_call') events.push({ kind: 'call', name: text(i.name) });
     else if (
       i.type === 'function_call_output' ||
       i.type === 'custom_tool_call_output' ||
@@ -211,6 +219,7 @@ const finish = (userTexts: string[], events: Event[], instructions: string): Con
   let at = -1;
   let pointer: Conversation['pointer'];
   const paths: string[] = [];
+  const asked: string[] = [];
   let ferret = '';
   events.forEach((event, index) => {
     if (event.kind !== 'user') return;
@@ -222,6 +231,8 @@ const finish = (userTexts: string[], events: Event[], instructions: string): Con
     // a file is read when asked for; a tagged message IS its script
     const fromFile = !ref.id.startsWith('MXN-');
     const read = fromFile ? safeRead(ref.id) : undefined;
+    const own = noncesOf(fromFile ? (read ?? '') : event.text)[0];
+    if (own !== undefined && !asked.includes(own)) asked.push(own);
     pointer = {
       path: ref.id,
       ferret: ref.ferret,
@@ -242,7 +253,15 @@ const finish = (userTexts: string[], events: Event[], instructions: string): Con
     if (file !== null) for (const nonce of noncesOf(safeRead(file[1] ?? '') ?? '')) carried.add(nonce);
     for (const nonce of carried) typed[nonce] = (typed[nonce] ?? 0) + 1;
   }
-  return { userTexts, results, calls, pointer, typed, instructions };
+  // a message typed into a working turn joins that turn (the program feeds it in at the next tool boundary): every task asked and not
+  // answered yet is answered, oldest first, so an earlier task is never lost because a newer one arrived
+  const said = new Set(
+    events.flatMap(event =>
+      event.kind === 'said' ? [...event.text.matchAll(/ACK (MXN-[0-9a-f]{12})/gu)].map(m => m[1] ?? '') : [],
+    ),
+  );
+  const pending = asked.filter(nonce => !said.has(nonce));
+  return { userTexts, results, calls, pointer, typed, instructions, pending };
 };
 
 /** The distinct files a conversation was pointed at, in the order they first appear (ordinal n = the n-th message). */
@@ -294,14 +313,19 @@ export const startModel = (wire: Wire, options: ModelOptions = {}): ModelServer 
       const position = conversation.results.length;
       const toolCall = main ? planNext(wire, script.steps, conversation.calls, tools, index.split) : undefined;
       // the task's own nonce is the FIRST one in its text (a script line may carry others, for the helpers it starts)
-      const nonces = main ? noncesOf(conversation.pointer?.script ?? '').slice(0, 1) : [];
+      // a turn that comes again for a task already answered (a background command ended) says that answer again
+      const nonces = !main
+        ? []
+        : conversation.pending.length > 0
+          ? conversation.pending
+          : noncesOf(conversation.pointer?.script ?? '').slice(0, 1);
       const finalText = !main
         ? REPLY_FALLBACK
         : conversation.pointer?.unreadable === true
           ? 'NO-FILE'
           : nonces.length === 0
             ? 'NO-NONCE'
-            : `ACK ${nonces.join(' ')}${script.say === '' ? '' : ` ${script.say}`}`;
+            : `${nonces.map(n => `ACK ${n}`).join(' ')}${script.say === '' ? '' : ` ${script.say}`}`;
       if (main && conversation.pointer !== undefined) {
         const entry: Seen = {
           at: Date.now(),
