@@ -12,6 +12,7 @@ import {
 import type { TmuxCommandPort } from '../../lib/tmux/contracts.ts';
 import { tmuxStartDirectory } from '../../lib/tmux/format-escape.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
+import { executeThroughServerExit } from '../../lib/tmux/server-race.ts';
 import { processMayExist, realpath } from '../host/fs.ts';
 
 const ID_OPTION = '@fy_terminal_id';
@@ -98,6 +99,9 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     private readonly environment: OpenEnvironment = () => ({}),
     /** Added over {@link environment} for a terminal an AGENT opened, and for no other (see {@link AgentEnvironment}). */
     private readonly agentEnvironment: AgentEnvironment = async () => ({}),
+    /** Waits between the asks of a listing that met the server exiting ({@link executeThroughServerExit}); a test passes its own. */
+    private readonly pause: (ms: number) => Promise<void> = async ms =>
+      await new Promise(resolve => setTimeout(resolve, ms)),
   ) {}
 
   /** Destructive evidence: never turn an unreachable (possibly moved) socket into an empty server. */
@@ -165,7 +169,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '#{pane_current_command}',
       '#{pane_dead}',
     ].join(SEPARATOR);
-    const result = await this.tmux.execute(['list-sessions', '-F', format]);
+    const result = await executeThroughServerExit(this.tmux, ['list-sessions', '-F', format], this.pause);
     if (result.code !== 0) {
       // No server and a server with nothing in it are the same answer: there are no terminals.
       if (isTmuxServerAbsent(result.stderr) || /no sessions/iu.test(result.stderr)) return [];
