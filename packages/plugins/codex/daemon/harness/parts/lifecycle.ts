@@ -177,6 +177,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       /* unknown capability: omit the optional hook overlay */
     }
     const pinPath = await pinsPath(spec, executable, items, permissionMode);
+    const compactAt = spec.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
       executable,
@@ -198,6 +199,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       // The recorded start's fast mode, on every launch (a start, a resume, a revive all rebuild the spec from the
       // ferret's details). Unset (or priority nobody verified) passes nothing, so Codex's own tier stays in charge.
       ...(fast === undefined ? {} : { fast }),
+      ...(compactAt === undefined ? {} : { compactAt }),
       ...(channel === 'protocol' ? { remote: remoteAddress(appServerSocketPath(spec.home)) } : {}),
     });
     const workspace =

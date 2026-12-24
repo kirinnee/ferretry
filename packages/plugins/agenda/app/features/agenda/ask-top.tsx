@@ -14,7 +14,8 @@ interface AskToolsProps {
   readonly onLater?: ((at: Date) => void) | undefined;
   /** When a press of the clock comes back. */
   readonly laterAt: (now: Date) => Date;
-  readonly onSkip: () => void;
+  /** Absent for a notice: it asks nothing, and the X does what Skip would. */
+  readonly onSkip?: (() => void) | undefined;
   /** "Later: my own time…": the page draws the field under its head. */
   readonly onOwnTime: () => void;
   readonly onCopyLink: () => void;
@@ -27,7 +28,7 @@ export function AskTools({ onLater, laterAt, onSkip, onOwnTime, onCopyLink, onNo
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const items = [
-    { key: 'skip', label: 'Skip', onSelect: onSkip },
+    ...(onSkip === undefined ? [] : [{ key: 'skip', label: 'Skip', onSelect: onSkip }]),
     ...(onLater === undefined
       ? []
       : [
