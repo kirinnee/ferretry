@@ -35,6 +35,7 @@ import {
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
 import type { BoardSwitchReader } from '../projects/board-switch.ts';
+import type { AlertAbout } from './alert-sends.ts';
 import { effectiveAssignee } from './authority.ts';
 import { BoardError } from './errors.ts';
 import { taskCategory } from './graph.ts';
@@ -92,7 +93,7 @@ export interface FerretTasksPorts {
   /** The shipped command name, so every command a note prints exists after a rename. */
   readonly bin: string;
   /** Says something to a ferret as the board (Conversation, when it is on); `key` makes a resend one message. Absent: it is only logged. */
-  readonly tell?: (ferret: string, message: string, key: string) => Promise<void>;
+  readonly tell?: (ferret: string, message: string, key: string, about?: AlertAbout) => Promise<void>;
 }
 
 /** Where a delegated task's parent came from: the brief that names it, or the lead's explicit focus task. */
@@ -560,6 +561,7 @@ export class FerretTasks {
         to,
         `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
         `still-new-${task.id}-${held.kind}`,
+        { task: task.id, start: false },
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} is still in New: ${said(error)}`);

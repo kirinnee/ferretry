@@ -37,6 +37,10 @@ export interface MailboxRefusal {
  * Terminals): accepted only from the terminals plugin, sent on the daemon-notice path
  * (the failed-send notice's) and recorded as the DAEMON's (`senderKind: 'daemon'`; its chip reads Terminals). Unlike `agenda` and `loops` it does NOT refuse a stopped ferret itself, so it would revive one: the terminals plugin
  * asks only for a live ferret.
+ * `board` is the Board's own voice (a reminder, an alert, a notice that a task's pull request went red): accepted only from the board
+ * plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Board). It reads "Board", never "You" (the
+ * owner), and like Agenda's and the loops runner's words it NEVER revives a stopped ferret, also when it waited in the queue and the ferret
+ * stopped since.
  */
 export type MailboxCaller =
   | { readonly kind: 'owner' }
@@ -44,7 +48,8 @@ export type MailboxCaller =
   | { readonly kind: 'warden'; readonly delivery?: 'live-lead' }
   | { readonly kind: 'agenda' }
   | { readonly kind: 'loops' }
-  | { readonly kind: 'terminals' };
+  | { readonly kind: 'terminals' }
+  | { readonly kind: 'board' };
 
 /**
  * What other plugins and the app ask of the Mailbox (§2.3): every message to a ferret, the queue it waits in, the send

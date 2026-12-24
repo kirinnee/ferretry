@@ -59,7 +59,7 @@ describe('the hand-over message of a unit’s next step: a thin port over the Ma
     expect(calls.sends[0]?.id).toBe(FERRET);
     expect(calls.sends[0]?.request.sendId).toBe(sendIdOf(KEY));
     expect(calls.sends[0]?.request.message).toBe('take F5');
-    expect(calls.sends[0]?.caller).toEqual({ kind: 'owner' });
+    expect(calls.sends[0]?.caller).toEqual({ kind: 'board' });
   });
 
   test('reads the fate Ferrets recorded: delivered ends it, accepted and queued are pending, none is none', async () => {
@@ -131,6 +131,15 @@ describe('the hand-over message of a unit’s next step: a thin port over the Ma
     const { sender: broken, said } = sender(api);
     expect(await broken.send(FERRET, 'x', KEY)).toEqual({ fate: 'none' });
     expect(said[0]).toContain('was not sent');
+  });
+
+  test("a hand-over to a stopped helper is refused (the Board never starts one): it leaves no record, which is 'none' — paced and given up on by the reconciler, never a wait without end", async () => {
+    const { api, calls } = conversation({ refuse: 'send_refused' });
+    const { sender: refused, said } = sender(api);
+
+    expect(await refused.send(FERRET, 'take F5', KEY)).toEqual({ fate: 'none' });
+    expect(calls.sends[0]?.caller).toEqual({ kind: 'board' });
+    expect(said).toEqual([]);
   });
 
   test('a retry asks the Mailbox to retry the SAME send, and answers what the ledger says afterwards; a throw reads back too', async () => {

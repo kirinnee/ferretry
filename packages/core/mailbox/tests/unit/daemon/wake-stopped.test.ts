@@ -173,3 +173,53 @@ describe('a loops message never revives a stopped ferret, and says whose message
     should(typed).deepEqual([]);
   });
 });
+
+describe("a Board message never revives a stopped ferret, and says it is the Board's", () => {
+  const BOARD_STOPPED = 'the ferret is stopped and a Board message never revives it, so nothing was typed';
+
+  it('should refuse a Board message queued behind a gate and handed over after the ferret stopped, with no revive', async () => {
+    const { send, queued, revived, typed, stop } = world('auto');
+
+    await send.submit(ID, {
+      sendId: 'board:session-1:t',
+      message: 'its pull request is red',
+      origin: AGENT,
+      board: true,
+    });
+    should(queued().map(entry => entry.state)).deepEqual(['queued']);
+    should(queued()[0]?.by).deepEqual({ kind: 'ferretry', feature: 'Board' });
+    should(queued()[0]?.sender).equal('daemon');
+    stop();
+    await send.deliverer.changed(ID);
+
+    should(revived).deepEqual([]);
+    should(typed).deepEqual([]);
+    should(queued()[0]?.state).not.equal('queued');
+    should(JSON.stringify(queued())).containEql(BOARD_STOPPED);
+  });
+
+  it('should refuse the same message on the direct (interactive) path, with no revive', async () => {
+    const { send, revived, typed, stopWhenOpened } = world('interactive');
+    let error: unknown;
+
+    stopWhenOpened();
+    await send
+      .submit(ID, { sendId: 'board:session-1:u', message: 'its pull request is red', origin: AGENT, board: true })
+      .catch((caught: unknown) => (error = caught));
+
+    should(String(error)).containEql(BOARD_STOPPED);
+    should(revived).deepEqual([]);
+    should(typed).deepEqual([]);
+  });
+
+  it("should still revive for the owner's own send (the control: the Board's words were the owner's before)", async () => {
+    const { send, revived, stop } = world('interactive');
+
+    stop();
+    await send
+      .submit(ID, { sendId: 'owner:session-1:v', message: 'go on', origin: { kind: 'person' } as never })
+      .catch(() => undefined);
+
+    should(revived).deepEqual(['resume']);
+  });
+});

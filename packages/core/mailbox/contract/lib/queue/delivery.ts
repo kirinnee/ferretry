@@ -36,6 +36,7 @@ export function typingSenderOf(request: {
   readonly warden?: boolean | undefined;
   readonly agenda?: boolean | undefined;
   readonly loops?: boolean | undefined;
+  readonly board?: boolean | undefined;
   readonly notice?: boolean | undefined;
   readonly monitor?: boolean | undefined;
 }): SendSenderKind {
@@ -44,6 +45,7 @@ export function typingSenderOf(request: {
     request.warden ||
     request.agenda ||
     request.loops ||
+    request.board ||
     request.notice ||
     request.monitor
     ? 'daemon'

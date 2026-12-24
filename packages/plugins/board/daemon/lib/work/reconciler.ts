@@ -121,7 +121,13 @@ export interface ReconcilerPorts {
   /** The hand-over of a unit's next step to its agent (the Mailbox's ledger). Absent: it cannot be delivered, so it waits. */
   readonly handOver?: HandOver;
   /** Says something to a ferret (best effort: never the truth, never a start). */
-  readonly told: (ferret: string, message: string, key: string) => Promise<void>;
+  /** `about` says what becomes of the words when the ferret is stopped: a hand-over of work starts it again, a mere word is written on the task. */
+  readonly told: (
+    ferret: string,
+    message: string,
+    key: string,
+    about?: { readonly task: TaskId; readonly start: boolean },
+  ) => Promise<void>;
   /** Makes the ferret's focus the task. */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /**
@@ -570,9 +576,11 @@ export class Reconciler {
     if (intent.kind === 'start') tally.started.push({ task: task.id, ferret });
     else if (intent.kind === 'continue') tally.continued.push({ task: task.id, ferret });
     if (intent.kind === 'lead' && previous !== ferret) {
-      this.ports.told(ferret, leadHandOver(task), intent.key).catch((error: unknown) => {
-        this.ports.diagnostics.warn(`could not tell ${ferret}: ${wordsOf(error)}`);
-      });
+      this.ports
+        .told(ferret, leadHandOver(task), intent.key, { task: task.id, start: true })
+        .catch((error: unknown) => {
+          this.ports.diagnostics.warn(`could not tell ${ferret}: ${wordsOf(error)}`);
+        });
     }
     await this.ports.focus(ferret, assigned).catch((error: unknown) => {
       this.ports.diagnostics.warn(`could not focus ${ferret} on &${task.id}: ${wordsOf(error)}`);
@@ -702,9 +710,11 @@ export class Reconciler {
   private async notify(task: WorkTask, intent: WorkIntent): Promise<void> {
     const holder = task.assignee;
     if (holder === null) return;
-    await this.ports.told(holder, leadFailedNote(task), intent.key).catch((error: unknown) => {
-      this.ports.diagnostics.warn(`could not tell ${holder}: ${wordsOf(error)}`);
-    });
+    await this.ports
+      .told(holder, leadFailedNote(task), intent.key, { task: task.id, start: false })
+      .catch((error: unknown) => {
+        this.ports.diagnostics.warn(`could not tell ${holder}: ${wordsOf(error)}`);
+      });
   }
 
   /** Stops the ferret the key names, and closes the intent once it is no longer live. */

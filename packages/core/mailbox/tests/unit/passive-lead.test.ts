@@ -65,11 +65,12 @@ describe('passive lead inbox', () => {
   });
   test('quiet callers never revive, and say what they are', () => {
     expect(quietCaller({})).toBe(false);
-    for (const flag of ['liveLead', 'agenda', 'loops', 'monitor'] as const)
+    for (const flag of ['liveLead', 'agenda', 'loops', 'board', 'monitor'] as const)
       expect(quietCaller({ [flag]: true })).toBe(true);
     expect(quietNoun({ liveLead: true })).toBe('a lead notice');
     expect(quietNoun({ monitor: true })).toBe('a wake');
     expect(quietNoun({ loops: true })).toBe('a loops message');
+    expect(quietNoun({ board: true })).toBe('a Board message');
     expect(quietNoun({ agenda: true })).toBe('an Agenda message');
     expect(quietNoun({ warden: true })).toBe('a Warden message');
     expect(quietNoun({ notice: true })).toBe('a notice');
@@ -86,7 +87,7 @@ describe('who may start a stopped ferret', () => {
     expect(mayReviveFor({ origin: { kind: 'daemon' } }, true)).toBe(false);
   });
   test('a daemon flag or a quiet caller never may, whoever the origin names', () => {
-    for (const flag of ['warden', 'notice', 'agenda', 'loops', 'monitor', 'liveLead'] as const)
+    for (const flag of ['warden', 'notice', 'agenda', 'loops', 'board', 'monitor', 'liveLead'] as const)
       expect(mayReviveFor({ ...person, [flag]: true }, true)).toBe(false);
   });
   test('a message that waited in the queue may not, unless it found the ferret already stopped when it was sent', () => {

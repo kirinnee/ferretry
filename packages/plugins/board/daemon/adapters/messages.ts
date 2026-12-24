@@ -1,7 +1,9 @@
 import { type FerretsApi, type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import type { Result } from '@ferretry/std';
 import { createHash } from 'node:crypto';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
+  type AlertAbout,
   type BoardAlertPorts,
   type FerretTranscriptTail,
   type HelperDirectory,
@@ -15,8 +17,8 @@ import {
  * warning — said in the log, never typed, and never pretended delivered (today's "held with a warning").
  */
 interface FerretMessenger {
-  /** Sends one message to one ferret as the ordinary send path would; the same `key` twice is one message. */
-  send(ferret: string, message: string, key: string): Promise<void>;
+  /** Sends one message to one ferret as the Board; the same `key` twice is one message. `about` says what becomes of it when the ferret is stopped. */
+  send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<void>;
   /** How the ferret takes messages; `undefined` when it cannot be read. */
   mode: BoardAlertPorts['mode'];
   /** The newest transcript events of a ferret. */
@@ -59,25 +61,77 @@ const reminderSendId = (task: string, fresh: string): string =>
  *
  * GAP (Conversation's contract): a held-back alert is not journalled on the ferret (no journal write), only logged.
  */
+/** What the Board may do for a message whose ferret is stopped: start it again in its own name, or write the message on its task. */
+export interface StoppedPorts {
+  /** Starts an ended ferret again with the message, as the Board; Ferrets refuses it after a stop by the owner or the Warden. */
+  resume(ferret: string, message: string): Promise<Result<string, string>>;
+  /** Writes a note on the task as the daemon; the same `key` twice is one note. */
+  note(task: string, text: string, key: string): Promise<void>;
+}
+
 export class ConversationMessages implements FerretMessenger {
   constructor(
     private readonly conversation: () => ConversationApi | undefined,
     private readonly ferrets: Pick<FerretsApi, 'get'>,
     private readonly helpers: HelperDirectory,
     private readonly diagnostics: { warn(message: string): void },
+    private readonly stopped?: StoppedPorts,
   ) {}
 
   /** The ordinary send of one board message (an alert, a nudge), keyed so it is typed once. Held when Conversation is off. */
-  async send(ferret: string, message: string, key: string): Promise<void> {
+  async send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> {
     const conversation = this.conversation();
     if (conversation === undefined) return this.held(ferret, message);
     const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
     if (!to.success) return;
+    if (await this.isStopped(to.data)) return await this.whenStopped(to.data, message, key, about);
     try {
-      const sent = await conversation.send(to.data, { kind: 'owner' }, { message, sendId: sendIdOf(key) });
-      if (!sent.ok) this.diagnostics.warn(`a board message for ${to.data} was refused: ${sent.error.message}`);
+      const sent = await conversation.send(to.data, { kind: 'board' }, { message, sendId: sendIdOf(key) });
+      if (!sent.ok) {
+        // The ferret stopped between the look and the send: the Mailbox refused (it never starts one for the Board).
+        if (await this.isStopped(to.data)) return await this.whenStopped(to.data, message, key, about);
+        this.diagnostics.warn(`a board message for ${to.data} was refused: ${sent.error.message}`);
+      }
     } catch (error) {
       this.diagnostics.warn(`a board message for ${to.data} was not sent: ${errorText(error)}`);
+    }
+  }
+
+  /** Whether Ferrets says the ferret is stopped (`false` when it cannot be read: the send then decides, and the Mailbox refuses a stopped one). */
+  private async isStopped(ferret: FerretId): Promise<boolean> {
+    return (await this.ferrets.get(ferret).catch(() => undefined))?.state === 'stopped';
+  }
+
+  /**
+   * What becomes of a message to a stopped ferret: the Board never starts one by sending to it. Words that hand work over
+   * (`start`) start an ENDED ferret again in the Board's own name (Ferrets refuses it after a stop by the owner or the Warden);
+   * a refusal, or words that are only a word, are written once on the task so they are there when the ferret runs again;
+   * a message about no task (a reminder, a turn check) is dropped and said in the log, never lost in silence.
+   */
+  private async whenStopped(
+    ferret: FerretId,
+    message: string,
+    key: string,
+    about: AlertAbout | undefined,
+  ): Promise<void> {
+    if (about === undefined || this.stopped === undefined) {
+      this.diagnostics.warn(
+        `a board message for ${ferret} was dropped: the ferret is stopped, and the Board never starts one: ${message}`,
+      );
+      return;
+    }
+    let why = 'the ferret is stopped';
+    if (about.start) {
+      const resumed = await this.stopped.resume(ferret, message);
+      if (resumed.ok) return;
+      why = `the ferret is stopped and was not started again (${resumed.error})`;
+    }
+    try {
+      await this.stopped.note(about.task, `Not delivered: ${why}. ${message}`, sendIdOf(key));
+    } catch (error) {
+      this.diagnostics.warn(
+        `a board message for ${ferret} could not be written on &${about.task}: ${errorText(error)}`,
+      );
     }
   }
 
@@ -93,6 +147,8 @@ export class ConversationMessages implements FerretMessenger {
     if (conversation === undefined) return this.held(ferret, message);
     const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
     if (!to.success) return;
+    // A stopped ferret is never started by a reminder: it is dropped (the next look makes a new one) and said in the log.
+    if (await this.isStopped(to.data)) return await this.whenStopped(to.data, message, reminderPrefix(task), undefined);
     try {
       const waiting = await this.waiting(conversation, to.data, task);
       const [newest] = waiting.slice(-1);
@@ -108,7 +164,7 @@ export class ConversationMessages implements FerretMessenger {
       }
       const sent = await conversation.send(
         to.data,
-        { kind: 'owner' },
+        { kind: 'board' },
         { message, sendId: reminderSendId(task, fresh) },
       );
       if (!sent.ok) this.diagnostics.warn(`a board reminder for ${to.data} was refused: ${sent.error.message}`);

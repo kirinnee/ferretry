@@ -59,7 +59,12 @@ export interface WorkDispatchNeeds {
   /** Makes the ferret's focus the task (its anchor). */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /** Says something to a ferret as the board. */
-  readonly tell: (ferret: string, message: string, key: string) => Promise<void>;
+  readonly tell: (
+    ferret: string,
+    message: string,
+    key: string,
+    about?: { readonly task: TaskId; readonly start: boolean },
+  ) => Promise<void>;
   /** The hand-over of a unit's next step to its agent: one durable send straight to that helper, read back from the Mailbox's ledger. Absent: it waits. */
   readonly handOver?: HandOver;
   /** Who takes the orders for work no single ferret holds (Loops, through Board's `board.work-dispatch` hook), asked afresh each time. */
@@ -73,8 +78,8 @@ export interface WorkDispatchNeeds {
  */
 export const boardTell =
   (messages: Pick<ConversationMessages, 'send'>): WorkDispatchNeeds['tell'] =>
-  async (ferret, message, key) => {
-    await messages.send(ferret, message, `board-${key}`);
+  async (ferret, message, key, about) => {
+    await messages.send(ferret, message, `board-${key}`, about);
   };
 
 /** One page of what a carrier holds (the store never gives more than this), and how many pages are read before the answer is "busy". */
