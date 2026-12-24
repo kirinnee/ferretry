@@ -7679,7 +7679,8 @@ async function s69(rig: Rig, w: World): Promise<void> {
         frames.push({ at: Date.now(), dir: 'in', bytes: e.response.payloadData.length }),
       );
       await go(p, m, 'insights', 4000);
-      const run = p.page.getByText(/Running now/u).first();
+      // the line says 'Running now: 3 ferrets, cost not known yet.' before 4676 and '3 ferrets running, all not counted yet. Cost not known yet.' after
+      const run = p.page.getByText(/Running now|\d+ ferrets? running/u).first();
       for (let k = 0; k < 30 && (await run.count().catch(() => 0)) === 0; k += 1) await sleep(1000);
       if ((await run.count().catch(() => 0)) === 0) {
         api.notSeen(
