@@ -144,11 +144,19 @@ To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder 
 
 Without a copy there is no safe way back. Keep your folder as it is and install the build that wrote it, or a newer one: a database that was only refused is still whole.
 
-To take a newer build with a copy first, run this one line. This line is a stand-in until it has been walked, and the Get started page shows the same line:
+To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon again. The commit in the address is a stand-in until the script has been walked, and the Get started page shows the same line:
 
 ```bash
-fy daemon stop && cp -a --reflink=auto ~/.ferretry ~/.ferretry-before-$(date +%Y%m%d-%H%M%S) && nix profile upgrade --refresh v5; fy daemon restart
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/0000000000000000000000000000000000000000/scripts/release/nix-update.sh) update v5
 ```
+
+To go back to the copy the update made, the same script with `back`:
+
+```bash
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/0000000000000000000000000000000000000000/scripts/release/nix-update.sh) back v5
+```
+
+The last line the script prints is "done" with what is true, or "NOT done". If you see neither, nothing was done.
 
 <!-- going-back-lines: magaly -->
 

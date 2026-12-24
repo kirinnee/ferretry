@@ -64,22 +64,40 @@ const optionsLead = (tag: string | undefined): string =>
 const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
 
 /**
- * THE ONE LINE that updates a Nix profile entry with a copy of the Ferretry folder first. A stand-in until this line has
- * been run on a real machine; it must not land before. The page note and docs/updating.md both show exactly this string,
- * and a test holds the two equal, so a later change is this string and the doc line. It ends in `fy daemon restart`, which
- * starts a stopped daemon under its service; `fy daemon start` would run it outside the service.
+ * The commit of `scripts/release/nix-update.sh` that both lines below run: 40 lower-case hex characters, so the line runs
+ * exactly the script that was walked and never a later one.
  *
- * `entry` is the name of the profile entry on the machine (`v5`, or whatever it has). It lands in a line people paste
- * into a shell, so it must begin with a letter or digit (a leading dash would be an option of `nix`) and hold only
- * letters, digits, dot, underscore and hyphen; anything else throws.
+ * THIS IS A STAND-IN (forty zeros) until the script has a commit that was walked on a real machine; nothing may land
+ * before the real one is here. It is the one place that names the commit.
  */
-export const nixUpdateWithCopy = (entry: string): string => {
+export const NIX_UPDATE_SCRIPT_COMMIT = '0000000000000000000000000000000000000000';
+
+/** The script's address at that commit, on the repository the other lines of this file already name. */
+const nixUpdateScript = (): string =>
+  `https://raw.githubusercontent.com/kirinnee/ferretry/${NIX_UPDATE_SCRIPT_COMMIT}/scripts/release/nix-update.sh`;
+
+/** `entry` is the name of the profile entry on the machine (`v5`, or whatever it has). It lands in a line people paste into a shell. */
+const checkedEntry = (entry: string): string => {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(entry))
     throw new Error(
       'a profile entry name begins with a letter or digit and holds only letters, digits, dot, underscore and hyphen',
     );
-  return `fy daemon stop && cp -a --reflink=auto ~/.ferretry ~/.ferretry-before-$(date +%Y%m%d-%H%M%S) && nix profile upgrade --refresh ${entry}; fy daemon restart`;
+  return entry;
 };
+
+const nixScriptLine = (verb: 'update' | 'back', entry: string): string =>
+  `bash <(curl -fsSL --connect-timeout 30 --max-time 60 ${nixUpdateScript()}) ${verb} ${checkedEntry(entry)}`;
+
+/**
+ * THE ONE LINE that updates a Nix profile entry with a copy of the Ferretry folder first. The page note and
+ * docs/updating.md both show exactly this string, and a test holds the two equal, so a later change is this string and
+ * the doc line. The entry name must begin with a letter or digit (a leading dash would be an option) and hold only
+ * letters, digits, dot, underscore and hyphen; anything else throws.
+ */
+export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('update', entry);
+
+/** The line that goes back to the copy the update made: the same script, the same entry check. docs/updating.md shows it. */
+export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
 
 const htmlText = (text: string): string =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -92,7 +110,7 @@ const htmlText = (text: string): string =>
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
     ? `Before you take a newer build, copy your Ferretry folder: an older build can refuse a database that a newer one has changed. This line stops the daemon, makes the copy, updates and restarts the daemon: <code>${htmlText(nixUpdateWithCopy(nixPackage(tag)))}</code> <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
-    : 'Updates with fy update, no config to edit.';
+    : 'Updates with <code>fy update</code>, no config to edit.';
 
 /** The lines the static get-started page stamps in. */
 const getStartedInstallLines = (

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { nixUpdateWithCopy, stampGetStarted } from '@ferretry/std';
+import { NIX_UPDATE_SCRIPT_COMMIT, nixBackToCopy, nixUpdateWithCopy, stampGetStarted } from '@ferretry/std';
 import '../support/dom.ts';
 
 // Boots the page's own script in a DOM; `../support/dom.ts` is happy-dom.
@@ -170,7 +170,7 @@ describe('the stamped page', () => {
     // A release build keeps main and its own note.
     const release = [...page.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
     expect(release).toContain('https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md');
-    expect(page).toContain('Updates with fy update, no config to edit.');
+    expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
   });
 
   const decode = (text: string): string =>
@@ -221,10 +221,7 @@ describe('the stamped page', () => {
     expect(entry).not.toBe('');
     const line = decode(/<code>([\s\S]*?)<\/code>/u.exec(note)?.[1] ?? '');
     expect(line).toBe(nixUpdateWithCopy(entry));
-    expect(line.indexOf('fy daemon stop')).toBeLessThan(line.indexOf('cp -a')); // no stop = no copy
-    expect(line.indexOf('cp -a')).toBeLessThan(line.indexOf('nix profile upgrade')); // no copy = no upgrade
-    expect(line.endsWith('; fy daemon restart')).toBe(true); // started again in every case, under its service
-    expect(line.endsWith('fy daemon start')).toBe(false); // that would run it outside the service
+    expect(line.endsWith(` update ${entry}`)).toBe(true);
     const prose = note.replace(/<code>[\s\S]*?<\/code>/u, '');
     expect(prose).not.toMatch(/rollback/iu);
     expect(prose).not.toMatch(/go back, run/iu);
@@ -240,10 +237,17 @@ describe('the stamped page', () => {
     expect(headings).toContain(anchor); // a renamed heading turns this red
     // The doc shows the SAME line.
     expect(docLines).toContain(nixUpdateWithCopy(entry));
+    expect(docLines).toContain(nixBackToCopy(entry));
+    expect(docLines).toContain(
+      'The last line the script prints is "done" with what is true, or "NOT done". If you see neither, nothing was done.',
+    );
   });
 
   it('accepts only a safe profile entry name in the update line', () => {
-    for (const ok of ['v5', 'ferretry-1', 'a.b_c']) expect(nixUpdateWithCopy(ok)).toContain(`--refresh ${ok}; `);
+    for (const ok of ['v5', 'ferretry-1', 'a.b_c']) {
+      expect(nixUpdateWithCopy(ok)).toEndWith(` update ${ok}`);
+      expect(nixBackToCopy(ok)).toEndWith(` back ${ok}`);
+    }
     for (const bad of [
       '',
       'v5; rm -rf ~',
@@ -261,11 +265,22 @@ describe('the stamped page', () => {
       '-',
     ]) {
       expect(() => nixUpdateWithCopy(bad)).toThrow();
+      expect(() => nixBackToCopy(bad)).toThrow();
+    }
+  });
+
+  it('names the script by one commit of exactly 40 hex characters, on the repository the file already uses', () => {
+    expect(NIX_UPDATE_SCRIPT_COMMIT).toMatch(/^[0-9a-f]{40}$/u);
+    for (const line of [nixUpdateWithCopy('v5'), nixBackToCopy('v5')]) {
+      expect(line).toContain(
+        `https://raw.githubusercontent.com/kirinnee/ferretry/${NIX_UPDATE_SCRIPT_COMMIT}/scripts/release/nix-update.sh`,
+      );
+      expect(line).toStartWith('bash <(curl -fsSL --connect-timeout 30 --max-time 60 ');
     }
   });
 
   it('keeps the release note as it was', () => {
-    expect(page).toContain('Updates with fy update, no config to edit.');
+    expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
     expect(page).not.toContain('copy your Ferretry folder');
   });
 
