@@ -83,6 +83,33 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
     p.client.stop();
   }, 60_000);
 
+  test('a socket that waits is answered too when the machine says meanwhile that its plugins changed', async () => {
+    const p = await open();
+    p.machine.list = lost;
+    p.transport.reconnect();
+    p.client.forPackage('board').socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
+    await wait(20_000);
+    p.machine.list = () => json(inventoryOf(compiled));
+    p.transport.emit({ name: 'kernel.plugins-changed', payload: { generation: 2 } });
+    await until(() => p.transport.sockets.length === 1, 'the socket', 50);
+    p.client.stop();
+  }, 60_000);
+
+  test('a page with no live list still has its ten seconds of loading after a new session', async () => {
+    const p = await open();
+    p.machine.list = () => json({ error: 'no', code: 'forbidden' }, 403);
+    p.transport.reconnect();
+    await wait(20);
+    expect(p.told).toEqual(['read', 'unreadable']);
+    p.machine.list = lost;
+    p.transport.reconnect();
+    await wait(9_000);
+    expect(p.client.inventory).toBeUndefined();
+    await wait(1_500);
+    expect(p.told).toEqual(['read', 'unreadable', 'unreadable']);
+    p.client.stop();
+  }, 60_000);
+
   test('stays when the machine answers that it is busy', async () => {
     const p = await open();
     p.machine.list = () => json({ error: 'starting', code: 'starting' }, 503);

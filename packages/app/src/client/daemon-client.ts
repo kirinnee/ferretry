@@ -480,7 +480,8 @@ export class DaemonClient {
     if (this.#inventory !== undefined && !this.#provisional && !keep) {
       this.#inventory = undefined;
       this.#standings = standings(undefined, this.#surfaces);
-      this.#ready = this.#pending();
+      // Sockets that already wait go on waiting on the same promise: a new one would leave them unanswered for ever.
+      if (this.#socketsAfterRead === undefined) this.#ready = this.#pending();
     }
     if (reconnect) this.#holdSockets();
     return this.#startRead(false);
@@ -917,7 +918,9 @@ export class DaemonClient {
    * an ask still waits for its answer (one that comes later replaces it like any re-read); with none yet, that ask tells its own.
    */
   #beginOpening(): void {
-    if (this.#opening !== undefined || this.#inventory?.kind === 'unreadable' || this.#failedReads > 0) return;
+    if (this.#opening !== undefined || this.#inventory?.kind === 'unreadable') return;
+    // A live list is on the screen and its re-read has already failed once: nothing is opening, so the slow pace goes on.
+    if (this.#inventory?.kind === 'read' && this.#failedReads > 0) return;
     if (this.#stopped || this.#openingGraceMs <= 0 || this.#rereadAfterMs.length === 0) return;
     const timer = setTimeout(() => {
       const failed = this.#opening?.failed;
