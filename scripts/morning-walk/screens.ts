@@ -7682,7 +7682,17 @@ async function s69(rig: Rig, w: World): Promise<void> {
       const run = p.page.getByText(/Running now/u).first();
       for (let k = 0; k < 30 && (await run.count().catch(() => 0)) === 0; k += 1) await sleep(1000);
       if ((await run.count().catch(() => 0)) === 0) {
-        api.notSeen(`[${p.tag}] no 'Running now' line on the Insights page: ${flat(await bodyText(p)).slice(0, 260)}`);
+        api.notSeen(
+          `[${p.tag}] no 'Running now' line on the Insights page after 30 s: ${flat(await bodyText(p)).slice(0, 1500)}`,
+        );
+        const nf = join(
+          process.env.MW_OUT ?? '.',
+          'pictures',
+          `${(process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10)}-F5-no-running-line-1280.jpg`,
+        );
+        mkdirSync(join(process.env.MW_OUT ?? '.', 'pictures'), { recursive: true });
+        await p.page.screenshot({ path: nf, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        api.picture(nf);
         return;
       }
       const costNow = async (): Promise<string> => {
