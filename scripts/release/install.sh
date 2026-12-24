@@ -11,16 +11,18 @@ set -eu
 # One-line installer served from the GitHub release:
 #   curl -fsSL https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | sh
 # The rolling 5.0 test build is picked with CHANNEL=preview (an exact tag, such as a v5.0.0-rc.N, with VERSION=<tag>):
-#   curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+#   curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash
+# An Ubuntu desktop has wget and no curl, and there it is the same line with wget; this script then installs curl itself:
+#   wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 # That build is replaced when the app of a newer one goes live (scripts/release/preview.sh); running this again takes
 # the newest. It is UNSIGNED (checksums only) and the installer says so, and which commit it installed.
 #
-# What it does, in order: checks the host tools a fresh machine may lack (tmux, git), downloads and
+# What it does, in order: checks the host tools a fresh machine may lack (curl, tmux, git), downloads and
 # SHA-256-checks the release archive, copies every executable into BIN_DIR, installs the user service
 # under that daemon, and prints the pairing link.
 #
 # It touches the system in exactly two ways, and each is behind ONE question that it asks first:
-#   - a missing tmux or git is installed with the host's package manager ("Install git and tmux now? [Y/n]"). The
+#   - a missing curl, tmux or git is installed with the host's package manager ("Install git and tmux now? [Y/n]"). The
 #     command is printed and run in plain view; sudo asks for its password itself, on its own terminal, so a password
 #     never passes through this script. Homebrew is never run with sudo, and on a Mac git is the Command Line Tools
 #     (xcode-select --install). Homebrew itself is never installed.
@@ -117,10 +119,13 @@ confirm() {
 
 # ---- the host tools ---------------------------------------------------------------------------------------
 
-# Sets missing_git and missing_tmux (1 = missing) and missing_names ("git and tmux", "tmux", "git" or "").
+# Sets missing_curl, missing_git and missing_tmux (1 = missing) and missing_names ("curl, git and tmux", "git and tmux",
+# "tmux" ... or "").
 find_missing() {
+  missing_curl=0
   missing_git=0
   missing_tmux=0
+  command -v curl >/dev/null 2>&1 || missing_curl=1
   command -v tmux >/dev/null 2>&1 || missing_tmux=1
   git_is_usable || missing_git=1
   missing_names=""
@@ -131,11 +136,22 @@ find_missing() {
   elif [ "${missing_tmux}" = 1 ]; then
     missing_names="tmux"
   fi
+  if [ "${missing_curl}" = 1 ]; then
+    case "${missing_names}" in
+    '') missing_names="curl" ;;
+    *' and '*) missing_names="curl, ${missing_names}" ;;
+    *) missing_names="curl and ${missing_names}" ;;
+    esac
+  fi
 }
 
 # Says each missing tool under the marker $1. $2 picks what is said: 0 = the plain sentence only, 1 = the sentence and
 # the line that installs it, 2 = only the line (the sentence was already said, so it is never said twice).
 say_missing() {
+  if [ "${missing_curl}" = 1 ]; then
+    [ "$2" = 2 ] || echo "$1 curl is missing. This installer downloads ${BINARY} with it."
+    [ "$2" = 0 ] || echo "   Install curl:  $(package_line curl)"
+  fi
   if [ "${missing_tmux}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
     [ "$2" = 0 ] || echo "   Install tmux:  $(package_line tmux)"
@@ -152,10 +168,19 @@ say_missing() {
   fi
 }
 
+# How to go on after a refusal. Skipping the check is offered only when it would help: nothing downloads without curl.
+say_run_again() {
+  if [ "${missing_curl}" = 1 ]; then
+    echo "   Then run this installer again." >&2
+  else
+    echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+  fi
+}
+
 # Today's refusal: every missing tool with the line that fixes it ($1 = 2: only the lines, the sentences were said), exit 1.
 stop_with_lines() {
   say_missing "❌" "${1:-1}" >&2
-  echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+  say_run_again
   exit 1
 }
 
@@ -165,6 +190,8 @@ find_installer() {
   pm=""
   elevate=""
   if [ "${os}" = "darwin" ]; then
+    # Every Mac ships curl, so one without it is no fresh machine: the person gets the line.
+    [ "${missing_curl}" != 1 ] || return 1
     if [ "${missing_tmux}" = 1 ]; then
       command -v brew >/dev/null 2>&1 || return 1
       pm="brew"
@@ -195,7 +222,8 @@ find_installer() {
 # Sets pkgs to the names of the missing tools, as the package manager spells them.
 want_pkgs() {
   pkgs=""
-  [ "${missing_git}" != 1 ] || pkgs="git"
+  [ "${missing_curl}" != 1 ] || pkgs="curl"
+  [ "${missing_git}" != 1 ] || pkgs="${pkgs:+${pkgs} }git"
   [ "${missing_tmux}" != 1 ] || pkgs="${pkgs:+${pkgs} }tmux"
 }
 
@@ -217,7 +245,7 @@ say_ask_admin() {
     echo "❌ This account may not install programs. Ask the person who looks after this computer to run:" >&2
   fi
   echo "     ${admin_line}" >&2
-  echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+  say_run_again
 }
 
 # Runs one command in plain view, saying it first. sudo asks for the password on its own terminal, never through
@@ -308,7 +336,7 @@ check_tmux_release() {
   fi
 }
 
-# Finds what is missing (tmux, git), asks ONE question, installs it, checks again, and goes on. It never installs
+# Finds what is missing (curl, tmux, git), asks ONE question, installs it, checks again, and goes on. It never installs
 # without a yes, and with no terminal and no FY_INSTALL_YES=1 it only prints the lines, as it always did.
 preflight() {
   find_missing
@@ -573,6 +601,11 @@ main() {
 
   if [ "${SKIP_PREFLIGHT}" != "1" ]; then
     preflight
+  elif ! command -v curl >/dev/null 2>&1; then
+    # FY_INSTALL_SKIP_PREFLIGHT skips the tools a ferret needs. This one the installer needs itself.
+    echo "❌ curl is missing. This installer downloads ${BINARY} with it." >&2
+    echo "   Install curl:  $(package_line curl)" >&2
+    exit 1
   fi
 
   # ---- which release ----
