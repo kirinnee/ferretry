@@ -7173,10 +7173,10 @@ async function s65(rig: Rig, w: World): Promise<void> {
       const { m } = w;
       const p = w.phone;
       const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
-      const shotAs = async (name: string): Promise<void> => {
+      const shotAs = async (name: string, wd = '390'): Promise<void> => {
         const dir = join(process.env.MW_OUT ?? '.', 'pictures');
         mkdirSync(dir, { recursive: true });
-        const file = join(dir, `${sha}-E-${name}-390.jpg`);
+        const file = join(dir, `${sha}-E-${name}-${wd}.jpg`);
         await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
         rig.log(`picture ${file}`);
         api.picture(file);
@@ -7286,6 +7286,37 @@ async function s65(rig: Rig, w: World): Promise<void> {
         )}"; text: ${flat(await bodyText(p)).slice(0, 420)}`,
       );
       await shotAs('long-notice-item-page');
+      // 4659: the PAGE TITLE (h1) of a notice with the longest line the daemon takes and long words, at 390 and 360
+      const HUGE =
+        'Nothing to do: the infrastructure reconfiguration documentation synchronisation completed successfully, notwithstanding the administrative authentication misconfigurations, and the internationalisation troubleshooting recommendations are available whenever convenient';
+      await add('Walk huge notice', 'info', HUGE);
+      await sleep(5000);
+      for (const width of [390, 360]) {
+        await p.page.setViewportSize({ width, height: 844 }).catch(() => undefined);
+        await go(p, m, 'agenda', 4500);
+        await dismissNotNow(p);
+        await p.page
+          .getByText(/^Updates/u)
+          .first()
+          .click({ timeout: 3000 })
+          .catch(() => undefined);
+        await sleep(1000);
+        const hrow = p.page.getByText(/Nothing to do: the infrastructure/u).first();
+        await hrow.click({ timeout: 4000 }).catch(() => undefined);
+        await sleep(3000);
+        const hh = p.page.locator('h1').first();
+        const hbox = await hh.boundingBox().catch(() => null);
+        const htext = flat(await hh.innerText().catch(() => '(no h1)'));
+        const lineH = await hh.evaluate(el => Number.parseFloat(getComputedStyle(el).lineHeight) || 20).catch(() => 20);
+        const lines = hbox === null ? 0 : Math.round(hbox.height / lineH);
+        const endsClean = !/\w…$/u.test(htext) || /\s…$/u.test(htext);
+        api.seen(
+          `[${String(width)}] the page title (h1) of a ${String(HUGE.length)}-character notice: ${String(lines)} line(s), ${htext.length} characters shown: "${htext}"; ends ${/…$/u.test(htext) ? (/\s…$|[^\w]…$/u.test(htext) ? 'at a word with …' : 'INSIDE a word with …') : 'whole (no …)'}`,
+        );
+        void endsClean;
+        await shotAs('huge-notice-title', String(width));
+      }
+      await p.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
       // the notice AFTER two questions
       await add('Walk first question', 'choice', 'What colour should the first walk badge be?', [
         '-o',
