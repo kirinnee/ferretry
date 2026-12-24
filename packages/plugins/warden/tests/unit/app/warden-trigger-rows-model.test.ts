@@ -16,6 +16,7 @@ import {
   triggerTotal,
   WHO_FILTERS,
 } from '../../../app/features/warden/warden-trigger-rows-model.ts';
+import { UNREAD_QUESTION_NOTE } from '../../../contract/index.ts';
 import { wardenAction, wardenInvestigation, wardenStatus } from '../../support/app/warden.ts';
 
 const NOW = Date.parse('2026-07-31T12:00:00.000Z');
@@ -521,6 +522,18 @@ describe('triggerRows: result', () => {
     // Assert
     expect(held.result).toMatchObject({ key: 'held', label: 'Held', note: 'Waiting for you to allow stopping.' });
     expect(failed.result).toMatchObject({ key: 'failed', label: 'Failed', note: 'The pane is gone.' });
+  });
+
+  it('should not call a question the Warden could not read Held: nobody is asked and nothing waits', () => {
+    const row = only({
+      actions: [wardenAction({ action: 'refuse_command', outcome: 'held', detail: UNREAD_QUESTION_NOTE })],
+    });
+
+    expect(row.result).toMatchObject({ key: 'skipped', label: 'Not read', tone: 'pend', note: UNREAD_QUESTION_NOTE });
+    const waiting = only({
+      actions: [wardenAction({ action: 'refuse_command', outcome: 'held', detail: 'Waiting for you to decline it.' })],
+    });
+    expect(waiting.result).toMatchObject({ key: 'held', label: 'Held' });
   });
 
   it('should show an investigation with no act by its state or its verdict', () => {

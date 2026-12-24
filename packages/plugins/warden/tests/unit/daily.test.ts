@@ -1,5 +1,7 @@
 import { describe, it } from 'bun:test';
 import type { WardenAction } from '../../daemon/lib/protocol.ts';
+import { wardenActionOutcome } from '../../daemon/lib/protocol.ts';
+import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
 import should from 'should';
 import {
   emptyWardenDay,
@@ -29,6 +31,18 @@ const action = (overrides: Partial<WardenAction> = {}): WardenAction => ({
 });
 
 const today = (state: WardenRuntimeState) => state.daily?.find(entry => entry.day === '2026-07-31');
+
+describe('a question the Warden could not read', () => {
+  it('is no outcome and not counted as asked, while a held refusal still is asked', () => {
+    const unread = action({ action: 'refuse_command', outcome: 'held', detail: UNREAD_QUESTION_NOTE });
+    const waiting = action({ action: 'refuse_command', outcome: 'held', detail: 'Waiting for you.' });
+
+    should(wardenActionOutcome(unread)).equal(undefined);
+    should(wardenActionOutcome(waiting)).equal('asked');
+    should(today(recordWardenOutcome(EMPTY_WARDEN_STATE, unread))?.asked).deepEqual({ auto: 0, jev: 0, llm: 0 });
+    should(today(recordWardenOutcome(EMPTY_WARDEN_STATE, waiting))?.asked).deepEqual({ auto: 1, jev: 0, llm: 0 });
+  });
+});
 
 describe('counting an outcome by who acted', () => {
   it('should count a nudge as moved under the actor that did it', () => {

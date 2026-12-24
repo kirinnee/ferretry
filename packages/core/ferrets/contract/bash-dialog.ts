@@ -256,6 +256,12 @@ const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]
 const HARMLESS = /\t|\n|\uFE0E|\uFE0F/gu;
 /** Whether a text can look different on a card from what it is: such a command is never offered with Allow. */
 export const hasHidden = (text: string): boolean => HIDDEN.test(text.replace(HARMLESS, ''));
+/**
+ * Claude draws "↑ N more lines" under the choices when its box is taller than the pane: part of the dialog is out of sight, so
+ * the rows above the question are not the whole of it. The ONE test of that row (a pane reader and Warden both ask it).
+ */
+const MORE_LINES_ROW = /^↑\s*\d+\s+more\s+lines?$/iu;
+export const isMoreLinesRow = (row: string): boolean => MORE_LINES_ROW.test(row.replace(/^\s*[│|]\s?/u, '').trim());
 const CODEX_TYPED = /^\$\s/u;
 const CODEX_REASON = /^Reason:\s*/u;
 

@@ -32,6 +32,7 @@ import {
   WardenStatusViewSchema as WireWardenStatusViewSchema,
   type WardenTriageReasonSchema,
   WardenVerdictKindSchema,
+  UNREAD_QUESTION_NOTE,
   type WardenConfig,
   type WardenSettingsPatch,
 } from '../../contract/index.ts';
@@ -334,8 +335,13 @@ export function wardenActionActor(action: Pick<WardenAction, 'actor' | 'by' | 'r
   if (action.by === 'owner') return 'owner';
   return action.reportPath === undefined ? 'auto' : 'llm';
 }
-export function wardenActionOutcome(action: Pick<WardenAction, 'action' | 'outcome'>): WardenOutcome | undefined {
+export function wardenActionOutcome(
+  action: Pick<WardenAction, 'action' | 'outcome'> & { readonly detail?: string },
+): WardenOutcome | undefined {
   if (action.outcome === 'failed') return undefined;
+  // A question the Warden could not read: nothing was asked of the owner and nothing was settled, so it counts as neither.
+  if (action.action === 'refuse_command' && action.outcome === 'held' && action.detail === UNREAD_QUESTION_NOTE)
+    return undefined;
   if (action.outcome === 'held') return 'asked';
   switch (action.action) {
     case 'bless':
