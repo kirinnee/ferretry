@@ -575,15 +575,25 @@ describe('SpecService.approve', () => {
     });
 
     it('should not be asked again when its agenda was raised already, in any state', async () => {
-      const world = twoPlans();
+      const record = triage();
+      const world = workWorld(
+        [
+          waiting(record, {}, { topic: TOPIC }),
+          { ...waiting(record, {}, { topic: TOPIC }), id: F2 },
+          { ...waiting(record, {}, { topic: TOPIC }), id: F3 },
+        ],
+        topicOf(),
+      );
       await world.spec.approve(F1, { version: 1 }, OWNER);
       await world.spec.approve(F2, { version: 1 }, OWNER);
       should(world.raised.autonomy).have.length(1);
-      // The owner closed it without a pick: a later yes finds the old agenda and raises nothing.
+      // The owner closed it without a pick (the list of open ones is empty again, the raise is remembered): a later yes finds the
+      // old agenda and raises nothing. Without the keyed look the third yes would raise it a second time.
       world.raised.autonomy.length = 0;
-      const record = triage();
-      const third = { ...waiting(record, {}, { topic: TOPIC }), id: 'F3' as never };
-      await world.spec.approve(third.id, { version: 1 }, OWNER).catch(() => undefined);
+
+      await world.spec.approve(F3, { version: 1 }, OWNER);
+
+      should(stored(world, F3).work?.stage).equal('work');
       should(world.raised.autonomy).have.length(0);
     });
 

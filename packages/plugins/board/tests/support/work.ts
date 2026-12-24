@@ -93,6 +93,8 @@ export const workWorld = (
     closed: [],
   };
   let lost = false;
+  /** Every topic whose word was ever raised, in any state: closing or answering the agenda never takes it out. */
+  const everRaised = new Set<string>();
   const asks: SpecAsks = {
     // Asks answers a raise of the same key with the same ask: a repeat is no second question.
     approval: async draft => {
@@ -101,10 +103,10 @@ export const workWorld = (
     },
     autonomy: async draft => {
       if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
+      everRaised.add(`autonomy:${draft.topic.id}`);
       if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
     },
-    raised: async entry =>
-      entry.startsWith('autonomy:') && raised.autonomy.some(each => entry === `autonomy:${each.topic.id}`),
+    raised: async entry => everRaised.has(entry),
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
