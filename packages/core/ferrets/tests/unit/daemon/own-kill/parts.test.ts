@@ -14,6 +14,7 @@ function ports(
   return {
     folder: FOLDER,
     isPrivate: async () => true,
+    present: async () => true,
     publish: async (name, text, mode) => {
       published.push({ name, text, mode });
     },
@@ -68,6 +69,38 @@ describe('the pkill and killall launch part', () => {
     });
     expect(await ownKillLaunchParts(broken).parts({} as never)).toEqual([]);
     expect(broken.warnings[0]).toContain('disk full');
+  });
+});
+
+describe('the files stay in place (S6) and the daemon’s number is fresh (M3)', () => {
+  it('writes the pair again when a file is gone, at the next launch', async () => {
+    let there = true;
+    const p = ports({ present: async () => there });
+    const source = ownKillLaunchParts(p);
+    await source.parts({} as never);
+    there = false;
+    await source.parts({} as never);
+    expect(p.published).toHaveLength(4);
+    there = true;
+    await source.parts({} as never);
+    expect(p.published).toHaveLength(4);
+  });
+
+  it('writes the pair at boot with no launch, and says so when it cannot', async () => {
+    const p = ports();
+    await ownKillLaunchParts(p).refresh();
+    expect(p.published.map(f => f.name)).toEqual([...OWN_KILL_NAMES]);
+    const broken = ports({ isPrivate: async () => false });
+    await ownKillLaunchParts(broken).refresh();
+    expect(broken.warnings[0]).toContain('at boot');
+  });
+
+  it('the folder is answered after both files are there, and is undefined when they cannot be', async () => {
+    const p = ports();
+    expect(await ownKillLaunchParts(p).folder()).toBe(FOLDER);
+    expect(p.published).toHaveLength(2);
+    const broken = ports({ isPrivate: async () => false });
+    expect(await ownKillLaunchParts(broken).folder()).toBeUndefined();
   });
 });
 

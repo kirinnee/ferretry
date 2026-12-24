@@ -72,6 +72,7 @@ const SCRIPT = String.raw`#!/bin/sh
 # Not a security boundary: it stops accidents. /usr/bin/pkill, sudo, kill, systemctl and tmux kill-server still work.
 name=@{0##*/}
 here=@{0%/*}
+set -f
 STEM=%STEM%
 AGENT=%AGENT%
 CGBEFORE=%CGBEFORE%
@@ -146,11 +147,15 @@ QUIET=
 REGEX=
 ICASE=
 USERNAME=
-NAMES=
 need=
 dd=
 i=0
-bad() { refuse "the option $1 is not offered here (it would change what is chosen, or what pgrep prints)."; }
+bad() {
+  case $1 in
+    -[uUgGPtsr]?*|--[a-z]*=*) refuse "'$1' is written as one word: write the option and its value as two words (for example -u root, --signal KILL)." ;;
+  esac
+  refuse "the option $1 is not offered here (it would change what is chosen, or what pgrep prints)."
+}
 signal_token() { # $1 = text after the dash -> sets SIG, returns 0 when it is a signal
   case $1 in
     ''|*[!0-9]*) ;;
@@ -193,13 +198,15 @@ if [ "$name" = pkill ]; then
     case "$DROP" in *" $i "*) ;; *) set -- "$@" "$a" ;; esac
   done
 else
+  NAMEIDX=" "
   for a in "$@"; do
+    i=$((i+1))
     if [ -n "$need" ]; then
       case $need in sig) SIG=$a ;; user) USERNAME=$a ;; esac
       need=
       continue
     fi
-    if [ -n "$dd" ]; then NAMES="$NAMES $a"; continue; fi
+    if [ -n "$dd" ]; then NAMEIDX="$NAMEIDX$i "; continue; fi
     case $a in
       --) dd=1 ;;
       -q|--quiet) QUIET=1 ;;
@@ -210,17 +217,23 @@ else
       -s|--signal) need=sig ;;
       -[0-9]*|-[A-Z]?*) signal_token @{a#-} || bad "$a" ;;
       -*) bad "$a" ;;
-      *) NAMES="$NAMES $a" ;;
+      *) NAMEIDX="$NAMEIDX$i " ;;
     esac
   done
   [ -z "$need" ] || refuse "an option is missing its value."
-  [ -n "$NAMES" ] || refuse "a name is needed."
+  [ "$NAMEIDX" != " " ] || refuse "a name is needed."
+  n=$#; i=0
+  while [ $i -lt $n ]; do
+    i=$((i+1)); a=$1; shift
+    case "$NAMEIDX" in *" $i "*) set -- "$@" "$a" ;; esac
+  done
 fi
 SIG=@{SIG#SIG}
 # A fixed list, checked before the first signal: dash's kill knows no SIGTERM and may not know RTMIN+1.
 case $SIG in
   HUP|INT|QUIT|ABRT|KILL|USR1|USR2|PIPE|ALRM|TERM|CONT|STOP|TSTP|WINCH) ;;
   [0-9]|[0-9][0-9]) ;;
+  [UGP][0-9]*) refuse "'-$SIG' is written as one word: write the option and its value as two words (for example -P 123)." ;;
   *) refuse "'$SIG' is not a signal name or number this tool sends." ;;
 esac
 case $USERNAME in *[!A-Za-z0-9_.-]*) refuse "that user name is not a plain name." ;; esac
@@ -235,9 +248,9 @@ while [ -n "$_x" ] && [ "$_x" != 0 ] && [ "$_x" != 1 ] && [ $_n -lt 64 ]; do
   _x=$ST_PPID
   _n=$((_n+1))
 done
-ours_side() { # $1 pid: this script, a shell above it, or something below it
-  case "$ANC" in *" $1 "*) return 0 ;; esac
-  _y=$1; _m=0
+below_me() { # $1 pid: this script or something it started (neither counted nor said)
+  _y=$1
+  _m=0
   while [ -n "$_y" ] && [ "$_y" != 0 ] && [ "$_y" != 1 ] && [ $_m -lt 64 ]; do
     [ "$_y" != "$$" ] || return 0
     stat_of "$_y" || return 1
@@ -247,46 +260,83 @@ ours_side() { # $1 pid: this script, a shell above it, or something below it
   return 1
 }
 
-# ---- the harness, from the GROUP: the oldest process of this ferret's own harness scope ----
-P=
-_best=
+# ---- the harness, from the GROUP: the oldest process of EACH harness scope of this ferret's own slice ----
+# A launch makes a scope named <prefix>-<id>-<8 hex>.scope (its nonce is 8 hex digits); a terminal's is <prefix>-<id>-t<8 hex>.scope.
+# Only the 8-hex tail is looked at, so an id that begins with t, or one with dashes, hides nothing. After a Restart CLI an old
+# scope may still hold a leftover, so every scope is a root. Entries that are 0 are processes outside our own pid namespace
+# (Codex's sandbox): not visible, so not roots, and they cannot be hit either.
+ROOTS=" "
+_found=
+set +f
 for _d in "$CGROOT$SLICEPATH"/"$AGENT"-*.scope; do
   [ -f "$_d/cgroup.procs" ] || continue
-  case @{_d##*/} in *-t[0-9a-z]*.scope) continue ;; esac
+  case @{_d##*/} in *-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].scope) ;; *) continue ;; esac
+  _found=1
+  _best=
+  _root=
   { while IFS= read -r _p; do
-      case $_p in ''|*[!0-9]*) continue ;; esac
+      case $_p in ''|0|*[!0-9]*) continue ;; esac
       stat_of "$_p" || continue
-      if [ -z "$_best" ] || [ "$ST_START" -lt "$_best" ]; then _best=$ST_START; P=$_p; fi
+      if [ -z "$_best" ] || [ "$ST_START" -lt "$_best" ]; then _best=$ST_START; _root=$_p; fi
     done < "$_d/cgroup.procs"; } 2>/dev/null
+  # a leftover handed to systemd after a restart is no harness: the pane's process is started by tmux
+  if [ -n "$_root" ] && stat_of "$_root"; then
+    comm_of "$ST_PPID"
+    [ "$COMM" != "tmux: server" ] || ROOTS="$ROOTS$_root "
+  fi
 done
-if [ -z "$P" ]; then
+set -f
+if [ -z "$_found" ]; then
   say "$name: this ferret's own harness could not be found, so nothing was sent. If a process really has to end, name its number to the person and ask."
   exit 1
 fi
-comm_of "$P"
-if is_shell; then PSHELL=1; else PSHELL=; fi
 
 spared() { # $1 pid: the harness and what it runs for itself (0 = spare it)
-  [ "$1" != "$P" ] || return 0
   comm_of "$1"
   [ "$COMM" != "tmux: server" ] || return 0
-  if [ -n "$DPID" ] && [ "$1" = "$DPID" ] && stat_of "$1" && [ "$ST_START" = "$DSTART" ]; then return 0; fi
-  _n1=$1; _n2=; _k=0
-  while :; do
-    stat_of "$_n1" || return 1
-    _pp=$ST_PPID
-    [ "$_pp" != "$P" ] || break
-    case $_pp in ''|0|1) return 1 ;; esac
-    _n2=$_n1; _n1=$_pp
-    _k=$((_k+1)); [ $_k -lt 64 ] || return 1
-  done
-  comm_of "$_n1"
-  if is_shell; then return 1; fi
-  if [ -n "$PSHELL" ]; then
-    [ -n "$_n2" ] || return 0
-    comm_of "$_n2"
-    if is_shell; then return 1; fi
+  if [ -n "$DPID" ]; then
+    cg_of "$1" && _mine=$_cg || _mine=
+    _x=$1
+    _k=0
+    while [ -n "$_x" ] && [ "$_x" != 0 ] && [ "$_x" != 1 ] && [ $_k -lt 64 ]; do
+      if [ "$_x" = "$DPID" ] && stat_of "$_x" && [ "$ST_START" = "$DSTART" ]; then
+        # the daemon itself, or a child of it that stands in the daemon's own cgroup (a ferret's own program the chain passes
+        # by way of another scope stays endable)
+        [ "$_x" = "$1" ] && return 0
+        cg_of "$_x" && [ "$_cg" = "$_mine" ] && return 0
+        break
+      fi
+      stat_of "$_x" || break
+      _x=$ST_PPID
+      _k=$((_k+1))
+    done
   fi
+  # the chain from a root down to this pid, top-down in CH; a pid that is below no root is not the harness's
+  CH=
+  _x=$1
+  _k=0
+  while :; do
+    CH=" $_x$CH"
+    case "$ROOTS" in *" $_x "*) break ;; esac
+    stat_of "$_x" || return 1
+    _x=$ST_PPID
+    case $_x in ''|0|1) return 1 ;; esac
+    _k=$((_k+1))
+    [ $_k -lt 64 ] || return 1
+  done
+  # H = the first process of the chain that is not a shell (a wrapper script is a shell, and may not exec). Only the shell
+  # directly below H is a tool command; a program directly below H (an MCP server, the app-server) is spared with all below it.
+  _h=
+  _next=
+  for _n in $CH; do
+    if [ -n "$_h" ]; then _next=$_n; break; fi
+    comm_of "$_n"
+    if ! is_shell; then _h=$_n; fi
+  done
+  [ -n "$_h" ] || return 0
+  [ -n "$_next" ] || return 0
+  comm_of "$_next"
+  if is_shell; then return 1; fi
   return 0
 }
 
@@ -306,19 +356,30 @@ who_is() { # $1 pid -> WHO = own | other | nonf | gone
   esac
 }
 
-KEPT=0; OTHER=0; NONF=0; SENT=0; FAILED=0; MISSING=0
+KEPT=0; KEPTA=0; OTHER=0; NONF=0; SENT=0; FAILED=0; MISSING=0
 CAND=
 judge() { # $1 = pids, one per word
   for _p in $1; do
     [ "$_p" != "$$" ] || continue
-    if ours_side "$_p"; then continue; fi
+    if below_me "$_p"; then continue; fi
     stat_of "$_p" || continue
     [ "$ST_STATE" != Z ] || continue
     _st=$ST_START
+    _above=
+    case "$ANC" in *" $_p "*) _above=1 ;; esac
+    if [ -n "$_above" ]; then
+      comm_of "$_p"
+      if is_shell; then continue; fi
+    fi
     who_is "$_p"
     case $WHO in
       gone) ;;
-      own) if spared "$_p"; then KEPT=$((KEPT+1)); else CAND="$CAND $_p:$_st"; fi ;;
+      own)
+        if spared "$_p"; then
+          if [ -n "$_above" ]; then KEPTA=$((KEPTA+1)); else KEPT=$((KEPT+1)); fi
+        elif [ -z "$_above" ]; then
+          CAND="$CAND $_p:$_st"
+        fi ;;
       other) OTHER=$((OTHER+1)) ;;
       *) NONF=$((NONF+1)) ;;
     esac
@@ -327,52 +388,64 @@ judge() { # $1 = pids, one per word
 matches() { # runs pgrep with the arguments given; MATCHED = the pids, or refuses everything
   _out=$(LC_ALL=C "$PGREP" "$@" 2>/dev/null); _rc=$?
   MATCHED=
-  case $_rc in 0) ;; 1) return 0 ;; *) say "$name: pgrep failed, so nothing was sent."; exit 1 ;; esac
+  case $_rc in
+    0) ;;
+    1)
+      # nothing matched: pgrep may say why (a name over 15 letters can never match without -f)
+      _why=$(LC_ALL=C "$PGREP" "$@" 2>&1 >/dev/null)
+      [ -z "$_why" ] || say "$name: $_why"
+      return 0 ;;
+    *) say "$name: pgrep failed, so nothing was sent."; exit 1 ;;
+  esac
   for _w in $_out; do
     case $_w in ''|*[!0-9]*) say "$name: pgrep printed something unexpected, so nothing was sent."; exit 1 ;; esac
     MATCHED="$MATCHED $_w"
   done
 }
 
+kill_name() { # $1 = one name, kept whole
+  _nm=$1
+  set --
+  [ -z "$ICASE" ] || set -- "$@" -i
+  [ -z "$USERNAME" ] || set -- "$@" -u "$USERNAME"
+  if [ -n "$REGEX" ]; then
+    matches "$@" -- "$_nm"
+  else
+    case $_nm in ''|*[!A-Za-z0-9_.+@:\ -]*|-*) refuse "'$_nm' is not a plain name (use -r for a pattern)." ;; esac
+    _pat=$_nm
+    [ @{#_nm} -le 15 ] || _pat=@{_nm%"@{_nm#???????????????}"}
+    _e=
+    _s=$_pat
+    while [ -n "$_s" ]; do
+      _t=@{_s#?}
+      _c=@{_s%"$_t"}
+      _s=$_t
+      case $_c in .|+) _e="$_e\\$_c" ;; *) _e="$_e$_c" ;; esac
+    done
+    matches "$@" -x -- "$_e"
+    if [ @{#_nm} -gt 15 ]; then
+      _keep=
+      for _w in $MATCHED; do
+        _exe=$(readlink "/proc/$_w/exe" 2>/dev/null)
+        _exe=@{_exe% (deleted)}
+        [ "@{_exe##*/}" = "$_nm" ] && _keep="$_keep $_w"
+      done
+      MATCHED=$_keep
+    fi
+  fi
+  if [ -z "$MATCHED" ]; then
+    MISSING=$((MISSING+1))
+    [ -n "$QUIET" ] || say "$_nm: no process found"
+    return 0
+  fi
+  judge "$MATCHED"
+}
+
 if [ "$name" = pkill ]; then
   if [ -n "$HAVEPAT" ]; then matches "$@" -- "$PATTERN"; else matches "$@"; fi
   judge "$MATCHED"
 else
-  for _nm in $NAMES; do
-    set --
-    [ -n "$ICASE" ] && set -- "$@" -i
-    [ -z "$USERNAME" ] || set -- "$@" -u "$USERNAME"
-    if [ -n "$REGEX" ]; then
-      matches "$@" -- "$_nm"
-      judge "$MATCHED"
-    else
-      case $_nm in ''|*[!A-Za-z0-9_.+@:-]*|-*) refuse "'$_nm' is not a plain name (use -r for a pattern)." ;; esac
-      _pat=$_nm
-      [ @{#_nm} -le 15 ] || _pat=@{_nm%"@{_nm#???????????????}"}
-      _e=; _s=$_pat
-      while [ -n "$_s" ]; do
-        _t=@{_s#?}; _c=@{_s%"$_t"}; _s=$_t
-        case $_c in .|+) _e="$_e\\$_c" ;; *) _e="$_e$_c" ;; esac
-      done
-      _short=$_e
-      matches "$@" -x -- "$_short"
-      if [ @{#_nm} -gt 15 ]; then
-        _keep=
-        for _w in $MATCHED; do
-          _exe=$(readlink "/proc/$_w/exe" 2>/dev/null)
-          _exe=@{_exe% (deleted)}
-          [ "@{_exe##*/}" = "$_nm" ] && _keep="$_keep $_w"
-        done
-        MATCHED=$_keep
-      fi
-    fi
-    if [ -z "$MATCHED" ]; then
-      MISSING=$((MISSING+1))
-      [ -n "$QUIET" ] || say "$_nm: no process found"
-      continue
-    fi
-    judge "$MATCHED"
-  done
+  for _arg in "$@"; do kill_name "$_arg"; done
 fi
 
 # ---- send: number and start time read first, again right before each signal ----
@@ -388,6 +461,8 @@ done
 plural() { if [ "$1" = 1 ]; then printf '%s' "$2"; else printf '%s' "$3"; fi; }
 if [ "$SENT" -gt 0 ] && [ "$FAILED" -eq 0 ] && [ "$KEPT" -eq 0 ] && [ "$OTHER" -eq 0 ] && [ "$NONF" -eq 0 ] && [ "$MISSING" -eq 0 ]; then exit 0; fi
 LEFT=$((OTHER+NONF))
+# the harness above this script is not said when a signal went out (every pkill -f of a common word would report it)
+if [ "$SENT" -eq 0 ]; then KEPT=$((KEPT+KEPTA)); fi
 if [ "$SENT" -gt 0 ] || [ "$LEFT" -gt 0 ] || [ "$KEPT" -gt 0 ] || [ "$FAILED" -gt 0 ]; then
   case $SIG in *[!0-9]*) _what=$SIG ;; *) _what="signal $SIG" ;; esac
   if [ "$SENT" -gt 0 ]; then _line="Sent $_what to $SENT of yours."; else _line="Sent $_what to none of yours."; fi

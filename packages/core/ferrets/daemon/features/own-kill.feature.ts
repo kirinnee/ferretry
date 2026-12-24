@@ -1,15 +1,16 @@
 import { parseDaemonStamp } from '../lib/own-kill/daemon-stamp.ts';
-import { ownKillLaunchParts } from '../lib/own-kill/parts.ts';
+import { OWN_KILL_NAMES, ownKillLaunchParts } from '../lib/own-kill/parts.ts';
 import type { FerretsFeature } from './types.ts';
-
-/** Where our own folder is: a scoped folder of the `agent-homes` root, inside the state home (never on the daemon's own PATH). */
-const FOLDER = 'own-kill';
 
 /**
  * Ferretry's own `pkill` and `killall` for every ferret, whether Terminals is on or not (docs/ferret-limits.md): two small
- * `sh` files written once, put first on every pane's `PATH` by a launch part. They act only on the ferret's own slice, so
- * with limits off they send nothing and say so.
+ * `sh` files written at boot and at a launch when their text changed or one is gone, and put first on every pane's `PATH` by a
+ * launch part. They act only on the ferret's own slice, so with limits off they send nothing and say so. The folder is
+ * `own-kill` under the `agent-homes` root, like the shims of gh and the tools: inside the state home, never on the daemon's own `PATH`.
  */
+/** Where our own folder is: a scoped folder of the `agent-homes` root, inside the state home (never on the daemon's own PATH). */
+const FOLDER = 'own-kill';
+
 export default {
   id: 'own-kill',
   register: f => {
@@ -17,16 +18,26 @@ export default {
     const base = root.resolve('.');
     if (!base.ok) return undefined;
     const folder = base.value.replace(/\/\.?$/u, '');
-    f.late.ownKill = ownKillLaunchParts({
+    const at = (name: string) => root.resolve(name);
+    const source = ownKillLaunchParts({
       folder,
       isPrivate: async () => {
         await root.makeDirectory(base.value, { mode: 0o700 });
         return (await root.checkPrivateChain(base.value)).ok;
       },
+      present: async () => {
+        for (const name of OWN_KILL_NAMES) {
+          const found = at(name);
+          if (!found.ok) return false;
+          const stat = await root.lstat(found.value);
+          if (stat === undefined || stat.kind !== 'file') return false;
+        }
+        return true;
+      },
       publish: async (name, text, mode) => {
-        const at = root.resolve(name);
-        if (!at.ok) throw new Error('the folder cannot name that file');
-        await root.publish(at.value, new TextEncoder().encode(text), { mode });
+        const found = at(name);
+        if (!found.ok) throw new Error('the folder cannot name that file');
+        await root.publish(found.value, new TextEncoder().encode(text), { mode });
       },
       daemon: async () => {
         try {
@@ -37,6 +48,9 @@ export default {
       },
       warn: (message, fields) => f.log.warn(message, fields),
     });
-    return undefined;
+    f.late.ownKill = source;
+    // M3: a daemon restarted from inside a ferret has a new number; write it in at boot, not only at the next launch.
+    void f.ready().then(() => source.refresh());
+    return { port: { ownKillFolder: async () => await source.folder() } };
   },
 } satisfies FerretsFeature;

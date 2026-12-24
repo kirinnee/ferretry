@@ -135,6 +135,7 @@ import { HeldPipes } from './adapters/held-pipes/service.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
 import { openEnvironment } from './lib/terminal/every-terminal-environment.ts';
+import { ownKillPath } from './lib/terminal/own-kill-path.ts';
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
@@ -404,6 +405,12 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   /** The machine proxy's environment for what an agent opens (Proxies' port; unbound, or switch off, adds nothing). */
   const agentEnvironment = async (): Promise<Readonly<Record<string, string>>> =>
     (await ctx.uses.proxies.current()?.ferretEnvironment()) ?? {};
+  /** Ferretry's own `pkill` and `killall` first on the `PATH` of what an AGENT opens: Ferrets owns the files and names the folder. */
+  const agentOwnKill = ownKillPath(
+    async () => await ferrets.ownKillFolder?.(),
+    () => kernel.hostFacts.launchGuard().searchPath,
+    message => log.warn(message),
+  );
   /**
    * When the proxy environment cannot be built the open is refused, and the refusal says why in a sentence the agent (and the
    * app) reads: a bare forwarder error would reach the agent as "The tool failed.". `refuse` picks the error taxonomy
@@ -441,6 +448,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       processes.limits,
       openEnvironmentFor('terminal', message => new TerminalRuntimeError(message)),
       refusedAround('terminal', message => new TerminalRuntimeError(message)),
+      undefined,
+      agentOwnKill,
     );
   // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
   const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
@@ -771,6 +780,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         openEnvironmentFor('job', message => new JobRuntimeError(message)),
         undefined,
         refusedAround('job', message => new JobRuntimeError(message)),
+        agentOwnKill,
       ),
     attachmentStore,
     {

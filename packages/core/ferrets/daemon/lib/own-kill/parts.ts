@@ -1,4 +1,4 @@
-/** `launch.parts`: every ferret gets Ferretry's `pkill` and `killall` first on its `PATH`, and its harness hook learns where they are. */
+/** `launch.parts`: every ferret gets Ferretry's own process-ending pair first on its `PATH`, and its harness hook learns where it is. */
 import {
   AGENT_SCOPE_STEM,
   FLEET_SLICE_STEM,
@@ -20,38 +20,57 @@ export interface OwnKillPorts {
   readonly publish: (name: string, text: string, mode: number) => Promise<void>;
   /** Whether every folder down to {@link folder} is a plain folder only this user can change. */
   readonly isPrivate: () => Promise<boolean>;
+  /** Whether both files are there as plain files (a deleted one is written again at the next launch). */
+  readonly present: () => Promise<boolean>;
   /** This daemon's pid and start time (field 22 of its stat), or `undefined` when they cannot be read. */
   readonly daemon: () => Promise<OwnKillSeams['daemon']>;
   readonly warn: (message: string, fields: Record<string, string>) => void;
 }
 
+/** The part, and the boot write that gives the files this daemon's own number before any launch (a restarted daemon is a new number). */
+export interface OwnKillSource extends LaunchPartSource {
+  readonly refresh: () => Promise<void>;
+  /** The folder after both files are there, or `undefined` (logged once per try) when they cannot be written. Never throws. */
+  readonly folder: () => Promise<string | undefined>;
+}
+
 /**
  * The part for one launch. OPTIONAL: when the folder is not private or a file cannot be written, the launch goes on without
  * the pair and says so in one log line (a ferret without ours has the real `pkill`, as before this part existed).
- * Only the two files are written, only when their text changed; nothing outside our own folder, never a person's file.
+ * Only the two files are written, when their text changed or one is gone; nothing outside our own folder, never a person's file.
  */
-export function ownKillLaunchParts(ports: OwnKillPorts): LaunchPartSource {
+export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
   let published: string | undefined;
+  /** Writes the pair when its text changed or a file is gone; throws when it cannot. */
+  const write = async (): Promise<void> => {
+    if (!(await ports.isPrivate())) throw new Error('the folder is not private');
+    const text = ownKillScript({
+      stem: FLEET_SLICE_STEM,
+      scopePrefix: AGENT_SCOPE_STEM,
+      daemon: await ports.daemon(),
+    });
+    if (published === text && (await ports.present())) return;
+    for (const name of OWN_KILL_NAMES) await ports.publish(name, text, 0o755);
+    published = text;
+  };
+  const guarded = async (message: string): Promise<boolean> => {
+    try {
+      await write();
+      return true;
+    } catch (error) {
+      published = undefined;
+      ports.warn(message, { reason: error instanceof Error ? error.message : 'unknown' });
+      return false;
+    }
+  };
   return {
+    refresh: async () => {
+      await guarded("Ferretry's pkill and killall could not be written at boot");
+    },
+    folder: async () =>
+      (await guarded("a terminal opens without Ferretry's pkill and killall")) ? ports.folder : undefined,
     async parts(): Promise<readonly LaunchPart[]> {
-      try {
-        if (!(await ports.isPrivate())) throw new Error('the folder is not private');
-        const text = ownKillScript({
-          stem: FLEET_SLICE_STEM,
-          scopePrefix: AGENT_SCOPE_STEM,
-          daemon: await ports.daemon(),
-        });
-        if (published !== text) {
-          for (const name of OWN_KILL_NAMES) await ports.publish(name, text, 0o755);
-          published = text;
-        }
-      } catch (error) {
-        published = undefined;
-        ports.warn("a ferret starts without Ferretry's pkill and killall", {
-          reason: error instanceof Error ? error.message : 'unknown',
-        });
-        return [];
-      }
+      if (!(await guarded("a ferret starts without Ferretry's pkill and killall"))) return [];
       return [{ kind: 'pane-env', plugin: PLUGIN, env: { [OWN_KILL_ENV]: ports.folder }, pathPrepend: [ports.folder] }];
     },
   };

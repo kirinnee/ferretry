@@ -361,17 +361,30 @@ went out, none failed and nothing was left; with no match it is silent and 1, li
 `<name>: no process found`, silent with `-q`).
 
 **How they come first.** Two small `sh` files in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
-own `PATH`), written by Ferrets only when their text changed, and put first on every pane's `PATH` by a launch part. For
+own `PATH`), written by Ferrets at boot (so a daemon restarted from inside a ferret has a fresh number in them) and at a launch when
+their text changed or a file is gone, and put first on every pane's `PATH` by a launch part. For
 Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of
 the person's breaks the other form) to the environment file Claude names (`CLAUDE_ENV_FILE`), changing no `PATH`: a person's own
 direnv helper compares `PATH` with its cache and would reload before every command. Only our own folder and that one per-session file are written; the
 person's `.zshrc`, `.bashrc`, `.profile`, `.envrc`, `~/.claude` and `~/.codex` are never touched.
 
+**Terminals and jobs a ferret opens.** The same files come first on the `PATH` of a terminal or job an **agent** opens (a
+limited job), through the one member `ownKillFolder` of Ferrets' port: Ferrets owns the files and names the folder, Terminals
+keeps no copy. The `PATH` is composed as a pane's is: ours, then the `PATH` of `terminals.yaml` if it sets one, else the daemon's.
+A person's own terminal is never touched. If Ferrets cannot make sure of the files the terminal still opens, with one log
+line. Terminals already open keep what they have. A terminal is a login shell: a profile that rebuilds `PATH` puts the real
+tools first again there (see below).
+
 **Never sent a signal, although own:** the script, its helpers and the shells above it (neither counted nor said); the harness,
-found from its **group** (the oldest process of the ferret's harness scope, whatever started the script: a terminal, a
-background job) and what the harness runs for itself (every direct child of the harness that is not a shell, and all below it:
-MCP servers, `fy mcp serve`); every `tmux: server`; this home's daemon (by number and start time). These are said once as
-"Left 1 that keeps this ferret running."
+found from its **group**: the oldest process of each harness scope of the ferret's own slice whose parent is the `tmux: server`
+(the pane's process is started by tmux; a leftover of an older scope after Restart CLI was handed to systemd and is not a harness,
+so it can be ended). From the harness's process down the chain, the first process that is not a shell is the harness proper
+(a wrapper script that does not `exec` is a shell): it and everything it runs for itself that is not a shell (MCP servers, the
+Codex app-server, `fy mcp serve`) are spared, and only the shell directly below it is a tool command that may end. Every
+`tmux: server`; this home's daemon (by number and start time) and what it started that stands in its own cgroup (the voice host).
+These are said once as "Left 1 that keeps this ferret running." When the harness is above the script and a signal went out, it is
+not said (a common word on its command line would report it every time); when nothing went out, it is. In Codex's sandbox
+with its own process namespace the group lists `0` for what it cannot see: no harness is found there, and nothing of it can be hit.
 
 **Options.** An exact list, everything else (a shortened long option included) is refused by name and nothing is sent: for
 `pkill` `-f -x -i -u -U -g -G -P -t -s -r`, their long forms, `--`, one pattern and a signal (`-9`, `-TERM`, `-SIGTERM`,

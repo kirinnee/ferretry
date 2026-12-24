@@ -35,7 +35,6 @@ export * from './harness-fallback.ts';
 export * from './which-harness.ts';
 export * from './kinds.ts';
 export * from './launch-origin.ts';
-export * from './own-kill.ts';
 export * from './live-read.ts';
 export * from './file-save.ts';
 export * from './media-bytes.ts';
@@ -65,7 +64,7 @@ export * from './sessions-root.ts';
  * the app's chat parses the same shapes.
  */
 export { type FerretContext, FerretContextSchema, type FerretView, FerretViewSchema } from './view/ferret-view.ts';
-export type { OutdatedReason } from './view/ferret-view.ts';
+export { type OutdatedReason } from './view/ferret-view.ts';
 export {
   compactionFreed,
   type FerretCompactionDone,

@@ -1345,6 +1345,14 @@ export class FakeFerrets implements FerretsApi {
   async lastAutoResume(): Promise<AutoResumeReport | null> {
     return this.#autoResume;
   }
+  #ownKillFolder: string | undefined;
+  /** TEST ONLY: the folder `ownKillFolder()` answers (`undefined`, the default: no pair of files). */
+  setOwnKillFolder(folder: string | undefined): void {
+    this.#ownKillFolder = folder;
+  }
+  async ownKillFolder(): Promise<string | undefined> {
+    return this.#ownKillFolder;
+  }
   #runtimeRecords: readonly FerretRuntimeRecord[] = [];
   /** Every re-point asked of `repointRuntime`, in order. */
   readonly repoints: FerretRuntimeRename[] = [];
