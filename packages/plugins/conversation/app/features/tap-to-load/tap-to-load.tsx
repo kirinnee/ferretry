@@ -59,3 +59,6 @@ export const heavyOnTap = <P extends object>(what: string, Part: ComponentType<P
       </TapToLoad>
     );
   };
+
+/** red-run stand-in: the old code remembers nothing. */
+export const forgetTapped = (): void => undefined;
