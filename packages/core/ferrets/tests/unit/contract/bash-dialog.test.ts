@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   bashDetail,
+  COMMAND_SHOWN_LIMIT,
   commandNotWhole,
   fitRows,
   hasHidden,
@@ -307,14 +308,16 @@ describe('a carriage return inside a row is not sure', () => {
 });
 
 describe('readBashDialog — a command too long for a card is not sure', () => {
-  test('400 characters or more, or a last row ending in the cut mark, is raw rows; 399 is read', () => {
+  test('501 characters or more, or a last row ending in the cut mark, is raw rows; 500 whole is read', () => {
+    expect(COMMAND_SHOWN_LIMIT).toBe(500);
+    expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(495)}`] }))).toMatchObject({ sure: true });
+    expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(496)}`] })).sure).toBe(false);
     expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(394)}`] })).sure).toBe(true);
-    expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(395)}`] })).sure).toBe(false);
     expect(
       readBashDialog(dialog({ block: ['echo one', `echo ${'b'.repeat(300)}`, `echo ${'c'.repeat(300)}`] })).sure,
     ).toBe(false);
     expect(readBashDialog(dialog({ block: ['echo something that ends in…'] })).sure).toBe(false);
-    expect(readBashDialog(dialogB({ block: [` echo ${'a'.repeat(450)}`] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [` echo ${'a'.repeat(500)}`] })).sure).toBe(false);
   });
 });
 

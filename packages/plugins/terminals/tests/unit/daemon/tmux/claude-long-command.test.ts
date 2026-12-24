@@ -19,7 +19,7 @@ describe('Claude 2.1.353: a long command', () => {
   });
 
   for (const name of NAMES) {
-    const whole = name.startsWith('380-') || name.startsWith('short-');
+    const whole = name.startsWith('380-') || name.startsWith('440-') || name.startsWith('short-');
     it(`${name}: ${whole ? 'is read whole, with its Allow' : 'can only be denied'}`, () => {
       const request = parsePermissionPrompt(frame(name));
       should(request).not.be.undefined();
