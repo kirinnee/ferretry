@@ -480,11 +480,14 @@ describe('DaemonUpdater — artifact binding', () => {
 
 describe('DaemonUpdater — major versions', () => {
   for (const kind of ['homebrew', 'nix-profile', 'nix-shell']) {
-    // Only v4 has a pinned cask, so a v5 Homebrew install is told no way to stay; nix can pin any release.
-    const stay = (message: string, nix: string) => {
-      // 5.x has a pinned cask of its own, so the way back names it (while 5.x is held the plain cask is version 4).
+    // Only Homebrew has a way to stay (the pinned cask of 4 and 5); nix has nothing to run to stay, and its release tag
+    // may not exist yet, so a nix refusal never carries a "nix profile install" line.
+    const stay = (message: string, _nix: string) => {
       if (kind === 'homebrew') should(message).containEql('brew install --cask kirinnee/ferretry/ferretry@5');
-      else should(message).containEql(nix);
+      else {
+        should(message).not.containEql('nix profile install');
+        should(message).not.containEql('To stay on');
+      }
     };
 
     it(`checks what an unpinnable ${kind} would install even with --to naming v5`, async () => {
@@ -1255,7 +1258,8 @@ describe('DaemonUpdater — which version it offers', () => {
     const h = harness('nix-profile', { latest: new FakeLatest(failed, tag('1.3.0')) });
     await h.run();
     should(h.report()).match({ outcome: 'failed' });
-    should(h.report().message).containEql('nix profile install github:kirinnee/ferretry/v1.2.3');
+    should(h.report().message).not.containEql('nix profile install');
+    should(h.report().message).containEql('Your daemon stays on 1.2.3.');
     should(h.host.trail).deepEqual([]);
     const none = harness('nix-profile', { latest: new FakeLatest(failed, failed) });
     await none.run();
@@ -1458,6 +1462,46 @@ describe('DaemonUpdater — what it checks first', () => {
     should(h.report().message).equal(
       'fyd 1.3.0 is already up to date; its service definition is rewritten when it next starts',
     );
+  });
+
+  describe('no release of the running major yet', () => {
+    const SENTENCE = 'No 1.x release found yet. This looks like a test build.';
+    for (const kind of ['standalone', 'homebrew', 'nix-profile'] as const) {
+      it(`says only the sentence and that the daemon stays, on ${kind}: no "could not learn", no line to run`, async () => {
+        const h = harness(kind, { latest: new FakeLatest({ kind: 'failed', reason: SENTENCE }) });
+        await h.run();
+        should(h.report().message).equal(`${SENTENCE} Your daemon stays on 1.2.3.`);
+        should(h.report().message).not.containEql('could not learn');
+        should(h.report().message).not.containEql('nix profile install');
+        should(h.out.exitCode).equal(1);
+      });
+    }
+    it('--check says "none yet" and keeps the JSON fields', async () => {
+      const h = harness('standalone', { latest: new FakeLatest({ kind: 'failed', reason: SENTENCE }) });
+      await h.run({ check: true });
+      should(h.out.lines.some(line => line.includes(`latest: none yet (${SENTENCE})`))).be.true();
+      const json = harness('standalone', { latest: new FakeLatest({ kind: 'failed', reason: SENTENCE }) });
+      await json.run({ check: true, json: true });
+      should(JSON.parse(json.out.lines.at(-1)?.replace(/^ok: /u, '') ?? 'null')).match({
+        latest: null,
+        available: false,
+        failure: SENTENCE,
+      });
+    });
+    it('a real failure keeps its words', async () => {
+      const h = harness('standalone', { latest: new FakeLatest({ kind: 'failed', reason: 'GitHub answered 403' }) });
+      await h.run();
+      should(h.report().message).startWith('could not learn the latest release: GitHub answered 403');
+      const check = harness('standalone', {
+        latest: new FakeLatest({ kind: 'failed', reason: 'GitHub answered 403' }),
+      });
+      await check.run({ check: true });
+      should(
+        check.out.lines.some(line =>
+          line.includes('latest: unknown (could not learn the latest release: GitHub answered 403)'),
+        ),
+      ).be.true();
+    });
   });
 
   it('fails when the latest release cannot be learned', async () => {

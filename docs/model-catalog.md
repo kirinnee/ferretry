@@ -206,10 +206,10 @@ A model list changes without a release: Ferretry publishes the catalogs with the
 paired daemon follows them.
 
 **Publishing.** The hosted app's build (Logins' `packages/plugins/logins/scripts/publish-model-catalog.ts`, chained by `packages/app`'s `bun run build` and run by
-`pwa-pages.yaml` on every push to `main`) writes two files beside the app:
+`pwa-pages-v5.yaml` on every push to `rebuild/preview`) writes two files beside the app:
 
-- `https://ferretry.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
-- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
+- `https://ferretry-v5.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
+- `https://ferretry-v5.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
   every `packages/plugins/logins/daemon/data/models/*.yaml` as JSON, with each model's price moved into `prices` (§ Prices),
   the catalogs with a newer half in `catalogsV2` and a trimmed models.dev snapshot in `suggestions` (§ Suggestions).
 
@@ -223,7 +223,7 @@ so `catalog/models.json` carries the same Ed25519 signature the app's own files 
 - **both equal** — nothing else is downloaded;
 - **different, or no digest** — it reads `catalog/models.json`, `release-manifest.json` and `release-manifest.sig`,
   and takes the catalog only if the signature verifies with the release key compiled into the daemon
-  (`packages/pwa/release-signing-key.pub`) and the signed list names the catalog's exact SHA-256. A
+  (`packages/app/release-signing-key.pub`) and the signed list names the catalog's exact SHA-256. A
   catalog in it that does not check is left out on its own; anything else wrong refuses the whole
   update, and the catalog held — or the built-in one — stays in effect.
 
