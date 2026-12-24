@@ -2,7 +2,16 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
 import { attributeValue, cssAllowed, elementAllowed } from '../../../scripts/face-shell/list.ts';
+import { FACE_CSS_OUR_NAMES } from '../../../src/fy-render/bounds.ts';
+import { FY_RENDER_HTML_PAGE_TOKENS, FY_RENDER_HTML_TOKENS } from '../../../src/fy-render/html-kit.ts';
 import { faceKeyOf, readFromFace, readFromFrame } from '../../../src/face/frame/port.ts';
+
+describe('the names a face may use from the app', () => {
+  test('should be the ones the app hands to a page, one for one', () => {
+    const page: ReadonlySet<string> = new Set(FY_RENDER_HTML_PAGE_TOKENS);
+    should(FACE_CSS_OUR_NAMES).eql(FY_RENDER_HTML_TOKENS.filter(name => !page.has(name)));
+  });
+});
 
 describe('the elements of a face', () => {
   test('should draw plain elements and shapes, and nothing that loads, takes text or runs', () => {

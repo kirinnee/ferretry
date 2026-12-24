@@ -97,7 +97,8 @@ const start = async (given: Partial<FaceFrameProps> = {}) => {
   await wait(50);
   return {
     heard,
-    load: () => run(() => {
+    load: () =>
+      run(() => {
         for (const hear of loads) hear();
       }),
     log,
