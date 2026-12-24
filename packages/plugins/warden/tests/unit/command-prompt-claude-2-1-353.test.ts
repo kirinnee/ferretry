@@ -9,6 +9,8 @@ import {
   WardenCommandPrompts,
   type WatchedDialog,
 } from '../../daemon/lib/index.ts';
+import { COMMAND_SHOWN_LIMIT as CONTRACT_LIMIT } from '@ferretry/core-ferrets/contract';
+import { COMMAND_SHOWN_LIMIT } from '../../daemon/lib/command-judge.ts';
 import { transcriptCommandPrompt } from '../../daemon/command-prompt.ts';
 import { actionSentence } from '../../daemon/lib/ferret-sentences.ts';
 import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
@@ -160,6 +162,7 @@ describe('Warden reads the Claude 2.1.353 question with the card’s reader', ()
       should(showsPrompt({ visible, blocking: 'permission' }, readOf(command))).equal(false);
       const run = stand(visible, readOf(command));
       await run.prompts.handle([watched()]);
+      await run.prompts.handle([watched()]);
       should(run.pressed).eql([]);
       should(run.acts).eql([{ action: 'refuse_command', outcome: 'held', detail: UNREAD }]);
     });
@@ -247,13 +250,13 @@ describe('Warden reads the Claude 2.1.353 question with the card’s reader', ()
       should(run.pressed).eql([]);
       should(run.acts).eql([{ action: 'refuse_command', outcome: 'held', detail: UNREAD }]);
     });
-    it('a frame that is sure on one look and not on the next, 20 looks, a command nobody presses: one row', async () => {
+    it('a frame that is sure on one look and not on the next, 20 looks: never two unsure looks in a row, so no row at all', async () => {
       let look = 0;
       const sure = pane({ command: 'ls -la', description: '' });
       const unsure = sure.replace(' Bash command\n', ' Bash command\n Bash command\n');
       const run = stand(() => (++look % 2 === 0 ? sure : unsure), readOf('ls -la'));
       for (let index = 0; index < 20; index += 1) await run.prompts.handle([watched()]);
-      should(run.acts.filter(act => act.outcome === 'held')).have.length(1);
+      should(run.acts.filter(act => act.outcome === 'held')).have.length(0);
     });
   });
 });
@@ -350,6 +353,7 @@ describe('the one row of an unread question: what else reads it, and what keeps 
     const saved: { memory: Record<string, readonly string[]> } = { memory: {} };
     const run = stand(unknown, readOf('ls'), saved);
     await run.prompts.handle([watched()]);
+    await run.prompts.handle([watched()]);
     should(Object.keys(saved.memory)).eql(['s1']);
     should(saved.memory.s1).have.length(2);
     should(saved.memory.s1?.[1]).equal('unread');
@@ -382,9 +386,11 @@ describe('the one row of an unread question: what else reads it, and what keeps 
     const saved: { memory: Record<string, readonly string[]> } = { memory: {} };
     const first = stand(unknown, readOf('ls'), saved);
     await first.prompts.handle([watched()]);
+    await first.prompts.handle([watched()]);
     await first.prompts.handle([]);
     await first.prompts.handle([]);
     const second = stand(unknown.replace(' ls', ' ls -la'), readOf('ls -la'), saved);
+    await second.prompts.handle([watched()]);
     await second.prompts.handle([watched()]);
     should(second.acts).have.length(1);
   });
@@ -472,4 +478,40 @@ describe('real Claude 2.1.353 draws an invisible character as its letters: the f
       should(run.acts).eql([{ action: 'refuse_command', outcome: 'held', detail: UNREAD }]);
       should(first.toTell).have.length(1);
     });
+});
+
+it('Warden and the card share ONE limit of what a command may be and still be whole', () => {
+  should(COMMAND_SHOWN_LIMIT).equal(CONTRACT_LIMIT);
+  should(CONTRACT_LIMIT).equal(500);
+});
+
+describe('the pane and the record are read a moment apart: ONE look that disagrees is a race, two in a row is a row', () => {
+  const drawn = pane({ command: 'ls -la' });
+  it('one look with the record one question behind, then the record has caught up: no row, and the Yes goes', async () => {
+    let looks = 0;
+    const read = (): CommandPromptRead => (++looks <= 1 ? readOf('pwd', 'Say ok') : readOf('ls -la', 'Say ok'));
+    const run = stand(drawn, read);
+    await run.prompts.handle([watched()]);
+    should(run.acts).eql([]);
+    should(run.pressed).eql([]);
+    await run.prompts.handle([watched()]);
+    should(run.acts.map(act => act.action)).eql(['approve_command']);
+  });
+  it('two looks in a row that disagree about the same question: one row', async () => {
+    const run = stand(drawn, readOf('pwd', 'Say ok'));
+    const first = await run.prompts.handle([watched()]);
+    should(run.acts).eql([]);
+    should(first.toTell).have.length(1);
+    await run.prompts.handle([watched()]);
+    await run.prompts.handle([watched()]);
+    should(run.acts).eql([{ action: 'refuse_command', outcome: 'held', detail: UNREAD }]);
+    should(run.pressed).eql([]);
+  });
+  it('a look that disagrees, a look with no prompt, a look that disagrees again: still the first look', async () => {
+    const run = stand(drawn, readOf('pwd', 'Say ok'));
+    await run.prompts.handle([watched()]);
+    await run.prompts.handle([]);
+    await run.prompts.handle([watched()]);
+    should(run.acts).eql([]);
+  });
 });
