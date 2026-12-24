@@ -257,6 +257,16 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   // 2. the stand-in `claude` shim (first on the daemon's PATH)
   const shimDir = join(work, 'shim');
   mkdirSync(shimDir, { recursive: true });
+  if (process.env.MW_TMUX_KEYLOG === '1') {
+    // a tiny tmux in front of the real one: every send-keys of the daemon is one line in /tmp/mw-tmux-keys.log (time + arguments), then the real tmux runs
+    const realTmux = spawnSync('bash', ['-c', 'command -v tmux'], { encoding: 'utf8' }).stdout.trim();
+    const wrap = join(shimDir, 'tmux');
+    writeFileSync(
+      wrap,
+      `#!/bin/sh\ncase " $* " in *" send-keys "*) printf '%s %s\\n' "$(date -u +%T.%N)" "$*" >> /tmp/mw-tmux-keys.log;; esac\nexec ${realTmux} "$@"\n`,
+    );
+    chmodSync(wrap, 0o755);
+  }
   const shim = join(shimDir, 'claude');
   // The daemon asks `claude --help` whether Auto permission mode exists (autoPermissionModeRefusal) before it starts an Auto ferret;
   // the shim answers that one question the way the real program words it, and runs the stand-in for everything else.

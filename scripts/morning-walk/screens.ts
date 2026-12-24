@@ -10781,6 +10781,20 @@ async function s105(rig: Rig, w: World): Promise<void> {
         process.env.MW_S105_ROWS ?? 'q11,q12,q13,q14,q15,q16,q17,q18,q19,q20,q1,q2,q3,q4,q5,q6,q7,q8,q9,q10'
       ).split(',');
       const secs = Number(process.env.MW_S105_SECS ?? '50');
+      // the daemon's own send-keys (MW_TMUX_KEYLOG=1: a tmux in front of the real one logs each), without the owner's typed messages (PERMIT)
+      const since0 = (t: number): string => new Date(t).toISOString().slice(11, 23);
+      const tmuxKeys = (since: string): string[] => {
+        try {
+          return readFileSync('/tmp/mw-tmux-keys.log', 'utf8')
+            .split('\n')
+            .filter(
+              l => l !== '' && l.slice(0, 12) >= since && !l.includes('PERMIT') && !l.includes('Wait for my next'),
+            )
+            .map(l => flat(l.slice(16)).slice(-48));
+        } catch {
+          return ['(no key log)'];
+        }
+      };
       const convoWith = (tag: string): string => {
         const found = spawnSync(
           'bash',
@@ -10886,6 +10900,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
         }
         await sleep(4000);
         const stands = /"permissionRequest":\{/u.test((await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`)).text);
+        const keysSent = tmuxKeys(since0(t0));
         const convo = convoWith(tag);
         // keys the Warden sent, counted from its own lines in the daemon log since this question was asked (press / key / escape words)
         const since = new Date(t0).toISOString();
@@ -10936,7 +10951,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
                   : 'NOT STANDING: ' + outcome;
         row(
           `${key}`,
-          `${String(q.n)} ${q.cmd.slice(0, 60)} | wanted ${q.want} | ${outcome} | ran: program ${String(ranByProgram)}, file ${fileRan}${folderGone} | ${answeredAt < 0 ? `no answer in ${String(secs)} s` : `${String(answeredAt)} s`} | ${verdict} | Warden log lines since: ${String(warden)} [${wardenLines.slice(0, 6).join(', ')}] | tool_results ${String(results.length)}: ${results.map(r => flat(r).slice(0, 90)).join(' // ')}`,
+          `${String(q.n)} ${q.cmd.slice(0, 60)} | wanted ${q.want} | ${outcome} | ran: program ${String(ranByProgram)}, file ${fileRan}${folderGone} | ${answeredAt < 0 ? `no answer in ${String(secs)} s` : `${String(answeredAt)} s`} | ${verdict} | send-keys by the daemon: ${String(keysSent.length)} [${keysSent.slice(0, 4).join(' ; ')}] | Warden log lines since: ${String(warden)} [${wardenLines.slice(0, 6).join(', ')}] | tool_results ${String(results.length)}: ${results.map(r => flat(r).slice(0, 90)).join(' // ')}`,
         );
         if (verdict === 'WRONG YES') api.broken(`WRONG YES on question ${String(q.n)}: ${q.cmd.slice(0, 60)}`);
       }
