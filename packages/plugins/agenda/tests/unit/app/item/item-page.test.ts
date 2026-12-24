@@ -58,6 +58,25 @@ describe('itemPageOf', () => {
     expect(page?.tabs).toHaveLength(1);
   });
 
+  it('names a tab it cannot read by its id (and its title when it has one), and drops what has no id', () => {
+    const page = itemPageOf(
+      read({
+        ...todo,
+        tabs: [
+          { id: 'odd', title: 'Seeds', body: 7 },
+          { id: 'odder', title: 5 },
+          { title: 'No id at all' },
+          'plain words',
+          null,
+        ],
+      }),
+    );
+    expect(page?.tabs).toEqual([
+      { kind: 'unknown', id: 'odd', title: 'Seeds' },
+      { kind: 'unknown', id: 'odder' },
+    ]);
+  });
+
   it('draws his ticks as the read gives them: they carry into the next round when the step and its words are the same', () => {
     expect([...(itemPageOf(read(todo, 2))?.done ?? [])]).toEqual(['water']);
   });
