@@ -257,8 +257,14 @@ export class DaemonUpdater {
         (options.major === true || options.to !== undefined) &&
         isNewerMajorVersion('4.0.0', target)
       ) {
+        // A pinned cask exists only for 4 and 5: for a later major the reader is sent to the release notes.
+        const toMajor = target.split('.')[0] ?? '';
+        const there =
+          toMajor === '5'
+            ? `run: brew uninstall --cask ${this.deps.product}@4 && brew install --cask ${releaseTapName()}/${this.deps.product}@5`
+            : `read the release notes first: https://github.com/${RELEASE_SLUG}/releases/tag/v${target}`;
         throw new DaemonUpdateRefusedError(
-          `The ${this.deps.product}@4 package stays on v4. To move to ${target.split('.').slice(0, 2).join('.')} after preparing the home, run: brew uninstall --cask ${this.deps.product}@4 && brew install --cask ${releaseTapName()}/${this.deps.product}`,
+          `The ${this.deps.product}@4 package stays on v4. To move to ${target.split('.').slice(0, 2).join('.')} after preparing the home, ${there}`,
         );
       }
       let intent: UpdateIntent = { daemon, method, plan, current, target, running: health !== undefined, startedAt };
@@ -304,6 +310,28 @@ export class DaemonUpdater {
     );
   }
 
+  /**
+   * A manager is never started for a package OLDER than what runs, or older than the version asked for: it would
+   * install nothing (or something worse) and then report "up to date". A plain cask that already runs 5.x while the
+   * cask file says 4.x is told the way to `${product}@5`.
+   */
+  #guardOlder(intent: UpdateIntent, offered: string, options: DaemonUpdateOptions): void {
+    const { method, current, target } = intent;
+    const running = compareVersions(offered, current) === -1;
+    const asked = options.to !== undefined && compareVersions(offered, target) === -1;
+    if (!running && !asked) return;
+    const source = method.kind === 'homebrew' ? method.cask : describeInstallMethod(method);
+    const major = current.split('.')[0] ?? '';
+    const plainCask = method.kind === 'homebrew' && method.cask === `${releaseTapName()}/${this.deps.product}`;
+    const way =
+      plainCask && major === '5'
+        ? ` While 5.x is held, 5.x comes from its own cask: brew uninstall --cask ${this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@${major} && ${this.deps.clientName} daemon restart`
+        : '';
+    throw new DaemonUpdateRefusedError(
+      `${source} holds ${offered}, which is older than ${running ? `the ${current} that runs` : `the ${target} asked for`}. Nothing was changed.${way}`,
+    );
+  }
+
   /** Resolve the exact manager source before any prompts or host installation. */
   async #prepareManager(intent: UpdateIntent, options: DaemonUpdateOptions): Promise<UpdateIntent> {
     const { method } = intent;
@@ -335,6 +363,7 @@ export class DaemonUpdater {
       throw new DaemonUpdateRefusedError(
         this.#managerRefusal(method, intent.current, intent.target, 'could not parse the package source version'),
       );
+    this.#guardOlder(intent, artifact.version, options);
     this.#guardTarget({ ...intent, target: artifact.version }, options);
     return { ...intent, artifact, target: options.to === undefined ? artifact.version : intent.target };
   }
@@ -422,11 +451,11 @@ export class DaemonUpdater {
   #managerRefusal(method: InstallMethod, current: string, target: string, reason: string): string {
     const major = current.split('.')[0];
     const safeTarget = isNewerMajorVersion(current, target) ? current : target;
-    // Only v4 has a pinned cask (`${product}@4`); a later major has none, so Homebrew names no way back.
+    // Only v4 and v5 have a pinned cask (`${product}@4`, `${product}@5`); a later major has none, so Homebrew names no way back.
     const route =
       method.kind === 'homebrew'
-        ? major === '4'
-          ? `brew install --cask ${releaseTapName()}/${this.deps.product}@4`
+        ? major === '4' || major === '5'
+          ? `brew install --cask ${releaseTapName()}/${this.deps.product}@${major}`
           : undefined
         : `nix profile install github:${RELEASE_SLUG}/v${safeTarget}`;
     const stays = reason.includes(`Your daemon stays on ${current}.`) ? '' : ` Your daemon stays on ${current}.`;
@@ -643,13 +672,14 @@ export class DaemonUpdater {
   #guardInstalled(intent: UpdateIntent, path: string, options: DaemonUpdateOptions): string | undefined {
     const installed = this.deps.lifecycle.versionOf(path);
     if (installed !== undefined && options.major !== true && isNewerMajorVersion(intent.current, installed)) {
-      // Only v4 has a pinned cask (`${product}@4`); for a later major Homebrew keeps no way back, so name the release.
-      const pinned = intent.current.split('.')[0] === '4';
+      // Only v4 and v5 have a pinned cask (`${product}@4`, `${product}@5`); for a later major Homebrew keeps no way back, so name the release.
+      const currentMajor = intent.current.split('.')[0] ?? '';
+      const pinned = currentMajor === '4' || currentMajor === '5';
       const recovery =
         intent.method.kind === 'homebrew'
           ? pinned
-            ? `brew uninstall --cask ${this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@4 && ${this.deps.clientName} daemon restart`
-            : `brew uninstall --cask ${this.deps.product}, then install ${intent.current} again from https://github.com/${RELEASE_SLUG}/releases/tag/v${intent.current} and run ${this.deps.clientName} daemon restart`
+            ? `brew uninstall --cask ${intent.method.cask.split('/').pop() ?? this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@${currentMajor} && ${this.deps.clientName} daemon restart`
+            : `brew uninstall --cask ${intent.method.cask.split('/').pop()}, then install ${intent.current} again from https://github.com/${RELEASE_SLUG}/releases/tag/v${intent.current} and run ${this.deps.clientName} daemon restart`
           : intent.method.kind === 'nix-profile' || intent.method.kind === 'nix-shell'
             ? 'nix profile rollback'
             : 'restore the previous binaries';

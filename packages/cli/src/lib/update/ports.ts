@@ -23,9 +23,10 @@ export type LatestReleaseAnswer =
 /** Asking the release source what the latest version is. Never throws. */
 export interface ILatestReleasePort {
   /**
-   * The latest release. A pre-release `current` (a test build) is answered from the release list in its own major,
-   * pre-releases included, because `releases/latest` never names one and would name v4; any other `current` (or none)
-   * reads the stable `releases/latest`.
+   * The latest release. With a `current` the release LIST is read, because while a 5.x is held `releases/latest` names
+   * 4.x: a test build gets the newest release of its own major, pre-releases included; a stable build gets the newest
+   * stable release of its own major, or a later major's when its own has nothing newer (told, never installed unasked).
+   * With no `current` GitHub's own `releases/latest` answers.
    */
   latest(current?: string): Promise<LatestReleaseAnswer>;
   /** The newest stable tag, which a source-built install gets before the release is published. */
