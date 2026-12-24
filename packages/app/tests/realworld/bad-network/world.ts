@@ -93,7 +93,7 @@ export interface World {
    */
   pairTarget(): Promise<{ readonly url: string; readonly fragment: string; readonly code: string }>;
   /** A fresh phone-shaped context. */
-  phone(): Promise<{ readonly context: BrowserContext; readonly page: Page }>;
+  phone(options?: { readonly hosted?: boolean }): Promise<{ readonly context: BrowserContext; readonly page: Page }>;
   adminCall(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }>;
   stop(): Promise<void>;
 }
@@ -125,6 +125,8 @@ export const startWorld = async (options: {
   readonly relay?: boolean;
   /** A compiled `fyd` to run as a process instead of the in-process daemon (the speech host needs one). */
   readonly daemonBinary?: string;
+  /** scratch: more files/records planted into the home before the daemon's boot */
+  readonly extraSeed?: (home: string) => Promise<void>;
 }): Promise<World> => {
   const relay = options.relay === true ? startLocalRelay() : undefined;
   const built = await buildSite(relay?.origin);
@@ -144,6 +146,7 @@ export const startWorld = async (options: {
         );
       }
       await plantFerrets(home);
+      if (options.extraSeed !== undefined) await options.extraSeed(home);
       if (harness !== undefined) await plantTalk(home);
       // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
       if (options.voiceModels !== undefined)
@@ -319,9 +322,18 @@ export const startWorld = async (options: {
           code: pair.code,
         };
       },
-      phone: async () => {
-        const context = await browser.newContext({ ...PHONE, serviceWorkers: 'allow' });
+      phone: async (opts?: { readonly hosted?: boolean }) => {
+        const context = await browser.newContext({ ...PHONE, serviceWorkers: opts?.hosted === true ? 'block' : 'allow' });
         contexts.push(context);
+        if (opts?.hosted === true) {
+          await context.route('https://ferretry.pages.dev/**', async route => {
+            const u = new URL(route.request().url());
+            const r = await fetch(`${siteOrigin}${u.pathname}${u.search}`, { headers: { 'accept-encoding': 'identity' } });
+            const headers: Record<string, string> = {};
+            r.headers.forEach((v, k) => { if (!['content-encoding', 'content-length'].includes(k)) headers[k] = v; });
+            await route.fulfill({ status: r.status, headers, body: Buffer.from(await r.arrayBuffer()) });
+          });
+        }
         return { context, page: await context.newPage() };
       },
       stop: async () => {
