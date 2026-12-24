@@ -10727,7 +10727,7 @@ async function s100(rig: Rig, w: World): Promise<void> {
         writeFileSync(
           join(PROJECT, '.claude', 'settings.json'),
           JSON.stringify({
-            permissions: { ask: ['Bash(echo *)', 'WebFetch', 'Write', 'mcp__demo__ping'] },
+            permissions: { ask: ['Bash(echo *)', 'WebFetch', 'Write', 'Edit', 'NotebookEdit', 'mcp__demo__ping'] },
             enableAllProjectMcpServers: true,
           }),
         );
@@ -10839,6 +10839,13 @@ async function s100(rig: Rig, w: World): Promise<void> {
           tool: 'Edit ## {"file_path":"PROJECT/permit-edit.txt","old_string":"hello","new_string":"howdy"}',
         },
         {
+          key: 'notebook',
+          command: '',
+          reason: '',
+          answer: 'allow',
+          tool: 'NotebookEdit ## {"notebook_path":"PROJECT/permit-nb.ipynb","cell_id":"c1","new_source":"print(2)","edit_mode":"replace"}',
+        },
+        {
           key: 'overwrite',
           command: '',
           reason: '',
@@ -10911,6 +10918,17 @@ async function s100(rig: Rig, w: World): Promise<void> {
           const tag = `${String(cols)}x${String(rows)}-${c.key}`;
           writeFileSync(join(PROJECT, 'permit-edit.txt'), 'hello world\n');
           writeFileSync(join(PROJECT, 'permit-over.txt'), 'old\n');
+          writeFileSync(
+            join(PROJECT, 'permit-nb.ipynb'),
+            JSON.stringify({
+              cells: [
+                { cell_type: 'code', id: 'c1', metadata: {}, source: ['print(1)'], outputs: [], execution_count: null },
+              ],
+              metadata: {},
+              nbformat: 4,
+              nbformat_minor: 5,
+            }),
+          );
           const before = marked().length;
           await rig.sayAs(
             m,
