@@ -1555,9 +1555,10 @@ rule, checked at one place in the browser's router:
 
 - **The first session that gets in after an absence** — whenever it was dialled — is the page's winner and starts a new
   era.
-- **What a walk says** about a carrier or the machine (the choice, the winner, an outage, "no daemon here") **counts only
-  if its leg was dialled in the era that runs.** An older walk keeps its own session and its own error, and changes
-  nothing else. An accepted session never replaces a winner that is alive.
+- **What a walk says** about a carrier or the machine (the choice, the winner, an outage, "no daemon here", "another
+  machine") **counts only as far as it was dialled in the era that runs**, failure by failure; and that the machine is away,
+  or another one, is told only by what was heard since the newest session got in. An older walk keeps its own session and
+  its own error, and changes nothing else. An accepted session never replaces a winner that is alive.
 - **At that moment every other walk that is not in takes the winner as its next step**, whatever it waits for. Legs that
   have heard nothing are closed; one that has heard a word goes on, and takes that way only if it fails. Nothing accepted
   or sent is ever interrupted.
@@ -1565,7 +1566,9 @@ rule, checked at one place in the browser's router:
 
 Meanwhile only the relay's dials are scarce (it admits a fixed number a minute for a machine). So while a machine that
 has a tunnel is away, the tunnel alone is also tried every 3 seconds for the first two minutes. That costs the relay
-nothing, and a try that finds nobody is neither a retry nor a failure anybody is shown.
+nothing, and a try that finds nobody is neither a retry nor a failure anybody is shown. A tunnel that opens does cost
+the machine one of the unproved arrivals it takes a minute from one address, so tries never overlap, and one that opened
+and proved nothing is the last of its absence.
 
 Direct before relay is the protocol's rule. **Within a kind, the daemon's order is the operator's
 preference**, which is the right authority, and a client that re-sorted it would be substituting its

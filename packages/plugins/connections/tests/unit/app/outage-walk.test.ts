@@ -4,13 +4,15 @@
  * refused for a reason of its own, or gets in.
  */
 import { describe, expect, test } from 'bun:test';
-import type { PairedDaemon } from '@ferretry/app';
+import { DAEMON_REPLACED_CLOSE_CODE, RELAY_CLOSE_CODES, type PairedDaemon } from '@ferretry/app';
 import { jsonResponse } from '@ferretry/kernel/contract';
 import { RELAY_SESSION_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
 import { STREAM_LEADS_AFTER_MS, TURN_KEPT_MS, TURN_LASTS_MS } from '../../../app/carriers/outage-gate.ts';
 import { raceHeadStartMs } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { DaemonConnectionHealth, reconnectDelayMs } from '../../../app/lib/connection-health.ts';
+import { PLACE_HELD_MS, REFUSED_REDIAL_MS, REFUSED_REDIALS_MAX } from '../../../app/carriers/proving-places.ts';
+import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
 import { DIRECT_ACCEPT_CAP_MS } from '../../../app/lib/keepalive-timing.ts';
 import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
@@ -40,6 +42,7 @@ async function away(
   const absent: ScriptedHost = { kind: 'absent', code: 4404 };
   const hosts: Record<string, ScriptedHost> = { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: absent };
   const dialled: string[] = [];
+  const sockets: BrowserSocket[] = [];
   /** What each dial of a host meets, where one fate for all is not enough. */
   const scripts: Record<string, () => ScriptedHost> = {};
   /** What the page counts: the drops it books, and the carriers its live figures name. */
@@ -55,7 +58,9 @@ async function away(
       dialled.push(host);
       const next = scripts[host]?.();
       if (next !== undefined) hosts[host] = next;
-      return network.openSocket(url);
+      const socket = network.openSocket(url);
+      sockets.push(socket);
+      return socket;
     },
     (_fx, _network, timers) => {
       const health = new DaemonConnectionHealth(
@@ -127,6 +132,7 @@ async function away(
     r,
     hosts,
     dialled,
+    sockets,
     answers: (host: string, script: () => ScriptedHost) => {
       scripts[host] = script;
     },
@@ -400,6 +406,8 @@ describe('while the machine is away', () => {
     await w.passes(raceHeadStartMs(undefined));
     expect(w.dialled.filter(host => host !== DIRECT_HOST)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST, RELAY_HOST]);
     expect(streams.map(stream => stream.seen)).toEqual([[], [], [], []]);
+    // Sockets that do not even open keep a place on the tunnel no longer than this.
+    await w.passes(PLACE_HELD_MS);
 
     w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
     await w.passes(TURN_LASTS_MS);
@@ -473,6 +481,106 @@ describe('while the machine is away', () => {
       expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
       w.r.fx.layer.close();
     });
+
+  test('what an old race heard from a machine that is not ours never says so after the real one is back', async () => {
+    const w = await away({
+      preference: 'default',
+      unknown: true,
+      carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }],
+    });
+    w.hosts[TUNNEL_HOST] = { kind: 'absent', code: 4404 };
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    const old = w.stream('/v1/events');
+    await settle();
+    expect(w.dialled).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    w.health.outage(w.r.fx.daemonId, { failures: [], daemonAbsent: false, relaysNeverOpened: false });
+    // The loop's read gets in over the tunnel; whatever the old one dials after that finds nothing at all.
+    let got = 0;
+    w.answers(TUNNEL_HOST, () => {
+      got += 1;
+      return got === 1 ? { kind: 'carries', carrier: 'tunnel' } : { kind: 'dead' };
+    });
+    w.answers(RELAY_HOST, () => ({ kind: 'dead' }));
+    await w.passes(FIRST_RETRY_MS);
+    // A refusal beside a session that is open there is asked again a few times.
+    for (let redial = 0; redial < REFUSED_REDIALS_MAX; redial += 1)
+      await w.passes(Math.round((REFUSED_REDIAL_MS / 2) * 1.6));
+
+    expect(got).toBeGreaterThan(1);
+    expect(old.seen).toHaveLength(1);
+    expect(old.seen).not.toEqual([`closed ${String(DAEMON_REPLACED_CLOSE_CODE)}`]);
+    expect(w.health.state(w.r.fx.daemonId).kind).not.toBe('unknown');
+    w.r.fx.layer.close();
+  });
+
+  for (const [says, preference, kind, code] of [
+    ['another machine answer', 'auto', 'direct', DAEMON_REPLACED_CLOSE_CODE],
+    ['that nobody holds the machine', 'relay', 'relay', RELAY_CLOSE_CODES.daemonAbsent],
+  ] as const)
+    test(`a walk that heard ${says} on its first ${kind} address says so no more once another session got in`, async () => {
+      const w = await away({
+        preference,
+        unknown: true,
+        read: false,
+        carriers: [
+          { kind, url: `${kind === 'direct' ? 'https' : 'wss'}://first.example` },
+          { kind, url: `${kind === 'direct' ? 'https' : 'wss'}://second.example` },
+        ],
+      });
+      w.hosts['first.example'] = { kind: 'absent', code: 4404 };
+      w.hosts['second.example'] = { kind: 'silent' };
+      const old = w.stream('/v1/events');
+      await settle();
+      expect(w.dialled.filter(host => host.endsWith('.example'))).toEqual(['first.example', 'second.example']);
+      const second = w.sockets.at(-1);
+      // Longer than a relay's "no daemon" is believed.
+      w.pass(1_000);
+      w.hosts['first.example'] = { kind: 'carries', carrier: kind };
+      const other = w.stream('/v1/bus');
+      await settle();
+      expect(other.seen).toEqual(['open']);
+      second?.close(1006, '');
+      await settle();
+
+      expect(old.seen).toHaveLength(1);
+      expect(old.seen).not.toEqual([`closed ${String(code)}`]);
+      const state = w.health.state(w.r.fx.daemonId);
+      // A machine taken for another one is `unknown` to the connection model.
+      expect(state.kind).not.toBe('unknown');
+      expect(state.kind === 'reconnecting' ? state.cause : undefined).not.toBe('daemon-unreachable');
+      w.r.fx.layer.close();
+    });
+
+  test('a request lost with its session does not make the page reconnect while another of its sessions is alive', async () => {
+    const w = await away({ unknown: true, read: false });
+    back(w);
+    w.r.fx.route = async request => {
+      if (request.method === 'POST') await new Promise(() => undefined);
+      return jsonResponse({});
+    };
+    expect(await w.ask()).toBe('200');
+    const chat = w.stream('/v1/events');
+    await settle();
+    expect(chat.seen).toEqual(['open']);
+    const pressed = w.ask('POST');
+    await settle();
+    w.sockets[0]?.close(1006, '');
+    await settle();
+
+    expect(await pressed).not.toBe('200');
+    expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
+    expect(w.r.router.choice(w.r.fx.daemonId)?.ok).toBe(true);
+    expect(chat.seen).toEqual(['open']);
+    // Alone it is what tells the page.
+    w.sockets[1]?.close(1006, '');
+    await settle();
+    const alone = w.ask('POST');
+    await settle();
+    w.sockets[2]?.close(1006, '');
+    expect(await alone).not.toBe('200');
+    expect(w.health.state(w.r.fx.daemonId).kind).toBe('reconnecting');
+    w.r.fx.layer.close();
+  });
 
   test('a press that shares a hanging read goes through as soon as another session gets in', async () => {
     const w = await away();

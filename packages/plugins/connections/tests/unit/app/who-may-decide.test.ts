@@ -19,7 +19,7 @@ const RELAY = { kind: 'relay', url: 'wss://relay.example' };
 const TUNNEL = { kind: 'tunnel', url: 'https://k3x9.tunnels.example.com' };
 type Kind = 'relay' | 'tunnel';
 const KINDS: Record<string, Kind> = { 'relay.example': 'relay', 'k3x9.tunnels.example.com': 'tunnel' };
-type Fate = 'answers' | 'refused' | 'busy' | 'silent' | 'late' | 'hangs' | 'slow';
+type Fate = 'answers' | 'refused' | 'stranger' | 'busy' | 'silent' | 'late' | 'hangs' | 'slow';
 
 /** Once one carrier answers, the longest until every walk that is not on a bad socket of its own is in. */
 const ALL_IN_MS = 50_000;
@@ -33,7 +33,8 @@ interface Socket {
   heard: boolean;
   /** The daemon's first sealed record arrived, and then: the page took the session. */
   sealed: boolean;
-  in: boolean;
+  /** The how manyeth session of the page it is; 0 until then. */
+  in: number;
   /** Nothing is held back: what the daemon says arrives. */
   flows: boolean;
   over: boolean;
@@ -72,7 +73,7 @@ async function live(seed: number): Promise<void> {
   };
   /** A handshake is under way: it takes no time on this clock. */
   const busy = (): boolean =>
-    sockets.some(socket => socket.heard && !socket.in && !socket.over && (socket.sealed || socket.flows));
+    sockets.some(socket => socket.heard && socket.in === 0 && !socket.over && (socket.sealed || socket.flows));
   const settle = async (): Promise<void> => {
     for (let quiet = 0, seen = stirred, waited = 0; quiet < 6 || (busy() && waited < 500); quiet += 1, waited += 1) {
       await new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -103,13 +104,15 @@ async function live(seed: number): Promise<void> {
           ? kind === 'relay'
             ? { kind: 'absent', code: 4404 }
             : { kind: 'dead' }
-          : fate === 'busy'
-            ? { kind: 'absent', code: 4429, reason: 'full' }
-            : fate === 'silent'
-              ? { kind: 'silent' }
-              : fate === 'hangs'
-                ? { kind: 'impostor', answer: () => new Promise(() => undefined) }
-                : { kind: 'carries', carrier: kind, ...(fate === 'late' ? { when: later() } : {}) };
+          : fate === 'stranger'
+            ? { kind: 'absent', code: 4404 }
+            : fate === 'busy'
+              ? { kind: 'absent', code: 4429, reason: 'full' }
+              : fate === 'silent'
+                ? { kind: 'silent' }
+                : fate === 'hangs'
+                  ? { kind: 'impostor', answer: () => new Promise(() => undefined) }
+                  : { kind: 'carries', carrier: kind, ...(fate === 'late' ? { when: later() } : {}) };
       const inner = network.openSocket(url);
       const socket: Socket = {
         kind,
@@ -117,7 +120,7 @@ async function live(seed: number): Promise<void> {
         fate,
         heard: false,
         sealed: false,
-        in: false,
+        in: 0,
         flows: fate === 'answers' || fate === 'late',
         over: false,
         until: 0,
@@ -134,11 +137,11 @@ async function live(seed: number): Promise<void> {
         send: data => {
           stirred += 1;
           if (data !== HEARTBEAT_REQUEST) inner.send(data);
-          else if (socket.in) queueMicrotask(() => outer.onmessage?.({ data: HEARTBEAT_RESPONSE } as never));
+          else if (socket.in > 0) queueMicrotask(() => outer.onmessage?.({ data: HEARTBEAT_RESPONSE } as never));
         },
         close: (code, reason) => {
           if (!socket.over) story.push(`${String(now)} ${kind} of ${String(socket.at)} closed here: ${reason ?? ''}`);
-          if (!socket.over && !socket.in && reason !== 'another carrier answered first') failed(socket);
+          if (!socket.over && socket.in === 0 && reason !== 'another carrier answered first') failed(socket);
           ended(socket);
           socket.over = true;
           inner.close(code, reason);
@@ -167,7 +170,7 @@ async function live(seed: number): Promise<void> {
       };
       inner.onclose = event => {
         stirred += 1;
-        if (!socket.over && !socket.in) failed(socket);
+        if (!socket.over && socket.in === 0) failed(socket);
         ended(socket);
         socket.over = true;
         outer.onclose?.(event);
@@ -211,7 +214,7 @@ async function live(seed: number): Promise<void> {
   const id = r.fx.daemonId;
 
   // ---- what the page may say, told from the sockets alone
-  const alive = (): Socket[] => sockets.filter(socket => socket.in && !socket.over);
+  const alive = (): Socket[] => sockets.filter(socket => socket.in > 0 && !socket.over);
   /** The connection model says the machine is away: over at once when a session that was alive all the time answers. */
   let absent = false;
   health.subscribe(id, () => {
@@ -221,46 +224,66 @@ async function live(seed: number): Promise<void> {
         absent = health.state(id).kind === 'reconnecting';
       });
   });
-  /**
-   * The carriers that let a session in since the last absence, and whether the page may have another opinion: a socket
-   * dialled since then failed, a request was lost, or there was no absence (a page whose machine is there has no such rule).
-   */
-  let proved = new Set<Kind>();
+  /** An absence has ended on this page and none is running: its rule holds from there on (a page with none has no such rule). */
+  let ruled = false;
+  /** How many sockets there were when it ended: the ones from there on are dialled in the era that runs. */
   let since = 0;
+  /**
+   * What the page may say by the evidence of the running era alone, until the next session gets in: a dial of it failed on
+   * the carrier the page names, or on any; somebody else answered at the tunnel; the relay said it holds no daemon.
+   */
+  const may = { drop: false, reconnect: false, replaced: false, absent: false };
+  /** Its last session closed and no request was lost: the page names that carrier until the next session is in. */
+  let emptied: Kind | undefined;
   let justOver = false;
-  let doubt = true;
   let named: Kind | undefined;
+  let accepted = 0;
   let asking = 0;
   let streams: { open: boolean; asked: boolean }[] = [];
   function entered(socket: Socket): void {
     story.push(`${String(now)} ${socket.kind} of ${String(socket.at)} is in`);
     if (absent) {
-      proved = new Set(alive().map(one => one.kind));
       since = sockets.length;
       justOver = true;
-      doubt = false;
-      named = undefined;
+      ruled = true;
     }
     absent = false;
-    socket.in = true;
-    proved.add(socket.kind);
+    Object.assign(may, { drop: false, reconnect: false, replaced: false, absent: false });
+    named = undefined;
+    emptied = undefined;
+    accepted += 1;
+    socket.in = accepted;
   }
   function taken(): void {
     stirred += 1;
-    const socket = sockets.find(one => one.sealed && !one.in && !one.over);
+    const socket = sockets.find(one => one.sealed && one.in === 0 && !one.over);
     if (socket !== undefined) entered(socket);
   }
-  /** A request was lost with a session: the page may forget the carrier it was on. */
   function ended(socket: Socket): void {
-    if (!socket.over) socket.until = now;
-    if (socket.in && !socket.over && asking > 0) doubt = true;
+    if (socket.over) return;
+    socket.until = now;
+    if (socket.in > 0 && !alive().some(other => other !== socket && other.kind === socket.kind)) emptied = socket.kind;
+    // A request was lost with it: the page may forget the carrier it was on, unless a later session proves that carrier.
+    if (socket.in > 0 && asking > 0 && !alive().some(other => other.kind === socket.kind && other.in > socket.in))
+      may.drop = true;
   }
   function failed(socket: Socket): void {
-    if (sockets.indexOf(socket) >= since) doubt = true;
+    if (sockets.indexOf(socket) < since) return;
+    if (socket.kind === named || named === undefined) may.drop = true;
+    may.reconnect = true;
+    if (socket.fate === 'stranger') may.replaced = true;
+    if (socket.fate === 'refused' && socket.kind === 'relay') may.absent = true;
   }
-  /** Walks with a socket of their own that is not in: they keep its deadline, and ask again a second after it. */
+  /** Walks with a socket of their own that is not in: they keep its deadline. A full link's, or a busy tunnel's, dials it again. */
   const stuck = (): number =>
-    sockets.filter(socket => !socket.in && (!socket.over || socket.until > now - 2_000)).length;
+    sockets.filter(
+      socket =>
+        socket.in === 0 &&
+        (!socket.over || (socket.until > now - 4_000 && (socket.fate === 'busy' || socket.fate === 'refused'))),
+    ).length;
+  /** Two sessions are proving themselves on the tunnel: a third waits for a place there (`proving-places.ts`). */
+  const noPlace = (): boolean =>
+    sockets.filter(socket => socket.kind === 'tunnel' && socket.in === 0 && !socket.over).length >= 2;
   const outside = (): number => streams.filter(stream => stream.asked && !stream.open).length + (asking > 0 ? 1 : 0);
   const check = (): void => {
     const living = new Set(alive().map(socket => socket.kind));
@@ -270,18 +293,31 @@ async function live(seed: number): Promise<void> {
         story,
         `${String(now)}: ${String(unheard.length)} silent sockets of the absence before are still open`,
       );
-    if (living.size === 0 || doubt) {
+    if (living.size === 0 || !ruled) {
       named = undefined;
       return;
     }
     const choice = r.router.choice(id);
     const says = choice?.ok === true ? (choice.method.kind as Kind) : undefined;
-    const right =
-      says !== undefined && proved.has(says) && (named === undefined || !living.has(named) || says === named);
-    if (!right || health.state(id).kind !== 'connected')
+    const state = health.state(id);
+    const wrong =
+      says !== undefined && !living.has(says) && says !== emptied && !may.drop
+        ? 'names a carrier nobody is on'
+        : says === undefined && !may.drop
+          ? 'names no carrier'
+          : named !== undefined && living.has(named) && says !== named && !may.drop
+            ? `left ${named}, which is alive`
+            : state.kind === 'reconnecting' && !may.reconnect
+              ? 'is reconnecting'
+              : state.kind === 'reconnecting' && state.cause === 'daemon-unreachable' && !may.absent
+                ? 'says the machine is away'
+                : state.kind === 'unknown' && !may.replaced
+                  ? 'takes the machine for another one'
+                  : undefined;
+    if (wrong !== undefined)
       throw told(
         story,
-        `${String(now)} the page says ${says ?? 'no carrier'} (${health.state(id).kind}); it was ${named ?? 'none'}, alive ${[...living].join(' ')}`,
+        `${String(now)} the page ${wrong}: ${says ?? 'none'}, ${state.kind}; alive ${[...living].join(' ')}`,
       );
     named = says;
   };
@@ -338,7 +374,7 @@ async function live(seed: number): Promise<void> {
       // Nobody waits for a walk of the absence: at this moment who is not in has a socket of its own.
       for (let waited = 0; outside() > stuck() && waited < 500; waited += 1)
         await new Promise<void>(resolve => setTimeout(resolve, 0));
-      if (outside() > stuck())
+      if (outside() > stuck() && !noPlace())
         throw told(story, `${String(now)}: it is over, and ${String(outside() - stuck())} are still waiting`);
     }
     now = at;
@@ -346,11 +382,16 @@ async function live(seed: number): Promise<void> {
   const goes = (): void => {
     fates = {
       relay: pick<readonly Fate[]>([['refused'], ['silent'], ['refused', 'silent', 'busy', 'hangs', 'late', 'slow']]),
-      tunnel: pick<readonly Fate[]>([['refused'], ['silent'], ['refused', 'silent', 'busy', 'hangs', 'late', 'slow']]),
+      tunnel: pick<readonly Fate[]>([
+        ['refused'],
+        ['silent'],
+        ['stranger'],
+        ['stranger', 'silent', 'hangs', 'late'],
+        ['refused', 'silent', 'busy', 'hangs', 'late', 'slow'],
+      ]),
     };
     story.push(`${String(now)} the machine goes: relay ${fates.relay.join()}, tunnel ${fates.tunnel.join()}`);
     for (const socket of alive()) if (random() < 0.9) socket.drop();
-    doubt = true;
     ask('GET');
   };
   const back = (): void => {
@@ -377,7 +418,6 @@ async function live(seed: number): Promise<void> {
       const one = pick(alive());
       if (one === undefined) return;
       story.push(`${String(now)} the ${one.kind} of ${String(one.at)} drops`);
-      if (asking > 0) doubt = true;
       one.drop();
     },
     () => {
@@ -386,7 +426,7 @@ async function live(seed: number): Promise<void> {
       r.router.clearDaemon(id);
       health.clearDaemon(id);
       absent = false;
-      doubt = true;
+      ruled = false;
     },
   ];
   for (let absence = 0; absence < 2; absence += 1) {
@@ -407,7 +447,8 @@ async function live(seed: number): Promise<void> {
   // ---- the machine is there: everybody is in
   const returned = now;
   await until(returned + ALL_IN_MS);
-  if (outside() > stuck())
+  // A page that did not notice waits for the race that runs, as it always did.
+  if (ruled && outside() > stuck() && !noPlace())
     throw told(story, `${String(now)}: ${String(outside())} are out, ${String(stuck())} are stuck`);
   await until(returned + LAST_IN_MS);
   if (outside() > 0 || streams.some(stream => !stream.open))

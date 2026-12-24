@@ -148,6 +148,21 @@ describe('a machine with a tunnel is away', () => {
     w.r.fx.layer.close();
   });
 
+  for (const [says, host] of [
+    ['opens and says nothing', { kind: 'opens' }],
+    ['says a first word and hangs', { kind: 'impostor', answer: () => new Promise<never>(() => undefined) }],
+  ] as const)
+    test(`a tunnel that ${says} costs the machine one arrival beside the retries, not one every three seconds`, async () => {
+      const w = await away();
+      w.hosts[TUNNEL_HOST] = host;
+      await w.until(TUNNEL_TRIES_MS);
+      // Every retry dials both, the relay a moment later; the one more is the look that opened.
+      const retried = w.dialsTo(TUNNEL_HOST).length - 1;
+      expect(retried).toBeGreaterThan(5);
+      expect(retried).toBeLessThanOrEqual(w.dialsTo(RELAY_HOST).length + 1);
+      w.r.fx.layer.close();
+    });
+
   test('without a tunnel, or with “Relay only” chosen, nothing is tried in between', async () => {
     for (const options of [{ carriers: [RELAY] }, { chosen: 'relay' as const }]) {
       const w = await away(options);

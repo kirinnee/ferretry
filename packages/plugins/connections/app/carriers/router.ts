@@ -50,6 +50,7 @@ import { keptTunnel, type TunnelCarrier } from '../lib/tunnel-switch.ts';
 import type { WebRtcDialer } from '../lib/webrtc-carrier.ts';
 import { deferredSocket } from './deferred-socket.ts';
 import { type GateClose, type GateTurn, OutageGate, TUNNEL_TRY_EVERY_MS, type WalkPurpose } from './outage-gate.ts';
+import { ProvingPlaces } from './proving-places.ts';
 import type { CarrierDropLog } from '../lib/carrier-drops.ts';
 import {
   type CarriedChoice,
@@ -546,6 +547,7 @@ export class CarrierRouter {
   readonly #gate: OutageGate | undefined;
   /** Per machine: when each relay last said it holds no daemon for a session URL ({@link ABSENT_BELIEVED_MS}). */
   readonly #absent = new Map<string, Map<string, number>>();
+  readonly #places: ProvingPlaces;
 
   /**
    * The hosted address once the directory answered, only to LABEL a published relay as Ferretry's. The wire names no
@@ -565,6 +567,7 @@ export class CarrierRouter {
   constructor(private readonly deps: CarrierRouterDependencies) {
     this.#dial = createBrowserRelayDial({ openSocket: deps.openSocket, after: deps.after });
     this.#gate = deps.outages === undefined ? undefined : new OutageGate(deps.outages, deps.after, deps.now);
+    this.#places = new ProvingPlaces(deps);
     this.#labelled = deps.hostedRelay().then(
       url => {
         this.#hostedLabel = url;
@@ -725,7 +728,10 @@ export class CarrierRouter {
       plan.entered = true;
       plan.raceable = races;
       if (look.kind === 'leg')
-        yield { kind: 'leg', leg: { ...look.leg, silentMs: TUNNEL_TRY_EVERY_MS, quiet: true as const } };
+        yield {
+          kind: 'leg',
+          leg: { ...look.leg, silentMs: TUNNEL_TRY_EVERY_MS, quiet: opened => plan.turn?.looked(opened) },
+        };
       plan.entered = false;
       said = await plan.turn?.admitted();
     }
@@ -769,15 +775,18 @@ export class CarrierRouter {
     return this.#era.get(daemonId) ?? 0;
   }
 
-  /** Whether what this walk says still counts: nobody ended an absence since its leg was dialled. */
-  #speaks(daemonId: string, plan: WalkPlan): boolean {
-    return plan.era === undefined || plan.era === this.#eraOf(daemonId);
+  /** Whether what was dialled in `era` still counts: no absence has ended since. Nothing dialled is as true as ever. */
+  #speaks(daemonId: string, era: number | undefined): boolean {
+    return era === undefined || era === this.#eraOf(daemonId);
   }
 
-  /** A leg of `plan` is dialled now. */
-  #dialling(daemonId: string, plan: WalkPlan): void {
-    plan.era = this.#eraOf(daemonId);
+  /** A leg of `plan` is dialled now, in the era this answers. */
+  #dialling(daemonId: string, plan: WalkPlan | undefined): number {
+    const era = this.#eraOf(daemonId);
+    if (plan === undefined) return era;
+    plan.era = era;
     if (this.#isAway(daemonId)) this.#away.add(daemonId);
+    return era;
   }
 
   /** An absence is what the connection model calls one: a session that has not noticed yet does not end it. */
@@ -926,12 +935,17 @@ export class CarrierRouter {
 
   /** `plan`: the walk it is dialled for; absent on the carrier-control lane, which decides nothing. */
   #leg(daemon: PairedDaemon, method: ConnectionMethod, plan?: WalkPlan): WalkStep {
+    let era: number | undefined;
+    const dialling = (): void => {
+      era = this.#dialling(daemon.daemon, plan);
+    };
     const dated = (leg: WalkLeg): WalkStep => ({
       kind: 'leg',
       leg: {
         ...leg,
+        era: () => era,
         open: () => {
-          if (plan !== undefined) this.#dialling(daemon.daemon, plan);
+          dialling();
           return leg.open();
         },
       },
@@ -946,7 +960,16 @@ export class CarrierRouter {
     if (url === null) return { kind: 'untried', method, detail: 'this daemon fingerprint cannot address a session' };
     return dated({
       method,
-      open: () => (this.#saidAbsent(daemon.daemon, url) ? knownAbsent() : this.#dial(url)),
+      // The relay counts by daemon, not by address, and refuses in words: only a direct or tunnel address has places.
+      open: () => {
+        if (this.#saidAbsent(daemon.daemon, url)) return knownAbsent();
+        if (method.kind === 'relay') return this.#dial(url);
+        return this.#places.dial(url, () => {
+          // One that waited for its place is dialled now, whatever era it began to wait in.
+          dialling();
+          return this.#dial(url);
+        });
+      },
       // A tunnel is a remote carrier like the relay, not a LAN address: it gets the direct cap, never the 4 s direct floor.
       deadlineMs:
         method.kind === 'relay'
@@ -1271,8 +1294,18 @@ export class CarrierRouter {
   #observer(daemon: PairedDaemon, plan: WalkPlan, decides: boolean, walked: CarrierEntry) {
     const probes: ConnectionProbe[] = [];
     const daemonId = daemon.daemon;
-    /** THE ONE CHECK of {@link CarrierRouter.#era}, before every verdict of a session that is not in. */
-    const speaks = (): boolean => this.#speaks(daemonId, plan);
+    /** THE ONE CHECK of {@link CarrierRouter.#era}: what the page and other walks hear is told from these alone. */
+    const speaks = (era: number | undefined): boolean => this.#speaks(daemonId, era);
+    const met = new Map<ConnectionProbe, LegFailure>();
+    /** How many sessions had got in when a failure was heard. */
+    const heard = new Map<LegFailure, number>();
+    /** And that the machine is away, or not ours, is told only by what was heard since the newest session got in. */
+    const counts = (failure: LegFailure): boolean => speaks(failure.era) && heard.get(failure) === this.#accepted;
+    const told = (by: (failure: LegFailure) => boolean): ConnectionProbe[] =>
+      probes.filter(probe => {
+        const failure = met.get(probe);
+        return failure === undefined || by(failure);
+      });
     let accepted: LiveSession | undefined;
     /** The stopped carrier was the remembered winner: forget it, so this walk and the next start from the top. */
     const forget = (entry: CarrierEntry | undefined, method: ConnectionMethod): void => {
@@ -1318,14 +1351,15 @@ export class CarrierRouter {
       outraced: (method: ConnectionMethod, detail: string) =>
         probes.push({ method, reachable: false, detail, outraced: true }),
       failed: (failure: LegFailure) => {
-        if (speaks()) stopped(failure);
-        probes.push(
-          carrierProbe(failure.method, {
-            kind: 'transport-failure',
-            detail: legDetail(failure),
-            ...(failure.opened ? { connected: true as const } : {}),
-          }),
-        );
+        if (speaks(failure.era)) stopped(failure);
+        const probe = carrierProbe(failure.method, {
+          kind: 'transport-failure',
+          detail: legDetail(failure),
+          ...(failure.opened ? { connected: true as const } : {}),
+        });
+        met.set(probe, failure);
+        heard.set(failure, this.#accepted);
+        probes.push(probe);
         if (failure.code === RELAY_CLOSE_CODES.rendezvousBusy) full(failure.code);
       },
       committed: (method: ConnectionMethod) => {
@@ -1337,7 +1371,9 @@ export class CarrierRouter {
           plan.leads?.settle();
           return undefined;
         }
-        const speaking = speaks();
+        const speaking = speaks(plan.era);
+        // Before a new era begins: what failed in the absence that ends now is why this session is on its carrier.
+        const passed = told(failure => speaks(failure.era));
         const wasAway = this.#isAway(daemonId);
         this.deps.health?.answered(daemonId);
         this.deps.drops?.reconnected(daemonId);
@@ -1371,7 +1407,7 @@ export class CarrierRouter {
         const noRelayOffered = plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true;
         const standsIn = plan.fallsBackToPairedDirect && method.kind === 'direct' && !noRelayOffered;
         const line = plan.relayUndetermined === true ? RELAY_UNDETERMINED_LINE : RELAY_FALLBACK_LINE;
-        const answered = choiceFor([...probes, carrierProbe(method, { kind: 'answered', status: 101 })], plan);
+        const answered = choiceFor([...passed, carrierProbe(method, { kind: 'answered', status: 101 })], plan);
         // The first race on the page decides, and every later walk shows what it decided (the walks waiting on it go on).
         const chosen =
           plan.raceable === true && answered.ok && racesAgainstTheRelay(method)
@@ -1402,7 +1438,8 @@ export class CarrierRouter {
             this.#announce();
           }
         }
-        if (endsAbsence) this.#newEra(daemon, this.#sticky.get(daemonId)?.method ?? method);
+        if (endsAbsence)
+          this.#newEra(daemon, this.#sticky.get(daemonId)?.method ?? (entry.choice?.ok ? entry.choice.method : method));
         // Otherwise a relay session came up while another lane still sends direct: the disclosure stays until that
         // lane (or stream) ends, because the connection is not fully back on the relay.
         return () => this.#sessionEnded(daemonId, walked.generation, entry.live, session);
@@ -1426,41 +1463,49 @@ export class CarrierRouter {
         // It dialled nothing: the walk it waited on already said what was tried and why it failed.
         if (plan.waitedOut !== undefined) return plan.waitedOut;
         plan.leads?.settle();
+        const now = failures.filter(counts);
         if (!decides) {
-          if (replacedProof(failures)) return REPLACED_CLOSE;
+          if (replacedProof(now)) return REPLACED_CLOSE;
           if (failures.length === 0) return { code: RELAY_CLOSE_CODES.daemonAbsent, reason: CONTROL_UNREACHABLE };
           const last = failures[failures.length - 1] as LegFailure;
           return { code: last.code, reason: last.reason };
         }
-        const chosen = choiceFor(probes, plan);
+        // Its own end names all it met, of whatever era.
+        const own = {
+          code: failures.at(-1)?.code ?? RELAY_CLOSE_CODES.daemonAbsent,
+          reason: choiceFor(probes, plan).reason,
+        };
         const entry = this.#current(daemonId, walked);
-        if (entry === undefined || !speaks())
-          return { code: failures.at(-1)?.code ?? RELAY_CLOSE_CODES.daemonAbsent, reason: chosen.reason };
+        if (entry === undefined || (failures.length > 0 && now.length === 0)) return own;
+        const chosen = choiceFor(told(counts), plan);
         if (entry.choice?.ok !== true) {
-          entry.choice = choiceFor(probes, plan);
+          entry.choice = chosen;
           // Nothing carried at all, the paired direct address included: no carrier is standing in for the relay.
           entry.fellBack = [...entry.live].some(live => live.standsIn);
           this.#announce();
         }
         // Nothing carried: an outage even when no leg was dialled (a choice that leaves the walk no carrier, such as
         // "Tunnel only" with no tunnel known) — that device is cut off, and the way out must be offered.
-        this.deps.health?.outage(daemonId, carrierOutage(failures));
-        if (replacedProof(failures)) return REPLACED_CLOSE;
-        const last = failures[failures.length - 1];
-        const close = { code: last?.code ?? RELAY_CLOSE_CODES.daemonAbsent, reason: chosen.reason };
-        plan.turn?.failed(close);
-        return close;
+        this.deps.health?.outage(daemonId, carrierOutage(now));
+        if (replacedProof(now)) return REPLACED_CLOSE;
+        plan.turn?.failed({ code: now.at(-1)?.code ?? RELAY_CLOSE_CODES.daemonAbsent, reason: chosen.reason });
+        return own;
       },
       // A request was lost with the carrier under an accepted session: it stopped carrying, so the winner it was is
       // forgotten and the change announced (today's request path). An idle drop never reaches here.
       lost: (method: ConnectionMethod) => {
         const entry = this.#holding(daemonId, walked.generation);
+        const others = [...(entry?.live ?? [])].filter(other => other !== accepted);
         // A session accepted after this one, and alive on the same carrier, proves that carrier.
-        const proven = [...(entry?.live ?? [])].some(
+        const proven = others.some(
           other => other.order > (accepted?.order ?? 0) && other.choice.ok && sameCarrier(other.choice.method, method),
         );
         if (!proven) forget(entry, method);
-        if (entry !== undefined && decides)
+        if (entry === undefined || !decides) return;
+        // The machine is there for the page's other sessions. They are asked for a sign of life now, for if it is not, they
+        // would notice only at their next ping.
+        if (others.length > 0) entry.generation.checkLiveness();
+        else
           this.deps.health?.outage(
             daemonId,
             carrierOutage([{ method, code: 1006, reason: 'the connection was lost', opened: true }]),

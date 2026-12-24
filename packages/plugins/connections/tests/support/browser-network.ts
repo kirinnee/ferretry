@@ -32,6 +32,8 @@ export type ScriptedHost =
     }
   | { readonly kind: 'dead' }
   | { readonly kind: 'silent' }
+  /** Opens, and never says a word. */
+  | { readonly kind: 'opens' }
   | { readonly kind: 'absent'; readonly code: number; readonly reason?: string; readonly closeOnly?: boolean }
   /** Opens like a rendezvous, says `ready`, answers each frame with `answer`'s reply, and hangs up on one it cannot. */
   | { readonly kind: 'impostor'; readonly answer: (bytes: Uint8Array) => Promise<Uint8Array | undefined> };
@@ -104,6 +106,7 @@ export class BrowserNetwork {
       }
       if (script.kind === 'silent') return;
       socket.onopen?.();
+      if (script.kind === 'opens') return;
       if (script.kind === 'absent') {
         // The real Worker explains FIRST (`refusalUpgrade`: a control `error` frame on the rendezvous id), then closes.
         if (script.code >= 4000 && script.closeOnly !== true) {

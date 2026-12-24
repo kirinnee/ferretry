@@ -21,6 +21,8 @@
  * ONLY THE RELAY'S DIALS ARE SCARCE. A machine with a tunnel is looked for there as well, every {@link TUNNEL_TRY_EVERY_MS}
  * for the first {@link TUNNEL_TRIES_MS} (an update, a restart, a short loss): one waiting stream dials the tunnel alone and,
  * if nobody is there, waits on. That is no turn, no relay dial and no failure anybody hears of; when it gets in, all follow.
+ * A tunnel that is not there costs the machine nothing. One that OPENS costs it one of the unproved arrivals it takes a minute
+ * from one home, so looks never overlap, and one that opened and proved nothing is the last of its absence.
  *
  * And nobody waits for somebody who is gone or stuck: a walk let through that ends undecided hands its turn on; one that
  * is still dialling after {@link TURN_LASTS_MS} (a silent relay is given 45 s) keeps dialling, but the next goes beside it;
@@ -67,6 +69,8 @@ export interface GateTurn {
   asks(): boolean;
   /** This walk found nothing. */
   failed(close: GateClose): void;
+  /** This walk's look at the tunnel found nobody; `opened`: the machine has counted it. */
+  looked(opened: boolean): void;
   /** This walk's session ended. If it goes on with another one, {@link back} says so. */
   left(): void;
   /** The walk goes on with a fresh session. */
@@ -77,6 +81,8 @@ interface Waiting {
   readonly purpose: WalkPurpose;
   /** Its machine has a tunnel it may be sent to. */
   readonly tries: boolean;
+  /** The absence (when it began) it last looked in. */
+  lookedIn?: number;
   admit: (said?: GateClose | 'try') => void;
   /** When it was let through. */
   since: number;
@@ -96,6 +102,8 @@ interface Line {
   last: GateClose | undefined;
   /** The next look at the tunnel is timed, or it is due and no stream was waiting for it. */
   look: 'timed' | 'due' | undefined;
+  /** The stream that looks now; `spent`: one look opened in this absence, so there is none any more. */
+  looking: Waiting | 'spent' | undefined;
 }
 
 const nothing = (): void => undefined;
@@ -103,6 +111,7 @@ const turnWith = (close?: GateClose): GateTurn => ({
   admitted: () => Promise.resolve(close),
   asks: () => false,
   failed: nothing,
+  looked: nothing,
   left: nothing,
   back: nothing,
 });
@@ -166,8 +175,17 @@ export class OutageGate {
         // An attempt made while it dialled has had no walk of its own yet.
         this.#moved(daemonId, line);
       },
+      looked: opened => {
+        const state = this.health.state(daemonId);
+        // One of an earlier absence says nothing about this one.
+        if (state.kind !== 'reconnecting' || state.since !== waiting.lookedIn) return;
+        if (opened) line.looking = 'spent';
+        else if (line.looking === waiting) line.looking = undefined;
+      },
       left: () => {
         line.waiting.delete(waiting);
+        // Closed by its caller while it looked.
+        if (line.looking === waiting) line.looking = undefined;
         if (line.leader !== waiting) return;
         waiting.gone = true;
         this.after(TURN_KEPT_MS, () => {
@@ -209,6 +227,7 @@ export class OutageGate {
       askedAt: undefined,
       last: undefined,
       look: undefined,
+      looking: undefined,
     };
     this.#lines.set(daemonId, line);
     this.health.subscribe(daemonId, () => this.#moved(daemonId, line));
@@ -224,6 +243,7 @@ export class OutageGate {
       line.askedAt = undefined;
       line.last = undefined;
       if (line.look === 'due') line.look = undefined;
+      line.looking = undefined;
       for (const waiting of [...line.waiting]) {
         line.waiting.delete(waiting);
         waiting.admit();
@@ -243,11 +263,14 @@ export class OutageGate {
   /** Keeps the tunnel looked at while a stream waits that may go there. */
   #look(daemonId: string, line: Line): void {
     const state = this.health.state(daemonId);
-    if (line.look === 'timed' || state.kind !== 'reconnecting' || this.now() - state.since > TUNNEL_TRIES_MS) return;
+    if (state.kind !== 'reconnecting' || this.now() - state.since > TUNNEL_TRIES_MS) return;
+    if (line.look === 'timed' || line.looking !== undefined) return;
     const next = [...line.waiting].find(waiting => waiting.tries);
     if (next === undefined) return;
     if (line.look === 'due') {
       line.waiting.delete(next);
+      line.looking = next;
+      next.lookedIn = state.since;
       next.admit('try');
     }
     line.look = 'timed';

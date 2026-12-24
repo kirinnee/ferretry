@@ -71,8 +71,13 @@ export interface WalkLeg {
   readonly retryOf?: WalkLeg;
   /** It is given up after this long without a word; once it has heard one, only {@link deadlineMs} counts. */
   readonly silentMs?: number;
-  /** A look at a machine that is away: it can carry the session, but when it fails nobody hears of it. */
-  readonly quiet?: true;
+  /**
+   * A look at a machine that is away: it can carry the session, but when it fails only this hears of it, and whether the
+   * socket had opened (which the machine counts).
+   */
+  readonly quiet?: (opened: boolean) => void;
+  /** The era it was last dialled in (`CarrierRouter.#era`). */
+  readonly era?: () => number | undefined;
 }
 
 /**
@@ -131,6 +136,8 @@ interface Race {
 
 /** What one leg came to before the daemon accepted a session over it. */
 export interface LegFailure {
+  /** The era its leg was dialled in; absent where nothing was dialled. */
+  readonly era?: number;
   readonly method: ConnectionMethod;
   readonly code: number;
   readonly reason: string;
@@ -502,7 +509,7 @@ class WalkingSocket implements ScopedSocket {
     }
     const alone = this.#alone;
     if (alone === undefined || alone.over()) return;
-    if (alone.leg.quiet !== true && alone.leg.method.kind !== leg.method.kind)
+    if (alone.leg.quiet === undefined && alone.leg.method.kind !== leg.method.kind)
       this.walk.owe(() => Promise.resolve(alone.leg));
     alone.abort();
   }
@@ -578,9 +585,15 @@ class WalkingSocket implements ScopedSocket {
 
   /** Records one leg that did not carry a session the daemon accepted. */
   #legFailed(failure: LegFailure, leg: WalkLeg | undefined): void {
-    if (leg?.quiet === true || this.walk.scope.stale() !== undefined) return;
-    this.walk.failures.push(failure);
-    this.walk.observer.failed(failure);
+    if (leg?.quiet !== undefined) {
+      leg.quiet(failure.opened);
+      return;
+    }
+    if (this.walk.scope.stale() !== undefined) return;
+    const era = leg?.era?.();
+    const dated = era === undefined ? failure : { ...failure, era };
+    this.walk.failures.push(dated);
+    this.walk.observer.failed(dated);
   }
 
   /**
@@ -666,8 +679,14 @@ class WalkingSocket implements ScopedSocket {
         running += 1;
         dialFollower().then(ended, () => ended(false));
       };
-      cancelHeadStart = once(this.deps, headStartMs, startFollower);
-      this.#tryLeg(lead, race).then(ended, () => ended(false));
+      // From the lead's own first dial: a lead that waits for its place is not a slow one, and a redial gets no second one.
+      let led = false;
+      const headStart = (): void => {
+        if (led || started) return;
+        led = true;
+        cancelHeadStart = once(this.deps, headStartMs, startFollower);
+      };
+      this.#tryLeg(lead, race, headStart).then(ended, () => ended(false));
     });
     this.#race = undefined;
     if (!carried) this.#carryLeg = undefined;
@@ -699,9 +718,10 @@ class WalkingSocket implements ScopedSocket {
 
   /**
    * Dials one leg; resolves `true` once it carried the first frame (the session is bound to it), `false` before. In a
-   * `race` the session is bound only if this leg's frame is the first of the race's legs.
+   * `race` the session is bound only if this leg's frame is the first of the race's legs. `onDial` is told each time the leg
+   * is really dialled: at once, or when a leg that waited gets its place.
    */
-  #tryLeg(leg: WalkLeg, race?: Race): Promise<boolean> {
+  #tryLeg(leg: WalkLeg, race?: Race, onDial?: () => void): Promise<boolean> {
     return new Promise<boolean>(resolve => {
       let socket: RelayCarrierSocket;
       if (race === undefined) this.#method = leg.method;
@@ -713,7 +733,8 @@ class WalkingSocket implements ScopedSocket {
         resolve(false);
         return;
       }
-      const dialledAt = this.#mono();
+      let dialledAt = this.#mono();
+      if (socket.waiting?.() !== true) onDial?.();
       if (race === undefined) {
         this.#socket = socket;
         this.#leg = leg;
@@ -746,7 +767,7 @@ class WalkingSocket implements ScopedSocket {
       };
       // THE ACCEPTANCE DEADLINE (today's `driveRelaySession` `deadline`): it covers getting the session ACCEPTED, not
       // just a first frame — a carrier that only ever answers heartbeats has not opened a session.
-      const cancelDeadline = once(this.deps, leg.deadlineMs, () => {
+      const missed = (): void => {
         if (stage === 'dialling') {
           socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
           passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time', true);
@@ -757,18 +778,34 @@ class WalkingSocket implements ScopedSocket {
           close: 'no session',
           acceptanceDeadline: true,
         });
-      });
-      const cancelSilence =
-        leg.silentMs === undefined
-          ? (): void => undefined
-          : once(this.deps, leg.silentMs, () => {
-              if (stage !== 'dialling') return;
-              socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
-              passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'nothing was heard');
-            });
+      };
+      const silent = (): void => {
+        if (stage !== 'dialling') return;
+        socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
+        passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'nothing was heard');
+      };
+      let cancelDeadline = (): void => undefined;
+      let cancelSilence = (): void => undefined;
       const cancelDeadlines = (): void => {
         cancelSilence();
         cancelDeadline();
+      };
+      const timed = (): void => {
+        cancelDeadlines();
+        cancelDeadline = once(this.deps, leg.deadlineMs, missed);
+        if (leg.silentMs !== undefined) cancelSilence = once(this.deps, leg.silentMs, silent);
+      };
+      // One that waits for its place is timed from its dial: the wait is neither a silent carrier nor a slow link.
+      if (socket.waiting?.() !== true) timed();
+      socket.onWait = cancelDeadlines;
+      // Its walk may have gone stale while it waited (a republish that no longer names the address): then nothing is dialled.
+      socket.wanted = () => !this.#ended && this.walk.scope.stale() === undefined;
+      socket.onDial = () => {
+        if (stage !== 'dialling') return;
+        timed();
+        dialledAt = this.#mono();
+        if (this.#socket === socket) this.#dialledAt = dialledAt;
+        onDial?.();
       };
       /** Only the leg the session is bound to speaks to it; a leg the walk moved past is closed and ignored. */
       const current = (): boolean => this.#socket === socket;
@@ -791,7 +828,10 @@ class WalkingSocket implements ScopedSocket {
       };
       const contender: Contender = {
         leg,
-        dialledAt,
+        // Read when asked: a leg that waited for its place is dialled after this is made.
+        get dialledAt() {
+          return dialledAt;
+        },
         abort: () => {
           if (stage !== 'dialling') return;
           stage = 'over';
@@ -842,7 +882,7 @@ class WalkingSocket implements ScopedSocket {
       };
       /** The rendezvous refused this leg: a stream's ceiling ends the stream, anything else moves the walk on. */
       const refuseWhileDialling = (code: number, reason: string): void => {
-        if (leg.quiet === true) {
+        if (leg.quiet !== undefined) {
           passOver(code, reason);
           return;
         }
@@ -889,6 +929,7 @@ class WalkingSocket implements ScopedSocket {
     this.#cancelAcceptance?.();
     this.#cancelAcceptance = undefined;
     this.#phase = 'accepted';
+    this.#socket?.proved?.();
     this.#acceptedAt = this.#mono();
     this.#servingSince = this.deps.now();
     // The walk of an ended pairing publishes nothing, nor does a session being closed under it. A walk whose entry a
@@ -913,7 +954,10 @@ class WalkingSocket implements ScopedSocket {
     // A close may have landed while verification was awaiting crypto. Publish only after the session settles that
     // boundary: a verified or rejected handshake's raw close cannot prove replacement or stop a stream walk.
     const settled = this.#keyed || this.#lost ? { ...failure, code: 1006, reason: 'the connection was lost' } : failure;
-    if (this.#leg?.quiet === true) return events => new WalkingSocket(this.deps, this.walk, events).adapted;
+    if (this.#leg?.quiet !== undefined) {
+      this.#legFailed(failure, this.#leg);
+      return events => new WalkingSocket(this.deps, this.walk, events).adapted;
+    }
     // The link was full when this session opened: the same leg is dialled again, after a jittered wait, not passed over.
     if (this.#linkFull(settled.code) && this.#leg !== undefined && this.walk.retryBusy(this.#leg))
       return events => new WalkingSocket(this.deps, this.walk, events).adapted;
