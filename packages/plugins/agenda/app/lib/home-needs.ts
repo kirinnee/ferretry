@@ -45,7 +45,8 @@ export interface HomeNeedLine {
   readonly key: string;
   readonly tone: 'accent' | 'quiet';
   readonly title: string;
-  readonly why: string;
+  /** Absent for a notice whose words only repeat the title: a notice asks nothing, so there is no filler line. */
+  readonly why?: string | undefined;
   /** The one button's words. */
   readonly act: 'Answer' | 'Look' | 'Open Agenda';
   /** Where the button goes, under the machine's own address. */
@@ -192,7 +193,8 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
     key: `machine:${row.id}`,
     tone: row.type === 'notice' ? 'quiet' : 'accent',
     title: row.title,
-    why: summaryOf(row) ?? 'This computer is waiting for you.',
+    // A notice asks nothing: when its words only repeat the title it has no small line at all; a question keeps its filler.
+    why: row.type === 'notice' ? summaryOf(row) : (summaryOf(row) ?? 'This computer is waiting for you.'),
     act: 'Look',
     to: { kind: 'agenda' },
   }));
