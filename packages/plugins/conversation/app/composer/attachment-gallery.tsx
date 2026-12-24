@@ -566,6 +566,7 @@ export const TranscriptAttachmentGallery = ({
           {visible.map((image, index) => (
             <TapToLoad
               key={keys[index]}
+              memory={image.kind === 'inline' ? undefined : `picture:${daemon.daemonId}:${image.ferretId}:${image.kind === 'transcript' ? image.handle : image.attachmentId}`}
               what={isImageAttachment(image) ? 'image' : 'attachment'}
               {...(image.kind === 'attachment' ? { bytes: image.size } : {})}
             >

@@ -73,7 +73,7 @@ export function TranscriptImages({ images, initialLimit, className }: Transcript
   // The record that carries a picture holds its bytes, so its length is the best size the transcript can say.
   const bytes = images.reduce((sum, { marker }) => sum + marker.handle.recordLength, 0);
   return (
-    <TapToLoad bytes={bytes} what="image">
+    <TapToLoad bytes={bytes} memory={`images:${sessionId}:${images.map(({ marker }) => formatTranscriptImageHandle(marker.handle)).join(',')}`} what="image">
       <TranscriptAttachmentGallery
         className={className ?? 'fy-transcript-images'}
         daemon={source.daemon}

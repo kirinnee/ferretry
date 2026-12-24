@@ -52,6 +52,9 @@ export function synthesizedFence(body: string): MarkdownAstFenceNode {
   };
 }
 
+/** What a look says on a slow line, where its preview waits for a tap: a person cannot know a look is there otherwise. */
+const FACE_WAITS = 'A look for the app. Tap to load its preview.';
+
 /** The code a not-a-block fence is drawn as: this message's own code, so its colours and references match every other fence. */
 function PlainFence({ body }: { readonly body: string }) {
   useKeepDrawn(true);
@@ -82,7 +85,7 @@ function FyRenderPart({ block, data }: { readonly block: HostBlock; readonly dat
   const text = authorText(block, data);
   return (
     <>
-      <TapToLoad what="illustration">
+      <TapToLoad memory={`fence:${data.body}`} says={data.face === true ? FACE_WAITS : undefined} what="illustration">
         <FyRenderBody data={data} />
       </TapToLoad>
       {text === null ? null : <LlmOnlyText text={text} />}
