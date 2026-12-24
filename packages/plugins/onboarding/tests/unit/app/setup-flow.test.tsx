@@ -1049,10 +1049,12 @@ describe('answers the machine did not take', () => {
     const says = (): string => view?.container.textContent ?? '';
     await interact(() => run.reach(true, false));
     await later(2_900);
-    expect(says()).not.toContain('This machine does not answer');
+    expect(says()).not.toContain('Studio does not answer');
     await later(200);
-    expect(says()).toContain('This machine does not answer');
-    expect(says()).toContain('This page goes on by itself when it is back.');
+    expect(says()).toContain('Studio does not answer');
+    expect(says()).toContain('Stay on this page: your answers are saved as soon as it is back.');
+    const button = (): string | undefined => view?.container.querySelector('[data-step-next]')?.className;
+    const quiet = button();
     expect(says()).not.toContain('Checking this machine');
     expect(unsavedSteps()).toHaveLength(2);
     expect(view.container.querySelector('[data-flow-retry-save]')).toBeNull();
@@ -1060,8 +1062,10 @@ describe('answers the machine did not take', () => {
     await interact(() => run.reach(true));
     await later(100);
     expect(unsavedSteps()).toEqual([]);
-    expect(says()).not.toContain('This machine does not answer');
+    expect(says()).not.toContain('Studio does not answer');
     expect(run.answers.filter(answer => ['name', 'finish'].includes(answer.step))).toHaveLength(2);
+    // While staying is the better choice, the way out is an ordinary button.
+    expect(button()).not.toBe(quiet);
   });
 
   /** The walk to the end with one answer not saved, and the machine gone for good after it. */
@@ -1115,6 +1119,28 @@ describe('answers the machine did not take', () => {
     expect(unsavedSteps()).toEqual([]);
   });
 
+  it('locked again after a return: an answer that fails is not sent by itself, so a refused passkey prompt does not come back', async () => {
+    const failSteps = new Set<string>();
+    const run = setup({ failSteps });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    await interact(() => run.reach(true));
+    await later(20);
+    await interact(() => run.reach(true, true, true));
+    failSteps.add('name');
+    await next(); // name: the person's own send
+    await later(5_000);
+    const names = (): number => run.arrived.filter(answer => answer.step === 'name').length;
+    expect(names()).toBe(1);
+    failSteps.clear();
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(names()).toBe(2);
+    expect(view.container.querySelector('[data-flow-unsaved]')).toBeNull();
+  });
+
   it('a "later" that waited here never goes over what another device finished meanwhile', async () => {
     for (const elsewhere of [true, false]) {
       const machine = fakeDaemon(A, 'Studio');
@@ -1141,6 +1167,19 @@ describe('answers the machine did not take', () => {
     }
   });
 
+  it('left by its button with an answer not saved: the next page can say which, and a setup that is all saved leaves nothing', async () => {
+    for (const failing of [['name'], []]) {
+      const run = setup({ failSteps: new Set(failing) });
+      view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+      await settle();
+      await walkToEnd();
+      await press('[data-step-next]');
+      expect([...(readNotSaved().get(A)?.values() ?? [])]).toEqual(failing.length === 0 ? [] : ['Machine name']);
+      leaveNotSaved(A, new Map());
+      await view?.unmount();
+    }
+  });
+
   it('a short drop sends nothing again and says nothing', async () => {
     const failSteps = new Set(['name']);
     const run = setup({ failSteps });
@@ -1153,7 +1192,7 @@ describe('answers the machine did not take', () => {
     await interact(() => run.reach(true));
     await later(5_000);
     expect(run.arrived).toHaveLength(sent);
-    expect(view.container.textContent).not.toContain('This machine does not answer');
+    expect(view.container.textContent).not.toContain('Studio does not answer');
     expect(unsavedSteps()).toHaveLength(1);
   });
 
