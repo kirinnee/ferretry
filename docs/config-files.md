@@ -300,7 +300,25 @@ that is not there). Three rules, in order:
 What is in effect is recorded in the state home (`state/config-accepted.json`), file by file with its text,
 so a last good version survives a restart and a confirmed loosening is not asked about again. A missing or
 unreadable record reads as empty — every file judged against the defaults — which holds back any loosening
-until it is confirmed again.
+until it is confirmed again. **That includes every login file and `limits.yaml`: with the record lost, no ferret starts
+until the owner allows the login.** `fy config status` lists what waits, one item each; `fy config confirm` (or Allow on
+the request on Settings › Runtimes) puts a file back in effect.
+
+**One bad file stops nothing else; the version in effect decides.** A login file that waits for the owner (a hand edit that
+loosens it) or has a mistake goes on giving the version in effect — the old one while an edit waits, the last good one while it
+is broken — to every reader: a launch, a change, a publish of the runtimes on it, the test and the usage read. Runtimes on
+other logins never notice. A login with no version in effect at all (its first file never checked) is set aside alone, with
+the runtimes that name it. The one thing a login still withholds is a variable of its version in effect that looks like a raw
+secret: the login then keeps no variables for a home (names only, never a value), a change that would write a home with a
+stand-in is refused naming `config/logins/<id>.yaml`, and no wrapper, home or manifest is ever written with a stand-in. Settings ›
+Runtimes says it for both states in the same words, comparing the file with the logins the page has loaded (each of those has a
+version in effect): `config/logins/<id>.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config
+confirm. Until then the version before it is used.` or `has a mistake in line N. Correct it in Settings › Files. Until then the last
+good version is used.`; for a login that is not in that list (its first file waits or is broken, or the record of what was in
+effect was lost) a broken file says `No version of it is in effect, so no ferret can start on this login until then.` and a waiting
+one `Until then this file is not used, so no ferret can start on this login.` (the request stays in Settings › Files whether or not a
+page has it open). A held removal reads `Taking away config/logins/<id>.yaml waits for your yes.`; no write holds a removal of a
+login file today, so that sentence is kept for the change that makes it so.
 
 The watcher reads a fingerprint of the tree (size, modification time and inode per file) when one of the
 tree's directories reports a file event, and every 30 seconds anyway for an event the platform lost — once
