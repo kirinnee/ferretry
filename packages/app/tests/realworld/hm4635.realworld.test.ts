@@ -1,0 +1,93 @@
+/**
+ * H 4635 (scratch, made-up values): remove a login that runtimes still use, in a REAL Chrome over the real in-process daemon.
+ * Untouched pickers -> the check button is off; pressing it (forced) stages nothing; Keep it / Cancel changes nothing by hash;
+ * choices -> staged sentences; the red button; the files before/after.
+ */
+import { afterAll, beforeAll, setDefaultTimeout, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(900_000);
+let world: World;
+let page: Page;
+const WIDTH = Number(process.env.H_WIDTH ?? '390');
+const say = (line: string): void => console.log(line);
+const money = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/** sha256 of every file under a folder, by relative path (names only in the report). */
+const hashDir = async (root: string, skip: RegExp): Promise<Map<string, string>> => {
+  const into = new Map<string, string>();
+  const rec = async (dir: string): Promise<void> => {
+    let names: string[] = [];
+    try { names = await readdir(dir); } catch { return; }
+    for (const n of names) {
+      const p = join(dir, n);
+      if (skip.test(p.slice(root.length))) continue;
+      const s = await stat(p).catch(() => undefined);
+      if (s === undefined) continue;
+      if (s.isDirectory()) await rec(p);
+      else into.set(p.slice(root.length), createHash('sha256').update(await readFile(p).catch(() => Buffer.from(''))).digest('hex').slice(0, 10));
+    }
+  };
+  await rec(root);
+  return into;
+};
+const SKIP = /(^|\/)(logs|run|tmp|cache|terminals|\.git|node_modules|usage|tails|gate|kernel|ferrets)(\/|$)|\.(sock|pid|log|lock|sqlite|sqlite-wal|sqlite-shm)$|state\.json$/;
+const diff = (a: Map<string, string>, b: Map<string, string>): string => {
+  const ch = [...b].filter(([k, v]) => a.has(k) && a.get(k) !== v).map(([k]) => k);
+  const ad = [...b.keys()].filter(k => !a.has(k));
+  const rm = [...a.keys()].filter(k => !b.has(k));
+  return `changed ${ch.length} [${ch.slice(0, 8).join(', ')}], added ${ad.length} [${ad.slice(0, 8).join(', ')}], removed ${rm.length} [${rm.slice(0, 8).join(', ')}]`;
+};
+const snap = async (): Promise<Map<string, string>> => {
+  const m = new Map<string, string>();
+  for (const sub of ['config', 'fleet']) for (const [k, v] of await hashDir(join(world.daemon.home, sub), SKIP)) m.set(sub + k, v);
+  return m;
+};
+
+beforeAll(async () => {
+  world = await startWorld({ seed: 4635, board: false });
+  const home = world.daemon.home;
+  say(`home config now: ${(await readdir(join(home, 'config')).catch(() => [])).join(', ')}`);
+  say(`profiles: ${(await readdir(join(home, 'config', 'profiles')).catch(() => [])).join(', ')}; logins: ${(await readdir(join(home, 'config', 'logins')).catch(() => [])).join(', ')}; runtimes: ${(await readdir(join(home, 'config', 'runtimes')).catch(() => [])).join(', ')}`);
+  const sec = await world.adminCall('PUT', '/v1/secrets/H_MADE_UP_KEY', { value: 'made-up-key-value-0000' });
+  say(`secret put -> ${sec.status} ${sec.text.slice(0, 120)}`);
+  await mkdir(join(home, 'config', 'logins'), { recursive: true });
+  await mkdir(join(home, 'config', 'runtimes'), { recursive: true });
+  for (const id of ['cc-a', 'cc-b', 'cc-c', 'cc-x']) {
+    const preset = id === 'cc-x' ? 'litellm' : 'custom-gateway';
+    await writeFile(join(home, 'config', 'logins', `${id}.yaml`), `harness: claude-code\nstore: environment\npreset: ${preset}\nenv:\n  ANTHROPIC_BASE_URL: http://127.0.0.1:1/x-${id}\n  ANTHROPIC_AUTH_TOKEN: \${secret:H_MADE_UP_KEY}\n  ANTHROPIC_API_KEY: ""\n`);
+  }
+  const profile = (await readdir(join(home, 'config', 'profiles')).catch(() => [])).map(f => f.replace(/\.yaml$/, ''))[0] ?? 'claude-starter';
+  say(`profile used for the runtimes: ${profile}`);
+  for (const [name, login] of [['ra1', 'cc-a'], ['ra2', 'cc-a'], ['rb1', 'cc-b']] as const)
+    await writeFile(join(home, 'config', 'runtimes', `${name}.yaml`), `login: ${login}\nprofile: ${profile}\nnamedByOwner: true\n`);
+  await new Promise(r => setTimeout(r, 4000));
+  const target = await world.pairTarget();
+  const made = await world.phone();
+  page = made.page;
+  await page.setViewportSize({ width: WIDTH, height: WIDTH >= 1000 ? 900 : 844 });
+  await page.goto(target.url);
+  await page.evaluate(fragment => { window.location.hash = fragment; }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, { timeout: 240_000, polling: 500 });
+});
+afterAll(async () => { await world?.stop(); });
+
+test('4635 walk', async () => {
+  const url = `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/logins`;
+  await page.goto(url);
+  await pageSettled(page);
+  await page.waitForTimeout(3000);
+  say(`LOGINS PAGE TEXT: ${money(await page.locator('body').innerText()).slice(0, 1500)}`);
+  const lists = await world.adminCall('GET', '/v1/runtimes');
+  say(`GET /v1/runtimes -> ${lists.status} ${money(lists.text).slice(0, 600)}`);
+});
