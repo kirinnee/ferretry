@@ -38,7 +38,7 @@ import {
 import { RELAY_SESSION_CONCLUDED_CLOSE_CODE } from '@ferretry/kernel/wire';
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
 import type { CarrierSessionEnd } from '../lib/carrier-drops.ts';
-import { type ConnectionMethod, describeConnectionMethod } from '../lib/connection.ts';
+import { type ConnectionMethod, describeConnectionMethod, sameCarrier } from '../lib/connection.ts';
 import { utf8Length } from '../lib/connection-stats.ts';
 import { RELAY_KEEPALIVE_DEADLINE_MS, RELAY_KEEPALIVE_INTERVAL_MS } from '../../contract/index.ts';
 import { BUSY_RETRIES_MAX, busyRetryDelayMs, keepaliveDeadlineMs, RTT_WINDOW } from '../lib/keepalive-timing.ts';
@@ -97,6 +97,8 @@ export type WalkStep =
       readonly lead: WalkLeg;
       readonly follower: () => Promise<WalkLeg | undefined>;
       readonly headStartMs: number;
+      /** The lead is all there is: it is a race only for the `look` beside it. */
+      readonly alone?: true;
       readonly look?: {
         readonly method: ConnectionMethod;
         readonly afterMs: number;
@@ -286,6 +288,8 @@ class Walk {
   /** The step being waited for: kept while the walk is diverted, and taken when that way fails. */
   #coming: Promise<{ readonly step: WalkStep | undefined }> | undefined;
   #diverted: WalkLeg | undefined;
+  /** The way a walk was diverted to while a step was being waited for: that step may well be the same way. */
+  #beside: ConnectionMethod | undefined;
   #wake: () => void = () => undefined;
 
   /** A leg the walk dials next, if the session that raced it ends unsent. */
@@ -321,6 +325,7 @@ class Walk {
       const leg = this.#diverted;
       if (leg !== undefined) {
         this.#diverted = undefined;
+        if (this.#coming !== undefined) this.#beside = leg.method;
         return { kind: 'leg', leg };
       }
       if (this.#finished) return undefined;
@@ -336,7 +341,14 @@ class Walk {
       const come = await Promise.race([this.#coming, diverted]);
       if (come === undefined || this.#diverted !== undefined) continue;
       this.#coming = undefined;
-      return come.step;
+      const beside = this.#beside;
+      this.#beside = undefined;
+      const { step } = come;
+      const only =
+        step?.kind === 'leg' ? step.leg : step?.kind === 'race' && step.alone === true ? step.lead : undefined;
+      // It waited for a race, and both told it the winner: that way has just failed, and is not dialled a second time.
+      if (beside !== undefined && only !== undefined && sameCarrier(only.method, beside)) continue;
+      return step;
     }
   }
 

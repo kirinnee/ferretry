@@ -495,6 +495,35 @@ describe('while the machine is away', () => {
     w.r.fx.layer.close();
   });
 
+  test('a session that waited for a race and followed its winner to a relay gone silent does not dial that relay again', async () => {
+    const w = await away({
+      preference: 'default',
+      unknown: true,
+      carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }],
+    });
+    // One session gets in over the relay, which says nothing to the next.
+    let dials = 0;
+    w.answers(RELAY_HOST, () => {
+      dials += 1;
+      return dials === 1 ? { kind: 'carries', carrier: 'relay' } : { kind: 'silent' };
+    });
+    w.hosts[TUNNEL_HOST] = { kind: 'silent' };
+    const streams = ['/v1/events', '/v1/bus'].map(path => w.stream(path));
+    await settle();
+    expect(w.dialled).toEqual([TUNNEL_HOST]);
+    w.health.outage(w.r.fx.daemonId, { failures: [], daemonAbsent: false, relaysNeverOpened: false });
+    await w.passes(raceHeadStartMs(undefined));
+    expect(streams.map(stream => stream.seen)).toEqual([['open'], []]);
+    expect(dials).toBe(2);
+
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+    await w.passes(RELAY_SESSION_DEADLINE_MS);
+
+    expect(streams.map(stream => stream.seen)).toEqual([['open'], ['open']]);
+    expect(dials).toBe(2);
+    w.r.fx.layer.close();
+  });
+
   for (const first of ['says a first word and hangs', 'is silent, and so is the tunnel it goes to next'] as const)
     test(`an old race ${first}: who waited on it is in when another gets in, and its end changes nothing`, async () => {
       const w = await away({

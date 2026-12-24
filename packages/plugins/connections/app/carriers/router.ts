@@ -85,6 +85,7 @@ import {
   type ConnectionSkip,
   describeConnectionMethod,
   publishedConnectionMethods,
+  sameCarrier,
 } from '../lib/connection.ts';
 import { hostedAllowanceSentence } from '../lib/relay-allowance.ts';
 import { noTunnelReason, TUNNEL_SWITCHED_OFF, type TunnelServiceState } from '../lib/tunnel-service.ts';
@@ -294,14 +295,6 @@ function hostedRelayFallback(daemon: PairedDaemon, hostedRelayUrl: string | unde
   const parsed = ConnectionMethodSchema.safeParse({ kind: 'relay', relayUrl: hostedRelayUrl, operator: 'hosted' });
   return parsed.success ? parsed.data : undefined;
 }
-
-/** Is this the same published address, dialled the same way? */
-const sameCarrier = (left: ConnectionMethod, right: ConnectionMethod): boolean => {
-  if (left.kind === 'direct') return right.kind === 'direct' && left.daemonUrl === right.daemonUrl;
-  if (left.kind === 'webrtc') return right.kind === 'webrtc';
-  if (left.kind === 'tunnel') return right.kind === 'tunnel' && left.tunnelUrl === right.tunnelUrl;
-  return right.kind === 'relay' && left.relayUrl === right.relayUrl;
-};
 
 /**
  * The direct address this device paired over — what the pairing recorded for this daemon, nothing discovered or guessed
@@ -917,6 +910,7 @@ export class CarrierRouter {
           lead: (step as Extract<WalkStep, { readonly kind: 'leg' }>).leg,
           headStartMs: RELAY_SESSION_DEADLINE_MS,
           follower: () => Promise.resolve(undefined),
+          alone: true,
           look,
         };
   }
