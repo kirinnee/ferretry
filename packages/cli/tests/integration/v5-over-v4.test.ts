@@ -403,3 +403,25 @@ describe('from a real path, through the classifier, to the printed lines', () =>
     should(plain.said).not.containEql('BIN_DIR');
   });
 });
+
+describe('a daemon whose end cannot be read', () => {
+  it('should wait the full time and say nothing about a refusal when the exit promise itself fails', async () => {
+    let now = 0;
+    const result = await launchDaemon({
+      selfPath: '/x/fy',
+      exists: () => true,
+      executable: () => true,
+      which: () => null,
+      spawnDetached: () => ({ exited: Promise.reject(new Error('cannot be waited on')) }),
+      probe: async () => ({ state: 'down' as const, baseUrl: 'http://fake-daemon.invalid', why: 'nothing listens' }),
+      sleep: async (ms: number) => {
+        now += ms;
+      },
+      nowMs: () => now,
+      environment: {},
+    });
+    should(result.started).equal(false);
+    should('why' in result ? result.why : '').not.containEql('stopped at once');
+    should(now).be.aboveOrEqual(30_000);
+  });
+});
