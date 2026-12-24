@@ -11,8 +11,13 @@ const KeptSchema = z.strictObject({
   sawNeed: z.strictObject({ login: z.string(), at: z.string() }).optional(),
   /** "Go on" was pressed; `moved` once the ferret did something after it. */
   pressed: z.strictObject({ moved: z.boolean() }).optional(),
-  /** A restart was asked for: the id of the message that follows it, and how often the ferret had been launched before. */
-  owed: z.strictObject({ sendId: z.string(), launches: z.number() }).optional(),
+  /**
+   * A restart was asked for: the id of the message that follows it, how often the ferret had been launched before, and the login
+   * and its recovery the message is about. It goes by itself only while both are still the same.
+   */
+  owed: z
+    .strictObject({ sendId: z.string(), launches: z.number(), login: z.string(), recovery: z.string() })
+    .optional(),
 });
 type Kept = z.infer<typeof KeptSchema>;
 

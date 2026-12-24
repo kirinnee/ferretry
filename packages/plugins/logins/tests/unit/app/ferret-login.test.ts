@@ -8,6 +8,7 @@ import {
   goOnId,
   goOnMessage,
   loginOfFerret,
+  recoveryOf,
 } from '../../../app/lib/ferret-login.ts';
 import { login, loginList } from '../cli/fakes.ts';
 
@@ -125,14 +126,37 @@ describe('what a chat’s ferret needs of its login', () => {
     expect(decide({ ferret: facts(STOPPED), restart: 'waits' })).toMatchObject({ kind: 'go-on', way: 'resume' });
   });
 
-  it('one stand of the ferret is one message id everywhere, and a later stand is another', () => {
-    const one = goOnId({ id: 'claude-work' as never }, '2026-11-01T10:00:00.000Z');
-    expect(goOnId({ id: 'claude-work' as never }, '2026-11-01T10:00:00.000Z')).toBe(one);
-    expect(goOnId({ id: 'claude-work' as never }, '2026-11-01T12:00:00.000Z')).not.toBe(one);
-    expect(goOnId({ id: 'codex-work' as never }, '2026-11-01T10:00:00.000Z')).not.toBe(one);
-    expect(`${goOnId({ id: 'a'.repeat(64) as never }, '2026-11-01T10:00:00.000Z')}-restarted`).toMatch(
-      /^[A-Za-z0-9_.:-]{1,128}$/u,
-    );
+  it('one recovery of the login is one number everywhere, and a later one is another', () => {
+    const [early, late] = ['2026-11-01T10:00:00.000Z', '2026-11-01T12:00:00.000Z'];
+    // Ferretry's own login: its counter says it, wherever the ferret stood when a device looked.
+    const kept = { store: 'ferretry', signInCounter: 4 } as const;
+    expect(recoveryOf(kept, early)).toBe(recoveryOf(kept, late));
+    expect(recoveryOf({ ...kept, signInCounter: 5 }, early)).not.toBe(recoveryOf(kept, early));
+    // A key has no counter, a login shared with the terminal one that misses a sign-in there, and an older machine may send none.
+    for (const login of [
+      { store: 'environment' },
+      { store: 'host', signInCounter: 4 },
+      { store: 'ferretry' },
+    ] as const) {
+      expect(recoveryOf(login, early)).toBe(recoveryOf(login, early));
+      expect(recoveryOf(login, late)).not.toBe(recoveryOf(login, early));
+    }
+  });
+
+  it('a message id is one ferret’s, one login’s and one recovery’s, and always short enough to send', () => {
+    const login = { id: 'claude-work' as never };
+    const one = goOnId('ferret-a', login, '4');
+    expect(goOnId('ferret-a', login, '4')).toBe(one);
+    const others = [
+      goOnId('ferret-b', login, '4'),
+      goOnId('ferret-a', { id: 'codex-work' as never }, '4'),
+      goOnId('ferret-a', login, '5'),
+      goOnId('ferret-a', login, '4', 1),
+      goOnId('ferret-a', login, '4', 2),
+    ];
+    expect(new Set([one, ...others]).size).toBe(6);
+    const long = goOnId('f'.repeat(128), { id: 'a'.repeat(64) as never }, `1234567890-${'2'.repeat(17)}`, 99_999);
+    expect(`${long}-restarted`).toMatch(/^[A-Za-z0-9_.:-]{1,128}$/u);
   });
 
   it('reads nothing from a summary it does not understand', () => {

@@ -21,6 +21,7 @@ import {
   goOnId,
   goOnMessage,
   type GoOnWay,
+  recoveryOf,
 } from '../lib/ferret-login.ts';
 import {
   readFerretFacts,
@@ -251,12 +252,20 @@ function SignInCard({
     if (owes === undefined || loginNow === undefined || (state !== 'idle' && state !== 'working')) return;
     // Whatever becomes of it, it is tried by itself only this once; the button is there for more.
     remember(client, ferret, { watching: undefined });
+    const recovery = recoveryOf(loginNow, memory.sawNeed?.at ?? since);
+    if (loginNow.id !== owes.login || recovery !== owes.recovery) {
+      // Another login, or it ended and was signed in again meanwhile: that was not what the person pressed for.
+      const sendId = `${goOnId(ferret, loginNow, recovery)}-restarted`;
+      remember(client, ferret, { owed: { ...owes, sendId, login: loginNow.id, recovery } });
+      redraw();
+      return;
+    }
     void act(async () => {
       await tellFerret(client, ferret, goOnMessage(loginNow), owes.sendId);
       wentOn();
       return undefined;
     });
-  }, [act, client, ferret, loginNow, owes, state, wentOn]);
+  }, [act, client, ferret, loginNow, memory, owes, since, state, wentOn]);
   // A restart that gave up changes nothing of the ferret, so the daemon's own queue is asked now and then.
   const restarting = now.kind === 'restarting';
   useEffect(() => {
@@ -297,13 +306,16 @@ function SignInCard({
       const message = goOnMessage(login);
       // A ferret that says it ended, or has stopped, stands since that; any other since the login was last seen waiting.
       const waited = memory.sawNeed?.login === login.id ? memory.sawNeed.at : since;
-      const id = goOnId(login, seen.toolSaysEnded || state === 'stopped' ? since : waited);
+      const at = seen.toolSaysEnded || state === 'stopped' ? since : waited;
+      remember(client, ferret, { sawNeed: { login: login.id, at } });
+      const recovery = recoveryOf(login, at);
+      const id = goOnId(ferret, login, recovery, sight.kind === 'stuck' ? seen.facts.launches : undefined);
       if (way === 'resume') await startFerret(client, ferret, message, id);
       else if (way === 'message') await tellFerret(client, ferret, message, restartDone ? owed.sendId : id);
       else {
-        const told = `${id}-restarted`;
+        const owe = { sendId: `${id}-restarted`, login: login.id, recovery };
         // Written down first: with no answer, or after a reload, it is known that a message is owed once it was launched again.
-        remember(client, ferret, { owed: { sendId: told, launches: seen.facts.launches } });
+        remember(client, ferret, { owed: { ...owe, launches: seen.facts.launches } });
         const answer = await restartFerret(client, ferret, `${id}-restart${String(memory.gaveUp ?? '')}`);
         if (answer.kind === 'refused') {
           remember(client, ferret, { owed: undefined });
@@ -313,8 +325,8 @@ function SignInCard({
           remember(client, ferret, { watching: true });
           return undefined;
         }
-        remember(client, ferret, { owed: { sendId: told, launches: -1 } });
-        await tellFerret(client, ferret, message, told);
+        remember(client, ferret, { owed: { ...owe, launches: -1 } });
+        await tellFerret(client, ferret, message, owe.sendId);
       }
       wentOn();
       return undefined;

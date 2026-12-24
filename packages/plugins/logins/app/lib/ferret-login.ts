@@ -123,12 +123,22 @@ export const chatSignInOf = (facts: ChatSignInFacts): ChatSignIn => {
 };
 
 /**
- * WHICH message a press is: worked out from the login and the moment the ferret has stood still since, never made up, so two
- * devices, two chats and a reload press the same one and the ferret is told once. A later end of the login finds the ferret
- * standing since another moment, which is another message.
+ * WHICH RECOVERY of the login this is, the same on every device and another one after a later end. For a login Ferretry keeps
+ * it is the login's own sign-in counter. That one does not move for a key, nor when a login shared with the terminal is signed
+ * in there, so those add the moment the ferret has stood still since.
  */
-export const goOnId = (login: Pick<LoginView, 'id'>, since: string): string =>
-  `go-on-${login.id}-${since.replace(/[^0-9]/gu, '')}`;
+export const recoveryOf = (login: Pick<LoginView, 'store' | 'signInCounter'>, standsSince: string): string =>
+  login.store === 'ferretry' && login.signInCounter !== undefined
+    ? String(login.signInCounter)
+    : `${String(login.signInCounter ?? 0)}-${standsSince.replace(/[^0-9]/gu, '')}`;
+
+/**
+ * WHICH message a press is: worked out, never made up, so two devices, two chats and a reload press the same one and the
+ * ferret is told once. `again` tells a restart after a "Go on" that did not help from the one before it. An id holds 128
+ * characters, so the names in it are cut; a ferret's id ends in what makes it its own.
+ */
+export const goOnId = (ferret: string, login: Pick<LoginView, 'id'>, recovery: string, again?: number): string =>
+  `go-on-${ferret.slice(-32)}-${login.id.slice(0, 32)}-${recovery}${again === undefined ? '' : `-again${String(again)}`}`;
 
 /** The one ordinary message "Go on" sends: it names the login and nothing else. */
 export const goOnMessage = (login: Pick<LoginView, 'id' | 'store'>): string =>

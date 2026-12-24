@@ -110,11 +110,14 @@ const signIn = async (code: string): Promise<void> => {
 };
 /**
  * The card's three ways to go on, call by call (Logins' `ferret-login-api.ts`, whose own tests pin these bodies), pressed on
- * TWO DEVICES AT ONCE: both work the ids out from the moment the ferret stands still since, so they press the same thing.
+ * TWO DEVICES AT ONCE: both work the ids out from the ferret, the login and its sign-in counter, so they press the same thing.
  */
 const press = async (id: string, way: 'message' | 'resume' | 'restart'): Promise<void> => {
-  const { stateAt, launchCount } = await ferret(id);
-  const stand = `go-on-${LOGIN}-${(stateAt as string).replace(/[^0-9]/gu, '')}`;
+  const { launchCount } = await ferret(id);
+  const { signInCounter } = (await login()) as { signInCounter?: number };
+  // The login was signed in twice here: that is the number of this recovery.
+  expect(signInCounter).toBe(2);
+  const stand = `go-on-${id}-${LOGIN}-${String(signInCounter)}${way === 'restart' ? `-again${String(launchCount)}` : ''}`;
   const device = async (): Promise<void> => {
     if (way === 'resume') {
       await ok('POST', `/v1/ferrets/${id}/resume`, { message: MESSAGE }, stand);

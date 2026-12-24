@@ -465,6 +465,79 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(requestIds(w)).toHaveLength(2);
   });
 
+  it('two ferrets on one login are each told once, by an id of their own', async () => {
+    const codex = { harness: 'codex', stateAt: FIRST };
+    const w = world(codex);
+    w.put('f2', codex);
+    w.at.routes = {
+      [RESTART]: (call: Call) => {
+        const [id] = (call.body as { readonly ids: string[] }).ids;
+        return { restarted: [{ id }], queued: [], skipped: [], failed: [] };
+      },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const views = [await show(w), await show(w, { ferret: 'f2' })];
+    await w.signedIn();
+    for (const view of views) await press(view, 'Restart and go on');
+    expect(new Set(requestIds(w)).size).toBe(2);
+    expect(new Set(sendIds(w)).size).toBe(2);
+    expect(w.writes().flatMap(call => (call.route === SEND ? [call.params?.ferretId] : []))).toEqual(['f1', 'f2']);
+  });
+
+  it('the login’s own sign-in counter is the recovery, wherever the ferret stood when a device looked', async () => {
+    const w = world({ stateAt: FIRST });
+    w.at.routes = { [SEND]: { ferret: 'f1', disposition: 'sent' } };
+    const [phone, desk] = [await show(w, { answerMs: 60_000 }), await show(another(w), { answerMs: 60_000 })];
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(phone, 'Go on');
+    await w.ferretMoved({ stateAt: LATER });
+    await press(desk, 'Go on');
+    expect([sendIds(w).length, new Set(sendIds(w)).size]).toEqual([2, 1]);
+    // It ends again: the next "Go on" is another message.
+    await w.signedIn(ended({ signInCounter: 4 }));
+    await w.signedIn(good({ signInCounter: 5 }));
+    await press(phone, 'Go on');
+    expect(new Set(sendIds(w)).size).toBe(2);
+  });
+
+  it('a restart that was waited for sends nothing by itself when the login was signed in again meanwhile', async () => {
+    const w = world({ harness: 'codex', launchCount: 1 });
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'blocked' }], skipped: [], failed: [] },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w, { answerMs: 60_000 });
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(view, 'Restart and go on');
+    await w.signedIn(ended({ signInCounter: 4 }));
+    expect(kind(view)).toBe('needs');
+    await w.signedIn(good({ signInCounter: 5 }));
+    await w.ferretMoved({ harness: 'codex', launchCount: 2 });
+    await settle();
+    expect(sendIds(w)).toEqual([]);
+    await press(view, 'Go on');
+    expect(sendIds(w)).toHaveLength(1);
+    expect(requestIds(w)).toHaveLength(1);
+  });
+
+  it('a restart after a restart that did not help is a new one', async () => {
+    const w = world({ launchCount: 1 }, good({ signInCounter: 4 }));
+    w.at.prompt = { dialog: { kind: 'login-ended', title: 'Login expired' } };
+    w.at.routes = {
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+      [RESTART]: { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] },
+    };
+    const view = await show(w, { toolAsks: 'Login expired', answerMs: 60_000 });
+    await press(view, 'Go on');
+    for (const launchCount of [1, 2]) {
+      await w.ferretMoved({ launchCount, state: 'working' });
+      await w.ferretMoved({ launchCount });
+      await press(view, 'Restart and go on');
+    }
+    expect(new Set(requestIds(w)).size).toBe(2);
+    expect(new Set(sendIds(w)).size).toBe(3);
+  });
+
   it('a restart that gave up says so and gives the button back, for a new request', async () => {
     const w = world({ harness: 'codex', launchCount: 1 });
     w.at.routes = {
