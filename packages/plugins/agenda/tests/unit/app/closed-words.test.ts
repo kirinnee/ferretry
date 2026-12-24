@@ -12,5 +12,6 @@ describe('closedWord', () => {
   it('says Closed for a withdrawn or unknown one, and Answered for an answer', () => {
     expect(closedWord({ state: 'dismissed', closeReason: 'withdrawn' })).toBe('Closed');
     expect(closedWord({ state: 'answered' })).toBe('Answered');
+    expect(closedWord({ state: 'dismissed' })).toBe('Closed');
   });
 });

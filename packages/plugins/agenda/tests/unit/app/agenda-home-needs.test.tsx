@@ -97,10 +97,11 @@ describe('the lines Agenda draws', () => {
       [
         own(1, { type: 'notice', title: 'Nothing to do here', at: '2026-12-09T12:00:00.000Z' }),
         own(2, { type: 'choice', title: 'Pick a disk', at: '2026-12-09T09:00:00.000Z' }),
+        own(3, { type: 'choice', title: 'Pick a disk too', at: '2026-12-09T09:00:00.000Z' }),
       ],
       name,
     );
-    expect(lines.map(line => line.title)).toEqual(['Pick a disk', 'Nothing to do here']);
+    expect(lines.map(line => line.title)).toEqual(['Pick a disk', 'Pick a disk too', 'Nothing to do here']);
   });
 
   it('is one line per ferret, naming its oldest ask and how many more', () => {
