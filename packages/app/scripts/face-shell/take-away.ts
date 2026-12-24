@@ -19,15 +19,40 @@ const TAKEN = [
   'ShadowRealm',
   // Storage, locks and service workers hang on it, and a face needs none of the rest.
   'navigator',
+  // The graphics chip and the picture and film decoders are shared with the whole browser, and no `terminate()` stops them at once.
+  'OffscreenCanvas',
+  'createImageBitmap',
+  'ImageDecoder',
+  'VideoDecoder',
+  'VideoEncoder',
+  // Each refused try writes a line for the page's own thread to show, and nobody counts those.
+  'console',
+  'fetch',
+  'importScripts',
+  'EventSource',
+  'WebSocket',
+  'WebTransport',
+  'XMLHttpRequest',
   'webkitRequestFileSystem',
   'webkitRequestFileSystemSync',
   'webkitResolveLocalFileSystemURL',
   'webkitResolveLocalFileSystemSyncURL',
 ];
 
-export const TAKE_AWAY = `{
-  const names = ${JSON.stringify(TAKEN)};
-  for (let at = this; at; at = at.__proto__) for (let n = 0; n < ${TAKEN.length}; n += 1) delete at[names[n]];
-  for (let n = 0; n < ${TAKEN.length}; n += 1) if (names[n] in this) throw 'this face stands in the way of ' + names[n];
+const without = (names: readonly string[]): string => `{
+  const names = ${JSON.stringify(names)};
+  for (let at = this; at; at = at.__proto__) for (let n = 0; n < ${names.length}; n += 1) delete at[names[n]];
+  for (let n = 0; n < ${names.length}; n += 1) if (names[n] in this) throw 'this face stands in the way of ' + names[n];
 }
+`;
+
+export const TAKE_AWAY = without(TAKEN);
+/**
+ * THE HELPER AROUND THE ONLY WAY OUT. `postMessage` is fetched and taken away before one line of the helper runs, because the helper calls
+ * names (`Map`) that a face may have replaced: a function of the face would still find it there. It stays an ARROW, and strict: Chrome tells a
+ * function who called it (`Error.prepareStackTrace`), and any other kind would then give away what was handed to it.
+ */
+export const aroundPost = (helper: string): string => `((FY_POST) => { "use strict";
+${without(['postMessage', 'webkitPostMessage'])}${helper}
+})(this.postMessage);
 `;
