@@ -45,10 +45,16 @@ async function save(client: VoiceEngineClient, speed: number): Promise<string | 
 export function ReplySpeedRow({
   client,
   elevenlabs = false,
+  slowEngine = false,
 }: {
   readonly client: VoiceEngineClient | null;
   /** The machine speaks with ElevenLabs now: this setting is not used by it (it comes back when the free voice is chosen). */
   readonly elevenlabs?: boolean;
+  /**
+   * This computer's voice runs on the WebAssembly engine, which makes sound slower than it plays already at 1.0 (measured: 2.3 s of work
+   * for each second of sound), so nothing above Normal is offered: a faster speed leaves it no more time per second of sound.
+   */
+  readonly slowEngine?: boolean;
 }) {
   const [speed, setSpeed] = useState<number | null>(null);
   /** What the slider shows while it is held; the file is written when it is let go. */
@@ -102,13 +108,16 @@ export function ReplySpeedRow({
     <SettingRow
       settingId="voice-mode-computer-voice-speed"
       name="Computer's voice"
-      hint={elevenlabs ? 'Not used by ElevenLabs' : 'Slower to faster'}
+      hint={elevenlabs ? 'Not used by ElevenLabs' : slowEngine ? 'Normal or slower' : 'Slower to faster'}
       wide
       explanation={
         <p className="m-0">
           How fast the voice on your computer speaks in voice mode, from the next sentence on; a sentence already made
           finishes as it was. ElevenLabs is not covered by this line. The voice on this device has its own line, under
           Read aloud.
+          {slowEngine
+            ? ' Nothing faster than Normal is offered here: this computer makes its voice with the slow engine, which already works slower than the sound plays.'
+            : ''}
         </p>
       }
       control={labelId => (
@@ -118,7 +127,7 @@ export function ReplySpeedRow({
             id="reply-voice-speed"
             type="range"
             min={REPLY_SPEED_MIN}
-            max={REPLY_SPEED_MAX}
+            max={slowEngine ? REPLY_SPEED_DEFAULT : REPLY_SPEED_MAX}
             step={REPLY_SPEED_STEP}
             value={shown}
             disabled={client === null || speed === null || saving || elevenlabs}

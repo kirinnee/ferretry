@@ -252,7 +252,11 @@ function VoiceModePanel({
         speechReady={view.state === 'ready'}
         hear={hear}
       />
-      <ReplySpeedRow client={client} elevenlabs={source.lastInEffect === 'elevenlabs'} />
+      <ReplySpeedRow
+        client={client}
+        elevenlabs={source.lastInEffect === 'elevenlabs'}
+        slowEngine={reply.view?.runtime?.kind === 'wasm'}
+      />
       <PauseRow />
       <ShortWordsRow client={client} />
       <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
