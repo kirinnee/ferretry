@@ -36,10 +36,37 @@ event**, never sooner (one whole read is about 32 requests and 583 KB, and `usag
 wrote nothing). Events only ever make a page faster: where a ferret on the page runs, the timer keeps today's rhythm, feed or not.
 The "Running now" line is read at once on an event, once more 3 s later when that read found nothing new (the daemon re-reads a
 ferret's file at most every 2.5 s, so the first read can bring the old number: `confirmUnchanged`), and never more than once in 5 s
-(`minGapMs`): at most about 12 reads a minute, about 36 KB each with 60 running ferrets, so about +0.43 MB a minute on top of the whole
+(`minGapMs`): at most about 12 reads a minute, about 36 KB each with 60 running ferrets, so about +0.43 MB a minute (HARD CEILING 0.5 MB, a test) on top of the whole
 read (583 KB), only while the page is open and a ferret moves (measured: `live-events.test.ts`). A read counts as "nothing new" when the
 answer is the same apart from `computedAt` (`app/features/live/same-answer.ts`).
 The loop, its spacing and the rules a page cannot forget (hidden, failed, partial) are `app/features/live/paced-loop.ts`.
+
+## What an open page costs over the relay
+
+Looked up on 2026-12-23 4:13 PM PST (2026-12-24 00:13 UTC), not from memory:
+[Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) says the Free plan has
+100,000 Durable Object requests a day (reset 00:00 UTC), that a WebSocket message INCOMING to the object counts one request per 20
+messages ("100 WebSocket incoming messages would be charged as 5 requests"), and that outgoing messages are free;
+[Workers limits](https://developers.cloudflare.com/workers/platform/limits/) says 100,000 Worker requests a day (a WebSocket upgrade
+is one).
+
+A relayed read is one `req` record from the browser and the daemon's `res` in parts (4 KiB until the session has a delivery
+measurement, up to about 48 KiB after, relay-protocol §7), all INCOMING to the object. Worst case, parts of 4 KiB:
+
+| Page open 24 hours                | one running-line read | running line, 12 reads a minute | whole read, once a minute                             |
+| --------------------------------- | --------------------- | ------------------------------- | ----------------------------------------------------- |
+| 60 running ferrets (36 KB answer) | 1 + 9 = 10 messages   | 120 messages a minute           | 32 requests, 583 KB: 32 + 146 = 178 messages a minute |
+| 5 running ferrets (about 3 KB)    | 1 + 1 = 2 messages    | 24 messages a minute            | the same                                              |
+
+60 ferrets, worst case: (120 + 178) x 1,440 = 429,000 messages a day = about 21,500 billed requests, 21 % of the Free plan's 100,000, from ONE
+page left open for 24 hours; the running line is 173,000 of those messages (about 8,600 requests). With 5 ferrets the running line adds
+35,000 messages (1,700 requests). These are computed from the documents, not measured over a real relay, and they leave out the
+event feed, the other usage pages and every other panel of the same device, which share the same object. So one page does not
+reach the limit; five devices or tabs on a 60-ferret machine would.
+
+The page does not know its carrier: the plugin client (`PluginClient`) has `call`, `conditional`, `heldStore`, `keeps`, `subscribe`
+and `feed`, and nothing about how the device reaches the daemon. A "read every 15 s over the relay" rule would need a new field on that
+client; it is not built.
 
 ## Running now
 

@@ -438,10 +438,11 @@ describe('the usage figures event over the real daemon half', () => {
     // With events the whole read is the same; the running line is read again on an event (and once more 3 s later when the first
     // read found nothing new), but never more than once in 5 s: 12 reads a minute at the most (paced-loop.test.ts proves the loop keeps
     // to it), only while the page is open and ferrets move. Measured with 60 running ferrets: about +0.43 MB on top of the whole
-    // read, about +74 %. That is the price of a number a few seconds old instead of up to a minute old (daven's reading).
+    // read, about +69 % of what one open page reads today. That is the price of a number a few seconds old instead of up to a minute old (daven's reading).
     const whole = 583_000;
     const today = whole + runningLine;
-    const added = 12 * runningLine;
+    // The page reads the running line at most 13 times a minute (live-rules.test.tsx proves that count with a daemon that speaks every 2.5 s).
+    const added = 13 * runningLine;
     console.log(
       JSON.stringify({
         runningLineBytes: runningLine,
@@ -451,7 +452,9 @@ describe('the usage figures event over the real daemon half', () => {
         withoutTheFiveSecondGapItWouldBeKBPerMinute: (today + 24 * runningLine) / 1000,
       }),
     );
-    expect(added / today).toBeLessThanOrEqual(0.8);
+    // HARD CEILING with 60 running ferrets: measured 35.6 KB a read, 13 reads = 463 KB; the ceiling is 500 KB a minute (about 8 % margin).
+    // A bigger answer, or a bigger share, is red here and a decision for the owner, not a drift.
+    expect(added).toBeLessThanOrEqual(500_000);
     await h.stop();
   });
 

@@ -243,6 +243,32 @@ describe('usage#0 the Insights overview', () => {
     expect(count(client, 'GET /v1/usage/cost')).toBeGreaterThan(running);
   });
 
+  it('HARD CEILING: the daemon speaks every 2.5 s for a minute (the most it ever does), the "Running now" line is read at most 13 times (12 gaps of 5 s and the first), and not once in a hidden tab', async () => {
+    const { client, feed, view } = await overview();
+    const before = count(client, 'GET /v1/usage/cost');
+    for (let n = 0; n < 24; n += 1) {
+      feed.fire();
+      await page.wait(2_500);
+    }
+    const shown = count(client, 'GET /v1/usage/cost') - before;
+    expect(shown).toBeLessThanOrEqual(13);
+    // And it is not silent: the line follows the daemon.
+    expect(shown).toBeGreaterThanOrEqual(8);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await page.wait(6_000);
+    const hiddenFrom = count(client, 'GET /v1/usage/cost');
+    for (let n = 0; n < 24; n += 1) {
+      feed.fire();
+      await page.wait(2_500);
+    }
+    await view.unmount();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    expect(count(client, 'GET /v1/usage/cost') - hiddenFrom).toBe(0);
+  });
+
   it('reads on its own rhythm quietly: no read of it can raise an unlock prompt', async () => {
     const { client, view } = await overview();
     await view.unmount();
