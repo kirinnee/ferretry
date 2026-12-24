@@ -74,7 +74,7 @@ import {
   DEFAULT_ORDER,
   DEFAULT_CARRIER_PREFERENCE,
 } from '../lib/carrier-preference.ts';
-import type { CarrierOutage, ConnectionHealth } from '../lib/connection-health.ts';
+import { ATTEMPT_LASTS_MS, type CarrierOutage, type ConnectionHealth } from '../lib/connection-health.ts';
 import {
   carrierProbe,
   chooseConnection,
@@ -85,6 +85,7 @@ import {
   type ConnectionSkip,
   describeConnectionMethod,
   publishedConnectionMethods,
+  sameCarrier,
 } from '../lib/connection.ts';
 import { hostedAllowanceSentence } from '../lib/relay-allowance.ts';
 import { noTunnelReason, TUNNEL_SWITCHED_OFF, type TunnelServiceState } from '../lib/tunnel-service.ts';
@@ -295,14 +296,6 @@ function hostedRelayFallback(daemon: PairedDaemon, hostedRelayUrl: string | unde
   return parsed.success ? parsed.data : undefined;
 }
 
-/** Is this the same published address, dialled the same way? */
-const sameCarrier = (left: ConnectionMethod, right: ConnectionMethod): boolean => {
-  if (left.kind === 'direct') return right.kind === 'direct' && left.daemonUrl === right.daemonUrl;
-  if (left.kind === 'webrtc') return right.kind === 'webrtc';
-  if (left.kind === 'tunnel') return right.kind === 'tunnel' && left.tunnelUrl === right.tunnelUrl;
-  return right.kind === 'relay' && left.relayUrl === right.relayUrl;
-};
-
 /**
  * The direct address this device paired over — what the pairing recorded for this daemon, nothing discovered or guessed
  * — as a carrier. Only a record carrying the POSITIVE mark (`pairedOver: 'direct'`, written by the pairing that crossed
@@ -378,6 +371,10 @@ interface WalkPlan {
   offersLost?: number;
   /** The race this walk is running for its machine, until it commits or gives up. */
   leads?: RaceFlight;
+  /** When it was let through to dial. */
+  letAt?: number;
+  /** It looked at the tunnel beside a silent relay ({@link CarrierRouter.#lookingOut}). */
+  lookedOut?: boolean;
   /** This walk's place at the gate, and — when it waited there for nothing — the close it ends with. */
   turn?: GateTurn | undefined;
   waitedOut?: GateClose | undefined;
@@ -608,6 +605,8 @@ export class CarrierRouter {
    * asked, so this is no lost offer: what carries instead is the page's choice, until there is somebody else to ask through.
    */
   readonly #unasked = new Map<string, { readonly through: IntroducerRequest | undefined }>();
+  /** Machines whose tunnel was looked at beside a silent relay: when, and whether one look opened (then it was the last). */
+  readonly #looks = new Map<string, { at: number; opened: boolean }>();
   readonly #listeners = new Set<() => void>();
   /** Each machine's record as it was stored at its last rewalk: a transport keeps the one it was made with. */
   readonly #records = new Map<string, PairedDaemon>();
@@ -806,6 +805,7 @@ export class CarrierRouter {
     this.#absent.delete(daemonId);
     this.#unintroduced.delete(daemonId);
     this.#unasked.delete(daemonId);
+    this.#looks.delete(daemonId);
     this.#sticky.delete(daemonId);
     this.#stopped.delete(daemonId);
     this.#racing.get(daemonId)?.settle();
@@ -859,9 +859,60 @@ export class CarrierRouter {
       return;
     }
     plan.entered = true;
+    plan.letAt = this.deps.now();
     // The race of a walk before it, stuck for as long, holds nobody any more (up to 49 s): who waited on it joins this one's.
     if (plan.turn?.asks() === true) this.#racing.get(daemon.daemon)?.settle();
-    yield* this.#steps(daemon, plan, entry, failures);
+    for await (const step of this.#steps(daemon, plan, entry, failures))
+      yield races && tunnel !== undefined ? this.#lookingOut(daemon, plan, step, tunnel) : step;
+  }
+
+  /**
+   * A SILENT RELAY DOES NOT HIDE A TUNNEL THAT IS BACK. A relay that opens and says nothing is given 45 s, because a slow
+   * link may need them, and until a walk has ended with nothing the page does not know that the machine is away
+   * ({@link OutageGate}). So once a page that had a session and has none has waited {@link ATTEMPT_LASTS_MS}, the tunnel
+   * is looked at beside the relay, as a gate's stream does: every {@link TUNNEL_TRY_EVERY_MS} for the whole page, no
+   * relay dial, no failure anybody hears of, and one that opened and proved nothing is the last. The relay's own dial goes
+   * on, and nobody calls the machine away: what speaks first carries the session.
+   */
+  #lookingOut(daemon: PairedDaemon, plan: WalkPlan, step: WalkStep, tunnel: ConnectionMethod): WalkStep {
+    const daemonId = daemon.daemon;
+    const relay = step.kind === 'race' || (step.kind === 'leg' && step.leg.method.kind === 'relay');
+    if (!relay || !this.#newest.has(daemonId)) return step;
+    const waited = this.deps.now() - (plan.letAt ?? this.deps.now());
+    const look = {
+      method: tunnel,
+      afterMs: Math.max(ATTEMPT_LASTS_MS - waited, TUNNEL_TRY_EVERY_MS),
+      everyMs: TUNNEL_TRY_EVERY_MS,
+      leg: (): WalkLeg | undefined => {
+        const held = this.#looks.get(daemonId);
+        const now = this.deps.now();
+        if (held !== undefined && (held.opened || now - held.at < TUNNEL_TRY_EVERY_MS)) return undefined;
+        // Known to be away, the gate sees to it; and a page with a live session is missing nothing.
+        if (this.#isAway(daemonId) || (this.#entries.get(daemonId)?.live.size ?? 0) > 0) return undefined;
+        const found = this.#leg(daemon, tunnel, plan, true);
+        if (found.kind !== 'leg') return undefined;
+        const mine = { at: now, opened: false };
+        this.#looks.set(daemonId, mine);
+        plan.lookedOut = true;
+        return {
+          ...found.leg,
+          silentMs: TUNNEL_TRY_EVERY_MS,
+          quiet: (opened: boolean) => {
+            if (opened) mine.opened = true;
+          },
+        };
+      },
+    };
+    return step.kind === 'race'
+      ? { ...step, look }
+      : {
+          kind: 'race',
+          lead: (step as Extract<WalkStep, { readonly kind: 'leg' }>).leg,
+          headStartMs: RELAY_SESSION_DEADLINE_MS,
+          follower: () => Promise.resolve(undefined),
+          alone: true,
+          look,
+        };
   }
 
   /** A dial for a carrier-control session: the introducers only, and no winner remembered (R634). */
@@ -1561,7 +1612,12 @@ export class CarrierRouter {
         this.deps.health?.answered(daemonId);
         this.deps.drops?.reconnected(daemonId);
         if (!decides) return undefined;
-        const endsAbsence = this.#away.delete(daemonId) || wasAway;
+        // Found by a look beside a silent relay: the machine was away after all, and every other walk goes this way now.
+        // Unless another session got in meanwhile: then it was there.
+        const found = plan.lookedOut === true && method.kind === 'tunnel' && entry.live.size === 0;
+        delete plan.lookedOut;
+        this.#looks.delete(daemonId);
+        const endsAbsence = this.#away.delete(daemonId) || wasAway || found;
         if (endsAbsence) {
           this.#era.set(daemonId, this.#eraOf(daemonId) + 1);
           this.#absent.delete(daemonId);
