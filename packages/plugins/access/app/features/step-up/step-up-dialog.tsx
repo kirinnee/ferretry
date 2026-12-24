@@ -19,14 +19,18 @@ import { ActionRow, browserClipboardWriter, CopyButton } from '@ferretry/app/ui'
 import { Fingerprint, ShieldCheck } from 'lucide-react';
 import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import { useDialogFocus } from '../../shell-grants.ts';
-import { otherAddressSentence } from '../../lib/machine-address.ts';
+import { isKnownAppAddress, otherAddressSentence } from '../../lib/machine-address.ts';
 import { AFTER_WINDOW_SENTENCE, NO_WINDOW_SENTENCE } from '../../lib/passkey-panel.ts';
 import type { StepUpGate } from '../../lib/step-up-gate.ts';
 
 const copyWriter = browserClipboardWriter();
 
-/** The way on from the wrong address. In THIS tab: another tab or the in-app browser would leave the old page behind as a trap. */
+/**
+ * The way on from the wrong address. In THIS tab: another tab or the in-app browser would leave the old page behind as a trap.
+ * Nothing for an address that is not the app's own: the machine named it, so the page says it and never leads there.
+ */
 export function OtherAddressLink({ address }: { readonly address: string }) {
+  if (!isKnownAppAddress(address)) return null;
   return (
     <a className="kt-btn min-h-[44px]" data-variant="primary" data-passkey-other-address="" href={address}>
       Open Ferretry there

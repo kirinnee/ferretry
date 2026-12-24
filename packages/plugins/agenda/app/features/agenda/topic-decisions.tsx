@@ -83,6 +83,7 @@ function Decision({
   stamp,
   frees,
   openIt,
+  page,
   outcomes,
   onOutcome,
   onAnswered,
@@ -96,6 +97,8 @@ function Decision({
   readonly frees: number | undefined;
   /** Where an OLD ask is answered (and how to get there); absent for an agenda of the new kind. */
   readonly openIt: { readonly to: string; readonly go: (to: string) => void } | undefined;
+  /** The item's own page: where a yes that needs a typed word is given. */
+  readonly page: { readonly to: string; readonly go: (to: string) => void };
   /** What the panels said about presses on this agenda (kept by the tab). */
   readonly outcomes: readonly Outcome[];
   readonly onOutcome: (agenda: string, task: string, sentence: string | null) => void;
@@ -139,10 +142,13 @@ function Decision({
   // "Sent." belongs to the round it was sent for: a new open round (another etag) is a fresh question.
   const phase = raw.kind === 'sent' && raw.etag !== read?.etag ? IDLE : raw;
   // The controls are the current round's. Until the read of a rewritten agenda lands, an action the summary no longer shows draws none.
-  const choices =
+  const offered =
     held !== false || read === null || openIt !== undefined || read.action.type !== summary.action
       ? []
       : answerChoices(read.action).filter(choice => !claimed.includes(choice.key));
+  /** A risky yes needs a word typed first: it is given on the item's page, never here. */
+  const guarded = offered.find(choice => choice.key === read?.request?.match?.yes);
+  const choices = offered.filter(choice => choice !== guarded);
   const press = async (key: string): Promise<void> => {
     const choice = choices.find(each => each.key === key);
     if (read === null || choice === undefined || pressing.current) return;
@@ -252,6 +258,14 @@ function Decision({
           </Button>
         ))}
       </div>
+      {guarded === undefined ? null : (
+        <p className="fy-topic__muted" data-needs-word="">
+          “{guarded.label}” needs a word typed first.{' '}
+          <RouteLink data-open-page="" onNavigate={page.go} to={page.to}>
+            Open it
+          </RouteLink>
+        </p>
+      )}
       {phase.kind === 'sent' ? (
         <p className="fy-topic__muted" role="status">
           Sent.
@@ -325,27 +339,27 @@ export function TopicDecisions({
     <>
       {note}
       <ol className="fy-topic__list" data-decisions="">
-        {waiting.map(summary => (
-          <Decision
-            frees={ranking.frees.get(summary.id)}
-            key={summary.id}
-            onAnswered={onAnswered}
-            onOutcome={onOutcome}
-            outcomes={outcomes.filter(each => each.agenda === summary.id)}
-            openIt={
-              isOldAsk(summary, topic)
-                ? {
-                    to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
-                    go: to => router?.navigate(to),
-                  }
-                : undefined
-            }
-            runtime={runtime}
-            stamp={stamp}
-            summary={summary}
-            topic={topic}
-          />
-        ))}
+        {waiting.map(summary => {
+          const page = {
+            to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
+            go: (to: string) => router?.navigate(to),
+          };
+          return (
+            <Decision
+              frees={ranking.frees.get(summary.id)}
+              key={summary.id}
+              onAnswered={onAnswered}
+              onOutcome={onOutcome}
+              outcomes={outcomes.filter(each => each.agenda === summary.id)}
+              openIt={isOldAsk(summary, topic) ? page : undefined}
+              page={page}
+              runtime={runtime}
+              stamp={stamp}
+              summary={summary}
+              topic={topic}
+            />
+          );
+        })}
       </ol>
       <Outcomes outcomes={gone} />
     </>

@@ -880,9 +880,10 @@ is printed as `fy`.
 **A page at another address says so first.** A passkey belongs to one address of the app, and a machine takes passkeys at one:
 `GET /v1/passkeys` says it as `appOrigin`, the very value the machine's own check compares with (`allowedOrigins`; left out when there is
 more than one). A page at another address (the preview's page on a machine that now runs the ordinary build) offers no passkey, prints no
-command and shows no reminder, because none of them can work there: the prompts and Settings → Security name the machine's address, link to it,
-and say that this device pairs again there. The page never works that address out from its own build, which names the page's. The address is taken only as a
-bare `https` origin (or `http` on this computer). An older machine does not say it: then nothing changes before the press, and a refusal says "This machine
+command and shows no reminder, because none of them can work there: the prompts and Settings → Security name the machine's address
+and say that this device pairs again there. They link to it only when it is one of the app's own addresses (this build's, the hosted app, the 5.0
+preview); any other is plain text, because the machine names it and could name a copy of the app. The page never works that address out
+from its own build, which names the page's. The address is taken only as a bare `https` origin (or `http` on this computer). An older machine does not say it: then nothing changes before the press, and a refusal says "This machine
 takes passkeys only on its own app address."
 
 **The first window is offered at pairing.** Where the success screen has a way to reach the machine it just paired with, it offers

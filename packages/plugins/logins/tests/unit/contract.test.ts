@@ -85,12 +85,13 @@ describe('logins contract', () => {
     expect(HarnessLoginSubmissionSchema.safeParse({ outcome: 'refused', reason: 'x', token: 'y' }).success).toBe(false);
   });
 
-  test('dropping or raising a budget limit is a loosening; lowering or adding one is not', () => {
+  test('a budget in a login file loosens nothing, whatever is done to it: nothing measures it', () => {
     const budget = (daily: number | undefined) => ({
       budget: daily === undefined ? undefined : { daily: { hard: daily } },
     });
-    expect(loginLoosening('a', budget(5), budget(10))).toHaveLength(1);
-    expect(loginLoosening('a', budget(5), {})).toHaveLength(1);
+    expect(loginLoosening('a', budget(5), budget(10))).toEqual([]);
+    expect(loginLoosening('a', budget(5), {})).toEqual([]);
+    expect(loginLoosening('a', budget(5), undefined)).toEqual([]);
     expect(loginLoosening('a', budget(10), budget(5))).toEqual([]);
     expect(loginLoosening('a', {}, budget(5))).toEqual([]);
     expect(loginLoosening('a', undefined, budget(5))).toEqual([]);
@@ -108,9 +109,9 @@ describe('logins contract', () => {
     expect(loginLoosening('a', on, {})).toEqual([]);
     expect(loginLoosening('a', on, undefined)).toEqual([]);
     expect(loginLoosening('a', undefined, off)).toEqual([]);
-    // a mark and a raised budget are two sentences
+    // a mark and a raised budget: only the mark is a sentence
     expect(
       loginLoosening('a', { budget: { daily: { hard: 5 } } }, { ...on, budget: { daily: { hard: 9 } } }),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 });
