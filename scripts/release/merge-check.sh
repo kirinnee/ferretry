@@ -9,10 +9,9 @@ set -uo pipefail
 #
 # Env (for tests; the defaults are the real ones):
 #   MERGE_CHECK_REMOTE    git remote to fetch from (default: origin)
-#   MERGE_CHECK_MANIFEST  path or URL of the release manifest (default: https://ferretry-v5.pages.dev/release-manifest.json)
+#   MERGE_CHECK_MANIFEST  path or URL of the release manifest (default: <the app address read from the commit>/release-manifest.json)
 
 remote="${MERGE_CHECK_REMOTE:-origin}"
-manifest="${MERGE_CHECK_MANIFEST:-https://ferretry-v5.pages.dev/release-manifest.json}"
 fact_path="scripts/release/everyone-major"
 
 [ "$#" -eq 1 ] || {
@@ -66,6 +65,14 @@ if git diff --quiet "${after}" "${commit}" -- . ':(exclude)Casks'; then
 else report fail "tree differs from rebuild/5.0-after outside Casks/"; fi
 
 # 4. The commit the live app was built from is an ancestor (its deploy refuses anything that is not a descendant).
+#    The app's address is read from the commit itself, never spelled here: `preview_origin` in the hosted-app-origin script (the
+#    address the app is deployed to today), else the source module's DEFAULT_HOSTED_APP_ORIGIN (once that is the app's address).
+origin_script="$(git show "${commit}:scripts/ci/hosted-app-origin.sh" 2>/dev/null)"
+origin_source="$(git show "${commit}:packages/core/kernel/contract/hosted-app.ts" 2>/dev/null)"
+app_origin="$(printf '%s\n' "${origin_script}" | sed -n "s/^preview_origin='\(https:\/\/[^']*\)'$/\1/p" | head -n1)"
+[ -n "${app_origin}" ] || app_origin="$(printf '%s\n' "${origin_source}" | sed -n "s/^export const DEFAULT_HOSTED_APP_ORIGIN = '\(https:\/\/[^']*\)';$/\1/p" | head -n1)"
+if [ -n "${app_origin}" ]; then report ok "app address ${app_origin} (read from the commit)"; else report fail "app address not readable from the commit"; fi
+manifest="${MERGE_CHECK_MANIFEST:-${app_origin}/release-manifest.json}"
 case "${manifest}" in
 http://* | https://*) body="$(curl -fsS --max-time 30 "${manifest}" 2>/dev/null)" ;;
 *) body="$(cat "${manifest}" 2>/dev/null)" ;;
@@ -79,7 +86,7 @@ elif git merge-base --is-ancestor "${live}" "${commit}"; then
   report ok "live app commit ${live:0:10} is an ancestor"
 else report fail "live app commit ${live:0:10} is NOT an ancestor"; fi
 
-# 5. Everybody still gets major 4 (builder A's fact file, read from the commit itself).
+# 5. Everybody still gets major 4 (the fact file, read from the commit itself).
 fact="$(git show "${commit}:${fact_path}" 2>/dev/null | tr -d '[:space:]')"
 if [ "${fact}" = "4" ]; then
   report ok "${fact_path} says 4"

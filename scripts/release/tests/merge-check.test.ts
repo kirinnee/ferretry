@@ -61,6 +61,12 @@ function world(): World {
   write(work, 'Casks/ferretry.rb', 'version "4.291.18"\n');
   write(work, 'scripts/release/everyone-major', '4\n');
   write(work, 'app.txt', 'v4\n');
+  write(work, 'scripts/ci/hosted-app-origin.sh', "preview_origin='https://app.example.test'\n");
+  write(
+    work,
+    'packages/core/kernel/contract/hosted-app.ts',
+    "export const DEFAULT_HOSTED_APP_ORIGIN = 'https://default.example.test';\n",
+  );
   commit(work, 'base');
   // main moved on: a newer cask.
   git(work, 'checkout', '-q', '-b', 'main');
@@ -105,11 +111,12 @@ function candidateWith(w: World, name: string, build: () => void): string {
 }
 
 describe('merge-check.sh', () => {
-  test('green: all five lines OK, shas printed, exit 0', () => {
+  test('green: all six lines OK, shas printed, exit 0', () => {
     const w = world();
     const r = run(w, w.candidate, w.manifest(w.live));
     expect(r.code).toBe(0);
-    expect(r.text.match(/^OK /gm)?.length).toBe(5);
+    expect(r.text.match(/^OK /gm)?.length).toBe(6);
+    expect(r.text).toContain('OK   app address https://app.example.test');
     expect(r.text).not.toContain('FAIL');
     expect(r.text).toContain(`used: commit=${w.candidate}`);
     expect(r.text).toContain(`main=${git(w.work, 'rev-parse', 'main')}`);
@@ -164,6 +171,27 @@ describe('merge-check.sh', () => {
     expect(run(w, w.candidate, join(w.root, 'absent.json')).code).toBe(1);
     const unknown = 'f'.repeat(40);
     expect(run(w, w.candidate, w.manifest(unknown)).text).toContain('is not in this repository');
+  });
+
+  test('the app address is read from the commit: the script first, then the source default, else red', () => {
+    const w = world();
+    const noPreview = candidateWith(w, 'no-preview-origin', () => {
+      git(w.work, 'merge', '-q', '-s', 'ours', '--no-commit', 'main');
+      git(w.work, 'checkout', 'main', '--', 'Casks/');
+      write(w.work, 'scripts/ci/hosted-app-origin.sh', '#!/usr/bin/env bash\n');
+      commit(w.work, 'merge main, no preview origin');
+    });
+    expect(run(w, noPreview, w.manifest(w.live)).text).toContain('OK   app address https://default.example.test');
+    const nothing = candidateWith(w, 'no-origin-at-all', () => {
+      git(w.work, 'merge', '-q', '-s', 'ours', '--no-commit', 'main');
+      git(w.work, 'checkout', 'main', '--', 'Casks/');
+      write(w.work, 'scripts/ci/hosted-app-origin.sh', '#!/usr/bin/env bash\n');
+      write(w.work, 'packages/core/kernel/contract/hosted-app.ts', '// nothing\n');
+      commit(w.work, 'merge main, no origin anywhere');
+    });
+    const r = run(w, nothing, w.manifest(w.live));
+    expect(r.code).toBe(1);
+    expect(r.text).toContain('FAIL app address not readable');
   });
 
   test('red 5: the fact file does not say 4', () => {

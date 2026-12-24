@@ -23,7 +23,7 @@ Pick the way you installed Ferretry. `fy daemon status` names it.
 | Homebrew              | Nothing, for now: the plain cask stays on 4.x. To be safe, pin it (below).                                              |
 | apt (Debian, Ubuntu)  | Nothing: no 5.x package is published there. `sudo apt-mark hold fy` stops `apt upgrade` for good.                       |
 | dnf (Fedora, RHEL)    | Nothing: no 5.x package is published there. `sudo dnf versionlock add fy` does the same (needs the versionlock plugin). |
-| Nix profile           | Nix follows `main`, so it **will** bring 5.0. Pin 4 now (below).                                                        |
+| Nix profile           | Nix follows `main`: 5.0 comes with your next `nix profile upgrade`, not by itself. To stay on 4, pin it now (below).    |
 | Nix flake input       | Same: point the input at the v4 tag (below).                                                                            |
 | Script (`install.sh`) | Do not run the `latest` line again. Install 4 by name (below).                                                          |
 
