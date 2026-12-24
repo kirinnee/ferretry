@@ -40,6 +40,8 @@ const model = Bun.serve({
     const wantsPerm = /PERM/.test(lastUser) && !toolDone;
     const askM = /ASKFY (\w+) (choice|reply)/.exec(lastUser);
     const wantsAsk = askM !== null && !toolDone;
+    const runM = /RUNSH (\w+) :: ([A-Za-z0-9+/=]+)/.exec(lastUser);
+    const wantsRun = runM !== null && !toolDone;
     if (!toolDone) userLog.push({ at: Date.now(), text: lastUser.slice(-400) });
     const slow = /SLOW(\d+)/.exec(lastUser);
     modelLog.push({ at: Date.now(), kind: wantsPerm ? 'perm' : slow ? 'slow' : /summar|compact|handoff/i.test(lastUser) ? 'compact' : 'plain' });
@@ -50,6 +52,11 @@ const model = Bun.serve({
     if (wantsProbe) {
       const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
       const cmd = `(echo "FY_HOME=\${FY_HOME:-unset} FY_PORT=\${FY_PORT:-unset} FY_URL=\${FY_URL:-unset}"; fy ps 2>&1 | cut -c1-80 | head -12) > ${process.env.UT_ROOT}/fyprobe-six.txt 2>&1`;
+      item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
+    } else if (wantsRun) {
+      const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
+      const base = `${process.env.UT_ROOT}/runsh-${runM?.[1]}`;
+      const cmd = `(echo '${runM?.[2]}' | base64 -d > ${base}.sh; timeout 25 bash ${base}.sh > ${base}.txt 2>&1; echo "EXIT $?" >> ${base}.txt)`;
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
     } else if (wantsAsk) {
       const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
@@ -707,6 +714,86 @@ if (ROWS.includes('r7b')) {
   const sd = stateDoc(a);
   out(`  state document now: turnState=${String(sd?.turnState)} permissionRequest=${JSON.stringify(sd?.permissionRequest ?? null).slice(0, 120)}`);
   proxyOff();
+}
+
+// ================= h4726: PR 4726 — every command that needs an answer asks at a terminal (No = nothing done); in a pipe, with --json, with stderr redirected and inside a ferret it never hangs
+if (ROWS.includes('h4726')) {
+  out('\n=== H 4726: commands that need an answer, on a real daemon with made-up data (real Codex ferret, real pty)');
+  const { envFor } = await import('./lib.ts');
+  await stopDaemon('SIGTERM');
+  const u = await startDaemon('h4726', TREE);
+  out(`  daemon ready=${u.ready}; build ${(process.env.UT_CBIN as string).split('/').pop()?.slice(0, 12)}`);
+  await sleep(14_000);
+  const FY = join(process.env.UT_CBIN as string, 'fy');
+  const clean = (s: string): string => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\x1b\][^\x07]*\x07/g, '').replace(/\r/g, '').replace(/\s+/g, ' ').trim();
+  const sec = fy(TREE, ['secret', 'set', 'H_SECRET'], 'made-up-secret-value-1');
+  const mkLogin = (id: string): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:H_SECRET}', '--env', 'ANTHROPIC_BASE_URL=http://127.0.0.1:1']); return `${id} -> ${r.code}`; };
+  out(`  setup: secret ${sec.code}; logins ${['L-a', 'L-b', 'L-c', 'L-d', 'L-e', 'L-f'].map(mkLogin).join(', ')}`);
+  for (const n of ['spare1', 'spare2', 'spare3', 'spare4', 'spare5']) out(`  runtime add ${n}: ${fy(TREE, ['runtime', 'add', n, '--login', 'L-a', '--yes', '--add-another']).code}`);
+  await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+  const has = (kind: 'runtime' | 'login', name: string): boolean => new RegExp(`(^|\\s)${name}(\\s|$)`, 'm').test(fy(TREE, [kind, 'ls']).out);
+  const hashTree = (): string => Bun.spawnSync(['bash', '-c', `cd ${HOME} && find config -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null | sha256sum | cut -c1-12`], { stdout: 'pipe' }).stdout.toString().trim();
+  type Pty = { screen: string; asked: boolean; code: number | null; ms: number };
+  const atPty = async (args: string[], asks: RegExp, answer: string | undefined, o: { stderrTo?: string; extra?: Record<string, string>; timeoutMs?: number } = {}): Promise<Pty> => {
+    let screen = ''; let asked = false; const t0 = Date.now();
+    const argv = o.stderrTo === undefined ? [FY, ...args] : ['bash', '-c', `exec "${FY}" ${args.map(a => `'${a}'`).join(' ')} 2>${o.stderrTo}`];
+    const child = Bun.spawn(argv, {
+      cwd: PROJ, env: { ...envFor(), ...(o.extra ?? {}) }, timeout: o.timeoutMs ?? 20_000, killSignal: 'SIGKILL',
+      terminal: { cols: 200, rows: 40, data: (term, chunk) => { screen += new TextDecoder().decode(chunk); if (!asked && answer !== undefined && asks.test(clean(screen))) { asked = true; term.write(answer + '\r'); } } },
+    });
+    const code = await child.exited;
+    return { screen: clean(screen), asked, code, ms: Date.now() - t0 };
+  };
+  const piped = async (args: string[], extra: string[] = []): Promise<Pty> => {
+    const t0 = Date.now();
+    const child = Bun.spawn(['bash', '-c', `"${FY}" ${[...args, ...extra].map(a => `'${a}'`).join(' ')} < /dev/null 2>&1 | cat`], { cwd: PROJ, env: envFor(), timeout: 20_000, killSignal: 'SIGKILL', stdout: 'pipe', stderr: 'pipe' });
+    const text = await new Response(child.stdout).text(); const code = await child.exited;
+    return { screen: clean(text), asked: false, code, ms: Date.now() - t0 };
+  };
+  const line = (label: string, r: Pty, extra = ''): void => out(`  [${label}] exit ${r.code} in ${(r.ms / 1000).toFixed(1)} s; answered ${r.asked}; ${extra}screen: ${r.screen.slice(0, 330)}`);
+  // 1) fy runtime rm
+  out('\n  --- fy runtime rm <name>  (Runtimes)');
+  let h0 = hashTree();
+  let r = await atPty(['runtime', 'rm', 'spare1'], /\[y\/N\]|Type "|\(y\/n\)|confirm/i, 'n'); line('at a terminal, answer n', r, `spare1 still there: ${has('runtime', 'spare1')}; config hash same: ${hashTree() === h0}; `);
+  r = await piped(['runtime', 'rm', 'spare2']); line('stdout piped, stdin /dev/null', r, `spare2 still there: ${has('runtime', 'spare2')}; `);
+  r = await atPty(['runtime', 'rm', 'spare2', '--json'], /\[y\/N\]|Type "/i, 'n', { timeoutMs: 12_000 }); line('at a terminal with --json', r, `spare2 still there: ${has('runtime', 'spare2')}; `);
+  r = await atPty(['runtime', 'rm', 'spare2'], /\[y\/N\]|Type "/i, 'n', { stderrTo: '/dev/null', timeoutMs: 12_000 }); line('at a terminal, stderr redirected', r, `spare2 still there: ${has('runtime', 'spare2')}; `);
+  r = await atPty(['runtime', 'rm', 'spare3'], /\[y\/N\]|Type "|\(y\/n\)|confirm/i, 'y'); line('at a terminal, answer y', r, `spare3 gone: ${!has('runtime', 'spare3')}; `);
+  // 2) fy login rm
+  out('\n  --- fy login rm <id>  (Logins)');
+  h0 = hashTree();
+  r = await atPty(['login', 'rm', 'L-d'], /\[y\/N\]|Type "|\(y\/n\)|confirm/i, 'n'); line('at a terminal, answer n', r, `L-d still there: ${has('login', 'L-d')}; config hash same: ${hashTree() === h0}; `);
+  r = await piped(['login', 'rm', 'L-e']); line('stdout piped, stdin /dev/null', r, `L-e still there: ${has('login', 'L-e')}; `);
+  r = await atPty(['login', 'rm', 'L-f'], /\[y\/N\]|Type "|\(y\/n\)|confirm/i, 'y'); line('at a terminal, answer y', r, `L-f gone: ${!has('login', 'L-f')}; `);
+  // 3) fy secret set (hidden)
+  out('\n  --- fy secret set MADE_UP  (Vault; the value is hidden)');
+  r = await atPty(['secret', 'set', 'H_HIDDEN'], /value|secret|paste|enter/i, 'made-up-typed-value-9'); line('at a terminal, a value typed', r, `value visible on the screen: ${r.screen.includes('made-up-typed-value-9')}; secret listed: ${/H_HIDDEN/.test(fy(TREE, ['secret', 'ls']).out)}; `);
+  r = await piped(['secret', 'set', 'H_HIDDEN2']); line('stdout piped, stdin /dev/null', r, `secret listed: ${/H_HIDDEN2/.test(fy(TREE, ['secret', 'ls']).out)}; `);
+  // 4) fy agenda clear --agents with a real ask raised by a real Codex ferret
+  out('\n  --- fy agenda clear --agents  (Agenda)');
+  const ak = await startCodex('H-ASK', 'ASKFY h1 choice');
+  for (let i = 0; i < 30 && !existsSync(join(process.env.UT_ROOT ?? '.', 'a1-raise-h1.txt')); i++) await sleep(2000);
+  await sleep(3000);
+  const openBefore = fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 200);
+  out(`  open asks before: ${openBefore}`);
+  r = await atPty(['agenda', 'clear', '--agents'], /\[y\/N\]|\(y\/n\)/i, 'n'); line('at a terminal, answer n', r, `open asks after: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 160)}; `);
+  r = await piped(['agenda', 'clear', '--agents']); line('stdout piped, stdin /dev/null', r, `open asks after: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 160)}; `);
+  // 5) inside a ferret: the same commands run by a real ferret's own shell
+  out('\n  --- inside a ferret (a real Codex ferret runs each command in its own shell; the file shows how it ended; EXIT 124 = it hung and was cut at 25 s)');
+  const fid = await startCodex('H-INSIDE', 'hi');
+  for (let i = 0; i < 40 && !transcript(fid).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+  await sleep(3000);
+  const inside = async (k: string, cmd: string): Promise<void> => {
+    fy(TREE, ['send', fid, `RUNSH ${k} :: ${Buffer.from(cmd).toString('base64')}`]);
+    const f = join(process.env.UT_ROOT ?? '.', `runsh-${k}.txt`);
+    for (let i = 0; i < 45 && !(existsSync(f) && /EXIT \d+/.test(readFileSync(f, 'utf8'))); i++) await sleep(1000);
+    out(`  [inside ferret: ${cmd}] ${existsSync(f) ? clean(readFileSync(f, 'utf8')).slice(0, 360) : '(no output file: the ferret did not run it)'}`);
+  };
+  await inside('a', 'fy runtime rm spare4');
+  await inside('b', 'fy login rm L-c');
+  await inside('c', 'fy agenda clear --agents');
+  out(`  after those: spare4 still there ${has('runtime', 'spare4')}; L-c still there ${has('login', 'L-c')}; open asks: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 120)}`);
+  void ak;
 }
 
 // ================= xl: daemon starts under CPU load — does the first Codex ferret get its report hooks?
