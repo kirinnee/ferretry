@@ -286,7 +286,9 @@ export function FyRenderBlock({
   const block = useSettledBlock(arriving, settleMs);
   const presentation = fyRenderPresentation(block);
   const { near, visible, held } = useViewportPresence(hostRef);
-  useKeepDrawn(near);
+  /** A media block whose file could not be read just now: nothing is drawn, so a slow link may offer it again. */
+  const [unread, setUnread] = useState(false);
+  useKeepDrawn(near && !unread);
   const sourcePanelId = useId();
 
   const [sourceOpen, setSourceOpen] = useState(false);
@@ -659,6 +661,7 @@ export function FyRenderBlock({
         block={block}
         key={`media:${generation.current}:${revision}`}
         onShape={setMediaRow}
+        onUnread={setUnread}
         {...(readWorkspaceMedia === undefined ? {} : { readWorkspaceMedia })}
       />
     ) : picture && svgSize !== null ? (

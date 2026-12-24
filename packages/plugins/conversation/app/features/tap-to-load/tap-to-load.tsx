@@ -9,8 +9,16 @@
  */
 
 import { linkModePort, type LinkMode } from '@ferretry/plugin-connections/contract';
-import { type ComponentType, type ReactNode, useState, useSyncExternalStore } from 'react';
-import { type KeepDrawn, KeepDrawnContext, useKeepDrawn } from './keep-drawn.ts';
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { TapAboveContext, useKeepDrawn } from './keep-drawn.ts';
 
 /** The mode now, and a re-render when it changes. */
 const useLinkMode = (): LinkMode => {
@@ -36,15 +44,22 @@ export interface TapToLoadProps {
 /** The children in the normal mode; in the saver mode one "Tap to load" button until tapped, unless they are drawn already. */
 export function TapToLoad({ what, bytes, children }: TapToLoadProps) {
   const mode = useLinkMode();
-  const [tapped, setTapped] = useState(false);
+  const { keep: keepAbove, tapped: tappedAbove } = useContext(TapAboveContext);
+  const [tappedHere, setTapped] = useState(false);
+  const tapped = tappedHere || tappedAbove;
   /** How many parts of the children are drawn now; while there is one, they are not taken away. */
   const [drawn, setDrawn] = useState(0);
-  const [keep] = useState<KeepDrawn>(() => () => {
+  const keep = useCallback(() => {
     setDrawn(count => count + 1);
-    return () => setDrawn(count => count - 1);
-  });
+    const letGoAbove = keepAbove();
+    return () => {
+      setDrawn(count => count - 1);
+      letGoAbove();
+    };
+  }, [keepAbove]);
+  const here = useMemo(() => ({ keep, tapped }), [keep, tapped]);
   if (mode === 'normal' || tapped || drawn > 0)
-    return <KeepDrawnContext.Provider value={keep}>{children}</KeepDrawnContext.Provider>;
+    return <TapAboveContext.Provider value={here}>{children}</TapAboveContext.Provider>;
   return (
     <button
       aria-label={`Tap to load ${what}${sizeHint(bytes)}`}

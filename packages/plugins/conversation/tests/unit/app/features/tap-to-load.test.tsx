@@ -45,8 +45,10 @@ const linkMode = (initial: LinkMode) => {
 
 let restore: () => void = () => undefined;
 afterEach(() => restore());
-/** Every element is near the screen, or none is. */
-const observeAs = (isIntersecting: boolean): void => {
+/** Every element is near the screen, or none is; a number says how many are, the first ones. */
+const observeAs = (near: boolean | number): void => {
+  restore();
+  let seen = 0;
   const original = globalThis.IntersectionObserver;
   class Observer {
     readonly #notify: (entries: readonly { isIntersecting: boolean }[]) => void;
@@ -54,7 +56,8 @@ const observeAs = (isIntersecting: boolean): void => {
       this.#notify = notify;
     }
     observe(): void {
-      this.#notify([{ isIntersecting }]);
+      seen += 1;
+      this.#notify([{ isIntersecting: typeof near === 'number' ? seen <= near : near }]);
     }
     disconnect(): void {}
   }
@@ -223,6 +226,100 @@ describe('heavy content on tap', () => {
       await interact(() => (button as HTMLElement).click());
       expect(view.container.querySelectorAll('img')).toHaveLength(2);
       expect(asked).toHaveLength(4);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('when the link turns slow, one drawn picture stays and the far one of the same message waits for a tap', async () => {
+    observeAs(1);
+    const mode = linkMode('normal');
+    const asked: string[] = [];
+    const view = await mount(chat(asked));
+    try {
+      const drawn = must(view.container.querySelector('img'), 'the near picture');
+      await interact(() => mode.set('saver'));
+      expect(drawn.isConnected).toBe(true);
+      const buttons = view.container.querySelectorAll('[data-tap-to-load="image"]');
+      expect(buttons).toHaveLength(1);
+      expect(asked).toHaveLength(1);
+      observeAs(true);
+      await interact(() => (buttons[0] as HTMLElement).click());
+      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
+      expect(view.container.querySelectorAll('img')).toHaveLength(2);
+      expect(drawn.isConnected).toBe(true);
+      expect(asked).toHaveLength(2);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('when the link turns slow, one failed picture is asked again by its own tap and the drawn one stays', async () => {
+    observeAs(true);
+    const mode = linkMode('normal');
+    const asked: string[] = [];
+    const view = await mount(chat(asked, asks => (asks === 2 ? Promise.reject(new Error('cut')) : picture(asks))));
+    try {
+      const drawn = must(view.container.querySelector('img'), 'the picture that came');
+      expect(view.container.querySelectorAll('[data-transcript-image-state="failed"]')).toHaveLength(1);
+      await interact(() => mode.set('saver'));
+      const buttons = view.container.querySelectorAll('[data-tap-to-load="image"]');
+      expect(buttons).toHaveLength(1);
+      await interact(() => (buttons[0] as HTMLElement).click());
+      expect(view.container.querySelectorAll('img')).toHaveLength(2);
+      expect(drawn.isConnected).toBe(true);
+      expect(asked).toHaveLength(3);
+      expect(asked[2]).toBe(asked[1] as string);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('a picture that fails after its tap says why and does not turn into a button again', async () => {
+    observeAs(true);
+    const mode = linkMode('saver');
+    const view = await mount(chat([], () => Promise.reject(new Error('cut'))));
+    try {
+      await interact(() => (view.container.querySelector('[data-tap-to-load]') as HTMLElement).click());
+      expect(view.container.querySelectorAll('[data-transcript-image-state="failed"]')).toHaveLength(2);
+      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('a fy-render file that could not be read becomes a placeholder on a slow link, and its tap reads it again', async () => {
+    observeAs(true);
+    const mode = linkMode('normal');
+    let reads = 0;
+    const fences = fyRenderFences({
+      readWorkspaceMedia: () => {
+        reads += 1;
+        return Promise.resolve({ ok: false, reason: 'unavailable' });
+      },
+    });
+    const Block = must(FY_RENDER_COMPONENT_BLOCK.Component, 'the fy-render block');
+    const body = 'type: image\nalt: a shot\nsrc: @shot.png\n---\n';
+    const view = await mount(
+      <ReferenceSurfaceProvider surface={{ fences }}>
+        <Block
+          block={{ type: 'host', name: 'fy-render', llm: null } as never}
+          data={{ ok: true, body, reason: null, alt: null, generated: null }}
+        />
+      </ReferenceSurfaceProvider>,
+    );
+    try {
+      expect(view.container.querySelector('[data-fy-render-fallback="unavailable"]')).not.toBeNull();
+      expect(reads).toBe(1);
+      await interact(() => mode.set('saver'));
+      const button = must(view.container.querySelector('[data-tap-to-load="illustration"]'), 'the placeholder');
+      await interact(() => (button as HTMLElement).click());
+      expect(reads).toBe(2);
+      expect(view.container.querySelector('[data-fy-render-fallback="unavailable"]')).not.toBeNull();
     } finally {
       await view.unmount();
       mode.withdraw();

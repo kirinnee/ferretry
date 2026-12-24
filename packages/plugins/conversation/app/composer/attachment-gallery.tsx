@@ -38,6 +38,7 @@ import {
 import { AttachmentPlusButton, AttachmentPlusNote, AttachmentWithPlus, useAttachmentPlus } from './attachment-plus.tsx';
 import { loadAttachmentBlob } from './attachment-source.ts';
 import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
+import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { LazyImageViewer, prefetchImageViewer } from '../image-viewer-piece.ts';
 import {
   attachmentTypeLabel,
@@ -561,18 +562,20 @@ export const TranscriptAttachmentGallery = ({
     <>
       <div className={cn('min-w-0 space-y-1.5', className)}>
         <div className="flex min-w-0 flex-wrap items-start gap-2">
-          {visible.map((image, index) =>
-            image.kind === 'attachment' && !isImageAttachment(image) ? (
-              <AttachmentDocumentCard key={keys[index]} daemon={daemon} attachment={image} />
-            ) : (
-              <AttachmentThumbnail
-                key={keys[index]}
-                daemon={daemon}
-                image={image}
-                onOpen={() => setOpenKey(keys[index] ?? null)}
-              />
-            ),
-          )}
+          {/* Each its own: when the link turns slow, one that is drawn stays and one far down the message waits for a tap. */}
+          {visible.map((image, index) => (
+            <TapToLoad
+              key={keys[index]}
+              what={isImageAttachment(image) ? 'image' : 'attachment'}
+              {...(image.kind === 'attachment' ? { bytes: image.size } : {})}
+            >
+              {image.kind === 'attachment' && !isImageAttachment(image) ? (
+                <AttachmentDocumentCard daemon={daemon} attachment={image} />
+              ) : (
+                <AttachmentThumbnail daemon={daemon} image={image} onOpen={() => setOpenKey(keys[index] ?? null)} />
+              )}
+            </TapToLoad>
+          ))}
         </div>
         {hidden > 0 && (
           <button
