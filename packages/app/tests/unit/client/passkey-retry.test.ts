@@ -810,6 +810,32 @@ describe('A555 r7 follow-up: the unlock, the body, and a read that came back', (
     }
   });
 
+  test('unlocked in ANOTHER tab: the page asks once when it is looked at again, and the Unlock line goes by itself', async () => {
+    const clock = installManualClock();
+    try {
+      const { fake } = handler([]);
+      const { client, transport } = daemon([OK], fake, { personActing: false });
+      await client.start();
+      transport.refuseFeed(UNLOCK);
+      const dialled = transport.eventStreams;
+      clock.advance(60_000);
+      client.retryNow(); // the page came back to the front, still locked: one dial, refused, no loop
+      expect(transport.eventStreams).toBe(dialled + 1);
+      transport.refuseFeed(UNLOCK);
+      clock.advance(60_000);
+      expect(transport.eventStreams).toBe(dialled + 1);
+      expect(client.unaskedNeed()).toEqual({ kind: 'unlock' });
+      client.retryNow(); // and once more after the other tab gave the passkey
+      transport.openFeed();
+      expect(client.unaskedNeed()).toBeUndefined();
+      expect(client.feedLive).toBe(true);
+      expect(transport.eventStreams).toBe(dialled + 2);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
+  });
+
   test('a feed refused for anything but the unlock raises nothing and is dialled again', async () => {
     const clock = installManualClock();
     try {

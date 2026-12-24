@@ -1346,6 +1346,8 @@ export class DaemonClient {
         this.#feedFailures = 0;
         this.#clearFeedTimers();
         this.#setFeedLive(true);
+        // A machine that wants its unlock refuses the feed, so an open one says the unlock was given elsewhere (another tab).
+        if (this.#unasked?.kind === 'unlock') this.noteConfirmed();
       },
     );
     // A dial that neither opens nor closes (a socket left half-open on a throttled link) is a failed dial, not a wait.
