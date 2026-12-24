@@ -22,6 +22,7 @@ import {
   PermissionPromptGone,
   answerPermissionRequest,
   DENY_ONLY_QUESTION,
+  hasNoAllowRow,
   DENY_ONLY_SENTENCE,
   commandUnreadable,
   offeredOptions,
@@ -93,7 +94,10 @@ export function PermissionCard({
   const busy = phase === 'sending' || phase === 'answered' || phase === 'gone';
   const words = permissionWords(agentName, request);
   const text = phaseText(phase, agentName, 'prompt');
-  const denyOnly = commandUnreadable(request);
+  // A request with no allow row at all was made so by its RUNNER (an ACP ferret: no terminal): the card says the runner's own sentence
+  // and has no terminal to send a person to.
+  const noAllowRow = hasNoAllowRow(request);
+  const denyOnly = commandUnreadable(request) || noAllowRow;
   const daemon = daemonOfClient(client);
   return (
     <section
@@ -113,10 +117,13 @@ export function PermissionCard({
         )}
       </p>
       {words.says === undefined ? null : <p data-permission-says="">The agent says: {words.says}</p>}
+      {words.note === undefined ? null : <p data-permission-note="">{words.note}</p>}
       {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
       {words.raw === undefined ? null : <pre data-permission-raw="">{words.raw}</pre>}
       {denyOnly ? (
-        <p data-permission-deny-only="">{request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}</p>
+        <p data-permission-deny-only="">
+          {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
+        </p>
       ) : null}
       <div className="fy-prompt-card__options">
         {offeredOptions(request).map(option => {
@@ -146,7 +153,7 @@ export function PermissionCard({
             </Button>
           );
         })}
-        {denyOnly && daemon !== undefined ? (
+        {denyOnly && !noAllowRow && daemon !== undefined ? (
           <Button
             className="!inline-block !h-auto max-w-full !whitespace-normal"
             data-permission-open-terminal=""

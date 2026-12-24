@@ -241,9 +241,11 @@ describe('the plain words for a permission prompt', () => {
       reason: 'Rule x applies.',
     });
     expect(permissionWords('Hadi', run())).toEqual({ lead: 'Hadi wants to run', what: 'ls' });
+    // What a path request carries besides its path (the short fields of an edit, the length of the text not shown) is drawn apart.
     expect(permissionWords('Hadi', request({ action: 'edit', detail: 'a note' }))).toEqual({
       lead: 'Hadi wants to edit',
       what: '/etc/hostname',
+      note: 'a note',
     });
   });
 });

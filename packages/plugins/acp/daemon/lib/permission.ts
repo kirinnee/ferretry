@@ -1,5 +1,5 @@
 import type { JsonValue } from '@ferretry/std';
-import type { RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
+import { hasHidden, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
 import type { PermissionParams } from '../../contract/index.ts';
 
 /**
@@ -8,6 +8,11 @@ import type { PermissionParams } from '../../contract/index.ts';
  * The agent offers options by kind. Only the one-time ones are ever put to a person: an `allow_always` or `reject_always`
  * would persist in the agent's own home, so it is neither offered nor ever chosen. A person's "deny" is the agent's
  * `reject_once`, or — when it offered none — a cancel of the request. Nothing here answers for a person.
+ *
+ * WHOLE OR ONLY DENY. A person may allow only what the card shows whole, exactly as it will run: the card's `what` is the whole input
+ * (up to its 500 characters, after masking), or there is NO allow row at all. Never "…" with Allow. A mask that hides a part (a
+ * secret) is no cut: it is said by the mask itself and Allow stays. An ACP ferret has no terminal, so a request that cannot be shown
+ * whole is only denied, with a sentence that says why and names no terminal (the runner writes it: it knows it has none).
  *
  * Pure and total: the request in, the held request out.
  */
@@ -27,6 +32,8 @@ export interface HeldRequest {
   readonly choices: readonly Choice[];
   /** The request as the permission card's wire reads it (`PermissionRequestSchema`). */
   readonly view: JsonValue;
+  /** The request could not be shown whole: it has no allow row, and an allow is refused here too. */
+  readonly denyOnly: boolean;
 }
 
 const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use'>> = {
@@ -42,12 +49,121 @@ const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use'
 
 const bounded = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
-/** What a tool is about, in one bounded line: its input as the agent sent it, masked by the caller's `mask`. */
-function whatOf(input: unknown, mask: (text: string) => string): string | undefined {
-  if (input === undefined || input === null) return undefined;
+const WHAT_MAX = 500;
+const DETAIL_MAX = 300;
+const TITLE_MAX = 120;
+/** A field of an edit this short is SHOWN (`mode: replace`); a longer one is only named, with its length. */
+const SHORT_FIELD = 80;
+
+/** The two reasons a request cannot be shown whole, each with the sentence the card says (no terminal named). */
+const WHY = {
+  long: 'The whole request does not fit here, so it can only be denied. Ask the ferret to do it in smaller steps.',
+  hidden:
+    'The request holds a character that cannot be seen here, so it can only be denied. Ask the ferret to do it in plain text.',
+} as const;
+type Why = keyof typeof WHY;
+
+/** A hidden character as text (`\u202E`), so a person sees what is there; every other character as it is. */
+const escaped = (text: string): string =>
+  [...text]
+    .map(char => {
+      if (!hasHidden(char)) return char;
+      const code = char.codePointAt(0) ?? 0;
+      const hex = code.toString(16).toUpperCase();
+      return code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+    })
+    .join('');
+
+/** Line breaks as text, so a path that holds one is read as one path. */
+const escapedBreaks = (text: string): string => text.replaceAll('\r', '\\r').replaceAll('\n', '\\n');
+
+/** What the card shows of a tool's input, and why it could not be whole when it could not. */
+interface Shown {
+  readonly what?: string;
+  readonly detail?: string;
+  readonly why?: Why;
+}
+
+/** A text as the card would show it: whole, or (when it holds a hidden character or is too long) only as much as can be told, with the reason. */
+function judged(masked: string, max: number): { readonly text: string; readonly why?: Why } {
+  if (hasHidden(masked)) return { text: bounded(escaped(masked), max), why: 'hidden' };
+  if (masked.length > max) return { text: bounded(masked, max), why: 'long' };
+  return { text: masked };
+}
+
+/** The kinds whose input is a path (and, often, a text): shown as the path, the short fields, and the length of the text. */
+const PATH_KINDS: ReadonlySet<string> = new Set(['read', 'edit', 'delete', 'move']);
+/** A key that names where: the one called `path` is shown bare, any other with its name (`from: …`). */
+const PLAIN_PATH_KEY = /^(path|paths|file|files|file_path|filePath|filepath|filename|uri|uris)$/iu;
+const PATH_KEY =
+  /^(path|paths|file|files|file_path|filePath|filepath|filename|uri|uris|source|destination|src|dest|dst|from|to|oldPath|newPath|old_path|new_path|target)$/iu;
+
+/** The fields that ARE the text of an edit (what it replaces, what it writes, a diff): named with their length, never shown, however short. */
+const TEXT_KEY =
+  /^(old|new|old_?string|new_?string|old_?text|new_?text|old_?content|new_?content|content|contents|text|diff|patch|replacement|body|data)$/iu;
+
+/** One field of an input as text, and whether it is short enough to be shown. */
+function fieldText(value: unknown): { readonly text: string; readonly short: boolean } {
+  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
+  return { text, short: text.length <= SHORT_FIELD && !text.includes('\n') };
+}
+
+/**
+ * A path-kind input: the path(s) whole in `what`; every other SHORT field shown beside it (`mode: replace, line: 12`); a long text
+ * (old, new, content, a diff) named with its length and not shown. Nothing is left out silently. What fits in neither is not whole.
+ */
+function pathInput(input: unknown, mask: (text: string) => string): Shown {
+  if (typeof input === 'string') return judgedShown(input.trim() === '' ? undefined : mask(input), undefined);
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return {};
+  const paths: string[] = [];
+  const shortFields: string[] = [];
+  const longFields: string[] = [];
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (
+      PATH_KEY.test(key) &&
+      (typeof value === 'string' || (Array.isArray(value) && value.every(item => typeof item === 'string')))
+    ) {
+      for (const item of typeof value === 'string' ? [value] : (value as string[]))
+        paths.push(PLAIN_PATH_KEY.test(key) ? item : `${key}: ${item}`);
+      continue;
+    }
+    const field = fieldText(value);
+    if (field.short && !TEXT_KEY.test(key)) shortFields.push(`${key}: ${field.text}`);
+    else longFields.push(`${key} ${field.text.length}`);
+  }
+  // A path with a line break in it would draw as two paths: it is a character nobody should have to guess at.
+  if (paths.some(path => /[\r\n]/u.test(path)))
+    return { what: bounded(escapedBreaks(mask(paths.join('\n'))), WHAT_MAX), why: 'hidden' };
+  const what = paths.length === 0 ? undefined : mask(paths.join('\n'));
+  const detailParts = [
+    shortFields.length === 0 ? undefined : shortFields.join(', '),
+    longFields.length === 0 ? undefined : `${longFields.join(', ')} characters, not shown`,
+  ].filter(part => part !== undefined);
+  const detail = detailParts.length === 0 ? undefined : mask(detailParts.join('; '));
+  return judgedShown(what, detail);
+}
+
+/** The two shown texts of a path input, each judged: any part that is hidden or too long makes the request not whole. */
+function judgedShown(what: string | undefined, detail: string | undefined): Shown {
+  const w = what === undefined ? undefined : judged(what, WHAT_MAX);
+  const d = detail === undefined ? undefined : judged(detail, DETAIL_MAX);
+  const why = w?.why === 'hidden' || d?.why === 'hidden' ? 'hidden' : (w?.why ?? d?.why);
+  return {
+    ...(w === undefined ? {} : { what: w.text }),
+    ...(d === undefined ? {} : { detail: d.text }),
+    ...(why === undefined ? {} : { why }),
+  };
+}
+
+/** What a tool is about: its input as the agent sent it, masked by the caller's `mask`, whole or not. */
+function shownOf(kind: string | undefined, input: unknown, mask: (text: string) => string): Shown {
+  if (input === undefined || input === null) return {};
+  if (kind !== undefined && PATH_KINDS.has(kind)) return pathInput(input, mask);
   const text = typeof input === 'string' ? input : JSON.stringify(input);
-  const masked = mask(bounded(text, 500)).trim();
-  return masked === '' ? undefined : bounded(masked, 500);
+  const masked = mask(text);
+  if (masked.trim() === '') return {};
+  const shown = judged(masked, WHAT_MAX);
+  return { what: shown.text, ...(shown.why === undefined ? {} : { why: shown.why }) };
 }
 
 export function holdRequest(
@@ -60,41 +176,60 @@ export function holdRequest(
 ): HeldRequest {
   const { toolCall, options } = params;
   const offered = options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once');
-  const choices: Choice[] = offered.map(option => ({
-    kind: 'option',
-    optionId: option.optionId,
-    label: bounded(option.name, 300),
-    mapped: option.kind === 'allow_once' ? 'allow' : 'deny',
-  }));
+  const rawTitle = (toolCall.title ?? toolCall.kind ?? 'tool call').trim() || 'tool call';
+  const title = bounded(rawTitle, TITLE_MAX);
+  const maskedTitle = mask(rawTitle);
+  const shown = shownOf(toolCall.kind, toolCall.rawInput, mask);
+  // The title and the words of the rows come from the program too: a character nobody sees there, or a title that was cut, is no
+  // better than one in the input.
+  const labelHidden = offered.some(option => hasHidden(mask(option.name)));
+  const why: Why | undefined =
+    shown.why === 'hidden' || hasHidden(maskedTitle) || labelHidden
+      ? 'hidden'
+      : shown.why === 'long' || rawTitle.length > TITLE_MAX
+        ? 'long'
+        : undefined;
+  const denyOnly = why !== undefined;
+  const choices: Choice[] = offered
+    .filter(option => !denyOnly || option.kind === 'reject_once')
+    .map(option => ({
+      kind: 'option',
+      optionId: option.optionId,
+      label: bounded(option.name, 300),
+      mapped: option.kind === 'allow_once' ? 'allow' : 'deny',
+    }));
   // A person must be able to refuse, and a card has at least two rows: a cancel stands in for a refusal the agent did not offer.
   if (!choices.some(choice => choice.mapped === 'deny'))
     choices.push({ kind: 'cancel', label: 'Deny', mapped: 'deny' });
   if (choices.length < 2) choices.push({ kind: 'cancel', label: 'Cancel', mapped: 'deny' });
-  const title = bounded((toolCall.title ?? toolCall.kind ?? 'tool call').trim() || 'tool call', 120);
-  const what = whatOf(toolCall.rawInput, mask);
+  const tool = denyOnly ? escaped(maskedTitle) : maskedTitle;
   const view: JsonValue = {
     id: requestId,
     harness,
-    tool: mask(title) || 'tool call',
-    // A kind this list has no word for is a tool USE, shown with its whole input: `other` is for a screen nobody could read, and it
-    // can only be denied at the terminal, which an ACP ferret has not got.
-    action: ACTIONS[toolCall.kind ?? 'other'] ?? 'use',
-    ...(what === undefined ? {} : { what }),
-    question: bounded(`Allow ${mask(title)}?`, 300),
+    tool: bounded(tool, TITLE_MAX) || 'tool call',
+    // A kind this list has no word for is a tool USE, shown with its whole input. A request that cannot be shown whole is `other`: the
+    // card draws what there is as text and offers no allow (and the words below say why, with no terminal in them).
+    action: denyOnly ? 'other' : (ACTIONS[toolCall.kind ?? 'other'] ?? 'use'),
+    ...(shown.what === undefined ? {} : { what: shown.what }),
+    ...(shown.detail === undefined || denyOnly ? {} : { detail: shown.detail }),
+    question: why === undefined ? bounded(`Allow ${maskedTitle}?`, 300) : WHY[why],
     options: choices.map((choice, index) => ({
       number: index + 1,
-      label: mask(choice.label) || choice.label,
+      label: bounded(denyOnly ? escaped(mask(choice.label) || choice.label) : mask(choice.label) || choice.label, 300),
       kind: choice.mapped,
     })),
     selected: 1,
   };
-  return { rpcId, requestId, toolTitle: title, choices, view };
+  return { rpcId, requestId, toolTitle: title, choices, view, denyOnly };
 }
 
 /** The choice a person's answer names, or `invalid_choice` when it names no row the card showed. */
 export function choiceOf(held: HeldRequest, answer: RunnerRequestAnswer): Choice | 'invalid_choice' {
   if (answer.kind === 'deny') return held.choices.find(choice => choice.mapped === 'deny') ?? 'invalid_choice';
-  return held.choices[answer.number - 1] ?? 'invalid_choice';
+  const chosen = held.choices[answer.number - 1];
+  // A request that could not be shown whole has no allow row: an allow sent by hand for it is refused here, not only left off the card.
+  if (chosen === undefined || (held.denyOnly && chosen.mapped === 'allow')) return 'invalid_choice';
+  return chosen;
 }
 
 /** The JSON-RPC result that carries a choice back to the agent. */

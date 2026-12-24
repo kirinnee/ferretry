@@ -200,6 +200,40 @@ describe('permission requests', () => {
     await w.runner.stop(handle, 'now');
   });
 
+  test('an input that cannot be shown whole has no allow row, and an allow sent by hand never reaches the agent', async () => {
+    const w = await open();
+    const long = {
+      permission: {
+        toolCall: {
+          toolCallId: 'tc-9',
+          title: 'Run it',
+          kind: 'execute',
+          rawInput: { command: `echo ${'a'.repeat(600)}` },
+        },
+        options: FULL,
+      },
+    };
+    const handle = await started(w, { prompts: [[long, { end: 'end_turn' }]] });
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    const request = PermissionRequestSchema.parse((await w.runner.look(handle))?.request);
+    expect(request.action).toBe('other');
+    expect(request.options.every(option => option.kind === 'deny')).toBe(true);
+    expect(request.question).toContain('can only be denied');
+    expect(request.question).not.toMatch(/terminal/iu);
+    // The allow the agent offered is row 3 of nothing: a number that is no row is refused, and the held request stays.
+    expect(await w.runner.answerRequest?.(handle, request.id, { kind: 'choice', number: 3 })).toBe('invalid_choice');
+    expect(await Bun.file(w.logPath).text()).not.toContain('permissionAnswer');
+    // Whatever row is pressed, the agent hears a refusal: never the id of the allow.
+    expect(await w.runner.answerRequest?.(handle, request.id, { kind: 'choice', number: 1 })).toBe('answered');
+    await until(async () => (await w.runner.look(handle))?.atPrompt === true);
+    const answers = (await Bun.file(w.logPath).text()).split('\n').filter(line => line.includes('permissionAnswer'));
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toContain('"optionId":"no"');
+    expect(answers.join('')).not.toContain('"optionId":"yo"');
+    await w.runner.stop(handle, 'now');
+  });
+
   test("a deny is the agent's reject_once, and with none offered it is a cancel; allow_always is never chosen", async () => {
     const w = await open();
     const handle = await started(w, {

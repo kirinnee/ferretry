@@ -101,6 +101,13 @@ export const DENY_ONLY_SENTENCE =
 export const DENY_ONLY_QUESTION =
   'This question could not be read whole, so it can only be denied here. To allow it, look at the terminal.';
 
+/**
+ * Whether the request has no row that allows anything. A request the RUNNER could not show whole is made so (an ACP ferret has no
+ * terminal): its `question` is then the runner's own sentence saying why, and the card sends nobody to a terminal.
+ */
+export const hasNoAllowRow = (request: PermissionRequest): boolean =>
+  request.options.every(option => option.kind === 'deny');
+
 /** Whether what the prompt asks is not known WHOLE: the daemon's one test, shared with the answer path. */
 export const commandUnreadable = (request: PermissionRequest): boolean => commandNotWhole(request);
 
@@ -146,6 +153,8 @@ export interface PermissionWords {
   readonly raw?: string;
   /** What the AGENT wrote about the command: shown apart and named, after the command, never as the command. */
   readonly says?: string;
+  /** What a path request carries besides its path, shown apart: the short fields of an edit, and the length of the text that is not shown. */
+  readonly note?: string;
   /** What the harness itself says about the question (a rule that overrides auto mode): shown apart, never as the command. */
   readonly reason?: string;
 }
@@ -174,7 +183,8 @@ export const permissionWords = (agent: string, request: PermissionRequest): Perm
     };
   if (request.action === 'exit-plan' || request.what === undefined)
     return { lead: `${agent} wants to ${permissionPhrase(request)}` };
-  return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request) };
+  const note = request.action !== 'run' && request.detail !== undefined ? { note: request.detail } : {};
+  return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request), ...note };
 };
 
 /** One answer button: what it does in the app's words, and what the harness said, which is never hidden. */
