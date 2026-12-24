@@ -365,7 +365,7 @@ nix profile install github:kirinnee/ferretry/rebuild/preview#v5
 - Do not use plain `github:kirinnee/ferretry` yet: it still links to the version 4 app, which cannot talk to a 5.0 daemon.
 - `#v5` keeps existing: if a tree has no preview app, `#v5` is the production build, so the name `#v5` keeps working.
 - **fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
-- How this machine updates, and how it moves to the main branch later: _the command is not written here yet; it follows from the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
+- How this machine updates: one line that makes a copy first, see [docs/updating.md](docs/updating.md#going-back-to-an-older-build). How it moves to the main branch later is not decided yet.
 
 ## Daemon credential
 
