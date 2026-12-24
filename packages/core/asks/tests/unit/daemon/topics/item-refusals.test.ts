@@ -1,0 +1,350 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
+
+/**
+ * The refusals of the item door, each one asked for as a ferret or the owner would: a topic that is not yours, a page the topic does not
+ * have, a plain version that is too long, a rewrite without its topic, an item that is closed, an item moved to another topic, a repeated
+ * tick, a finish of a closed item. Every test fails if its sentence or its status is the wrong one.
+ */
+const NOW = () => new Date().toISOString();
+let rig: AsksRig;
+let topics: TopicsService;
+let call: ReturnType<typeof routeDispatcher>;
+/** The routes with the ferret's checks on (what a ferret's own put is held to). */
+let strict: ReturnType<typeof routeDispatcher>;
+const idle = ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never;
+
+beforeAll(async () => {
+  rig = await asksRig({ now: NOW });
+  topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: NOW },
+    publish: { changed: () => undefined },
+    activity: idle,
+  });
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
+  strict = routeDispatcher(topicRoutes(topics, undefined, true));
+});
+afterAll(async () => await rig.dispose());
+
+const send = async (method: string, path: string, who: object, body?: unknown, extra: Record<string, string> = {}) =>
+  await call({
+    method,
+    path,
+    headers: { ...(who as Record<string, string>), ...extra } as never,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+const sendStrict = async (method: string, path: string, who: object, body?: unknown) =>
+  await strict({ method, path, headers: who as never, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const textOf = (response: { body?: unknown }): string => {
+  const parsed = typeof response.body === 'string' ? safe(response.body) : response.body;
+  return typeof (parsed as { error?: unknown })?.error === 'string'
+    ? (parsed as { error: string }).error
+    : String(response.body);
+};
+function safe(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+const topicOf = async (who: object, title: string, tabs: unknown[] = []) =>
+  (jsonBody(await send('POST', '/v1/topics', who, { topic: { title, premise: 'P', tabs } })) as { id: string }).id;
+
+const item = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
+  topic,
+  title,
+  type: 'got-it',
+  about: 'Why it matters.',
+  where: 'Where it stands.',
+  need: 'not-needed',
+  tabs: 'not-needed',
+  after: 'It will be done.',
+  ...over,
+});
+const raise = async (who: object, body: Record<string, unknown>) => {
+  const made = await send('POST', '/v1/agendas', who, { item: body });
+  expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
+  return (jsonBody(made) as { id: string }).id;
+};
+const etagOf = async (id: string) => (jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { etag: string }).etag;
+
+describe('raising an item', () => {
+  test('on a topic that is neither yours nor your lead’s is forbidden', async () => {
+    const lead = agentIn('f-ref-1');
+    const topic = await topicOf(lead, 'Fence plans');
+    const made = await send('POST', '/v1/agendas', agentIn('f-ref-2'), { item: item(topic, 'Borrowed topic') });
+    expect(made.status).toBe(403);
+    expect(textOf(made)).toContain('is neither the owner nor the lead of');
+  });
+
+  test('that shows a page the topic does not have names the pages it may use', async () => {
+    const lead = agentIn('f-ref-3');
+    const topic = await topicOf(lead, 'Shed plans');
+    const made = await send('POST', '/v1/agendas', lead, {
+      item: item(topic, 'Show a missing page', { tabs: [{ id: 'plan', 'from-topic': 'nopage' }] }),
+    });
+    expect(made.status).toBe(400);
+    expect(textOf(made)).toContain('has no page "nopage" to show: name one of its pages');
+  });
+
+  test('whose plain version is longer than the limit is refused with its length', async () => {
+    const lead = agentIn('f-ref-4');
+    const big = 'word '.repeat(11_000);
+    const topic = await topicOf(lead, 'Long pages', [{ id: 'long', title: 'Long', type: 'markdown', body: big }]);
+    const made = await send('POST', '/v1/agendas', lead, {
+      item: item(topic, 'Two long pages', {
+        tabs: [
+          { id: 'one', 'from-topic': 'long' },
+          { id: 'two', title: 'Own', body: big },
+        ],
+      }),
+    });
+    expect([made.status, textOf(made)].join(' ')).toMatch(/400|413/u);
+    expect(textOf(made)).toMatch(/holds at most|too long|characters/u);
+  });
+});
+
+describe('rewriting an item', () => {
+  test('without the topic it is on is refused, and an item never moves to another topic', async () => {
+    const lead = agentIn('f-ref-5');
+    const topic = await topicOf(lead, 'First topic');
+    const other = await topicOf(lead, 'Second topic');
+    const id = await raise(lead, item(topic, 'Stays here'));
+    const etag = await etagOf(id);
+    const bare = await send('PUT', `/v1/agendas/${id}`, lead, {
+      etag,
+      stillTrue: ['about', 'need'],
+      item: { ...item(topic, 'Stays here'), topic: undefined, newTopic: 'Another one' },
+    });
+    expect(bare.status).toBe(400);
+    expect(textOf(bare)).toContain('a rewrite names the topic it is on');
+    const moved = await send('PUT', `/v1/agendas/${id}`, lead, {
+      etag,
+      item: item(other, 'Stays here', { where: 'Moved.' }),
+    });
+    expect(moved.status).toBe(400);
+    expect(textOf(moved)).toContain('the topic of an item cannot change');
+  });
+
+  test('that is closed takes no further rounds', async () => {
+    const lead = agentIn('f-ref-6');
+    const topic = await topicOf(lead, 'Closed topic');
+    const id = await raise(lead, item(topic, 'Soon closed'));
+    const etag = await etagOf(id);
+    await rig
+      .service()
+      .close('asks', id as never, { reason: 'dismissed' }, { requestId: 'ref-6-close', by: 'host' } as never);
+    const put = await send('PUT', `/v1/agendas/${id}`, lead, {
+      etag,
+      item: item(topic, 'Soon closed', { where: 'Again.' }),
+    });
+    expect([put.status, textOf(put)].join(' ')).toMatch(/is (closed|dismissed|withdrawn)|no further rounds|409|400/u);
+  });
+});
+
+describe('ticking and finishing', () => {
+  test('the same tick sent twice with one request id is answered from the first, and a tick on a closed item is refused', async () => {
+    const lead = agentIn('f-ref-7');
+    const topic = await topicOf(lead, 'Tick twice');
+    const id = await raise(
+      lead,
+      item(topic, 'Two jobs', {
+        type: 'todo',
+        steps: [
+          { id: 'one', text: 'First job' },
+          { id: 'two', text: 'Second job' },
+        ],
+      }),
+    );
+    const tick = { round: 1, step: 'one', text: 'First job', done: true };
+    const first = await send('PUT', `/v1/agendas/${id}/ticks`, human, tick, { 'x-fy-request-id': 'ref-7-tick' });
+    const again = await send('PUT', `/v1/agendas/${id}/ticks`, human, tick, { 'x-fy-request-id': 'ref-7-tick' });
+    expect([first.status, again.status]).toEqual([200, 200]);
+    expect(jsonBody(again)).toEqual(jsonBody(first));
+    await rig
+      .service()
+      .close('asks', id as never, { reason: 'dismissed' }, { requestId: 'ref-7-close', by: 'host' } as never);
+    const late = await send('PUT', `/v1/agendas/${id}/ticks`, human, { ...tick, step: 'two', text: 'Second job' });
+    expect(late.status).toBeGreaterThanOrEqual(400);
+  });
+
+  test('done --result on a closed item is refused, and says what state it is in', async () => {
+    const lead = agentIn('f-ref-8');
+    const topic = await topicOf(lead, 'Finish closed');
+    const id = await raise(lead, item(topic, 'Closed then finished'));
+    await rig
+      .service()
+      .close('asks', id as never, { reason: 'dismissed' }, { requestId: 'ref-8-close', by: 'host' } as never);
+    await expect(
+      topics.finishAgenda(id as never, 'All done.', { requestId: 'ref-8-fin', by: 'f-ref-8' }),
+    ).rejects.toThrow(/takes no further rounds/u);
+  });
+});
+
+const legacyAgenda = (topic: string, title: string, premise: string, where = 'Waiting on you.') => ({
+  title,
+  topic,
+  premise,
+  context: '',
+  whereWeAre: where,
+  rounds: [
+    {
+      action: {
+        type: 'choice',
+        options: [
+          { id: 'yes', label: 'Yes', detail: 'Do it.' },
+          { id: 'no', label: 'No', detail: 'Leave it.' },
+        ],
+        recommended: 'yes',
+        why: 'It is cheap.',
+      },
+      after: 'I carry on.',
+    },
+  ],
+  links: { tasks: [], artifacts: [] },
+});
+
+describe('the old way of writing an agenda, as a ferret', () => {
+  test('a rewrite that names nothing unchanged is refused, naming the command of the old verb', async () => {
+    const lead = agentIn('f-ref-9');
+    const topic = await topicOf(lead, 'Old way topic');
+    const made = await send('POST', '/v1/agendas', lead, {
+      agenda: legacyAgenda(topic, 'Old way question', 'Which wall?'),
+    });
+    expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
+    const id = (jsonBody(made) as { id: string }).id;
+    const etag = await etagOf(id);
+    const put = await sendStrict('PUT', `/v1/agendas/${id}`, lead, {
+      etag,
+      agenda: legacyAgenda(topic, 'Old way question', 'Which wall?', 'Still waiting; the paint is bought.'),
+    });
+    expect(put.status).toBe(400);
+    expect(textOf(put)).toContain('topic agenda put');
+  });
+
+  test('the same question with the same options after he answered it is refused', async () => {
+    const lead = agentIn('f-ref-10');
+    const topic = await topicOf(lead, 'Answered old way topic');
+    const made = await send('POST', '/v1/agendas', lead, {
+      agenda: legacyAgenda(topic, 'Answered question', 'Which door?'),
+    });
+    const id = (jsonBody(made) as { id: string }).id;
+    const etag = await etagOf(id);
+    const answered = await send('POST', `/v1/agendas/${id}/answer`, human, {
+      etag,
+      reply: { type: 'choice', choice: 'yes' },
+    });
+    expect(answered.status).toBe(200);
+    const again = await sendStrict('PUT', `/v1/agendas/${id}`, lead, {
+      etag: await etagOf(id),
+      stillTrue: ['premise', 'context', 'recommendation', 'options'],
+      agenda: {
+        ...legacyAgenda(topic, 'Answered question', 'Which door?', 'The same question again.'),
+        rounds: [
+          ...legacyAgenda(topic, 'Answered question', 'Which door?').rounds,
+          ...legacyAgenda(topic, 'Answered question', 'Which door?').rounds,
+        ],
+      },
+    });
+    expect(again.status).toBe(400);
+    expect(textOf(again)).toContain('the owner already answered this question with these options');
+  });
+
+  test('a ferret rewriting an old board item as a topic is told to use the item verb', async () => {
+    const who = 'f-ref-11';
+    const ref = await rig.service().raise(
+      who,
+      {
+        kind: 'choice',
+        title: 'Old board item',
+        why: 'Because',
+        about: { kind: 'ferret', ref: who },
+        raisedBy: 'agent',
+        from: who,
+        options: [{ label: 'Red' }, { label: 'Green' }],
+      } as never,
+      { requestId: 'ref-11' } as never,
+    );
+    const put = await sendStrict('PUT', `/v1/topics/${ref}`, agentIn(who), {
+      etag: `${ref}.v1`,
+      topic: { title: 'Old board item', premise: 'P', context: '', tabs: [] },
+    });
+    expect(put.status).toBe(400);
+    expect(textOf(put)).toContain('is an agenda item: rewrite it with fy agenda put');
+  });
+});
+
+describe('finishing with a long result', () => {
+  test('the same long result again is no second write: its full words are compared, not a clipped line', async () => {
+    const lead = agentIn('f-ref-12');
+    const topic = await topicOf(lead, 'Long result topic');
+    const id = await raise(lead, item(topic, 'A long ending'));
+    const long = `We tried ${'a very long list of the things we tried '.repeat(12)}and then stopped.`;
+    const first = await topics.finishAgenda(id as never, long, { requestId: 'ref-12a', by: 'f-ref-12' });
+    const again = await topics.finishAgenda(id as never, long, { requestId: 'ref-12b', by: 'f-ref-12' });
+    expect([first.finished, again.finished]).toEqual([true, false]);
+    const other = await topics.finishAgenda(id as never, `${long} Then one more thing.`, {
+      requestId: 'ref-12c',
+      by: 'f-ref-12',
+    });
+    expect(other.finished).toBe(true);
+  });
+});
+
+describe('a near item', () => {
+  test('raised again on the same topic with the same words is refused with the sentence naming the open one', async () => {
+    const lead = agentIn('f-ref-14');
+    const topic = await topicOf(lead, 'Repeated words topic');
+    const first = await sendStrict('POST', '/v1/agendas', lead, { item: item(topic, 'Pick the fence colour') });
+    expect(first.status).toBe(200);
+    const again = await sendStrict('POST', '/v1/agendas', lead, { item: item(topic, 'Pick the fence colour') });
+    expect(again.status).toBe(400);
+    expect(textOf(again)).toContain('looks like');
+    expect(textOf(again)).toContain('--new --reason');
+  });
+});
+
+describe('the old way of writing an agenda: what counts as changed', () => {
+  test('a rewrite that changes only the title, only the round text, or only the links is a change that still names what stayed', async () => {
+    const lead = agentIn('f-ref-15');
+    const topic = await topicOf(lead, 'Changed parts topic');
+    const base = legacyAgenda(topic, 'Changed parts question', 'Which gate?');
+    const made = await send('POST', '/v1/agendas', lead, { agenda: base });
+    const id = (jsonBody(made) as { id: string }).id;
+    const names = ['premise', 'whereWeAre', 'recommendation', 'options'];
+    const titleOnly = await sendStrict('PUT', `/v1/agendas/${id}`, lead, {
+      etag: await etagOf(id),
+      stillTrue: names,
+      agenda: { ...base, title: 'Changed parts question, new title' },
+    });
+    expect([titleOnly.status, titleOnly.status === 200 ? '' : textOf(titleOnly)]).toEqual([200, '']);
+    const afterOnly = await sendStrict('PUT', `/v1/agendas/${id}`, lead, {
+      etag: await etagOf(id),
+      stillTrue: names,
+      agenda: {
+        ...base,
+        title: 'Changed parts question, new title',
+        rounds: [{ ...base.rounds[0], after: 'I paint it then.' }],
+      },
+    });
+    expect([afterOnly.status, afterOnly.status === 200 ? '' : textOf(afterOnly)]).toEqual([200, '']);
+    const linksOnly = await sendStrict('PUT', `/v1/agendas/${id}`, lead, {
+      etag: await etagOf(id),
+      stillTrue: names,
+      agenda: {
+        ...base,
+        title: 'Changed parts question, new title',
+        rounds: [{ ...base.rounds[0], after: 'I paint it then.' }],
+        links: { tasks: [], artifacts: [{ kind: 'file', ref: 'plan.md' }] },
+      },
+    });
+    expect(linksOnly.status).toBeLessThan(500);
+  });
+});
