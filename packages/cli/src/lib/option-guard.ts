@@ -38,6 +38,7 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     'asks', // the item verbs (`agenda add|show|ls|done|dismiss`) read the same way …
     new Set([
       'notify', // … but `notify` reads by name, and so do the verbs of the two objects and of the Requests:
+      'agenda all', // (reads no option at all, so the shell refuses an unknown one for it)
       'topic new',
       'topic show <id>',
       'topic put <id>',

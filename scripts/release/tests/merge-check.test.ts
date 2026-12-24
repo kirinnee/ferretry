@@ -79,7 +79,7 @@ interface World {
   /** The good merge commit: 5.0's tree, main's Casks/, main merged in with `-s ours`. */
   readonly candidate: string;
   /** A folder holding a record for `commit`, signed with `keys` (the world's own by default). */
-  readonly record: (commit: string, keys?: Keys, trailing?: string) => string;
+  readonly record: (commit: string, keys?: Keys, trailing?: string, signTrailing?: boolean) => string;
 }
 
 function world(): World {
@@ -100,7 +100,8 @@ function world(): World {
   ])
     copyReal(work, path);
   write(work, 'packages/app/release-signing-key.preview.pub', keys.publicPem);
-  write(work, 'packages/app/release-signing-key.pub', newKeys().publicPem);
+  // the same key in both files: the check must be green whichever one the hosted-app-origin script selects (the preview address today, the default once it is the app's address)
+  write(work, 'packages/app/release-signing-key.pub', keys.publicPem);
   commit(work, 'base');
   // main moved on: a newer cask.
   git(work, 'checkout', '-q', '-b', 'main');
@@ -121,14 +122,14 @@ function world(): World {
   const candidate = git(work, 'rev-parse', 'HEAD');
   git(work, 'remote', 'add', 'origin', origin);
   git(work, 'push', '-q', 'origin', 'main:main', 'rebuild-after:rebuild/5.0-after');
-  const record = (c: string, signer: Keys = keys, trailing = ''): string => {
+  const record = (c: string, signer: Keys = keys, trailing = '', signTrailing = false): string => {
     const dir = mkdtempSync(join(root, 'record-'));
     const manifest = JSON.stringify({ version: '5.0.0', commit: c }) + trailing;
     writeFileSync(join(dir, 'release-manifest.json'), manifest);
     // a signature over the JSON as a signer saw it, WITHOUT the trailing bytes
     writeFileSync(
       join(dir, 'release-manifest.sig'),
-      signature(signer, JSON.stringify({ version: '5.0.0', commit: c })),
+      signature(signer, signTrailing ? manifest : JSON.stringify({ version: '5.0.0', commit: c })),
     );
     return dir;
   };
@@ -240,6 +241,13 @@ describe('merge-check.sh', () => {
     expect(trailing.code).toBe(1);
     expect(trailing.text).toContain('FAIL live record does not verify');
     expect(trailing.text).not.toMatch(/^OK .*live/m);
+  });
+
+  test('red 5b: a second JSON object behind the record, even a signed one, is refused', () => {
+    const w = world();
+    const r = run(w, w.candidate, w.record(w.live, w.keys, '\n{"version":"x"}', true));
+    expect(r.code).toBe(1);
+    expect(r.text).toContain('FAIL live record is signed but has no readable commit');
   });
 
   test('red 6: the live record is missing', () => {

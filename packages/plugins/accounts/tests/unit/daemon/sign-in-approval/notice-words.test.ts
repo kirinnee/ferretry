@@ -183,4 +183,14 @@ describe('the words of an approval', () => {
     should(held?.why.length).be.belowOrEqual(160);
     should(held?.context).containEql(`Site: ${LONG_HOST}`);
   });
+  it('should say a sign-in to a service Ferretry does not know, and to a known one, as whole sentences', () => {
+    const base = { agentName: 'wren', terminal: 'dev', program: 'gh' } as const;
+    const unknown = deviceCodeAskWords({ ...base, service: 'other' }, 'a service Ferretry does not know');
+    const known = deviceCodeAskWords({ ...base, service: 'github' } as never, 'GitHub');
+    should(unknown.why).equal('Approve the sign-in on your phone only if you asked for it.');
+    should(known.why).equal('Approve the sign-in to GitHub on your phone only if you asked for it.');
+    should(unknown.context).containEql('a service Ferretry does not know');
+    checkNoticeWords({ title: 'wren needs a device sign-in', why: unknown.why, context: unknown.context });
+    checkNoticeWords({ title: 'wren needs a device sign-in', why: known.why, context: known.context });
+  });
 });

@@ -125,7 +125,9 @@ if [ -n "${app_origin}" ]; then
       key="$(FY_HOSTED_APP_ORIGIN="${app_origin}" "${work}/tree/scripts/ci/hosted-app-origin.sh" --key-file 2>/dev/null)" &&
       [ -s "${key}" ] &&
       "${work}/tree/scripts/ci/verify-pwa-release.sh" "${rec}" "${key}" >/dev/null 2>&1; then
-      if live="$(jq -e -r '.commit | select(type == "string")' "${rec}/release-manifest.json" 2>/dev/null)" &&
+      # exactly ONE JSON object: a second one behind it, or none, is not the record the app reads
+      if [ "$(jq -s 'length' "${rec}/release-manifest.json" 2>/dev/null)" = 1 ] &&
+        live="$(jq -r '.commit | select(type == "string")' "${rec}/release-manifest.json" 2>/dev/null)" &&
         printf '%s' "${live}" | grep -E '^[0-9a-f]{40}$' >/dev/null; then
         report ok "live record is signed by the commit's key"
       else
