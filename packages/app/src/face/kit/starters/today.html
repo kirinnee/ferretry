@@ -35,11 +35,6 @@
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
   .row {
     display: flex;
     width: 100%;
@@ -113,14 +108,14 @@
     const [chosen] = state('chosen', 0);
     const pick = ferrets.find(f => f.id === chosen) ?? ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
     const rows = ferrets
-      .map(f => `<li><button class="row ${f.state}${pick && f.id === pick.id ? ' on' : ''}" data-tap="pick:${f.id}">
-        <span class="dot"></span><span>${f.name}</span><small>${SAYS[f.state]} ${f.minutes} min</small></button></li>`)
+      .map(f => `<button class="row ${f.state}${pick && f.id === pick.id ? ' on' : ''}" data-tap="pick:${f.id}">
+        <span class="dot"></span><span>${f.name}</span><small>${SAYS[f.state]} ${f.minutes} min</small></button>`)
       .join('');
     const places = PLACES.map(([place, words]) => `<button data-go="${place}">${words}</button>`).join('');
     const chat = pick ? `<fy-part name="chat" ferret="${pick.id}"></fy-part>` : '<p>No ferrets yet.</p>';
     return `<main class="${phone ? 'phone' : 'wide'}">
       <header><h1>${needsYou === 0 ? 'Nobody needs you' : `${needsYou} need you`}</h1></header>
-      <nav><ul>${rows}</ul></nav>
+      <nav>${rows}</nav>
       <section>${chat}</section>
       <footer>${places}</footer>
     </main>`;
