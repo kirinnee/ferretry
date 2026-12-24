@@ -223,6 +223,9 @@ export interface RepoFilesReading {
 const FILE_LIST_LIMIT = 6_000;
 const NOTHING: RepoFilesState = 'none';
 const MOST_APPROVALS = 16;
+const MOST_LEFT_OUT_REMEMBERED = 512;
+/** The note of an ask that closes as approved because nothing waits for the owner's yes any more. */
+const APPROVED_NOTE = 'Approved. Nothing waits for it any more.';
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -408,10 +411,7 @@ export class RepoFiles {
     const first = await this.#judge(subject);
     if (this.deps.family(subject.harness) !== 'codex') {
       if (first.pin === undefined) return undefined;
-      if (first.pin.leftOut !== undefined)
-        this.deps.log?.(
-          `Pinned repository settings of ferret ${subject.id}: ${leftOutSentences(first.pin.leftOut).join(' ')}`,
-        );
+      this.#sayLeftOut(subject.id, first.pin.leftOut);
       return { ...first.pin, content: await this.#trusted(subject) };
     }
     // The last act before the harness is started: what Codex will read is read again and must be the same bytes' digest.
@@ -517,6 +517,9 @@ export class RepoFiles {
           this.#said(id, word);
         } else if (word === 'retry') again.push([id, { key, digest }]);
         else this.#said(id, word);
+      } catch {
+        // A write that fails ends this ferret's try only: no other claimed row stays in flight, and the button can try this one again.
+        this.#said(id, 'needs-you');
       } finally {
         this.#inFlight.delete(id);
       }
@@ -761,6 +764,24 @@ export class RepoFiles {
     };
   }
 
+  /** What the last start of each ferret said it left out (the sentences, never a rule or a value): said again only when they change. */
+  readonly #leftOutSaid = new Map<string, string>();
+
+  /** The pin's "left out" line, ONCE per ferret and content: a ferret that is started again (or tried again by the loop) with the same files says nothing new. */
+  #sayLeftOut(ferret: string, leftOut: PinLeftOut | undefined): void {
+    if (leftOut === undefined) {
+      this.#leftOutSaid.delete(ferret);
+      return;
+    }
+    const sentences = leftOutSentences(leftOut).join(' ');
+    if (this.#leftOutSaid.get(ferret) === sentences) return;
+    // Bounded: the oldest ferret's memory goes first (it would say its line once more, which is harmless).
+    if (this.#leftOutSaid.size >= MOST_LEFT_OUT_REMEMBERED)
+      this.#leftOutSaid.delete(this.#leftOutSaid.keys().next().value as string);
+    this.#leftOutSaid.set(ferret, sentences);
+    this.deps.log?.(`Pinned repository settings of ferret ${ferret}: ${sentences}`);
+  }
+
   /** Closes an ask when no waiting row names it any more. */
   async #closeIfUnwanted(ask: string, note: string, reason?: 'approved'): Promise<void> {
     const file = await this.deps.state.read();
@@ -771,15 +792,26 @@ export class RepoFiles {
   /** Drops a ferret's waiting row and closes its ask when nobody else waits on it. */
   async #withdraw(ferret: string, note: string): Promise<void> {
     this.#pending.delete(ferret);
-    const row = await this.deps.state.update(file => {
+    // What the last refused try saw is of no use to a later refusal for other files.
+    this.#marks.delete(ferret);
+    const withdrawn = await this.deps.state.update(file => {
       const held = file.waiting[ferret];
       if (held === undefined) return { result: undefined };
       return {
         file: { ...file, waiting: Object.fromEntries(Object.entries(file.waiting).filter(([id]) => id !== ferret)) },
-        result: held,
+        // Read in the same write that takes the row away, so nothing comes between: did the owner say yes to THESE files?
+        result: { held, approved: (file.files[held.key] ?? []).some(approval => approval.digest === held.digest) },
       };
     });
-    if (row?.ask !== undefined) await this.#closeIfUnwanted(row.ask, note);
+    // The owner's yes to these files is what the ask was for, whatever ended the last ferret that waited on it (stopped by hand, gone):
+    // it closes as approved. With no approval standing (never given, revoked, other files) it is withdrawn.
+    // Its note says so too: "approved" and "without this approval" would contradict each other on the owner's agenda.
+    if (withdrawn?.held.ask !== undefined)
+      await this.#closeIfUnwanted(
+        withdrawn.held.ask,
+        withdrawn.approved ? APPROVED_NOTE : note,
+        withdrawn.approved ? 'approved' : undefined,
+      );
   }
 
   /**

@@ -81,7 +81,7 @@ export function AppearanceSettingsBody() {
  * machine's Settings alike. How it LOOKS is the Appearance page.
  */
 export function DeviceSettingsBody() {
-  const { layout, scroll } = useShell();
+  const { layout, plan, scroll } = useShell();
   return (
     <>
       {/* Panels plugins declare in device.settings (S4, M3): no machine needed, by order. */}
@@ -104,6 +104,12 @@ export function DeviceSettingsBody() {
             {` — the layout "${layout.refused}" was refused: ${layout.issues[0]?.message ?? 'a name it holds is not installed'}`}
           </span>
         ) : null}
+        {/* What the file left out that no file may (a permission prompt, "Needs you", the way to Settings): said in one plain sentence each, the part is drawn anyway. */}
+        {plan.notes.map(note => (
+          <span className="text-warn" key={note} role="status">
+            {` — ${note}`}
+          </span>
+        ))}
       </p>
     </>
   );
