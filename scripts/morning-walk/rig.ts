@@ -261,7 +261,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       `    printf 'Usage: claude [options] [command] [prompt]\\n\\nOptions:\\n  --permission-mode <mode>  Permission mode to use for the session (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")\\n  -v, --version  Output the version number\\n'`,
       '    exit 0 ;;',
       'esac',
-      `exec '${process.execPath}' '${join(HERE, 'standin.ts')}' "$@"`,
+      `${(process.env.MW_REAL_CLAUDE ?? '') === '' ? '' : `MW_REAL_CLAUDE='${process.env.MW_REAL_CLAUDE}' `}exec '${process.execPath}' '${join(HERE, 'standin.ts')}' "$@"`,
       '',
     ].join('\n'),
   );
