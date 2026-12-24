@@ -505,6 +505,58 @@ linger_hint() {
   echo "     loginctl enable-linger \"${linger_user}\""
 }
 
+# ---- a home of an older Ferretry ----------------------------------------------------------------------------
+
+# The one question the Ferretry 5 kernel asks of a home (decideHome, packages/core/kernel/contract/home.ts), asked here in sh BEFORE
+# anything is copied: is the folder there, with something in it, and no home.json, and not merely what a killed first boot left (the
+# folders config state state/kernel run logs, the lock run/daemon.lock, a home.json.*.tmp)? A test runs this and decideHome over the same
+# made-up homes (scripts/release/tests/install.test.ts), so the two cannot drift. Returns 0 when it IS such a folder.
+older_home_present() {
+  oh_home="$1"
+  [ -e "${oh_home}" ] || [ -L "${oh_home}" ] || return 1
+  [ -f "${oh_home}/home.json" ] && return 1
+  [ -d "${oh_home}" ] || return 0
+  oh_entries="$(cd "${oh_home}" && find . ! -name . 2>/dev/null)" || return 0
+  [ -n "${oh_entries}" ] || return 1
+  oh_count=0
+  while IFS= read -r oh_path; do
+    oh_path="${oh_path#./}"
+    oh_count=$((oh_count + 1))
+    [ "${oh_count}" -le 200 ] || return 0
+    [ -L "${oh_home}/${oh_path}" ] && return 0
+    if [ -d "${oh_home}/${oh_path}" ]; then
+      case "${oh_path}" in
+      config | state | state/kernel | run | logs) ;;
+      *) return 0 ;;
+      esac
+    elif [ -f "${oh_home}/${oh_path}" ]; then
+      oh_size="$(wc -c <"${oh_home}/${oh_path}" | tr -d ' ')"
+      case "${oh_path}" in
+      run/daemon.lock) [ "${oh_size}" -le 65536 ] || return 0 ;;
+      home.json.*.tmp)
+        case "${oh_path}" in */*) return 0 ;; esac
+        [ "${oh_size}" -le 4096 ] || return 0
+        ;;
+      *) return 0 ;;
+      esac
+    else
+      return 0
+    fi
+  done <<OH_EOF
+${oh_entries}
+OH_EOF
+  return 1
+}
+
+# Says so and stops, with NOTHING installed or changed. The words are the kernel's OLDER_HOME_REMEDY, kept equal by the same test.
+refuse_older_home() {
+  echo "❌ ${1} is not empty and has no home.json, so Ferretry will not use or change it." >&2
+  echo "   Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first \`fy daemon uninstall\` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then \`fy daemon install\`, and Ferretry starts empty. Or point FY_HOME at another folder." >&2
+  echo "   Nothing was installed or changed." >&2
+  echo "   To move to Ferretry 5 on purpose: https://github.com/kirinnee/ferretry/blob/main/docs/migration/v4-to-v5-prompt.md" >&2
+  exit 1
+}
+
 # ---- the install ------------------------------------------------------------------------------------------
 
 main() {
@@ -592,6 +644,15 @@ main() {
     echo "    Run this installer again to take the newest build."
   fi
 
+  # Ferretry 5 over a home of an older Ferretry: say so BEFORE anything is downloaded or copied. A named 5 or newer (a v5+ tag, the
+  # preview) is known now; "latest" is known only once its archive is open (below), still before anything is copied.
+  fy_home="${FY_HOME:-${HOME}/.ferretry}"
+  case "${VERSION}" in
+  "${PREVIEW_TAG}" | v[5-9]* | v[1-9][0-9]* | [5-9]* | [1-9][0-9]*)
+    if older_home_present "${fy_home}"; then refuse_older_home "${fy_home}"; fi
+    ;;
+  esac
+
   archive="${BINARY}_${os}_${arch}.tar.gz"
 
   if [ "${VERSION}" = "latest" ]; then
@@ -625,6 +686,16 @@ main() {
   contents="${tmp}/contents"
   mkdir -p "${contents}"
   tar -xzf "${tmp}/${archive}" -C "${contents}"
+
+  # "latest" is 5 or newer only once it says so: the archive's own fy tells, before any file is copied.
+  if [ "${VERSION}" = "latest" ] && [ -x "${contents}/${BINARY}" ]; then
+    opened_version="$("${contents}/${BINARY}" --version 2>/dev/null | grep -Eo '[0-9]+[.][0-9]+[.][0-9]+' | head -n 1 || true)"
+    case "${opened_version}" in
+    [5-9].* | [1-9][0-9].*)
+      if older_home_present "${fy_home}"; then refuse_older_home "${fy_home}"; fi
+      ;;
+    esac
+  fi
 
   installed=""
   installed_count=0

@@ -87,6 +87,10 @@ nfpms:
     recommends:
       - cloudflared
     bindir: /usr/bin
+    # A 5.x package must not replace a Ferretry 4 (the deb says `upgrade 4.x`, the rpm can ask which version is installed):
+    # package-preinstall.sh refuses with the sentence BEFORE anything is unpacked. Version 4 stays whole.
+    scripts:
+      preinstall: scripts/release/package-preinstall.sh
 
 release:
   # replace: CD reruns must be idempotent — a rerun re-uploads the same tag's assets
@@ -133,6 +137,32 @@ homebrew_casks:
       - formula: cloudflared
     # The Bun binary ships unsigned; strip the macOS quarantine attribute on install.
     hooks:
+      # Only a release of 5 or newer carries this check (a 4.x cask must still install over a 4 home): before the install it looks at the
+      # home exactly as the kernel's decideHome does (a folder with content, no home.json, not a killed first boot's leftovers) and stops,
+      # so the machine stays as it was. The words are the kernel's OLDER_HOME_REMEDY (a test holds them equal).
+      pre:
+        install: |
+          {{- if gt .Major 4 }}
+          home = ENV["FY_HOME"] || File.join(Dir.home, ".ferretry")
+          if File.exist?(home) && !File.exist?(File.join(home, "home.json"))
+            ours = ["config", "state", "state/kernel", "run", "logs"]
+            found = Dir.glob("**/*", File::FNM_DOTMATCH, base: home).reject { |path| path == "." || path.end_with?("/.") }
+            mine = found.length <= 200 && found.all? do |path|
+              full = File.join(home, path)
+              next false if File.symlink?(full)
+              if File.directory?(full)
+                ours.include?(path)
+              elsif path == "run/daemon.lock"
+                File.size(full) <= 65536
+              else
+                path.match?(/\Ahome\.json\.[A-Za-z0-9_-]+\.tmp\z/) && File.size(full) <= 4096
+              end
+            end
+            if !found.empty? && !mine
+              raise "#{home} is not empty and has no home.json, so Ferretry will not use or change it. Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then `fy daemon install`, and Ferretry starts empty. Or point FY_HOME at another folder. Nothing was installed or changed."
+            end
+          end
+          {{- end }}
       post:
         install: |
           if OS.mac?

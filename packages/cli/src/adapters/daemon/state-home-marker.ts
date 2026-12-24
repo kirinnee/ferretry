@@ -66,6 +66,19 @@ export const homeMarker: Pick<IStateHomeClaimPort, 'inspect'> = createHomeMarker
  * and says nothing was changed. "The daemon creates it on its first start" is true only of a folder that is missing or
  * empty, so it is said only of those.
  */
+/**
+ * Why `home` may not be used at all (the kernel's `decideHome` says REFUSE: a folder with content, no usable `home.json`), or
+ * `undefined` for a Ferretry 5 home, an empty or missing folder, or a killed first boot's leftovers. Reads only. This is the
+ * question `fy` asks BEFORE it connects, starts a daemon or touches a service; it is `serviceRefusal` without the
+ * "not yet a home" answers, which are no refusal.
+ */
+export async function homeRefusal(home: string): Promise<string | undefined> {
+  if ((await homeMarker.inspect(home)) !== 'unclaimed') return undefined;
+  const text = await readFile(join(home, 'home.json'), 'utf8').catch(() => undefined);
+  const decision = decideHome(home, text === undefined ? { kind: 'no-home-json' } : { kind: 'home-json', text });
+  return decision.kind === 'refuse' ? decision.sentence : undefined;
+}
+
 export async function serviceRefusal(home: string): Promise<string | undefined> {
   const state = await homeMarker.inspect(home);
   if (state === 'claimed') return undefined;

@@ -79,6 +79,11 @@ export interface CliWorld {
   /** Starts the daemon now (`fy daemon start`). */
   launch(): Promise<LaunchResult>;
   /**
+   * Why this `fy` may not work with its home (a folder of an older Ferretry, refused by the kernel's `decideHome`) with the way
+   * back for how this program was installed, or `undefined` when the home is fine. Reads only. Absent in a world that has no home to look at.
+   */
+  foreignHome?(): Promise<string | undefined>;
+  /**
    * The daemon's process control (`fy daemon stop|restart|install|uninstall|logs|which|reset`), built (and loaded) for one verb.
    * The verb hands in the two reads that need a connection; this world opens none of its own for them.
    */

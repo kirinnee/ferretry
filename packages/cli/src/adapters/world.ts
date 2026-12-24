@@ -74,7 +74,14 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       spawnDetached:
         inputs.process?.spawnDetached ??
         ((command, env) => {
-          Bun.spawn([...command], { env: { ...env }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref();
+          const child = Bun.spawn([...command], {
+            env: { ...env },
+            stdin: 'ignore',
+            stdout: 'ignore',
+            stderr: 'ignore',
+          });
+          child.unref();
+          return child;
         }),
       probe,
       sleep: milliseconds => Bun.sleep(milliseconds),
@@ -156,6 +163,16 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       );
       await new DaemonUpdater(machine.deps).update(options);
       return machine.exitCode();
+    },
+    async foreignHome() {
+      const { foreignHomeAnswerFor } = await import('./daemon/foreign-home.ts');
+      return foreignHomeAnswerFor({
+        home,
+        selfPath: inputs.selfPath,
+        product: inputs.product,
+        userHome: inputs.userHome,
+        binary: identity.binary,
+      });
     },
     async connect({ asOwner, ferretBearer }): Promise<Connection> {
       // A verb that acts only as its ferret presents that credential and nothing else: no `FY_TOKEN`, no `--as-owner`, no admin token.

@@ -17,6 +17,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  type HomeEntry,
+  type HomeProbe,
+  OLDER_HOME_REMEDY,
+  decideHome,
+  scanHomeEntries,
+} from '../../../packages/core/kernel/contract/home.ts';
 
 const SCRIPT = join(import.meta.dir, '..', 'install.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
@@ -93,6 +100,8 @@ interface Case {
   readonly realPty?: boolean;
   /** Files that already exist in HOME before the run, by name. */
   readonly homeFiles?: Record<string, string>;
+  /** Makes the user's home look as a case needs (called with HOME, after `homeFiles`): the folder of an older Ferretry, say. */
+  readonly prepareHome?: (home: string) => void;
   /** Feed the script on stdin, the way `curl … | sh` does, optionally cut off after this many characters. */
   readonly pipe?: { readonly cutAt?: number };
 }
@@ -157,6 +166,7 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   for (const [name, body] of Object.entries(spec.homeFiles ?? {})) writeFileSync(join(home, name), body);
+  spec.prepareHome?.(home);
   const ttyFile = join(root, 'tty');
   if (spec.answers !== undefined) writeFileSync(ttyFile, spec.answers);
   const command = spec.realPty
@@ -1115,5 +1125,159 @@ describe('install.sh for an account that cannot use sudo', () => {
     expect(result.code).toBe(1);
     expect(result.err).not.toContain('This account may not install programs.');
     expect(result.err).toContain('that command failed');
+  });
+});
+
+// ---- Ferretry 5 over a home of an older Ferretry ----------------------------------------------------------------
+
+/** The made-up homes both the kernel and the installer are asked about. `write` makes one under `home`. */
+const HOMES: Record<string, (home: string) => void> = {
+  'version 4 (layout-version, no home.json)': home => {
+    mkdirSync(join(home, 'logs'), { recursive: true });
+    writeFileSync(join(home, 'layout-version'), '2\n');
+    writeFileSync(join(home, 'logs', 'fyd.log'), 'fyd 4.297.4 ready\n');
+  },
+  'what a living version 4 writes into a NEW folder': home => {
+    mkdirSync(join(home, 'state', 'board'), { recursive: true });
+    writeFileSync(join(home, 'health-events.jsonl'), '{}\n');
+    writeFileSync(join(home, 'monitor.json'), '{}\n');
+    writeFileSync(join(home, 'state', 'board', 'sweep.json'), '{}\n');
+  },
+  'a Ferretry 5 home': home => {
+    writeFileSync(join(home, 'home.json'), '{"format":1,"createdBy":"t","createdAt":"2026-12-24T00:00:00.000Z"}');
+    writeFileSync(join(home, 'layout-version'), 'whatever\n');
+  },
+  'an empty folder': () => {},
+  'a killed first boot (only our folders and lock)': home => {
+    for (const folder of ['config', 'state', 'state/kernel', 'run', 'logs'])
+      mkdirSync(join(home, folder), { recursive: true });
+    writeFileSync(join(home, 'run', 'daemon.lock'), '');
+    writeFileSync(join(home, 'home.json.abc_123.tmp'), '{"format":1');
+  },
+  'a killed first boot plus one stranger file': home => {
+    mkdirSync(join(home, 'config'), { recursive: true });
+    writeFileSync(join(home, 'config', 'notes.txt'), 'mine');
+  },
+};
+
+/** The kernel's own answer for a folder: the same scan and `decideHome` the daemon uses. */
+async function kernelRefuses(folder: string): Promise<boolean> {
+  const { existsSync, lstatSync, readdirSync } = await import('node:fs');
+  if (!existsSync(folder)) return false;
+  const top = readdirSync(folder);
+  const homeJson = join(folder, 'home.json');
+  const probe: HomeProbe = existsSync(homeJson)
+    ? { kind: 'home-json', text: readFileSync(homeJson, 'utf8') }
+    : top.length === 0
+      ? { kind: 'empty' }
+      : {
+          kind: 'no-home-json',
+          entries: await scanHomeEntries(
+            {
+              lstat: async path => {
+                try {
+                  const info = lstatSync(path);
+                  return {
+                    kind: info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'link',
+                    size: info.size,
+                  } as {
+                    kind: HomeEntry['kind'];
+                    size: number;
+                  };
+                } catch {
+                  return undefined;
+                }
+              },
+              list: async path => readdirSync(path),
+            },
+            folder,
+            top,
+          ),
+        };
+  return decideHome(folder, probe).kind === 'refuse';
+}
+
+describe('install.sh meets the home of an older Ferretry before it copies anything', () => {
+  const five = { releases: [['v5.0.0', true]] as const, env: { VERSION: 'v5.0.0' } };
+
+  for (const [name, write] of Object.entries(HOMES)) {
+    test(`agrees with the kernel's decideHome on: ${name}`, async () => {
+      let folder = '';
+      const result = await run({
+        ...five,
+        prepareHome: home => {
+          folder = join(home, '.ferretry');
+          mkdirSync(folder, { recursive: true });
+          write(folder);
+        },
+      });
+      const refuses = await kernelRefuses(folder);
+      // Only the "not empty, no home.json" refusal is the installer's; a broken home.json is the daemon's own sentence.
+      const hasHomeJson = existsSync(join(folder, 'home.json'));
+      const installerRefused = result.code === 1 && result.err.includes('Nothing was installed or changed.');
+      expect(installerRefused).toBe(refuses && !hasHomeJson);
+      if (installerRefused) {
+        expect(result.err).toContain(OLDER_HOME_REMEDY);
+        expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+        expect(existsSync(join(result.binDir, 'fyd'))).toBe(false);
+        expect(result.calls).toEqual([]);
+      } else {
+        expect(result.code).toBe(0);
+        expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+      }
+    });
+  }
+
+  test('a missing home is a machine without Ferretry: installs as today', async () => {
+    const result = await run(five);
+    expect(result.code).toBe(0);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('FY_HOME elsewhere is looked at instead of ~/.ferretry: a version 4 home there stops it, one only at ~/.ferretry does not', async () => {
+    const v4 = HOMES['version 4 (layout-version, no home.json)'];
+    const there = await run({
+      ...five,
+      prepareHome: home => {
+        mkdirSync(join(home, 'elsewhere'), { recursive: true });
+        v4?.(join(home, 'elsewhere'));
+      },
+      env: { VERSION: 'v5.0.0', FY_HOME: '__TOOLS__/../home/elsewhere' },
+    });
+    expect(there.code).toBe(1);
+    expect(there.err).toContain('Nothing was installed or changed.');
+    const notThere = await run({
+      ...five,
+      prepareHome: home => v4?.(join(home, '.ferretry')),
+      env: { VERSION: 'v5.0.0', FY_HOME: '__TOOLS__/../home/elsewhere' },
+    });
+    expect(notThere.code).toBe(0);
+  });
+
+  test('installing a version 4 (VERSION=v4.297.4) is never stopped by a version 4 home', async () => {
+    const result = await run({
+      releases: [['v4.297.4', true]],
+      env: { VERSION: 'v4.297.4' },
+      prepareHome: home => HOMES['version 4 (layout-version, no home.json)']?.(join(home, '.ferretry')),
+    });
+    expect(result.code).toBe(0);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('"latest" is judged by what it turns out to be, before any file is copied: 5 stops, 4 goes on', async () => {
+    const olderHome = (home: string) => HOMES['version 4 (layout-version, no home.json)']?.(join(home, '.ferretry'));
+    const asFive = await run({
+      fy: 'case "$1" in --version) echo "fy 5.0.0" ;; *) exit 0 ;; esac',
+      prepareHome: olderHome,
+    });
+    expect(asFive.code).toBe(1);
+    expect(asFive.err).toContain(OLDER_HOME_REMEDY);
+    expect(existsSync(join(asFive.binDir, 'fy'))).toBe(false);
+    const asFour = await run({
+      fy: 'case "$1" in --version) echo "fy 4.297.4" ;; *) exit 0 ;; esac',
+      prepareHome: olderHome,
+    });
+    expect(asFour.code).toBe(0);
+    expect(existsSync(join(asFour.binDir, 'fy'))).toBe(true);
   });
 });

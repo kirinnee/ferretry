@@ -25,6 +25,14 @@ import type { CliWorld } from './world.ts';
  * (verbs.ts) spells it. Each handler is imported only when its verb runs: the shell's verbs reach the daemon controller,
  * the config files and the kernel's contracts, and a `fy send` must not evaluate any of them.
  */
+/** The verbs that still work beside a folder of an older Ferretry: they end its service or only read, and never connect or start one. */
+const WORKS_BESIDE_AN_OLDER_HOME: ReadonlySet<string> = new Set([
+  'daemon stop',
+  'daemon uninstall',
+  'daemon which',
+  'daemon logs',
+]);
+
 const SHELL_HANDLERS: Readonly<Record<string, () => Promise<ShellVerb>>> = {
   'plugin list': async () => (await import('./commands/plugin.ts')).pluginList,
   'plugin show': async () => (await import('./commands/plugin.ts')).pluginShow,
@@ -231,6 +239,15 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   if (asksForHelp(resolved.rest)) {
     io.out(`${renderVerbHelp(identity.binary, entry, table)}\n`);
     return EXIT.ok;
+  }
+  // A home of an older Ferretry is looked at ONCE, before anything connects, starts a daemon or touches a service: the verbs that
+  // end version 4's service (stop, uninstall) and the ones that only read (which, logs) go on; everything else says why and how to go back.
+  if (!WORKS_BESIDE_AN_OLDER_HOME.has(entry.line)) {
+    const foreign = await world.foreignHome?.();
+    if (foreign !== undefined) {
+      io.err(`${foreign}\n`);
+      return EXIT.failure;
+    }
   }
   const invocation = parseArgs(resolved.rest, declaredSwitches(entry.options));
   // An option the verb does not declare is refused here, before anything connects or runs: a verb reads only the names

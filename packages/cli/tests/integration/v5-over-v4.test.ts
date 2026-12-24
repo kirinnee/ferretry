@@ -1,0 +1,225 @@
+/**
+ * Ferretry 5's `fy` beside a Ferretry 4 home (the folder its still-running service owns): every verb that would connect, start
+ * a daemon or touch a service answers AT ONCE with the kernel's sentence and the way back, instead of starting `fyd`
+ * (whose refusal nobody reads) and waiting 30 s in silence. `daemon stop|uninstall|which|logs` and `--version` keep working.
+ */
+import { afterEach, describe, it } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import should from 'should';
+import { FOUR_TO_FIVE_PAGE, foreignHomeAnswer, wayBackLines } from '../../src/adapters/daemon/foreign-home.ts';
+import { type LaunchPorts, launchDaemon } from '../../src/adapters/daemon/launcher.ts';
+import { createWorld } from '../../src/adapters/world.ts';
+import { runFy } from '../../src/lib/run.ts';
+import { boardEntry, capturedIo, registryOf } from '../unit/fakes.ts';
+import { snapshotTree, writeV4Home } from './support/v4-home.ts';
+
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map(async dir => await rm(dir, { recursive: true, force: true })));
+});
+
+/** A user home whose `.ferretry` is `kind`; a `fyd` that would be started is recorded, never run. */
+async function fixture(kind: 'v4' | 'v5' | 'empty' | 'missing' | 'killed-first-boot') {
+  const root = await mkdtemp(join(tmpdir(), 'fy-v5-over-v4-'));
+  roots.push(root);
+  const home = join(root, '.ferretry');
+  if (kind === 'v4') writeV4Home(home);
+  else if (kind === 'empty') await mkdir(home, { recursive: true });
+  else if (kind === 'killed-first-boot') {
+    for (const folder of ['config', 'state', 'state/kernel', 'run', 'logs'])
+      await mkdir(join(home, folder), { recursive: true });
+  } else if (kind === 'v5') {
+    await mkdir(home, { recursive: true });
+    await Bun.write(
+      join(home, 'home.json'),
+      JSON.stringify({ format: 1, createdBy: 'test', createdAt: '2026-12-24T00:00:00.000Z' }),
+    );
+  }
+  const io = capturedIo();
+  const spawned: string[][] = [];
+  const world = createWorld({
+    io,
+    environment: {},
+    userHome: root,
+    identity: { binary: 'fy', version: '5.0.0' },
+    product: 'ferretry',
+    registry: registryOf(boardEntry()),
+    selfPath: join(root, 'bin', 'fy'),
+    process: {
+      exists: () => true,
+      executable: () => true,
+      which: () => null,
+      spawnDetached: command => {
+        spawned.push([...command]);
+      },
+    },
+  });
+  return { root, home, io, spawned, world };
+}
+
+const SAYS = [
+  'Ferretry 5 does not read an older Ferretry',
+  'first `fy daemon uninstall`',
+  'then restart the computer',
+  'then move this folder aside',
+  'then `fy daemon install`',
+  'To go back to Ferretry 4',
+  'v4.297.4',
+  'fy daemon restart',
+  'To move to Ferretry 5 on purpose',
+];
+
+describe('fy beside a Ferretry 4 home', () => {
+  for (const words of [
+    ['task', 'move', 'a'],
+    ['daemon', 'status'],
+    ['daemon', 'start'],
+    ['daemon', 'restart'],
+    ['daemon', 'install'],
+    ['doctor'],
+    ['update'],
+    ['setup'],
+  ]) {
+    it(`should answer "${words.join(' ')}" at once with the sentence and the way back, start nothing and change nothing`, async () => {
+      const f = await fixture('v4');
+      const before = snapshotTree(f.home);
+      const code = await runFy(words, f.world);
+      should(code).equal(1);
+      const said = f.io.stderr();
+      for (const part of SAYS) should(said).containEql(part);
+      should(f.spawned).deepEqual([]);
+      should(snapshotTree(f.home)).deepEqual(before);
+    });
+  }
+
+  for (const words of [
+    ['--version'],
+    ['daemon', 'which'],
+    ['daemon', 'logs'],
+    ['daemon', 'stop'],
+    ['daemon', 'uninstall'],
+  ]) {
+    it(`should let "${words.join(' ')}" go on beside it: no sentence, nothing started`, async () => {
+      const f = await fixture('v4');
+      let looked = 0;
+      // The service manager and the controller are stubbed: no real systemctl runs. What is asked is only whether the early look happens.
+      const world = {
+        ...f.world,
+        foreignHome: async () => {
+          looked += 1;
+          return 'would refuse';
+        },
+        daemon: async () => {
+          throw new Error('stubbed controller');
+        },
+      };
+      await runFy(words, world).catch(() => 1);
+      should(looked).equal(0);
+      should(f.io.stderr()).not.containEql('would refuse');
+      should(f.spawned).deepEqual([]);
+    });
+  }
+
+  for (const kind of ['v5', 'empty', 'missing', 'killed-first-boot'] as const) {
+    it(`should not say the sentence for a ${kind} home: that is as before`, async () => {
+      const f = await fixture(kind);
+      should(await f.world.foreignHome?.()).be.undefined();
+    });
+  }
+
+  it('should name the way back for how THIS fy was installed (a plain binary: the 4.297.4 script)', async () => {
+    const f = await fixture('v4');
+    const said = (await f.world.foreignHome?.()) ?? '';
+    should(said).containEql('releases/download/v4.297.4/install.sh');
+    should(said).containEql('VERSION=v4.297.4');
+  });
+});
+
+describe('the way back, per way of installing', () => {
+  const lines = (method: Parameters<typeof wayBackLines>[0]) => wayBackLines(method).join('\n');
+  it('should say, for Homebrew, uninstall this cask and install ferretry@4', () => {
+    should(lines({ kind: 'homebrew', cask: 'ferretry@5' })).equal(
+      'brew uninstall --cask ferretry@5\nbrew install --cask kirinnee/ferretry/ferretry@4',
+    );
+  });
+  it('should say, for a nix profile, rollback first and else remove and install the v4 tag', () => {
+    const said = lines({ kind: 'nix-profile', element: 'ferretry' });
+    should(said).containEql('nix profile rollback');
+    should(said).containEql('nix profile remove ferretry');
+    should(said).containEql('nix profile install github:kirinnee/ferretry/v4.297.4');
+  });
+  it('should say, for apt, to downgrade to the 4.297.4 deb (the way back seen to work), for dnf to downgrade to the rpm', () => {
+    should(lines({ kind: 'system-package', manager: 'apt' })).containEql(
+      'sudo apt install --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb',
+    );
+    should(lines({ kind: 'system-package', manager: 'dnf' })).containEql('sudo dnf downgrade');
+  });
+  it('should give the release script for a plain binary and for an install it cannot place', () => {
+    for (const method of [
+      { kind: 'standalone', directory: '/home/a/.local/bin' },
+      { kind: 'unknown', reason: 'x' },
+    ] as const)
+      should(lines(method)).containEql('VERSION=v4.297.4 sh');
+  });
+  it('should end the answer with the restart and the page, after the kernel sentence', () => {
+    const said = foreignHomeAnswer('THE SENTENCE', { kind: 'unknown', reason: 'x' }, 'fy');
+    should(said.startsWith('THE SENTENCE\n')).equal(true);
+    should(said).containEql('  fy daemon restart');
+  });
+});
+
+describe('a daemon that stops at once is told, not waited for', () => {
+  const ports = (spawn: LaunchPorts['spawnDetached']) => {
+    let now = 0;
+    return {
+      selfPath: '/x/fy',
+      exists: () => true,
+      executable: () => true,
+      which: () => null,
+      spawnDetached: spawn,
+      probe: async () => ({ state: 'down' as const, baseUrl: 'http://fake-daemon.invalid', why: 'nothing listens' }),
+      sleep: async (ms: number) => {
+        now += ms;
+      },
+      nowMs: () => now,
+      environment: {},
+      seen: () => now,
+    };
+  };
+
+  it('should say fyd stopped with 78 at once, after one look, not after 30 seconds', async () => {
+    const p = ports(() => ({ exited: Promise.resolve(78) }));
+    const result = await launchDaemon(p);
+    should(result.started).equal(false);
+    should('why' in result ? result.why : '').containEql('exit 78: it refused to start');
+    should(p.seen()).be.below(1000);
+  });
+
+  it('should still wait the full time for a daemon that is just slow (still running)', async () => {
+    const p = ports(() => ({ exited: new Promise<number>(() => undefined) }));
+    await launchDaemon(p);
+    should(p.seen()).be.aboveOrEqual(30_000);
+  });
+
+  it('should not treat a clean exit 0 (a daemon that hands over to a child) as a refusal', async () => {
+    const p = ports(() => ({ exited: Promise.resolve(0) }));
+    await launchDaemon(p);
+    should(p.seen()).be.aboveOrEqual(30_000);
+  });
+});
+
+describe('the page the sentence points at', () => {
+  // Every Ferretry 4 from 4.291.10 on already links this exact path, so it is fixed. Part E writes the page; until it is in this
+  // tree the test is skipped (it runs, and must pass, the moment the file is there).
+  const path = FOUR_TO_FIVE_PAGE.replace('https://github.com/kirinnee/ferretry/blob/main/', '');
+  const here = join(import.meta.dir, '../../../..', path);
+  it('should be the page every version 4 already links', () => {
+    should(path).equal('docs/migration/v4-to-v5-prompt.md');
+  });
+  it.skipIf(!existsSync(here))('should exist in this tree once part E is in it', () => {
+    should(existsSync(here)).equal(true);
+  });
+});
