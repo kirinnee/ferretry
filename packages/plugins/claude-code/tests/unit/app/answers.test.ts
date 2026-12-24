@@ -16,6 +16,7 @@ import {
   permissionOptionWords,
   permissionPhrase,
   permissionWords,
+  requestOptionWords,
   shortPath,
   shortPermissionWhat,
 } from '../../../app/lib/permission-requests.ts';
@@ -212,6 +213,22 @@ describe('the plain words for a permission prompt', () => {
     expect(words('Yes, and switch to auto\nmode').label).toBe('Allow and switch to auto mode');
     expect(words('Yes, and don’t ask again for: curl -s https://example.com').label).toBe('Always allow');
     expect(permissionOptionWords({ number: 1, label: 'No, and switch to auto mode', kind: 'deny' }).label).toBe('Deny');
+  });
+
+  test('for a tool call "don’t ask again" says it covers the tool, whatever it is given; other kinds keep "Always allow"', () => {
+    const always = {
+      number: 2,
+      label: "Yes, and don't ask again for demo — Run commands in /home/dev/project",
+      kind: 'allow-always',
+    } as const;
+    const use = request({ action: 'use', tool: 'MCP', what: 'demo — Run Tool\ncommand: "x"' });
+    expect(requestOptionWords(use, always).label).toBe('Always allow this tool, whatever it is given');
+    expect(requestOptionWords(use, always).secondary).toBe(always.label);
+    expect(requestOptionWords(use, { number: 1, label: 'Yes', kind: 'allow' }).label).toBe('Allow once');
+    expect(
+      requestOptionWords(use, { number: 3, label: 'Yes, and switch to auto mode', kind: 'allow-always' }).label,
+    ).toBe('Allow and switch to auto mode');
+    expect(requestOptionWords(request({ action: 'run' }), always).label).toBe('Always allow');
   });
 
   test('a command not known whole offers only Deny', () => {

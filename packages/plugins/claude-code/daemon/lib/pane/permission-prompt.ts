@@ -8,6 +8,8 @@ import {
   rawDialogText,
   readBashDialog,
   readCodexCommand,
+  readFetch,
+  readToolUse,
 } from '@ferretry/core-ferrets/contract';
 import type {
   PermissionAction,
@@ -199,7 +201,12 @@ function bashSubject(lines: readonly string[], questionAt: number): Subject | un
 }
 
 /** What a Claude dialog is about, from its title and the rows between the title and the question. */
-function claudeSubject(title: string | undefined, body: readonly string[], below: readonly string[]): Subject {
+function claudeSubject(
+  title: string | undefined,
+  body: readonly string[],
+  below: readonly string[],
+  rawBody: readonly string[],
+): Subject {
   switch (title?.toLowerCase()) {
     case 'read file':
       return { tool: 'Read', action: 'read', what: body[0]?.replace(/^Read\((.*)\)$/u, '$1') };
@@ -212,14 +219,21 @@ function claudeSubject(title: string | undefined, body: readonly string[], below
       return { tool: 'Write', action: 'edit', what: body[0] };
     case 'edit notebook':
       return { tool: 'NotebookEdit', action: 'edit', what: body[0] };
-    case 'fetch':
-      return { tool: 'WebFetch', action: 'fetch', what: /https?:\/\/[^\s"',]+/u.exec(body.join(' '))?.[0] };
+    case 'fetch': {
+      // Every argument row (the address, the prompt) stands on the card; one that is cut, folded or missing leaves only Deny.
+      const read = readFetch(rawBody);
+      return read.sure
+        ? { tool: 'WebFetch', action: 'fetch', what: read.what }
+        : { tool: 'WebFetch', action: 'fetch', detail: fitRows(read.raw, LIMITS.detail) || undefined };
+    }
     case 'tool use': {
-      const call = body[0];
-      const mcp = call?.endsWith('(MCP)') === true;
-      const what = call?.replace(/\s*\(MCP\)$/u, '').replace(/:$/u, '');
-      const described = body.length > 1 ? body.at(-1)?.replace(/^[│|]\s*/u, '') : undefined;
-      return { tool: mcp ? 'MCP' : 'Tool', action: 'use', what: what || undefined, detail: described };
+      // The call and EVERY argument stand on the card, in order; the server's own line is named as the server's. Anything
+      // cut, folded or not understood: no `what`, and the rows as they stand (a call is allowed on what it GETS).
+      const read = readToolUse(rawBody);
+      const tool = read.mcp ? 'MCP' : 'Tool';
+      return read.sure
+        ? { tool, action: 'use', what: read.what, detail: read.detail }
+        : { tool, action: 'use', detail: fitRows(read.raw, LIMITS.detail) || undefined };
     }
     case 'exit plan mode?':
       return { tool: 'Plan', action: 'exit-plan', detail: below[0] };
@@ -227,7 +241,8 @@ function claudeSubject(title: string | undefined, body: readonly string[], below
       // No title: nobody can say what is asked, so it is the deny-only case.
       return { tool: 'Tool', action: 'run' };
     default:
-      return { tool: title as string, action: 'other', what: body[0] };
+      // A title nobody has a reading for: every row as it stands (it is only ever denied).
+      return { tool: title as string, action: 'other', what: body.join('\n') || undefined };
   }
 }
 
@@ -415,10 +430,13 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
       const title = dialog[0] === question && question.toLowerCase() !== 'exit plan mode?' ? undefined : dialog[0];
       // The plan dialog's title IS its question, so nothing sits between them.
       const body = dialog.slice(1, title === question ? 1 : -1);
+      // The raw rows between the title and the question (indent and empty rows kept): what a tool call GETS is read off these.
+      const titleAt = lines.findIndex((line, index) => index >= top && index < questionAt && meaningful(line));
+      const rawBody = titleAt < 0 ? [] : lines.slice(titleAt + 1, questionAt);
       // A character nobody sees: the card would show something else than what is asked.
       subject = shownRows(lines, top, questionAt, title).some(hasHidden)
         ? unreadSubject(lines, questionAt)
-        : claudeSubject(title, body, below);
+        : claudeSubject(title, body, below, rawBody);
     }
   }
 

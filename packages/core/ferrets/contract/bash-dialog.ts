@@ -226,13 +226,14 @@ export function fitRows(rows: readonly string[], limit: number): string {
 export const rawDialogText = (raw: readonly string[]): string => fitRows(raw, RAW_LIMIT);
 
 /**
- * THE ONE TEST for "this may only be denied": what is asked is not known WHOLE. Either a command was asked for and the parsers left
- * `what` out (they could not read it for sure or could not keep it whole), or the question is of a kind nobody has a reading for
+ * THE ONE TEST for "this may only be denied": what is asked is not known WHOLE. Either a command, a tool call or a fetch was asked for and
+ * the parsers left `what` out (they could not read it for sure or could not keep it whole), or the question is of a kind nobody has a reading for
  * (`other`: an unknown title, an unknown Codex question), so what it runs may stand nowhere on the card. The daemon's answer path and
  * the card both ask this.
  */
 export const commandNotWhole = (request: { readonly action: string; readonly what?: string | undefined }): boolean =>
-  request.action === 'other' || (request.action === 'run' && request.what === undefined);
+  request.action === 'other' ||
+  ((request.action === 'run' || request.action === 'use' || request.action === 'fetch') && request.what === undefined);
 
 /** A Codex "run the following command" read from the rows between its question and its choices (empty rows left out). */
 export type CodexCommandReading =

@@ -177,9 +177,16 @@ export const permissionWords = (agent: string, request: PermissionRequest): Perm
   return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request) };
 };
 
+/**
+ * What "don't ask again" means for a tool call: Claude remembers the TOOL, not the arguments it was shown, so every later call of it
+ * goes through with whatever it is given. The button says so (a card that shows the arguments of ONE call must not let a person
+ * think they are the ones allowed from now on).
+ */
+const ALWAYS_THIS_TOOL = 'Always allow this tool, whatever it is given';
+
 /** One answer button: what it does in the app's words, and what the harness said, which is never hidden. */
 export interface PermissionOptionWords {
-  readonly label: 'Allow once' | 'Always allow' | 'Allow and switch to auto mode' | 'Deny';
+  readonly label: 'Allow once' | 'Always allow' | typeof ALWAYS_THIS_TOOL | 'Allow and switch to auto mode' | 'Deny';
   /** The harness's own words for an always-allow, because they say WHAT will be allowed from now on. */
   readonly secondary?: string;
   /** The harness's exact label, for `title` and the accessible name. */
@@ -201,6 +208,12 @@ export const permissionOptionWords = (option: PermissionOption): PermissionOptio
   ...(option.kind === 'allow-always' ? { secondary: option.label } : {}),
   harness: option.label,
 });
+
+/** The words of one button of THIS request: for a tool call, "don't ask again" is said to cover the tool, whatever it is given. */
+export const requestOptionWords = (request: PermissionRequest, option: PermissionOption): PermissionOptionWords => {
+  const words = permissionOptionWords(option);
+  return request.action === 'use' && words.label === 'Always allow' ? { ...words, label: ALWAYS_THIS_TOOL } : words;
+};
 
 /**
  * The rows a card offers. A command not known WHOLE can only be denied: no Allow once, no Always, no switch to auto mode (the

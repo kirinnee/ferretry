@@ -25,8 +25,8 @@ import {
   DENY_ONLY_SENTENCE,
   commandUnreadable,
   offeredOptions,
-  permissionOptionWords,
   permissionWords,
+  requestOptionWords,
 } from '../lib/permission-requests.ts';
 
 type Phase = 'idle' | 'sending' | 'answered' | 'gone' | 'stuck' | { readonly refused: string };
@@ -120,7 +120,7 @@ export function PermissionCard({
       ) : null}
       <div className="fy-prompt-card__options">
         {offeredOptions(request).map(option => {
-          const label = permissionOptionWords(option);
+          const label = requestOptionWords(request, option);
           return (
             <Button
               className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
