@@ -47,7 +47,11 @@ describe('the words after a save that waits for the owner, fed by the REAL held 
   for (const [name, held] of Object.entries(cases))
     it(`${name}: each sentence quoted and separated, Settings › Files named, no sentence running into the next`, () => {
       expect(held.length).toBeGreaterThan(0);
-      for (const words of [heldAddWords('tools', held), heldRelockWords('web', held)]) {
+      for (const words of [
+        heldAddWords('tools', held),
+        heldRelockWords('web', held, false),
+        heldRelockWords('web', held, true),
+      ]) {
         for (const sentence of held) expect(words).toContain(`“${sentence}”`);
         expect(words).toContain('Settings › Files');
         expect(words).not.toContain('. .');
@@ -55,7 +59,8 @@ describe('the words after a save that waits for the owner, fed by the REAL held 
         expect(words).not.toMatch(/Added|Re-locked web/u);
       }
       expect(heldAddWords('tools', held)).toMatch(/^tools is not pinned yet\. /u);
-      expect(heldRelockWords('web', held)).toMatch(/^web is not re-locked yet\. /u);
+      expect(heldRelockWords('web', held, false)).toMatch(/^web is not pinned yet\. /u);
+      expect(heldRelockWords('web', held, true)).toMatch(/^web still uses its old lock\. /u);
       expect(heldAddWords('tools', held)).toContain('press Resolve again on tools, then Re-lock it.');
     });
 });
