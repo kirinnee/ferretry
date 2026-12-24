@@ -5890,6 +5890,15 @@ async function s46(rig: Rig, w: World): Promise<void> {
       await setLook(p, look);
       await go(p, m, 'settings', 4500);
       const target = p.page.getByText(/show Skip and Later as/u).first();
+      if ((await target.count().catch(() => 0)) === 0) {
+        // the Agenda part of Settings: the LAST "Agenda" on the page is the settings list's, the first is the main menu's
+        await p.page
+          .getByText(/^Agenda$/u)
+          .last()
+          .click({ timeout: 2500 })
+          .catch(() => undefined);
+        await sleep(1500);
+      }
       let found = (await target.count().catch(() => 0)) > 0;
       for (let k = 0; k < 12 && !found; k += 1) {
         await p.page.mouse.move(p.tag.includes('1280') ? 760 : 195, 500);
