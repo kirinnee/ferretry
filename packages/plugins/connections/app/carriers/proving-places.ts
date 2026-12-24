@@ -60,8 +60,8 @@ export class ProvingPlaces {
 
   constructor(private readonly deps: ProvingPlacesDependencies) {}
 
-  /** Dials `address` as soon as it has a place. The socket is handed back at once, as a dial is. */
-  dial(address: string, open: () => RelayCarrierSocket): RelayCarrierSocket {
+  /** Dials `address` as soon as it has a place. The socket is handed back at once, as a dial is. `again`: a refusal is redialled. */
+  dial(address: string, open: () => RelayCarrierSocket, again = true): RelayCarrierSocket {
     const held = this.#addresses.get(address) ?? { proving: 0, open: 0, waiting: [] };
     this.#addresses.set(address, held);
     let inner: RelayCarrierSocket | undefined;
@@ -123,7 +123,7 @@ export class ProvingPlaces {
       dialled.onClose = (code, reason) => {
         if (!current()) return;
         const refused = (state === 'proving' || state === 'late') && !opened && code === ABNORMAL_CLOSURE;
-        if (refused && held.open > 0 && !redialsOver && redials < REFUSED_REDIALS_MAX) {
+        if (again && refused && held.open > 0 && !redialsOver && redials < REFUSED_REDIALS_MAX) {
           redials += 1;
           inner = undefined;
           leave('waiting');

@@ -7,6 +7,7 @@ import {
   parseGitHubNewestRelease,
   parseGitHubStableReleases,
   parseGitHubNewestTag,
+  noReleaseYetSentence,
   releasesApiUrl,
   releaseTagsApiUrl,
   type LatestRelease,
@@ -57,16 +58,11 @@ export class GitHubLatestRelease implements ILatestReleasePort {
           ? parseGitHubNewestRelease(body.json, current)
           : stableTarget(body.json, current);
     if (release === undefined) {
-      // The list was read and holds none of this major: not "up to date", and not unknown by accident.
-      const published =
-        current !== undefined &&
-        !isPrereleaseVersion(current) &&
-        parseGitHubStableReleases(body.json, current).published;
+      // The list was read and holds releases, none of this major: not "up to date", and not unknown by accident.
+      const published = current !== undefined && parseGitHubStableReleases(body.json, current).published;
       return {
         kind: 'failed',
-        reason: published
-          ? `GitHub's 20 newest releases hold none of version ${current.split('.')[0] ?? current}`
-          : 'GitHub named no published release',
+        reason: published ? noReleaseYetSentence(current) : 'GitHub named no published release',
       };
     }
     return { kind: 'found', release };

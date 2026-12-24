@@ -3,8 +3,7 @@ import { DaemonReplacedError } from '../../../src/session/session-error.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
 import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
-import { nixUpdateWithCopy } from '@ferretry/std';
-import { describeStop, nixUpdatePart, type StopKind, stopOf } from '../../../src/shell/machine-stop.ts';
+import { describeStop, type StopKind, stopOf } from '../../../src/shell/machine-stop.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
@@ -294,19 +293,17 @@ describe('the words of each page', () => {
     expect(stop.why).not.toContain('newer than this app');
     expect(stop.why).toContain('Both say version 5.0.0');
     // `fy update` says "already up to date" on equal versions, so the page shows the nix profile upgrade that really moves it.
-    expect(stop.command).toBe(nixUpdateWithCopy('v5'));
+    expect(stop.command).toBe('nix profile upgrade --refresh v5 && fy daemon restart');
     expect(stop.command).not.toContain('refresh preview');
     expect(stop.command).not.toBe('fy update');
     expect(stop.why).toBe(
       'Both say version 5.0.0, so the app cannot tell which is older. Reload once. If this page comes back, update Orbstack machine.',
     );
-    expect(stop.next).toBe(
-      'This keeps a copy of your data first. Installed with nix profile on Linux? Run this in a terminal on Orbstack machine:',
-    );
+    expect(stop.next).toBe('Run this in a terminal on Orbstack machine:');
     expect(stop.primary.action).toBe('reload');
     // The name hint is small, below the command, in front of the reference line, and only beside the nix command.
     expect(stop.reference).toBe(
-      'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again) and run fy daemon restart. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
+      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
     );
   });
 
@@ -324,12 +321,10 @@ describe('the words of each page', () => {
 
   test('a machine older on the same version is told the nix upgrade, because `fy update` says it is up to date', () => {
     const older = describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' });
-    expect(older.command).toBe(nixUpdateWithCopy('v5'));
-    expect(older.next).toBe(
-      'This keeps a copy of your data first. Installed with nix profile on Linux? Run this in a terminal on laptop:',
-    );
+    expect(older.command).toBe('nix profile upgrade --refresh v5 && fy daemon restart');
+    expect(older.next).toBe('Run this in a terminal on laptop:');
     expect(older.reference).toContain(
-      'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again) and run fy daemon restart.',
+      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again.',
     );
     const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
     expect(plain.command).toBe('fy update');
@@ -359,32 +354,6 @@ describe('the words of each page', () => {
       const stop = describeStop(facts);
       expect([stop.headline, stop.why, stop.next ?? '', stop.reference].join(' ')).not.toContain('`');
     }
-  });
-
-  test('the nix update is always the one short line: the script at a fixed 40-character commit, the word update and the entry, never a bare upgrade', () => {
-    for (const stop of [
-      describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' }),
-      describeStop({ kind: 'needs-reload', machine: 'laptop', sameVersion: '5.0.0' }),
-    ]) {
-      const line = stop.command ?? '';
-      expect(line).toBe(nixUpdateWithCopy('v5'));
-      expect(line).toMatch(
-        /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/nix-update\.sh\) update v5$/u,
-      );
-      expect(line).not.toContain('nix profile upgrade');
-    }
-  });
-
-  test('an entry name the line cannot hold gives the steps in words and no ready line, never a broken page', () => {
-    for (const entry of ['-x', '', 'a b', 'v5; rm -rf ~', 'v5\n']) {
-      const part = nixUpdatePart('laptop', entry);
-      expect(part.command, entry).toBeUndefined();
-      expect(part.next).toContain('Installed with nix profile on Linux?');
-      expect(part.next).toContain('fy daemon stop');
-      expect(part.next).toContain('copy the folder');
-      expect(part.next).toContain('fy daemon restart');
-    }
-    expect(nixUpdatePart('laptop', 'v5').command).toBe(nixUpdateWithCopy('v5'));
   });
 
   test('a reference with any other cause keeps its own words', () => {

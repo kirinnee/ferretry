@@ -857,7 +857,7 @@ export function refusalOf(failure: DbFailure): Error {
     case 'too-large':
       return new BoardUnavailableError(`a board read or write was ${failure.bytes} bytes, over the ${failure.cap} cap`);
     case 'damaged':
-      return new BoardUnavailableError(failure.damage.sentence);
+      return BoardUnavailableError.fromDamage(failure.damage);
     case 'lease-lost':
       return new BoardUnavailableError(`the lease on effect ${failure.effectId} is no longer held`);
     case 'upgrading':

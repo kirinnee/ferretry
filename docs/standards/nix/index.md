@@ -89,19 +89,17 @@ which builds the same binaries linked to the preview's hosted app instead of pro
 nix profile install github:kirinnee/ferretry/rebuild/5.0-after#preview
 ```
 
-A nix build is pure (no environment from the caller), so the preview cannot be a switch on `default`, and `default` must stay what it was because this code lands on main.
-The preview's origin is the one the preview workflow (`.github/workflows/pwa-pages-v5.yaml`) already sets as
-`FY_HOSTED_APP_ORIGIN` (the line must sit under the workflow-level `env:` block, exactly once, or the
-build and the gate both fail); `nix/ferretry.nix` reads that line, never spells an origin, and the output exists only
-where that workflow does. Its build then asks `scripts/ci/hosted-app-origin.sh --defines` exactly as
-`scripts/release/compile.sh` does, so the daemon also carries the preview app's release key. The `default`
-build runs none of this and is unchanged. `scripts/validate/hosted-app-origin.sh` evaluates both build scripts
-and fails when `default` gains a define or `preview` loses one.
+A nix build is pure (no environment from the caller), so the test build cannot be a switch on `default`: `preview` is its own output.
+Ferretry 5 has ONE hosted app address, and `default` (also named `v5`, for machines that installed `#v5`) is the real build that links to it;
+`preview` is the same address with the test switch (`FY_TRY_INSTANCE=1`, exported by the one block in `nix/ferretry.nix` that
+`scripts/validate/try-instance.sh` holds). `nix/ferretry.nix` never spells an origin and reads no workflow: every build asks
+`scripts/ci/hosted-app-origin.sh --defines` exactly as `scripts/release/compile.sh` does, which always prints the origin and the
+release key. `scripts/validate/hosted-app-origin.sh` evaluates the build scripts and runs the script as each one would: it fails when a build names version 4's address, `default` or `v5` carries the test switch, `preview` loses it, or one of them stops passing the defines.
 
-`v5` (with `fy-v5` and `fyd-v5`) is the **real** build of the same app: the same origin, defines and release key, but without
-the test switch, so the passkey stays on, pairing codes keep their ordinary life and the daemon needs no `FY_PREVIEW_INSTANCE`. It differs from `preview` by exactly one block,
+`v5` (with `fy-v5` and `fyd-v5`) is the SAME derivation as `default`, kept so a machine that installed `#v5` keeps updating: the real
+build, without the test switch, so the passkey stays on, pairing codes keep their ordinary life and the daemon needs no `FY_PREVIEW_INSTANCE`. It differs from `preview` by exactly one block,
 `tryInstanceStep` in `nix/ferretry.nix`; `scripts/validate/try-instance.sh` allows the switch nowhere else, and `check_nix` asserts
-that `-v5` has none of it and `-preview` has it. With no preview workflow in the tree `v5` is the production build, so it never goes away.
+that `default` and `v5` have none of it, are the same build, and `preview` has it.
 
 ### nix/packages.nix — package aggregation
 
@@ -233,7 +231,7 @@ Nodes.
   decides its version. Node 24 strips types by default, which the Vite config load relies on.
 - `scripts/validate/pinned-toolchain.sh` fails if `node` or `bun` resolves (after `readlink -f`)
   outside `/nix/store`. `scripts/ci/test.sh` and `scripts/ci/build-pwa.sh` run it first, so every CI
-  test lane and both PWA builds (`ci.yaml` `pwa-bundle`, `pwa-pages.yaml` `build`) refuse a drifted
+  test lane and both PWA builds (`ci.yaml` `pwa-bundle`, `pwa-pages-v5.yaml` `build`) refuse a drifted
   `PATH` before doing any work. The Pages release build must stay that script, not a bare `task`.
 - On Linux every shell also sets `FONTCONFIG_FILE` to a flake-built fonts configuration over DejaVu
   (`nix/shells.nix`), so Chrome in the browser tiers has fonts on a host that has none; the same script

@@ -76,8 +76,6 @@ import {
   SKILLS_STORE_DIRECTORY,
 } from './adapt.ts';
 import {
-  CODEX_CREDENTIAL_FILE,
-  codexCredentialLink,
   codexWrapperLink,
   credentialLaunchArguments,
   credentialLaunchEnvironment,
@@ -162,6 +160,8 @@ export interface MaterialiseInput {
    * imported, never one a PATH happens to put first (docs/harness-paths.md).
    */
   readonly harnessCommands?: Readonly<Partial<Record<HarnessKind, string>>>;
+  /** The harnesses whose search has no answer: their wrappers refuse, for a bare name could run another copy than Ferretry's own. */
+  readonly notLookedFor?: readonly HarnessKind[];
   /** What each harness's own plugin hands Runtimes (`RuntimesHarnessKit`); a harness with none has no entry. */
   readonly kits?: ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /** The person's own Codex home (`hostCodexHome`); absent when it cannot be named. */
@@ -366,6 +366,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     // its login then has nothing further to say, and the reason is never said twice.
     if (kitMissing !== undefined) reasons.push(kitMissing.message);
     else {
+      if (input.notLookedFor?.includes(harness) === true)
+        reasons.push(`Ferretry could not look for ${displayNameOf(harness)} on this machine; it looks again by itself`);
       if ('unavailable' in store)
         reasons.push(`its login "${runtime.credential}" cannot be reached: ${store.unavailable}`);
       if (store.store === 'environment' && store.problem !== undefined) {
@@ -527,7 +529,6 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
           ),
           overlay: fixed?.claudeSettingsOverlay,
           codexRules: fixed?.codexRules,
-          credentialLink: codexCredentialLink(home, store),
           layout,
           kit,
         }),
@@ -677,7 +678,6 @@ interface ConfigDirectoryInput {
   readonly codexRules: string | undefined;
   /** The model catalog file a Codex runtime on a third-party provider reads: its name and text. */
   readonly codexCatalog: { readonly file: string; readonly text: string } | undefined;
-  readonly credentialLink: ReturnType<typeof codexCredentialLink>;
   readonly layout: FleetLayout;
   /** What this harness's plugin hands Runtimes (its own skill entries are read from it). */
   readonly kit: RuntimesHarnessKit | undefined;
@@ -794,17 +794,6 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
       unlessUnrecorded: { record, key: `${RUNTIME_STATE_DIRECTORY}/${input.codexCatalog.file}`, byName: true },
     });
   }
-  if (input.credentialLink !== undefined) {
-    // The one link to a credential: the canonical file may not exist yet (an empty slot), and Codex
-    // writes the login THROUGH the link when somebody signs in.
-    operations.push({
-      kind: 'symlink',
-      source: input.credentialLink.target,
-      path: input.credentialLink.path,
-      dangling: true,
-      unlessUnrecorded: { record, key: CODEX_CREDENTIAL_FILE, namedLinkIsOurs: true },
-    });
-  }
 
   // The names this apply puts in the home. What each one IS — a file's hash, a link's stamp, a folder — is read off the disk by
   // the provisioner when it writes this record, so the record can only ever vouch for what is really there.
@@ -816,7 +805,6 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
         ...(input.overlay === undefined ? [] : [`${RUNTIME_STATE_DIRECTORY}/${FIXED_SETTINGS_FILE}`]),
         ...(input.codexCatalog === undefined ? [] : [`${RUNTIME_STATE_DIRECTORY}/${input.codexCatalog.file}`]),
         ...(input.codexRules === undefined ? [] : [CODEX_KILL_RULES_FILE]),
-        ...(input.credentialLink === undefined ? [] : [CODEX_CREDENTIAL_FILE]),
       ]),
     ].toSorted(),
   };

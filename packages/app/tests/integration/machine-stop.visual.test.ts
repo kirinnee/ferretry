@@ -60,17 +60,9 @@ afterAll(async () => {
 const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
-  { name: '1280', width: 1_280, height: 900, phone: false },
 ] as const;
 /** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all four under FY_VISUAL_GRID=full). Every STATE keeps its case. */
 const GRID = [{ viewport: VIEWPORTS[1], scheme: 'light' as const }];
-/** The states that carry a command with its copy button are looked at in EVERY look: phone and desktop, light and dark. */
-const EVERY_LOOK = [
-  { viewport: VIEWPORTS[1], scheme: 'light' as const },
-  { viewport: VIEWPORTS[1], scheme: 'dark' as const },
-  { viewport: VIEWPORTS[2], scheme: 'light' as const },
-  { viewport: VIEWPORTS[2], scheme: 'dark' as const },
-];
 
 const STATES = [
   {
@@ -85,14 +77,6 @@ const STATES = [
     kind: 'ferretry-4',
     headline: 'pebox runs Ferretry 4',
     main: 'See how to install 5.0',
-    other: false,
-  },
-  {
-    // The machine reports the same version and no build stamp: it is the older one, and the page gives the nix line with the copy.
-    state: 'needs-update-same',
-    kind: 'needs-update',
-    headline: 'Update pebox to keep using it',
-    main: 'Reload',
     other: false,
   },
   {
@@ -129,69 +113,49 @@ const open = async (
 };
 
 describe('every machine the browser cannot use at all is one full page', () => {
-  for (const { viewport, scheme } of EVERY_LOOK)
+  for (const { viewport, scheme } of GRID)
     for (const { state, kind, headline, main, other } of STATES)
-      if (state === 'needs-update-same' || GRID.some(look => look.viewport === viewport && look.scheme === scheme))
-        it(`${state}: one page, no chrome, focus on the headline (${viewport.name}, ${scheme})`, async () => {
-          const { tab, close } = await open(viewport, scheme, state, kind);
-          try {
-            // The words may follow an answer of the site, so the headline is waited for.
-            await tab.getByRole('heading', { name: headline }).waitFor({ timeout: 15_000 });
-            expect(await tab.locator('h1').allTextContents()).toEqual([headline]);
-            // The shell's chrome is gone: no drawer, find box, nav icons or title bar.
+      it(`${state}: one page, no chrome, focus on the headline (${viewport.name}, ${scheme})`, async () => {
+        const { tab, close } = await open(viewport, scheme, state, kind);
+        try {
+          // The words may follow an answer of the site, so the headline is waited for.
+          await tab.getByRole('heading', { name: headline }).waitFor({ timeout: 15_000 });
+          expect(await tab.locator('h1').allTextContents()).toEqual([headline]);
+          // The shell's chrome is gone: no drawer, find box, nav icons or title bar.
+          expect(
+            await tab
+              .locator('.fy-drawer, [data-slot="bottom"], [data-slot="phone-title"], [data-drawer-find], nav')
+              .count(),
+          ).toBe(0);
+          expect(await tab.evaluate(() => document.activeElement?.tagName)).toBe('H1');
+          expect(await tab.locator('button.kt-btn').allTextContents()).toEqual([main]);
+          expect(await tab.getByText('Use another machine').count()).toBe(other ? 1 : 0);
+          expect(await tab.getByText('Connection settings').count()).toBe(1);
+          // No sideways scroll, and the headline and the main button are fully on screen.
+          expect(
+            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          ).toBeLessThanOrEqual(0);
+          for (const selector of ['h1', 'button.kt-btn']) {
+            const box = await tab.locator(selector).boundingBox();
+            expect(box, selector).not.toBeNull();
             expect(
-              await tab
-                .locator('.fy-drawer, [data-slot="bottom"], [data-slot="phone-title"], [data-drawer-find], nav')
-                .count(),
-            ).toBe(0);
-            expect(await tab.evaluate(() => document.activeElement?.tagName)).toBe('H1');
-            expect(await tab.locator('button.kt-btn').allTextContents()).toEqual([main]);
-            expect(await tab.getByText('Use another machine').count()).toBe(other ? 1 : 0);
-            expect(await tab.getByText('Connection settings').count()).toBe(1);
-            // No sideways scroll, and the headline and the main button are fully on screen.
+              (box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width,
+              `${selector} inside`,
+            ).toBe(true);
             expect(
-              await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-            ).toBeLessThanOrEqual(0);
-            for (const selector of ['h1', 'button.kt-btn']) {
-              const box = await tab.locator(selector).boundingBox();
-              expect(box, selector).not.toBeNull();
-              expect(
-                (box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width,
-                `${selector} inside`,
-              ).toBe(true);
-              expect(
-                (box?.y ?? -1) >= 0 && (box?.y ?? 0) + (box?.height ?? 0) <= viewport.height,
-                `${selector} above the fold`,
-              ).toBe(true);
-            }
-            if (state === 'needs-update-same') {
-              // The line with the copy: one copy button beside it, the whole line inside the card (it wraps, never scrolls the page).
-              const line = await tab.locator('[data-stop-command]').textContent();
-              expect(line).toMatch(
-                /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/nix-update\.sh\) update v5$/u,
-              );
-              expect(await tab.getByText('This keeps a copy of your data first.').count()).toBe(1);
-              expect(await tab.locator('[data-onboarding-copy]').count()).toBe(1);
-              const card = await tab.locator('.fy-stop__card').boundingBox();
-              for (const selector of ['[data-stop-command]', '[data-onboarding-copy]']) {
-                const box = await tab.locator(selector).boundingBox();
-                expect(box, selector).not.toBeNull();
-                expect((box?.x ?? -1) >= (card?.x ?? 0), `${selector} inside the card (left)`).toBe(true);
-                expect(
-                  (box?.x ?? 0) + (box?.width ?? 0) <= (card?.x ?? 0) + (card?.width ?? 0),
-                  `${selector} inside the card (right)`,
-                ).toBe(true);
-              }
-            }
-            if (shotsDir !== '')
-              await tab.screenshot({
-                path: join(shotsDir, `${state}-${viewport.name}-${scheme}${style === 'studio' ? '' : `-${style}`}.png`),
-                fullPage: true,
-              });
-          } finally {
-            await close();
+              (box?.y ?? -1) >= 0 && (box?.y ?? 0) + (box?.height ?? 0) <= viewport.height,
+              `${selector} above the fold`,
+            ).toBe(true);
           }
-        });
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: join(shotsDir, `${state}-${viewport.name}-${scheme}${style === 'studio' ? '' : `-${style}`}.png`),
+              fullPage: true,
+            });
+        } finally {
+          await close();
+        }
+      });
 });
 
 describe('"Connection settings" always lands on This device, whichever machine is selected', () => {

@@ -87,9 +87,11 @@ as a switch, not as an update.
   answer is capped at 1 MiB, in the daemon and in `fy`. **Only the newest 20 are read, on purpose:** once 5.x is being released
   the newest releases are 5.x, so the first page holds the newest of the running major; paging would cost megabytes for nothing.
   "Stable" is read from the tag itself — `vX.Y.Z`, no pre-release part, with the `v` — AND GitHub saying it is neither a draft nor a
-  pre-release. If the 20 newest releases hold none of the running major, the check is a **failed** one with the true reason ("GitHub's 20
-  newest releases hold none of version 5"), so the check time and the last good answer stay on screen; garbage, an empty list
-  and drafts only keep the old sentence ("GitHub did not name a published release"). The changelog link is the release page.
+  pre-release. If the list is read well and holds releases but none of the running major, the check stays a **failed** one (no new
+  state), with one sentence as its reason ("No 5.x release found yet. This looks like a test build."; the number is the running
+  major, "found" because only the 20 newest are read), so the check time and the last good answer stay on screen. Settings › Updates
+  and `fy` read it as "no release yet", not as a failure. Garbage, an empty list, drafts only, a refused answer and no network keep
+  their old sentences ("GitHub did not name a published release", "GitHub answered 403", "could not reach GitHub"). The changelog link is the release page.
 - **When**: once at boot, then at most every six hours — at the daemon's first look after that, which is
   never more than fifteen minutes late. A version compare only — nothing is
   downloaded until somebody asks for the update.
@@ -107,8 +109,10 @@ A test build of 5.0 is the GitHub pre-release `v5-preview`, replaced each time t
 ([CI/CD](standards/ci-cd/index.md#rolling-preview)). Install it, or update to the newest, by running the installer again:
 
 ```bash
-curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash
 ```
+
+An Ubuntu desktop has no `curl`; there the same line starts with `wget -nv -O-` in place of `curl` and its options.
 
 - **After v5.0.0 exists** a preview machine reports 5.0.0 as well, and is offered 5.0.1: it moves to the release by running the release's install line once (the installer with `VERSION=v<version>`, as on the get-started page), because the preview is unsigned and not on any package manager.
 - **It updates by installer only.** It is unsigned, so the standalone updater refuses it (no signature, no trusted key), and the binaries report
@@ -129,7 +133,7 @@ The test build turns the passkey off, keeps pairing codes for two hours and star
 
 **fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
 
-- **Update to a newer commit of the branch:** one line that makes a copy first, see [Going back to an older build](#going-back-to-an-older-build).
+- **Update to a newer commit of the branch:** _to be decided by the test run; no command is claimed here yet._
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
 - **Go back:** putting the old programs back is not enough, see [Going back to an older build](#going-back-to-an-older-build).
 - **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
@@ -144,36 +148,24 @@ To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder 
 
 Without a copy there is no safe way back. Keep your folder as it is and install the build that wrote it, or a newer one: a database that was only refused is still whole.
 
-To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon again. The Get started page shows the same line:
+<!-- going-back-lines: magaly -->
 
-```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/95a34dddc34ab41a2f75dbb92cfc71e2aff65085/scripts/release/nix-update.sh) update v5
-```
-
-It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.
-
-To go back to the copy the update made, the same script with `back`:
-
-```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/95a34dddc34ab41a2f75dbb92cfc71e2aff65085/scripts/release/nix-update.sh) back v5
-```
-
-It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.
-
-The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.
-
-Limits:
-
-- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.
-- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.
-- GitHub answers a computer only so often in an hour. If it does not answer, the line says so and changes nothing: try again in an hour.
-- A shell of su, sudo or cron cannot reach the service Ferretry runs in; the line refuses there. Log in as yourself, for example over SSH.
-
-Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
-
-Linux only. On a Mac the script refuses.
+Tested commands for this do not stand here yet. Until they do, do not go back without a copy.
 
 ## Major versions
+
+**A new major is held back from everybody until one line is changed.** `scripts/release/everyone-major` holds one number, the
+major that everybody gets (today `4`), and `scripts/release/is-held.sh` is the only place that says what "held" means: a release
+whose major is not that number (a 5.x now; a late 4.x repair once everybody has 5). A held release is published, but:
+
+- it is not GitHub's "latest" (so `releases/latest`, the installer and every v4 updater still see the 4.x release),
+- the plain Homebrew cask `ferretry` is not updated (it stays on 4.x),
+- nothing is pushed to the apt/yum channel.
+
+A person who wants a held major installs it by name: `brew install --cask kirinnee/ferretry/ferretry@5` (a stable 5.x release
+updates that cask, held or not, unless a newer 5.x on main has overtaken it; until the first one has run, install by the exact tag). If the fact file or the tag cannot be read, the release stops and nothing is published as open.
+To give everybody the next major, change the number in `scripts/release/everyone-major` (4 to 5) in a pull request titled
+`feat(release): ...`; the release it makes goes everywhere. Until a 5.x release has run, `Casks/ferretry@5.rb` does not exist.
 
 **The updater refuses a jump to a new major version.** From 5.x that means 6.0 and later. This
 applies to the latest release and to an explicit `fy update --to 6.0.0`, including `--yes`:
@@ -197,10 +189,14 @@ Use it as part of that release's migration instructions, after preparing the hom
 passes it.
 
 **Package managers bypass this guard.** Plain `brew upgrade`, `brew upgrade --cask ferretry` and
-tools such as topgrade still move the unversioned cask to the next major. So do `nix profile upgrade`
+tools such as topgrade move the unversioned cask to the major that everybody gets (while a new major is held, see above,
+that is still the old one; then the way to the new major is `ferretry@5`). The same holds for the others, once a major is for
+everybody. So do `nix profile upgrade`
 (including `--all`), a home-manager/nix-darwin/NixOS flake-input update followed by a switch,
 `apt upgrade`, `dnf upgrade`, and re-running `install.sh`. None calls the guarded updater. Keep
-those sources pinned until a migration is intended.
+those sources pinned until a migration is intended. While a major is held, the apt/yum repositories and the plain cask stay on
+the old major, and `install.sh` without a version takes GitHub's latest, which is the old major too; only a named version
+(`VERSION=v5.0.0`), `ferretry@5`, or Nix (which follows the main branch) reach the held one.
 
 ### The version judged is the version installed
 
@@ -251,6 +247,9 @@ and `brew upgrade`. In that remaining race, brew can still install the next majo
 
 ### Homebrew: the way back to v4
 
+There are three casks, and they conflict with each other (each links the same four programs): `ferretry` (what everybody gets),
+`ferretry@4` and `ferretry@5` (stable 5.x releases only, never a pre-release). The text below is about `ferretry@4`.
+
 Starting with the guarded v4 release, every **4.x release** generates and commits
 `Casks/ferretry@4.rb`, with that release's archive URLs and SHA-256 checksums. GoReleaser publishes
 this second cask only for major version 4; all v5 releases leave it untouched. Both casks declare
@@ -268,16 +267,19 @@ fy daemon restart
 The two casks install the same executable names, so remove the unversioned cask first. If migration
 already happened, restore the v4 home backup as the migration prompt explains before restarting v4.
 An unmigrated v4 home needs no conversion to run v4 again. The `@4` cask follows v4 patch and minor releases;
-`brew upgrade` of the plain `ferretry` cask continues to follow the latest major.
+`brew upgrade` of the plain `ferretry` cask follows the major that everybody gets (`scripts/release/everyone-major`), not a held one.
+The committed plain cask has no `ferretry@5` line in its conflicts: a person who installs `ferretry@5` is checked by that cask's own list.
 
 A `ferretry@4` package cannot deliver v5. Both `fy daemon update --major --to 5.0.0` and a latest-v5
 update with `--major` refuse before refreshing or changing anything. After preparing the home as
 the migration explains, switch the cask explicitly:
 
 ```bash
-brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry
+brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry@5
 fy daemon restart
 ```
+
+`ferretry@5` is the way while 5.x is held (the plain cask is still 4.x then). Once 5 is for everybody the plain `ferretry` cask is 5.x too, and either works.
 
 On a normal Homebrew install, the v4 launchd plist records the selected PATH link, usually
 `/opt/homebrew/bin/fyd`, without resolving it into a versioned Caskroom path. The cask swap relinks
@@ -325,6 +327,61 @@ it writes the service definition with that release's engine options (the `BUN_JS
 `DAEMON_RUNTIME_TUNING`, which a daemon reads only as it starts). The new release's engine options
 therefore apply from the next restart made by the new `fy`: `fy daemon restart`, `start` or `install`
 once the update has finished.
+
+### A restart keeps the port the daemon had
+
+A daemon that no service manager owns (started by hand, or by `fy daemon start`) is restarted — by `fy daemon restart`, an
+update or its rollback, which all take the one restart — on the address the OLD daemon really had, read from its run
+record before it is stopped. Without this the new daemon fell back to 7457: a daemon started with `FY_PORT=7873` came
+back on 7457 and, when another daemon held it, died with the home left empty.
+
+**The port**, in this order: `FY_PORT` in the shell that runs the restart (blank counts as not set), the port
+`config/connections.yaml` `direct.port` has in effect (only when that file exists), the old daemon's port. With no daemon
+running there is no port to keep: only the shell's `FY_PORT` is handed on, and `fyd` reads the file itself. An update that
+finishes the recovery of ANOTHER home never gives that home this shell's `FY_PORT`. When one of
+them is known it is ALWAYS handed on as `--port`, the default 7457 included: the CLI does not guess what `fyd` would have
+chosen alone, because `fyd` judges that from the file on disk first. It is never put in the new daemon's environment, so
+nothing the daemon starts can inherit it, and every `fyd` a rollback can reach (v4.99 on) knows the flag. The one
+exception is a shell `FY_PORT=0` (any free port): no `--port` parser accepts 0, so it goes on as the variable the shell
+had, and the real port is said once the daemon runs. The old daemon's host follows the same rule (`--host`, when it is not
+127.0.0.1); `direct.host` is advertised, never bound, so it has no say.
+
+**Before anything is stopped** the restart looks at what it can: a shell `FY_PORT` that is no port is refused, and when the
+port MOVES (to another than the old daemon's) the new bind is tried — a taken port, a port this user may not bind, a host
+that is no address of this computer are each refused in one sentence naming the port, what named it and the reason, and
+the old daemon keeps running, the same process. A restart that moves the port says so in one line (old port, new port,
+what named it) only AFTER the new daemon runs there.
+
+**The restart follows the PROCESS, never an address.** The old daemon is read once, inside the claim that stops it: its pid,
+its start identity and the address it has. The stop is over when THAT process (pid and start identity) has ended — not
+when nothing answers at some address: with `FY_HOME` unset and the old record gone the address falls back to 7457, where
+another home's daemon may answer, and the wait does not mistake that answer for the old daemon. The time limit and the
+harder second stop stay. A daemon under a service manager keeps the old rule (the manager owns its process).
+
+**An update that fails restarts a second time** (its way back). By then nothing answers, so the address read inside the
+first claim is carried back — handed out even when the start after it fails: the old build returns on ITS port and host,
+whatever the shell and the configuration say now. The way back looks at what is live first: when the replacement serves
+on another port B and the old address A cannot be bound (taken or denied), A is tried BEFORE B is stopped and B keeps
+running, said in one sentence. If the old build still serves (the first restart was refused before it stopped anything),
+it is not restarted again — judged at the SAVED address and by the very pid that was serving, so another daemon of the
+same version answering at the fallback address never makes a daemon that is down look "still serving". The old build is asked at the SAVED host and port (never through the general lookup, which
+falls back to 7457), so an old build that writes no run record (v4) still counts.
+
+**Success counts only for the process this start launched.** The new daemon counts as serving when the answer comes from
+the process the start launched: the same pid and, where the handle has one, the same start identity (a pid used again
+is not it). Where the launched process is a launcher that started `fyd` as a child, the answer counts when this home's run
+record names the answering pid, it is not the daemon replaced, and the launcher still lives — also when the way back
+asks at the saved address. **Changed rule: with a
+start awaited, "no run record" is no longer a pass** — an answer from a process this start did not launch (another child
+of the same home, another home's daemon) is never ours. A new daemon that does not come up is said plainly: its port, the reason when its log names one,
+what is true now (looked at, not assumed: no daemon, or which pid answers) and the next step; the command exits non-zero
+and never says "restarted". A daemon under systemd or launchd is restarted by the manager, as before, and none of this
+applies to it.
+
+**What this cannot close.** The look, the stop and the start are three steps: a port that was free when looked at can be
+taken before the new daemon binds it. The restart then fails with the words above, and an update's way back returns to
+the old address if that is free. Declared GAP: `fy daemon start` after a crash, and the daemon a first command starts on
+its own, do not read the old record: they still choose the port by the daemon's own rule.
 
 Homebrew keeps no previous cask version, so a failed Homebrew update cannot be rolled back
 automatically. That is a declared GAP: the outcome says so and names `fy daemon logs`.

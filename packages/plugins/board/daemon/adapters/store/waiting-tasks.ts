@@ -7,6 +7,7 @@
  * header does. The other two read ids only: never a task's body, its history or its links.
  */
 import type { DbResult } from '@ferretry/kernel/worker-db';
+import { BoardUnavailableError } from '../../lib/board/index.ts';
 import type { BoardProjectId, TaskId } from '../../../contract/index.ts';
 import type { BoardDb } from './lazy-db.ts';
 
@@ -23,6 +24,7 @@ const AMONG_SQL = `SELECT id FROM tasks WHERE id IN (SELECT value FROM json_each
 
 const unwrap = <T>(answer: DbResult<T>): T => {
   if (answer.ok) return answer.value;
+  if (answer.error.kind === 'damaged') throw BoardUnavailableError.fromDamage(answer.error.damage);
   throw new Error(`the tasks that wait could not be read: ${answer.error.kind}`);
 };
 

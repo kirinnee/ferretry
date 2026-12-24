@@ -10,7 +10,6 @@
  *   ?state=no-key        the pairing is here but this browser can open no session for it
  *   ?state=unreadable    the plugin list could not be read through the carrier
  *   ?state=needs-update  the app is newer than the machine
- *   ?state=needs-update-same  the machine reports the same version and no build stamp: it is the older one (the nix line with the copy)
  *   ?state=needs-reload  both report 5.0.0 with no build stamp, so the page cannot say which is newer ("different builds")
  *   ?state=app-not-here-yet  the machine is newer (its build stamp), and this site still serves the app this page runs
  *   ?state=ferretry-4    a Ferretry 4 daemon: no plugin list (404 unknown_route) and a health that says 4.x
@@ -81,7 +80,6 @@ if (state === 'refused' || other)
   list.add({ daemon: 'lap', machine: 'kirin-laptop', deviceId: 'dev2', address: 'http://127.0.0.1:40246' });
 const runtime = new ShellRuntime({
   appVersion: state === 'needs-update' ? '5.1.0' : '5.0.0',
-  ...(state === 'needs-update-same' ? { appBuild: 5 } : {}),
   surfaces: CORE,
   daemons: list,
   connect: async paired =>

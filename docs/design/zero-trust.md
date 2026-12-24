@@ -491,7 +491,7 @@ challenge is single-use and bound to one device and `appSession`).
   with a fixed input shape and every dependency on this path is attack surface.
 
 **A passkey belongs to one app origin.** WebAuthn binds a credential to its relying-party id, which
-is the host of the page that created it: a passkey made in the hosted app (`ferretry.pages.dev`)
+is the host of the page that created it: a passkey made in the hosted app (`ferretry-v5.pages.dev`)
 cannot be used by a self-hosted copy (`ferretry.example.com`), a local development server
 (`localhost`) or a preview deploy, and vice versa — browsers refuse to offer it, by design. So:
 

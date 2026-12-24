@@ -224,9 +224,11 @@ describe('theme items', () => {
         removeProperty: (name: string) => void set.delete(name),
       },
     };
-    applyThemeItem(root, item, 'dark');
-    expect(Object.fromEntries(set)).toEqual(themeProperties(item, 'dark'));
-    applyThemeItem(root, undefined, 'dark');
+    // A page that cannot measure a colour leaves the theme's colours out (`contrast-floor.ts`); the sizes and the font are written.
+    applyThemeItem(root, item, 'dark', undefined);
+    const { '--accent': _colour, ...rest } = themeProperties(item, 'dark');
+    expect(Object.fromEntries(set)).toEqual(rest);
+    applyThemeItem(root, undefined, 'dark', undefined);
     expect(set.size).toBe(0);
   });
 });

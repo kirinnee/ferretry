@@ -40,7 +40,7 @@ const TRY = { __FY_TRY_INSTANCE__: 'true' };
 const TRY_ORIGIN = { __FY_HOSTED_APP_ORIGIN__: '"https://try-pr-77.ferretry-try.pages.dev"' };
 
 describe('an ordinary build (no define)', () => {
-  test('a real compile without the define boots with no slot, on the default port and the production origin', async () => {
+  test('a real compile without the define boots with no slot, on any port, at the default address', async () => {
     expect(await compiled({}, {}, PREVIEW_PORT)).toEqual({ exit: null, said: [] });
   });
 });
@@ -56,11 +56,13 @@ describe('a try build (the define compiled in)', () => {
     }
   });
 
-  test('refuses on the production origin, with exit 78 and a sentence', async () => {
+  test('a test build at the default address is the PREVIEW: a try slot and port refuse it, with exit 78 and a sentence', async () => {
+    // The default address is the preview's own, so the switch alone makes a preview build, which wants its port and its marker.
     const answer = await compiled(TRY, { FY_TRY_SLOT: '0' }, TRY_PORTS[0]);
     expect(answer.exit).toBe(78);
-    expect(answer.said.join('')).toContain('https://ferretry.pages.dev');
-    expect(answer.said.join('')).toContain('fyd: this is a TEST build');
+    expect(answer.said.join('')).toContain(`its port is ${String(TRY_PORTS[0])}, not ${String(PREVIEW_PORT)}`);
+    expect(answer.said.join('')).toContain('FY_PREVIEW_INSTANCE is not 1');
+    expect(answer.said.join('')).toContain('fyd: this is a PREVIEW build');
   });
 
   test('refuses off a try port', async () => {

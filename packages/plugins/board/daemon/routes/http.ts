@@ -1,7 +1,7 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
 import { CAPABILITIES, callerIsAgent, parseActor } from '@ferretry/core-gate/contract';
 import type { ZodType } from 'zod';
-import { BOARD_UNAVAILABLE_MESSAGE, BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
+import { BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
 import { BoardSwitchUnavailableError } from '../lib/projects/index.ts';
 import type { BoardErrorCode } from '../../contract/index.ts';
 
@@ -83,7 +83,7 @@ export const reraiseBoardError = (error: unknown): never => {
       error.allowed.length === 0 ? undefined : { allowed: error.allowed },
     );
   }
-  if (error instanceof BoardUnavailableError) throw new ApiError(503, BOARD_UNAVAILABLE_MESSAGE, 'unavailable');
+  if (error instanceof BoardUnavailableError) throw new ApiError(503, error.message, 'unavailable');
   if (error instanceof BoardSwitchUnavailableError) throw new ApiError(503, error.message, error.code);
   throw error;
 };
