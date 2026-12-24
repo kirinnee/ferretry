@@ -96,7 +96,7 @@
   width: 1.75rem;
   height: 1.75rem;
   margin: 0.1rem 0 0;
-  border: var(--stroke-control) solid var(--border);
+  border: var(--stroke-control) solid var(--border-strong);
   border-radius: var(--radius-control);
   background: var(--surface);
   cursor: pointer;
@@ -209,4 +209,9 @@
 .fy-item__wrote .kt-btn {
   min-height: 2.75rem;
   padding-inline: var(--gap-md);
+}
+.fy-item__note {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }

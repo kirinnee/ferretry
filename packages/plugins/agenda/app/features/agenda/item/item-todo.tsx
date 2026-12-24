@@ -104,7 +104,8 @@ export function ItemTodo({
             disabled={disabled || !canTick}
             onClick={() => void finish()}
             type="button"
-            variant="primary"
+            // Beside "2 of 5 done" a loud button reads as Send: it is an ordinary one until every step is done.
+            variant={everyOne ? 'primary' : 'secondary'}
           >
             {everyOne ? 'Finish the list' : 'Mark all as done'}
           </Button>
