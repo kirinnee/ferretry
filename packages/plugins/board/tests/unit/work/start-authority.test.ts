@@ -154,6 +154,21 @@ describe('a plan approved by a limited device stays unstarted when the lead move
     expect(yesIsFromLimitedDevice(historyAt(1, yes, assign(OWNER, { handedDown: true })))).toBe(true);
   });
 
+  test('the usual case: a limited yes writes its own move into work too; the owner starting a ferret from a full device makes it startable, and a limited move after that holds it again', () => {
+    const yes = { actor: LIMITED, type: 'spec-approved', version: 1 };
+    const move = (actor: unknown) => ({ actor, type: 'staged', to: 'work' });
+    const assign = (actor: unknown) => ({ actor, type: 'assigned', to: 'lanie-1' });
+    expect(startAuthorityRefusal(historyAt(1, yes, move(LIMITED)))).toStartWith(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(historyAt(1, yes, move(LIMITED), assign(OWNER)))).toBeUndefined();
+    expect(
+      startAuthorityRefusal(historyAt(1, yes, move(LIMITED), assign({ kind: 'owner', via: 'admin-token' }))),
+    ).toBeUndefined();
+    expect(startAuthorityRefusal(historyAt(1, yes, move(LIMITED), assign(OWNER), move(LIMITED)))).toStartWith(
+      NOT_STARTED_BY_ITSELF,
+    );
+    expect(startAuthorityRefusal(historyAt(1, yes, move(LIMITED), assign(FERRET)))).toStartWith(NOT_STARTED_BY_ITSELF);
+  });
+
   test('the check the lead’s words use says the same: true for the limited yes of the version that stands, false for the others', () => {
     const limited = historyAt(1, { actor: LIMITED, type: 'spec-approved', version: 1 });
     const full = historyAt(1, { actor: OWNER, type: 'spec-approved', version: 1 });

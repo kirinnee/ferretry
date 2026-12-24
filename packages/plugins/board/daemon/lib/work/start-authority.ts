@@ -85,7 +85,10 @@ export function startAuthorityRefusal(task: StartAuthorityTask): string | undefi
     .find(
       event =>
         (event.actor.kind !== 'daemon' || event.actor.ferret !== undefined) &&
-        ((event.type === 'staged' && event.to === 'work') || event.type === 'triaged' || event.type === 'created'),
+        ((event.type === 'staged' && event.to === 'work') ||
+          event.type === 'triaged' ||
+          event.type === 'created' ||
+          isOwnersStart(event)),
     );
   if (decisive === undefined) return 'nothing records who moved it into work, so no ferret is started for it';
   if (decisive.actor.kind === 'owner' && decisive.actor.via === 'limited-device') return WAITS_FOR_THE_OWNER;
