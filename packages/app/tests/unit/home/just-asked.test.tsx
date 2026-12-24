@@ -50,7 +50,7 @@ const clientOf = (prompts: Record<string, unknown> = {}) => {
 const refusal = (status: number) => Object.assign(new Error('refused'), { status });
 
 describe('a ferret that just asked something', () => {
-  test('is yes when a ferret idle for under 100 s is stopped on a question', async () => {
+  test('is yes when a ferret idle for under 215 s is stopped on a question', async () => {
     const c = clientOf({ a: { turnState: 'needs-input' } });
     expect(await readJustAsked(c, [row('a', 5_000)], NOW)).toBe('yes');
   });
@@ -146,7 +146,7 @@ describe('the page hook', () => {
     await p.view.unmount();
   });
 
-  test('says "no" at once, with no wait and no read, when no ferret has been idle for under 100 s', async () => {
+  test('says "no" at once, with no wait and no read, when no ferret has been idle for under 215 s', async () => {
     const c = clientOf();
     const p = await page(c, [row('a', 3_600_000), row('w', 1_000, 'working')]);
     expect(p.said).toEqual(['no']);

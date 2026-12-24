@@ -202,7 +202,8 @@ describe('a ferret parked on a prompt', () => {
     const dialog = { id: '0123456789abcdef', title: 'Hooks need review' };
     state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, dialog });
     await prompts.sweep(idle('f1'));
-    state.read = () => parked();
+    // The permission prompt that follows the dialog comes after the turn moved on: a later stored instant.
+    state.read = () => parked(permission.id, LATER);
     await prompts.sweep(idle('f1'));
 
     const [first, second] = asks.raises;
@@ -317,7 +318,7 @@ describe('a ferret parked on a prompt', () => {
 
     state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, prompt: `${prefix} first` });
     await prompts.sweep(idle('f1'));
-    state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, prompt: `${prefix} second` });
+    state.read = () => ({ turnState: 'needs-input', turnStateAt: LATER, prompt: `${prefix} second` });
     await prompts.sweep(idle('f1'));
 
     expect(new Set(asks.raises.map(draft => draft.entry)).size).toBe(2);
@@ -1008,15 +1009,20 @@ describe('a pane whose reading flips while the ferret stands in one needs-input'
     expect(made.asks.raises[0]?.subject).toContain('is waiting for permission');
   });
 
-  test('is told at three minutes from the stored instant even when the first look comes late (a restart)', async () => {
+  test('counts the three minutes from the stored instant, and a flip just before it is told at it, not a minute later', async () => {
     const made = harness();
     made.state.read = () => asked('aaaaaaaaaaaaaaaa');
     made.prompts.changed('f1');
-    made.clock.ms = CLOCK_START + STAND_CAP_MS - 1_000;
+    made.clock.ms = CLOCK_START + 30_000;
     await made.prompts.sweep(idle('f1'));
     made.state.read = () => asked('bbbbbbbbbbbbbbbb');
+    made.clock.ms = CLOCK_START + 100_000;
+    await made.prompts.sweep(idle('f1'));
+    made.state.read = () => asked('cccccccccccccccc');
+    made.clock.ms = CLOCK_START + STAND_CAP_MS - 1_000;
     await made.prompts.sweep(idle('f1'));
     expect(made.asks.raises).toEqual([]);
+    made.state.read = () => asked('dddddddddddddddd');
     made.clock.ms = CLOCK_START + STAND_CAP_MS;
     await made.prompts.sweep(idle('f1'));
     expect(made.asks.raises).toHaveLength(1);
