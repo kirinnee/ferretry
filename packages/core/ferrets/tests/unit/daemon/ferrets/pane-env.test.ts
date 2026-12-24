@@ -150,6 +150,29 @@ describe('a pane-env launch part', () => {
     expect(f.asked[0]?.PATH).toBe('/fy/shims:/nix/store/devshell/bin:/usr/bin:/daemon/bin');
   });
 
+  test('the project shell’s PATH and a plugin’s FY_PACK arrive together, in either order of the parts: the shim, then the shell’s tools, then the daemon’s; the plugin’s switch over the shell’s export', async () => {
+    const shell: LaunchPart = {
+      kind: 'shell',
+      name: 'nix',
+      env: { PATH: '/nix/store/devshell/bin:/usr/bin', FY_PACK: '0' },
+    };
+    const packs: LaunchPart = { kind: 'env', env: { FY_PACK: '1' } };
+    const shim = pane({}, 'git-accounts', ['/fy/shims']);
+    for (const parts of [
+      [shell, packs, shim],
+      [shim, packs, shell],
+      [packs, shell, shim],
+    ]) {
+      const f = fixture([answering(parts)], '/daemon/bin');
+
+      const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+
+      expect(started.ok).toBe(true);
+      expect(f.asked[0]?.PATH).toBe('/fy/shims:/nix/store/devshell/bin:/usr/bin:/daemon/bin');
+      expect(f.asked[0]?.FY_PACK).toBe('1');
+    }
+  });
+
   test('a shell that holds only its own folders still leaves the daemon’s folders behind it, so fy and tmux are found', async () => {
     const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/store/a/bin:/nix/store/b/bin' } };
     const f = fixture([answering([shell])], '/home/me/.local/bin:/usr/bin');

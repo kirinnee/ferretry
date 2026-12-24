@@ -113,8 +113,16 @@ manifest, the wrapper and the runtime list can never disagree:
 
 The daemon republishes the fleet — rewrites the wrappers and the manifest, writes no configuration file —
 whenever what a catalog makes the runtimes offer would change: when it starts with a newer built-in
-catalog, and whenever the configuration files are reloaded. A manifest that would read the same is left
-alone.
+catalog, when another published catalog or local model list is in effect (`logins.models-changed`), and whenever the
+configuration files are reloaded. A manifest that would read the same is left alone.
+
+**The first moment after a start.** The daemon publishes at once, before the published catalog has been read: until then only
+the built-in catalogs are known, and they may name models a login does not have. So for 3 seconds at the most, a publish the
+daemon makes takes a runtime's model values (its list, default and tier pins) from its last published row wherever the login
+still reads that row's catalog and only the built-in one is known (`daemon/lib/models/last-row.ts`). All else is written fresh:
+the login, its address, the settings, and every model a file names. A runtime with no row, a login that became another
+company's and a catalog file of the machine's own are derived as at any other time. An Apply in that moment writes the rows it
+showed. An automatic resume after a restart waits for the first publish, so it runs on what was edited while the daemon was off.
 
 ## Codex's own picker
 
@@ -224,6 +232,9 @@ A taken catalog and its exact signed release list, signature and catalog bytes a
 either curated catalogs or discovery. Missing or invalid proof is refused with a reason; built-in catalogs remain
 available. The daemon then republishes the fleet, so every runtime's models, default and
 tier pins move with it.
+
+**GAP:** the 5.0 daemon keeps the catalog in `state/logins/models.json` WITHOUT its proof, so a restart refuses it and starts
+from the built-in catalogs until it has read the published one again; with no network it stays on them.
 
 **When it checks.** At boot, and then every hour (Logins' `logins.catalog-check` job, which replaced the lazy six-hour
 check a read of the catalogs used to start). `fy models refresh` checks now. A check is plain GETs with no credential and
