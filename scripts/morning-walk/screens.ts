@@ -10797,6 +10797,51 @@ async function s104(rig: Rig, w: World): Promise<void> {
           if (now !== last) row(`${key}-t+${String(Math.round((Date.now() - t0) / 1000))}s`, now);
           last = now;
         }
+        // what the real program drew in its own pane, and what the made-up model and the stand-in logged
+        for (const sock of spawnSync(
+          'find',
+          [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+          { encoding: 'utf8' },
+        )
+          .stdout.split('\n')
+          .filter(l => l !== '')) {
+          for (const line of spawnSync(
+            'tmux',
+            ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+            {
+              encoding: 'utf8',
+            },
+          ).stdout.split('\n')) {
+            const [target, pid] = line.split(' ');
+            if (target === undefined || pid === undefined) continue;
+            try {
+              if (!readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) continue;
+            } catch {
+              continue;
+            }
+            const pane = spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-t', target], { encoding: 'utf8' })
+              .stdout.split('\n')
+              .filter(l => l.trim() !== '')
+              .slice(-12)
+              .join(' ⏎ ');
+            row(`${key}-pane`, pane.slice(0, 700));
+          }
+        }
+        for (const f of ['/tmp/mw-real-model.log', '/tmp/mw-standin-permit.log']) {
+          try {
+            row(
+              `${key}-${f.split('/').pop() ?? f}`,
+              readFileSync(f, 'utf8')
+                .split('\n')
+                .filter(l => l !== '')
+                .slice(-4)
+                .join(' | ')
+                .slice(0, 500),
+            );
+          } catch {
+            row(`${key}-${f.split('/').pop() ?? f}`, '(no file)');
+          }
+        }
         const st = await rig.fy(m, ['status', id]);
         row(`${key}-fy-status`, flat(st.out + st.err).slice(0, 260));
         const status = await rig.api(m, 'GET', '/v1/warden/status');
