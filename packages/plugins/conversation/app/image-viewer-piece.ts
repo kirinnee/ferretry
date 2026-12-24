@@ -24,7 +24,7 @@ const Opening = () =>
       createElement(Loading, {
         className: 'rounded-panel border border-border bg-surface shadow-popover',
         compact: true,
-        kind: 'panel',
+        kind: 'page',
         label: 'Opening the picture…',
       }),
     ),
