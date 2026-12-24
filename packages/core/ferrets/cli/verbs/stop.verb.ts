@@ -14,7 +14,7 @@ const STOP_USAGE = [
   `  ${BINARY} stop label <label>       stop every ferret with that label, whatever its lineage`,
 ];
 
-const stopBy = (kind: BulkStopSelector['kind'], { api, env, verb, first }: VerbContext) =>
+const stopBy = (kind: BulkStopSelector['kind'], { api, env, verb, first, prompt }: VerbContext) =>
   verb(async (invocation, _presenter, io) => {
     const reason = text(invocation, 'reason', 'r');
     const value = first(invocation, kind === 'label' ? 'label' : 'ferret');
@@ -25,8 +25,8 @@ const stopBy = (kind: BulkStopSelector['kind'], { api, env, verb, first }: VerbC
     await new BulkStopController(
       api,
       io,
-      { ask: async () => '' },
-      { interactive: false, binaryName: BINARY, ...(callerId === undefined ? {} : { callerId }) },
+      { ask: async question => (await prompt?.(question)) ?? '' },
+      { interactive: prompt !== undefined, binaryName: BINARY, ...(callerId === undefined ? {} : { callerId }) },
     ).run(selector, {
       ...(reason === undefined ? {} : { reason }),
       ...(on(invocation, 'dry-run', 'n') ? { dryRun: true } : {}),

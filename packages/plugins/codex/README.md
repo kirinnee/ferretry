@@ -7,11 +7,11 @@ The Codex harness: it launches `codex` for a ferret, reads its rollout as the tr
 A new Codex conversation follows its runtime's `channel`. Resumes and revives use Normal with the current permission policy; see
 [docs/reply-streaming.md](../../../docs/reply-streaming.md).
 
-| Channel    | What the pane runs                                                                                                                                                                                       |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default`  | The protocol route while Live replies is on; the plain TUI while it is off.                                                                                                                              |
-| `typed`    | `codex …` (the plain TUI, its server inside it). Explicit Normal, regardless of Live replies.                                                                                                            |
-| `protocol` | On a new conversation, `sh -c` starts `codex app-server --listen unix://<home>/fy/app.sock -c …`, waits for the socket, and supervises `codex --remote unix://<home>/fy/app.sock …`. Resumes use Normal. |
+| Channel    | What the pane runs                                                                                                                                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`  | The protocol route while Live replies is on; the plain TUI while it is off.                                                                                                                                             |
+| `typed`    | `codex …` (the plain TUI, its server inside it). Explicit Normal, regardless of Live replies.                                                                                                                           |
+| `protocol` | On a new conversation, `sh <home>/fy-pane.sh` starts `codex app-server --listen unix://<home>/fy/app.sock -c …`, waits for the socket, and supervises `codex --remote unix://<home>/fy/app.sock …`. Resumes use Normal. |
 
 - One launch builder (`daemon/lib/launch.ts`); the protocol launch (`daemon/lib/app-server/launch.ts`) only wraps its argv.
   The server takes separate and attached `-c` overrides; workspace flags move off the remote TUI and merge with the correlation root on the server.

@@ -11,7 +11,8 @@ import { AGENDA_QUERY, readAsk } from '../lib/ask-find.ts';
 
 type AskRead =
   | { readonly kind: 'reading' }
-  | { readonly kind: 'ready'; readonly ask: AskFull }
+  /** `lost`: a later read failed and the last good ask is kept (it may be old); the page says so and offers Try again. */
+  | { readonly kind: 'ready'; readonly ask: AskFull; readonly lost?: true }
   | { readonly kind: 'gone' }
   | { readonly kind: 'failed' };
 
@@ -59,7 +60,15 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
     readAsk(client, id).then(
       ask => live && setRead({ client, id, read: { kind: 'ready', ask } }),
       failure =>
-        live && setRead({ client, id, read: failureStatus(failure) === 404 ? { kind: 'gone' } : { kind: 'failed' } }),
+        live &&
+        setRead(previous =>
+          failureStatus(failure) === 404
+            ? { client, id, read: { kind: 'gone' } }
+            : // One lost read never takes the ask off the page: the last good read of THIS ask stays, with a line and a way to try again.
+              previous.client === client && previous.id === id && previous.read.kind === 'ready'
+              ? { client, id, read: { kind: 'ready', ask: previous.read.ask, lost: true } }
+              : { client, id, read: { kind: 'failed' } },
+        ),
     );
     return () => {
       live = false;
@@ -79,5 +88,7 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
       globalThis.removeEventListener?.('focus', reload);
     };
   }, [client, reload]);
+  // The connection is back after it was away: the "asks changed" said meanwhile was never heard, so what this page shows is read once more.
+  useEffect(() => runtime.onBack?.(reload), [runtime, reload]);
   return { row, read, reload };
 }

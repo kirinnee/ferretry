@@ -315,7 +315,7 @@ only the hosted-relay carrier is closed to it, and clients (browsers) are never 
 on its build: 4.296.4 and earlier redial on their ordinary backoff and say only "rendezvous connection ended (… 4434 this
 relay requires a newer Ferretry: update the daemon)" in their log; from 4.297.0 on, a refused daemon says "This Ferretry is too
 old for the hosted relay: update it" in `fy daemon status` and the machine's Connection panel and asks again once an hour.
-The Worker enforces the setting whenever the hosted relay is deployed (`relay-hosted.yaml` publishes from `main` only).
+The Worker enforces the setting whenever the hosted relay is deployed (`relay-hosted.yaml` publishes by hand, from `main` only).
 
 **`claim-probe`**:
 
@@ -813,7 +813,12 @@ redials immediately, then with equal-jitter exponential backoff (500 ms doubling
 configured `reconnectSeconds`, itself clamped to 1–10 s) for as long as it runs, and logs every
 disconnect, attempt and reconnection; the jitter keeps a fleet of daemons from arriving in the same
 millisecond, and a redial that meets the incumbent's not-yet-evicted socket (`4409`) simply backs off
-again. The reference browser does the same with a 10 s cap and retries at once on the triggers above.
+again. The reference browser waits up to 0.3, 1, 3 and then 10 s (the last quarter of each at random) and retries at
+once on the triggers above. While it is disconnected each retry lets one session dial, whichever asks first: streams wait
+for it and open together when it gets in, reads end with what the last dial heard, and only a request that changes
+something dials for itself (at most every 3 s). A dial still unanswered after 10 s goes on, but no longer holds the others:
+the next one goes beside it. So a machine that is away costs its rendezvous about ten arrivals in the
+first minute and seven in each later one from one page, where every session retrying alone cost two hundred.
 What it re-requests is the application's business: reads are re-sent transparently on the new
 session, a live stream reopens from its own cursor, and a write whose session died after it left is
 never re-sent blind — the send ledger decides, from evidence, whether it arrived.
@@ -1085,7 +1090,7 @@ and the `relay-hosted.yaml` header). Publishing restarts the Worker and its Dura
 | Dropped                                                                    | Back by itself? | How fast (from the code)                                                                                                                                                                                                                                          |
 | -------------------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Each online daemon's **rendezvous claim** (one socket per daemon)          | yes             | `relayRedialDelayMs` (`daemon/src/lib/relay/carrier.ts`): the first redial is immediate; a `4409` from a not-yet-evicted incumbent becomes attempt 1, then 0.25–0.5 s, 0.5–1 s, 1–2 s, then 2.5–5 s (ceiling 1–10 s)                                              |
-| Every relayed **browser session** (end-to-end channel; new keys on return) | yes             | `reconnectDelayMs` (`pwa/src/lib/connection-health.ts`): 0.15–0.3 s, 0.3–0.6 s, 0.6–1.2 s, 1.2–2.4 s, 2.4–4.8 s, then 5–10 s forever; `online`/foreground/"Retry now" skip the wait                                                                               |
+| Every relayed **browser session** (end-to-end channel; new keys on return) | yes             | `reconnectDelayMs` (`plugins/connections/app/lib/connection-health.ts`): 0.23–0.3 s, 0.75–1 s, 2.25–3 s, then 7.5–10 s forever; `online`/foreground/"Retry now" skip the wait                                                                                     |
 | In-flight frames at that instant                                           | no (lost)       | §9: frames in flight are lost and known lost; the application may re-request: reads are re-sent on the new session, live streams reopen from their cursor, a write is never re-sent blind (the send ledger decides), and terminal input in flight is not replayed |
 
 **Not dropped:** tunnels (traffic goes straight to the host through Cloudflare, and the tunnel control
@@ -1096,8 +1101,7 @@ slot), and the link store (its own Worker).
 
 **Healthy-path expectation (unmeasured): about 1 to 3 seconds of reconnecting.** The new version is serving
 as soon as the old sockets end, so the daemon's immediate redial lands on it. A browser whose first retry
-beats its daemon's rendezvous gets `4404` and retries; its five doubling retries span about 9 seconds at their
-longest. The pill says "reconnecting" only after 1.5 s of outage (`RECONNECTING_GRACE_MS`), so a drop under
+beats its daemon's rendezvous gets `4404` and retries; its first three retries come within about four seconds. The pill says "reconnecting" only after 1.5 s of outage (`RECONNECTING_GRACE_MS`), so a drop under
 that is invisible; the screen keeps showing the last good content meanwhile.
 
 **There is no upper bound on the outage.** The 10 s figure caps _each_ browser retry delay, not the total:
@@ -1115,8 +1119,10 @@ deployment.
 
 #### Deploying it (operator, in this order)
 
-**Merging to `main` is the deploy.** `relay-hosted.yaml` publishes on a push that touches `packages/relay/**`
-whenever the bundle fingerprint changed, and this change changes it. Merge at a quiet time, after step 1.
+**Merging to `main` deploys nothing.** `relay-hosted.yaml` starts only when a person runs it (`workflow_dispatch`, on
+`main`), because Version 4 and 5.0 share this one live Worker. Run it when you mean to, at a quiet time, after step 1.
+One stored name changed between the 4.x and the 5.0 Worker: `tunnel:retired:` became `tunnel:deleting:`. A Worker that reads
+only the new name forgets the tunnels still waiting for deletion under the old one, so deploy the Worker that reads both.
 
 1. **Warn the owner**, and pick the quiet time.
 2. **The link-store Worker must already be deployed**, because a service binding names a Worker that has to
@@ -1125,7 +1131,7 @@ whenever the bundle fingerprint changed, and this change changes it. Merge at a 
    `workflow_dispatch`: `operation: deploy`, `confirm_deploy` ticked. That deploy drops no relay session. It
    need not be _enabled_ first: the store's flags (`available`, `serving`) default **on**, and the Worker has
    no address of its own (`workers_dev: false`), so nothing can reach it until step 3.
-3. **Deploy the relay**: merge the PR (or run `Deploy Hosted Relay` with `operation: deploy`). Watch the job
+3. **Deploy the relay**: run `Deploy Hosted Relay` with `operation: deploy`. Watch the job
    finish; the daemons and phones reconnect as above.
 4. **Verify**: `curl -s https://<relay-origin>/v1/link-store` answers `200` with `"version":1`. Then set the
    repository variable `LINK_STORE_ORIGIN` to the relay's origin (the same value as `HOSTED_RELAY_ORIGIN`, or
@@ -1542,6 +1548,29 @@ asleep retries it forever, so one case is proved and every other stays an outage
   tunnel answer to read, so it stays on the backoff. The `4404` is sent to any unauthenticated caller, exactly as
   the `404` was, and a host on the path can forge it — the cost is a stopped retry and an offer to pair again, never
   access.
+
+#### Who may decide after an absence
+
+While a machine is away a browser's walks run beside one another: one waits on a silent carrier, the next is let dial, a
+person presses. Each may end long after another got in, and what it then says is about an absence that is over. So one
+rule, checked at one place in the browser's router:
+
+- **The first session that gets in after an absence** — whenever it was dialled — is the page's winner and starts a new
+  era.
+- **What a walk says** about a carrier or the machine (the choice, the winner, an outage, "no daemon here", "another
+  machine") **counts only as far as it was dialled in the era that runs**, failure by failure; and that the machine is away,
+  or another one, is told only by what was heard since the newest session got in. An older walk keeps its own session and
+  its own error, and changes nothing else. An accepted session never replaces a winner that is alive.
+- **At that moment every other walk that is not in takes the winner as its next step**, whatever it waits for. Legs that
+  have heard nothing are closed; one that has heard a word goes on, and takes that way only if it fails. Nothing accepted
+  or sent is ever interrupted.
+- **No absence, no new era:** a page whose machine is there never comes into this.
+
+Meanwhile only the relay's dials are scarce (it admits a fixed number a minute for a machine). So while a machine that
+has a tunnel is away, the tunnel alone is also tried every 3 seconds for the first two minutes. That costs the relay
+nothing, and a try that finds nobody is neither a retry nor a failure anybody is shown. A tunnel that opens does cost
+the machine one of the unproved arrivals it takes a minute from one address, so tries never overlap, and one that opened
+and proved nothing is the last of its absence.
 
 Direct before relay is the protocol's rule. **Within a kind, the daemon's order is the operator's
 preference**, which is the right authority, and a client that re-sorted it would be substituting its
