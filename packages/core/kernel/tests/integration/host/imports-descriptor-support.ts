@@ -26,7 +26,7 @@ import {
 import { tmpdir } from 'node:os';
 import type { RootHandle } from '../../../contract/ports.ts';
 import { type HostFs, type OpenedDirectory, nodeFs } from '../../../host/adapters/node-fs.ts';
-import { type BracketOps, type DescriptorBracket } from '../../../host/adapters/pinned/descriptor-bracket.ts';
+import type { BracketOps, DescriptorBracket } from '../../../host/adapters/pinned/descriptor-bracket.ts';
 import { type DescriptorCalls, isSingleName } from '../../../host/adapters/pinned/descriptor-calls.ts';
 import { RootError, rootsPortFor } from '../../../host/roots.ts';
 

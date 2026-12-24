@@ -94,7 +94,7 @@ const misplaced = (section: string, list: SpecList): readonly string[] =>
       : [];
   });
 const PROVES = /^(.*?)\s*\(\s*proves\s+(G[0-9]+(?:\s*,\s*G[0-9]+)*)\s*\)\s*$/iu;
-const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u2028\\u2029]', 'u');
+const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029]/u;
 
 /**
  * A value written between one pair of backticks reads as what is inside them. A CI check name keeps them EXACTLY (``lint `` names

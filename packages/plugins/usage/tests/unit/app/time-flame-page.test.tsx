@@ -26,9 +26,17 @@ const PACK = 'GET /v1/ferrets/:ferretId/time/pack';
 let realRect: typeof Element.prototype.getBoundingClientRect;
 let realHtmlRect: typeof HTMLElement.prototype.getBoundingClientRect;
 const widthOf = (px: number): void => {
-  const fake = function () {
-    return { x: 0, y: 0, top: 0, left: 0, right: px, bottom: 100, width: px, height: 100, toJSON: () => ({}) };
-  };
+  const fake = () => ({
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: px,
+    bottom: 100,
+    width: px,
+    height: 100,
+    toJSON: () => ({}),
+  });
   Element.prototype.getBoundingClientRect = fake;
   HTMLElement.prototype.getBoundingClientRect = fake;
 };

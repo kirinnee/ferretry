@@ -38,7 +38,7 @@ const MAX_EVIDENCE = 5;
  * Characters no word may hold, the same set the vault and gate boundaries refuse: C0 except tab and newline, DEL, C1, every format
  * character (bidi controls and zero-width ones, \p{Cf}) and the line and paragraph separators U+2028/2029.
  */
-const REFUSED_CHARACTERS = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u2028\\u2029\\p{Cf}]', 'u');
+const REFUSED_CHARACTERS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\p{Cf}]/u;
 
 /**
  * THE word boundary: every free-text field a reviewer or a ruling sends goes through it. A string with an unpaired surrogate is

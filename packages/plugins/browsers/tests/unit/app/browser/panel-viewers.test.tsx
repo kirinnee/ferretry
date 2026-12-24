@@ -10,7 +10,7 @@ import type { PanelProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 import app from '../../../../app/index.ts';
 import manifest from '../../../../manifest.ts';
-import { type BrowserStatus } from '../../../../contract/wire/browser.ts';
+import type { BrowserStatus } from '../../../../contract/wire/browser.ts';
 import { rememberBrowserEngine } from '../../../../app/features/browser/unified-browser-model.ts';
 import { browserSessionScope } from '../../../../app/lib/scope.ts';
 import { socketClient } from '../../../support/app/client.ts';
