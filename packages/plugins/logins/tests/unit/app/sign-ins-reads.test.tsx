@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import type { LoginEnvironment } from '../../../contract/index.ts';
+import { type LoginEnvironment, QUOTA_KEY_REFUSED_NOTE } from '../../../contract/index.ts';
 import { SignInsTab } from '../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
@@ -129,14 +129,65 @@ describe('what is left on a login', () => {
     expect(page.shows()).not.toContain('20% used');
   });
 
-  it('reads the numbers once more when a word came while the whole list was being read', async () => {
+  it('keeps newer numbers that came while the whole list was being read, without a third read', async () => {
     const page = await byHand();
     await page.changed();
     await page.answer(1, used(30));
     await page.answer(0, used(10));
-    await until(() => page.answers.length === 3, 'one more read');
-    await page.answer(2, used(30));
     await until(() => page.shows().includes('30% used'), 'the newer numbers');
+    expect(page.answers).toHaveLength(2);
+  });
+
+  const refusedNow = {
+    fiveHour: {},
+    weekly: {},
+    provider: { via: 'unknown', note: QUOTA_KEY_REFUSED_NOTE },
+  } as never;
+  const goodNow = { fiveHour: { usedPercent: 5 }, weekly: {} };
+  const key = (id: string, usage: Parameters<typeof login>[0]['usage']) =>
+    login({
+      id,
+      store: 'environment',
+      email: undefined,
+      usage,
+      environment: {
+        variables: [{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['ZAI_API_KEY'], set: true }],
+        missingSecrets: [],
+      } as never,
+    });
+  const groupOf = (container: HTMLElement, id: string) =>
+    container
+      .querySelector(`[data-login-row="${id}"]`)
+      ?.closest('[data-logins-group]')
+      ?.getAttribute('data-logins-group');
+
+  it('holds back a key that turns out refused, or good again, until the person moves on', async () => {
+    const page = await byHand();
+    const c = page.view.container;
+    await page.answer(0, key('one', goodNow), key('two', refusedNow));
+    await until(() => groupOf(c, 'two') === 'needs-key', 'the two cards');
+    expect(groupOf(c, 'one')).toBe('claude-code');
+    await page.changed();
+    await page.answer(1, key('one', refusedNow), key('two', goodNow));
+    expect([groupOf(c, 'one'), groupOf(c, 'two')]).toEqual(['claude-code', 'needs-key']);
+
+    // Opening a page is the person's own act: now it says what is true.
+    await click(c.querySelector('[data-login-row="one"]'), 'the row');
+    await until(() => c.querySelector('[data-login-missing-key="ZAI_API_KEY"]') !== null, 'the box for a new key');
+  });
+
+  it('never closes the box for a new key while somebody types in it', async () => {
+    const page = await byHand();
+    const c = page.view.container;
+    await page.answer(0, key('two', refusedNow));
+    await until(() => c.querySelector('[data-login-row="two"]') !== null, 'the card');
+    await click(c.querySelector('[data-login-row="two"]'), 'the row');
+    const box = must(c.querySelector<HTMLInputElement>('[data-login-missing-key-input]'), 'the box');
+    await page.changed();
+    await page.answer(1, key('two', goodNow));
+    expect(c.querySelector('[data-login-missing-key-input]')).toBe(box);
+    await click(c.querySelector('[data-page-back]'), 'Logins');
+    await until(() => groupOf(c, 'two') === 'claude-code', 'the card among the good ones');
   });
 
   it('takes only the numbers in the background: no card moves, appears or goes under a person', async () => {
