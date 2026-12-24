@@ -10850,18 +10850,18 @@ async function s100(rig: Rig, w: World): Promise<void> {
           reason: 'A command whose own text ends in a made-up answer mark',
           answer: 'allow',
         },
-        { key: 'long', command: LONG, reason: 'Write one very long line to the demo file', answer: 'allow' },
+        { key: 'long', command: LONG, reason: 'Write one very long line to the demo file', answer: 'deny' },
         {
           key: 'forty',
           command: Array.from({ length: 45 }, (_, i) => `echo ${String(i + 1)}`).join('\\n'),
           reason: 'Write forty lines to the demo file',
-          answer: 'allow',
+          answer: 'deny',
         },
         {
           key: 'deny',
           command: 'echo DENIED >> permit-k.txt',
           reason: 'This one is refused by the person',
-          answer: 'allow',
+          answer: 'deny',
         },
       ];
       for (const [cols, rows] of [
@@ -10957,11 +10957,11 @@ async function s100(rig: Rig, w: World): Promise<void> {
           }
           if (c.key === 'long' || c.key === 'forty' || c.key === 'zwsp') {
             // the Allow of this prompt sent by hand to the route: it must be refused and nothing may run
-            const got = await rig.api(m, 'GET', `/v1/ferrets/${id}/permission`);
+            const got = await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`);
             const reqId = /"id":"([0-9a-f]{16})"/u.exec(got.text)?.[1];
             row(
               `${tag}-route-get`,
-              `GET /v1/ferrets/<id>/permission -> ${String(got.status)} ${flat(got.text).slice(0, 220)}`,
+              `GET /v1/ferrets/<id>/prompt -> ${String(got.status)} ${flat(got.text).slice(0, 220)}`,
             );
             const linesBefore = marked().length;
             if (reqId !== undefined) {
