@@ -938,6 +938,33 @@ if (ROWS.includes('xg')) {
   proxyOff();
 }
 
+// ================= xc1 (H head): Codex, ONE /clear typed in the pane, then five messages; each once at the model and once in the chat; then Restart CLI and one more
+if (ROWS.includes('xc1')) {
+  out('\n=== ROW XC1: Codex /clear, then five messages, Restart CLI, one more (messages sent with fy send = the daemon route the page uses)');
+  proxyOn();
+  await sleep(10_000);
+  const id = await startCodex('XC1', 'hi MK-XC1m0');
+  await sleep(25_000);
+  const rollouts = (): { short: string; text: string }[] => Bun.spawnSync(['find', process.env.UT_ROOT ?? HOME, '-maxdepth', '12', '-name', 'rollout-*.jsonl'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '').map(path => ({ short: (path.split('/').pop() ?? '').slice(-14, -6), text: readFileSync(path, 'utf8') }));
+  const where = (mk: string): string => rollouts().filter(r => r.text.includes(mk)).map(r => r.short + 'x' + (r.text.split(mk).length - 1)).join(', ') || 'no rollout file';
+  const oneMsg = async (n: number, label: string): Promise<void> => {
+    const mk = 'MK-XC1m' + n; const asked = nModel; const tr0 = (transcript(id).split(mk).length - 1);
+    out('  ' + (fy(TREE, ['send', id, mk + ' say it']).code === 0 ? 'fy send ok' : 'fy send FAILED'));
+    await sleep(22_000);
+    const q = fy(TREE, ['queue', id]); const qLine = (q.out + q.err).split('\n').filter(l => l.includes(mk)).join(' | ').replace(/\s+/g, ' ').slice(0, 200);
+    out('  [' + label + ' msg ' + n + ' ' + mk + '] model requests since sent: ' + (nModel - asked) + ' (a healthy message = the control value); in the chat (transcript) x' + ((transcript(id).split(mk).length - 1) - tr0) + '; in the rollout files: ' + where(mk) + '; ticks/queue: ' + qLine);
+  };
+  await oneMsg(1, 'control BEFORE /clear');
+  const pane = panes()[0];
+  out('  pane found: ' + (pane === undefined ? 'NONE' : pane.target));
+  if (pane !== undefined) { Bun.spawnSync(['tmux', '-S', pane.sock, 'send-keys', '-t', pane.target, '-l', '/clear']); await sleep(300); Bun.spawnSync(['tmux', '-S', pane.sock, 'send-keys', '-t', pane.target, 'Enter']); }
+  await sleep(14_000);
+  out('  after /clear the pane says: ' + (pane === undefined ? '-' : shot(pane).split('\n').filter(l => l.trim() !== '').slice(-4).join(' / ').slice(0, 260)));
+  for (let n = 2; n <= 6; n++) await oneMsg(n, 'after /clear');
+  const rs = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + rs.code + ' ' + (rs.out + rs.err).replace(/\s+/g, ' ').slice(0, 120)); await sleep(25_000);
+  await oneMsg(7, 'after Restart CLI');
+  out('  chat (transcript) now: ' + transcript(id).length + ' bytes; markers: ' + [1, 2, 3, 4, 5, 6, 7].map(n => 'm' + n + 'x' + (transcript(id).split('MK-XC1m' + n).length - 1)).join(' '));
+}
 out('\nRP DONE');
 model.stop(true);
 proxyOff();
