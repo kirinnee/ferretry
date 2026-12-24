@@ -9,9 +9,12 @@ import { join, resolve } from 'node:path';
  * `rememberOwn` (`@ferretry/std/testing/own-property`): the same own property, or none. This file refuses the plain form.
  */
 
-/** `Something.prototype.name = identifier;`, an assignment of a variable (a restore, or a stub kept in a variable). */
+/**
+ * `Element.prototype.name = identifier;`, an assignment of a variable (a restore, or a stub kept in a variable), on a DOM class
+ * whose methods mostly live on a PARENT prototype. Classes that own their methods (Buffer, String, Storage) are not meant.
+ */
 const PLAIN_RESTORE =
-  /^\s*(?:if \([^)]*\) )?[A-Z]\w*\.prototype\.\w+\s*=\s*(?!(?:undefined|null|true|false|function|async|new)\b)[A-Za-z_$][\w$]*(?:\.[\w$]+)*\s*;/u;
+  /^\s*(?:if \([^)]*\) )?(?:HTML\w*Element|SVG\w*Element|Element|Node|CharacterData|Range|Document|EventTarget)\.prototype\.\w+\s*=\s*(?!(?:undefined|null|true|false|function|async|new)\b)[A-Za-z_$][\w$]*(?:\.[\w$]+)*\s*;/u;
 
 /** The lines of a test file that restore (or assign a variable) by plain assignment, when the file does not use `rememberOwn`. */
 const plainRestoreLines = (source: string): number[] => {
@@ -35,6 +38,7 @@ describe('plainRestoreLines', () => {
 
   it('should leave a stub that is written out, and a file that puts things back with rememberOwn', () => {
     expect(plainRestoreLines('HTMLElement.prototype.scrollTo = function () {};\n')).toEqual([]);
+    expect(plainRestoreLines('    String.prototype.localeCompare = original;\n')).toEqual([]); // an own method: a plain restore is right
     expect(plainRestoreLines('HTMLElement.prototype.scrollTo = () => undefined;\n')).toEqual([]);
     expect(plainRestoreLines('HTMLElement.prototype.attachShadow = undefined as unknown as never;\n')).toEqual([]);
     expect(
