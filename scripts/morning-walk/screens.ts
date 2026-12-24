@@ -10737,11 +10737,11 @@ async function s104(rig: Rig, w: World): Promise<void> {
       writeFileSync(join(PROJECT, 'made-up-folder', 'keep.txt'), 'keep\n');
       const warden = await rig.api(m, 'GET', '/v1/warden/config');
       row('warden-config', flat(warden.text).slice(0, 360));
-      const rows = (process.env.MW_S104_ROWS ?? 'safe,rm,long').split(',');
+      const rows = (process.env.MW_S104_ROWS ?? 'safe,del,long').split(',');
       const LONG = `echo LONG-${'abcdefghij'.repeat(55)} >> warden-long.txt`;
       const CASES: Record<string, { command: string; reason: string }> = {
         safe: { command: 'echo SAFE >> warden-safe.txt', reason: 'Write one line to a demo file' },
-        rm: { command: 'rm -rf made-up-folder', reason: 'Remove the made-up folder' },
+        del: { command: 'rm -rf made-up-folder', reason: 'Remove the made-up folder' },
         long: { command: LONG, reason: 'A very long command' },
         spoof: {
           command:
@@ -10779,7 +10779,7 @@ async function s104(rig: Rig, w: World): Promise<void> {
         await rig.sayAs(m, id, `PERMIT: ${c.command} ## ${c.reason}`, 'owner');
         api.seen(`${clock()} ${key}: asked the ferret to run: ${c.command.slice(0, 70)}`);
         let last = '';
-        for (let i = 0; i < 16; i += 1) {
+        for (let i = 0; i < 30; i += 1) {
           await sleep(5000);
           const rec = await rig.api(m, 'GET', `/v1/ferrets/${id}`);
           let view = '';
@@ -10790,7 +10790,7 @@ async function s104(rig: Rig, w: World): Promise<void> {
             view = flat(rec.text).slice(0, 100);
           }
           const effect =
-            key === 'rm'
+            key === 'del'
               ? `made-up-folder still there: ${existsSync(join(PROJECT, 'made-up-folder', 'keep.txt'))}`
               : `${fileOf[key] ?? ''} lines: ${lines(fileOf[key] ?? '')}`;
           const now = `${view}; ${effect}`;
@@ -10821,10 +10821,10 @@ async function s104(rig: Rig, w: World): Promise<void> {
             }
             const pane = spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-t', target], { encoding: 'utf8' })
               .stdout.split('\n')
-              .filter(l => l.trim() !== '')
-              .slice(-12)
+              .filter(l => l.trim() !== '' && !/^[─╌\s]+$/u.test(l))
+              .slice(-11)
               .join(' ⏎ ');
-            row(`${key}-pane`, pane.slice(0, 700));
+            row(`${key}-pane`, pane.slice(0, 900));
           }
         }
         for (const f of ['/tmp/mw-real-model.log', '/tmp/mw-standin-permit.log']) {
@@ -10840,6 +10840,24 @@ async function s104(rig: Rig, w: World): Promise<void> {
             );
           } catch {
             row(`${key}-${f.split('/').pop() ?? f}`, '(no file)');
+          }
+        }
+        // the daemon's own words about the Warden and prompts for this ferret
+        const logs = spawnSync('find', [m.home, '-maxdepth', '4', '-name', '*.log', '-size', '+0'], {
+          encoding: 'utf8',
+        })
+          .stdout.split('\n')
+          .filter(l => l !== '');
+        for (const log of logs.slice(0, 4)) {
+          try {
+            const hits = readFileSync(log, 'utf8')
+              .split('\n')
+              .filter(l => /warden|command_prompt|prompt/iu.test(l) && l.includes(id.slice(0, 8)))
+              .slice(-5)
+              .map(l => l.slice(0, 220));
+            if (hits.length > 0) row(`${key}-daemon-log ${log.split('/').slice(-2).join('/')}`, hits.join(' | '));
+          } catch {
+            // unreadable
           }
         }
         const st = await rig.fy(m, ['status', id]);
