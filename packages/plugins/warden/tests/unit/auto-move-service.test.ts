@@ -3501,7 +3501,7 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(recorded.leads).deepEqual([]);
     should(recorded.proposed).deepEqual([]);
     should(first.actions).have.length(1);
-    should(first.actions[0]?.detail).containEql('waits up to 10 minutes').and.containEql('bun run dev');
+    should(first.actions[0]?.detail).containEql('waits up to 10 minutes').and.containEql('pid 4242 (bun)');
     should(first.actions[0]?.outcome).equal('held');
     should(ledger().sessions.s1?.asked).deepEqual({
       at: '2026-11-01T12:00:00.000Z',
@@ -3527,7 +3527,7 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
       .and.containEql('does not stop a ferret');
     should(recorded.leads).have.length(1);
     should(recorded.leads[0]?.cause).containEql({
-      why: { code: 'jobs', jobs: 'bun run dev', waitedMinutes: 10 },
+      why: { code: 'jobs', jobs: 'pid 4242 (bun)', waitedMinutes: 10 },
     });
 
     await sweep(at(20), config());
