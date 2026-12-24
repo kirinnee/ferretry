@@ -6441,6 +6441,515 @@ async function s8c(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S63 PRESSED-FIRST (dominik, 4:36 PM): the buttons no walk ever pressed, pressed for real on a page ───────────────────────────────
+// (1) FILES: edit + Save, Discard with its question, a file changed under the open editor: Use mine / Use theirs / Merge by hand + Save merged;
+// (2) FERRET: Send ARROW (not Enter), Interrupt & send while busy, Options > Interrupt turn, Stop ferret + confirm, Resume, Restart CLI + confirm;
+// (3) TERMINAL: close a running process with its question. Real presses at 1280; each line is "what went, what stayed, what the page said BEFORE".
+const PRESSED = (): string => process.env.MW_PRESSED_LOG ?? '/tmp/mw-pressed-first.txt';
+const pressedLine = (text: string): void => {
+  try {
+    writeFileSync(PRESSED(), `${text}\n`, { flag: 'a' });
+  } catch {
+    // the log is a convenience
+  }
+};
+async function s63(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S63',
+    'PRESSED FIRST: Files edit/Save/Discard/conflict, ferret Send arrow / Interrupt & send / Interrupt turn / Stop / Resume / Restart CLI, terminal close (1280)',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const p = w.desk;
+      const note = (s: string): void => {
+        api.seen(s);
+        pressedLine(s);
+      };
+      const dir = join(PROJECT, 'walkedit');
+      mkdirSync(dir, { recursive: true });
+      const fileName = 'notes.md';
+      const file = join(dir, fileName);
+      const original = ['# Walk notes', 'line one stays', 'line two stays', 'line three stays', ''].join('\n');
+      writeFileSync(file, original);
+      const id = await newFerret(rig, m, 'Press Pat', 'Wait for instructions.');
+      await sleep(15000);
+      const alive = async (): Promise<string> => (await rig.ferrets(m)).find(f => f.id === id)?.state ?? '?';
+      const sendsFile = join(m.home, 'state', 'conversation', id, 'sends.jsonl');
+      const sentCount = (word: string): number => {
+        try {
+          const seen = new Set<string>();
+          for (const l of readFileSync(sendsFile, 'utf8').split('\n')) {
+            if (l.trim() === '') continue;
+            const r = JSON.parse(l) as { sendId?: string; message?: string };
+            if (typeof r.sendId === 'string' && typeof r.message === 'string' && r.message.includes(word))
+              seen.add(r.sendId);
+          }
+          return seen.size;
+        } catch {
+          return -1;
+        }
+      };
+      const pageWords = async (n = 300): Promise<string> => flat(await bodyText(p)).slice(0, n);
+      const cm = '.cm-content';
+      const typeInEditor = async (text: string): Promise<boolean> => {
+        const ed = p.page.locator(cm).first();
+        if (!(await ed.isVisible().catch(() => false))) return false;
+        await ed.click().catch(() => undefined);
+        await p.page.keyboard.press('Control+End').catch(() => undefined);
+        await p.page.keyboard.type(text, { delay: 30 });
+        return true;
+      };
+      // ── (1) FILES ────────────────────────────────────────────────────────────────────────────────────────
+      await go(p, m, chatPath(id), 5000);
+      await dismissNotNow(p);
+      const opened = await openSide(p, /^files/i);
+      if (!opened.opened)
+        api.broken(`no "Files" entry in the New tab menu: ${opened.offered.join(' | ').slice(0, 200)}`);
+      await sleep(3000);
+      const panel = '[data-panel$=".files"]';
+      const openFile = async (): Promise<boolean> => {
+        const dirRow = p.page
+          .locator(panel)
+          .getByText(/^walkedit\/?$/u)
+          .first();
+        if (await dirRow.isVisible().catch(() => false)) await dirRow.click().catch(() => undefined);
+        await sleep(1200);
+        const f = p.page.locator(panel).getByText(fileName, { exact: true }).first();
+        if (!(await f.isVisible().catch(() => false))) return false;
+        await f.click().catch(() => undefined);
+        await sleep(2500);
+        return true;
+      };
+      const diskNow = (): string => {
+        try {
+          return readFileSync(file, 'utf8');
+        } catch {
+          return '(unreadable)';
+        }
+      };
+      if (!(await openFile())) {
+        note(
+          `FILES: NOT TESTED, walkedit/${fileName} not in the Files tree: ${flat(
+            await p.page
+              .locator(panel)
+              .first()
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 200)}`,
+        );
+      } else {
+        // edit + Save
+        const edit = p.page.locator('[data-fs-edit]').first();
+        const before1 = await pageWords(200);
+        await edit.click({ timeout: 4000 }).catch(() => undefined);
+        await sleep(2500);
+        const typed = await typeInEditor('\nmy saved line');
+        const barBefore = flat(
+          await p.page
+            .locator('[data-phase]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        await p.page
+          .locator('[data-fs-save]')
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(3000);
+        const afterSave = diskNow();
+        note(
+          `FILES 1 edit+Save: Edit pressed, typed in the editor: ${String(typed)}; bar before Save: "${barBefore.slice(0, 80)}"; after Save the file on disk ${afterSave.includes('my saved line') ? 'HAS the new line' : 'does NOT have the new line'} and ${
+            original
+              .split('\n')
+              .filter(Boolean)
+              .every(l => afterSave.includes(l))
+              ? 'keeps'
+              : 'LOST some of'
+          } the 4 old lines; page: "${(await pageWords(160)).slice(0, 160)}" (before: "${before1.slice(0, 60)}")`,
+        );
+        api.check(afterSave.includes('my saved line'), 'Edit then Save: the new line is on disk');
+        api.picture(await rig.shot(p, 'S63-files-saved'));
+        // Discard with its question: keep editing first, then discard
+        await p.page
+          .locator('[data-fs-edit]')
+          .first()
+          .click({ timeout: 3000 })
+          .catch(() => undefined);
+        await sleep(1500);
+        await typeInEditor('\nthrown away line');
+        await p.page
+          .locator('[data-fs-discard]')
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(1200);
+        const question = flat(
+          await p.page
+            .locator('[data-discard-words]')
+            .first()
+            .innerText()
+            .catch(() => '(no question appeared)'),
+        );
+        const keepBtn = p.page.locator('[data-discard-keep]').first();
+        const keptEditing = await keepBtn
+          .click({ timeout: 3000 })
+          .then(() => true)
+          .catch(() => false);
+        await sleep(1200);
+        const stillTyped = (
+          await p.page
+            .locator(cm)
+            .first()
+            .innerText()
+            .catch(() => '')
+        ).includes('thrown away line');
+        note(
+          `FILES 2 Discard: question before the press: "${question.slice(0, 200)}"; "Keep editing" pressed: ${String(keptEditing)}; my unsaved line stayed in the editor: ${String(stillTyped)}`,
+        );
+        await p.page
+          .locator('[data-fs-discard]')
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(1000);
+        await p.page
+          .locator('[data-discard-confirm]')
+          .first()
+          .click({ timeout: 3000 })
+          .catch(() => undefined);
+        await sleep(2500);
+        const afterDiscard = diskNow();
+        note(
+          `FILES 2b Discard confirmed: the editor ${
+            (
+              await p.page
+                .locator(cm)
+                .count()
+                .catch(() => 0)
+            ) === 0
+              ? 'closed'
+              : 'is STILL open'
+          }; the file on disk ${afterDiscard.includes('thrown away line') ? 'HAS the discarded line (WRONG)' : 'does not have it (right)'}; ${afterDiscard.includes('my saved line') ? 'the saved line stayed' : 'the SAVED line is GONE'}; page: "${(await pageWords(140)).slice(0, 140)}"`,
+        );
+        api.check(
+          !afterDiscard.includes('thrown away line') && afterDiscard.includes('my saved line'),
+          'Discard drops the unsaved line and keeps the saved one',
+        );
+        // conflict: edit, then the ferret changes the file under the open editor
+        const conflictRound = async (label: 'mine' | 'theirs' | 'merge'): Promise<void> => {
+          writeFileSync(file, original + 'saved base\n');
+          await sleep(1500);
+          await go(p, m, chatPath(id), 4000);
+          await openSide(p, /^files/i);
+          await sleep(2500);
+          if (!(await openFile())) {
+            note(`FILES 3 ${label}: NOT TESTED, file not found again`);
+            return;
+          }
+          await p.page
+            .locator('[data-fs-edit]')
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(1500);
+          await typeInEditor(`\nMY EDIT ${label}`);
+          writeFileSync(file, original + `saved base\nTHEIR LINE ${label}\n`); // the ferret writes under the open editor
+          let conflict = false;
+          for (let k = 0; k < 14 && !conflict; k += 1) {
+            await sleep(2000);
+            conflict =
+              (await p.page
+                .locator('[data-conflict]')
+                .count()
+                .catch(() => 0)) > 0;
+            if (!conflict)
+              await p.page
+                .locator('[data-fs-save]')
+                .first()
+                .click({ timeout: 1500 })
+                .catch(() => undefined);
+          }
+          const said = flat(
+            await p.page
+              .locator('[data-phase]')
+              .first()
+              .innerText()
+              .catch(() => ''),
+          );
+          const buttons = (
+            await p.page
+              .locator('[data-conflict] button')
+              .allInnerTexts()
+              .catch(() => [])
+          ).join(' | ');
+          note(
+            `FILES 3 ${label}: conflict view ${conflict ? 'APPEARED' : 'did NOT appear'}; the bar said "${said.slice(0, 120)}"; buttons: ${buttons.slice(0, 160)}`,
+          );
+          if (!conflict) return;
+          api.picture(await rig.shot(p, `S63-conflict-${label}`));
+          const sel =
+            label === 'mine'
+              ? '[data-conflict-mine]'
+              : label === 'theirs'
+                ? '[data-conflict-theirs]'
+                : '[data-conflict-merge]';
+          await p.page
+            .locator(sel)
+            .first()
+            .click({ timeout: 4000 })
+            .catch(() => undefined);
+          await sleep(2500);
+          if (label === 'merge') {
+            await p.page
+              .locator('[data-conflict-save-merged]')
+              .first()
+              .click({ timeout: 4000 })
+              .catch(() => undefined);
+            await sleep(2500);
+          }
+          const d = diskNow();
+          const mineKept = d.includes(`MY EDIT ${label}`);
+          const theirKept = d.includes(`THEIR LINE ${label}`);
+          note(
+            `FILES 3 ${label}: pressed; on disk now: my edit ${mineKept ? 'KEPT' : 'gone'}, their line ${theirKept ? 'KEPT' : 'gone'}, the base lines ${
+              original
+                .split('\n')
+                .filter(Boolean)
+                .every(l => d.includes(l))
+                ? 'kept'
+                : 'LOST'
+            }; page after: "${(await pageWords(160)).slice(0, 160)}"`,
+          );
+          if (label === 'mine') api.check(mineKept, 'Use mine keeps my edit');
+          if (label === 'theirs')
+            api.check(
+              theirKept && !mineKept,
+              'Use theirs keeps their line (my edit is the one dropped, said on the page)',
+            );
+        };
+        await conflictRound('mine');
+        await conflictRound('theirs');
+        await conflictRound('merge');
+      }
+      // ── (2) THE FERRET ───────────────────────────────────────────────────────────────────────────────────
+      await go(p, m, chatPath(id), 5000);
+      await dismissNotNow(p);
+      const box = (): ReturnType<typeof p.page.getByRole> => p.page.getByRole('textbox').last();
+      const typeAndSend = async (words: string, how: 'arrow' | 'interrupt'): Promise<string> => {
+        await box()
+          .click()
+          .catch(() => undefined);
+        await box()
+          .fill('')
+          .catch(() => undefined);
+        await box()
+          .fill(words)
+          .catch(() => undefined);
+        await sleep(400);
+        const sel = how === 'arrow' ? '[data-composer-send]' : '[data-composer-interrupt]';
+        const present =
+          (await p.page
+            .locator(sel)
+            .count()
+            .catch(() => 0)) > 0;
+        if (!present) return `no ${how} button on the page`;
+        const enabled = await p.page
+          .locator(sel)
+          .first()
+          .isEnabled()
+          .catch(() => false);
+        await p.page
+          .locator(sel)
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        return `${how} button pressed (${enabled ? 'enabled' : 'DISABLED'})`;
+      };
+      const w1 = `arrowone${String(Date.now()).slice(-5)}`;
+      const how1 = await typeAndSend(`hello ${w1}`, 'arrow');
+      await sleep(15000);
+      note(
+        `FERRET 1 Send arrow: ${how1}; the daemon recorded the send ${String(sentCount(w1))} time(s) (1 = once); the chat shows an answer naming it: ${/Done\. You said[^]*arrowone/u.test(await bodyText(p))}; box after: "${(
+          await box()
+            .inputValue()
+            .catch(() => '?')
+        ).slice(0, 40)}"`,
+      );
+      api.check(sentCount(w1) === 1, 'Send arrow: the message is recorded exactly once');
+      api.picture(await rig.shot(p, 'S63-ferret-arrow'));
+      // busy: a long call, then Interrupt & send
+      const wBusy = `busy${String(Date.now()).slice(-5)}`;
+      await typeAndSend(`SLEEP: 90 ${wBusy}`, 'arrow');
+      await sleep(12000);
+      const busyShows =
+        (await p.page
+          .locator('[data-composer-interrupt]')
+          .count()
+          .catch(() => 0)) > 0;
+      const stateBusy = await alive();
+      const w2 = `jumpin${String(Date.now()).slice(-5)}`;
+      const how2 = busyShows
+        ? await typeAndSend(`stop and say ${w2}`, 'interrupt')
+        : 'the Interrupt & send button was NOT on the page while it should be busy';
+      await sleep(20000);
+      note(
+        `FERRET 2 Interrupt & send: while busy (state ${stateBusy}) the button ${busyShows ? 'was on the page' : 'was NOT on the page'}; ${how2}; the daemon recorded ${w2} ${String(sentCount(w2))} time(s) and the long call's message ${String(sentCount(wBusy))} time(s); answer to the second seen: ${/You said[^]*jumpin/u.test(await bodyText(p))}; the long call now: ${flat(await bodyText(p)).includes('interrupted') ? 'said interrupted' : 'no word "interrupted" on the page'}`,
+      );
+      // Options > Interrupt turn
+      const wLong = `longrun${String(Date.now()).slice(-5)}`;
+      await typeAndSend(`SLEEP: 90 ${wLong}`, 'arrow');
+      await sleep(12000);
+      const menuOpen = async (): Promise<void> => {
+        await p.page
+          .getByRole('button', { name: 'Options' })
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(1200);
+      };
+      await menuOpen();
+      const menuText = flat(
+        await p.page
+          .locator('[role="menu"]')
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      const it = p.page.getByRole('button', { name: /Interrupt turn/u }).first();
+      const itThere = (await it.count().catch(() => 0)) > 0;
+      if (itThere) await it.click({ timeout: 3000 }).catch(() => undefined);
+      await sleep(8000);
+      note(
+        `FERRET 3 Options > Interrupt turn: entry ${itThere ? 'present and pressed' : 'NOT in the menu (menu: ' + menuText.slice(0, 160) + ')'}; the ferret is ${await alive()}; the composer now shows ${
+          (
+            await p.page
+              .locator('[data-composer-interrupt]')
+              .count()
+              .catch(() => 0)
+          ) > 0
+            ? 'still busy (Interrupt & send visible)'
+            : 'idle'
+        }`,
+      );
+      // Stop ferret + confirm
+      await menuOpen();
+      const stop = p.page.getByRole('button', { name: /Stop ferret/u }).first();
+      const stopThere = (await stop.count().catch(() => 0)) > 0;
+      if (stopThere) await stop.click({ timeout: 3000 }).catch(() => undefined);
+      await sleep(1200);
+      const stopQuestion = flat(
+        await p.page
+          .locator('[role="menu"], [role="dialog"], [role="alertdialog"]')
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      const stateBeforeStop = await alive();
+      const confirmStop = p.page.getByRole('button', { name: /^Stop ferret$/u }).last();
+      const confirmThere = (await confirmStop.count().catch(() => 0)) > 0;
+      if (confirmThere) await confirmStop.click({ timeout: 3000 }).catch(() => undefined);
+      await sleep(8000);
+      note(
+        `FERRET 4 Stop ferret: entry ${stopThere ? 'pressed' : 'NOT found'}; the question before the confirm: "${stopQuestion.slice(0, 220)}"; confirm ${confirmThere ? 'pressed' : 'NOT found'}; state ${stateBeforeStop} -> ${await alive()}; page: "${(await pageWords(160)).slice(0, 160)}"`,
+      );
+      api.picture(await rig.shot(p, 'S63-ferret-stopped'));
+      // Resume
+      await menuOpen();
+      const resume = p.page.getByRole('button', { name: /Resume ferret/u }).first();
+      const resumeThere = (await resume.count().catch(() => 0)) > 0;
+      if (resumeThere) await resume.click({ timeout: 3000 }).catch(() => undefined);
+      await sleep(25000);
+      note(
+        `FERRET 5 Resume: entry ${resumeThere ? 'pressed' : 'NOT in the menu'}; state now ${await alive()}; the old conversation still on the page (first answer word seen): ${/arrowone/u.test(await bodyText(p))}`,
+      );
+      // a message after the resume, once
+      const w3 = `afterresume${String(Date.now()).slice(-5)}`;
+      await typeAndSend(`hello ${w3}`, 'arrow');
+      await sleep(20000);
+      note(
+        `FERRET 5b after Resume: ${w3} recorded ${String(sentCount(w3))} time(s); answered: ${/You said[^]*afterresume/u.test(await bodyText(p))}`,
+      );
+      // Restart CLI + confirm
+      const beforeRestart = (await bodyText(p)).length;
+      await menuOpen();
+      const rs = p.page.getByRole('button', { name: /Restart CLI/u }).first();
+      const rsThere = (await rs.count().catch(() => 0)) > 0;
+      if (rsThere) await rs.click({ timeout: 3000 }).catch(() => undefined);
+      await sleep(1200);
+      const rsQuestion = flat(
+        await p.page
+          .locator('[role="menu"], [role="dialog"], [role="alertdialog"]')
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      const confirmRs = p.page.getByRole('button', { name: /^Restart$/u }).last();
+      const rsConfirmThere = (await confirmRs.count().catch(() => 0)) > 0;
+      if (rsConfirmThere) await confirmRs.click({ timeout: 3000 }).catch(() => undefined);
+      await sleep(30000);
+      const w4 = `afterrestart${String(Date.now()).slice(-5)}`;
+      await typeAndSend(`hello ${w4}`, 'arrow');
+      await sleep(25000);
+      note(
+        `FERRET 6 Restart CLI: entry ${rsThere ? 'pressed' : 'NOT found'}; the question before the confirm: "${rsQuestion.slice(0, 220)}"; confirm ${rsConfirmThere ? 'pressed' : 'NOT found'}; state now ${await alive()}; the conversation stayed (old words on the page: ${/arrowone/u.test(await bodyText(p))}; page text before ${String(beforeRestart)} chars, now ${String((await bodyText(p)).length)}); ${w4} recorded ${String(sentCount(w4))} time(s), earlier ${w1} still ${String(sentCount(w1))} time(s), ${w3} ${String(sentCount(w3))} time(s); answered: ${/You said[^]*afterrestart/u.test(await bodyText(p))}`,
+      );
+      api.picture(await rig.shot(p, 'S63-ferret-restarted'));
+      // ── (3) TERMINAL: close a running process with its question ──────────────────────────────────────────
+      const term = await rig.fy(m, [
+        'terminal',
+        'open',
+        'presscloseme',
+        '--session',
+        id,
+        '--',
+        'sh',
+        '-c',
+        'echo pressterm-before; sleep 3600',
+      ]);
+      rig.log(`terminal open: exit ${String(term.code)} ${flat(term.out + term.err).slice(0, 200)}`);
+      await sleep(5000);
+      await go(p, m, chatPath(id), 5000);
+      const tOpened = await openSide(p, /^terminals?/i);
+      await sleep(3500);
+      const tPanel = flat(
+        await p.page
+          .locator('[data-panel$=".terminals"]')
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      const rowTerm = p.page.getByText('presscloseme').first();
+      if (await rowTerm.isVisible().catch(() => false)) await rowTerm.click().catch(() => undefined);
+      await sleep(2500);
+      const closeBtn = p.page.getByRole('button', { name: 'Close terminal process' }).first();
+      const closeThere = (await closeBtn.count().catch(() => 0)) > 0;
+      const stillRunning = async (): Promise<string> => {
+        const r = await rig.fy(m, ['terminal', 'read', 'presscloseme', '--session', id]);
+        return flat(r.out + r.err).slice(0, 120);
+      };
+      const beforeClose = await stillRunning();
+      if (closeThere) await closeBtn.click({ timeout: 4000 }).catch(() => undefined);
+      await sleep(2000);
+      const closeQuestion = flat(
+        await p.page
+          .locator('[role="dialog"], [role="alertdialog"], [role="menu"]')
+          .first()
+          .innerText()
+          .catch(() => '(no question appeared)'),
+      );
+      const confirmBtn = p.page.getByRole('button', { name: /^(Stop|Close|Yes|Close terminal)$/u }).last();
+      const confirmFound = (await confirmBtn.count().catch(() => 0)) > 0;
+      if (confirmFound) await confirmBtn.click({ timeout: 3000 }).catch(() => undefined);
+      await sleep(6000);
+      note(
+        `TERMINAL 1 Close terminal process: Terminals ${tOpened.opened ? 'opened' : 'NOT opened'} (panel: "${tPanel.slice(0, 100)}"); button ${closeThere ? 'pressed' : 'NOT found'}; the question before the confirm: "${closeQuestion.slice(0, 220)}"; confirm ${confirmFound ? 'pressed' : 'NOT found'}; the process before: "${beforeClose.slice(0, 60)}", after: "${(await stillRunning()).slice(0, 80)}"; page: "${(await pageWords(140)).slice(0, 140)}"`,
+      );
+      api.picture(await rig.shot(p, 'S63-terminal-closed'));
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -6483,6 +6992,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S45')) await s45(rig, w);
     if (only?.includes('S46')) await s46(rig, w);
     if (only?.includes('S47')) await s47(rig, w);
+    if (only?.includes('S63')) await s63(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -6526,6 +7036,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S45')) await s45(rig, w);
     if (only?.includes('S46')) await s46(rig, w);
     if (only?.includes('S47')) await s47(rig, w);
+    if (only?.includes('S63')) await s63(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
