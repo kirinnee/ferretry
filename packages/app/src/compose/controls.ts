@@ -501,9 +501,15 @@ export class DaemonControlsStore {
   readonly #listeners = new Set<() => void>();
   readonly #merged = new Map<string, UiControls>();
   #record: ControlsRecord | null = null;
+  #persisted = true;
 
   constructor(storage: ControlsStorage | undefined = browserControlsStorage()) {
     this.#storage = storage;
+  }
+
+  /** `false` once the browser refused a write: the choice then holds for this page alone. */
+  get persisted(): boolean {
+    return this.#persisted;
   }
 
   /** Identity-stable record; the first read hydrates from storage. */
@@ -571,7 +577,7 @@ export class DaemonControlsStore {
       const merged = controlsFor(next, id as DaemonId);
       this.#merged.set(id, sameControls(previous, merged) ? previous : merged);
     }
-    this.#save(next);
+    this.#persisted = this.#save(next);
     for (const listener of this.#listeners) listener();
     return true;
   }

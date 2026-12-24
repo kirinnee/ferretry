@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp, type Manifest, type PluginClient, settable, type SettableDecl } from '@ferretry/kernel/manifest';
 import type { TransportRequest } from '../../../src/client/transport.ts';
-import { emptyControlsRecord } from '../../../src/compose/controls.ts';
+import { DaemonControlsStore, emptyControlsRecord } from '../../../src/compose/controls.ts';
 import { provideToShell, registeredSettingBindings } from '../../../src/connect/provides.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { generated } from '../../../src/generated/surfaces.ts';
@@ -37,6 +37,7 @@ const controlsOf = () => {
   let { device } = record;
   const listeners = new Set<() => void>();
   return {
+    persisted: true,
     snapshot: () => ({ ...record, device }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -96,6 +97,24 @@ describe('the settings the compiled packages declare', () => {
       for (const decl of entry.manifest.ui?.settables ?? [])
         if (decl.page !== undefined) expect(tabs).toContain(decl.page.tab);
     }
+  });
+});
+
+describe('lookBindings', () => {
+  test('say when the browser did not keep the look, as every binding must', () => {
+    const refusing = {
+      ...memoryStore(),
+      setItem: () => {
+        throw new Error('denied');
+      },
+    };
+    const bindings = lookBindings(new ThemePreferenceStore(refusing), new DaemonControlsStore(refusing));
+    const kept = () => Object.values(bindings).map(binding => binding.kept?.());
+    expect(kept()).toEqual([true, true, true]);
+    bindings['look.mode']?.write('dark');
+    expect(bindings['look.mode']?.read()).toBe('dark');
+    bindings['look.motion']?.write('reduced');
+    expect(kept()).toEqual([false, false, false]);
   });
 });
 

@@ -10,7 +10,18 @@
 import { SettingSwitch, useSettingsHere } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
 import { ArrowRight, Minus, Plus } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { ConversationRowFyCommand } from '../../contract/index.ts';
 import { rowFyCommands, useRowSlotPlace } from '../chat/row-slots.tsx';
 import type { TranscriptEntry } from '../chat/transcript-entries.ts';
@@ -18,6 +29,7 @@ import {
   askedSettings,
   type AskedSetting,
   type CardLine,
+  deviceState,
   keepLines,
   lineOf,
   movedBy,
@@ -29,6 +41,8 @@ import { isSuperseded, noteCard, subscribeToCards } from './newest-card.ts';
 
 /** A request nobody pressed for this long is history: it folds, so an old chat does not ask again. */
 const OLD_AFTER_MS = 12 * 60 * 60_000;
+/** "Undo" takes the place of "Use": the second half of a double press, or a key held down, is not a press on it. */
+const SECOND_PRESS_MS = 500;
 
 /** The card of one transcript row, inside a chat that said which ferret it draws; nothing for a row that asked for none. */
 export function RowSettingCard({ entry }: { readonly entry: TranscriptEntry }) {
@@ -71,7 +85,7 @@ function useLive(asked: readonly AskedSetting[], record: KeptChanges): void {
     },
     [names],
   );
-  const read = (): string => JSON.stringify(held.current.map(each => each.here.binding?.read() ?? null));
+  const read = (): string => deviceState(held.current);
   useSyncExternalStore(subscribe, read, read);
   useSyncExternalStore(record.subscribe, record.snapshot, record.snapshot);
 }
@@ -106,11 +120,18 @@ export function SettingCard({
   const card = useRef<HTMLElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const focusNext = useRef(false);
+  const lastPress = useRef(Number.NEGATIVE_INFINITY);
   const titleId = useId();
 
   const names = asked.map(each => each.here.decl.name);
   const joined = names.join('\n');
-  useEffect(() => noteCard(ferret, joined.split('\n'), at), [ferret, joined, at]);
+  // Before the first paint, and drawn once more after every card of the same drawing has said its time: an older card is
+  // never seen open first.
+  const [, drawAgain] = useReducer((times: number) => times + 1, 0);
+  useLayoutEffect(() => {
+    noteCard(ferret, joined.split('\n'), at);
+    drawAgain();
+  }, [ferret, joined, at]);
   const superseded = useSyncExternalStore(
     subscribeToCards,
     () => isSuperseded(ferret, names, at),
@@ -126,7 +147,7 @@ export function SettingCard({
   );
   const offered = lines.filter(line => line.state.kind === 'offer' && !left.includes(line.asked.here.decl.name));
   const kept = lines.filter(line => line.state.kind === 'kept');
-  const waits = lines.some(line => line.state.kind === 'offer');
+  const waits = lines.some(line => line.state.kind === 'offer' || line.state.kind === 'looking');
   const pressed = kept.length > 0;
 
   // The button that was pressed gives way to the next one: a keyboard stays where it was.
@@ -137,6 +158,10 @@ export function SettingCard({
   });
 
   const act = (run: () => void): void => {
+    const since = now() - lastPress.current;
+    lastPress.current = now();
+    // A clock set back is not a second press.
+    if (since >= 0 && since < SECOND_PRESS_MS) return;
     setFailure(undefined);
     // An old card the person is using stays open, also after Undo.
     setOpened(true);
@@ -249,7 +274,7 @@ export function SettingCard({
             ref={action}
             variant="primary"
           >
-            {only === undefined ? 'Use these' : `Use ${targetText(only)}`}
+            {asked.length > 1 ? 'Use these' : only === undefined ? 'Use it' : `Use ${targetText(only)}`}
           </Button>
         ) : null}
       </div>
@@ -306,6 +331,12 @@ function Line({
         </p>
       )}
       {open ? <Preview here={here} key={state.target} target={state.target} /> : null}
+      {/* Its place is kept while the device looks, so nothing below moves when it is found. */}
+      {state.kind === 'looking' && here.binding?.preview?.() !== undefined ? (
+        <Button className="fy-setting-press fy-setting-preview" disabled variant="quiet">
+          {here.binding.preview()?.label}
+        </Button>
+      ) : null}
     </li>
   );
 }
@@ -313,6 +344,7 @@ function Line({
 function Words({ line: { asked, state } }: { readonly line: CardLine }): ReactNode {
   const { here } = asked;
   if (state.kind === 'off') return <span className="fy-setting-quiet">{here.owner} is off on this computer.</span>;
+  if (state.kind === 'looking') return <span className="fy-setting-quiet">Still looking on this device…</span>;
   if (state.kind === 'unknown')
     return <span className="fy-setting-quiet">This device has none by that name. Pick one in Settings.</span>;
   const now = shown(here, state.now);

@@ -8,7 +8,7 @@ import { interact, type Mounted, mount } from '@ferretry/app/testing';
 import { askedSettings } from '../../../../app/setting-cards/card-lines.ts';
 import { KeptChanges } from '../../../../app/setting-cards/kept-changes.ts';
 import { SettingCard } from '../../../../app/setting-cards/setting-card.tsx';
-import { type HeldSetting, held, MODE, ran, SPEED } from './card-kit.ts';
+import { type HeldSetting, held, MODE, ran, SPEED, VOICE } from './card-kit.ts';
 
 const NOW = Date.parse('2026-12-23T23:00:00.000Z');
 const mounted: Mounted[] = [];
@@ -38,7 +38,8 @@ const draw = async (
     settings.map(each => each.here),
     ferret,
   );
-  const view = await mount(<SettingCard asked={asked} at={at} ferret={ferret} now={() => NOW} record={record} />);
+  let clock = NOW;
+  const view = await mount(<SettingCard asked={asked} at={at} ferret={ferret} now={() => clock} record={record} />);
   mounted.push(view);
   const card = (): HTMLElement => view.container.querySelector('[data-setting-card]') as HTMLElement;
   const button = (name: string): HTMLButtonElement => {
@@ -48,7 +49,11 @@ const draw = async (
     if (found === undefined) throw new Error(`no button "${name}" in: ${view.container.textContent ?? ''}`);
     return found;
   };
-  const press = (name: string): Promise<void> => interact(() => button(name).click());
+  /** One press, a second after the one before; `after`: sooner. */
+  const press = (name: string, after = 1_000): Promise<void> => {
+    clock += after;
+    return interact(() => button(name).click());
+  };
   return { view, card, button, press, text: () => view.container.textContent ?? '' };
 };
 
@@ -77,6 +82,47 @@ describe('SettingCard', () => {
     await press('Undo');
     expect(speed.value).toBe('1.1');
     expect(document.activeElement).toBe(button('Use 1.0x'));
+  });
+
+  test('a double press is one press, on "Use" and on "Undo"', async () => {
+    const speed = held(SPEED, '1.1');
+    const { press } = await draw('voice.speed slower', [speed]);
+    await press('Use 1.0x');
+    await press('Undo', 200);
+    expect(speed.value).toBe('1.0');
+    // Still the same burst: each press inside half a second of the last one is part of it.
+    await press('Undo', 400);
+    expect(speed.value).toBe('1.0');
+    await press('Undo');
+    await press('Use 1.0x', 200);
+    expect(speed.value).toBe('1.1');
+  });
+
+  test('while the device still looks for a name the card says so, and offers it once it is found', async () => {
+    let names: readonly string[] = [];
+    let done = false;
+    const voice = held(VOICE, 'best', {
+      ready: () => done,
+      resolve: name => names.find(each => each === name),
+    });
+    const { text, card, button, press } = await draw('voice.voice Samantha', [voice]);
+    expect(text()).toContain('Still looking');
+    expect(text()).not.toContain('none by that name');
+    expect(button('Use it').disabled).toBe(true);
+    names = ['Samantha'];
+    done = true;
+    // The device's value is the same: only what it can find has changed.
+    await interact(() => voice.change('best'));
+    expect(card().dataset['settingCard']).toBe('offer');
+    await press('Use Samantha');
+    expect(voice.value).toBe('Samantha');
+  });
+
+  test('a name the device does not have after it looked is said to be none', async () => {
+    const { text } = await draw('voice.voice Nobody', [
+      held(VOICE, 'best', { ready: () => true, resolve: () => undefined }),
+    ]);
+    expect(text()).toContain('none by that name');
   });
 
   test('drawn again after a press (a reload) it offers no second step, and Undo still works', async () => {

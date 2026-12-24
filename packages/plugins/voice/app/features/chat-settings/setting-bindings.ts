@@ -19,6 +19,36 @@ import { voiceNote } from '../../lib/voice-chat/voice-choice.ts';
 const BEST_VOICE = 'best';
 const PREVIEW_KEY = 'preview:setting-card';
 const PREVIEW_SENTENCE = 'This is how a reply will sound.';
+/** A browser lists its voices only after it has loaded them: how often it is asked again (as Settings does), and when. */
+const VOICE_LOOKS = 10;
+const VOICE_LOOK_MS = 300;
+
+/** Asks a reader for its voices until it has some or has had time enough, and tells who waits for them. */
+function voiceWatch(reader: () => ReadAloudController) {
+  const waiting = new Set<() => void>();
+  let looks = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ready = (): boolean => looks >= VOICE_LOOKS || !reader().supported || reader().voices().length > 0;
+  const look = (): void => {
+    timer = undefined;
+    looks += 1;
+    if (ready()) for (const tell of [...waiting]) tell();
+    else if (waiting.size > 0) timer = setTimeout(look, VOICE_LOOK_MS);
+  };
+  return {
+    ready,
+    subscribe: (tell: () => void): (() => void) => {
+      waiting.add(tell);
+      if (!ready()) timer ??= setTimeout(look, VOICE_LOOK_MS);
+      return () => {
+        waiting.delete(tell);
+        if (waiting.size > 0) return;
+        clearTimeout(timer);
+        timer = undefined;
+      };
+    },
+  };
+}
 
 export interface VoiceSettingPorts {
   readonly store: LiveVoiceSettingsStore;
@@ -40,6 +70,8 @@ export function voiceSettingBindings({
       if (event.key === null || event.key === LIVE_VOICE_SETTINGS_KEY) store.reload();
     };
     target?.addEventListener('storage', onStorage);
+    // Another tab may have written while nobody listened here. After a refused write this page holds the only copy.
+    if (store.persisted) store.reload();
     return () => {
       stop();
       target?.removeEventListener('storage', onStorage);
@@ -54,6 +86,7 @@ export function voiceSettingBindings({
     subscribe,
     kept: () => store.persisted,
   });
+  const voices = voiceWatch(reader);
   const voiceOf = (id: string) =>
     reader()
       .voices()
@@ -90,6 +123,13 @@ export function voiceSettingBindings({
     'voice.speed': { ...bound(settings => settings.rate.toFixed(1), speed), preview: heard(speed) },
     'voice.voice': {
       ...bound(settings => settings.voiceId ?? BEST_VOICE, voice),
+      subscribe: changed => {
+        const stops = [subscribe(changed), voices.subscribe(changed)];
+        return () => {
+          for (const stop of stops) stop();
+        };
+      },
+      ready: voices.ready,
       resolve: name => {
         const wanted = name.trim().toLowerCase();
         if (wanted === BEST_VOICE) return BEST_VOICE;
@@ -97,7 +137,10 @@ export function voiceSettingBindings({
           .voices()
           .find(each => each.id === name || each.name.toLowerCase() === wanted)?.id;
       },
-      label: value => (value === BEST_VOICE ? 'Best voice for this device' : (voiceOf(value)?.name ?? value)),
+      label: value => {
+        if (value === BEST_VOICE) return 'Best voice for this device';
+        return voiceOf(value)?.name ?? (voices.ready() ? value : 'a voice still being looked up');
+      },
       warning: value => voiceNote(voiceOf(value)) ?? undefined,
       preview: heard(voice),
     },
