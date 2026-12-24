@@ -53,15 +53,19 @@ describe('the picture viewer, fetched when a picture is on screen', () => {
     restores.push(LazyImageViewer.swapLoader(() => slow.promise));
     const view = await mount(<FyRenderZoomImage alt="A red square" src="data:image/png;base64,AAAA" />);
     await clock.wait(5);
-    expect(view.container.textContent).not.toContain('Opening the picture');
+    const opening = () => document.querySelector('[data-picture-opening]');
+    expect(opening()).toBeNull();
+    const before = view.container.innerHTML;
     await interact(() => (view.container.querySelector('[data-fy-render-zoom-trigger]') as HTMLElement).click());
     await clock.wait(5);
-    expect(view.container.textContent).toContain('Opening the picture…');
+    expect(opening()?.textContent).toContain('Opening the picture…');
+    // Over the page, never in the chat's flow: what stands around the picture does not move for the wait.
+    expect(view.container.innerHTML).toBe(before);
     expect(view.container.querySelector('img')).not.toBeNull();
     await interact(() => slow.resolve({ default: FakeViewer }));
     await clock.wait(400);
     expect(view.container.querySelector('[data-testid="image-viewer"]')?.textContent).toContain('A red square');
-    expect(view.container.textContent).not.toContain('Opening the picture');
+    expect(opening()).toBeNull();
     await view.unmount();
   });
 
