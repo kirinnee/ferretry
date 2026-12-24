@@ -206,5 +206,44 @@ describe('the composer on a phone', () => {
       } finally {
         await close();
       }
+      // A ferret's own pages that draw their own head (Move, Add skills) leave room for that same menu button: nothing they draw in
+      // their first row lies under it, in Studio light and in Paint (a fresh browser's own look). Inside this case so the browser
+      // tests stay as many as they were.
+      for (const path of ['/d/ws/ferrets/zoe/move?theme=studio-light', '/d/ws/ferrets/zoe/add-skills?look=default']) {
+        const ready = path.includes('/move') ? '[data-move-page]' : '[data-add-skills-page]';
+        const page = await open(width, 'light', path, ready);
+        try {
+          await page.tab.waitForSelector('.fy-chat-menu');
+          const covered = await page.tab.evaluate(() => {
+            const menu = document.querySelector('.fy-chat-menu');
+            if (menu === null) return ['no menu button'];
+            const box = menu.getBoundingClientRect();
+            const main = document.querySelector('[data-slot="main"]') ?? document.body;
+            const found: string[] = [];
+            for (const node of main.querySelectorAll('svg, h1, h2, p, button, a, input, select, [role="button"]')) {
+              if (node === menu || menu.contains(node) || node.contains(menu)) continue;
+              const r = node.getBoundingClientRect();
+              if (r.width === 0 || r.height === 0) continue;
+              const across = Math.min(r.right, box.right) - Math.max(r.left, box.left);
+              const down = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top);
+              if (across > 1 && down > 1)
+                found.push(`${node.tagName.toLowerCase()} ${(node.textContent ?? '').trim().slice(0, 24)}`);
+            }
+            // The first row's icon sits at the menu button's height, not lower (centres within 2 px).
+            const first = document
+              .querySelector('[data-move-page] svg, [data-add-skills-back]')
+              ?.getBoundingClientRect();
+            if (first === undefined) found.push('no first-row icon');
+            else if (Math.abs(first.top + first.height / 2 - (box.top + box.height / 2)) > 2)
+              found.push(
+                `the first row's centre is at ${Math.round(first.top + first.height / 2)} px, the menu button's at ${Math.round(box.top + box.height / 2)} px`,
+              );
+            return found;
+          });
+          expect(covered.join(' | '), `what lies under the menu button, or off its line, on ${path}`).toBe('');
+        } finally {
+          await page.close();
+        }
+      }
     });
 });
