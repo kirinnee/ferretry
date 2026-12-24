@@ -157,7 +157,7 @@ describe('GitHubLatestRelease — a held stable 5.x finds its own updates', () =
     const answer = await ask([entry('v4.297.4'), entry('v4.297.3')], '5.0.0');
     should(answer).deepEqual({
       kind: 'failed',
-      reason: "GitHub's 20 newest releases hold none of version 5",
+      reason: 'No 5.x release found yet. This looks like a test build.',
     });
   });
 });

@@ -6,6 +6,7 @@ import {
   describeInstallMethod,
   type InstallMethod,
   isNewerMajorVersion,
+  isNoReleaseYetReason,
   isUpdateAvailable,
   type LatestRelease,
   VersionSchema,
@@ -238,8 +239,10 @@ export class DaemonUpdater {
       if ('failure' in latest) {
         const message =
           this.#cannotPin(method) && options.major !== true && options.to === undefined
-            ? this.#managerRefusal(method, current, current, latest.failure)
-            : latest.failure;
+            ? this.#managerRefusal(method, current, latest.failure)
+            : isNoReleaseYetReason(latest.failure, current)
+              ? `${latest.failure} Your daemon stays on ${current}.`
+              : latest.failure;
         throw new DaemonUpdateRefusedError(message);
       }
       target = latest.release.version;
@@ -288,7 +291,12 @@ export class DaemonUpdater {
       };
     }
     const answer = await this.deps.latest.latest(current);
-    if (answer.kind === 'failed') return { failure: `could not learn the latest release: ${answer.reason}` };
+    if (answer.kind === 'failed')
+      return {
+        failure: isNoReleaseYetReason(answer.reason, current)
+          ? answer.reason
+          : `could not learn the latest release: ${answer.reason}`,
+      };
     return { release: answer.release };
   }
 
@@ -296,9 +304,7 @@ export class DaemonUpdater {
     if (options.major === true || !isNewerMajorVersion(intent.current, intent.target)) return;
     const reason = this.#majorUpdateMessage(intent.current, intent.target);
     throw new DaemonUpdateRefusedError(
-      this.#cannotPin(intent.method)
-        ? this.#managerRefusal(intent.method, intent.current, intent.target, reason)
-        : reason,
+      this.#cannotPin(intent.method) ? this.#managerRefusal(intent.method, intent.current, reason) : reason,
     );
   }
 
@@ -340,7 +346,7 @@ export class DaemonUpdater {
         );
       const found = await packages.brewCaskVersion(method.cask);
       if ('failure' in found)
-        throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, intent.target, found.failure));
+        throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, found.failure));
       artifact = found;
     } else {
       const found = await packages.nixResolve(
@@ -348,12 +354,12 @@ export class DaemonUpdater {
         method.kind === 'nix-profile' ? method.element : undefined,
       );
       if ('failure' in found)
-        throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, intent.target, found.failure));
+        throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, found.failure));
       artifact = { version: found.version, nix: found };
     }
     if (!VersionSchema.safeParse(artifact.version).success)
       throw new DaemonUpdateRefusedError(
-        this.#managerRefusal(method, intent.current, intent.target, 'could not parse the package source version'),
+        this.#managerRefusal(method, intent.current, 'could not parse the package source version'),
       );
     this.#guardOlder(intent, artifact.version, options);
     this.#guardTarget({ ...intent, target: artifact.version }, options);
@@ -391,8 +397,14 @@ export class DaemonUpdater {
       return;
     }
     const lines = [`${this.deps.daemonName} ${current ?? 'unknown'}, installed via ${describeInstallMethod(method)}`];
-    if (release === undefined) lines.push(`latest: unknown (${'failure' in latest ? latest.failure : ''})`);
-    else if (current !== undefined && isNewerMajorVersion(current, release.version))
+    if (release === undefined) {
+      const why = 'failure' in latest ? latest.failure : '';
+      lines.push(
+        current !== undefined && isNoReleaseYetReason(why, current)
+          ? `latest: none yet (${why})`
+          : `latest: unknown (${why})`,
+      );
+    } else if (current !== undefined && isNewerMajorVersion(current, release.version))
       lines.push(this.#majorUpdateMessage(current, release.version));
     else if (available) lines.push(`update available: ${current} → ${release.version} (${release.url})`);
     else lines.push(`up to date (latest is ${release.version})`);
@@ -440,16 +452,14 @@ export class DaemonUpdater {
     return method.kind === 'homebrew' || method.kind === 'nix-profile' || method.kind === 'nix-shell';
   }
 
-  #managerRefusal(method: InstallMethod, current: string, target: string, reason: string): string {
+  #managerRefusal(method: InstallMethod, current: string, reason: string): string {
     const major = current.split('.')[0];
-    const safeTarget = isNewerMajorVersion(current, target) ? current : target;
-    // Only v4 and v5 have a pinned cask (`${product}@4`, `${product}@5`); a later major has none, so Homebrew names no way back.
+    // Only Homebrew has a way to stay: the pinned cask of v4 and v5 (a later major has none). Nix needs nothing run to
+    // stay, and a release tag that may not exist yet must never be offered as a second install beside the profile entry.
     const route =
-      method.kind === 'homebrew'
-        ? major === '4' || major === '5'
-          ? `brew install --cask ${releaseTapName()}/${this.deps.product}@${major}`
-          : undefined
-        : `nix profile install github:${RELEASE_SLUG}/v${safeTarget}`;
+      method.kind === 'homebrew' && (major === '4' || major === '5')
+        ? `brew install --cask ${releaseTapName()}/${this.deps.product}@${major}`
+        : undefined;
     const stays = reason.includes(`Your daemon stays on ${current}.`) ? '' : ` Your daemon stays on ${current}.`;
     const tail = route === undefined ? '' : ` To stay on v${major}, run: ${route}`;
     return `${reason}${reason.endsWith('.') ? '' : '.'}${stays}${tail}`;
@@ -571,9 +581,7 @@ export class DaemonUpdater {
         // Consent / --when-idle may have waited. Read local metadata again, never refresh it here.
         const found = await packages.brewCaskVersion(method.cask);
         if ('failure' in found)
-          throw new DaemonUpdateRefusedError(
-            this.#managerRefusal(method, intent.current, intent.target, found.failure),
-          );
+          throw new DaemonUpdateRefusedError(this.#managerRefusal(method, intent.current, found.failure));
         this.#guardTarget({ ...intent, target: found.version }, options);
         if (found.version !== intent.artifact?.version)
           throw new DaemonUpdateRefusedError(

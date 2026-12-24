@@ -174,7 +174,7 @@ describe('the latest release read, with a loopback server where GitHub would be'
     should(found.kind === 'ok' && found.release.version).equal('5.0.1');
     should(await only4.latest()).deepEqual({
       kind: 'failed',
-      reason: "GitHub's 20 newest releases hold none of version 5",
+      reason: 'No 5.x release found yet. This looks like a test build.',
     });
     const next = await rc.latest();
     should(next.kind === 'ok' && next.release.version).equal('5.0.0-rc.2');
