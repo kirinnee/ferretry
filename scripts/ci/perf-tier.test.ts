@@ -23,6 +23,7 @@ for f in "$@"; do
   f="\${f#./}"; base="$(basename "$f")"
   count=$(( $(cat "$FY_FAKE_STATE/$base" 2>/dev/null || echo 0) + 1 )); echo "$count" >"$FY_FAKE_STATE/$base"
   failed=false
+  rm -f "$out/.failing.$base"
   case "$base" in
     flaky*) [[ $count -eq 1 ]] && failed=true ;;
     bad*) failed=true ;;
@@ -35,7 +36,7 @@ for f in "$@"; do
   # A passing test AFTER the file's verdict test: a report whose last case passed must not end the script (errexit).
   echo "  <testcase name=\\"$base first\\" classname=\\"s\\" time=\\"0.1\\" file=\\"$f\\" line=\\"0\\" />" >>"$out/junit.xml"
   if [[ $failed == true ]]; then
-    status=1
+    status=1; echo "$count" >"$out/.failing.$base"
     echo "  <testcase name=\\"$base is under budget\\" classname=\\"s\\" time=\\"2.5\\" file=\\"$f\\" line=\\"1\\"><failure type=\\"AssertionError\\" /></testcase>" >>"$out/junit.xml"
   else
     echo "  <testcase name=\\"$base is under budget\\" classname=\\"s\\" time=\\"0.5\\" file=\\"$f\\" line=\\"1\\" />" >>"$out/junit.xml"
@@ -45,6 +46,17 @@ done
 echo '</testsuites>' >>"$out/junit.xml"
 if [[ $crash == true ]]; then rm -f "$out/junit.xml"; echo "boom" >"$out/console.log"; exit 1; fi
 echo "ran $*" >"$out/console.log"
+# The real runner's markers (printed to the job log AND appended to console.log, as scripts/ci/perf-run-files.sh does), and what bun prints
+# for a failed test: the section of ONE file sits between its ▶ and ■ lines.
+share="$(basename "$out")"; i=0
+for f in "$@"; do
+  i=$((i + 1)); f="\${f#./}"; base="$(basename "$f")"
+  echo "▶ perf $share file $i/$#: $f" | tee -a "$out/console.log"
+  if [[ -f "$out/.failing.$base" ]]; then
+    printf 'error: expect(received).toBeLessThan(expected)\\n\\nExpected: < 60\\nReceived: %s run %s\\n(fail) %s is under budget [2500.00ms]\\n' "$base" "$(cat "$out/.failing.$base")" "$base" >>"$out/console.log"
+  fi
+  echo "■ perf $share file $i/$#: $f exit 0 in 1 s" | tee -a "$out/console.log"
+done
 for f in "$@"; do case "$(basename "$f")" in warn*) echo "perf-warn: \${f#./}:12: p99 90.0 ms over budget 60 ms (n=200; p90 2.0 ms, 4 gaps over)" >>"$out/console.log" ;; esac; done
 exit $status
 `;
@@ -95,6 +107,8 @@ const tier = (files: string[], env: Record<string, string> = {}) => {
     status: result.status,
     out: `${result.stdout}${result.stderr}`,
     summary: readFileSync(summary, 'utf8'),
+    // The same lines in the uploaded artifact: perf-daily.sh reads a red day's numbers from it.
+    artifact: readFileSync(join(root, 'out', 'summary.md'), 'utf8'),
     runs,
   };
 };
@@ -246,4 +260,118 @@ test('a weights file that does not parse never drops a file: the tier splits rou
   expect(r.out).toContain('the split by seconds did not assign all 2 files (0); splitting round-robin');
   expect(r.runs('ok.test.ts')).toBe(1);
   expect(r.runs('flaky.test.ts')).toBe(1);
+});
+
+// THE NUMBERS OF A RED DAY (scripts/ci/perf-daily.sh): every line the tier says also lands in ${out}/summary.md, which is in the uploaded
+// artifact, and under each file that failed twice sit its (fail), Expected and Received lines from the attempt-2 console output.
+test('everything the tier says is also written to summary.md in its output folder', () => {
+  const r = tier([...files, 'packages/x/tests/perf/bad.test.ts']);
+  expect(r.status).toBe(1);
+  expect(r.artifact).toBe(r.summary);
+  expect(r.artifact).toContain('perf-failed: packages/x/tests/perf/bad.test.ts');
+  const green = tier(['packages/x/tests/perf/ok.test.ts']);
+  expect(green.artifact).toBe(green.summary);
+  expect(green.artifact).toContain('perf: all 1 files within budget');
+});
+
+test('a file that failed twice carries its (fail), Expected and Received lines from the SECOND attempt', () => {
+  const r = tier(['packages/x/tests/perf/bad.test.ts']);
+  expect(r.status).toBe(1);
+  expect(r.artifact).toContain('- packages/x/tests/perf/bad.test.ts: why it failed (attempt 2):');
+  expect(r.artifact).toContain('    Expected: < 60');
+  expect(r.artifact).toContain('    Received: bad.test.ts run 2');
+  expect(r.artifact).toContain('    (fail) bad.test.ts is under budget [2500.00ms]');
+  expect(r.artifact).not.toContain('Received: bad.test.ts run 1');
+  // the lines come before the verdict line, so the verdict is still the last word
+  expect(r.artifact.indexOf('why it failed')).toBeLessThan(r.artifact.indexOf('perf-failed:'));
+});
+
+test('a file that was not re-run carries the lines of the FIRST attempt, and only its own share of a shared process log', () => {
+  const r = tier(['packages/x/tests/perf/flaky.test.ts', 'packages/x/tests/perf/killed.test.ts'], {
+    FY_CI_PERF_PARALLEL: '1',
+  });
+  expect(r.status).toBe(1);
+  expect(r.artifact).toContain('- packages/x/tests/perf/killed.test.ts: why it failed (attempt 1):');
+  expect(r.artifact).toContain('    Received: killed.test.ts run 1');
+  // flaky failed in the same process and passed on its re-run: it is not a failed file and its lines are nowhere
+  expect(r.artifact).not.toContain('flaky.test.ts run');
+  expect(r.artifact).not.toContain('flaky.test.ts: why it failed');
+});
+
+test('a file that failed once and passed on the re-run has no why-lines, and a green run writes none', () => {
+  const r = tier(files);
+  expect(r.status).toBe(0);
+  expect(r.artifact).not.toContain('why it failed');
+});
+
+// THE REAL RUNNER'S MARKERS (scripts/ci/perf-run-files.sh). The fake above writes them where the real one once did not: a killed file had no
+// `(fail)`/Expected/Received lines in the issue because the real runner printed ▶ and ■ to stdout only. This runs the REAL runner over a
+// stand-in `bun` and `swept.sh`, so the proof is the markers' real path.
+const STUB_BUN = `#!/usr/bin/env bash
+case "$1" in
+scripts/test/stall-watch.ts) shift; while [[ $1 != -- ]]; do shift; done; shift; exec "$@" ;;
+scripts/ci/perf-junit.ts) echo '<testsuites></testsuites>' >"$3"; exit 0 ;;
+test)
+  file="\${@: -1}"
+  case "$(basename "$file")" in
+  killed*) printf 'GROUP TIMEOUT: group %s\\n(fail) killed is under budget [9100.00ms]\\nExpected: < 60\\nReceived: 9100\\n' "$file"; exit 124 ;;
+  *) echo "ok $file"; exit 0 ;;
+  esac ;;
+esac
+echo "stub bun: unexpected $*" >&2; exit 64
+`;
+
+const realRunner = () => {
+  const root = mkdtempSync(join(tmpdir(), 'fy-perf-real-'));
+  roots.push(root);
+  const tree = join(root, 'tree');
+  mkdirSync(join(tree, 'scripts', 'test'), { recursive: true });
+  writeFileSync(join(tree, 'scripts', 'test', 'swept.sh'), '#!/usr/bin/env bash\nexec "$@"\n');
+  chmodSync(join(tree, 'scripts', 'test', 'swept.sh'), 0o755);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'bun'), STUB_BUN);
+  chmodSync(join(bin, 'bun'), 0o755);
+  const disk = join(root, 'disk.txt');
+  writeFileSync(disk, '');
+  const wrapper = join(root, 'wrapper.sh');
+  writeFileSync(
+    wrapper,
+    `#!/usr/bin/env bash\ncd "${tree}" && PATH="${bin}:$PATH" FY_PERF_DISK_LIST="${disk}" exec "${join(REPO, 'scripts/ci/perf-run-files.sh')}" "$@"\n`,
+  );
+  chmodSync(wrapper, 0o755);
+  return { root, wrapper };
+};
+
+test('the real runner appends its ▶ and ■ lines to console.log as well as the job log', () => {
+  const { root, wrapper } = realRunner();
+  const out = join(root, 'out');
+  const result = spawnSync(
+    wrapper,
+    [out, './packages/x/tests/perf/ok.test.ts', './packages/x/tests/perf/killed.test.ts'],
+    {
+      encoding: 'utf8',
+    },
+  );
+  expect(result.status).toBe(124);
+  const log = readFileSync(join(out, 'console.log'), 'utf8');
+  for (const text of [log, result.stdout]) {
+    expect(text).toContain('▶ perf out file 1/2: packages/x/tests/perf/ok.test.ts');
+    expect(text).toContain('■ perf out file 1/2: packages/x/tests/perf/ok.test.ts exit 0 in');
+    expect(text).toContain('▶ perf out file 2/2: packages/x/tests/perf/killed.test.ts');
+    expect(text).toContain('■ perf out file 2/2: packages/x/tests/perf/killed.test.ts exit 124 in');
+  }
+});
+
+test("a file the REAL runner killed carries its (fail), Expected and Received lines into the day's summary", () => {
+  const { wrapper } = realRunner();
+  const r = tier(['packages/x/tests/perf/ok.test.ts', 'packages/x/tests/perf/killed.test.ts'], {
+    FY_PERF_RUN_FILES: wrapper,
+    FY_CI_PERF_PARALLEL: '1',
+  });
+  expect(r.status).toBe(1);
+  expect(r.artifact).toContain('- packages/x/tests/perf/killed.test.ts: why it failed (attempt 1):');
+  expect(r.artifact).toContain('    Received: 9100');
+  expect(r.artifact).toContain('    (fail) killed is under budget [9100.00ms]');
+  expect(r.artifact).toContain('perf-failed: packages/x/tests/perf/killed.test.ts');
 });
