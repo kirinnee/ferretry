@@ -207,11 +207,8 @@ function SectionsBody({
     ]);
     write(() => text(draft, wrote));
   }, [raw, open, sigNow, fieldsNow]);
-  // A round that is not open keeps nothing here: the page that took the answer removed it, and this is the safety for another device's.
-  useEffect(() => {
-    // `answering` is no end: the raiser may still refuse the answer and the round is open again with its draft.
-    if (read.state !== 'open' && raw !== '') write(() => '');
-  }, [read.state, raw, write]);
+  // A round that is not open keeps what is there: the page that SENT the answer removed it, and on a page another device answered it is what
+  // "You had started an answer here. It was not sent:" shows (and Remove takes away).
   const base = useId();
   const change = (next: FormDraft): void => write(() => text(next, wrote));
   const count = answeredCount(fields, draft);

@@ -1,0 +1,240 @@
+/**
+ * "YOU HAD STARTED AN ANSWER HERE. IT WAS NOT SENT:" on a page that turned answered or closed (another device answered it): the words typed on THIS
+ * device for a short form, a long form and the page's own message box, each question with its words, one Copy, a Remove that takes them away
+ * for good. Nothing for an input item, nothing when this page sent them, nothing when nothing was typed. Made-up content.
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
+import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
+import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+
+ensureDom();
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  globalThis.localStorage.clear();
+});
+
+const FIELDS: readonly FormField[] = [
+  { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+  { id: 'note', type: 'text', label: 'Anything else?' },
+];
+const SECTIONS = [
+  { id: 'colour', title: 'The colour', body: 'Pick a colour for the gate.' },
+  { id: 'note', title: 'A note', body: 'Anything to add?' },
+];
+const LONG_FIELDS: readonly FormField[] = [
+  { id: 'colour', type: 'one', label: 'The colour', options: [{ label: 'Red' }, { label: 'Blue' }] },
+  { id: 'note', type: 'text', label: 'A note' },
+];
+const roundOf = (state: 'open' | 'answered', values?: Record<string, string>, page?: Record<string, unknown>) => {
+  const fields = page === undefined ? FIELDS : LONG_FIELDS;
+  return {
+    id: 'A9',
+    etag: state === 'open' ? 'etag-1' : 'etag-2',
+    state,
+    waiting: 'owner',
+    topic: 'A7',
+    agenda: {
+      title: 'Night settings',
+      topic: 'A7',
+      premise: 'The night job needs your settings.',
+      context: '',
+      whereWeAre: 'Waiting for the form.',
+      links: { tasks: [], artifacts: [] },
+      rounds: [
+        {
+          action: { type: 'form', fields },
+          ...(values === undefined
+            ? {}
+            : { reply: { at: '2026-12-24T01:00:00.000Z', by: 'owner', answer: { effect: 'answer', values } } }),
+        },
+      ],
+    },
+    action: { type: 'form', fields },
+    ...(page === undefined ? {} : { page }),
+  };
+};
+const longPage = () => ({
+  type: 'long-form',
+  need: 'Answer what you like.',
+  leftOut: [],
+  tabs: [],
+  sections: SECTIONS,
+  ticks: { round: 1, done: {} },
+});
+const setup = (read: unknown, type: 'agenda' | 'input' = 'agenda', state: 'open' | 'answered' = 'open') => {
+  const world = askWorld();
+  world.daemon.asks.A9 = full(9, { type, state, from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+  world.daemon.agendas.A9 = read;
+  return tableOf(world);
+};
+const closeElsewhere = (
+  table: ReturnType<typeof tableOf>,
+  values?: Record<string, string>,
+  page?: Record<string, unknown>,
+) => {
+  table.world.daemon.asks.A9 = full(9, {
+    type: 'agenda',
+    state: 'answered',
+    from: undefined,
+    about: { kind: 'machine' },
+    raiser: 'board',
+    version: 2,
+  });
+  table.world.daemon.agendas.A9 = roundOf('answered', values, page);
+};
+const load = async (table: ReturnType<typeof tableOf>): Promise<HTMLElement> => {
+  mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+  await spin(20);
+  return mounted.container;
+};
+const keep = (key: string, text: string): void => {
+  const held = JSON.parse(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '{"format":1,"kept":{}}') as {
+    kept: Record<string, unknown>;
+  };
+  held.kept[key] = { text, at: Date.now() };
+  globalThis.localStorage.setItem(KEPT_STORAGE_KEY, JSON.stringify({ format: 1, kept: held.kept }));
+};
+const unsent = (root: ParentNode): string => root.querySelector('[data-ask-unsent]')?.textContent ?? '';
+const LINE = 'You had started an answer here. It was not sent:';
+
+describe('words typed here that were not sent, on a page answered elsewhere', () => {
+  it('a half-filled short form: answered on the other device while this page is open, then after a reload; Remove takes it away for good', async () => {
+    const table = setup(roundOf('open'));
+    const daemon = table.runtime.connection.daemonId;
+    let root = await load(table);
+    const row = [
+      ...(root.querySelector('[data-form-field="region"]') as HTMLElement).querySelectorAll<HTMLElement>(
+        'label, button',
+      ),
+    ].find(each => each.textContent?.includes('EU'));
+    await interact(() => (row?.querySelector<HTMLInputElement>('input') ?? row)?.click());
+    await typeInto(
+      (root.querySelector('[data-form-field="note"]') as HTMLElement).querySelector('textarea') as HTMLTextAreaElement,
+      'Please not at night',
+    );
+    flushKept();
+    closeElsewhere(table, { region: 'US' });
+    table.world.changed();
+    await spin(30);
+    expect(unsent(root)).toContain(LINE);
+    expect(unsent(root)).toContain('Which region?');
+    expect(unsent(root)).toContain('EU');
+    expect(unsent(root)).toContain('Anything else?');
+    expect(unsent(root)).toContain('Please not at night');
+    // A reload of this device finds the same words.
+    await mounted?.unmount();
+    root = await load(tableOf(table.world));
+    expect(unsent(root)).toContain('Please not at night');
+    // Remove: gone now, and after a reload.
+    await click(root, '[data-ask-unsent-remove]');
+    await spin(10);
+    expect(unsent(root)).toBe('');
+    await mounted?.unmount();
+    root = await load(tableOf(table.world));
+    expect(unsent(root)).toBe('');
+    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain(`${daemon}/A9/form/1`);
+  });
+
+  it('a long form: the question by its title with the words, and the long text that left its question', async () => {
+    const table = setup(roundOf('answered', { colour: 'Blue' }, longPage()), 'agenda', 'answered');
+    const daemon = table.runtime.connection.daemonId;
+    keep(
+      `${daemon}/A9/item/1`,
+      JSON.stringify({
+        form: keepForm(LONG_FIELDS, { colour: 'Red', note: 'A long thought about the gate' }),
+        sig: {},
+        titles: {},
+        wrote: { old: { title: 'An old question', text: 'Words from a question that was taken out' } },
+      }),
+    );
+    const root = await load(table);
+    expect(unsent(root)).toContain(LINE);
+    expect(unsent(root)).toContain('The colour');
+    expect(unsent(root)).toContain('Red');
+    expect(unsent(root)).toContain('A note');
+    expect(unsent(root)).toContain('A long thought about the gate');
+    expect(unsent(root)).toContain('Words from a question that was taken out');
+  });
+
+  it('the page’s own message box words are shown as "Your message"', async () => {
+    const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
+    const daemon = table.runtime.connection.daemonId;
+    keep(`${daemon}/A9/words`, 'Tell the ferret to wait');
+    const root = await load(table);
+    expect(unsent(root)).toContain('Your message');
+    expect(unsent(root)).toContain('Tell the ferret to wait');
+  });
+
+  it('nothing is shown when nothing was typed, or when the machine took exactly these words', async () => {
+    const table = setup(roundOf('answered', { region: 'EU' }), 'agenda', 'answered');
+    const daemon = table.runtime.connection.daemonId;
+    let root = await load(table);
+    expect(unsent(root)).toBe('');
+    keep(`${daemon}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
+    await mounted?.unmount();
+    root = await load(tableOf(table.world));
+    expect(unsent(root), 'the same pick as the answer is not "not sent"').toBe('');
+  });
+
+  it('an input item shows nothing, even if something sits under its keys', async () => {
+    const table = setup(roundOf('answered', { region: 'US' }), 'input', 'answered');
+    const daemon = table.runtime.connection.daemonId;
+    keep(`${daemon}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
+    keep(`${daemon}/A9/words`, 'a secret-looking word');
+    const root = await load(table);
+    expect(unsent(root)).toBe('');
+  });
+
+  it('the page that sent its own answer shows nothing', async () => {
+    const table = setup(roundOf('open'));
+    const root = await load(table);
+    const row = [
+      ...(root.querySelector('[data-form-field="region"]') as HTMLElement).querySelectorAll<HTMLElement>(
+        'label, button',
+      ),
+    ].find(each => each.textContent?.includes('EU'));
+    await interact(() => (row?.querySelector<HTMLInputElement>('input') ?? row)?.click());
+    await click(root, '[data-form-send]');
+    await spin(20);
+    flushKept();
+    expect(unsent(root)).toBe('');
+    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('A9/form/1');
+  });
+
+  it('Copy says Copied; when the browser refuses, the words stay selectable and the page says so', async () => {
+    const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
+    const daemon = table.runtime.connection.daemonId;
+    keep(`${daemon}/A9/words`, 'Tell the ferret to wait');
+    const root = await load(table);
+    const written: string[] = [];
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    });
+    const copy = [...root.querySelectorAll<HTMLElement>('[data-ask-unsent] button')].find(
+      each => each.textContent === 'Copy',
+    );
+    await interact(() => copy?.click());
+    await spin(10);
+    expect(written[0]).toContain('Tell the ferret to wait');
+    expect(unsent(root)).toContain('Copied');
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => Promise.reject(new Error('refused')) },
+    });
+    const again = [...root.querySelectorAll<HTMLElement>('[data-ask-unsent] button')].find(
+      each => each.textContent === 'Copied',
+    );
+    await interact(() => again?.click());
+    await spin(10);
+    expect(root.querySelector('[data-ask-unsent-refused]')?.textContent).toContain('Select the words');
+  });
+});

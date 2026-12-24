@@ -94,6 +94,7 @@ import { currentRound, itemPageOf } from '../../lib/item-page.ts';
 import { itemDraftKey } from './item/item-sections.tsx';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
+import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
@@ -821,6 +822,15 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
+            {open ? null : (
+              <UnsentWords
+                daemon={daemon}
+                hidden={owned || subject.type === 'input' || phase.kind === 'sending' || phase.kind === 'sent'}
+                id={id}
+                owner={runtime.store}
+                round={readyRound}
+              />
+            )}
             {read.kind === 'failed' ? (
               <div className="fy-ask-page__error" role="alert">
                 Couldn’t read the whole ask: showing its summary.{' '}

@@ -386,3 +386,39 @@
     min-height: 2.75rem;
   }
 }
+.fy-ask-unsent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  align-items: flex-start;
+  padding: var(--gap-md);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.fy-ask-unsent__title,
+.fy-ask-unsent__ask {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-ask-unsent__line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+.fy-ask-unsent__text {
+  margin: 0;
+  color: var(--fg);
+  white-space: pre-wrap;
+  user-select: text;
+}
+.fy-ask-unsent__actions {
+  display: flex;
+  gap: var(--gap-sm);
+}
+.fy-ask-unsent .kt-btn {
+  min-height: 2.75rem;
+  padding-inline: var(--gap-md);
+}
