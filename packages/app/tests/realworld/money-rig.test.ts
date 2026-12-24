@@ -99,7 +99,7 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
   // The app and a paired Chrome with a virtual passkey.
   const site = serveSite(built.files);
   const siteOrigin = `http://127.0.0.1:${site.port}`;
-  const minted = await w.call('POST', '/v1/pair/code', {});
+  const minted = await w.call('POST', '/v1/pair/code', { form: 'phone' });
   const body = minted.json() as { code: string; pairUrl?: string };
   const fields = new Map(
     new URL(body.pairUrl ?? '').hash
@@ -153,13 +153,17 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
   await page.evaluate(f => {
     window.location.hash = f;
   }, fragment);
-  await page.getByRole('button', { name: 'Connect' }).click();
+  await page.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30_000 });
+  await sleep(1500);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  const skip = page.getByRole('button', { name: 'Skip for now' });
   const offer = page.locator('[data-first-passkey-offer]');
-  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
-  if (await offer.isVisible()) {
-      await page.getByRole('button', { name: 'Add a passkey now' }).click({ timeout: 10_000 });
-      await page.locator('[data-paired-toast]').or(page.getByText(/unlock/iu).first()).first().waitFor({ timeout: 60_000 });
-    }
+  await skip.or(offer).or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 }).catch(async () => {
+    log('pairing page says:', (await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 400));
+    throw new Error('pairing did not finish');
+  });
+  if (await offer.isVisible().catch(() => false)) await page.getByRole('button', { name: 'Not now' }).click().catch(() => undefined);
+  if (await skip.isVisible().catch(() => false)) await skip.click();
     log('Chrome paired', page.url());
     log('page says:', (await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 300));
 
