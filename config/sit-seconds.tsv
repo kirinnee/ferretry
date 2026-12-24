@@ -63,3 +63,5 @@
 27.5	packages/plugins/runtimes/tests/sit/approve-soon-after-restart.sit.test.ts
 # shell-lock-after-edit (PR 2a, the lock-maker): no row until now. 16.9 s = the file alone on a test server, 2 cases, mean of three green runs (16.9, 16.2, 17.6 s; base 8acef25ed8, Dec 24); one real daemon (startFreshDaemon), so not a sit-heavy file. The first GitHub round replaces it.
 16.9	packages/plugins/runtimes/tests/sit/shell-lock-after-edit.sit.test.ts
+# shell-lock-goes-with-file (4723): no row until now. 17.5 s = its 3 cases alone on a test server, the mean of three runs (17.8, 17.3, 17.4 s; Dec 24); one real daemon (startFreshDaemon), so not a sit-heavy file (peak memory not measured). The first GitHub round replaces it.
+17.5	packages/plugins/runtimes/tests/sit/shell-lock-goes-with-file.sit.test.ts

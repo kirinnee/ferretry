@@ -258,8 +258,21 @@ const storage = memoryStore();
 startOnStudio(storage);
 // `?sidepanels=queue,ferret-info` makes this device list exactly those `ferret.side` panels (what a layout like Compact lists).
 const sidePanels = params.get('sidepanels');
-if (sidePanels !== null)
-  writeRecord(storage, APP_STORAGE.layout, storedOverrides({ panels: { 'ferret.side': sidePanels.split(',') } }));
+// `?badlayout=1` is a file that tries to hide what must be seen: it lists NO panel above the composer and none in "Needs you", and no
+// place but Ferrets in the nav. The shell draws them anyway (`layout/required-parts.ts`).
+const badLayout = params.get('badlayout') === '1';
+if (sidePanels !== null || badLayout)
+  writeRecord(
+    storage,
+    APP_STORAGE.layout,
+    storedOverrides({
+      panels: {
+        ...(sidePanels === null ? {} : { 'ferret.side': sidePanels.split(',') }),
+        ...(badLayout ? { 'conversation.above-composer': [], 'home.needs': [] } : {}),
+      },
+      ...(badLayout ? { nav: { items: ['ferrets'] } } : {}),
+    }),
+  );
 
 const root = document.getElementById('root');
 if (root !== null)

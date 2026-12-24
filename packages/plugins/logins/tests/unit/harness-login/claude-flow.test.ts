@@ -279,6 +279,11 @@ describe('a code Claude refuses', () => {
     should(actual).deepEqual({ stage: 'awaiting-code', verificationUrl: CLAUDE_URL, lastCode: 'rejected' });
   });
 
+  it('should know the refusal in the words of 2.1.353 and 2.1.357 too', () => {
+    const line = "That doesn't look like the full code. Copy all of it, including the # in the middle.";
+    should(observeClaudeLine(claudeCodeSent(awaiting), line)).have.property('lastCode', 'rejected');
+  });
+
   it('should recognise the refusal wrapped in colour, as a terminal program may write it', () => {
     // Act
     const actual = observeClaudeLine(awaiting, `${ESC}[31m${INVALID_CODE_LINE}${ESC}[39m`);

@@ -49,6 +49,8 @@ export interface AskNeedProps {
   readonly onAsk?: (() => void) | undefined;
   /** "Close it without an answer?", asked once, in the page, after Not needed. */
   readonly closing?: { readonly close: () => void; readonly keep: () => void } | undefined;
+  /** The "What I need from you" heading and its Ask: false where the item page draws that heading itself (it is said once). */
+  readonly titled?: boolean;
   /** A risky yes: the option `key` counts only with `text` typed in full, in a field right above its button. */
   readonly confirm?:
     | {
@@ -76,6 +78,7 @@ export function AskNeed({
   closing,
   confirm,
   note,
+  titled = true,
   asksNothing = false,
 }: AskNeedProps) {
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
@@ -89,12 +92,12 @@ export function AskNeed({
     whyLabel === 'Why:' && why !== undefined ? choices.find(choice => choice.recommended === true) : undefined;
   return (
     <section
-      aria-label={asksNothing ? 'Got it' : 'What I need from you'}
+      aria-label={asksNothing ? 'Got it' : titled ? 'What I need from you' : 'Answers'}
       className="fy-ask-need"
       data-ask-answer=""
       data-asks-nothing={asksNothing ? '' : undefined}
     >
-      {asksNothing ? null : (
+      {titled && !asksNothing ? (
         <div className="fy-ask-part__head">
           <h2 className="fy-ask-part__label fy-ask-need__label">What I need from you</h2>
           {onAsk === undefined ? null : (
@@ -112,7 +115,7 @@ export function AskNeed({
             </Button>
           )}
         </div>
-      )}
+      ) : null}
       {children}
       {owned}
       {choices.length === 0 ? null : (

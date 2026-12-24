@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { chmod, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../support/fresh-daemon.ts';
 
@@ -203,5 +203,58 @@ describe('a shell added again after it was removed starts with the NEW content o
     // The lock never outlives its file: the new shell has no lock until the owner locks it.
     expect(after.lock?.source?.packages, 'the OLD lock is still there').toBeUndefined();
     expect(await exists(lockOf(name))).toBe(false);
+  });
+
+  it('a daemon that starts again keeps EVERY lock, also one with no file; a removal allowed later takes only its own lock', async () => {
+    const kept = 'kept-over-restart';
+    const waiting = 'removal-waits';
+    await addAndLock(kept, ['hello']);
+    await addAndLock(waiting, ['cowsay']);
+    const before = await readFile(lockOf(kept), 'utf8');
+
+    await daemon.restart(async () => {
+      // A lock nobody has a file for (put there by hand, or its removal was allowed while the daemon was off): of unknown origin, so it is KEPT.
+      await writeFile(lockOf('left-behind'), before.replaceAll(kept, 'left-behind'), { mode: 0o600 });
+      // A file deleted while the daemon is off is a removal that waits for the owner: the shell, and so its lock, stays until the Allow.
+      await rm(fileOf(waiting));
+    });
+
+    // The daemon answers only after its start looked at what it keeps: nothing looks at the locks, so it is still there.
+    expect(await exists(lockOf('left-behind'))).toBe(true);
+    expect(await readFile(lockOf(kept), 'utf8')).toBe(before);
+    expect((await shellOf(kept)).lock?.source?.packages).toEqual(['hello']);
+    expect((await shellOf(waiting)).lock?.source?.packages).toEqual(['cowsay']);
+
+    await waitFor('the removal to be listed', allowHeld, held => held > 0);
+    await waitFor(
+      'the lock to go with the Allow',
+      async () => await exists(lockOf(waiting)),
+      there => !there,
+    );
+    expect(await exists(lockOf(kept))).toBe(true);
+    expect(await exists(lockOf('left-behind'))).toBe(true);
+  });
+
+  it('a shell and its lock put there by hand (no yes on record), then the owner allows it: the lock is kept, held and after the Allow', async () => {
+    const name = 'handmade';
+    await addAndLock('handmade-model', ['hello']);
+    const model = await readFile(lockOf('handmade-model'), 'utf8');
+    await writeFile(lockOf(name), model.replaceAll('handmade-model', name), { mode: 0o600 });
+    await writeFile(fileOf(name), itemText(['hello']));
+    await waitFor(
+      'the hand-made shell to wait for the owner',
+      async () => (await daemon.call('GET', '/v1/config/status')).json?.pending ?? [],
+      pending => (pending as { path: string }[]).some(item => item.path.includes(name)),
+    );
+    expect(await exists(lockOf(name)), 'the lock went while the file waited for the owner').toBe(true);
+    await waitFor('the Allow', allowHeld, held => held > 0);
+    await waitFor(
+      'the shell in effect',
+      async () => (await daemon.call('GET', `/v1/shells/${name}`)).status,
+      status => status === 200,
+    );
+    expect((await shellOf(name)).lock?.source?.packages, 'the lock is not the one that was put there').toEqual([
+      'hello',
+    ]);
   });
 });

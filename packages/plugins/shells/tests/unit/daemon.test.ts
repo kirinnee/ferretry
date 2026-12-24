@@ -158,11 +158,10 @@ describe('shells on the test host', () => {
     expect(await shells.get('nothing-here')).toBeUndefined();
     expect((await shells.get('claude-default'))?.lock).toMatchObject({ name: 'claude-default' });
 
-    // At boot the keeper checks every lock against the config service's account of its file: this config knows no such file (it
-    // answers "absent"), so the lock that was left goes.
+    // There is NO boot look at the locks: this config knows no such file (it answers "absent"), and the lock that lies there stays,
+    // because a lock goes only when the running daemon SEES its file go.
+    expect(half.beforeListen).toBeUndefined();
     expect(await h.state.port.list(SHELLS_LOCKS)).toEqual(['claude-default']);
-    await half.beforeListen?.({} as never);
-    expect(await h.state.port.list(SHELLS_LOCKS)).toEqual([]);
   });
 });
 

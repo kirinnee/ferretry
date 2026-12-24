@@ -27,7 +27,7 @@ export default implementDaemon(manifest, {
       },
     });
     const source: LaunchPartSource = { parts: async spec => await service.launchParts(spec.runtime) };
-    // A lock goes with its file, however the file goes (a removal allowed later, a delete by hand, a daemon that was off).
+    // A lock goes with its file when the daemon SEES the file go (a removal allowed later, a delete by hand allowed); nothing at boot.
     const locks = lockKeeper({ config: kernel.config, state: kernel.state, log: kernel.log });
     kernel.lifecycle.onStop(locks.watch());
     // ... and a lock is made by itself when its file is edited and allowed (or was added and allowed): never inside a start.
@@ -47,8 +47,6 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: { 'launch.parts': () => [{ id: 'shells', order: 40, item: source }] },
-      // A file deleted while the daemon was off is seen here, at boot: its lock goes too.
-      beforeListen: async () => await locks.sweep(),
     };
   },
 });
