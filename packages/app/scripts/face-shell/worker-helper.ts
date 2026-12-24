@@ -6,7 +6,7 @@ import { installFace } from './helper.ts';
 const MOST = FACE_LIMITS.drawingBytes;
 
 const scope = globalThis as unknown as Record<string, unknown> & {
-  addEventListener(kind: 'message', hear: (event: MessageEvent) => void): void;
+  addEventListener(kind: 'message' | 'securitypolicyviolation', hear: (event: MessageEvent) => void): void;
 };
 /** The browser's own, handed in by `aroundPost` (`take-away.ts`) and gone from the Worker before this file runs. */
 declare const FY_POST: (message: unknown) => void;
@@ -31,6 +31,11 @@ const lineOf = (error: unknown): number | undefined => {
   const place = /blob:[^\s)]*:(\d+):\d+/u.exec(error instanceof Error ? String(error.stack) : '');
   return place === null ? undefined : Number(place[1]);
 };
+/**
+ * What the policy refuses (`new Function`, `import()`) writes a line on the page's own thread each time. This hears of it before the face can,
+ * and each one counts as a message: too many in a second end the face.
+ */
+scope.addEventListener('securitypolicyviolation', () => FY_POST({ kind: 'pong' }));
 const nothing = (): void => undefined;
 /** The browser's own is gone (`take-away.ts`); a line that was left in the code must not end the face. */
 scope.console = { debug: nothing, error: nothing, info: nothing, log: nothing, warn: nothing };

@@ -440,6 +440,10 @@ const WAYS_ROUND: typeof KINDS = {
     layers(n, ''),
     '.a{position:absolute;left:640px;top:400px;width:0;height:0;outline:8px solid #f001;transform:scale(150)}',
   ],
+  'numbers before list items': n => [
+    `<ul>${'<li></li>'.repeat(n)}</ul>`,
+    'li{position:absolute;left:640px;width:1px;height:1px;list-style:decimal;font-size:390px;text-shadow:0 0 1px red,0 0 1px red,0 0 1px red,0 0 1px red}',
+  ],
   'pictures before large points': n => [
     `<ul>${'<li></li>'.repeat(n)}</ul>`,
     'li{position:absolute;left:400px;font-size:390px;line-height:0;list-style-image:conic-gradient(#f002,#00f2)}',

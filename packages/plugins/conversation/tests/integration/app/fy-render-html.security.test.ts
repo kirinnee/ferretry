@@ -30,6 +30,7 @@ import { afterAll, beforeAll, describe, test } from 'bun:test';
 import type { Browser, Frame, Page } from 'playwright-core';
 import should from 'should';
 import { hostileFaceMarkup, sharedChromium } from '@ferretry/app/testing/browser';
+import { readFaceFile } from '../../../contract/index.ts';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
 
@@ -768,8 +769,8 @@ describe('a face — the walls', () => {
 
   test('should hold every rule inside the face, and put names in as values', async () => {
     await mount(
-      `face(() => '<main><p>x</p></main><svg><mask id="m"><circle r="9" opacity=".5" style="opacity:.4"/></mask><circle r="9" fill="var(--card)" mask="url(#m)"/></svg>');`,
-      'circle{filter:blur(9px)!important;opacity:.5;animation:k 1s infinite}@keyframes k{to{opacity:.1}}:root{--card:rgb(1, 2, 3)}body{background:rgb(9, 9, 9);opacity:.5}*{outline:1px solid red}body::before{content:"x"}p{color:var(--card);width:var(--none)}p{color:red;& b{color:red}}p{color:var(--card)!important}main:hover{width:9px;color:red}.a\\(, *{opacity:.4}.a\\", html{opacity:.3}:root:hover ~ *{opacity:.2}:is(#face, .x){opacity:.6}html > :is(body, .x){opacity:.7}',
+      `face(() => '<main><p>x</p></main><ol><li>x</li></ol><svg><mask id="m"><circle r="9" opacity=".5" style="opacity:.4"/></mask><circle r="9" fill="var(--card)" mask="url(#m)"/></svg>');`,
+      'li{list-style:decimal!important}circle{filter:blur(9px)!important;opacity:.5;animation:k 1s infinite}@keyframes k{to{opacity:.1}}:root{--card:rgb(1, 2, 3)}body{background:rgb(9, 9, 9);opacity:.5}*{outline:1px solid red}body::before{content:"x"}p{color:var(--card);width:var(--none)}p{color:red;& b{color:red}}p{color:var(--card)!important}main:hover{width:9px;color:red}.a\\(, *{opacity:.4}.a\\", html{opacity:.3}:root:hover ~ *{opacity:.2}:is(#face, .x){opacity:.6}html > :is(body, .x){opacity:.7}',
     );
     await said('ready');
     const seen = await inside().evaluate(() => {
@@ -782,6 +783,7 @@ describe('a face — the walls', () => {
           look(at, 'outline-style'),
           look(at, 'content', '::before'),
         ]),
+        list: look(document.querySelector('#face li'), 'list-style-type'),
         masked: ['filter', 'opacity', 'animation-name'].map(name => look(document.querySelector('mask circle'), name)),
         root: look(document.getElementById('face'), 'background-color'),
         beyond: document.adoptedStyleSheets
@@ -800,6 +802,7 @@ describe('a face — the walls', () => {
       ['1', 'none', 'none'],
     ]);
     should(seen.beyond).eql([]);
+    should(seen.list).equal('none');
     should(seen.masked).eql(['none', '1', 'none']);
     should(seen.root).equal('rgb(9, 9, 9)');
     should(seen.words).equal('rgb(1, 2, 3)');
@@ -827,6 +830,30 @@ describe('a face — the walls', () => {
     page.off('pageerror', note);
     should(seen).eql(['div 40px 1', 'b 70px 1', 'g auto 0.5']);
     should(lines).eql([]);
+  });
+
+  test('should draw every starter, with a few ferrets and with forty', async () => {
+    const folder = new URL('../../../../../app/src/face/kit/starters/', import.meta.url).pathname;
+    const drawn: string[] = [];
+    for (const name of new Bun.Glob('*.html').scanSync(folder)) {
+      const file = readFaceFile(await Bun.file(`${folder}${name}`).text());
+      if (!file.ok) throw new Error(`${name}: ${file.sentence}`);
+      for (const count of [3, 12, 40]) {
+        const states = ['working', 'needs-you', 'idle'] as const;
+        const ferrets = Array.from({ length: count }, (_, n) => {
+          const state = states[n % 3] ?? 'idle';
+          return { asks: state === 'needs-you' ? 1 : 0, harness: 'claude', id: n + 1, minutes: n, name: `Ferret ${n + 1}`, state };
+        });
+        await mount(file.code, file.css);
+        await set({ ferrets });
+        await said('ready');
+        await Bun.sleep(700);
+        const problems = (await log()).filter(([what]) => what === 'problem' || what === 'ended');
+        drawn.push(`${name} ${count}: ${problems.length === 0 ? 'drawn' : JSON.stringify(problems[0])}`);
+      }
+    }
+    should(drawn.length).be.above(0);
+    should(drawn.filter(one => !one.endsWith(': drawn'))).eql([]);
   });
 
   test('should lay nothing out while it is hidden, and draw the last one when it is shown', async () => {
@@ -979,6 +1006,17 @@ describe('a face — the walls', () => {
     should(drawings).be.within(5, 61);
     await mount(`face(() => '<p>x</p>'); setTimeout(() => { for (;;) open(9); }, 200);`);
     should(['flood', 'silent']).containEql((await said('ended'))[0]);
+    // Code the policy refuses, again and again: the browser writes a line for each on the page's own thread.
+    await mount(
+      `face(() => '<p>x</p>'); const make = (() => {}).constructor; setInterval(() => { for (let n = 0; n < 300; n += 1) try { make('1'); } catch {} }, 20);`,
+    );
+    should((await said('ended'))[0]).equal('flood');
+    // And a function of the face that our own first lines call cannot ask who called it.
+    await mount(
+      `function Map() { let kept = 'none'; try { Error.prepareStackTrace = (_error, calls) => calls; for (const call of new Error().stack) { const by = call.getFunction?.(); if (by?.arguments?.[0]) kept = typeof by.arguments[0]; } } catch { kept = 'refused'; } self.kept = kept; throw kept; }\nface(() => '<p>x</p>');`,
+    );
+    const [, problem] = await said('ended');
+    should((problem as { words: string }).words).not.containEql('function');
   });
 
   test('should pass on presses on our own words only, and nothing while it is covered', async () => {
