@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
@@ -1225,6 +1226,80 @@ describe('the way back', () => {
     expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
     expect(lookStore.look()).toBeUndefined();
     expect(document.querySelector('.fy-face__notice')).toBeNull();
+  });
+
+  describe('a line of the page (what came of an act) beside the look', () => {
+    // The frame draws the column in the body: a line there is above the look and could take a press aimed at the look.
+    const column = (): HTMLElement => {
+      const existing = document.querySelector<HTMLElement>('[data-page-lines]');
+      if (existing !== null) return existing;
+      const made = document.createElement('div');
+      made.setAttribute('data-page-lines', '');
+      document.body.append(made);
+      return made;
+    };
+    const addLine = (): HTMLElement => {
+      const line = document.createElement('div');
+      line.setAttribute('data-page-line', 'refused');
+      column().append(line);
+      return line;
+    };
+
+    test('one that comes or goes while the look is the screen puts the wait up; it is neither lost nor pressed through the look', async () => {
+      lookStore.choose(FACE);
+      await open();
+      column();
+      await pass(ARM_MS + 300);
+      expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).toBeNull();
+      let line!: HTMLElement;
+      await interact(() => {
+        line = addLine();
+      });
+      expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).not.toBeNull();
+      await pass(ARM_MS + 300);
+      expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).toBeNull();
+      expect(line.isConnected).toBe(true);
+      await interact(() => line.remove());
+      expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).not.toBeNull();
+      await pass(ARM_MS + 300);
+    });
+
+    test('it is still there after Normal look, and the wait stands then as for every other leaving', async () => {
+      lookStore.choose(FACE);
+      await open();
+      const region = column();
+      await pass(300);
+      const line = addLine();
+      await pass(ARM_MS + 300);
+      await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click());
+      expect(region.contains(line)).toBe(true);
+      expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).not.toBeNull();
+      await pass(ARM_MS + 300);
+    });
+
+    test('with the app below as the screen nothing is covered for a line', async () => {
+      lookStore.choose(FACE);
+      await open();
+      column();
+      await interact(() => lookStore.turnOff());
+      await pass(ARM_MS + 400);
+      await interact(() => {
+        addLine();
+      });
+      expect(document.querySelector('[data-fy-face-cover]')).toBeNull();
+    });
+
+    test('our line of the Normal look stands above the page lines (they never cover its buttons)', () => {
+      const css = readFileSync(new URL('../../../src/face/app/face-layer.css', import.meta.url), 'utf8');
+      const z = (selector: string): number => {
+        const block = new RegExp(selector + String.raw`\s*\{([^}]*)\}`).exec(css)?.[1] ?? '';
+        return Number(/z-index:\s*(\d+)/.exec(block)?.[1] ?? Number.NaN);
+      };
+      const PAGE_LINES_Z = 65; // the frame's column (ui/page-lines.tsx)
+      expect(z(String.raw`\.fy-face__notice`)).toBeGreaterThan(PAGE_LINES_Z);
+      expect(z(String.raw`\.fy-face__corner`)).toBeGreaterThan(z(String.raw`\.fy-face__notice`));
+      expect(z(String.raw`\.fy-face__cover`)).toBeGreaterThan(PAGE_LINES_Z);
+    });
   });
 
   test('/look with nothing kept draws no line', async () => {

@@ -58,6 +58,7 @@ import {
   useLookNotice,
 } from './look.ts';
 import { LookNoticeBar, ProblemBar, oneLine, quotedTitle } from './look-notice.tsx';
+import { watchPageLines } from './page-lines-watch.ts';
 import { watchRealAsk } from './real-ask.ts';
 import { isTyping } from './typing.ts';
 import { type FaceView, WorldMaker } from './world.ts';
@@ -528,6 +529,16 @@ function FaceStage({
     if (barBefore.current !== barOn) quiet('stage');
     barBefore.current = barOn;
   }, [barOn, quiet]);
+
+  // A line of the page (what came of an act) that comes or goes while the look or our chat is the screen lies above the look and could take
+  // the press that was aimed at the look: the same wait goes up, in the same turn.
+  useEffect(
+    () =>
+      watchPageLines(() => {
+        if (wasOnScreen.current !== 'app') flushSync(quietWindow);
+      }),
+    [quietWindow],
+  );
 
   // Focus is taken OUT of the frame the moment the face is hidden: a hidden face holds no keys either.
   useLayoutEffect(() => {
