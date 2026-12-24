@@ -8965,6 +8965,24 @@ async function s91(rig: Rig, w: World): Promise<void> {
           await again.click({ timeout: 4000 }).catch(() => undefined);
           await sleep(3000);
           row(66, `refused page: pressed "${label}": ${flat(await bodyText(which)).slice(0, 220)}`);
+          const forget = which.page.getByRole('button', { name: /^forget/i }).first();
+          if ((await forget.count()) > 0) {
+            api.picture(await rig.shot(which, 'S91-your-daemons-w390'));
+            await forget.click({ timeout: 4000 }).catch(() => undefined);
+            await sleep(2000);
+            api.seen(`after Forget: ${flat(await bodyText(which)).slice(0, 260)}`);
+            api.picture(await rig.shot(which, 'S91-forget-ask-w390'));
+            const sure = which.page.getByRole('button', { name: /^(forget|remove|yes)/i }).last();
+            const lab2 = flat(await sure.innerText().catch(() => '?'));
+            if ((await sure.count()) > 0 && lab2 !== '') {
+              await sure.click({ timeout: 4000 }).catch(() => undefined);
+              await sleep(3000);
+            }
+            row(
+              63,
+              `pressed Forget${lab2 !== '' ? ` then "${lab2}"` : ''}: ${flat(await bodyText(which)).slice(0, 220)}`,
+            );
+          } else row(63, 'NOT PRESSED: no Forget button on the Your daemons row');
         }
       } else row(66, 'NOT SEEN: neither device showed a refused page after "Remove it"');
       // 19: Revoke the accepted device (idA) in its row, then look at it
@@ -9478,6 +9496,16 @@ async function s93(rig: Rig, w: World): Promise<void> {
         `pasted the pairing link and pressed Continue: ${hide(after).slice(0, 260)}; address ${page.url().replace(/#.*/u, '#…')}`,
       );
       api.picture(await rig.shot(fake, 'S93-after-continue-w390'));
+      const connectBtn = page.getByRole('button', { name: /^connect$/i }).first();
+      if ((await connectBtn.count()) > 0) {
+        await connectBtn.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(12000);
+        row(
+          '62b',
+          `pressed "Connect": address ${page.url().replace(/#.*/u, '#…')}; ${hide(await text()).slice(0, 220)}`,
+        );
+        api.picture(await rig.shot(fake, 'S93-after-connect-w390'));
+      }
       // 63: the "Your daemons" list
       await page.goto(`${rig.app}/pair`, { waitUntil: 'domcontentloaded' });
       await sleep(4500);
