@@ -80,6 +80,24 @@ it('a file copied in while the daemon was down waits after the start too; with t
     ),
   ).toBe('amber');
 
+  // It is a Request, so it stands under "Needs you"; what the card draws names both logins.
+  const asked = await until(
+    async () => (await daemon.call('GET', '/v1/requests')).text,
+    text => text.includes('amber.yaml'),
+  );
+  expect(asked).toContain('Allow a change to amber.yaml?');
+  const card = (await daemon.call('GET', '/v1/config/status')).json.pending as unknown;
+  expect(JSON.parse(JSON.stringify(card).replaceAll('\\"', "'"))).toMatchObject([
+    {
+      path: 'runtimes/amber.yaml',
+      changes: [
+        "runtime 'amber' would run on login 'birch' instead of 'amber'",
+        "limits set on 'amber' would no longer stop it",
+        'until you say yes, this file is not used',
+      ],
+    },
+  ]);
+
   const pending = (await daemon.call('GET', '/v1/config/status')).json.pending as { path: string; etag: string }[];
   const etag = pending[0]?.etag;
   expect((await daemon.call('POST', '/v1/config/confirm', { path: 'runtimes/amber.yaml', etag })).status).toBe(200);

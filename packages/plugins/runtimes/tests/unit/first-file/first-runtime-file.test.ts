@@ -34,7 +34,12 @@ const on = (id: string): string => JSON.stringify({ login: id, profile: 'ferretr
 
 /** A machine with the logins `amber` and `birch` and, unless `files` says so, no runtime file. */
 async function machine(
-  options: { readonly owner?: boolean; readonly fs?: ReturnType<typeof state.createMemoryHostFs> } = {},
+  options: {
+    readonly owner?: boolean;
+    readonly fs?: ReturnType<typeof state.createMemoryHostFs>;
+    /** Takes what the config service warns about. */
+    readonly said?: string[];
+  } = {},
 ) {
   const fs = options.fs ?? state.createMemoryHostFs();
   if (options.fs === undefined) for (const id of ['amber', 'birch']) fs.seed(`${HOME}/config/logins/${id}.yaml`, login);
@@ -43,7 +48,7 @@ async function machine(
     home: HOME,
     fs,
     clock: fixedClock('2026-12-24T09:00:00.000Z'),
-    log: silent,
+    log: { ...silent, warn: line => void options.said?.push(line) },
     binary: 'fy',
     defs: [
       { plugin: 'logins', def: LOGINS_CONFIG },
@@ -62,13 +67,18 @@ async function machine(
     port,
     asked,
     held: () => files.held().map(edit => edit.path),
+    /** The owner confirms what waits. */
+    yes: async () => await files.confirm(files.held()[0]?.id ?? ''),
     loginOf: (name: string) => port.collection(runtimes).get(name)?.login as string | undefined,
     without: () => port.file(settings)?.withoutRuntime,
   };
 }
 const path = (name: string): string => `${HOME}/config/runtimes/${name}.yaml`;
-const WORDS =
-  'the runtime "amber", which Ferretry makes for login "amber", would run on login "birch", which may leave a budget that counts and stops it';
+const WORDS = [
+  'runtime "amber" would run on login "birch" instead of "amber"',
+  'limits set on "amber" would no longer stop it',
+  'until you say yes, this file is not used',
+];
 
 describe('a first runtime file under another login’s name waits for the owner', () => {
   it('written by hand: nothing of it is in effect, and the sentence names both logins', async () => {
@@ -76,13 +86,13 @@ describe('a first runtime file under another login’s name waits for the owner'
     m.fs.seed(path('amber'), on('birch'));
     await m.files.reload();
     expect(m.held()).toEqual(['runtimes/amber.yaml']);
-    expect(m.files.held()[0]?.sentences).toEqual([WORDS]);
+    expect(m.files.held()[0]?.sentences).toEqual(WORDS);
     expect(m.loginOf('amber')).toBeUndefined();
   });
 
   it('written by a ferret, or by a device with no passkey for it', async () => {
     const m = await machine();
-    expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('birch'))).toMatchObject({ kind: 'held', sentences: [WORDS] });
+    expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('birch'))).toMatchObject({ kind: 'held', sentences: WORDS });
     expect(m.loginOf('amber')).toBeUndefined();
   });
 
@@ -93,7 +103,7 @@ describe('a first runtime file under another login’s name waits for the owner'
       return [kind, m.loginOf('amber')];
     };
     expect(await save(false)).toEqual(['held', undefined]);
-    expect(await save(true)).toEqual(['written', 'birch']);
+    expect(await save(true)).toEqual(['applied', 'birch']);
   });
 
   it('in a set: none of the set is written', async () => {
@@ -102,7 +112,7 @@ describe('a first runtime file under another login’s name waits for the owner'
       { def: PROFILE_ITEMS, name: 'plain', edit: 'contents: []\n' },
       { def: RUNTIME_ITEMS, name: 'amber', edit: on('birch') },
     ]);
-    expect(outcome).toMatchObject({ kind: 'held', held: [{ path: 'runtimes/amber.yaml', sentences: [WORDS] }] });
+    expect(outcome).toMatchObject({ kind: 'held', held: [{ path: 'runtimes/amber.yaml', sentences: WORDS }] });
     expect(m.port.collection(profiles).size).toBe(0);
   });
 
@@ -125,7 +135,7 @@ describe('a first runtime file under another login’s name waits for the owner'
     const m = await machine({ owner: true });
     expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('birch'))).toMatchObject({
       kind: 'written',
-      loosened: [WORDS],
+      loosened: WORDS,
     });
     expect(m.loginOf('amber')).toBe('birch');
   });
@@ -151,7 +161,8 @@ describe('the way back', () => {
       {
         path: 'runtimes/amber.yaml',
         sentences: [
-          'a runtime is removed from login "birch", which may leave a budget that counts and stops it; until you confirm it, the runtime stays on that login',
+          'a runtime is removed from login "birch", which may leave a budget that counts and stops it',
+          'it stays on login "birch" until you say yes',
         ],
       },
     ]);
@@ -216,16 +227,100 @@ describe('withoutRuntime', () => {
   });
 });
 
-it('a home that already has such files starts and holds nothing', async () => {
-  // As an earlier build left it: the files are in effect, with their accepted records, and nobody was ever asked.
-  const before = await machine({ owner: true });
-  await before.port.write(RUNTIME_ITEMS, 'amber', on('birch'));
-  await before.port.write(RUNTIME_ITEMS, 'evening', on('amber'));
-  await before.port.write(RUNTIMES_CONFIG, undefined, { patch: { withoutRuntime: ['birch'] } });
-  const m = await machine({ fs: before.fs });
-  expect(m.held()).toEqual([]);
-  expect(m.asked).toEqual([]);
-  expect(m.loginOf('amber')).toBe('birch');
-  expect(m.loginOf('evening')).toBe('amber');
-  expect(m.without()).toEqual(['birch']);
+describe('a home from before', () => {
+  const NOTE = `${HOME}/state/kernel/config-first-look.json`;
+  /** As an earlier build left it: every file in effect with its accepted record, nobody asked, and no note of a look back. */
+  async function earlierHome(files: Readonly<Record<string, string>>) {
+    const before = await machine({ owner: true });
+    for (const [name, text] of Object.entries(files)) await before.port.write(RUNTIME_ITEMS, name, text);
+    await before.port.write(RUNTIMES_CONFIG, undefined, { patch: { withoutRuntime: ['birch'] } });
+    await before.fs.remove(NOTE);
+    return before.fs;
+  }
+
+  it('with ordinary files and a login without a runtime starts and asks nothing', async () => {
+    const m = await machine({ fs: await earlierHome({ amber: on('amber'), evening: on('birch') }) });
+    expect(m.held()).toEqual([]);
+    expect(m.asked).toEqual([]);
+    expect([m.loginOf('amber'), m.loginOf('evening')]).toEqual(['amber', 'birch']);
+    expect(m.without()).toEqual(['birch']);
+  });
+
+  it('with a first file on another login, taken without a word, asks once and leaves the file as it is', async () => {
+    const fs = await earlierHome({ amber: on('birch'), evening: on('birch') });
+    const text = fs.snapshot().get(path('amber'));
+    const m = await machine({ fs });
+    expect(m.files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: WORDS }]);
+    expect(m.loginOf('amber')).toBeUndefined();
+    expect(m.loginOf('evening')).toBe('birch');
+    expect(fs.snapshot().get(path('amber'))).toBe(text);
+
+    // Still open after a restart; answered, it is never asked about again.
+    const again = await machine({ fs });
+    expect(again.held()).toEqual(['runtimes/amber.yaml']);
+    expect(await again.yes()).toBe(true);
+    expect(again.loginOf('amber')).toBe('birch');
+    const after = await machine({ fs });
+    expect(after.held()).toEqual([]);
+    expect(after.loginOf('amber')).toBe('birch');
+  });
+
+  describe('whose file was touched since', () => {
+    /** `now`: what the disk holds at the first start of this build, `undefined` when the file was taken away. */
+    async function touched(now: string | undefined) {
+      const fs = await earlierHome({ amber: on('birch') });
+      if (now === undefined) await fs.remove(path('amber'));
+      else fs.seed(path('amber'), now);
+      const said: string[] = [];
+      return { fs, said, m: await machine({ fs, said }) };
+    }
+
+    it('put right by hand: that move off login birch still waits', async () => {
+      const { m } = await touched(on('amber'));
+      expect(m.files.held()).toMatchObject([
+        { path: 'runtimes/amber.yaml', sentences: [expect.stringContaining('moves off login "birch" to "amber"')] },
+      ]);
+      expect(m.loginOf('amber')).toBe('birch');
+    });
+
+    it('removed by hand: the removal still waits', async () => {
+      const { m } = await touched(undefined);
+      expect(m.files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', removal: true }]);
+      expect(m.loginOf('amber')).toBe('birch');
+    });
+
+    it('broken: the last good version stays, and the next start with a good file asks', async () => {
+      const { m, fs, said } = await touched('login: [birch\n');
+      expect(m.loginOf('amber')).toBe('birch');
+      expect(m.held()).toEqual([]);
+      expect(said.filter(line => line.includes('asked about again at the next start'))).toHaveLength(1);
+      fs.seed(path('amber'), on('birch'));
+      expect((await machine({ fs })).files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: WORDS }]);
+    });
+  });
+
+  it('asks again at the next start when the note cannot be read or written, says so, and still takes a yes until then', async () => {
+    const fs = await earlierHome({ amber: on('birch') });
+    const broken = new Proxy(fs, {
+      get: (real, key) => {
+        const value = Reflect.get(real, key) as unknown;
+        if (typeof value !== 'function') return value;
+        return (...given: unknown[]) => {
+          if (String(key).startsWith('write') && String(given[0]).startsWith(NOTE)) throw new Error('the disk is full');
+          return (value as (...all: unknown[]) => unknown).apply(real, given);
+        };
+      },
+    });
+    for (const start of [1, 2]) {
+      const said: string[] = [];
+      const m = await machine({ fs: broken, said });
+      expect([start, m.held()]).toEqual([start, ['runtimes/amber.yaml']]);
+      expect(said.filter(line => line.includes('asked about again at the next start'))).toHaveLength(1);
+      expect(await m.yes()).toBe(true);
+      await m.files.reload();
+      expect(m.loginOf('amber')).toBe('birch');
+    }
+    fs.seed(NOTE, 'no json');
+    expect((await machine({ fs })).held()).toEqual(['runtimes/amber.yaml']);
+  });
 });

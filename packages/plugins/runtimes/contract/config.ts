@@ -247,14 +247,16 @@ export function runtimeLoosening(
 /** The folder of Logins' files, which this contract may not import: `LOGINS_CONFIG.collection` (a test holds the two together). */
 const LOGIN_FILES = 'logins';
 
-/** A first runtime file under the name of another login's own runtime. */
+/** A first runtime file under the name of another login's own runtime. Three short sentences: the card shows each above its button. */
 function takesALoginsName(after: RuntimeFile | undefined, place: LooseningPlace | undefined): readonly string[] {
   if (after === undefined || place?.name === undefined) return [];
   const owner = loginOfRuntimeName(place.name, place.names(LOGIN_FILES));
   return owner === undefined || owner === after.login
     ? []
     : [
-        `the runtime "${place.name}", which Ferretry makes for login "${owner}", would run on login "${after.login}", which may leave a budget that counts and stops it`,
+        `runtime "${place.name}" would run on login "${after.login}" instead of "${owner}"`,
+        `limits set on "${owner}" would no longer stop it`,
+        'until you say yes, this file is not used',
       ];
 }
 
@@ -300,9 +302,14 @@ export const runtimeFileLoosens = (
   ...(before === undefined || after?.login === before.login
     ? []
     : [
-        after === undefined
-          ? `a runtime is removed from login "${before.login}", which may leave a budget that counts and stops it; until you confirm it, the runtime stays on that login`
-          : `a runtime moves off login "${before.login}" to "${after.login}", which may leave a budget that counts and stops it`,
+        ...(after === undefined
+          ? [
+              `a runtime is removed from login "${before.login}", which may leave a budget that counts and stops it`,
+              `it stays on login "${before.login}" until you say yes`,
+            ]
+          : [
+              `a runtime moves off login "${before.login}" to "${after.login}", so limits set on "${before.login}" would no longer stop it`,
+            ]),
       ]),
   ...(after?.shell === undefined || after.shell === before?.shell
     ? []

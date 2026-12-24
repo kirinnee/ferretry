@@ -25,6 +25,8 @@ import { runtimeModelCatalog } from '../runtime-model-catalog.ts';
 
 export interface RuntimeStartAnswerDeps {
   readonly resolve: RuntimesApi['resolve'];
+  /** Whether a file under this runtime's name waits for the owner's yes. Absent: none does. */
+  readonly waiting?: (runtime: string) => boolean;
   /** The machine's default runtime; absent: the answer names none. */
   readonly default?: RuntimesApi['default'];
   readonly logins: Pick<LoginsApi, 'list'> & Partial<Pick<LoginsApi, 'launchRefusal'>>;
@@ -46,6 +48,8 @@ export interface RuntimeStartAnswerDeps {
   readonly autoRefusal?: (runtime: string, harness: string) => Promise<string | undefined>;
 }
 
+/** Said after why a runtime cannot start: the way out may be the owner's answer. */
+const WAITS = 'A change to this runtime waits for your yes under Needs you.';
 const REMEDY = 'run `fy runtimes` to see what can start, or fix it in Settings';
 
 /** Why `login` cannot be spent now, in one sentence; `undefined` when it can. */
@@ -88,12 +92,15 @@ export function runtimeStartAnswer(deps: RuntimeStartAnswerDeps): RuntimeStartSo
   ): Promise<RuntimeStartResolution> => {
     const id = RuntimeIdSchema.safeParse(runtime);
     if (!id.success) return { ok: false, sentence: `${JSON.stringify(runtime)} is not a runtime name; ${REMEDY}` };
+    const waiting = deps.waiting?.(id.data) === true;
+    const notStarted = (why: string): RuntimeStartResolution => ({
+      ok: false,
+      sentence: `runtime ${id.data} was not started: ${why}; ${REMEDY}${waiting ? `. ${WAITS}` : ''}`,
+    });
     const resolved = await deps.resolve(id.data, harness);
-    if (!resolved.ok)
-      return { ok: false, sentence: `runtime ${id.data} was not started: ${resolved.sentence}; ${REMEDY}` };
+    if (!resolved.ok) return notStarted(resolved.sentence);
     const spendable = await login(resolved.runtime.login);
-    if (!spendable.ok)
-      return { ok: false, sentence: `runtime ${id.data} was not started: ${spendable.sentence}; ${REMEDY}` };
+    if (!spendable.ok) return notStarted(spendable.sentence);
     // Admission is per launch mode: a refusal that stops only an auto ferret never stops the others.
     let autoRefusal: string | undefined;
     try {
@@ -112,6 +119,7 @@ export function runtimeStartAnswer(deps: RuntimeStartAnswerDeps): RuntimeStartSo
       harness: resolved.runtime.harness,
       login: resolved.runtime.login,
       ...(resolved.derived === true ? { derived: true as const } : {}),
+      ...(resolved.derived === true && waiting ? { waiting: true as const } : {}),
     };
   };
   // A failed lookup REJECTS: Ferrets turns that into its plain refusal. Answering `undefined` here would read as "the

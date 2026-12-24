@@ -92,6 +92,7 @@ import {
   NOT_UTF8_ISSUE,
   UNREADABLE_ISSUE,
 } from './write-all.ts';
+import { configFirstLook, configFirstLookFile, takenUnasked } from './first-look.ts';
 import { configWriteSetFile, type WriteSetJournal } from './write-set-journal.ts';
 import { type ConfigFileMove, configFileMoves, type StampedConfigFile } from './state-change.ts';
 import { announceEffectiveChanges, ConfigPreparations, type PreparationRun } from './prepare.ts';
@@ -419,6 +420,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     files: [configWriteSetFile],
     fs,
   });
+  const firstLook = configFirstLook(
+    createStatePort({ home, pluginId: 'kernel', files: [configFirstLookFile], fs }),
+    log,
+  );
   /** Said once per damaged record, not on every load. */
   let journalDamageSaid = false;
 
@@ -737,12 +742,20 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const paths = slots.map(slot => slot.path);
     const now = options.clock.nowMs();
     const next = new Map<string, Settled>();
+    const looking = await firstLook.begins();
+    /** An earlier build's silent yes to a first file (`./first-look.ts`). */
+    const unasked = (slot: Slot, disk: DiskState, text: string): boolean => {
+      const { def } = slot.declaration;
+      const was = checkInLoad(def, slot.path, text);
+      if (!was.ok || !takenUnasked(def, was.value, placeOf(slot, paths))) return false;
+      return firstLook.drops(disk, text, now => checkInLoad(def, slot.path, now).ok);
+    };
     for (const slot of slots) {
       const disk = await readDisk(slot.path);
       const plugin = slot.declaration.plugin;
       const stored = await readStored(slot.path);
       const mine = acceptedFor(plugin, stored);
-      let accepted = mine;
+      let accepted = looking && mine !== undefined && unasked(slot, disk, mine.text) ? undefined : mine;
       const ack = acknowledged.get(slot.path);
       if (ack !== undefined) {
         if (disk.kind === 'text' && digest(disk.text) === ack.etag) {
@@ -796,6 +809,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         `config: ${String(names.length)} file(s) for ${claim} have no accepted record (new since the daemon last accepted anything, or the record store was lost or cleared), so they wait for the owner: ${names.join(', ')}`,
       );
     }
+    if (looking) await firstLook.ends();
     const previous = settled;
     const wasLoaded = loaded;
     const prepared = preparation?.change(previous, next);
