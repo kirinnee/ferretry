@@ -85,13 +85,13 @@ Ferrets and terminals run on after a daemon stop, so **restarting the computer**
 
 ## What you see if you point 5.0 at a version 4 folder
 
-5.0 refuses, says why in one sentence, and **changes nothing in the folder**. For a version 4 folder (no `home.json`) it prints:
+5.0 refuses, says why, and **changes nothing in the folder**. For a version 4 folder (no `home.json`) it prints:
 
 > `<folder>` is not empty and has no home.json, so Ferretry will not use or change it.
-> Ferretry 5 does not read an older Ferretry's home: move this folder aside or delete it, or point FY_HOME at another folder, and Ferretry starts empty.
+> Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then `fy daemon install`, and Ferretry starts empty. Or point FY_HOME at another folder.
 > If it is a Ferretry 5 home whose home.json was lost, restore home.json from a backup.
 
-So a wrong jump loses no data. Do not "point FY_HOME at another folder" for a daemon that your service manager starts: it supervises one home per machine. Move the folder as above.
+That is the order of "Replace 4 by 5 on this machine" above: `fy daemon uninstall`, restart the computer, move the folder (keep it, do not delete it), `fy daemon install`. A wrong jump loses no data. "Or point FY_HOME at another folder" is for a computer without a Ferretry 4 service; if Ferretry 4 runs as a service, follow the order.
 
 ## The way back to 4
 
