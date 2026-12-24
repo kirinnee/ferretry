@@ -32,6 +32,8 @@ export interface TailProcessDeps {
   readonly masker: Masker;
   /** Opens one ferret's database read-only (the worker thread's client): absent, a ferret whose file is a database is refused. */
   readonly rows?: TailHostDeps['rows'] extends infer R ? (R extends { source: infer S } ? S : never) : never;
+  /** One turn-taker for all taps (`TapDeps.turn`). */
+  readonly turn?: TailHostDeps['turn'];
   readonly emit: (event: RegistersWire) => void;
   readonly send: TailHostDeps['send'];
 }
@@ -67,6 +69,7 @@ export function createTailProcess(deps: TailProcessDeps): TailHost {
           },
         }),
     masker: deps.masker,
+    turn: deps.turn,
     emit: deps.emit,
     send: deps.send,
   });

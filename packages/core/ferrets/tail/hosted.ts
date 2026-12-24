@@ -13,6 +13,7 @@ import type { BusPayload, BusRequestId, HostedHandler, HostedProgramFactory } fr
 import { openLocalWorkerDb, SELF_CALLER } from '@ferretry/kernel/worker-db';
 import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
 import { LAUNCH_LEDGER_FILE, LAUNCH_SCHEMA, launchLedger } from './adapters/launch-ledger.ts';
+import { loopTurns } from './adapters/loop-turns.ts';
 import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
 import { runnerOf, withStarts } from './lib/linked.ts';
 import { createMaskSupply, type MaskTransport } from './lib/remote-masker.ts';
@@ -94,6 +95,7 @@ const program: HostedProgramFactory = {
       files,
       halves: context.halves as never,
       masker: masks,
+      turn: loopTurns(),
       emit: event => context.announce('tails.registers', event as unknown as BusPayload),
       send: {
         // `context.announce` drops an event while the bus is not up and cannot say so: such an attempt waits out its deadline as unknown, never refused.
