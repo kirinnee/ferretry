@@ -280,7 +280,7 @@ export class TopicsController {
       // An ask of an older kind (a choice, a yes-or-no …) is not an agenda: it is never written as an item.
       if (error instanceof Error && /not found/iu.test(error.message) && !/older than this fy/u.test(error.message))
         throw new Error(
-          `${id} is not an agenda, so it cannot be written as an item: make a new item with \`fy agenda add --file f\` and close this one`,
+          `there is no item ${id}: check the number (an ask of an older kind, a choice or a yes-or-no, is no item and is never written as one: add a new item with \`fy agenda add --file f\`)`,
         );
       throw error;
     });
