@@ -123,6 +123,10 @@ export const WATCH: WatchRow = {
   spec: spec(),
   stats: emptyStats(instantFromEpochMs(T0)),
   brokenReported: false,
+  wakeLimit: 24,
+  wakesInDay: 0,
+  sentence: 'Checks every 5 minutes until 30 Dec. Wakes aniya at most 24 times a day; cost per wake: not known.',
+  notes: [],
   window: { state: 'running', canProve: false },
   recent: [],
 };

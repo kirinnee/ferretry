@@ -9,6 +9,7 @@ import { defineConfig } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { settingsLoosens } from './loosens.ts';
+import { MAX_WAKES_PER_DAY_LIMIT } from './watch/wake-budget.ts';
 import { type WatchSpec, WatchSpecSchema } from './watch/spec.ts';
 
 /** `owner/repo` or `owner/repo#12`: GitHub's own name rules (an owner of 1-39 letters, digits or `-`; a repo of 1-100). */
@@ -56,11 +57,21 @@ export const StartableWatchSpecSchema = WatchSpecSchema.superRefine((watch, ctx)
   }
 });
 
-export const WatchStartRequestSchema = z.strictObject({ spec: StartableWatchSpecSchema });
+/** Wakes a day, as a person writes it. */
+export const WakesPerDaySchema = z.number().int().min(1).max(MAX_WAKES_PER_DAY_LIMIT);
+
+/** The spec as the stored one, and the limit beside it: the limit is never a key of the stored spec (see `WATCH_WAKES_STATE`). */
+export const WatchStartRequestSchema = z.strictObject({
+  spec: StartableWatchSpecSchema,
+  maxWakesPerDay: WakesPerDaySchema.optional(),
+});
 export type WatchStartRequest = z.infer<typeof WatchStartRequestSchema>;
 
 /** The digest the owner read in `fy watch show`: approving is approving exactly that spec. */
-export const WatchApproveRequestSchema = z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u) });
+export const WatchApproveRequestSchema = z.strictObject({
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  maxWakesPerDay: WakesPerDaySchema.optional(),
+});
 export type WatchApproveRequest = z.infer<typeof WatchApproveRequestSchema>;
 
 /** What a stop may name: the digest of the start the owner was shown, so a card that is out of date stops nothing. */
@@ -119,6 +130,17 @@ export const WatchRowSchema = z.strictObject({
   }),
   /** The newest checks first: the Log, bounded. */
   recent: z.array(WatchCheckRowSchema).max(20),
+  /** The most wakes a day this watch sends, and the wakes it has sent in the last 24 hours. */
+  wakeLimit: z.number().int().min(1),
+  wakesInDay: z.number().int().min(0),
+  /** "Checks every 5 minutes until 30 Dec. Wakes aniya at most 24 times a day; cost per wake: not known." */
+  sentence: z.string(),
+  /** What a turn of the woken ferret cost lately, only when Usage has a real figure. */
+  costPerWakeUsd: z.number().min(0).optional(),
+  /** Said once on the row: an end that was filled in, a wake file that cannot be read. */
+  notes: z.array(z.string()).max(8),
+  /** Set when the limit stopped this watch. */
+  limitStopped: z.strictObject({ at: InstantSchema, limit: z.number().int().min(1) }).optional(),
 });
 export type WatchRow = z.infer<typeof WatchRowSchema>;
 

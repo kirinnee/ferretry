@@ -53,3 +53,20 @@ export const loopsAskCardOf = (raiseKey: string | undefined): LoopsAskCard | und
   const parts = { task: held[1] as string, generation: Number(held[2]), round: Number(held[3]) };
   return { kind: 'held', ...parts, hold: tripKeyOfHeld(parts) };
 };
+
+/**
+ * `loops.limit:<task>:g<generation>`: a watch was STOPPED by its wakes-a-day limit. One item per start of a watch (a raise key names
+ * its item for life), closed when that start is no longer the one the task holds (the owner started it again). It has no card: the
+ * words say what happened and what to type, and a generic answer is refused like every Loops item.
+ */
+export const LIMIT_ASK_PREFIX = 'loops.limit:';
+const LIMIT_KEY = new RegExp(`^loops\\.limit:(${TASK}):g([1-9][0-9]*)$`, 'u');
+export const limitAskKey = (task: string, generation: number): string =>
+  `${LIMIT_ASK_PREFIX}${task}:g${String(generation)}`;
+/** The task and start a limit item's key names, or `undefined` for any other key. */
+export const limitKeyOf = (
+  raiseKey: string | undefined,
+): { readonly task: string; readonly generation: number } | undefined => {
+  const found = raiseKey === undefined ? null : LIMIT_KEY.exec(raiseKey);
+  return found === null ? undefined : { task: found[1] as string, generation: Number(found[2]) };
+};

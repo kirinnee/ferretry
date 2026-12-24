@@ -1,4 +1,4 @@
-import type { ItemsAsks, HoldFacts, TrippedRun, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
+import type { ItemsAsks, HoldFacts, LimitStop, TrippedRun, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
 import { OwnerItems } from '../../daemon/lib/items/owner-items.ts';
 
 interface FakeItem {
@@ -75,6 +75,9 @@ export const itemsRig = (options: { readonly watchApprovalOnAgenda?: boolean } =
   const world = {
     watches: new Map<string, WatchFacts>(),
     tripped: [] as TrippedRun[],
+    limitStops: [] as LimitStop[],
+    /** The wake count cannot be read: a limit stop is unknown, which is not none. */
+    limitsUnknown: false,
     holds: new Map<string, HoldFacts>(),
     leads: new Map<string, string>(),
     alive: new Set<string>(['fy-lead', 'fy-maker']),
@@ -97,6 +100,7 @@ export const itemsRig = (options: { readonly watchApprovalOnAgenda?: boolean } =
           w => w.state === 'active' && w.approval === 'pending' && w.folder !== undefined,
         ),
       read: async task => world.watches.get(task),
+      limitStopped: async () => (world.limitsUnknown ? undefined : world.limitStops),
     },
     runs: { tripped: async () => world.tripped, leadOf: async task => world.leads.get(task) },
     board: { hold: async task => world.holds.get(task) },

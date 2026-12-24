@@ -68,6 +68,29 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(r.itemsList()[0]?.closed).toEqual({ reason: 'approved' });
   });
 
+  test('a stop by the wake LIMIT closes an open approval item silently: nobody is told, not even a separate creator', async () => {
+    const r = withWatch();
+    await r.items.reconcile();
+    r.world.watches.set('F12', watchFacts({ state: 'stopped' }));
+    r.world.limitStops = [{ task: 'F12', generation: 1, limit: 24, lead: 'fy-lead' }];
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.closed).toEqual({ reason: 'withdrawn' });
+    expect(r.told).toHaveLength(0);
+  });
+
+  test('a stop whose reason cannot be established (the wake file is unreadable) keeps the item open and sends nothing', async () => {
+    const r = withWatch();
+    await r.items.reconcile();
+    r.world.watches.set('F12', watchFacts({ state: 'stopped' }));
+    r.world.limitsUnknown = true;
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.closed).toBeUndefined();
+    expect(r.told).toHaveLength(0);
+    r.world.limitsUnknown = false;
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.closed).toEqual({ reason: 'withdrawn' });
+  });
+
   test('a stop closes it as withdrawn: the stop already told the lead, so only a creator who is not the lead is told, once', async () => {
     const r = withWatch();
     await r.items.reconcile();

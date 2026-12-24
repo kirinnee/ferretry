@@ -151,6 +151,7 @@ describe('stopping a watch', () => {
       resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
       folderOf: r.folderOf,
       abort: () => undefined,
+      wakes: r.wakes,
       started: () => undefined,
     });
     return { ...r, service };

@@ -7,7 +7,14 @@
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useState } from 'react';
-import { type LoopsAskCard, LoopsEndpoints, WATCH_APPROVAL_ON_AGENDA, type WatchRow } from '../../../contract/index.ts';
+import {
+  type LoopsAskCard,
+  LoopsEndpoints,
+  costSentence,
+  MAX_WAKES_PER_DAY_LIMIT,
+  WATCH_APPROVAL_ON_AGENDA,
+  type WatchRow,
+} from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { pacific } from '../../views/pacific.ts';
@@ -44,6 +51,12 @@ const settledOf = (row: WatchRow): keyof typeof SETTLED | undefined =>
           ? 'approvedUnreadable'
           : 'approved'
         : undefined;
+
+/** The limit he typed when it is a whole number from 1 up to the most there is; `undefined` otherwise (there is no silent fallback). */
+const parseLimit = (typed: string): number | undefined => {
+  const value = Number(typed);
+  return /^[0-9]+$/u.test(typed.trim()) && value >= 1 && value <= MAX_WAKES_PER_DAY_LIMIT ? value : undefined;
+};
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }): ReactNode {
   return (
@@ -131,7 +144,9 @@ function WatchBody({
 }): ReactNode {
   const [sending, setSending] = useState<'approve' | 'reject' | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [limit, setLimit] = useState(String(row.wakeLimit));
   const settled = settledOf(row);
+  const proposed = parseLimit(limit);
   const { target, kind } = row.spec.probe;
   // No known folder means no known place for the command to run: the daemon refuses an approval then, so none is offered.
   const unreadableFolder = folderOf(row) === undefined;
@@ -147,7 +162,8 @@ function WatchBody({
       if (which === 'approve')
         await client.call('POST /v1/watches/:task/approve', {
           params: { task: card.task },
-          body: { digest: row.digest },
+          // The limit is always the one on screen, exactly: the cost line he read is the one he approves.
+          body: { digest: row.digest, maxWakesPerDay: proposed ?? row.wakeLimit },
         });
       else
         await client.call('POST /v1/watches/:task/stop', {
@@ -186,6 +202,34 @@ function WatchBody({
           Some characters in it cannot be seen. They are written out like <code>\u202e</code>.
         </p>
       ) : null}
+      {proposed === undefined ? (
+        <p className="fy-ask-card__refused" data-watch-limit-invalid="" role="alert">
+          Enter a whole number of wakes a day, from 1 to {MAX_WAKES_PER_DAY_LIMIT}. Approve waits for it.
+        </p>
+      ) : (
+        <p className="fy-ask-card__line" data-watch-cost="">
+          {settled === undefined ? costSentence(row.spec, row.spec.wake, proposed, row.costPerWakeUsd) : row.sentence}
+        </p>
+      )}
+      {row.notes.map(note => (
+        <p className="fy-ask-card__line" data-watch-note="" key={note}>
+          {note}
+        </p>
+      ))}
+      {settled === undefined ? (
+        <label className="fy-ask-card__line" data-watch-limit="">
+          Most wakes a day{' '}
+          <input
+            aria-label="Most wakes a day"
+            inputMode="numeric"
+            max={MAX_WAKES_PER_DAY_LIMIT}
+            min={1}
+            onChange={event => setLimit(event.target.value)}
+            type="number"
+            value={limit}
+          />
+        </label>
+      ) : null}
       <WatchFacts row={row} />
       {row.digest === card.digest ? null : (
         <p className="fy-ask-card__line" data-changed="" role="status">
@@ -206,7 +250,7 @@ function WatchBody({
               busyLabel="Approving…"
               className="fy-ask-card__button"
               data-ask-approve=""
-              disabled={sending !== null}
+              disabled={sending !== null || proposed === undefined}
               onClick={() => void act('approve')}
               type="button"
               variant="primary"

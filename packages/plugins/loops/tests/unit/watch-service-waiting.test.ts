@@ -20,6 +20,7 @@ async function rig() {
     folderOf: r.folderOf,
     abort: () => undefined,
     started: () => undefined,
+    wakes: r.wakes,
   });
   return { ...r, service };
 }

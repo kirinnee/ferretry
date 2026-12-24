@@ -63,7 +63,11 @@ export default manifestFragment({
         { flag: '--timeout <seconds>', help: 'a probe is killed after this long (default 30, at most the interval)' },
         {
           flag: '--until <instant>',
-          help: 'stop after this time (an ISO instant); without it the watch runs until stopped',
+          help: 'stop after this time (an ISO instant); without it the watch runs 7 days',
+        },
+        {
+          flag: '--max-wakes <number>',
+          help: 'the most wakes a day (1 to 1000, default 24); the next one stops the watch',
         },
         { flag: '--wake <ferret>', help: 'the ferret that hears it: a name or an id', required: true },
         {
@@ -90,6 +94,10 @@ export default manifestFragment({
       args: [{ name: 'task', help: 'the task, for example F12' }],
       options: [
         { flag: '--digest <hex>', help: 'the digest `fy watch show` printed', required: true },
+        {
+          flag: '--max-wakes <number>',
+          help: 'approve with this many wakes a day instead (the limit is part of what you approve)',
+        },
         { flag: '--json', help: 'print the protocol payload' },
       ],
     }),

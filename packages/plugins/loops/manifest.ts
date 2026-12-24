@@ -15,6 +15,7 @@ import {
   LOOPS_STORE,
   LoopsPort,
   WATCH_CONFIG,
+  WATCH_WAKES_STATE,
 } from './contract/index.ts';
 import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 
@@ -58,12 +59,11 @@ export default definePlugin({
   actions,
   hooks,
   ui,
-
   // A lead reads how to start rounds and watches; Loops' words, so with Loops off a ferret is told nothing of them.
   instructions: [{ id: 'loops', text: 'instructions/loops.md', when: { role: 'lead' } }],
 
   data: {
-    state: [LOOPS_STORE],
+    state: [LOOPS_STORE, WATCH_WAKES_STATE],
     config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
     ...data,
   },

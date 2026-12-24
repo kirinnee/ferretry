@@ -33,6 +33,10 @@ export const watchRow = (extra: Record<string, unknown> = {}, target = './check-
   },
   stats: { checks: 0, wakes: 0, quietRun: 0, startedAt: '2026-12-23T18:00:00.000Z', failuresInARow: 0 },
   brokenReported: false,
+  wakeLimit: 24,
+  wakesInDay: 0,
+  sentence: 'Checks every 5 minutes until 30 Dec. Wakes aniya at most 24 times a day; cost per wake: not known.',
+  notes: [],
   window: { state: 'running', canProve: true },
   recent: [],
   ...extra,
@@ -91,4 +95,15 @@ export const typeInto = async (root: ParentNode, selector: string, text: string)
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(node, text);
     node.dispatchEvent(new Event('input', { bubbles: true }));
   });
+};
+
+/** Types into a React input the way a person does: the native setter of an input, then an input event. */
+export const typeIntoInput = async (root: ParentNode, selector: string, text: string): Promise<void> => {
+  const node = root.querySelector(selector) as HTMLInputElement | null;
+  if (node === null) throw new Error(`nothing matches ${selector}`);
+  await interact(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(node, text);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await flush();
 };

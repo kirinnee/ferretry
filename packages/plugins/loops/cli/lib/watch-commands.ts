@@ -92,7 +92,10 @@ function renderWatch(row: WatchRow): string {
     `folder: ${row.folder === undefined ? 'cannot be read' : printable(row.folder)}`,
     `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
     `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => printable(JSON.stringify(rule))).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
-    `checks: ${String(s.checks)}  wakes: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
+    `checks: ${String(s.checks)}  hits: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
+    `limit: ${String(row.wakeLimit)} wakes a day, ${String(row.wakesInDay)} in the last 24 hours`,
+    row.sentence,
+    ...row.notes.map(note => `note: ${note}`),
     `digest: ${row.digest}`,
   ];
   for (const check of row.recent.slice(0, 5))
@@ -129,6 +132,9 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
         rules.push(parsed.rule);
       }
       const until = textOf(invocation, 'until');
+      const maxWakes = textOf(invocation, 'max-wakes');
+      if (maxWakes !== undefined && !/^[1-9][0-9]{0,3}$/u.test(maxWakes))
+        return usage('--max-wakes is a whole number from 1 to 1000');
       const spec = {
         probe: { kind: textOf(invocation, 'probe'), target: textOf(invocation, 'target'), timeoutSec: timeout },
         everySec: every,
@@ -140,7 +146,11 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
       };
       return print(
         invocation,
-        await api.startWatch({ params: { task: id }, body: { spec } as never, headers: headers() }),
+        await api.startWatch({
+          params: { task: id },
+          body: { spec, ...(maxWakes === undefined ? {} : { maxWakesPerDay: Number(maxWakes) }) } as never,
+          headers: headers(),
+        }),
       );
     },
     'watch stop': async invocation => {
@@ -156,9 +166,19 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
     'watch approve': async invocation => {
       const id = task(invocation);
       const digest = textOf(invocation, 'digest');
+      const maxWakes = textOf(invocation, 'max-wakes');
+      if (maxWakes !== undefined && !/^[1-9][0-9]{0,3}$/u.test(maxWakes))
+        return usage('--max-wakes is a whole number from 1 to 1000');
       if (id === undefined || digest === undefined)
         return usage(`name the task and the --digest \`${SHOWN_COMMANDS.watchShow('<task>')}\` printed`);
-      return print(invocation, await api.approveWatch({ params: { task: id }, body: { digest }, headers: headers() }));
+      return print(
+        invocation,
+        await api.approveWatch({
+          params: { task: id },
+          body: { digest, ...(maxWakes === undefined ? {} : { maxWakesPerDay: Number(maxWakes) }) },
+          headers: headers(),
+        }),
+      );
     },
   };
 }

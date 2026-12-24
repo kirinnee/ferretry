@@ -16,7 +16,7 @@ const build = (conversation: () => unknown) => {
   };
   const wiring = buildOwnerItems({
     kernel: kernel as never,
-    watches: { waiting: async () => [], facts: async () => undefined },
+    watches: { waiting: async () => [], facts: async () => undefined, limitStopped: async () => [] },
     runs: {
       tripped: async () => [{ task: 'F12', generation: 2, lead: 'fy-lead', state: 'tripped' }] as never,
       get: async () => ({ lead: 'fy-lead' }) as never,

@@ -19,6 +19,7 @@ import type { LeadStanding } from '../lead-standing.ts';
 import { type ApprovedWatch, approvedWatch } from './approval.ts';
 import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
+import type { WakeFile } from './wake-file.ts';
 import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
 import { countsForTick, plan, settle } from './step.ts';
@@ -44,12 +45,18 @@ export interface TimerDeps {
   readonly leadStanding: (lead: FerretId) => Promise<LeadStanding>;
   /** The settings in effect now (`config/watch.yaml`). */
   readonly settings: () => { readonly brokenAfter: number; readonly maxProbes: number };
+  /** The wake file: the limit, the last reason said and the wakes of the last 24 hours (written BEFORE a wake is sent). */
+  readonly wakes: WakeFile;
+  /** A watch was stopped by its limit: the owner's items are looked at now. */
+  readonly changed?: (task: string) => void;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
   readonly #settling = new Set<Promise<void>>();
+  /** Counts stops and shutdowns: a retry (it has no probe to abort) sends nothing when one landed during its checks. */
+  #cancels = 0;
 
   constructor(private readonly deps: TimerDeps) {}
 
@@ -58,7 +65,10 @@ export class WatchTimer {
     await this.retryWakes();
     await this.deps.ends.deliver();
     const now = this.deps.clock.now();
-    const rows = await this.deps.store.active(WATCH_LIST_LIMIT);
+    const all = await this.deps.store.active(WATCH_LIST_LIMIT);
+    await this.deps.wakes.prune(new Map(all.map(row => [row.task, row.generation])), this.deps.clock.nowMs());
+    const stopped = await this.finishLimitStops(all);
+    const rows = all.filter(row => !stopped.has(row.task));
     for (const row of rows) {
       if (this.#flying.has(row.task)) continue;
       const step = plan(row.spec, row.stats, now);
@@ -96,8 +106,9 @@ export class WatchTimer {
   }
 
   /** Rule 1 on the row as it stands NOW: the approval must still be of this command, this lead, this lead's folder and this start. */
-  private approvedNow(row: WatchRecord): ReturnType<typeof approvedWatch> {
+  private approvedNow(row: WatchRecord, wakeLimit: number | undefined): ReturnType<typeof approvedWatch> {
     return approvedWatch({
+      wakeLimit,
       task: row.task,
       state: row.state,
       spec: row.spec,
@@ -109,6 +120,12 @@ export class WatchTimer {
     });
   }
 
+  /** The limit a start was approved with: its own number in the wake file, else (file missing or unreadable) the default, which adds nothing to the digest. */
+  private async limitOf(row: WatchRecord): Promise<number | undefined> {
+    const read = await this.deps.wakes.read(row.task, row.generation, this.deps.clock.nowMs());
+    return read.ok ? read.facts.entry.limit : undefined;
+  }
+
   /** Waits for every probe started so far. */
   async settled(): Promise<void> {
     while (this.#settling.size > 0) await Promise.allSettled([...this.#settling]);
@@ -116,20 +133,65 @@ export class WatchTimer {
 
   /** A stop reached the daemon: the probe in flight is killed and its result will not be recorded. */
   abort(task: string): void {
+    this.#cancels += 1;
     this.#flying.get(task)?.abort();
   }
 
   /** The daemon is stopping: nothing runs on. */
   shutdown(): void {
+    this.#cancels += 1;
     for (const control of this.#flying.values()) control.abort();
   }
 
-  /** Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. */
+  /**
+   * Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. EVERY retry goes through
+   * the one door ({@link WakeFile.reserveWake}): the same tick is the same reservation (counted once), a wake that was never reserved
+   * (one stored before the limit existed) is reserved now or not sent, and a stop mark, an unreadable file or a refused write sends nothing.
+   */
   private async retryWakes(): Promise<void> {
-    const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS);
-    for (const wake of waiting)
+    const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, 0);
+    for (const wake of waiting) {
+      const cancels = this.#cancels;
+      const row = await this.deps.store.get(wake.task);
+      // The delivery belongs to the start it was queued under: a replacement start (a new generation) is never paired with it.
+      if (row === undefined || row.generation !== wake.generation) continue;
+      // Dropped, never sent: a lead told a day late is told nothing useful, (an owed wake of an EARLIER start is gone: a start deletes it in its own transaction).
+      if (wake.tickAt < this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS) {
+        await this.deps.store.sent(wake.task, wake.tickAt);
+        continue;
+      }
+      // Not approved now (stopped, another start waiting for approval, folder unreadable): no reservation, no send; it stays owed.
+      if ((await this.standing(row)) === undefined) continue;
+      const reserved = await this.deps.wakes.reserveWake({
+        task: wake.task,
+        generation: row.generation,
+        nowMs: this.deps.clock.nowMs(),
+        tick: wake.tickAt,
+        reported: undefined,
+        setReported: false,
+      });
+      if (reserved.kind !== 'ok') continue;
+      // Asked again directly before the send: the reservation was awaited, and the stamp stays when this says no (one too many, never one too few).
+      if ((await this.standing(row)) === undefined) continue;
+      // A stop or shutdown that landed during the checks sends nothing (retries have no probe to abort, so the timer counts cancellations).
+      if (cancels !== this.#cancels) continue;
       if (await this.send(wake.lead as FerretId, wake.sendId, wake.message))
         await this.deps.store.sent(wake.task, wake.tickAt);
+    }
+  }
+
+  /**
+   * May a wake go out NOW? The row as it stands: still active, the same start, the approval holds (the lead, the folder and the limit
+   * are the ones approved, the folder can be read). `undefined`: no.
+   */
+  private async standing(row: WatchRecord): Promise<ReturnType<typeof approvedWatch>> {
+    const now = await this.deps.store.get(row.task);
+    if (now === undefined || now.state !== 'active' || now.generation !== row.generation) return undefined;
+    // The wake file must be READABLE and hold no stop mark: a failed read is never the default limit here.
+    const filed = await this.deps.wakes.read(now.task, now.generation, this.deps.clock.nowMs());
+    if (!filed.ok || filed.facts.entry.limitStopped !== undefined) return undefined;
+    const approved = this.approvedNow(now, filed.facts.entry.limit);
+    return approved === undefined || approved.folder === undefined ? undefined : approved;
   }
 
   /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
@@ -149,7 +211,7 @@ export class WatchTimer {
   async stillApproved(approved: ApprovedWatch, folder: string): Promise<boolean> {
     const row = await this.deps.store.get(approved.task);
     if (row === undefined) return false;
-    const now = this.approvedNow(row);
+    const now = this.approvedNow(row, await this.limitOf(row));
     return (
       now !== undefined &&
       now.generation === approved.generation &&
@@ -176,14 +238,14 @@ export class WatchTimer {
       return false;
     }
     // An unreadable folder is neither the approved one nor another one: nothing runs and nothing is asked, and the approval stays.
-    const approved = this.approvedNow(row);
+    const approved = this.approvedNow(row, await this.limitOf(row));
     return approved !== undefined && approved.folder !== undefined;
   }
 
   private async check(row: WatchRecord, tick: Instant, control: AbortController): Promise<void> {
     // Rule 1, read again from the row: no approval for THIS spec, lead, folder and start, no probe. An unreadable folder is neither the
     // approved one nor another one: nothing runs and nothing is asked, and the approval stays.
-    const approved = this.approvedNow(row);
+    const approved = this.approvedNow(row, await this.limitOf(row));
     if (approved === undefined || approved.folder === undefined) return;
     const run = await this.deps.runner.run(approved, control.signal);
     if (control.signal.aborted) return;
@@ -196,9 +258,15 @@ export class WatchTimer {
     const verdicts = await this.deps.filters.ask({ spec: row.spec, stats: row.stats, observation: run.observation });
     // A stop that landed while a filter was asked: the check is not recorded.
     if (control.signal.aborted) return;
+    const nowMs = this.deps.clock.nowMs();
+    const tickMs = epochMs(tick);
+    const filed = await this.deps.wakes.read(row.task, row.generation, nowMs);
+    // A tick already reserved decides again from the reason said BEFORE it (a retried check is the same decision, never a repeat of itself).
+    const earlier = filed.ok ? filed.facts.entry.wakes.find(wake => wake.tick === tickMs) : undefined;
     const settled = settle({
       spec: row.spec,
       stats: row.stats,
+      reported: filed.ok ? (earlier !== undefined ? earlier.prev : filed.facts.entry.reported) : undefined,
       brokenReported: row.brokenReported,
       observation: run.observation,
       verdicts,
@@ -207,19 +275,70 @@ export class WatchTimer {
       format: pacificTime,
     });
     let unsent: { readonly sendId: string; readonly message: string } | undefined;
+    let reason = settled.reason;
+    let limited = false;
     if (settled.wake !== undefined) {
       // A stop that landed while the probe ran says nothing to the lead, and writes nothing.
       if (control.signal.aborted) return;
       const sendId = wakeSendId(row.task, tick);
       const message = wakeMessage(row.task, settled.wake);
-      if (!(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
+      // THE DOOR: reserved (with the reason said, in the same write) BEFORE it is sent. A crash in between counts one wake too many, never one too few.
+      const door = await this.deps.wakes.reserveWake({
+        task: row.task,
+        generation: row.generation,
+        nowMs,
+        tick: tickMs,
+        reported: settled.reported,
+        setReported: true,
+      });
+      if (door.kind === 'ok') {
+        // Asked again directly before the send: a stop or a new approval that landed while the file was written sends nothing. The stamp stays.
+        const standing = await this.standing(row);
+        // Cancellation is asked once more AFTER the last awaited check, with nothing awaited between it and the send.
+        if (standing === undefined || control.signal.aborted) return;
+        if (!(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
+      } else if (door.kind === 'limit' || door.kind === 'stopped') {
+        limited = true;
+        reason = `${reason} (not sent: the limit of wakes in 24 hours is used up, the watch stops)`.slice(0, 300);
+      } else reason = `${reason} (not sent: the wake count cannot be read or written)`.slice(0, 300);
+    } else if (filed.ok && filed.facts.entry.reported !== undefined && settled.reported === undefined) {
+      // A quiet check ends the run: the next hit is new. (A repeat leaves what was reported as it is.)
+      await this.deps.wakes.change(row.task, row.generation, nowMs, entry => {
+        const { reported: _said, ...rest } = entry;
+        return rest;
+      });
     }
     if (control.signal.aborted) return;
-    await this.deps.store.record(row.task, row, {
+    const recorded = await this.deps.store.record(row.task, row, {
       stats: settled.stats,
       brokenReported: settled.brokenReported,
       ...(unsent === undefined ? {} : { unsent }),
-      check: { tickAt: tick, at: run.observation.at, outcome: settled.outcome, reason: settled.reason },
+      check: { tickAt: tick, at: run.observation.at, outcome: settled.outcome, reason },
     });
+    if (limited && recorded === 'recorded') await this.stopForLimit({ ...row, stats: settled.stats });
+  }
+
+  /** Stops a watch whose limit mark is in the file: today's ordinary `stopped` state, the lead told nothing more (the board still is). */
+  private async stopForLimit(row: WatchRecord): Promise<void> {
+    const now = this.deps.clock.now();
+    const stopped = stopWatch(row.stats, now);
+    const facts = endFacts(row.spec, now, stopped);
+    const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now };
+    await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
+    this.deps.changed?.(row.task);
+  }
+
+  /** A fire that died between the limit mark and the stop leaves an active watch whose start is marked: finish the stop. An unreadable file finishes nothing and loses nothing. */
+  private async finishLimitStops(rows: readonly WatchRecord[]): Promise<ReadonlySet<string>> {
+    const listed = await this.deps.wakes.limitStopped();
+    const done = new Set<string>();
+    if (!listed.ok) return done;
+    const marked = new Map(listed.marks.map(mark => [mark.task, mark.generation]));
+    for (const row of rows)
+      if (marked.get(row.task) === row.generation && !this.#flying.has(row.task)) {
+        await this.stopForLimit(row);
+        done.add(row.task);
+      }
+    return done;
   }
 }

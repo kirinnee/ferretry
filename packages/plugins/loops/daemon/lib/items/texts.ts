@@ -63,7 +63,7 @@ export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | '
     ? `${task}: your watch is approved by the owner and runs now.`
     : how === 'withdrawn'
       ? `${task}: your watch is stopped (the owner rejected it, or it ended); nothing runs.`
-      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: only the owner gives it, by typing the approve command himself.`;
+      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: the owner gives it on the agenda or by typing the approve command.`;
 
 /** Who wrote the newest stage move or drop of the task: a person, a ferret by name, or the daemon. */
 export type MovedBy =
@@ -153,3 +153,28 @@ export const heldClosedMessages = (input: {
 /** Said to the owner when something answers an item through the generic path: the item stays, and what he typed is kept in the sentence. */
 export const refusedAnswerWords = (typed: string | undefined, sentTo: string | undefined): string =>
   `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons, or with the commands it names; nothing was approved or changed.`;
+
+export interface LimitItemFacts {
+  readonly task: string;
+  /** The wakes a day it used up. */
+  readonly limit: number;
+  readonly lead: string;
+}
+
+/** "F12: watch stopped, too many wakes": at most 50 signs, no command and nothing a ferret wrote. */
+export const limitItemTitle = (task: string): string => `${task}: watch stopped, too many wakes`;
+
+/** The first line: what happened and that nobody is woken more. */
+export const limitItemWhy = (facts: LimitItemFacts): string =>
+  `It used its ${String(facts.limit)} wakes in 24 hours. It is stopped and wakes nobody more.`;
+
+/**
+ * The details: what to type to read it and to start it again. Only what is true for every kind of watch: read it, then start it again
+ * with its own values; only a person starts it, and it is refused while its wakes of the last 24 hours still use the limit up.
+ */
+export const limitItemContext = (facts: LimitItemFacts): string =>
+  [
+    `Task: ${facts.task}. It woke \`${facts.lead}\`.`,
+    `Read it with \`${SHOWN_COMMANDS.watchShow(facts.task)}\`: it prints the probe, the interval, the rules and the ferret.`,
+    'To start it again, use the values it prints: start the watch again with the same probe, interval, rules and ferret. Add --max-wakes <number> to change the limit. Only you can start it again, and not before its wakes of the last 24 hours fall below the limit.',
+  ].join('\n');
