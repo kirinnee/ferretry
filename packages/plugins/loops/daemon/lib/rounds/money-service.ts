@@ -284,6 +284,14 @@ export class MoneyService implements RoundMoney {
           launchProofs.set(record.id, this.neverLaunched(record));
       }),
     );
+    // The call names, for the sentences that name a ferret to a person or a lead: the roster (when it is complete) and every record read.
+    const names = new Map<string, string>();
+    const named = (name: unknown): name is string => typeof name === 'string' && name.trim() !== '';
+    for (const each of roster ?? []) if (named(each.name)) names.set(each.id, each.name);
+    for (const [id, read] of reads) {
+      const { record } = await read;
+      if (record !== undefined && named(record.name)) names.set(id, record.name);
+    }
     const out: MoneyMember[] = [];
     for (const member of members) {
       if (member.closed) {
@@ -361,7 +369,10 @@ export class MoneyService implements RoundMoney {
         out.push({ ...running, live: member.detached === 0, endedAt: null });
       }
     }
-    return out;
+    return out.map(member => {
+      const name = names.get(member.id);
+      return name === undefined ? member : { ...member, name };
+    });
   }
 
   /**

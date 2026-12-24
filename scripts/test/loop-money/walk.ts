@@ -505,12 +505,23 @@ async function main() {
             `SELECT state FROM round_runs WHERE task = '${id}' AND generation = ${generation}`,
           )
         )[0]?.state;
-      // Every earlier builder's spend is read before another task starts: a start the money door cannot yet price is refused for good.
-      await priced(
-        (await w.sql<{ ferret: string }>("SELECT DISTINCT ferret FROM round_roles WHERE role = 'builder'")).map(
+      // EVERY member of the day has its spend read before another task starts (not only the builders: a helper or reviewer of an earlier step
+      // that Usage has not read yet makes the door say 'unknown, passes' and the one ask of the next step is refused: found in step 9).
+      {
+        const everyone = (await w.sql<{ ferret: string }>('SELECT DISTINCT ferret FROM round_money_members')).map(
           row => row.ferret,
-        ),
-      );
+        );
+        const began = Date.now();
+        let unread: string[] = everyone;
+        while (unread.length > 0 && Date.now() - began < 60_000) {
+          const reads = await usage().sessionSpend(everyone);
+          unread = everyone.filter(id => reads.get(id)?.status !== 'read');
+          if (unread.length > 0) await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        console.log(
+          `   Before step 9: ${everyone.length} members of the day, ${unread.length} still unread after ${Date.now() - began} ms (ferrets that never launched have no transcript to read).`,
+        );
+      }
       const held = await extraTask('Held Raise Witness', 1);
       const heldStart = await startExtra(held);
       const dayBefore = (await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay as number;
