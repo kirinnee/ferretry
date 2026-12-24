@@ -58,6 +58,23 @@ describe('the stopped-loop card of ask:loops', () => {
     }
   });
 
+  test('after New spec the card says who writes it: its owner, with the real command; a lead that only holds the task is not the writer', async () => {
+    const { client } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
+    const root = await draw(client);
+    await press(root, '[data-held-choice="new-spec"]');
+    const text = root.querySelector('[data-answered="new-spec"]')?.textContent ?? '';
+    expect(text).toContain('Its owner writes it');
+    expect(text).toContain('fy task supersede F12 --words "<what changed>"');
+    expect(text).not.toContain('the lead writes the new spec');
+  });
+
+  test('a parked task whose stop is over keeps the instruction, with no live buttons', async () => {
+    const { client } = fakeClient({ [TASK]: () => ({ task: heldTask(null, 'parked') }), [HOLD_ROUTE]: () => ({}) });
+    const root = await draw(client);
+    expect(root.querySelector('[data-new-spec]')?.textContent).toContain('fy task supersede F12');
+    expect(root.querySelector('[data-held-choice]')).toBeNull();
+  });
+
   test('sends no words key when the field is empty', async () => {
     const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
     const root = await draw(client);

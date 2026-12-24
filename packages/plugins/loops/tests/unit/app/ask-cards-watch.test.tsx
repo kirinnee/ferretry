@@ -15,8 +15,8 @@ const WATCH = 'GET /v1/watches/:task';
 const APPROVE = 'POST /v1/watches/:task/approve';
 const STOP = 'POST /v1/watches/:task/stop';
 
-const draw = async (client: ReturnType<typeof fakeClient>['client'], digest = DIGEST) => {
-  const Card = loopsAskRenderer(client);
+const draw = async (client: ReturnType<typeof fakeClient>['client'], digest = DIGEST, on = true) => {
+  const Card = loopsAskRenderer(client, { watchApprovalOn: on });
   mounted = await mount(<Card value={{ raiseKey: watchAskKey('F12', digest), subject: 'A watch waits', ask: 'A5' }} />);
   await flush();
   return mounted.container;
@@ -45,6 +45,18 @@ describe('the watch card of ask:loops', () => {
       expect(text).toContain(part);
     expect(root.querySelector('[data-ask-approve]')).not.toBeNull();
     expect(root.querySelector('[data-ask-reject]')).not.toBeNull();
+  });
+
+  test('with the agenda approval switched OFF (the default) the card shows what runs and the command, and offers no Approve and no Reject', async () => {
+    const { client, sent } = fakeClient({ [WATCH]: () => watchRow() });
+    const root = await draw(client, DIGEST, false);
+    expect(root.querySelector('[data-ask-approve]')).toBeNull();
+    expect(root.querySelector('[data-ask-reject]')).toBeNull();
+    const off = root.querySelector('[data-approval-off]')?.textContent ?? '';
+    expect(off).toContain('switched off for now');
+    expect(off).toContain(`fy watch approve F12 --digest ${DIGEST}`);
+    expect(sent(APPROVE).length + sent(STOP).length).toBe(0);
+    expect(root.querySelector('[data-watch-target]')?.textContent).toBe('./check-oak.sh --quiet');
   });
 
   test('makes hidden characters visible as escapes and never shows the raw character', async () => {

@@ -489,6 +489,31 @@ describe('Loops’ cards on the page', () => {
     expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
   });
 
+  it('with the renderer hidden or missing, the stored words and commands stay on the page, and the generic buttons cannot answer', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = loopsAsk({
+      raiseKey: 'loops.watch:F12:' + 'a'.repeat(64),
+      why: 'A ferret asks to run a check on this machine. Nothing runs until you approve it.',
+      context: 'Use the buttons on the item.\nWithout them, type `fy watch approve F12 --digest abc`',
+    });
+    const table = tableOf(world);
+    // a shell where nobody owns `ask:loops`
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner([], 'vault', 'ask:input')}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    const fallback = mounted.container.querySelector('[data-ask-fallback="loops"]');
+    expect(fallback?.textContent).toContain('Nothing runs until you approve it.');
+    expect(fallback?.textContent).toContain('fy watch approve F12 --digest abc');
+    const buttons = [...mounted.container.querySelectorAll('button')].map(b => b.textContent);
+    expect(buttons).not.toContain('Approve');
+    expect(buttons).not.toContain('Reject');
+  });
+
   it('draws no live card on a CLOSED item: a closed approval is a record', async () => {
     const { root } = await drawLoops(loopsAsk({ state: 'answered' }));
     expect(root.querySelector('[data-probe-input-form]')).toBeNull();
