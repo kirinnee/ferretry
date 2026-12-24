@@ -1967,3 +1967,32 @@ it):
 
 One release removes the older names that remain and switches the rows still sent the old way (push kind, tag and link, the
 handover count). It ships only when no app or CLI you run still reads them.
+
+## The owner's rules a ferret keeps
+
+A **rule** is a standing instruction the owner gave in a message ("stop asking me before small fixes"): one plain sentence, 240
+characters at most, no line break and no hidden character. It is NOT a work order and NOT a question; those live on tasks, topics
+and items and are not kept twice. A ferret writes it down so that it is read again after a compaction.
+
+- **Store:** one small file per ferret, `state/asks/rules/<ferret>.json` (format 1, `0600`, atomic). 20 in force at most; of the ended ones the
+  newest 100 stay; `R1`, `R2` … are never used twice. A damaged file reads as no rules, is said so, and is never written over.
+- **Verbs** (the ferret's own rules, decided by its credential): `fy agenda rule add "<words>"`, `fy agenda rule replace R2 "<words>"`,
+  `fy agenda rule drop R2`, `fy agenda rules [--all]`. (`fy rules` is about sign-ins and is not this.) The same words again (spaces and
+  capitals ignored) make nothing new. `add` answers with every rule in force, so the ferret compares at that moment: same subject =
+  `replace`; unclear = ask on the agenda.
+- **Routes:** `GET|POST /v1/ferrets/:ferretId/agenda-rules` (add, replace, drop as one action body, applied once per request id). A ferret
+  reads and changes its own; the owner reads any ferret's, removes and changes; another ferret is refused; the owner adds nothing.
+- **Truth, not permission.** A rule gives no permission: no gate, approval, grant, spend limit or automatic start reads it. Every rule carries
+  `writtenBy` (`ferret` | `owner`) and `source` (`owner-message` | `ferret-note`), both set by the daemon, never by the body. `owner-message`
+  means the words stand whole, in a row (3 words or more, case, spaces, quote marks and edge punctuation folded, no `...`, no join of two
+  messages) in a message the owner sent that ferret (Conversation's `ask.owner-words:ferret`, read late and strict); a port that is missing
+  or fails confirms nothing. A ferret may not replace or drop a rule the owner set.
+- **After a compaction** `fy agenda all` prints the rules first, never cut by the 8 KB limit: "A rule never replaces an approval…", then
+  "Rules you wrote down from the owner's words…" (confirmed or owner-set), then "Your own notes, NOT confirmed by the owner…".
+- **Who is told:** the owner removes or changes a rule: the ferret is told at once, in the daemon's own quoted words (held until it
+  comes back, once). A ferret adds, replaces or drops: the owner gets one quiet notice per change with the words, never bundled.
+  A notice that fails never undoes or blocks the change.
+- **Declared gaps:** Conversation's port gives words only, no message time, so a ferret cannot replace an owner-set rule even with a newer
+  message; no code in this base creates a handover or fork edge for a ferret, and a move keeps the ferret id, so the rules follow the
+  id; no hook removes the file when a ferret is purged (the file is small and `0600`); a program on this computer that holds the owner's token
+  can write as `owner`, as it can on every page today; the secret check and "Remove, and forget the words" are not built.

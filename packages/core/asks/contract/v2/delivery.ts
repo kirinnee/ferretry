@@ -50,3 +50,23 @@ export const AskDeliveries = defineHook('ask.delivery', {
   takers: ['conversation'],
   value: z.custom<AskDelivery>(),
 });
+
+/**
+ * What the owner said to a ferret, read by the rules a ferret writes down (`contract/rules.ts`): a rule is "from the owner's own
+ * words" only when its words stand in a message the owner really sent that ferret. Conversation provides it under
+ * `ask.owner-words:ferret` (its queue, send ledger and turn documents); unprovided, or when the read fails, a rule is NOT confirmed.
+ * It throws when what the owner said cannot be read (a failed read is never "the owner said nothing").
+ */
+export interface OwnerWordsRead {
+  said(ferret: string): Promise<readonly string[]>;
+}
+
+/** The one key `ask.owner-words` is provided under. */
+export const OWNER_WORDS_KEY = 'ferret' as const;
+
+export const OwnerWordsReads = defineHook('ask.owner-words', {
+  mode: 'provide',
+  key: z.literal(OWNER_WORDS_KEY),
+  takers: ['conversation'],
+  value: z.custom<OwnerWordsRead>(),
+});

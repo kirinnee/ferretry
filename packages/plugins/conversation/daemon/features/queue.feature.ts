@@ -195,6 +195,16 @@ export default {
         };
         return {
           'ask.delivery:ferret': askDeliveryOf(api),
+          // What the owner said to a ferret, for the rules a ferret writes down: strict, so a read that fails throws and nothing is confirmed.
+          'ask.owner-words:ferret': {
+            said: async (ferret: string): Promise<readonly string[]> => {
+              const id = tryParseSessionId(ferret);
+              if (id === undefined) throw new Error(`${ferret} is not a ferret id`);
+              const read = await api.ownerWords(id, { strict: true });
+              if (read.ok) return read.value.words;
+              throw new Error(read.error.message);
+            },
+          },
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
           'mailbox.host:ferret': mailboxHost,
           'sitrep.lines': () => [{ id: 'conversation', item: sitrep }],

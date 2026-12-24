@@ -20,6 +20,8 @@ import {
   AskArchivedV2,
   AsksChangedV2,
   AsksDbFile,
+  OWNER_WORDS_KEY,
+  OwnerWordsReads,
   TopicActivity,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
@@ -28,6 +30,8 @@ import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
+import { RulesService } from './lib/rules/service.ts';
+import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
@@ -214,6 +218,38 @@ export default implementDaemon(manifest, {
           context.subFerrets,
         ),
         ...requestRoutes(requests),
+        ...ruleRoutes(
+          new RulesService({
+            state: kernel.state,
+            now,
+            warn,
+            // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
+            holdsSecret: async (words: string) =>
+              await kernel.redaction.read(async scope => scope.text(words) !== words),
+            // Read late, so Conversation turned on or off later is followed; unprovided, no rule is confirmed.
+            ownerSaid: () => {
+              const found = hooks.provider(OwnerWordsReads, OWNER_WORDS_KEY);
+              return found === 'unavailable' ? undefined : async (ferret: string) => await found.said(ferret);
+            },
+            notices: {
+              toFerret: async (ferret, text, sendId) => void (await v2.tell('asks', ferret, text, sendId)),
+              toOwner: async notice =>
+                void (await v2.raise(
+                  'asks',
+                  {
+                    kind: 'notice',
+                    title: notice.title,
+                    why: notice.body,
+                    howToResolve: 'Read it in the agenda; opening it clears it.',
+                    urgency: 1,
+                    about: { kind: 'ferret', ref: notice.ferret },
+                    raisedBy: 'daemon',
+                  },
+                  { requestId: `rule-notice:${notice.key}` },
+                )),
+            },
+          }),
+        ),
       },
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
