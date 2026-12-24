@@ -449,6 +449,63 @@ jobs:
             run 'brew list --cask --versions | grep -i ferretry; fy --version'
             check "page: still 4.297.4" v_is 4.297.4
           }
+           reset_home() {
+            PATH="$1:$PATH" run 'fy daemon uninstall'
+            for pid in $(pgrep -x fyd; pgrep -x fyd-browser-worker); do kill -TERM "${pid}" 2>/dev/null || true; done
+            sleep 2
+            [ -e "$HOME/.ferretry" ] && mv "$HOME/.ferretry" "$HOME/.ferretry-before-$2"
+            ls -ld "$HOME/.ferretry" 2>&1 | head -1
+          }
+          case_tm() {
+            unset HOMEBREW_NO_AUTO_UPDATE
+            say "A: version 4: brew install tmux FIRST, then the two lines out of the live page, fy setup --yes (fresh home)"
+            run 'command -v tmux; echo "tmux on PATH: $(command -v tmux || echo none)"'
+            run 'brew install tmux'
+            run 'tmux -V'
+            run 'curl -fsSL https://ferretry.pages.dev/get-started/ -o "$HOME/gs.html"'
+            sed -E 's/<[^>]+>/\n/g; s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&#x27;|&#39;/'"'"'/g; s/&quot;/"/g' "$HOME/gs.html" | sed -E 's/^[[:space:]]+//' >"$HOME/gs.txt"
+            TAPLINE="$(grep -m1 -E '^brew tap ' "$HOME/gs.txt")"
+            INSTALLLINE="$(grep -m1 -E '^brew install ' "$HOME/gs.txt")"
+            echo "LINES TAKEN FROM THE PAGE:"; echo "  1: ${TAPLINE}"; echo "  2: ${INSTALLLINE}"
+            run "${TAPLINE}"
+            run "${INSTALLLINE}"
+            check "A: install line exit 0" test "${LAST_RC}" = 0
+            run 'fy --version'
+            check "A: fy says 4.297.4" v_is 4.297.4
+            run 'fy setup --yes 2>&1 | tail -30'
+            echo "A: fy setup --yes took ${LAST_SECS} s"
+            sleep 3
+            snap "A: after fy setup --yes (tmux installed)"
+            check "A: the daemon serves" up_now
+            [ -n "$(pids)" ] || diag
+            say "clean between A and B (fy daemon uninstall, folder moved, cask removed)"
+            reset_home /opt/homebrew/bin A
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry'
+            say "B: 5.0.0 as the 5.0 page says it (full name, ferretry@5 from the local tap copy), on a Mac WITHOUT tmux on PATH"
+            run 'brew unlink tmux'
+            run 'echo "tmux on PATH: $(command -v tmux || echo none)"; ls -l /usr/bin/tmux /usr/local/bin/tmux 2>&1 | head -3'
+            check "B: no tmux on PATH" bash -c '! command -v tmux'
+            localtap "ferretry@5:${WALK}/casks/ferretry@5.rb"
+            run 'brew install --cask kirinnee/ferretry/ferretry@5'
+            check "B: install exit 0" test "${LAST_RC}" = 0
+            run 'fy --version'
+            run 'fy setup --yes 2>&1 | tail -30'
+            echo "B: fy setup --yes took ${LAST_SECS} s"
+            sleep 3
+            snap "B: 5.0.0 without tmux"
+            run 'fy daemon status'
+            run 'fy doctor 2>&1 | head -60'
+            run 'fy start "say hello" 2>&1 | head -30'
+            run 'tail -20 "$HOME/.ferretry/logs/fyd.log"'
+            run 'fyd --check 2>&1 | head -40'
+            if ! up_now; then diag; fi
+            say "B2: the same 5.0.0 with tmux back on PATH (for the difference)"
+            run 'brew link tmux'
+            run 'fy daemon restart 2>&1 | tail -10'
+            sleep 5
+            run 'fy daemon status'
+            run 'fy doctor 2>&1 | head -40'
+          }
            case_a() {
             install4
             local p0
@@ -709,13 +766,13 @@ jobs:
   mac:
     name: Homebrew case ${{ matrix.case }}
     needs: build
-    timeout-minutes: 45
+    timeout-minutes: 60
     runs-on: macos-15
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        case: [page]
+        case: [tm]
     permissions:
       contents: read
     steps:
@@ -740,7 +797,7 @@ jobs:
     name: Linux ARM ${{ matrix.case }}
     if: ${{ false }}
     needs: build
-    timeout-minutes: 45
+    timeout-minutes: 60
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
