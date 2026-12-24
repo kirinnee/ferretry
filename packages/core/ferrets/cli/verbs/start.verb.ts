@@ -15,8 +15,8 @@ import { BINARY, defineVerbs, type VerbContext } from './context.ts';
 
 /**
  * The flags of `fy new` that are not Ferrets' start: a start's idempotency key and attachments are `fy start`'s alone.
- * The model routing (`--model`, `--effort`, `--auto`), `--task`, `--name <title>` and `--allow-scratch` are sent with
- * the start.
+ * The model routing (`--model`, `--effort`), `--task`, `--name <title>` and `--allow-scratch` are sent with
+ * the start. `--auto` is refused before anything is sent (nothing chooses a model yet).
  */
 const NEW_FLAGS_ELSEWHERE = ['request-id', 'file', 'f'];
 

@@ -262,8 +262,8 @@ prompt: |
 - **A model is named** by its id or its catalog label, ignoring case — `claude-opus-5-6`, `Claude Opus 5.6` —
   exactly as the editor highlights it (`packages/protocol/src/lib/pack-mentions.ts` is the one recogniser both
   use), so the highlighter and the router never disagree about which word named which model. An **effort**
-  written right after a name — `claude-opus-5-6 at max`, `@max`, `(max)` — is that model's effort for
-  `--auto`, when it is one of the model's own.
+  written right after a name — `claude-opus-5-6 at max`, `@max`, `(max)` — is that model's effort, when it is one of the model's own: `fy recommend` prints it in the start command; `--auto` uses it only once it is wired in.
+  (The editor marks an unknown or unavailable model; `--auto` uses neither yet.)
 - **No `prompt`: the default.** A machine that never wrote one gets one rendered from the catalogs in effect:
   the strongest tier at its highest effort for planning, review and the hardest code (with another family's
   strongest for a second opinion), the balanced tier for everyday coding, the fast tier at its lowest effort
@@ -271,7 +271,7 @@ prompt: |
   OpenAI, Z.ai, DeepSeek, Kimi, MiniMax, Qwen, Ollama, then the rest. It moves with the catalogs without a
   release.
 - **A model the prompt names that nothing here runs is kept**, never removed: a prompt is portable between
-  machines. `--auto` skips it; the editor shows it muted, and an unknown model-like word red.
+  machines. The editor shows it muted, and an unknown model-like word red.
 - **Where it came from.** `suggested: {by, via, at, acceptedAt, mode?}` records the model that rewrote an accepted
   clean-up, or wrote one (`mode: generate`); `fy recommend` and the settings page say so. Saving the prompt by hand drops it — the text is the
   owner's own words again.
@@ -366,7 +366,7 @@ fy new --runtime claude-auto-work --model claude-opus-5-6 --effort high --name "
    routing prompt **names, in the order it names them** (each at the effort written after it, unless
    `--effort` says otherwise), then the ready model with the most headroom it does not name — or **Jev's**
    order when Jev decides — none of this is wired into `--auto` yet, which refuses.)
-3. **Probe — always, in both modes.** Each candidate in turn is asked to "Reply with exactly: OK" — a real round
+3. **Planned, not built yet (PENDING.md) — Probe, always, in both modes.** Each candidate in turn is asked to "Reply with exactly: OK" — a real round
    trip to the model, not a check that a CLI exists — through its
    own wrapper — resolved exactly as the start resolves it, the published absolute launcher in
    `$FY_HOME/fleet/bin` and never a name looked up on `PATH`, with the same login environment — in its CLI's one-shot mode (`claude -p` with the start's own `--model` and `--effort`, `codex exec` at `low`
@@ -374,7 +374,7 @@ fy new --runtime claude-auto-work --model claude-opus-5-6 --effort high --name "
    `probe.timeoutSeconds` (45 s). A probe spends a token or two, and only when a ferret asked for a start —
    never on a timer. A **pass** is kept per runtime, model and effort for `probe.cacheSeconds` (180 s) and probes
    already running are shared, so twenty sub-ferrets started at once probe once; a failure is not kept, so the
-   next start asks again. A failed probe refuses that candidate and the next is tried; nothing is launched for
+   next start asks again. A failed probe will refuse that candidate and the next will be tried (there is no retry with the next model today); nothing is launched for
    it. The CLI's own words say which failure it was — `out_of_quota`, `not_logged_in` or `model_unavailable` —
    and anything else is `probe_failed`; the words themselves are never repeated. The start line shows the
    check: `started claude-work (probe OK 640 ms)`, `(probe OK, cached)`, `refused … (probe failed 3436 ms)`.
