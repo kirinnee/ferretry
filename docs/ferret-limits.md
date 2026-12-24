@@ -377,7 +377,7 @@ line. Terminals already open keep what they have.
 **Behind a start file that rebuilds `PATH`.** A terminal or job an agent opens is a login shell, and a profile that builds `PATH`
 from nothing (Debian's `/etc/profile` does) would put the real tools first again. So these also carry the two functions bash reads
 from its environment, `BASH_FUNC_pkill%%` and `BASH_FUNC_killall%%`: a function is found before any `PATH`, so a `bash -c`, a script
-or a nested shell below the login shell still takes ours. One function in Ferrets writes the text (a folder with a space or a quote
+or a nested bash below the login shell still takes ours (a bash script, not a `#!/bin/sh` one). One function in Ferrets writes the text (a folder with a space or a quote
 is quoted), and the open never fails because of it. A terminal gets them through `tmux new-session -e`; a job's wrapper runs under
 `/bin/sh`, which can be `dash` and drops such names from its environment, so the job gets them as two words and its login shell is
 started through `env`. Nothing of this is set for a person's own terminal or job, in the daemon's
@@ -421,7 +421,8 @@ signal. A program in the ferret's own `tmux new -d` may sit outside the slice an
 `command pkill`, `env pkill`) takes the real one, because a shell function is not inherited; the same after `direnv` or
 `nix develop`. Codex: the pane's `PATH` carries ours only where the launch pins it; elsewhere a person's own shell file that
 rebuilds `PATH` wins. For the terminals and jobs a ferret opens, the functions above hold with bash behind a profile that rebuilds
-`PATH`. **Still open, and said so:** zsh as the login shell on Debian (zsh ignores the variable and its start file rebuilds `PATH`); `sh -c` and a
+`PATH`. **Still open, and said so:** a program that looks on `PATH`, or starts `pkill` itself, behind a rebuilt `PATH`, in bash too
+(`command pkill`, `env pkill`, `xargs`, `timeout`: a function is not seen by them); zsh as the login shell on Debian (zsh ignores the variable and its start file rebuilds `PATH`); `sh -c` and a
 script with `#!/bin/sh` behind a rebuilt `PATH` (dash does not read the variable); a new shell below Claude (`bash -c`, a script)
 when another `procps` stands first (a function is not inherited by a new shell, and the ferret's own pane cannot carry the variable
 through its `/bin/sh`); Codex when a person's start file puts another folder with a `pkill` first; a person's own function or alias

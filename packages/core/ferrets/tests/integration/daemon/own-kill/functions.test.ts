@@ -14,7 +14,8 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-test.skipIf(Bun.which('bash') === null)(
+// Linux's bash spells the exported-function variable `BASH_FUNC_name%%`; Apple's bash 3.2 may not, so this is Linux's check.
+test.skipIf(Bun.which('bash') === null || process.platform !== 'linux')(
   'bash takes ours, also from a bash below and a script, for a folder with a space and a quote',
   () => {
     const ours = join(root, `our folder's own`);
