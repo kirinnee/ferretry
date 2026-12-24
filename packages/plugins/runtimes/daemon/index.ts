@@ -31,6 +31,7 @@ import {
   RuntimesChanged,
   RuntimesDefaultChanged,
   RuntimesLaunchFailed,
+  type InstructionsFile,
   type ModelSetFile,
   type ProfileFile,
   type RuntimeFile,
@@ -54,6 +55,7 @@ import {
   hostClaudeAccountText,
   hostMcpSource,
   launchFactsSource,
+  FIRST_MOMENT_JOB,
   MANIFEST_REPAIR_JOB,
   manifestUnreadableProbe,
   RepairOwner,
@@ -61,6 +63,8 @@ import {
 } from './host-assembly.ts';
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
+import { ownRuleParts } from './lib/own-rules.ts';
+import { profileInstructionParts } from './lib/profile-instructions.ts';
 import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { presetElsewhere, readsAnotherCatalog } from './lib/launch-model.ts';
 import { modelCatalogSourcesOf } from './adapters/model-sources.ts';
@@ -80,6 +84,7 @@ import { createRuntimesApi } from './lib/service/runtimes-api.ts';
 import { loginsModelCatalogs } from './adapters/model-sources.ts';
 import { statePins } from './adapters/starter-pins.ts';
 import { withDerived } from './lib/account/derived-runtimes.ts';
+import { FIRST_MOMENT_MS } from './lib/models/last-row.ts';
 import { starterModelsOf } from './lib/models/catalog.ts';
 import { RuntimeEnd } from './lib/service/runtime-end.ts';
 import type { FleetSetupService } from './lib/service/setup-service.ts';
@@ -92,6 +97,7 @@ import { GenericRuntimes } from './lib/generic-runtime.ts';
 const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>;
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
+const instructionItems = INSTRUCTION_ITEMS as unknown as ConfigCollectionDef<InstructionsFile>;
 const runtimesFile = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
 
 /** What the routes and the port stand on. */
@@ -168,6 +174,8 @@ export interface RuntimesAssembly {
   readonly manifestUnreadable?: () => Promise<boolean>;
   /** Who owns the manifest repair across its running and backoff states; readers ask through it (see {@link RepairOwner}). */
   readonly repair?: RepairOwner;
+  /** From now on a publish keeps no model of the last rows (`lib/models/last-row.ts`). Absent: it never does. */
+  readonly endFirstMoment?: () => void;
 }
 
 export type RuntimesAssembler = (
@@ -280,12 +288,13 @@ export const hostAssembly: RuntimesAssembler = ctx => {
   // it, and every read of the published fleet (the ended-runtime seams, the manifest the republish compares) waits (S67).
   const publication = new FleetPublication();
   const repair = new RepairOwner();
+  let firstMoment = true;
   // `build` touches nothing (it is also run against an inert kernel to compare it with the manifest): the fleet folder
   // is opened and its paths spelled on the first use of a service, never while the half is built.
   let said = false;
   const assembled = once(() => {
     try {
-      return { ...fileAssembly(ctx, publication), ended: endedSeams(ctx.kernel, publication) };
+      return { ...fileAssembly(ctx, publication, () => firstMoment), ended: endedSeams(ctx.kernel, publication) };
     } catch (error) {
       // The build no longer fails when the fleet folder cannot be opened, so say so here, once, and in `fy doctor`.
       if (!said) {
@@ -333,6 +342,9 @@ export const hostAssembly: RuntimesAssembler = ctx => {
     checkEnvironment: checkEnvironmentSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
     manifestUnreadable: manifestUnreadableProbe(ctx.kernel, publication),
     repair,
+    endFirstMoment: () => {
+      firstMoment = false;
+    },
     probe: () => {
       assembled();
     },
@@ -564,6 +576,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       };
       for (const def of [RUNTIME_ITEMS, PROFILE_ITEMS, MODEL_SET_ITEMS, RUNTIMES_CONFIG, INSTRUCTION_ITEMS])
         config.watch(def, fromFiles.soon);
+      // Ends with the publish after start, however that ended, or with the first moment when that publish never does.
+      const published = Promise.withResolvers<void>();
       // A manifest the previous version wrote in a shape this one does not read is derived data: rebuilt (the apply keeps
       // the old file aside and says so), never left to refuse every start. It runs once after start AND whenever a launch
       // reader meets the damage later (it asks through the runner's single-flight kick; a healthy manifest never publishes).
@@ -575,24 +589,38 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           // ONE owner across running and backoff: held from here until the manifest reads (a failure THROWS and stays
           // held, so the runner's retry is the only thing that runs the repair again while it is unreadable).
           assembly.repair?.begin();
-          if (!(await assembly.manifestUnreadable?.())) {
-            assembly.repair?.release();
-            // A manifest that reads is still published from the files an owner wrote by hand (v4 published after the
-            // first load): a machine whose files were edited, or converted, has homes the moment it starts.
-            await fromFiles.now();
-            return;
+          try {
+            if (!(await assembly.manifestUnreadable?.())) {
+              assembly.repair?.release();
+              // A manifest that reads is still published from the files an owner wrote by hand (v4 published after the
+              // first load): a machine whose files were edited, or converted, has homes the moment it starts.
+              await fromFiles.now();
+              return;
+            }
+            const failure = await assembly.catalog.republish?.({ rebuild: true }).then(
+              () => undefined,
+              (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            );
+            if (!(await assembly.manifestUnreadable?.())) {
+              assembly.repair?.release();
+              return;
+            }
+            const message = `the fleet manifest could not be read and could not be rebuilt yet: ${failure ?? 'the configuration could not be published'}`;
+            ctx.kernel.log.warn(message);
+            throw new Error(message);
+          } finally {
+            published.resolve();
           }
-          const failure = await assembly.catalog.republish?.({ rebuild: true }).then(
-            () => undefined,
-            (error: unknown) => (error instanceof Error ? error.message : String(error)),
-          );
-          if (!(await assembly.manifestUnreadable?.())) {
-            assembly.repair?.release();
-            return;
-          }
-          const message = `the fleet manifest could not be read and could not be rebuilt yet: ${failure ?? 'the configuration could not be published'}`;
-          ctx.kernel.log.warn(message);
-          throw new Error(message);
+        },
+      });
+      // Until now a publish kept the models of the last rows where only a built-in catalog was known (`last-row.ts`).
+      ctx.kernel.jobs.add({
+        id: FIRST_MOMENT_JOB,
+        schedule: { onceAfterStart: true, delay: milliseconds(FIRST_MOMENT_MS) },
+        run: async () => {
+          assembly.endFirstMoment?.();
+          published.resolve();
+          await fromFiles.now();
         },
       });
       // A republish that cannot run (the model is not readable yet) is said once and never fails the event.
@@ -696,6 +724,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         }),
         organizationType,
         lastModel: async ferret => (await ctx.needs.ferrets.launchFacts(ferret))?.model,
+        warn: message => ctx.kernel.log.warn(message),
         unpublished: {
           needsItsModels: async (login, kind) => {
             const view = await ctx.needs.logins.get(login as LoginId);
@@ -759,7 +788,34 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         // Logins asks which runtimes use a login before it removes one (`logins.used-by`).
         hooks: {
           // The login's compaction trigger, from the facts `start.decide` read (never its environment: docs/secrets.md).
-          'launch.parts': () => [{ id: 'runtimes-compact-at', item: launchGate.parts }],
+          'launch.parts': () => [
+            { id: 'runtimes-compact-at', item: launchGate.parts },
+            // Ferretry's own rules (tools, settings files, browser, hypermedia, Pack, a helper's reporting): before every plugin's own words (the default is 50) and the person's last.
+            {
+              id: 'runtimes-own-rules',
+              order: 20,
+              item: ownRuleParts(ctx.kernel.identity.binaries.client, {
+                warn: message => ctx.kernel.log.warn(message),
+                after: (ms, fn) => ctx.kernel.clock.after(milliseconds(ms), fn),
+              }),
+            },
+            // The person's own rules: the instruction items the launching runtime's profile names, read at every launch.
+            {
+              id: 'runtimes-profile-instructions',
+              // Last of every launch's parts (the default is 50): the person's words come after Ferretry's and every plugin's.
+              order: 90,
+              item: profileInstructionParts({
+                layers: async runtime => await layers.layers(runtime),
+                // A ferret recorded under a runtime's former name still gets its profile (the launch gate does the same).
+                currentName: async runtime => {
+                  const resolved = await api.resolve(runtime as RuntimeId).catch(() => undefined);
+                  return resolved?.ok === true ? resolved.runtime.id : undefined;
+                },
+                items: () => config.collection(instructionItems),
+                warn: sentence => ctx.kernel.log.warn(sentence),
+              }),
+            },
+          ],
           'logins.used-by:runtimes': loginUsers(
             () => config.collection(runtimeItems),
             async change => {
@@ -773,6 +829,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           // Whether an automatic resume may spend (W2-a): the switch, then the ferret's runtime, each a no when in doubt.
           'auto-resume.decide': autoResumeAnswer({
             switchOn: autoResumeOn,
+            // It has one try, so it starts on what this start of the daemon published, never on the last run's rows.
+            published: async () => await published.promise,
             resolve: async id => await api.resolve(id),
           }),
           // A start that names a runtime spends that runtime's login: its harness and login, or why it cannot start now.
@@ -829,6 +887,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             fromFiles.soon();
             await expiry.rearm();
           },
+          // Other model catalogs: the rows and wrappers follow (docs/model-catalog.md); the same rows are left as they are.
+          'logins.models-changed': fromFiles.soon,
           // A login its budget starts or stops holding: the fleet is published again so its wrappers follow (docs/budgets.md).
           'usage.login-paused': async () => await republishForBudget(),
           'usage.login-resumed': async () => await republishForBudget(),

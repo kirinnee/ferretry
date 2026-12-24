@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { render, run, runAsync } from '@ferretry/app/testing';
 import { createElement } from 'react';
 import { CARRIER_RTT_POLL_MS, type CarrierRttClock, useCarrierRtt } from '../../../app/lib/use-carrier-rtt.ts';
-import { type ConnectionChoice } from '../../../app/lib/connection.ts';
+import type { ConnectionChoice } from '../../../app/lib/connection.ts';
 
 const WEBRTC: ConnectionChoice = {
   ok: true,

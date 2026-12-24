@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import { APP_EVAL_REFUSAL, PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
+import { DOCUMENT_REPLACED_REFUSAL } from '../../../daemon/pages/pairing-screen-guard.ts';
 import should from 'should';
 import type { BrowserTools } from '../../../daemon/tools/service.ts';
 import type { ToolCaller } from '../../../daemon/tools/types.ts';
@@ -629,5 +630,113 @@ describe('P2: evidence the browser did not give is refused', () => {
 
     should(answer).be.undefined();
     should(error?.message).equal(PAIRING_SCREEN_REFUSAL);
+  });
+});
+
+describe('a document that came and went between the two looks (a code of ANOTHER machine is not in the daemon’s own record)', () => {
+  /** A docs page whose frame is swapped to the app and back during the act: every look says "docs page", no code of ours is live. */
+  async function swappedWorld(documents: number, trigger: (acted: string) => boolean) {
+    const world = await pairingWorld();
+    const docs = await world.browser.openPage('s1', 'docs', {
+      openedBy: { by: 'agent', sessionId: 's1' },
+      url: 'https://docs.example.test/',
+    });
+    world.tabs.whileActing = acted => {
+      if (!trigger(acted)) return;
+      const nav = cleanNavigation('https://docs.example.test/', 0);
+      world.tabs.navigation.set(docs.id, {
+        ...nav,
+        seq: 4,
+        origins: [...nav.origins, { origin: APP_ORIGIN, firstAt: world.clock.at, lastSeq: 3 }],
+        frames: ['https://docs.example.test'],
+        documents,
+      });
+    };
+    return world;
+  }
+  const hands = (acted: string): boolean => CONTENT_CALLS.test(acted);
+  const CALLS: readonly BrowserToolCall[] = [
+    { tool: 'browser.read', name: 'docs' },
+    { tool: 'browser.read', name: 'docs', mode: 'snapshot' },
+    { tool: 'browser.screenshot', name: 'docs' },
+    { tool: 'browser.highlight', name: 'docs', selector: '#code' },
+    { tool: 'browser.pdf', name: 'docs' },
+    { tool: 'browser.eval', name: 'docs', function: '() => document.body.innerText' },
+    { tool: 'browser.console', name: 'docs' },
+    { tool: 'browser.network', name: 'docs', action: 'list' },
+    { tool: 'browser.wait_for', name: 'docs', text: 'never there', timeoutMs: 200 },
+  ];
+
+  it('should refuse every call that hands content back when documents were replaced and the app was in the group in between, with no code live', async () => {
+    for (const call of CALLS) {
+      // Arrange — documents 1 → 3: two real documents came and went
+      const { tools } = await swappedWorld(3, hands);
+
+      // Act
+      const { answer, error } = await attempt(tools, call);
+
+      // Assert — with its OWN sentence: no code is live, and a ferret told of a pairing code would stop and ask the owner for nothing
+      should(`${call.tool}: ${answer === undefined ? 'refused' : 'answered'}`).equal(`${call.tool}: refused`);
+      should(error?.message).equal(DOCUMENT_REPLACED_REFUSAL);
+      should(error?.message).not.equal(PAIRING_SCREEN_REFUSAL);
+    }
+  });
+
+  it('should answer the very next read of the page an ordinary redirect brought in', async () => {
+    // Arrange — one call is discarded for the replaced document; nothing moves after it
+    let once = true;
+    const { tools } = await swappedWorld(3, acted => {
+      if (!once || !hands(acted)) return false;
+      once = false;
+      return true;
+    });
+
+    // Act
+    const first = await attempt(tools, { tool: 'browser.read', name: 'docs' });
+    const next = await tools.call(agent, { tool: 'browser.read', name: 'docs' });
+
+    // Assert
+    should(first.error?.message).equal(DOCUMENT_REPLACED_REFUSAL);
+    should(next.output).equal('hello');
+  });
+
+  it('should answer the same movement when no document was replaced (a pushState or a hash change alone)', async () => {
+    const { tools } = await swappedWorld(1, hands);
+
+    const read = await tools.call(agent, { tool: 'browser.read', name: 'docs' });
+
+    should(read.output).equal('hello');
+  });
+
+  it('should answer a click, which hands no content back, although documents were replaced in the group', async () => {
+    const { tools } = await swappedWorld(3, acted => acted === 'click');
+
+    const { answer, error } = await attempt(tools, { tool: 'browser.click', name: 'docs', selector: '#go' });
+
+    should(error).be.undefined();
+    should(answer).not.be.undefined();
+  });
+
+  it('should answer when documents were replaced and the app was never in the group (pages that load frames all the time)', async () => {
+    const world = await pairingWorld();
+    const docs = await world.browser.openPage('s1', 'docs', {
+      openedBy: { by: 'agent', sessionId: 's1' },
+      url: 'https://docs.example.test/',
+    });
+    world.tabs.whileActing = acted => {
+      if (!hands(acted)) return;
+      const nav = cleanNavigation('https://docs.example.test/', 0);
+      world.tabs.navigation.set(docs.id, {
+        ...nav,
+        seq: 40,
+        origins: [...nav.origins, { origin: 'https://ads.example.test', firstAt: world.clock.at, lastSeq: 39 }],
+        frames: ['https://docs.example.test'],
+        documents: 30,
+      });
+    };
+
+    const read = await world.tools.call(agent, { tool: 'browser.read', name: 'docs' });
+
+    should(read.output).equal('hello');
   });
 });

@@ -61,6 +61,7 @@ import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
+import { MCP_ASK_SOURCE } from './adapters/repo-files-asks.ts';
 import { signInAsksFeature } from './features/sign-in-asks/index.ts';
 import { signInAskNeeds } from './features/sign-in-asks/desired.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
@@ -133,6 +134,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { asks, ferrets, vault, sealed } = ctx.needs;
+    asks.registerSource(MCP_ASK_SOURCE);
     const { claudeCode, projects, runtimes, hostMcp } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
@@ -670,6 +672,8 @@ export default implementDaemon(manifest, {
         void signInAsks.retry();
         // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
         await wrapping.boot();
+        // A ferret approved a moment ago and never started (the daemon was restarted first) starts by itself; the loop never holds the boot.
+        void repoFiles.boot().catch(() => undefined);
         await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id))));
       },
       subscribers: {
@@ -677,7 +681,9 @@ export default implementDaemon(manifest, {
         'ferrets.changed': wrapping.ferretChanged,
       },
       hooks: {
-        'ferret.changed': async ({ ferret, change }) => {
+        'ferret.changed': async ({ ferret, change, replacing }) => {
+          // An ask for a ferret that waits for nobody any more closes; a failure here must not hold up the others.
+          await repoFiles.changed(ferret, change, replacing === true).catch(() => undefined);
           if (change === 'removed' || change === 'archived') await screenBindings.forget(ferret);
           else await wrapping.committed(ferret);
         },

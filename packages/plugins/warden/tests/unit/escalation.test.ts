@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { noticeWordFaults } from '@ferretry/core-asks/contract/v2/testing';
 import {
   planWardenEscalations,
   planWardenRemedy,
@@ -139,7 +140,7 @@ describe('raising an escalation', () => {
     const result = plan();
 
     // Assert
-    should(result.raise[0]?.why).eql('Stopping might destroy an hour of uncommitted work.');
+    should(result.raise[0]?.context).containEql('Stopping might destroy an hour of uncommitted work.');
   });
 
   it('should stand in for a verdict that recorded no reason at all', () => {
@@ -147,7 +148,7 @@ describe('raising an escalation', () => {
     const result = plan({ verdicts: [verdict({ reason: undefined })] });
 
     // Assert
-    should(result.raise[0]?.why).match(/asked for a human/u);
+    should(result.raise[0]?.context).match(/asked for a human/u);
   });
 
   it.each([
@@ -331,7 +332,7 @@ describe('raising an escalation', () => {
 
     // Assert
     should(result.raise.map(entry => entry.sessionId)).eql(['s1', 's2']);
-    should(result.raise[1]?.subject).containEql(':boreas');
+    should(result.raise[1]?.howToResolve).containEql(':boreas');
   });
 
   it('should give a fleet-wide anomaly ONE item, on the first node it names', () => {
@@ -362,7 +363,7 @@ describe('raising an escalation', () => {
     });
 
     // Assert
-    should(result.raise[0]?.why).eql('newer');
+    should(result.raise[0]?.context).containEql('newer');
   });
 
   it('should keep the newest verdict whatever order the reports arrive in', () => {
@@ -372,7 +373,7 @@ describe('raising an escalation', () => {
     });
 
     // Assert
-    should(result.raise[0]?.why).eql('newer');
+    should(result.raise[0]?.context).containEql('newer');
   });
 
   it('should anchor the wait to the verdict when the anomaly carries no instant', () => {
@@ -390,7 +391,7 @@ describe('the evidence an escalation carries', () => {
     const result = plan();
 
     // Assert
-    should(result.raise[0]?.subject).containEql(':atlas');
+    should(result.raise[0]?.howToResolve).containEql(':atlas');
     should(result.raise[0]?.premise).containEql(':atlas');
   });
 
@@ -399,8 +400,8 @@ describe('the evidence an escalation carries', () => {
     const result = plan({ nodes: [node({ teammate: undefined })] });
 
     // Assert
-    should(result.raise[0]?.subject).containEql('s1');
-    should(result.raise[0]?.subject).not.containEql(':');
+    should(result.raise[0]?.howToResolve).containEql('the ferret');
+    should(result.raise[0]?.title).startWith('A ferret');
   });
 
   it('should title the item in plain words for its class', () => {
@@ -408,7 +409,7 @@ describe('the evidence an escalation carries', () => {
     const result = plan();
 
     // Assert
-    should(result.raise[0]?.title).equal('atlas may be stuck thinking');
+    should(result.raise[0]?.title).equal('Atlas may be stuck thinking');
   });
 
   it('should carry the detector’s own evidence, not a paraphrase', () => {
@@ -417,7 +418,7 @@ describe('the evidence an escalation carries', () => {
 
     // Assert
     should(result.raise[0]?.premise).containEql('the transcript has not grown for 40m while counters advanced');
-    should(result.raise[0]?.premise).containEql(at(-40));
+    should(result.raise[0]?.premise).containEql('Flagged since');
   });
 
   it('should carry how long the node has been idle when the detector measured it', () => {
@@ -434,7 +435,7 @@ describe('the evidence an escalation carries', () => {
 
     // Assert
     should(result.raise[0]?.context).containEql('/state/warden/reports/r1.md');
-    should(result.raise[0]?.context).containEql('explicit NEEDS_HUMAN');
+    should(result.raise[0]?.context).containEql('The check asked for you');
   });
 
   it('should name the account and model that ran the check, from the daemon’s sidecar', () => {
@@ -458,7 +459,7 @@ describe('the evidence an escalation carries', () => {
     const result = plan({ verdicts: [verdict({ spawn })] });
 
     // Assert
-    should(result.raise[0]?.context).containEql('Judged by: claude-auto-b running sample-model-9');
+    should(result.raise[0]?.context).containEql('Judged by claude-auto-b (sample-model-9)');
     should(result.raise[0]?.context).containEql('wd-1');
   });
 
@@ -467,7 +468,7 @@ describe('the evidence an escalation carries', () => {
     const result = plan();
 
     // Assert
-    should(result.raise[0]?.context).not.containEql('Judged by:');
+    should(result.raise[0]?.context).not.containEql('Judged by');
   });
 
   it('should derive the node’s CLI and model from session metadata', () => {
@@ -555,8 +556,8 @@ describe('the evidence an escalation carries', () => {
     const result = plan({ nodes: [node({ teammate: 'x'.repeat(400), agent: 'a' })] });
 
     // Assert
-    should((result.raise[0]?.subject ?? '').length).be.belowOrEqual(240);
-    should(result.raise[0]?.subject).endWith('…');
+    should((result.raise[0]?.subject ?? '').length).be.belowOrEqual(40);
+    should(result.raise[0]?.subject).containEql('…');
   });
 
   it('should trim an over-long context rather than have the write refused', () => {
@@ -903,4 +904,30 @@ describe('a sub-ferret’s escalation, kept on its agenda home', () => {
     // Assert
     should(result.resolve).have.length(1);
   });
+});
+
+describe('the words of a notification the owner reads', () => {
+  const NAMES = [undefined, 'atlas', 'a-very-long-teammate-callsign-indeed-and-then-some', 'x'.repeat(400)];
+
+  for (const teammate of NAMES) {
+    it(`should be plain, short and id-free for ${teammate === undefined ? 'a ferret with no callsign' : `a callsign of ${teammate.length} characters`}`, () => {
+      // Arrange / Act
+      const result = plan({ nodes: [node({ teammate })] });
+
+      // Assert
+      should(result.raise).not.be.empty();
+      for (const raised of result.raise) {
+        should(raised.title).equal(raised.subject);
+        should(raised.title.length).be.belowOrEqual(40);
+        should(
+          noticeWordFaults({
+            title: raised.title,
+            why: raised.why,
+            context: raised.context,
+            howToResolve: raised.howToResolve,
+          }),
+        ).eql([]);
+      }
+    });
+  }
 });

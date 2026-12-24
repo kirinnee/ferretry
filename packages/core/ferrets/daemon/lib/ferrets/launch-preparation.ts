@@ -65,5 +65,33 @@ export async function collectLaunchParts(
           ? refused.error.message
           : 'a part of this launch that must be checked could not be read, so the ferret was not started',
     });
-  return ok(answers.flatMap(answer => (answer.ok ? answer.parts : [])));
+  const first = answers.flatMap(answer => (answer.ok ? answer.parts : []));
+  // A source whose words depend on a switch another source set answers again, now seeing what all of them said. It is only an
+  // addition: when it fails it is skipped, like an optional source.
+  const later = await Promise.all(
+    sources.map(async (source, at) => {
+      if (source.after === undefined || !answers[at]?.ok) return [];
+      try {
+        return await source.after(base, first);
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return ok(
+    instructionsOnce(answers.flatMap((answer, at) => [...(answer.ok ? answer.parts : []), ...(later[at] ?? [])])),
+  );
+}
+
+/**
+ * One copy of an instruction text: when two instruction parts hold the same words (a profile item whose text is also in the
+ * Global lessons document, say), only the LAST stands, so the person's own rules keep their place at the end and nothing is
+ * said twice. Compared by trimmed text; every other kind of part, and the order of the rest, is untouched.
+ */
+function instructionsOnce(parts: readonly LaunchPart[]): readonly LaunchPart[] {
+  const text = (part: LaunchPart): string | undefined => (part.kind === 'instruction' ? part.text.trim() : undefined);
+  return parts.filter((part, at) => {
+    const own = text(part);
+    return own === undefined || !parts.slice(at + 1).some(later => text(later) === own);
+  });
 }

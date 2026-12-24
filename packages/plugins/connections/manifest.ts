@@ -94,7 +94,8 @@ export default definePlugin({
   ui: {
     settings: [settingsTab('connection', { icon: 'wifi', group: 'devices-access', label: 'Connection', order: 15 })],
     panels: [
-      panel('daemon.status', { id: 'carrier', order: 20 }),
+      // One quiet fact at the foot of a computer's first page; its Settings page (the Connection tab) holds the card with the Details.
+      panel('home.foot', { id: 'connection-foot', order: 10 }),
       // How this device reaches each machine: a device-level panel, so it needs no machine (the whole-machine block links here).
       panel('device.settings', { id: 'connection', order: 40 }),
     ],

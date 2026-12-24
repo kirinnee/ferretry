@@ -38,6 +38,8 @@ const pasteCard = async (store: StubAsksV2Store) =>
 
 function world() {
   const store = new StubAsksV2Store();
+  // The words here are what a ferret must never read: no part of Ferretry raises them.
+  store.anyWords = true;
   return { store, reads: new AskReads(store.view('agenda')) };
 }
 

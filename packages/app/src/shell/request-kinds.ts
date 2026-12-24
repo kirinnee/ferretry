@@ -29,6 +29,8 @@ export interface RequestCard {
    * one shown, so it can say what happened, but is never offered next.
    */
   readonly pending: boolean;
+  /** The ask was raised as a notice, so the machine's counts of what waits on the owner leave it out: a page that compares the two must too. */
+  readonly raisedAsNotice?: true;
   /** Lower shows first (a code is 0: it expires in seconds). Cards of one rank are shown newest first. */
   readonly rank: number;
   /** ISO instant the card was raised. */
@@ -39,6 +41,8 @@ export interface RequestCard {
   readonly staleAfterMs?: number;
   /** Looks at the card's target again (the daemon re-observes a stale one); the host reads the list again after. */
   readonly observe?: () => Promise<void>;
+  /** Once done, the card leaves by itself after this many ms when nothing else waits. Absent: it stays until it is closed. */
+  readonly leaveAfterMs?: number;
   /** Draws the card (an `embedded` form; the host draws the dialog around it). */
   readonly render: (hooks: RequestCardHooks) => ReactNode;
 }

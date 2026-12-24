@@ -149,13 +149,13 @@ describe('copy settings: what is handed over', () => {
     const { settings, leftOut } = settingsTexts(
       [
         { path: 'warden.yaml', exists: true, text: 'a: 1\n', issues: [] },
-        { path: 'learning.yaml', exists: false, text: '', issues: [] },
+        { path: 'lessons.yaml', exists: false, text: '', issues: [] },
         { path: 'voice.yaml', exists: true, text: '# hidden', issues: [{}] },
       ],
       CONTROLS as never,
     );
-    expect(settings.map(doc => doc.path)).toEqual(['warden.yaml', 'learning.yaml', 'controls']);
-    expect(settings.find(doc => doc.path === 'learning.yaml')?.text).toBe('');
+    expect(settings.map(doc => doc.path)).toEqual(['warden.yaml', 'lessons.yaml', 'controls']);
+    expect(settings.find(doc => doc.path === 'lessons.yaml')?.text).toBe('');
     expect(leftOut).toEqual([{ path: 'voice.yaml', why: 'gap' }]);
     expect(JSON.parse(settings.find(doc => doc.path === 'controls')?.text ?? '{}')).toEqual(CONTROLS);
   });
@@ -164,12 +164,12 @@ describe('copy settings: what is handed over', () => {
     const { settings, leftOut } = settingsTexts(
       [
         { path: 'warden.yaml', exists: false, text: '', issues: [], failed: true },
-        { path: 'learning.yaml', exists: false, text: '', issues: [] },
+        { path: 'lessons.yaml', exists: false, text: '', issues: [] },
         { path: 'voice.yaml', exists: true, text: 'a: 1\n', issues: [] },
       ],
       CONTROLS as never,
     );
-    expect(settings.map(doc => doc.path)).toEqual(['learning.yaml', 'voice.yaml', 'controls']);
+    expect(settings.map(doc => doc.path)).toEqual(['lessons.yaml', 'voice.yaml', 'controls']);
     expect(leftOut).toEqual([{ path: 'warden.yaml', why: 'unread' }]);
   });
 
