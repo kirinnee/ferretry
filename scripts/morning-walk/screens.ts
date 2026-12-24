@@ -10853,7 +10853,7 @@ async function s100(rig: Rig, w: World): Promise<void> {
         { key: 'long', command: LONG, reason: 'Write one very long line to the demo file', answer: 'allow' },
         {
           key: 'forty',
-          command: Array.from({ length: 40 }, (_, i) => `echo line${String(i + 1)} >> permit-k.txt`).join('\\n'),
+          command: Array.from({ length: 45 }, (_, i) => `echo ${String(i + 1)}`).join('\\n'),
           reason: 'Write forty lines to the demo file',
           answer: 'allow',
         },
