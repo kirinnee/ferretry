@@ -185,6 +185,7 @@ const composedIsTheBaseInterface: Equal<
     | 'reading'
     | 'setLoopRun'
     | 'refreshLoopRun'
+    | 'neverLaunched'
   >
 > = true;
 

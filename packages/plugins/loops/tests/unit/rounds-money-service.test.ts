@@ -1,3 +1,4 @@
+import { elapse } from '../support/money-world.ts';
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { SessionSpend, UsageApi } from '@ferretry/plugin-usage/contract';
@@ -266,12 +267,13 @@ describe('durable money decisions and all run members', () => {
     await w.add('builder', 0.1);
     w.spends.set('builder', { status: 'unreadable', note: 'Cannot read invented transcript.' });
     expect((await w.money.check(w.run, false)).kind).toBe('refuse');
-    w.r.fakes.advance(120_000);
+    await elapse(w, 120_000, () => w.money.check(w.run, false));
     expect((await w.money.check(w.run, false)).kind).toBe('refuse');
+    // The night switched off adds one look, never eight hours.
     w.r.fakes.advance(12 * 60 * 60_000);
     const restarted = new MoneyService(w.deps);
     expect((await restarted.check(w.run, false)).kind).toBe('refuse');
-    w.r.fakes.advance(180_000);
+    await elapse(w, 180_000, () => restarted.check(w.run, false));
     expect((await restarted.check(w.run, false)).kind).toBe('stop');
   });
 });
@@ -320,7 +322,7 @@ describe('ending a membership without stopping for bookkeeping', () => {
     w.spends.set('builder', { status: 'pending', note: 'Still reading.' });
     await w.money.tick();
     expect(w.cleared).toEqual([]);
-    w.r.fakes.advance(5 * 60_000);
+    await elapse(w, 5 * 60_000, () => w.money.tick());
     await w.money.tick();
     expect(w.cleared).toContain('builder');
     expect(w.stopped).toEqual([]);

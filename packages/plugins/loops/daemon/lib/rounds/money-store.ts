@@ -173,6 +173,14 @@ export class MoneyStore {
     );
   }
 
+  /** A good read of the same approved spec replaces the two stored amounts, so the stored pair is never older than the settings. */
+  async setAllowedLimits(run: Pick<MoneyRun, 'task' | 'generation'>, limits: MoneyRunLimits): Promise<void> {
+    await this.write(
+      'UPDATE round_money_runs SET allowed_limits = ? WHERE task = ? AND generation = ? AND stop_key IS NULL',
+      [JSON.stringify(runMoneyLimits(limits)), run.task, run.generation],
+    );
+  }
+
   async member(id: string, run?: Pick<MoneyRun, 'task' | 'generation'>): Promise<MoneyMemberRow | undefined> {
     const row = unwrap(
       await this.db.read<Omit<MoneyMemberRow, 'live'> & { finalUsdMicros: number | null }>(
@@ -290,7 +298,7 @@ export class MoneyStore {
   /** A closing membership's known floor survives a restart; a later whole read replaces it. Never a running sum. */
   async endingFloor(member: MoneyMember, usdMicros: number): Promise<void> {
     await this.write(
-      'UPDATE round_money_members SET final_usd_micros = ?, final_partial = 1 WHERE ferret = ? AND task = ? AND generation = ? AND ended_at IS NOT NULL AND closed = 0 AND (final_usd_micros IS NULL OR final_partial = 1)',
+      'UPDATE round_money_members SET final_usd_micros = max(coalesce(final_usd_micros, 0), ?), final_partial = 1 WHERE ferret = ? AND task = ? AND generation = ? AND ended_at IS NOT NULL AND closed = 0 AND (final_usd_micros IS NULL OR final_partial = 1)',
       [usdMicros, member.id, member.task, member.generation],
     );
   }

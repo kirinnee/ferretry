@@ -3,7 +3,7 @@ import { roundsStops } from '@ferretry/plugin-board/contract';
 import { moneyItems } from '../../daemon/lib/items/money-items.ts';
 import { moneyViews } from '../../daemon/lib/rounds/money-view.ts';
 import { loopsAskCardOf } from '../../contract/ask-keys.ts';
-import { moneyWorld } from '../support/money-world.ts';
+import { elapse, moneyWorld } from '../support/money-world.ts';
 import type { MoneyStop } from '../../daemon/lib/rounds/money-store.ts';
 
 const allowance = {
@@ -142,7 +142,7 @@ test('R19 keys: every actual run, task-day, project-day, machine-day and unknown
     if (scope === 'unknown') {
       w.spends.delete('builder');
       await w.money.tick();
-      w.r.fakes.now += 5 * 60_000;
+      await elapse(w, 5 * 60_000, () => w.money.tick());
     }
     await w.money.tick();
     const saved = (await w.store.stops())[0];

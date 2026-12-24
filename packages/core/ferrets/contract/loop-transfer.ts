@@ -7,14 +7,14 @@ export const LOOP_RUN_TRANSFER_FILE = FerretLoopRunFiles.path.slice(2);
 export function readTransferredLoopStamp(bytes: Uint8Array) {
   if (bytes.byteLength > 1024)
     throw new Error(
-      'The moved run stamp is too large. Take this ferret out of the run from the app on a paired device.',
+      'The moved run stamp is too large. Its work is kept: start a new ferret in its work folder yourself.',
     );
   let decoded: unknown;
   try {
     decoded = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw new Error(
-      'The moved run stamp cannot be read. Take this ferret out of the run from the app on a paired device.',
+      'The moved run stamp cannot be read. Its work is kept: start a new ferret in its work folder yourself.',
     );
   }
   if (
@@ -25,13 +25,13 @@ export function readTransferredLoopStamp(bytes: Uint8Array) {
     decoded.format !== FerretLoopRunFiles.format
   )
     throw new Error(
-      'The moved run stamp has no supported format. Take this ferret out of the run from the app on a paired device.',
+      'The moved run stamp has no supported format. Its work is kept: start a new ferret in its work folder yourself.',
     );
   const { format: _format, ...body } = decoded;
   const parsed = FerretLoopRunFiles.schema?.safeParse(body);
   if (parsed?.success !== true)
     throw new Error(
-      'The moved run stamp could not be read. Take this ferret out of the run from the app on a paired device.',
+      'The moved run stamp could not be read. Its work is kept: start a new ferret in its work folder yourself.',
     );
   return parsed.data;
 }
@@ -51,7 +51,7 @@ export function stricterLoopStamp(
     (held.home !== incoming.home || held.task !== incoming.task || held.generation !== incoming.generation)
   )
     throw new Error(
-      'The carried and restored stamps name different runs. Take this ferret out of the run from the app on a paired device.',
+      'The carried and restored stamps name different runs. Its work is kept: start a new ferret in its work folder yourself.',
     );
   return held.state === 'active' ? held : incoming.state === 'active' ? incoming : held;
 }

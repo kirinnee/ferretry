@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { milliseconds } from '@ferretry/std';
-import { moneyWorld } from '../support/money-world.ts';
+import { elapse, moneyWorld } from '../support/money-world.ts';
 import { facts } from '../support/rounds-facts.ts';
 import { MoneyService } from '../../daemon/lib/rounds/money-service.ts';
 import { moneySource } from '../../daemon/lib/rounds/money-source.ts';
@@ -120,7 +120,7 @@ test('a vanished money-held member freezes its known floor after restart and lea
   w.spends.delete('held');
   const restarted = new MoneyService(w.deps);
   await restarted.tick();
-  w.r.fakes.advance(300_001);
+  await elapse(w, 300_001, () => restarted.tick());
   await restarted.tick();
   expect(await w.store.member('held', w.run)).toMatchObject({
     closed: true,

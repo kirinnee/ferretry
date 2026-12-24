@@ -516,6 +516,13 @@ export interface FerretSessionPort extends SessionLaunchReads {
       }
     | undefined
   >;
+  /**
+   * Whether the first turn was ever claimed (read only, STRICT): `none` = no turn document at all; `unclaimed` = only the start's
+   * own turn 1, written by no author, whose `turn-1` effect stands `unclaimed` (nothing was typed); `doubt` = anything else. A
+   * read that fails throws, and the caller reads that as doubt. Unlike {@link firstTurnRecovery}, "no turn" and "several turns"
+   * are different answers here.
+   */
+  firstTurnClaim?(ferret: FerretId): Promise<'none' | 'unclaimed' | 'doubt'>;
   /** The first turn landed: its effect is settled, so a replay of this start never types it again. */
   settleFirstTurn?(ferret: FerretId, prompt: string): Promise<void>;
   /**
@@ -886,6 +893,26 @@ export class FerretsService
     return this.ports.wholeRoster?.() ?? true;
   }
 
+  /** See `FerretsApi.neverLaunched`: the record's own launch facts plus the first-turn claim in the effect ledger. */
+  async neverLaunched(ferret: FerretId): Promise<boolean | 'unknown'> {
+    try {
+      const record = await this.get(ferret);
+      if (record === undefined) return 'unknown';
+      if (
+        record.machine !== undefined ||
+        (record.launchCount ?? 0) !== 0 ||
+        (record.launches?.length ?? 0) !== 0 ||
+        // A FORK already names the conversation it copied (its `spendFrom`) before its first launch; any other conversation ran.
+        (record.harnessConversation !== undefined && record.harnessConversation !== record.spendFrom?.conversation)
+      )
+        return false;
+      const claim = await this.ports.session?.firstTurnClaim?.(ferret);
+      return claim === 'none' || claim === 'unclaimed' ? true : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
   /** The start line this service waits starts in (`StartLine`); bound once at registration. */
   bindStartLine(line: StartLine): void {
     this.line = line;
@@ -1134,7 +1161,7 @@ export class FerretsService
       if (before.loopRunUnreadable && run !== undefined)
         throw new ApiError(
           409,
-          'The run stamp cannot be read. Take this ferret out of the run from the app on a paired device.',
+          'The run stamp cannot be read. Its work is kept: start a new ferret in its work folder yourself.',
           'conflict',
         );
       const sameRun =

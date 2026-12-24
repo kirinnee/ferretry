@@ -1,8 +1,8 @@
 /** One money door. Admissions serialize on facts, never while stopping a ferret's lifecycle queue. */
-import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { LoopStartInput, LoopStartAnswer } from '@ferretry/core-ferrets/contract';
 import { budgetSpan, type UsageApi } from '@ferretry/plugin-usage/contract';
-import type { EffectiveLimits, MoneyRunLimits } from '../../../contract/effective.ts';
+import { runMoneyLimits, type EffectiveLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
 import type { RoundRunRow } from '../../../contract/round-run.ts';
 import {
   decideMoney,
@@ -41,6 +41,9 @@ export interface MoneyServiceDeps {
   readonly tell: (stops: readonly MoneyStop[]) => Promise<void>;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
+
+/** Time between two looks counts at most this long: a sleeping computer is not time Ferretry watched (docs/loops-money.md). */
+const MAX_LOOK_MS = 30_000;
 
 const same = (a: MoneyRun, b: Pick<MoneyRun, 'task' | 'generation'>): boolean =>
   a.task === b.task && a.generation === b.generation;
@@ -207,6 +210,26 @@ export class MoneyService implements RoundMoney {
       }
       this.#inFlight.delete(member.id);
       if (member.pending === 1) await this.deps.store.observed(member);
+      if (member.endedAt === null || found.state === 'stopped') {
+        // Decided from the RECORD, never from `pending` (a tick clears that) and never from Usage having no transcript.
+        const never =
+          member.finalUsdMicros === undefined &&
+          (member.startUsdMicros ?? 0) === 0 &&
+          (await this.neverLaunched(found));
+        if (never && found.state !== 'stopped') {
+          // Waiting in the start line: it holds one reserve and spends nothing yet. It is counted when it launches.
+          out.push({ ...member, live: member.detached === 0, endedAt: null, unlaunched: true });
+          continue;
+        }
+        if (never) {
+          // Cancelled or failed before any launch: it spent nothing, so its membership closes with a whole $0, never with no figure.
+          const endedAt = member.endedAt ?? Date.parse(found.stateAt);
+          if (member.endedAt === null) await this.deps.store.ended(member, endedAt);
+          await this.deps.store.final({ ...member, endedAt }, 0);
+          out.push({ ...member, live: false, endedAt, finalUsdMicros: 0, finalPartial: false });
+          continue;
+        }
+      }
       if (found.state === 'stopped') {
         const endedAt = member.endedAt ?? Date.parse(found.stateAt);
         if (member.endedAt === null) await this.deps.store.ended(member, endedAt);
@@ -220,6 +243,19 @@ export class MoneyService implements RoundMoney {
       }
     }
     return out;
+  }
+
+  /**
+   * Ferrets' positive proof that no launch ever opened a pane for this record (`FerretsApi.neverLaunched`): never from `pending`, from a
+   * missing handle, from `start_failed` or from Usage having no transcript. Any doubt, any read error, a port that cannot say = false.
+   */
+  private async neverLaunched(record: FerretSummary): Promise<boolean> {
+    if (record.state !== 'starting' && record.state !== 'stopped') return false;
+    try {
+      return (await this.deps.ferrets.neverLaunched?.(record.id)) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** One Usage snapshot for every run in a tick, never a running sum. */
@@ -262,23 +298,24 @@ export class MoneyService implements RoundMoney {
       return refused('The approved spec changed. Approve the new version before starting more work.');
     let limits = this.deps.limits(facts ?? { project: run.project, specMarkdown: undefined });
     if ((changed || facts === undefined) && saved?.allowedLimits != null) {
+      // A changed spec or an unreadable Board is judged by the amounts this run was allowed under, ALONE: today's settings read
+      // without the approved spec would turn an approved $25 into the usual $3. A good read of the same spec refreshes them below.
       const allowed = JSON.parse(saved.allowedLimits) as MoneyRunLimits;
-      limits = {
-        ...limits,
-        runUsd: allowed.runUsd.value < limits.runUsd.value ? allowed.runUsd : limits.runUsd,
-        loopUsdPerDay:
-          allowed.loopUsdPerDay.value < limits.loopUsdPerDay.value ? allowed.loopUsdPerDay : limits.loopUsdPerDay,
-      };
+      limits = { ...limits, runUsd: allowed.runUsd, loopUsdPerDay: allowed.loopUsdPerDay };
+    } else if (saved !== undefined && !changed && facts !== undefined && run.state === 'active') {
+      if (saved.allowedLimits === null)
+        await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
+      // Every good read of the SAME approved spec refreshes the two stored amounts, so a confirmed raise and a cut both survive a Board fault.
+      else if (facts.specApproved && saved.allowedLimits !== JSON.stringify(runMoneyLimits(limits)))
+        await this.deps.store.setAllowedLimits(run, limits);
     }
-    if (saved !== undefined && !changed && facts !== undefined && saved.allowedLimits === null)
-      await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
     const now = this.deps.nowMs();
     const reading =
       provided ?? (await this.readMoney([run], excluding === undefined ? undefined : { id: excluding, run }));
     const { zone, day, sessions } = reading;
     const key = `${run.task}:${String(run.generation)}`;
     const last = this.#lastUnknownObservation.get(key);
-    const elapsed = (saved?.unknownMs ?? 0) + (last === undefined ? 0 : Math.max(0, now - last));
+    const elapsed = (saved?.unknownMs ?? 0) + (last === undefined ? 0 : Math.min(MAX_LOOK_MS, Math.max(0, now - last)));
     const unknown =
       zone === undefined || facts === undefined
         ? [
@@ -831,7 +868,7 @@ export class MoneyService implements RoundMoney {
       await this.deps.store.endingFloor(member, reading.usdMicros + (member.startUsdMicros ?? 0));
     const now = this.deps.nowMs();
     const last = this.#lastClosingObservation.get(key);
-    const elapsed = after.closeWaitMs + (last === undefined ? 0 : Math.max(0, now - last));
+    const elapsed = after.closeWaitMs + (last === undefined ? 0 : Math.min(MAX_LOOK_MS, Math.max(0, now - last)));
     this.#lastClosingObservation.set(key, now);
     if (elapsed !== after.closeWaitMs) await this.deps.store.closingWait(member, elapsed);
     if (elapsed < MONEY_UNKNOWN_GRACE_MS) return false;

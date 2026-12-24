@@ -32,6 +32,8 @@ export interface MoneySession {
   readonly closed?: boolean;
   readonly finalPartial?: boolean;
   readonly finalPending?: boolean;
+  /** 1 once the owner took this ferret out of the run with a proof: it never blocks its own task again. */
+  readonly detached?: number;
 }
 
 export type MoneyScope = 'run' | 'task-day' | 'project-day' | 'machine-day';
@@ -102,7 +104,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
     for (const session of members) {
       if (session.unknown === undefined && session.usdMicros !== undefined) continue;
       if (session.closed) {
-        if (session.usdMicros === undefined && session.task === run.task && input.start)
+        if (session.usdMicros === undefined && session.task === run.task && input.start && session.detached !== 1)
           unknown ??= `The final spend of ${session.id} is not known.`;
         continue;
       }

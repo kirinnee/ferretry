@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { moneyWorld } from '../support/money-world.ts';
+import { elapse, moneyWorld } from '../support/money-world.ts';
 import { facts } from '../support/rounds-facts.ts';
 import { MoneyService } from '../../daemon/lib/rounds/money-service.ts';
 import { moneyRecovery } from '../../daemon/lib/rounds/money-recovery.ts';
@@ -82,7 +82,7 @@ test('a vanished observed member closes after five minutes and does not block to
   w.records.delete('purged');
   w.spends.delete('purged');
   await w.money.tick();
-  w.r.fakes.advance(300_001);
+  await elapse(w, 300_001, () => w.money.tick());
   await w.money.tick();
   expect((await w.store.member('purged', w.run))?.closed).toBe(true);
   w.r.fakes.advance(86_400_000);
@@ -123,7 +123,7 @@ test('a saved unlaunched intent keeps one reserve and retries its original membe
   await w.store.admit({ id: 'reserved', ...w.run, endedAt: null, live: true }, intent.requestId);
   const restarted = new MoneyService(w.deps);
   await restarted.tick();
-  w.r.fakes.advance(300_001);
+  await elapse(w, 300_001, () => restarted.tick());
   await restarted.tick();
   expect((await w.r.run())?.state).toBe('active');
   expect((await restarted.check(w.run, false)).kind).toBe('allow');

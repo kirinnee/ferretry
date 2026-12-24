@@ -66,8 +66,16 @@ export function moneySource(input: {
                 : {}),
             };
           const read = reads?.get(member.id);
-          const cost: Pick<MoneySession, 'usdMicros' | 'unknown'> =
+          const reported: Pick<MoneySession, 'usdMicros' | 'unknown'> =
             reads === undefined ? { unknown: 'Usage could not be reached.' } : figures(read);
+          // A floor never falls: only a WHOLE read may lower a figure. A partial read (a fresh conversation after a move, a first
+          // bite after a restart) keeps the highest of what it reads, what was last known and what is stored.
+          const whole = read?.status === 'read' && reported.unknown === undefined;
+          const held = Math.max(lastKnown.get(member.id) ?? -1, member.finalUsdMicros ?? -1);
+          const cost: Pick<MoneySession, 'usdMicros' | 'unknown'> =
+            reported.usdMicros !== undefined && !whole && held > reported.usdMicros
+              ? { ...reported, usdMicros: held }
+              : reported;
           if (cost.usdMicros !== undefined) lastKnown.set(member.id, cost.usdMicros);
           // A read from before a stop may miss its final request. Usage's freshness stamp must confirm it.
           if (

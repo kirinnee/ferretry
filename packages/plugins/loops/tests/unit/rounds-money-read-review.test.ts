@@ -3,7 +3,7 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, effectiveLimits } from '../../contract/index.ts';
 import { moneySource } from '../../daemon/lib/rounds/money-source.ts';
 import { decideMoney, MONEY_UNKNOWN_GRACE_MS } from '../../daemon/lib/rounds/money.ts';
-import { moneyWorld } from '../support/money-world.ts';
+import { elapse, moneyWorld } from '../support/money-world.ts';
 
 const priced = (usd: number, now: number) => ({
   status: 'read' as const,
@@ -106,7 +106,7 @@ test('R1: losing Usage cannot count old lifetime history as today; the unknown s
   const first = await w.money.check(w.run, false);
   expect(first.kind).toBe('refuse');
   expect(await w.store.stops()).toEqual([]);
-  w.r.fakes.now += MONEY_UNKNOWN_GRACE_MS;
+  await elapse(w, MONEY_UNKNOWN_GRACE_MS, () => w.money.check(w.run, false));
   const later = await w.money.check(w.run, false);
   expect(later.kind).toBe('stop');
   if (later.kind === 'allow') throw new Error('no unknown stop');
@@ -204,7 +204,7 @@ test('R3: an ended money-held member freezes after five observed minutes but ret
   w.spends.set('held', { status: 'unreadable', note: 'Its final read is unavailable.' });
   await w.money.tick();
   expect((await w.store.member('held'))?.closed).toBe(false);
-  w.r.fakes.advance(MONEY_UNKNOWN_GRACE_MS);
+  await elapse(w, MONEY_UNKNOWN_GRACE_MS, () => w.money.tick());
   await w.money.tick();
   const member = await w.store.member('held');
   expect(member?.closed).toBe(true);

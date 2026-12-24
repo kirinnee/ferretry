@@ -1,6 +1,7 @@
 import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { SessionSpend, UsageApi } from '@ferretry/plugin-usage/contract';
 import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, effectiveLimits } from '../../contract/index.ts';
+import type { TaskFacts } from '../../daemon/lib/rounds/ports.ts';
 import { MoneyService } from '../../daemon/lib/rounds/money-service.ts';
 import { MoneyStore, type MoneyStop } from '../../daemon/lib/rounds/money-store.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
@@ -17,6 +18,24 @@ const priced = (usd: number, at: number): SessionSpend => ({
   cost: { usdMicros: Math.round(usd * 1_000_000), unpricedCalls: 0 },
 });
 
+/**
+ * Let `ms` pass the way a running daemon sees it: a look every 30 s at most (time between two looks counts at most that long, so a
+ * sleeping computer adds none). The LAST look is the caller's own, after this returns.
+ */
+export async function elapse(
+  w: { readonly r: { readonly fakes: { advance(ms: number): void } } },
+  ms: number,
+  look: () => Promise<unknown>,
+): Promise<void> {
+  let left = ms;
+  while (left > 30_000) {
+    w.r.fakes.advance(30_000);
+    await look();
+    left -= 30_000;
+  }
+  w.r.fakes.advance(left);
+}
+
 export async function moneyWorld() {
   const r = await rig();
   const run = await r.run();
@@ -24,6 +43,8 @@ export async function moneyWorld() {
   const records = new Map<string, FerretSummary>();
   const spends = new Map<string, SessionSpend>();
   const stopped: string[] = [];
+  /** Ferrets' proof that no launch ever opened a pane: only a ferret named here as `true` was never launched. */
+  const proof = new Map<string, boolean | 'unknown'>();
   const cleared: string[] = [];
   const told: MoneyStop[][] = [];
   const store = new MoneyStore(new LoopsStore(r.w.db), r.w.db);
@@ -31,6 +52,7 @@ export async function moneyWorld() {
     get: async (id: string) => records.get(id),
     list: async () => [...records.values()],
     rosterComplete: async () => true,
+    neverLaunched: async (id: string) => proof.get(id) ?? 'unknown',
     setLoopRun: async (id: string, membership: { task: string; generation: number } | undefined) => {
       const before = records.get(id);
       if (before === undefined) throw new Error('missing record');
@@ -58,7 +80,7 @@ export async function moneyWorld() {
     ferrets,
     usage: () => usage,
     facts: r.fakes.board.facts,
-    limits: () =>
+    limits: (_facts?: Pick<TaskFacts, 'project' | 'specMarkdown'>) =>
       effectiveLimits({ budget: {}, stop: {} }, DEFAULT_PROJECT_LOOP_SETTINGS, DEFAULT_MACHINE_LOOP_CEILING),
     nowMs: () => r.fakes.now,
     hostTimeZone: () => 'America/Los_Angeles',
@@ -95,5 +117,5 @@ export async function moneyWorld() {
       live: true,
     });
   };
-  return { r, run, records, spends, stopped, cleared, told, store, ferrets, usage, deps, money, add };
+  return { r, run, records, spends, proof, stopped, cleared, told, store, ferrets, usage, deps, money, add };
 }

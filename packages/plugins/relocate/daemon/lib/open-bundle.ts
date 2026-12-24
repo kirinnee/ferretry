@@ -223,7 +223,7 @@ export async function openBundle(input: {
     if (offset + entry.size > all.length)
       throw new BundleRefused(
         stamp
-          ? 'The moved run stamp is missing. Take this ferret out of the run from the app on a paired device.'
+          ? 'The moved run stamp is missing. Its work is kept: start a new ferret in its work folder yourself.'
           : 'the bundle is shorter than its manifest says',
       );
     const bytes = all.slice(offset, offset + entry.size);
@@ -231,7 +231,7 @@ export async function openBundle(input: {
     if (toHex(await crypto.sha256(bytes)) !== entry.sha256)
       throw new BundleRefused(
         stamp
-          ? 'The moved run stamp differs from the move’s record. Take this ferret out of the run from the app on a paired device.'
+          ? 'The moved run stamp differs from the move’s record. Its work is kept: start a new ferret in its work folder yourself.'
           : `${entry.path} does not match its hash: nothing was written`,
       );
     entries.push({ kind: entry.kind, path: entry.path, bytes });

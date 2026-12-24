@@ -212,7 +212,7 @@ export class Importer {
     )
       throw new RelocateRefused(
         409,
-        'This move names a run stamp but does not carry it. Take this ferret out of the run from the app on a paired device.',
+        'This move names a run stamp but does not carry it. Its work is kept: start a new ferret in its work folder yourself.',
         'bundle_refused',
       );
     const stamp = carriedStamp === undefined ? undefined : readTransferredLoopStamp(carriedStamp.bytes);
