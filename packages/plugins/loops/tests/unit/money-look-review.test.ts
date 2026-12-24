@@ -151,3 +151,17 @@ test('E13: money recovery and approval words never promise a missing Settings pa
     expect(await Bun.file(path).text(), path).not.toContain('Settings');
   }
 });
+
+test('Without a recovery check an open money item is closed when its stop is gone, and kept while the stop stands', async () => {
+  const w = await stopped();
+  const saved = (await w.store.stops())[0];
+  if (saved === undefined) throw new Error('no stop');
+  const store = new StubAsksV2Store();
+  const asks = store.view('loops');
+  const items = moneyItems({ displayZone: () => undefined, asks: () => asks });
+  await items.reconcile([saved]);
+  await items.reconcile([saved]);
+  expect((await asks.find({ state: ['open'] })).rows).toHaveLength(1);
+  await items.reconcile([]);
+  expect((await asks.find({ state: ['open'] })).rows).toHaveLength(0);
+});

@@ -33,8 +33,8 @@ async function main() {
         assert(answer.status >= 200 && answer.status < 300, `${method} ${path}: ${answer.status} ${answer.text}`);
         return answer.json();
       };
-      const person = async (method: string, path: string, body?: unknown) => {
-        const answer = await w.person(method, path, body);
+      const person = async (method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
+        const answer = await w.person(method, path, body, headers);
         assert(
           answer.status >= 200 && answer.status < 300,
           `device ${method} ${path}: ${answer.status} ${answer.text}`,
@@ -79,20 +79,30 @@ async function main() {
             ? true
             : undefined;
         }, 'the ordinary background Usage reading before another start');
-      const projectLimit = async (usd: number) => {
+      const projectLimit = async (usd: number, whileHeld?: () => Promise<void>) => {
         const path = 'loop-projects/unfiled.yaml';
         const previous = (await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay;
         const before = await ok('GET', `/v1/config/file?path=${encodeURIComponent(path)}`);
-        await ok('PUT', '/v1/config/file', { path, text: `usdPerDay: ${usd}\n`, etag: before.etag });
+        // A raise is written the way a person away from the machine writes it: the paired device is governed and holds no passkey
+        // proof here, so the raise WAITS. (The machine's own admin token loosens at once, by design: docs/config-files.md.)
+        const text = `usdPerDay: ${usd}\n`;
+        const put =
+          usd > previous
+            ? await person('PUT', '/v1/config/file', { path, text, etag: before.etag })
+            : await ok('PUT', '/v1/config/file', { path, text, etag: before.etag });
         const status = await ok('GET', '/v1/config/status');
         const pending = (status.pending ?? []).find((row: { path: string }) => row.path === path);
         if (usd > previous) {
-          assert(pending, 'raising the temporary project day limit must be held');
+          assert(
+            pending,
+            `raising the temporary project day limit must be held: previous=${previous} usd=${usd} files=${JSON.stringify((status.files ?? []).filter((row: { path: string }) => row.path === path))} pending=${JSON.stringify(status.pending ?? null)} put=${JSON.stringify(put)}`,
+          );
           assert.equal(
             (await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay,
             previous,
             'the effective day limit must stay at its old amount before confirm',
           );
+          await whileHeld?.();
         }
         // Existing config confirmation accepts the temporary admin token. This is not a person/passkey proof.
         if (pending !== undefined) await ok('POST', '/v1/config/confirm', { path, etag: pending.etag });
@@ -305,7 +315,7 @@ async function main() {
       await w.appendSpend(helper, 120_000);
       await waitStopped(1, [builder, helper], spendAt, 1_120_000);
       const item = await until(
-        async () => (await w.items()).find(row => row.why.includes('$1.12 of the $1.00')),
+        async () => (await w.items()).find(row => row.why.includes('Used $1.12. The spec allows $1.00.')),
         'the owner money item',
       );
       assert(item.why.includes('Used $1.12. The spec allows $1.00.'), item.why);
@@ -340,7 +350,12 @@ async function main() {
       assert.equal(parked.snoozedUntil, new Date(snoozeUntil).toISOString());
       assert.equal((await w.items()).length, 1);
       assert.equal((await ferret(builder)).state, 'stopped');
-      await person('POST', '/v1/machine/agenda', { action: 'unsnooze', id: askId });
+      await person(
+        'POST',
+        '/v1/machine/agenda',
+        { action: 'unsnooze', id: askId },
+        { 'x-fy-request-id': 'walk-unsnooze-stopped' },
+      );
       const returned = await person('GET', `/v1/agenda/asks/${askId}`);
       assert.equal(returned.raiseKey, parked.raiseKey);
       assert.equal(returned.state, 'open');
@@ -441,6 +456,135 @@ async function main() {
       }
       assert.equal(await hash(), before);
       assert.equal(await gitBranch(), branchBefore);
+      // 9-11: a held raise with a running run, a changed spec with a live builder, the Board answered before the money.
+      const extraTask = async (title: string, maxUsd: number) => {
+        const created = await ok('POST', '/v1/board/tasks', {
+          kind: 'feature',
+          title,
+          ask: { text: `Invented check: ${title}.`, source: 'https://example.test/money-walk-extra' },
+          assignee: WITNESS_LEAD,
+        });
+        const id = created.task.id as string;
+        await ok('POST', `/v1/board/tasks/${id}/triage`, { triage });
+        await ok('POST', `/v1/board/tasks/${id}/stage`, { stage: 'spec', reason: 'Ready for the invented check.' });
+        await ok('PUT', `/v1/board/tasks/${id}/spec`, { markdown: spec(maxUsd) });
+        await ok('POST', `/v1/board/tasks/${id}/spec/approve`, { version: 1, maxUsd });
+        return id;
+      };
+      const startExtra = async (id: string) => {
+        const body = {
+          lead: WITNESS_LEAD,
+          folder: w.work(),
+          runtimes: { builder: 'claude-default', reviewers: ['other'] },
+        };
+        return { body, send: async () => await w.call('POST', `/v1/rounds/${id}/start`, body) };
+      };
+      const builderOf = async (id: string, generation = 1) =>
+        await until(
+          async () =>
+            (
+              await w.sql<{ ferret: string }>(
+                `SELECT ferret FROM round_roles WHERE task = '${id}' AND generation = ${generation} AND role = 'builder'`,
+              )
+            )[0]?.ferret,
+          `${id}'s generation ${generation} builder`,
+        );
+      const runStateOf = async (id: string, generation = 1) =>
+        (
+          await w.sql<{ state: string }>(
+            `SELECT state FROM round_runs WHERE task = '${id}' AND generation = ${generation}`,
+          )
+        )[0]?.state;
+      const held = await extraTask('Held Raise Witness', 1);
+      const heldStart = await startExtra(held);
+      const dayBefore = (await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay as number;
+      const refusedDay = await heldStart.send();
+      assert(refusedDay.status >= 400 && /day|limit|\$/iu.test(refusedDay.text), refusedDay.text);
+      await projectLimit(4, async () => {
+        const stillRefused = await heldStart.send();
+        assert(stillRefused.status >= 400, 'a raise that is still held must not allow the start');
+      });
+      assert.equal((await ok('GET', '/v1/loop-settings/unfiled')).settings.usdPerDay, 4);
+      assert((await heldStart.send()).status < 300, 'after the confirm the raised day limit lets the run start');
+      const liveBuilder = await builderOf(held);
+      await w.appendSpend(liveBuilder, 0);
+      await priced([liveBuilder]);
+      await w.appendSpend(liveBuilder, 300_000);
+      await priced([liveBuilder], 300_000);
+      await Bun.sleep(36_000); // more than two natural 15 s looks
+      assert.equal(await runStateOf(held), 'active');
+      assert.notEqual((await ferret(liveBuilder)).state, 'stopped');
+      console.log(
+        `9. Day limit raise ${dayBefore} -> $4: the start stayed refused while the raise was HELD, then worked after the confirm; the running builder passed the old ${dayBefore} day amount and was still working after 36 s (two natural looks).`,
+      );
+      const stopsBefore = (await w.sql<{ n: number }>('SELECT count(*) AS n FROM round_money_stops'))[0]?.n ?? 0;
+      await ok('POST', `/v1/board/tasks/${held}/supersede`, {
+        words: 'Change the invented spec while its builder is live.',
+        markdown: `${spec(1)}\nOne more invented line.\n`,
+      });
+      await ok('POST', `/v1/board/tasks/${held}/spec/approve`, { version: 2, maxUsd: 1 });
+      await until(
+        async () => ((await runStateOf(held)) !== 'active' ? true : undefined),
+        'the changed-spec run to end',
+      );
+      await until(
+        async () => ((await ferret(liveBuilder)).state === 'stopped' ? true : undefined),
+        'the live builder of the changed-spec run to be stopped',
+      );
+      assert.equal(
+        (await w.sql<{ n: number }>('SELECT count(*) AS n FROM round_money_stops'))[0]?.n ?? 0,
+        stopsBefore,
+        'a changed spec takes the original end path: no money hold',
+      );
+      console.log(
+        `10. Spec replaced and approved again while its builder was live: run state ${String(await runStateOf(held))}, builder stopped, no money stop was recorded for it.`,
+      );
+      await priced([liveBuilder]); // the stopped builder's spend is read before another task may start
+      await projectLimit(40);
+      const answered = await extraTask('Board Answer First', 1);
+      const answeredStart = await startExtra(answered);
+      const answeredFirst = await answeredStart.send();
+      assert(answeredFirst.status < 300, `${answeredFirst.status} ${answeredFirst.text}`);
+      const answeredBuilder = await builderOf(answered);
+      await w.appendSpend(answeredBuilder, 0);
+      await priced([answeredBuilder]);
+      const itemsBefore = new Set((await w.items()).map(row => row.id));
+      await w.appendSpend(answeredBuilder, 1_100_000);
+      const answeredItem = await until(
+        async () => (await w.items()).find(row => !itemsBefore.has(row.id) && row.context.includes(answered)),
+        'the money item of the task whose Board answer comes first',
+      );
+      await until(
+        async () => ((await ferret(answeredBuilder)).state === 'stopped' ? true : undefined),
+        'the money stop of the builder',
+      );
+      const answeredHold = (await taskView(answered)).work.ownerHold?.ask as string | undefined;
+      assert(answeredHold, 'the stopped task must have its owner hold');
+      await ok('POST', `/v1/board/tasks/${answered}/hold`, {
+        ask: answeredHold,
+        choice: 'more-rounds',
+        words: 'Keep going on the same spec.',
+      });
+      const stopKey = (
+        await w.sql<{ stop_key: string }>(
+          `SELECT stop_key FROM round_money_runs WHERE task = '${answered}' AND generation = 1`,
+        )
+      )[0]?.stop_key;
+      assert(stopKey, 'the run keeps its durable money stop');
+      const afterBoard = MoneyRecoverySchema.parse(
+        await person('GET', `/v1/rounds/money-stops/${encodeURIComponent(stopKey)}`),
+      );
+      assert(
+        (await w.items()).some(row => row.id === answeredItem.id),
+        'More rounds on the Board alone must not close the money item',
+      );
+      const stillHeld = afterBoard.runs.find(run => run.task === answered);
+      assert.equal(stillHeld?.state, 'held');
+      const directStart = await (await startExtra(answered)).send();
+      assert(directStart.status >= 400 && /money|\$/u.test(directStart.text), directStart.text);
+      console.log(
+        `11. Board More rounds answered before any money: item A${answeredItem.id} stays open, the run is still money-held (${stillHeld?.sentence ?? 'no sentence'}), and a direct start is refused: ${directStart.text.slice(0, 120)}`,
+      );
       const outsideMade = await ok('POST', '/v1/ferrets', { folder: w.work(), runtime: 'claude-default' });
       const outside = outsideMade.id as string;
       await until(

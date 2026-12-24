@@ -32,6 +32,12 @@ interface Kept {
   readonly retryCertain?: boolean;
 }
 const EMPTY: Kept = { words: '' };
+/** What an uncertain continuation says was sent (the first words, or none) and what the later words were that were not. */
+const sentWords = (sent: string, notSent: string): string => {
+  const first = sent.trim();
+  const later = notSent.trim();
+  return `${first === '' ? 'Sent without words.' : `Sent with your first words: ${first}.`}${later === '' ? '' : ` Not sent: ${later}.`}`;
+};
 const result = (outcome: Outcome | undefined) =>
   outcome === undefined ? null : (
     <p
@@ -142,7 +148,7 @@ export function MoneyCard({
             kind: 'done',
             words:
               press.continuation.kind === 'hold' && press.words.trim() !== held.words.trim()
-                ? `Sent with your first words: ${press.words.trim()}. Not sent: ${held.words.trim()}.`
+                ? sentWords(press.words, held.words)
                 : next === 'started'
                   ? 'Sent. The rounds go on.'
                   : 'Sent. The lead starts the rounds again.',

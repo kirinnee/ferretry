@@ -206,15 +206,7 @@ export class Importer {
     const { manifest } = bundle;
     const entry = (kind: string) => bundle.entries.find(candidate => candidate.kind === kind);
     const carriedStamp = bundle.entries.find(file => file.kind === 'session' && file.path === LOOP_RUN_TRANSFER_FILE);
-    if (
-      carriedStamp === undefined &&
-      manifest.entries.some(file => file.kind === 'session' && file.path === LOOP_RUN_TRANSFER_FILE)
-    )
-      throw new RelocateRefused(
-        409,
-        'This move names a run stamp but does not carry it. Its work is kept: start a new ferret in its work folder yourself.',
-        'bundle_refused',
-      );
+    // openBundle returns one entry for every manifest entry or refuses, so a stamp the manifest names is here.
     const stamp = carriedStamp === undefined ? undefined : readTransferredLoopStamp(carriedStamp.bytes);
     const activeRun =
       stamp?.state === 'active' ? { task: stamp.task, generation: stamp.generation, home: stamp.home } : undefined;

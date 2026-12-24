@@ -145,3 +145,102 @@ test('R19: current spec refusal replaces the old stop’s cause and never offers
   expect(current?.sentence).not.toContain('Settings');
   expect(current?.money?.allowAvailable).toBe(false);
 });
+
+const fakeMoney = (snapshot: Record<string, unknown>) =>
+  ({ snapshot: async () => ({ allowAvailable: false, amountUsd: 3, sentence: 'Fake.', ...snapshot }) }) as never;
+
+const read = async (
+  w: Awaited<ReturnType<typeof world>>,
+  money: Parameters<typeof moneyRecovery>[0]['money'],
+  patch: Record<string, unknown> = {},
+) =>
+  (
+    await moneyRecovery({
+      money,
+      store: w.store,
+      runs: w.r.runs,
+      ferrets: w.ferrets,
+      board: {
+        facts: w.deps.facts,
+        hold: async () => ({
+          title: 'Sort',
+          stage: 'stalled',
+          hold: { ask: 'loops.trip:F12:g1:1', words: 'The money limit stopped the run.' },
+        }),
+      },
+      ...patch,
+    }).read(w.stop.key)
+  ).runs[0];
+
+test('R19: a stop that cannot be read still holds the owner’s unfinished second step, and an unknown stop is not found', async () => {
+  const w = await world();
+  w.store.stopSnapshot = async () => {
+    throw new Error('the store is busy');
+  };
+  expect(await w.recovery.pending(w.stop.key)).toBe(true);
+  w.store.stopSnapshot = async () => undefined;
+  expect(await w.recovery.pending('loops.money:none')).toBe(false);
+  await expect(w.recovery.read('loops.money:none')).rejects.toMatchObject({ status: 404, code: 'not-found' });
+});
+
+test('R19: a run whose spec cannot be read, or whose board answer throws, is unreadable and keeps its work', async () => {
+  const w = await world();
+  w.deps.facts = async () => undefined;
+  expect(
+    await read(w, w.money, { board: { facts: async () => undefined, hold: async () => ({ stage: 'stalled' }) } }),
+  ).toMatchObject({
+    state: 'unreadable',
+    sentence: 'This run could not be read. Its work is kept. Try again.',
+  });
+  const broken = await read(w, w.money, {
+    board: {
+      facts: w.deps.facts,
+      hold: async () => {
+        throw new Error('the board is busy');
+      },
+    },
+  });
+  expect(broken).toMatchObject({
+    state: 'unreadable',
+    sentence: 'This run could not be read. Its work is kept. Try again.',
+  });
+});
+
+test('R19: a stop another stop replaced reads as answered, and a task waiting for its spec says so', async () => {
+  const w = await world();
+  const realRun = w.store.run.bind(w.store);
+  w.store.run = async (task, generation) =>
+    ({ ...(await realRun(task, generation)), stopKey: 'loops.money:another' }) as never;
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.state).toBe('answered');
+  w.store.run = realRun;
+  w.unapprove();
+  w.board('spec');
+  expect((await w.recovery.read(w.stop.key)).runs[0]).toMatchObject({
+    recovery: 'waiting-spec',
+    sentence: 'Waiting for a new spec. When it is approved, press Go on here.',
+  });
+});
+
+test('R19: an unreadable spend is told in words, and a day limit names its owner, used and limit', async () => {
+  const w = await world();
+  expect(await read(w, fakeMoney({ refusal: { kind: 'unknown' } }))).toMatchObject({
+    recovery: 'unknown',
+    sentence: 'We could not read what this task spent, so it stopped. Open Usage to see why, then press Read again.',
+  });
+  const day = await read(
+    w,
+    fakeMoney({
+      refusal: {
+        kind: 'later',
+        scope: 'project-day',
+        usedUsd: 4,
+        limitUsd: 3,
+        setBy: 'project',
+        laterAtMs: Date.now() + 3_600_000,
+      },
+    }),
+  );
+  expect(day?.recovery).toBe('day');
+  expect(day?.sentence).toContain('$4.00');
+  expect(day?.sentence).toContain('$3.00');
+});

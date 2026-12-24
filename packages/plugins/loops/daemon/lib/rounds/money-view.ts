@@ -14,14 +14,13 @@ const displayed = (limits: EffectiveLimits): Limit =>
   [limits.runUsd, limits.loopUsdPerDay, limits.projectUsdPerDay, limits.machineUsdPerDay].reduce((a, b) =>
     b.value < a.value ? b : a,
   );
-const sourceWords = (limit: Limit): string =>
-  limit.setBy === 'spec'
-    ? 'spec'
-    : limit.setBy === 'project'
-      ? 'the project’s setting'
-      : limit.setBy === 'machine'
-        ? 'the machine’s day limit'
-        : 'the task’s setting';
+const SOURCE_WORDS: Readonly<Record<Limit['setBy'], string>> = {
+  spec: 'spec',
+  project: 'the project’s setting',
+  machine: 'the machine’s day limit',
+  loop: 'the task’s setting',
+};
+const sourceWords = (limit: Limit): string => SOURCE_WORDS[limit.setBy];
 
 export function moneyViews(input: {
   readonly project: (project: string) => ProjectLoopSettings | undefined;

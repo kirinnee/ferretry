@@ -265,3 +265,31 @@ test('a helper that really launched but left no readable transcript still holds 
   const next = { ...w.run, generation: w.run.generation + 1, startedAt: w.r.fakes.now };
   expect((await w.money.check(next, true)).kind).toBe('refuse');
 });
+
+test('a reading below the figure a membership started with is unknown, never a negative spend', async () => {
+  const whole = {
+    status: 'read',
+    readAtMs: 1_000,
+    turns: 1,
+    calls: 1,
+    inputTokens: 1,
+    cachedInputTokens: 0,
+    outputTokens: 1,
+    cost: { usdMicros: 1_000_000, unpricedCalls: 0 },
+  };
+  const usage = { sessionSpend: async () => new Map([['m', whole]]) } as never;
+  const member = {
+    id: 'm',
+    task: 'F12',
+    generation: 1,
+    project: 'unfiled',
+    startedAt: 0,
+    endedAt: null,
+    live: true,
+    startUsdMicros: 5_000_000,
+  };
+  const source = moneySource({ usage: () => usage, rememberFinal: async () => {} });
+  expect((await source.read([member]))[0]?.unknown).toBe(
+    'The spend reading precedes this membership’s starting figure.',
+  );
+});

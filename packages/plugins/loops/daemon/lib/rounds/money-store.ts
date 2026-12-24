@@ -57,6 +57,8 @@ export class MoneyStore {
   constructor(
     private readonly store: LoopsStore,
     private readonly db: WorkerDb,
+    /** How many rows one read takes; a test makes it small to walk every page. */
+    private readonly page: number = PAGE,
   ) {}
 
   private async write(sql: string, params: readonly unknown[]): Promise<void> {
@@ -144,12 +146,12 @@ export class MoneyStore {
           (started_at >= ? OR ended_at IS NULL OR ended_at >= ? OR EXISTS
             (SELECT 1 FROM round_money_members m WHERE m.task = r.task AND m.generation = r.generation AND (m.ended_at IS NULL OR m.ended_at >= ?)))
         ORDER BY task, generation LIMIT ?`,
-          [task, task, generation, dayStart, dayStart, dayStart, PAGE],
+          [task, task, generation, dayStart, dayStart, dayStart, this.page],
         ),
       );
       result.push(...rows);
       const last = rows.at(-1);
-      if (last === undefined || rows.length < PAGE) return result;
+      if (last === undefined || rows.length < this.page) return result;
       task = last.task;
       generation = last.generation;
     }
@@ -204,12 +206,12 @@ export class MoneyStore {
         await this.db.page<MoneyRunRow>(
           `SELECT ${RUN_COLUMNS} FROM round_money_runs
         WHERE stop_key IS NOT NULL AND (task, generation) > (?, ?) ORDER BY task, generation LIMIT ?`,
-          [task, generation, PAGE],
+          [task, generation, this.page],
         ),
       );
       result.push(...rows);
       const last = rows.at(-1);
-      if (last === undefined || rows.length < PAGE) return result;
+      if (last === undefined || rows.length < this.page) return result;
       task = last.task;
       generation = last.generation;
     }
@@ -238,12 +240,12 @@ export class MoneyStore {
         await this.db.page<Omit<MoneyMemberRow, 'live'> & { finalUsdMicros: number | null }>(
           `SELECT ${MEMBER_COLUMNS} FROM round_money_members WHERE (ferret, task, generation) > (?, ?, ?)
           ${filter} ORDER BY ferret, task, generation LIMIT ?`,
-          [after, task, generation, ...args, PAGE],
+          [after, task, generation, ...args, this.page],
         ),
       );
       result.push(...rows.map(row => this.memberOf(row)));
       const last = rows.at(-1);
-      if (last === undefined || rows.length < PAGE) return result;
+      if (last === undefined || rows.length < this.page) return result;
       after = last.id;
       task = last.task;
       generation = last.generation;
@@ -404,7 +406,7 @@ export class MoneyStore {
       const rows = unwrap(
         await this.db.page<Omit<MoneyStop, keyof StopDetails> & { readonly details: string }>(
           `SELECT ${STOP_COLUMNS} FROM round_money_stops WHERE cleared_at IS NULL AND key > ? ORDER BY key LIMIT ?`,
-          [after, PAGE],
+          [after, this.page],
         ),
       );
       out.push(
@@ -414,7 +416,7 @@ export class MoneyStore {
         })),
       );
       const last = rows.at(-1);
-      if (last === undefined || rows.length < PAGE) return out;
+      if (last === undefined || rows.length < this.page) return out;
       after = last.key;
     }
   }

@@ -132,6 +132,43 @@ test('An uncertain continuation retains its identity and says which words were s
   expect(root.textContent).toContain('Sent with your first words: first words. Not sent: changed words.');
 });
 
+test('An uncertain first press without words says it was sent without words, and what was not sent', async () => {
+  const HOLD = 'POST /v1/board/tasks/:taskId/hold';
+  const { client } = fakeClient({
+    [READ]: () => value,
+    'POST /v1/rounds/:task/money/allow': () => ({}),
+    [HOLD]: (_init, n) => {
+      if (n === 1) throw new Error('The connection ended.');
+      return {};
+    },
+  });
+  const root = await draw(client);
+  await press(root, '[data-money-go="F12"]');
+  await typeInto(root, '[data-money-words="F12"]', 'new words');
+  await press(root, '[data-money-go="F12"]');
+  expect(root.textContent).toContain('Sent without words. Not sent: new words.');
+  expect(root.textContent).not.toContain('Sent with your first words');
+});
+
+test('An uncertain press followed by emptied words has no Not sent part', async () => {
+  const HOLD = 'POST /v1/board/tasks/:taskId/hold';
+  const { client } = fakeClient({
+    [READ]: () => value,
+    'POST /v1/rounds/:task/money/allow': () => ({}),
+    [HOLD]: (_init, n) => {
+      if (n === 1) throw new Error('The connection ended.');
+      return {};
+    },
+  });
+  const root = await draw(client);
+  await typeInto(root, '[data-money-words="F12"]', 'first words');
+  await press(root, '[data-money-go="F12"]');
+  await typeInto(root, '[data-money-words="F12"]', '');
+  await press(root, '[data-money-go="F12"]');
+  expect(root.textContent).toContain('Sent with your first words: first words.');
+  expect(root.textContent).not.toContain('Not sent');
+});
+
 test('A failed reread keeps the last known day turn under Leave stopped', async () => {
   const turn = Date.now() + 24 * 60 * 60_000;
   const { client } = fakeClient({
