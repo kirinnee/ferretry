@@ -62,7 +62,10 @@ const raiseItem = async (): Promise<string> => {
       item: {
         topic,
         title: 'A job',
-        type: 'got-it',
+        type: 'choice',
+        options: [{ label: 'Small' }, { label: 'Large' }],
+        recommended: 'Small',
+        why: 'It is cheaper.',
         about: 'Why it matters.',
         where: 'Where it stands.',
         need: 'not-needed',
@@ -85,7 +88,8 @@ const resolveWith = async (who: object, id: string, ferret = RAISER) =>
 
 const stateOf = async (id: string) =>
   jsonBody(await viaTopics({ method: 'GET', path: `/v1/agendas/${id}`, headers: human as never })) as {
-    agenda: { rounds: { action: { type: string }; after?: string }[] };
+    state: string;
+    agenda: { whereWeAre: string; rounds: { action: { type: string } }[] };
   };
 
 describe('done --result on an agenda item, through the agenda route', () => {
@@ -94,8 +98,12 @@ describe('done --result on an agenda item, through the agenda route', () => {
     const done = await resolveWith(agentIn(RAISER), id);
     expect([done.status, done.status === 200 ? '' : JSON.stringify(done.body)]).toEqual([200, '']);
     const read = await stateOf(id);
-    expect(read.agenda.rounds.length).toBeGreaterThanOrEqual(1);
-    expect(JSON.stringify(read)).toContain('We went with the small one.');
+    // He never answered the choice: the same round becomes a Got it that says so and carries the result; the item stays open.
+    expect(read.state).toBe('open');
+    expect(read.agenda.rounds).toHaveLength(1);
+    expect(read.agenda.rounds.at(-1)?.action.type).toBe('got-it');
+    expect(read.agenda.whereWeAre).toContain('You did not answer this:');
+    expect(read.agenda.whereWeAre).toContain('We went with the small one.');
   });
 
   test('only the ferret that raised it may finish it with a result: the owner and another ferret are refused, and nothing changes', async () => {

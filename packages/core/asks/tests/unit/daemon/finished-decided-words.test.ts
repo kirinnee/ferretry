@@ -9,6 +9,9 @@ describe('what the owner decided, in the words a ferret reads on a finished item
     expect(decidedLine({ effect: 'approve', text: 'go ahead' }, same)).toBe('You approved it. You added: go ahead');
     expect(decidedLine({ effect: 'reject', text: 'not now' }, same)).toBe('You refused it. You added: not now');
     expect(decidedLine({ effect: 'good' }, same)).toBe('You said it was good.');
+    expect(decidedLine({ effect: 'good', text: 'best one yet' }, same)).toBe(
+      'You said it was good. You added: best one yet',
+    );
   });
 
   test('a choice names the label he saw, falls back to the stored word, and says nothing when no choice is kept', () => {
