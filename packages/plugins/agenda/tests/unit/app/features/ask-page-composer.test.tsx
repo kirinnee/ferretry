@@ -179,6 +179,27 @@ describe('the composer under an open ask', () => {
     expect(root.textContent).toContain('forty two');
   });
 
+  it('an opened NOTICE asks nothing: no "What I need from you", only Got it; "…" keeps Copy link and has no Skip', async () => {
+    const { root } = await open({ type: 'notice' });
+    expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('Got it');
+    expect(root.textContent).not.toContain('What I need from you');
+    expect(root.querySelector('[data-ask-about="need"]')).toBeNull();
+    expect(root.querySelector('[data-answer="got-it"]')).not.toBeNull();
+    await click(root, '[data-ask-more]');
+    const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
+    expect(items).toContain('Copy link');
+    expect(items).not.toContain('Skip');
+  });
+
+  it('a choice keeps its "What I need from you" heading and its Skip', async () => {
+    const { root } = await open(CHOICE);
+    expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
+    expect(root.querySelector('[data-ask-about="need"]')).not.toBeNull();
+    await click(root, '[data-ask-more]');
+    const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
+    expect(items).toContain('Skip');
+  });
+
   it('quotes a part into the composer after what is already typed, and sends nothing', async () => {
     const { root, box, posts } = await open(CHOICE);
     box.draft = 'Hello';
@@ -407,6 +428,51 @@ describe('the composer under an open ask', () => {
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-2', reply: { type: 'choice', choice: 'approve' } }]);
   });
 
+  it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'allow', label: 'Overwrite' },
+        { id: 'deny', label: 'Keep' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda' }, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          request: { match: { yes: 'allow', text: 'garden-plan' } },
+          agenda: {
+            premise: 'A plan.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    const word = root.querySelector('[data-ask-confirm-word]') as HTMLInputElement;
+    await type('do it tonight');
+    // Words in the message box are never taken for the word.
+    await click(root, '[data-answer="allow"]');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    await typeInto(word, 'garden-plan');
+    await click(root, '[data-answer="allow"]');
+    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
+    await typeInto(word, 'garden');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    expect(posts()).toEqual([]);
+    await typeInto(word, 'garden-plan');
+    await click(root, '[data-answer="allow"]');
+    await click(root, { text: 'pick without them' });
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },
+    ]);
+  });
+
   it('holds the answers until the ferret’s notes for THIS version are read, and says when they could not be', async () => {
     const { root, world, posts } = await open(CHOICE, [{ name: 'Where we are', body: 'One copy is safe.' }]);
     expect(root.textContent).toContain('One copy is safe.');
@@ -555,5 +621,50 @@ describe('the composer under an open ask', () => {
     await interact(() => (box.props.onReplied as () => void)());
     expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('This stays open until you answer it.');
     expect(posts()).toEqual([]);
+  });
+});
+
+describe('the words left in the message box, named before the press (read 2, block 4)', () => {
+  const todo = (table: ReturnType<typeof tableOf>) => {
+    table.world.daemon.agendas.A1 = {
+      id: 'A1',
+      etag: 'etag-1',
+      state: 'open',
+      waiting: 'owner',
+      topic: 'A7',
+      agenda: {
+        title: 'Garden chores',
+        topic: 'A7',
+        premise: 'Two chores.',
+        context: '',
+        whereWeAre: 'Both are open.',
+        links: { tasks: [], artifacts: [] },
+        rounds: [{ action: { type: 'got-it' }, after: 'Done.' }],
+      },
+      action: { type: 'got-it' },
+      page: {
+        type: 'todo',
+        need: 'Do the chore.',
+        leftOut: [],
+        tabs: [],
+        steps: [{ id: 'water', text: 'Water the ferns' }],
+        ticks: { round: 1, done: {} },
+      },
+    };
+  };
+
+  it('a to-do says so the moment words are typed in the real box, and not before', async () => {
+    const { root, type } = await open(
+      { type: 'agenda', about: { kind: 'machine' }, raiser: 'board' } as never,
+      undefined,
+      {
+        before: todo,
+      },
+    );
+    expect(root.querySelector('[data-item-words]')).toBeNull();
+    await type('the third depends on the price');
+    expect(root.querySelector('[data-item-words]')).not.toBeNull();
+    await type('');
+    expect(root.querySelector('[data-item-words]')).toBeNull();
   });
 });

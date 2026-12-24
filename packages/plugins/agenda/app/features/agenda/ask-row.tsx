@@ -42,7 +42,9 @@ export function AskRowView({
     <li className="fy-ask-row" data-ask={row.id} data-urgency={row.urgency} data-held={held ? '' : undefined}>
       <button className="fy-ask-row__open" onClick={() => onOpen(row, boardOf(row))} type="button">
         <span className="fy-ask-row__title">{row.title}</span>
-        {row.summary === undefined ? null : <span className="fy-ask-row__summary">{row.summary}</span>}
+        {row.summary === undefined || row.summary.trim() === row.title.trim() ? null : (
+          <span className="fy-ask-row__summary">{row.summary}</span>
+        )}
         <span className="fy-ask-row__meta">
           <span className="fy-ask-row__kind">{KIND_LABEL[row.type]}</span>
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
