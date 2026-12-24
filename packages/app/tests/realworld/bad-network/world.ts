@@ -125,6 +125,8 @@ export const startWorld = async (options: {
   readonly relay?: boolean;
   /** A compiled `fyd` to run as a process instead of the in-process daemon (the speech host needs one). */
   readonly daemonBinary?: string;
+  /** scratch: more files/records planted into the home before the daemon's boot */
+  readonly extraSeed?: (home: string) => Promise<void>;
 }): Promise<World> => {
   const relay = options.relay === true ? startLocalRelay() : undefined;
   const built = await buildSite(relay?.origin);
@@ -144,6 +146,7 @@ export const startWorld = async (options: {
         );
       }
       await plantFerrets(home);
+      if (options.extraSeed !== undefined) await options.extraSeed(home);
       if (harness !== undefined) await plantTalk(home);
       // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
       if (options.voiceModels !== undefined)
