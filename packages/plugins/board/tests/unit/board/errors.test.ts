@@ -44,4 +44,21 @@ describe('board errors', () => {
       code: 'unavailable',
     });
   });
+
+  it('should say a newer file for the paths that name their own detail, and keep their detail for anything else', () => {
+    // Arrange
+    const damage = { file: 'board.sqlite', reason: 'schema', sentence: NEWER_FILE_WORDS } as const;
+
+    // Act
+    const asNewer = BoardUnavailableError.fromFailure(
+      { kind: 'damaged', damage },
+      'the tasks could not be read (damaged)',
+    );
+    const asBusy = BoardUnavailableError.fromFailure({ kind: 'busy' }, 'the tasks could not be read (busy)');
+
+    // Assert
+    should(asNewer.message).equal(NEWER_FILE_WORDS);
+    should(asBusy.message).equal(BOARD_UNAVAILABLE_MESSAGE);
+    should(asBusy.detail).equal('the tasks could not be read (busy)');
+  });
 });

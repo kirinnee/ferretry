@@ -487,7 +487,10 @@ export function BoardPage({
       {board.machines
         .filter(machine => machine.status === 'error' && !(newerFile && machine.error === NEWER_FILE_WORDS))
         .map(machine => {
-          const said = `${machine.machine} did not answer: ${machine.error ?? 'unreachable'}`;
+          const said =
+            machine.error === NEWER_FILE_WORDS
+              ? `${machine.machine}: ${NEWER_FILE_WORDS}`
+              : `${machine.machine} did not answer: ${machine.error ?? 'unreachable'}`;
           const key = `${machine.daemonId}:${said}`;
           if (dismissedErrors.has(key)) return null;
           return (

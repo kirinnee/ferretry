@@ -2509,6 +2509,7 @@ unit	0.0	packages/plugins/board/tests/unit/app/board-detail-sections.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/app/board-detail.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-human.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-model.test.ts
+unit	0.1	packages/plugins/board/tests/unit/app/board-page-newer-file.test.tsx
 unit	0.1	packages/plugins/board/tests/unit/app/board-page-pinned.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/app/board-phone.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-present.test.ts

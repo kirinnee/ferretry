@@ -1,4 +1,5 @@
 import { isNewerFile, NEWER_FILE_WORDS, type StateDamage } from '@ferretry/kernel/contract';
+import type { DbFailure } from '@ferretry/kernel/worker-db';
 import type { BoardErrorCode } from '../../../contract/index.ts';
 import type { BoardStanding } from './authority.ts';
 
@@ -38,6 +39,13 @@ export class BoardUnavailableError extends Error {
     super(words);
     this.name = 'BoardUnavailableError';
     this.detail = detail;
+  }
+
+  /** What a failed read of the board is, for the paths that name their own detail: a newer file says so, anything else keeps `detail`. */
+  static fromFailure(failure: DbFailure, detail: string): BoardUnavailableError {
+    return failure.kind === 'damaged'
+      ? BoardUnavailableError.fromDamage(failure.damage)
+      : new BoardUnavailableError(detail);
   }
 
   /** A database the board could not open: a file another version wrote says so ({@link NEWER_FILE_WORDS}), anything else keeps the fixed words. */
