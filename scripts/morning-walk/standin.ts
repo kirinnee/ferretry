@@ -123,11 +123,53 @@ const wrapped = (prefix: string, text: string): string[] => {
   return out.map((row, index) => (index === 0 ? prefix : '  ') + row);
 };
 let typed = '';
+/** A Claude Code tool-permission dialog (shape read off the 2.1.281 fixture): while it is up the box is gone, as in the real program. */
+let dialog: string[] | undefined;
+let permitResolve: ((choice: number) => void) | undefined;
+let permitCursor = 1;
+let dialogBuild: (() => string[]) | undefined;
+const alwaysAllowed = new Set<string>();
+const PERMIT_LOG = '/tmp/mw-standin-permit.log';
+const permitNote = (text: string): void => {
+  try {
+    appendFileSync(PERMIT_LOG, `${new Date().toISOString()} pid ${String(process.pid)} ${text}\n`);
+  } catch {
+    // a log is a help, never a reason to fail
+  }
+};
+const dialogRows = (command: string): string[] => {
+  const mark = (n: number): string => (permitCursor === n ? '❯ ' : '  ');
+  return [
+    '─'.repeat(columns()),
+    ' Bash command',
+    ' Tip: auto mode handles these prompts for you — choose "switch to auto mode" below',
+    '',
+    `   ${command}`,
+    '',
+    ' This command requires approval',
+    '',
+    ' Do you want to proceed?',
+    ` ${mark(1)}1. Yes`,
+    ` ${mark(2)}2. Yes, and don’t ask again for: ${command}`,
+    ` ${mark(3)}3. Yes, and switch to auto mode · auto mode handles these prompts for you`,
+    ` ${mark(4)}4. No`,
+    '',
+    ' Esc to cancel · Tab to amend',
+  ];
+};
 /** Messages that arrived while a turn runs: Claude draws each as a `❯` row ABOVE the spinner, closed by a send-now hint. */
 const queued: string[] = [];
 const paint = (): void => {
   if (!process.stdout.isTTY) return;
   const height = process.stdout.rows ?? 30;
+  if (dialog !== undefined) {
+    const roomD = Math.max(3, height - dialog.length);
+    const shownD = [...screenRows, ...liveRows].slice(-roomD);
+    process.stdout.write(
+      `\x1b[H\x1b[2J${[...shownD, ...Array.from({ length: roomD - shownD.length }, () => ''), ...dialog].join('\r\n')}`,
+    );
+    return;
+  }
   const rule = '─'.repeat(columns());
   const foot = ['  ⏵⏵ auto mode on (shift+tab to cycle)'];
   const box = wrapped('❯ ', typed);
@@ -284,6 +326,75 @@ const bash = async (messageId: string, command: string, description: string, ms 
   return out;
 };
 
+/**
+ * A tool call that Claude has NOT been allowed to run: the transcript gets the tool_use first (the pending call the Warden reads), the pane shows the
+ * dialog and waits for a key (1 Yes, 2 Yes and do not ask again, 3 Yes + auto mode, 4 No / Esc). A Yes runs the command for real (and logs it); a No
+ * runs nothing and writes Claude's own rejection result. Every key and every outcome is logged to /tmp/mw-standin-permit.log.
+ */
+const permit = async (messageId: string, command: string): Promise<void> => {
+  const tool = `toolu_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
+  pushRows([`● Bash(${command.replace(/\s+/gu, ' ').slice(0, Math.max(10, columns() - 12))})`]);
+  assistant(
+    messageId,
+    { type: 'tool_use', id: tool, name: 'Bash', input: { command } },
+    'tool_use',
+    60 + command.length,
+  );
+  let choice = 1;
+  if (alwaysAllowed.has(command)) permitNote(`SKIPPED-DIALOG (always allowed) cmd=${command}`);
+  else {
+    permitNote(`SHOWN cmd=${command}`);
+    choice = await new Promise<number>(resolve => {
+      permitCursor = 1;
+      permitResolve = resolve;
+      dialogBuild = () => dialogRows(command);
+      dialog = dialogBuild();
+      paint();
+    });
+    dialog = undefined;
+    permitResolve = undefined;
+  }
+  if (choice === 2) alwaysAllowed.add(command);
+  if (choice === 4) {
+    permitNote(`DENIED cmd=${command}`);
+    toolResult(
+      tool,
+      "The user doesn't want to proceed with this tool use. The tool use was rejected. STOP what you are doing and wait for the user to tell you how to proceed.",
+      true,
+    );
+    pushRows(['  ⎿  Interrupted · What should Claude do instead?']);
+    return;
+  }
+  permitNote(`RUN choice=${String(choice)} cmd=${command}`);
+  const { out, code } = await runShell(command, 60_000, tool);
+  toolResult(tool, out === '' ? '(no output)' : out, code !== 0);
+  pushRows([`  ⎿  ${(out.split('\n')[0] ?? '').slice(0, Math.max(10, columns() - 8)) || '(no output)'}`]);
+};
+
+/** A plain numbered harness dialog ("title | row | row"), held until a key: what Warden's "Teach it a screen" reads. */
+const screenDialog = async (spec: string): Promise<void> => {
+  const [title = 'Dialog', ...rows] = spec.split('|').map(part => part.trim());
+  const build = (): string[] => [
+    '─'.repeat(columns()),
+    ` ${title}`,
+    '',
+    ...rows.map((row, i) => ` ${permitCursor === i + 1 ? '❯ ' : '  '}${String(i + 1)}. ${row}`),
+    '',
+    ' Enter to confirm · Esc to cancel',
+  ];
+  permitNote(`SCREEN SHOWN title=${title}`);
+  const choice = await new Promise<number>(resolve => {
+    permitCursor = 1;
+    permitResolve = resolve;
+    dialogBuild = build;
+    dialog = build();
+    paint();
+  });
+  dialog = undefined;
+  permitResolve = undefined;
+  permitNote(`SCREEN ANSWERED choice=${String(choice)} title=${title}`);
+};
+
 const thinking = (messageId: string, text: string): void => {
   assistant(
     messageId,
@@ -430,7 +541,9 @@ const turn = async (message: string): Promise<void> => {
     .map(line => line.trim())
     .filter(Boolean);
   const signal = /run: (fy signal done "[^"]*")/iu.exec(expand(message))?.[1];
-  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY|STREAM|MANY):/u.test(line));
+  const directives = lines.filter(line =>
+    /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY|STREAM|MANY|PERMIT|SCREEN):/u.test(line),
+  );
   thinking(
     messageId,
     `The person wrote: "${message.slice(0, 160)}". I will answer in plain words and do what they asked.`,
@@ -449,6 +562,10 @@ const turn = async (message: string): Promise<void> => {
     const body = rest.join(':').trim();
     if (kind === 'RUN') {
       await bash(messageId, body, `Run: ${body.slice(0, 60)}`);
+    } else if (kind === 'SCREEN') {
+      await screenDialog(body);
+    } else if (kind === 'PERMIT') {
+      await permit(messageId, body);
     } else if (kind === 'SLEEP') {
       await bash(messageId, `sh -c 'echo working; sleep ${Math.max(1, Number(body) || 5)}; echo done'`, 'A long step');
     } else if (kind === 'WRITE') {
@@ -602,6 +719,21 @@ if (process.stdin.isTTY) {
       );
     } catch {
       // logging must never change what the stand-in does
+    }
+    if (permitResolve !== undefined) {
+      permitNote(`KEY ${JSON.stringify(text)}`);
+      let picked: number | undefined;
+      if (text === '\x1b') picked = 4;
+      else if (/^[1-4]$/u.test(text)) picked = Number(text);
+      else if (text === '\r' || text === '\n') picked = permitCursor;
+      else if (text === '\x1b[B' || text === '\x1bOB') permitCursor = Math.min(4, permitCursor + 1);
+      else if (text === '\x1b[A' || text === '\x1bOA') permitCursor = Math.max(1, permitCursor - 1);
+      if (picked !== undefined) permitResolve(picked);
+      else if (dialog !== undefined && dialogBuild !== undefined) {
+        dialog = dialogBuild();
+        paint();
+      }
+      return;
     }
     for (let i = 0; i < text.length; i += 1) {
       if (text.startsWith('\x1b[200~', i)) {

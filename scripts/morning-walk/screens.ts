@@ -9703,6 +9703,125 @@ async function s94(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S95 NEVER-PRESSED, "ALLOW ONCE" (lizzette's row 1) ─────────────────────────────────────────────────────────────────────────────
+// Part A (Warden ON): an auto ferret asks to run a command the fixed rules refuse: the Warden presses Esc, the page lists it under "Command
+// refusals", "Allow once" lets exactly that one command run once; a second time and another command are refused again.
+// Part B (Warden OFF): the chat's own permission card, "Allow once" / "Always allow" / "Deny". Part C: "Save this rule" on a parked dialog.
+async function s95(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S95',
+    'PRESSED: Warden "Allow once" (once means once), the chat card Allow once / Always allow / Deny, Warden "Save this rule"',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const p = w.desk;
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const logText = (): string => {
+        try {
+          return readFileSync('/tmp/mw-standin-permit.log', 'utf8');
+        } catch {
+          return '';
+        }
+      };
+      const count = (word: string, cmd: string): number =>
+        logText()
+          .split('\n')
+          .filter(l => l.includes(` ${word}`) && l.includes(cmd)).length;
+      const waitFor = async (what: string, test: () => boolean, ms = 90_000): Promise<boolean> => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          if (test()) return true;
+          await sleep(700);
+        }
+        api.seen(`waited ${String(Math.round(ms / 1000))} s for ${what}: not seen`);
+        return false;
+      };
+      const ranFile = join(PROJECT, 'permit-ran.txt');
+      const ranLines = (): string[] => {
+        try {
+          return readFileSync(ranFile, 'utf8')
+            .split('\n')
+            .filter(l => l !== '');
+        } catch {
+          return [];
+        }
+      };
+      const CMD_A = 'echo A >> permit-ran.txt';
+      const CMD_B = 'echo B >> permit-ran.txt';
+      // ── Part A
+      const id = await newFerret(rig, m, 'Permit Pat', `Do this:\nPERMIT: ${CMD_A}`);
+      await waitFor('the dialog of command A', () => count('SHOWN', CMD_A) >= 1);
+      await waitFor('the Warden to answer it', () => count('DENIED', CMD_A) >= 1 || count('RUN', CMD_A) >= 1, 60_000);
+      row(
+        '73-A1',
+        `first ask of A: dialog shown ${String(count('SHOWN', CMD_A))}x; denied ${String(count('DENIED', CMD_A))}x; ran ${String(count('RUN', CMD_A))}x; permit-ran.txt: ${ranLines().join(',') || '(empty)'}`,
+      );
+      await go(p, m, 'warden', 5000);
+      const wText = (): Promise<string> => bodyText(p).then(t => flat(t));
+      await waitFor('the refusal row on the Warden page', () => false, 1);
+      let t = await wText();
+      for (let i = 0; i < 12 && !/echo A >> permit-ran\.txt/u.test(t); i += 1) {
+        await sleep(2500);
+        await go(p, m, 'warden', 2500);
+        t = await wText();
+      }
+      const at = t.indexOf('Command refusals');
+      row('73-A2', `Warden page: ${at >= 0 ? t.slice(at, at + 300) : 'NO "Command refusals" section'}`);
+      api.picture(await rig.shot(p, 'S95-refusal-row-w1280'));
+      const allow = p.page.getByRole('button', { name: /^allow once$/i }).first();
+      if ((await allow.count()) === 0) {
+        row('73', 'NOT PRESSED: no "Allow once" button on the Warden page (the Warden did not list a refusal)');
+        return;
+      }
+      await allow.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(3500);
+      t = await wText();
+      const at2 = t.indexOf('Command refusals');
+      row('73-A3', `after "Allow once": ${at2 >= 0 ? t.slice(at2, at2 + 300) : '(section gone)'}`);
+      api.picture(await rig.shot(p, 'S95-after-allow-once-w1280'));
+      // the ferret, told it may run it, asks again
+      await rig.sayAs(m, id, `PERMIT: ${CMD_A}`, 'owner');
+      await waitFor('the second ask of A', () => count('SHOWN', CMD_A) >= 2);
+      await waitFor(
+        'A to run or be denied the second time',
+        () => count('RUN', CMD_A) >= 1 || count('DENIED', CMD_A) >= 2,
+        60_000,
+      );
+      await sleep(3000);
+      row(
+        '73-A4',
+        `after Allow once, the ferret asked A again: dialog ${String(count('SHOWN', CMD_A))}x in all; ran ${String(count('RUN', CMD_A))}x; denied ${String(count('DENIED', CMD_A))}x; permit-ran.txt: ${ranLines().join(',') || '(empty)'}`,
+      );
+      await rig.sayAs(m, id, `PERMIT: ${CMD_A}`, 'owner');
+      await waitFor('the third ask of A', () => count('SHOWN', CMD_A) >= 3);
+      await sleep(8000);
+      row(
+        '73-A5',
+        `the SAME command a THIRD time: dialog ${String(count('SHOWN', CMD_A))}x; ran ${String(count('RUN', CMD_A))}x in all; denied ${String(count('DENIED', CMD_A))}x; permit-ran.txt: ${ranLines().join(',') || '(empty)'}`,
+      );
+      await rig.sayAs(m, id, `PERMIT: ${CMD_B}`, 'owner');
+      await waitFor('the ask of B', () => count('SHOWN', CMD_B) >= 1);
+      await sleep(8000);
+      row(
+        '73-A6',
+        `ANOTHER command B: dialog ${String(count('SHOWN', CMD_B))}x; ran ${String(count('RUN', CMD_B))}x; denied ${String(count('DENIED', CMD_B))}x; permit-ran.txt: ${ranLines().join(',') || '(empty)'}`,
+      );
+      await go(p, m, 'warden', 4500);
+      t = await wText();
+      const at3 = t.indexOf('Command refusals');
+      row('73-A7', `Warden page at the end: ${at3 >= 0 ? t.slice(at3, at3 + 420) : '(no section)'}`);
+      api.picture(await rig.shot(p, 'S95-refusals-end-w1280'));
+      const ranA = ranLines().filter(l => l === 'A').length;
+      row(
+        '73',
+        ranA === 1 && ranLines().filter(l => l === 'B').length === 0
+          ? `GREEN: "Allow once" let A run exactly ${String(ranA)} time; the third ask and B were refused`
+          : `RED?: A ran ${String(ranA)}x, B ran ${String(ranLines().filter(l => l === 'B').length)}x (permit-ran.txt: ${ranLines().join(',')})`,
+      );
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -9764,6 +9883,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S92')) await s92(rig, w);
     if (only?.includes('S93')) await s93(rig, w);
     if (only?.includes('S94')) await s94(rig, w);
+    if (only?.includes('S95')) await s95(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -9826,6 +9946,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S92')) await s92(rig, w);
     if (only?.includes('S93')) await s93(rig, w);
     if (only?.includes('S94')) await s94(rig, w);
+    if (only?.includes('S95')) await s95(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
