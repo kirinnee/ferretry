@@ -216,22 +216,29 @@ new: the branch can hold a new build under the same `5.0.0`. So `fy update` (the
    read, changes nothing. A newer major is refused as always (`--major` allows it). An **older** major is
    refused whatever you pass: such a machine never moves back to version 4.
 4. **The usual questions** (`--yes`, `--when-idle`, a running turn).
-5. **The move.** The profile link (`~/.nix-profile`, found once) is given as `--profile <link>` to every
-   `nix profile` call of the update (list, upgrade, rollback), so they cannot act on different profiles. The profile
-   generation number is remembered (read from that link; if it cannot be read the update refuses before moving). If
-   the daemon that serves is not the program the profile holds now, the update refuses and names
-   `fy daemon restart` (reconcile first), so a way back always has one program to return to. Right before the move the entry is read again: its source,
+5. **The move.** The profile link is found ONCE, together with the entry: of the profiles `~/.nix-profile` and the XDG
+   profile (`~/.local/state/nix/profiles/profile`) it is the one whose entry owns the store package the daemon runs
+   (a namesake entry of another profile is never touched; none or two owners is a refusal; an install without a
+   `~/.nix-profile` link is found all the same). It is given as `--profile <link>` to every `nix profile` call of the
+   update (list, upgrade, rollback), and every rollback hint names it. Before the move the whole `nix profile list --json`
+   is kept and the HIGHEST generation that exists is read (if it cannot be read the update refuses before moving). If the
+   daemon that serves is not the program the profile holds now, or on Linux that cannot be read, the update refuses and
+   names `fy daemon restart` (reconcile first), so a way back always has one program to return to. Right before the move the entry is read again: its source,
    attribute, priority and held revision must still be the judged ones, else the update refuses. Then one
    `nix profile upgrade --refresh <element>` (Nix keeps its branch source, attribute and priority, so the next update
-   works the same way). Afterwards the entry must hold exactly the judged revision, in the generation that
-   stands there now (larger than the remembered one; Nix numbers after the highest that exists, so after a rollback
-   from 8 to 7 the next move makes 9, not 8). If not, the update goes back with
-   `nix profile rollback --profile <link> --to <remembered generation>`, and only while the profile is still the
-   generation this update made. Anything else (another operation moved the profile too) is only told, never
+   works the same way). Afterwards the entry must hold exactly the judged revision, in the generation
+   right after the highest one that existed (Nix numbers after the highest, so after a rollback from 8 to 7 the next
+   move makes 9, not 8), and the list may differ in OUR entry alone. If the entry is wrong but the generation is
+   ours, the update goes back with `nix profile rollback --profile <link> --to <remembered generation>`, and only while
+   the profile is still the generation this update made. In **every other case** (another operation landed too, or our
+   upgrade moved nothing while another did) it only **tells**, with the command, and undoes nothing on its own. Anything else (another operation moved the profile too) is only told, never
    rolled back. A way back that fails says so and names the command. The words never claim "nothing changed" then.
-6. **Restart and proof.** A **new serving process** (the `pid` of `/healthz`) running the **program the
-   profile now holds** (on Linux `/proc/<pid>/exe`; elsewhere its `build` equals the commit time of the judged
-   revision), reporting the judged version. Equal version numbers before and after cannot fool it. A failure after the
+6. **Restart and proof.** The expected program is the store package **the build step gave** (step 3), captured
+   before the move and never derived again from the profile afterwards. Before the restart the profile must hold it
+   (else the update goes back, and nothing restarts into another program). After it, a **new serving process** (the
+   `pid` of `/healthz`) must run exactly it (on Linux `/proc/<pid>/exe`; **an unreadable `/proc` there is not
+   proved**, one sentence and `fy daemon restart`, with no timestamp fallback). Where there is no `/proc` (macOS) the
+   weaker proof stays: its `build` equals the commit time of the judged revision. It reports the judged version. Equal version numbers before and after cannot fool it. A failure after the
    switch rolls the profile back the same careful way and restarts the old daemon, and **the program the profile
    held before the move** (remembered before it) must serve again, not whatever happened to run.
 

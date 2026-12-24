@@ -34,7 +34,7 @@ import type {
   NixBranchFollow,
   StandalonePendingState,
 } from './ports.ts';
-import { revisionReference, shortRevision } from './branch-follow.ts';
+import { programRoot, revisionReference, shortRevision } from './branch-follow.ts';
 import { isYes, lastLine, lastLines, type NixProfileSwitch } from './profile-switch.ts';
 import { stepObserver } from './step-observer.ts';
 
@@ -109,6 +109,8 @@ interface UpdateIntent {
   readonly startedAt: number;
   /** Set when the install follows a branch: which one, the revision judged and the revision it held. */
   readonly branch?: {
+    /** The store package of the build step's own output, captured BEFORE the move: the program that must serve after it. */
+    readonly program: string;
     readonly ref: string;
     readonly revision: string;
     readonly held: string;
@@ -264,7 +266,11 @@ export class DaemonUpdater {
       // An install that FOLLOWS A BRANCH is judged by revision, not by release: the release list is never asked.
       const followed =
         method.kind === 'nix-profile' && options.to === undefined
-          ? await this.deps.packages.nixFollowed(releaseFlakeReference(), method.element)
+          ? await this.deps.packages.nixFollowed(
+              releaseFlakeReference(),
+              method.element,
+              this.deps.lifecycle.programOf(daemon.path),
+            )
           : undefined;
       if (followed !== undefined) {
         const base = {
@@ -451,7 +457,11 @@ export class DaemonUpdater {
     // BUILD FIRST: a build that fails, or yields no readable version, changes nothing.
     const revision = judged.revision;
     this.progress.start(`Building ${ref} ${shortRevision(revision)}`);
-    const built = await packages.nixBranchBuild(follow, revision, stepObserver(this.progress, shortRevision(revision)));
+    // A build never switches the profile or prepares one: those steps are told once, by the move.
+    const buildSteps = stepObserver(this.progress, shortRevision(revision));
+    const built = await packages.nixBranchBuild(follow, revision, activity => {
+      if (activity.phase !== 'preparing' && activity.phase !== 'switching') buildSteps(activity);
+    });
     if ('failure' in built) throw this.#branchRefusal(current, built.failure);
     const target = this.deps.lifecycle.versionOf(`${built.outPath}/bin/${this.deps.daemonName}`);
     if (target === undefined || !VersionSchema.safeParse(target).success)
@@ -479,14 +489,20 @@ export class DaemonUpdater {
       reference: revisionReference(follow, revision),
       version: target,
       profile: follow.profile,
-      branch: { kind: follow.kind, base: follow.base, ref, revision, held },
+      branch: { kind: follow.kind, base: follow.base, ref, revision, held, link: follow.link },
     };
     const priorBuild = await this.deps.lifecycle.servingBuild();
     const priorProgram = this.deps.lifecycle.programOf(base.daemon.path);
-    // A daemon that does not run the program the profile holds would make a way back ambiguous: reconcile first.
-    if (base.running && priorProgram !== undefined) {
+    // A daemon that does not run the program the profile holds would make a way back ambiguous: reconcile first. Where
+    // programs can be read (Linux) one that cannot be read is not proved either.
+    if (base.running && this.deps.lifecycle.readsPrograms()) {
       const running = await this.deps.lifecycle.servingProgram();
-      if (running !== undefined && running !== priorProgram)
+      if (priorProgram === undefined || running === undefined)
+        throw this.#branchRefusal(
+          current,
+          `could not read which program the running ${this.deps.daemonName} is, so a way back could not be proved; run ${this.deps.clientName} daemon restart, then update again; nothing was changed`,
+        );
+      if (running !== priorProgram)
         throw this.#branchRefusal(
           current,
           `the running ${this.deps.daemonName} is not the program your profile holds now (the profile was changed without a restart); run ${this.deps.clientName} daemon restart first, then update again; nothing was changed`,
@@ -496,7 +512,8 @@ export class DaemonUpdater {
       ...base,
       target,
       artifact: { version: target, nix: locked },
-      branch: { ref, revision, held, builtAt },
+      // The program the BUILD STEP gave, captured before the move: it is never derived again from the profile afterwards.
+      branch: { ref, revision, held, builtAt, program: programRoot(built.outPath) },
       ...(priorBuild === undefined ? {} : { priorBuild }),
       ...(priorProgram === undefined ? {} : { priorProgram }),
     };
@@ -534,9 +551,16 @@ export class DaemonUpdater {
    */
   async #servingBuild(path: string, follow: NixBranchFollow, revision: string): Promise<ServingBuild> {
     const installed = this.deps.lifecycle.programOf(path);
-    const running = await this.deps.lifecycle.servingProgram();
-    if (installed !== undefined && running !== undefined)
+    if (this.deps.lifecycle.readsPrograms()) {
+      // Where programs can be read, a timestamp is never the identity: unreadable is unproved, not "up to date".
+      const running = await this.deps.lifecycle.servingProgram();
+      if (installed === undefined || running === undefined)
+        return {
+          kind: 'unknown',
+          why: `the program that runs (${running === undefined ? 'the serving process' : 'the installed one'}) cannot be read`,
+        };
       return installed === running ? { kind: 'current' } : { kind: 'stale', proof: { program: installed } };
+    }
     const builtAt = await this.deps.packages.nixBranchCommitTime(follow, revision);
     if (builtAt === undefined)
       return {
@@ -637,7 +661,9 @@ export class DaemonUpdater {
       lines.push(
         `update available: ${judged.follow.ref} moved ${shortRevision(judged.follow.held)} → ${shortRevision(moved.revision)} (its version is read by building it, when you update)`,
       );
-    lines.push(...renderPlan(plan, this.deps.clientName));
+    // Said only when there is something to do: nothing under "up to date", and a restart is called a restart.
+    if (judged.kind !== 'same') lines.push(...renderPlan(plan, this.deps.clientName));
+    else if (serving?.kind === 'stale') lines.push(`to restart: ${this.deps.clientName} update`);
     this.deps.out.success(lines.join('\n'));
   }
 
@@ -879,7 +905,7 @@ export class DaemonUpdater {
           const moved = await packages.nixBranchUpgrade(
             method.element,
             nix,
-            stepObserver(this.progress, intent.target),
+            stepObserver(this.progress, shortRevision(intent.branch.revision)),
           );
           const generation = moved.generation;
           // The adapter's own sentences say what state the profile is in, so no "nothing changed" is added here.
@@ -895,7 +921,7 @@ export class DaemonUpdater {
               const back = await packages.nixBranchRollback(generation);
               return back.code === 0
                 ? undefined
-                : `the profile could not be put back (${lastLine(back.stderr) ?? `exit ${String(back.code)}`}); run nix profile rollback --to ${String(generation.before)}`;
+                : `the profile could not be put back (${lastLine(back.stderr) ?? `exit ${String(back.code)}`}); run nix profile rollback --profile ${generation.link} --to ${String(generation.before)}`;
             },
           };
         }
@@ -1077,6 +1103,13 @@ export class DaemonUpdater {
     installed: string,
     options: DaemonUpdateOptions,
   ): Promise<string | undefined> {
+    // The profile must hold the program that was BUILT before anything restarts: another change to it in between would
+    // otherwise start a different revision of the same version and compare it to itself.
+    if (intent.branch !== undefined) {
+      const held = this.deps.lifecycle.programOf(daemonPath);
+      if (held !== intent.branch.program && (held !== undefined || this.deps.lifecycle.readsPrograms()))
+        return `the profile does not hold the program that was built (${intent.branch.program}) any more, so ${this.deps.daemonName} was not restarted`;
+    }
     try {
       if (daemonPath === intent.daemon.path) {
         const ferretsKeepRunning = await this.#midTurn();
@@ -1091,13 +1124,12 @@ export class DaemonUpdater {
       return `the new ${this.deps.daemonName} did not start: ${errorText(error)}`;
     }
     // A branch update may keep the version number, so only a new serving process of the judged build proves the restart.
-    const program = intent.branch === undefined ? undefined : this.deps.lifecycle.programOf(daemonPath);
     const proof: ServingProof =
       intent.branch === undefined
         ? {}
         : {
             build: intent.branch.builtAt,
-            ...(program === undefined ? {} : { program }),
+            program: intent.branch.program,
             ...(intent.priorPid === undefined ? {} : { notPid: intent.priorPid }),
           };
     return (await this.#serves(installed, this.deps.lifecycle, proof))
@@ -1117,9 +1149,10 @@ export class DaemonUpdater {
       if (answer?.version !== version) return false;
       if (proof.notPid !== undefined && (answer.pid === undefined || answer.pid === proof.notPid)) return false;
       if (proof.program === undefined && proof.build === undefined) return true;
-      // The program is the identity where it can be read; otherwise the build's commit time, which is weaker.
-      const program = proof.program === undefined ? undefined : await lifecycle.servingProgram();
-      if (program !== undefined) return program === proof.program;
+      // The program is the identity where it can be read, and there an unreadable one is NOT proved. Elsewhere (no
+      // `/proc`) the build's commit time is the weaker proof.
+      if (lifecycle.readsPrograms())
+        return proof.program !== undefined && (await lifecycle.servingProgram()) === proof.program;
       return proof.build !== undefined && (await lifecycle.servingBuild()) === proof.build;
     };
     if (await serving()) return true;

@@ -166,6 +166,7 @@ export function buildUpdateMachine(
         return undefined;
       }
     },
+    readsPrograms: (inputs.platform ?? process.platform) === 'linux',
     servingProgram: async () => {
       if ((inputs.platform ?? process.platform) !== 'linux') return undefined;
       try {

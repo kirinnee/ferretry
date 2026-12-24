@@ -2,6 +2,7 @@ import { decodeJson } from '../../../../core/kernel/host/state/format.ts';
 import { describe, it } from 'bun:test';
 import { UPDATES_REPORT } from '@ferretry/plugin-updates/contract';
 import should from 'should';
+import { dirname } from 'node:path';
 import { CommandPackageManagers } from '../../../src/adapters/update/package-managers.ts';
 import {
   branchOf,
@@ -11,6 +12,7 @@ import {
   revisionReference,
 } from '../../../src/lib/update/branch-follow.ts';
 import type { IDaemonPrompt } from '../../../src/lib/update/machine.ts';
+import type { IProgress } from '../../../src/lib/update/progress.ts';
 import type { IPackageManagerPort, NixBranchFollow } from '../../../src/lib/update/ports.ts';
 import { NixProfileSwitch } from '../../../src/lib/update/profile-switch.ts';
 import { type DaemonUpdateOptions, DaemonUpdater } from '../../../src/lib/update/updater.ts';
@@ -26,12 +28,14 @@ import {
   PROFILE_DAEMON,
   USER_HOME,
 } from './fixtures.ts';
-import { CapturedOutput, SteppingClock } from './support.ts';
+import { CapturedOutput, RecordingProgress, SteppingClock } from './support.ts';
 
 const REPOSITORY = 'github:kirinnee/ferretry';
 const BRANCH = `${REPOSITORY}/rebuild%2Fpreview`;
 /** The profile link `~/.nix-profile` points at: found once, then given to every profile call. */
 const LINK = `${USER_HOME}/.local/state/nix/profiles/profile`;
+/** Another profile (the legacy `~/.nix-profile`) that holds a namesake entry. */
+const LEGACY = `${USER_HOME}/.nix/profiles/profile`;
 const GIT_REPOSITORY = 'git+https://github.com/kirinnee/ferretry';
 const OLD = 'a'.repeat(40);
 const NEW = 'b'.repeat(40);
@@ -80,6 +84,7 @@ const following = (held = OLD, form: Form = FORMS[0] as Form): NixBranchFollow =
   ref: 'rebuild/preview',
   held,
   profile: { attribute: ATTRIBUTE, priority: 5 },
+  link: LINK,
 });
 
 /**
@@ -87,6 +92,8 @@ const following = (held = OLD, form: Form = FORMS[0] as Form): NixBranchFollow =
  * the commit time, upgrades, rolls back and shows the profile's generation through its links. Every command is written
  * down, so a test can say what ran and in which order.
  */
+const outOfRev = (rev: string): string => `/nix/store/${rev.slice(0, 8)}-ferretry`;
+
 function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = FORMS[0] as Form) {
   const ran: string[] = [];
   const element = {
@@ -94,6 +101,15 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
     url: form.lock(OLD),
     attrPath: ATTRIBUTE,
     priority: 5 as number,
+    /** The store package this element holds: the daemon's program. */
+    storePaths: [outOfRev(OLD)],
+  };
+  /** Another element of the same profile: a foreign operation changes it. */
+  const other = {
+    originalUrl: 'github:someone/else',
+    url: 'github:someone/else/1',
+    attrPath: 'packages.x.y',
+    priority: 5,
   };
   const times: Record<string, number> = { [OLD]: OLD_TIME, [NEW]: NEW_TIME, [OTHER]: 3_000 };
   const state = {
@@ -116,9 +132,16 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
     /** A second operation on the profile that lands right after we looked at the result of ours. */
     concurrent: false,
     pendingConcurrent: false,
+    /** A foreign operation that lands right after our upgrade, BEFORE our second read: it changes another element. */
+    foreign: false,
+    /** `~/.nix-profile` is absent (an XDG-only install). */
+    noLegacyLink: false,
+    /** `~/.nix-profile` points at another profile that holds a namesake entry with another store package. */
+    legacy: false,
   };
   const versionOf = (rev: string): string => versions[rev] ?? '5.0.0';
-  const outOf = (rev: string): string => `/nix/store/${rev.slice(0, 8)}-ferretry`;
+  const outOf = outOfRev;
+  const namesake = { ...element, url: form.lock(OLD), storePaths: ['/nix/store/zzzzzzzz-other-ferretry'] };
   const managers = new CommandPackageManagers(
     argv => {
       const nix = argv[0] === 'nix';
@@ -132,12 +155,19 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
       }
       if (argv[0] === 'readlink') {
         if (state.linksFail) return no('');
-        if (command === `readlink ${USER_HOME}/.nix-profile`)
-          return ok(`${USER_HOME}/.local/state/nix/profiles/profile\n`);
+        if (command === `readlink ${USER_HOME}/.nix-profile`) {
+          if (state.noLegacyLink) return no('');
+          return ok(`${state.legacy ? LEGACY : LINK}\n`);
+        }
+        if (command === `readlink ${LEGACY}`) return ok('profile-3-link\n');
         if (command === `readlink ${USER_HOME}/.local/state/nix/profiles/profile`)
           return ok(`profile-${String(state.generation)}-link\n`);
         return no('');
       }
+      if (command === `ls -1 ${dirname(LINK)}`)
+        return ok(`profile\nprofile-${String(state.generation)}-link\nprofile-${String(state.highest)}-link\n`);
+      if (command === `profile list --json --profile ${LEGACY}`)
+        return ok(JSON.stringify({ elements: { ferretry: namesake }, version: 3 }));
       if (command === 'profile list --json' || command === `profile list --json --profile ${LINK}`) {
         if (state.listFails) return no('boom');
         if (state.pendingConcurrent) {
@@ -146,7 +176,7 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
           state.generation = state.highest;
         }
         const { url, ...rest } = element;
-        return ok(JSON.stringify({ elements: { ferretry: state.noUrl ? rest : { ...rest, url } }, version: 3 }));
+        return ok(JSON.stringify({ elements: { ferretry: state.noUrl ? rest : { ...rest, url }, other }, version: 3 }));
       }
       if (command.startsWith('flake metadata --json ')) {
         const rev = /(?:ferretry\/|rev=)([a-f0-9]{40})/u.exec(command)?.[1] ?? '';
@@ -165,9 +195,17 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
           state.highest += 1;
           state.generation = state.highest;
           element.url = form.lock(rev);
+          element.storePaths = [outOf(rev)];
           host.versions.set(PROFILE_DAEMON, versionOf(rev));
           host.installedBuild = times[rev];
+          host.installedProgram = outOf(rev);
           state.pendingConcurrent = state.concurrent;
+        }
+        if (state.foreign) {
+          // A foreign operation lands BEFORE our second read: its own generation and a change to another element.
+          state.highest += 1;
+          state.generation = state.highest;
+          other.url = 'github:someone/else/2';
         }
         return ok('');
       }
@@ -180,6 +218,7 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
           Object.assign(element, saved);
           host.versions.set(PROFILE_DAEMON, versionOf(lockedRevision(element.url, form) ?? OLD));
           host.installedBuild = times[lockedRevision(element.url, form) ?? OLD];
+          host.installedProgram = saved.storePaths[0];
         }
         state.generation = target;
         return ok('');
@@ -200,6 +239,7 @@ function harness(
     midTurn?: (number | undefined)[];
     latest?: FakeLatest;
     managers?: (host: FakeHost) => IPackageManagerPort;
+    progress?: IProgress;
   } = {},
 ) {
   const daemonPath = PROFILE_DAEMON;
@@ -249,6 +289,7 @@ function harness(
     daemonName: 'fyd',
     healthTimeoutMs: 5_000,
     pollMs: 500,
+    ...(options.progress === undefined ? {} : { progress: options.progress }),
   });
   const run = (flags: DaemonUpdateOptions = { yes: true, report: '/r.json' }) => updater.update(flags);
   const report = () => {
@@ -443,6 +484,7 @@ describe('DaemonUpdater — a branch, same head: is the right daemon serving? (D
   it('IDENTITY IS THE PROGRAM: the same commit time and another program restarts, and the new program is proved', async () => {
     const h = same();
     h.host.installedProgram = P0;
+    h.host.readsPrograms = true;
     h.host.runningProgram = P1;
     const before = h.host.pid;
     await h.run();
@@ -453,9 +495,23 @@ describe('DaemonUpdater — a branch, same head: is the right daemon serving? (D
     should(h.host.runningProgram).equal(P0);
   });
 
+  it('is not a success when the serving program cannot be read where programs can be read: it names fy daemon restart', async () => {
+    const h = same();
+    h.host.installedProgram = P0;
+    h.host.runningProgram = P0;
+    h.host.readsPrograms = true;
+    h.host.programUnreadable = true;
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('could not be proved');
+    should(h.report().message).containEql('fy daemon restart');
+    should(h.host.trail).deepEqual([]);
+  });
+
   it('says up to date when the serving program IS the installed one, and restarts nothing', async () => {
     const h = same();
     h.host.installedProgram = P0;
+    h.host.readsPrograms = true;
     h.host.runningProgram = P0;
     await h.run();
     should(h.report()).match({
@@ -468,6 +524,7 @@ describe('DaemonUpdater — a branch, same head: is the right daemon serving? (D
   it('fails when the restart brings up yet another program than the installed one', async () => {
     const h = same();
     h.host.installedProgram = P0;
+    h.host.readsPrograms = true;
     h.host.runningProgram = P1;
     h.host.restartProgram = P2;
     await h.run();
@@ -495,17 +552,38 @@ describe('DaemonUpdater — a branch, same head: is the right daemon serving? (D
     should(h.host.trail).deepEqual([]);
   });
 
+  it('--check names no update when it is up to date, and calls a needed restart a restart', async () => {
+    const current = same();
+    await current.run({ check: true });
+    should(current.out.text).containEql('up to date with rebuild/preview (aaaaaaa)');
+    should(current.out.text).not.containEql('to update:');
+    should(current.out.text).not.containEql('to restart:');
+  });
+
   it('--check says that a restart is needed and changes nothing', async () => {
     const h = same();
     h.host.runningBuild = 900;
     await h.run({ check: true });
     should(h.out.text).containEql('up to date with rebuild/preview (aaaaaaa)');
     should(h.out.text).containEql('not the build your profile holds: fy update restarts it');
+    should(h.out.text).containEql('to restart: fy update');
+    should(h.out.text).not.containEql('to update:');
     should(h.host.trail).deepEqual([]);
   });
 });
 
 describe('DaemonUpdater — a branch, another head: build first, then move (B, C)', () => {
+  it('tells each step once: one Preparing and one Switching for the one switch, none named after the version number', async () => {
+    const progress = new RecordingProgress();
+    const h = harness({ progress });
+    h.packages.activities = [{ phase: 'preparing' }, { phase: 'downloading' }, { phase: 'switching' }];
+    await h.run();
+    should(h.report().outcome).equal('succeeded');
+    should(progress.steps.filter(step => step === 'Switching the nix profile')).have.length(1);
+    should(progress.steps.filter(step => step.startsWith('Preparing'))).deepEqual(['Preparing bbbbbbb']);
+    should(progress.steps).not.containEql('Preparing 5.0.0');
+  });
+
   it('builds the judged revision BEFORE the profile is touched, and reads the version of that build (rules 2, B)', async () => {
     const h = harness();
     await h.run();
@@ -609,6 +687,7 @@ describe('DaemonUpdater — a branch, another head: build first, then move (B, C
   it('refuses to move while another program than the profile holds still serves: restart first, nothing moves (identity)', async () => {
     const h = harness();
     h.host.installedProgram = P0;
+    h.host.readsPrograms = true;
     h.host.runningProgram = P1;
     h.packages.moveProgram = P2;
     await h.run();
@@ -624,6 +703,7 @@ describe('DaemonUpdater — a branch, another head: build first, then move (B, C
     h.packages.upgradeTo = '5.0.0';
     h.packages.commitTime = OLD_TIME;
     h.host.installedProgram = P0;
+    h.host.readsPrograms = true;
     h.host.runningProgram = P0;
     h.packages.moveProgram = P1;
     // Every restart brings up the old program (the definition still names it).
@@ -640,6 +720,7 @@ describe('DaemonUpdater — a branch, another head: build first, then move (B, C
       h.packages.upgradeTo = '5.0.0';
       h.packages.commitTime = OLD_TIME;
       h.host.installedProgram = P0;
+      h.host.readsPrograms = true;
       h.host.runningProgram = P0;
       h.packages.moveProgram = P1;
       h.host.restartFailures = 1;
@@ -655,6 +736,50 @@ describe('DaemonUpdater — a branch, another head: build first, then move (B, C
     await wrong.run();
     should(wrong.report().outcome).equal('failed');
     should(wrong.report().message).containEql('is not serving');
+  });
+
+  it('expects the program the BUILD gave: a profile that holds another program before the restart rolls back, nothing restarts into it', async () => {
+    const h = harness();
+    h.host.installedProgram = P0;
+    h.host.runningProgram = P0;
+    h.host.readsPrograms = true;
+    h.packages.builtProgram = P1;
+    // Another change to the profile lands after the build: the move ends up holding a program nobody built here.
+    h.packages.moveProgram = P2;
+    await h.run();
+    should(h.report().outcome).equal('rolled-back');
+    should(h.report().message).containEql('does not hold the program that was built');
+    should(h.host.trail).deepEqual(['nix-branch-upgrade:ferretry', 'nix-rollback', 'restart']);
+    should(h.host.runningProgram).equal(P0);
+  });
+
+  it('is not proved when the serving program cannot be read after the restart, where programs can be read (no timestamp fallback)', async () => {
+    const h = harness();
+    h.host.installedProgram = P0;
+    h.host.runningProgram = P0;
+    h.host.readsPrograms = true;
+    h.packages.moveProgram = P1;
+    const original = h.packages.nixBranchUpgrade.bind(h.packages);
+    h.packages.nixBranchUpgrade = (...args) => {
+      h.host.programUnreadable = true;
+      return original(...args);
+    };
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('is not serving');
+  });
+
+  it('refuses to move when the serving program cannot be read before the move, where programs can be read', async () => {
+    const h = harness();
+    h.host.installedProgram = P0;
+    h.host.runningProgram = P0;
+    h.host.readsPrograms = true;
+    h.host.programUnreadable = true;
+    h.packages.moveProgram = P1;
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('fy daemon restart');
+    should(h.host.trail).deepEqual([]);
   });
 
   it('refuses a newer major as always, after building, and `--major` allows it (rule 2)', async () => {
@@ -779,6 +904,10 @@ for (const form of FORMS)
         },
       });
       if (nix === undefined) throw new Error('no fake nix');
+      // The daemon runs the program the profile holds, and this host can read it (Linux).
+      h.host.installedProgram = outOfRev(OLD);
+      h.host.runningProgram = outOfRev(OLD);
+      h.host.readsPrograms = true;
       return { h, nix };
     };
     const moves = (ran: string[]) => ran.filter(command => command.startsWith('profile upgrade'));
@@ -917,7 +1046,7 @@ for (const form of FORMS)
       nix.state.rollbackFails = true;
       await h.run();
       should(h.report().message).containEql('could NOT be put back');
-      should(h.report().message).containEql('nix profile rollback --to 7');
+      should(h.report().message).containEql(`nix profile rollback --profile ${LINK} --to 7`);
       should(h.report().message).not.containEql('nothing changed');
     });
 
@@ -939,6 +1068,61 @@ for (const form of FORMS)
       should(h.report().outcome).equal('failed');
       should(h.report().message).containEql('could not find the Nix profile link');
       should(moves(nix.ran)).deepEqual([]);
+    });
+
+    it('finds an install whose ~/.nix-profile link is absent: the XDG profile alone (profile)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.noLegacyLink = true;
+      await h.run();
+      should(h.report().outcome).equal('succeeded');
+      should(lockedRevision(nix.element.url, form)).equal(NEW);
+    });
+
+    it('never touches a namesake entry of another profile: the entry that owns the daemon\u2019s program is the one (profile)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.legacy = true;
+      await h.run();
+      should(h.report().outcome).equal('succeeded');
+      should(lockedRevision(nix.element.url, form)).equal(NEW);
+      const touched = nix.ran.filter(command => command.includes(LEGACY));
+      should(touched.every(command => command.startsWith('profile list --json'))).be.true();
+      should(moves(nix.ran)).deepEqual([`profile upgrade --profile ${LINK} --refresh ferretry`]);
+    });
+
+    it('refuses when no profile holds an entry that owns the daemon\u2019s program (profile)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      h.host.installedProgram = '/nix/store/yyyyyyyy-elsewhere';
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).containEql('owns the daemon');
+      should(moves(nix.ran)).deepEqual([]);
+      should(h.latest.calls + h.latest.tagCalls).equal(0);
+    });
+
+    it('never undoes an operation that is not this update\u2019s alone: a foreign change lands before our second read (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.foreign = true;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).containEql("changes that are not this update's alone");
+      should(h.report().message).containEql(`nix profile rollback --profile ${LINK} --to 7`);
+      should(nix.ran.some(command => command.startsWith('profile rollback'))).be.false();
+      should(h.host.trail).deepEqual([]);
+    });
+
+    it('never undoes a foreign operation when our own upgrade moved nothing either (C)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      nix.state.landsAt = OLD;
+      nix.state.foreign = true;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(nix.ran.some(command => command.startsWith('profile rollback'))).be.false();
+      should(h.report().message).containEql("not this update's alone");
     });
 
     it('gives the ONE profile link it found to every profile call: list, upgrade and rollback (profile)', async () => {

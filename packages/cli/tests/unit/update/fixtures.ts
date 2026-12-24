@@ -121,6 +121,10 @@ export class FakeHost {
   runningProgram: string | undefined;
   /** A restart that brings up another program than the installed one (a daemon started from elsewhere). */
   restartProgram: string | undefined;
+  /** Whether this host can read the program a serving process runs (Linux); otherwise the weaker build time proves it. */
+  readsPrograms = false;
+  /** The serving process's program cannot be read although the host could (`/proc` denied). */
+  programUnreadable = false;
   readonly trail: string[] = [];
 
   constructor(daemonPath: string, version: string, running: boolean) {
@@ -170,7 +174,9 @@ export class FakePackages implements IPackageManagerPort {
   /** What the move says when it fails (the adapter's own sentence), when it does. */
   moveFailure: string | undefined;
   /** The generation numbers a move makes. */
-  generation: NixGeneration = { before: 7, after: 8 };
+  generation: NixGeneration = { link: `${USER_HOME}/.local/state/nix/profiles/profile`, before: 7, after: 8 };
+  /** The program the build step gives; `undefined` follows `moveProgram`, else a path of the revision. */
+  builtProgram: string | undefined;
   /** The build the profile held before a move, for the way back. */
   #priorBuild: number | undefined;
   #priorProgram: string | undefined;
@@ -237,10 +243,12 @@ export class FakePackages implements IPackageManagerPort {
   nixBranchBuild(
     _follow: NixBranchFollow,
     revision: string,
+    observer?: UpdateObserver,
   ): Promise<{ readonly outPath: string } | { readonly failure: string }> {
     this.asked.push(`build:${revision.slice(0, 1)}`);
+    this.#tell(observer);
     if (this.buildFailure !== undefined) return Promise.resolve({ failure: this.buildFailure });
-    const outPath = `/nix/store/${revision.slice(0, 8)}-ferretry`;
+    const outPath = this.builtProgram ?? this.moveProgram ?? `/nix/store/${revision.slice(0, 8)}-ferretry`;
     const version =
       this.branchVersion === undefined ? (this.sourceVersion ?? this.upgradeTo ?? '1.3.0') : this.branchVersion;
     this.host.versions.set(`${outPath}/bin/fyd`, version ?? undefined);
@@ -427,7 +435,13 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
   }
 
   servingProgram(): Promise<string | undefined> {
-    return Promise.resolve(this.host.running === undefined ? undefined : this.host.runningProgram);
+    return Promise.resolve(
+      this.host.running === undefined || this.host.programUnreadable ? undefined : this.host.runningProgram,
+    );
+  }
+
+  readsPrograms(): boolean {
+    return this.host.readsPrograms;
   }
 
   probe(): Promise<(Health & { readonly pid?: number }) | undefined> {

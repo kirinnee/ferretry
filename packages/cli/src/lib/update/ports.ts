@@ -46,11 +46,14 @@ export interface LockedNixTarget {
     readonly ref: string;
     readonly revision: string;
     readonly held: string;
+    /** The profile link the entry was found in, given as `--profile` to every profile call of this update. */
+    readonly link: string;
   };
 }
 
-/** The profile generation an update remembered and the one its own step made. */
+/** The profile generation an update remembered and the one its own step made, in ONE profile (its link). */
 export interface NixGeneration {
+  readonly link: string;
   readonly before: number;
   readonly after: number;
 }
@@ -72,6 +75,8 @@ export interface NixBranchFollow {
   /** The revision the element holds now. */
   readonly held: string;
   readonly profile: { readonly attribute: string; readonly priority: number };
+  /** The profile link that holds this element AND owns the daemon's store path: found once, together with the entry. */
+  readonly link: string;
 }
 
 /**
@@ -89,9 +94,14 @@ export interface IPackageManagerPort {
   /**
    * What a profile element follows: `undefined` when it follows no branch (a bare source, a revision pin, a tag, a
    * fork: those keep the rules they had), or why the element cannot be judged. An element that cannot be read is a
-   * refusal, never a fall through to the release list.
+   * refusal, never a fall through to the release list. The profile is the one whose entry `element` owns `program` (the
+   * store package the daemon runs): an unrelated profile with an entry of the same name is never touched.
    */
-  nixFollowed(flake: string, element: string): Promise<NixBranchFollow | { readonly failure: string } | undefined>;
+  nixFollowed(
+    flake: string,
+    element: string,
+    program: string | undefined,
+  ): Promise<NixBranchFollow | { readonly failure: string } | undefined>;
   /**
    * The newest commit of the followed branch, from `git ls-remote --heads`: that is how a branch is told from a tag
    * (a tag, or a name that is not a branch there, is refused as the pin it is).
@@ -201,6 +211,8 @@ export interface IUpdateLifecyclePort {
    * cannot be resolved.
    */
   programOf(path: string): string | undefined;
+  /** Whether this host can say which program a serving process runs (Linux: `/proc/<pid>/exe`). Elsewhere a weaker proof is used. */
+  readsPrograms(): boolean;
   /** The program the serving process runs (on Linux its `/proc/<pid>/exe`); `undefined` where that cannot be read. */
   servingProgram(): Promise<string | undefined>;
   /** The commit time the serving daemon was built from (`build` of `GET /v1/health`), or `undefined` when it does not say. */
