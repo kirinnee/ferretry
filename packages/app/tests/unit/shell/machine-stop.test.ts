@@ -303,7 +303,7 @@ describe('the words of each page', () => {
     expect(stop.primary.action).toBe('reload');
     // The name hint is small, below the command, in front of the reference line, and only beside the nix command.
     expect(stop.reference).toBe(
-      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
+      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
     );
   });
 
@@ -324,7 +324,7 @@ describe('the words of each page', () => {
     expect(older.command).toBe('nix profile upgrade --refresh v5 && fy daemon restart');
     expect(older.next).toBe('Run this in a terminal on laptop:');
     expect(older.reference).toContain(
-      'Is the entry called something else in nix profile list? Use that name (the test build: preview).',
+      'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again.',
     );
     const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
     expect(plain.command).toBe('fy update');
@@ -333,17 +333,15 @@ describe('the words of each page', () => {
     expect(plain.reference).not.toContain('nix profile');
   });
 
-  test('the update page says it opens by itself once the machine is updated, with no number, and what to do if not', () => {
+  test('the update page makes no promise that it opens by itself, and says to press Reload if it is still here', () => {
     for (const sameVersion of [undefined, '5.0.0'] as const) {
       const stop = describeStop({
         kind: 'needs-update',
         machine: 'laptop',
         ...(sameVersion === undefined ? {} : { sameVersion }),
       });
-      expect(stop.why).toBe(
-        'This app is newer than laptop. Once it is updated, this page opens by itself. If not, press Reload.',
-      );
-      expect(stop.why).not.toMatch(/\d+ seconds|then reload here/u);
+      expect(stop.why).toBe('This app is newer than laptop. Update it, then press Reload if this page is still here.');
+      expect(stop.why).not.toMatch(/by itself|\d+ seconds|then reload here/u);
     }
   });
 

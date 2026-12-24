@@ -88,13 +88,13 @@ const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh v5 && fy daem
 
 /** Small, in front of the reference line, and only beside the nix command: the entry's name can differ, and a test build's is preview. */
 const ENTRY_NAME_HINT =
-  'Is the entry called something else in nix profile list? Use that name (the test build: preview).';
+  'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again.';
 
 /**
- * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The page
- * does open again by itself once the machine is updated and restarted: the app's live feed to it is dialled again and every new
- * connection reads the machine's plugin list and version again (`daemon-client.ts` `onReconnect` → `#reread`), so `stopOf` finds no stop.
- * How long that takes is not measured, so the words give no number.
+ * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The words make
+ * no promise that the page opens by itself afterwards: by reading, a new connection reads the machine's version again
+ * (`daemon-client.ts` `onReconnect` → `#reread`) and `stopOf` finds no stop, but a reader showed that an idle page may stay, and how
+ * long it takes is not measured. So the page says: press Reload if it is still here.
  */
 const runOn = (name: string): string => `Run this in a terminal on ${name}:`;
 
@@ -179,7 +179,7 @@ export function describeStop(facts: StopFacts): MachineStop {
       return {
         kind: 'needs-update',
         headline: `Update ${name} to keep using it`,
-        why: `This app is newer than ${name}. Once it is updated, this page opens by itself. If not, press Reload.`,
+        why: `This app is newer than ${name}. Update it, then press Reload if this page is still here.`,
         next: runOn(name),
         // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
         command: facts.sameVersion === undefined ? UPDATE_DAEMON_COMMAND : UPDATE_SAME_VERSION_COMMAND,
