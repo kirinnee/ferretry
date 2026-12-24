@@ -264,7 +264,7 @@ export const configPathVerb: ShellVerb = async ctx => {
   }
   if (!SAFE_RELATIVE.test(file) || !file.endsWith('.yaml')) {
     ctx.world.io.err(
-      `${file} is not a Ferretry configuration file: name one relative to the directory, such as machine.yaml or logins/<id>.yaml (\`${binary(ctx)} config status\` lists them)\n`,
+      `${file} is not a Ferretry configuration file: name one relative to the directory, such as voice.yaml or logins/<id>.yaml (\`${binary(ctx)} config status\` lists them)\n`,
     );
     return EXIT.failure;
   }
