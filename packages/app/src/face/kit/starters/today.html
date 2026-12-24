@@ -1,0 +1,135 @@
+<!-- fy face 1 -->
+<title>Today</title>
+<style>
+  main {
+    display: grid;
+    height: 100%;
+    gap: 0;
+    background: var(--bg);
+    color: var(--fg);
+    grid-template-columns: 30% 1fr;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas: 'top top' 'list chat' 'foot foot';
+  }
+  main.phone {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto 1fr auto;
+    grid-template-areas: 'top' 'list' 'chat' 'foot';
+  }
+  header {
+    grid-area: top;
+    padding: 60px 16px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  h1 {
+    margin: 0;
+    font-size: 1.1em;
+  }
+  nav {
+    grid-area: list;
+    overflow: auto;
+    border-right: 1px solid var(--border);
+  }
+  main.phone nav {
+    max-height: 30%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .more {
+    margin: 0;
+    padding: 8px 12px;
+    color: var(--fg-soft);
+    font-size: 13px;
+  }
+  .row {
+    display: flex;
+    width: 100%;
+    gap: 8px;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 16px;
+    font: inherit;
+    text-align: left;
+    color: var(--fg);
+    background: transparent;
+    border: 0;
+  }
+  .row.on {
+    background: var(--surface-2);
+  }
+  .row small {
+    margin-left: auto;
+    color: var(--fg-soft);
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--faint);
+  }
+  .working .dot {
+    background: var(--ok);
+  }
+  .needs-you .dot {
+    background: var(--warn);
+  }
+  .stopped .dot {
+    background: var(--err);
+  }
+  section {
+    grid-area: chat;
+    display: flex;
+    min-height: 240px;
+  }
+  fy-part {
+    flex: 1;
+  }
+  footer {
+    grid-area: foot;
+    display: flex;
+    gap: 8px;
+    padding: 8px 16px;
+    border-top: 1px solid var(--border);
+  }
+  footer button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px 16px;
+    font: inherit;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+</style>
+<script type="fy/face">
+  const SAYS = { starting: 'starting', working: 'working', 'needs-you': 'needs you', waits: 'waits', idle: 'idle', stopped: 'stopped' };
+  // Never more than this many rows: those that need the person first, the rest after them, and the true number of the others.
+  const ROWS = 30;
+  const ORDER = ['needs-you', 'working', 'starting', 'waits', 'idle', 'stopped'];
+  const PLACES = [['home', 'Home'], ['agenda', 'Agenda'], ['board', 'Board']];
+
+  // Pressing a row picks that ferret. `data-tap="pick:3"` arrives here with value "3".
+  const [, choose] = state('chosen', 0);
+  tap('pick', ({ value }) => choose(Number(value)));
+
+  face(({ ferrets, needsYou, phone }) => {
+    const [chosen] = state('chosen', 0);
+    const pick = ferrets.find(f => f.id === chosen) ?? ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
+    const sorted = [...ferrets].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.id - b.id);
+    const more = Math.max(0, sorted.length - ROWS);
+    const rows = sorted
+      .slice(0, ROWS)
+      .map(f => `<button class="row ${f.state}${pick && f.id === pick.id ? ' on' : ''}" data-tap="pick:${f.id}">
+        <span class="dot"></span><span>${f.name}</span><small>${SAYS[f.state]} ${f.minutes} min</small></button>`)
+      .join('') + (more > 0 ? `<p class="more">${more} more, quiet</p>` : '');
+    const places = PLACES.map(([place, words]) => `<button data-go="${place}">${words}</button>`).join('');
+    const chat = pick ? `<fy-part name="chat" ferret="${pick.id}"></fy-part>` : '<p>No ferrets yet.</p>';
+    return `<main class="${phone ? 'phone' : 'wide'}">
+      <header><h1>${needsYou === 0 ? 'Nobody needs you' : `${needsYou} need you`}</h1></header>
+      <nav>${rows}</nav>
+      <section>${chat}</section>
+      <footer>${places}</footer>
+    </main>`;
+  });
+</script>
