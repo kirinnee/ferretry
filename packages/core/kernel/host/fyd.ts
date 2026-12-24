@@ -137,7 +137,9 @@ async function main(): Promise<number> {
   if (outcome.kind === 'refused') {
     process.stderr.write(`${outcome.sentence}\n`);
     // Under launchd an exit is a respawn every 10 s, so a refused home is held idle instead (see `holdUntilStopped`).
-    return outcome.cause === 'home' && startedByLaunchd(process.env) ? await holdUntilStopped(78, stopped) : 78;
+    return (outcome.cause === 'home' || outcome.cause === 'copy') && startedByLaunchd(process.env)
+      ? await holdUntilStopped(78, stopped)
+      : 78;
   }
   await reportStart(outcome.host, VERSION, line => process.stderr.write(line));
   await stopped;

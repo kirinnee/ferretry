@@ -1,0 +1,350 @@
+import { Database } from 'bun:sqlite';
+import { afterEach, describe, expect, test } from 'bun:test';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import {
+  copyBeforeStart,
+  markServedAndPrune,
+  readLastBuild,
+  recordFor,
+  serializeLastBuild,
+} from '../../../../host/backup/before-start.ts';
+import type { CopyDisk } from '../../../../host/backup/disk.ts';
+import { COPY_LIST_NAME, type Build, CopyListSchema } from '../../../../host/backup/records.ts';
+import { nodeCopyDisk } from '../../../../host/adapters/copy-disk.ts';
+import type { CopySkip } from '../../../../manifest/copy-skips.ts';
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+const SKIPS: readonly CopySkip[] = [
+  { place: 'state/logins/credentials', why: 'private' },
+  { place: 'state/kernel/identity.json', why: 'private' },
+  { place: 'state/claude-code/agent-homes', why: 'outside-writer' },
+  { place: 'state/ferrets/conversation-leases', why: 'outside-writer' },
+];
+const OLD: Build = { version: '5.0.0', buildTime: 100, forms: 'forms-a' };
+const NEW: Build = { version: '5.0.0', buildTime: 200, forms: 'forms-b' };
+const NOW = Date.UTC(2026, 11, 24, 15, 30, 0);
+
+const put = (path: string, text = 'x'): void => {
+  mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+  writeFileSync(path, text, { mode: 0o600 });
+};
+
+/** A database whose newest rows live ONLY in its -wal: the main file and the -wal as a crash leaves them. */
+function walDatabase(path: string, rows: number): void {
+  mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+  const scratch = `${path}.live`;
+  const db = new Database(scratch);
+  db.run('PRAGMA journal_mode = WAL');
+  db.run('PRAGMA wal_autocheckpoint = 0');
+  db.run('CREATE TABLE t (n INTEGER)');
+  for (let n = 0; n < rows; n += 1) db.run('INSERT INTO t VALUES (?)', [n]);
+  copyFileSync(scratch, path);
+  copyFileSync(`${scratch}-wal`, `${path}-wal`);
+  db.close();
+  for (const leftover of [scratch, `${scratch}-wal`, `${scratch}-shm`]) rmSync(leftover, { force: true });
+}
+
+const countRows = (path: string): number => {
+  const db = new Database(path, { readonly: true });
+  try {
+    return (db.query<{ c: number }, []>('SELECT count(*) AS c FROM t').get() as { c: number }).c;
+  } finally {
+    db.close();
+  }
+};
+
+async function home(): Promise<string> {
+  const root = await mkdtemp(`${tmpdir()}/fy-copy-`);
+  roots.push(root);
+  const h = `${root}/home`;
+  put(`${h}/home.json`, '{"format":1}');
+  put(`${h}/config/host.yaml`, 'name: box\n');
+  put(`${h}/state/mcp/evening.json`, '{"a":1}');
+  put(`${h}/state/kernel/identity.json`, 'SIGNING-KEY');
+  put(`${h}/state/logins/credentials/c1/token`, 'TOKEN');
+  put(`${h}/state/claude-code/agent-homes/f1/chat.jsonl`, 'chat');
+  put(`${h}/state/ferrets/conversation-leases/claude/c.lease`, 'lease');
+  walDatabase(`${h}/state/board/board.sqlite`, 25);
+  return h;
+}
+
+const run = (h: string, build: Build, disk: CopyDisk = nodeCopyDisk(), nowMs = NOW) =>
+  copyBeforeStart({ home: h, build, skips: SKIPS, nowMs, disk });
+const backupsOf = (h: string): string[] => (existsSync(`${h}/backups`) ? readdirSync(`${h}/backups`) : []);
+const record = (h: string, build: Build, served = false): void =>
+  put(
+    `${h}/state/kernel/last-build.json`,
+    serializeLastBuild({ format: 1, build, startedAt: 1, ...(served ? { servedAt: 2 } : {}) }),
+  );
+const withDisk = (over: Partial<CopyDisk>): CopyDisk => ({ ...nodeCopyDisk(), ...over });
+
+describe('a new build copies the home before it opens it', () => {
+  test('a home that is not there yet has nothing to copy', async () => {
+    const root = await mkdtemp(`${tmpdir()}/fy-copy-`);
+    roots.push(root);
+    expect(await run(`${root}/none`, NEW)).toEqual({ kind: 'nothing' });
+    expect(existsSync(`${root}/none`)).toBe(false);
+  });
+
+  test('the same build makes no copy', async () => {
+    const h = await home();
+    record(h, NEW);
+    expect(await run(h, NEW)).toEqual({ kind: 'nothing' });
+    expect(backupsOf(h)).toEqual([]);
+  });
+
+  test('another build copies state, config and home.json, leaves out the named places, and says what it left out', async () => {
+    const h = await home();
+    record(h, OLD, true);
+    const outcome = await run(h, NEW);
+    expect(outcome.kind).toBe('copied');
+    const [name] = backupsOf(h);
+    expect(backupsOf(h)).toHaveLength(1);
+    expect(name).toMatch(/^20261224T153000Z-5\.0\.0-100$/u);
+    const copy = `${h}/backups/${name}`;
+    // what is in it, with the files' own contents
+    expect(readFileSync(`${copy}/config/host.yaml`, 'utf8')).toBe('name: box\n');
+    expect(readFileSync(`${copy}/state/mcp/evening.json`, 'utf8')).toBe('{"a":1}');
+    expect(existsSync(`${copy}/home.json`)).toBe(true);
+    // what is not: sign-ins, identity, a harness's home, the leases written with no daemon
+    expect(existsSync(`${copy}/state/logins`)).toBe(false);
+    expect(existsSync(`${copy}/state/kernel/identity.json`)).toBe(false);
+    expect(existsSync(`${copy}/state/claude-code/agent-homes`)).toBe(false);
+    expect(existsSync(`${copy}/state/ferrets/conversation-leases`)).toBe(false);
+    // the copy's own list
+    const list = CopyListSchema.parse(JSON.parse(readFileSync(`${copy}/${COPY_LIST_NAME}`, 'utf8')));
+    expect(list.from).toEqual(OLD);
+    expect(list.fromServed).toBe(true);
+    expect(list.to).toEqual(NEW);
+    expect(list.files.map(file => file.path)).toContain('state/board/board.sqlite-wal');
+    expect(list.files.map(file => file.path)).not.toContain('state/logins/credentials/c1/token');
+    expect(list.skipped.map(entry => entry.path).sort()).toEqual([
+      'state/claude-code/agent-homes',
+      'state/ferrets/conversation-leases',
+      'state/kernel/identity.json',
+      'state/logins/credentials',
+    ]);
+    expect(list.rules).toEqual(SKIPS.map(skip => ({ place: skip.place, why: skip.why })));
+    // the copy must hold no secret anywhere, by content as well as by name
+    for (const entry of readdirSync(copy, { recursive: true, encoding: 'utf8' })) {
+      const full = `${copy}/${entry}`;
+      if (statSync(full).isFile()) expect(readFileSync(full, 'utf8')).not.toContain('SIGNING-KEY');
+    }
+  });
+
+  test('folders are 0700 and files 0600, whatever the umask', async () => {
+    const h = await home();
+    const before = process.umask(0o000);
+    try {
+      await run(h, NEW);
+    } finally {
+      process.umask(before);
+    }
+    const copy = `${h}/backups/${backupsOf(h)[0]}`;
+    expect(statSync(`${h}/backups`).mode & 0o777).toBe(0o700);
+    for (const entry of ['', 'state', 'state/board', 'config'])
+      expect(statSync(`${copy}/${entry}`).mode & 0o777).toBe(0o700);
+    for (const entry of ['home.json', 'config/host.yaml', 'state/board/board.sqlite', COPY_LIST_NAME])
+      expect(statSync(`${copy}/${entry}`).mode & 0o777).toBe(0o600);
+  });
+
+  test('a database goes with its -wal as it lies: rows only the -wal holds are in the copy', async () => {
+    const h = await home();
+    await run(h, NEW);
+    const copy = `${h}/backups/${backupsOf(h)[0]}/state/board`;
+    expect(statSync(`${copy}/board.sqlite-wal`).size).toBeGreaterThan(0);
+    expect(countRows(`${copy}/board.sqlite`)).toBe(25);
+    // and the source is exactly as it was
+    expect(countRows(`${h}/state/board/board.sqlite`)).toBe(25);
+  });
+
+  test('a home with data and no record is another build: it is copied, with no "from"', async () => {
+    const h = await home();
+    const outcome = await run(h, NEW);
+    expect(outcome.kind).toBe('copied');
+    const list = CopyListSchema.parse(
+      JSON.parse(readFileSync(`${h}/backups/${backupsOf(h)[0]}/${COPY_LIST_NAME}`, 'utf8')),
+    );
+    expect(list.from).toBeUndefined();
+    expect(list.fromServed).toBe(false);
+    expect(backupsOf(h)[0]).toMatch(/-none-0$/u);
+  });
+
+  test('a link in the home is never followed or copied', async () => {
+    const h = await home();
+    put(`${h}/outside.txt`, 'OUTSIDE');
+    symlinkSync(`${h}/outside.txt`, `${h}/state/mcp/link.txt`);
+    await run(h, NEW);
+    const copy = `${h}/backups/${backupsOf(h)[0]}`;
+    expect(existsSync(`${copy}/state/mcp/link.txt`)).toBe(false);
+    const list = CopyListSchema.parse(JSON.parse(readFileSync(`${copy}/${COPY_LIST_NAME}`, 'utf8')));
+    expect(list.skipped).toContainEqual({ path: 'state/mcp/link.txt', why: 'not-a-file' });
+  });
+});
+
+describe('a start that dies again and again makes ONE copy', () => {
+  test('a whole copy of the same from and to is used again', async () => {
+    const h = await home();
+    record(h, OLD);
+    const first = await run(h, NEW);
+    const second = await run(h, NEW, nodeCopyDisk(), NOW + 60_000);
+    expect(first).toMatchObject({ kind: 'copied', reused: false });
+    expect(second).toMatchObject({ kind: 'copied', reused: true });
+    expect(backupsOf(h)).toHaveLength(1);
+  });
+
+  test('another pair is another copy', async () => {
+    const h = await home();
+    record(h, OLD);
+    await run(h, NEW);
+    await run(h, { ...NEW, buildTime: 300 }, nodeCopyDisk(), NOW + 60_000);
+    expect(backupsOf(h)).toHaveLength(2);
+  });
+
+  test('a half copy of a dead start is removed, whole ones stay', async () => {
+    const h = await home();
+    record(h, OLD);
+    put(`${h}/backups/.partial-20261224T100000Z/state/x`, 'half');
+    await run(h, NEW);
+    expect(backupsOf(h).some(name => name.startsWith('.partial-'))).toBe(false);
+    expect(backupsOf(h)).toHaveLength(1);
+  });
+});
+
+describe('the copy is judged whole before anything goes on', () => {
+  test('a copy that lost bytes is refused with one sentence, removed, and nothing in the home changed', async () => {
+    const h = await home();
+    record(h, OLD);
+    const disk = withDisk({
+      async copyFile(from, to, mode) {
+        await nodeCopyDisk().copyFile(from, to, mode);
+        if (to.endsWith('evening.json')) writeFileSync(to, '');
+      },
+    });
+    const outcome = await run(h, NEW, disk);
+    expect(outcome.kind).toBe('refused');
+    if (outcome.kind === 'refused') {
+      expect(outcome.sentence).toContain('did not pass its checks');
+      expect(outcome.sentence).toContain('Nothing was changed');
+    }
+    expect(backupsOf(h)).toEqual([]);
+    expect(readFileSync(`${h}/state/mcp/evening.json`, 'utf8')).toBe('{"a":1}');
+  });
+
+  test('a database that does not open from the copy refuses the start', async () => {
+    const h = await home();
+    record(h, OLD);
+    put(`${h}/state/asks/asks.sqlite`, 'this is not a database file at all, it only has the name');
+    const outcome = await run(h, NEW);
+    expect(outcome.kind).toBe('refused');
+    if (outcome.kind === 'refused') expect(outcome.sentence).toContain('state/asks/asks.sqlite');
+    expect(backupsOf(h)).toEqual([]);
+  });
+
+  test('another program that has a database open refuses the start, naming it', async () => {
+    if (process.platform !== 'linux') return;
+    const h = await home();
+    record(h, OLD);
+    const holder = Bun.spawn(['tail', '-f', `${h}/state/board/board.sqlite`], { stdout: 'ignore', stderr: 'ignore' });
+    try {
+      await Bun.sleep(300);
+      const outcome = await run(h, NEW);
+      expect(outcome.kind).toBe('refused');
+      if (outcome.kind === 'refused') expect(outcome.sentence).toContain('state/board/board.sqlite');
+      expect(backupsOf(h)).toEqual([]);
+    } finally {
+      holder.kill();
+      await holder.exited;
+    }
+  });
+});
+
+describe('room is known before the first byte', () => {
+  test('not enough room and other forms: the start is refused with the number to free, and nothing was written', async () => {
+    const h = await home();
+    record(h, OLD);
+    const outcome = await run(h, NEW, withDisk({ freeBytes: async () => 1_000_000 }));
+    expect(outcome.kind).toBe('refused');
+    if (outcome.kind === 'refused') {
+      expect(outcome.sentence).toMatch(/Free \d+ MB or more/u);
+      expect(outcome.sentence).toContain('Nothing was changed');
+    }
+    expect(existsSync(`${h}/backups`)).toBe(false);
+  });
+
+  test('no record at all counts as other forms', async () => {
+    const h = await home();
+    const outcome = await run(h, NEW, withDisk({ freeBytes: async () => 1_000_000 }));
+    expect(outcome.kind).toBe('refused');
+  });
+
+  test('not enough room but the same forms: it starts without a copy, and says so', async () => {
+    const h = await home();
+    record(h, { ...OLD, forms: NEW.forms });
+    const outcome = await run(h, NEW, withDisk({ freeBytes: async () => 1_000_000 }));
+    expect(outcome.kind).toBe('without-copy');
+    if (outcome.kind === 'without-copy') expect(outcome.note).toContain('without a copy');
+    expect(existsSync(`${h}/backups`)).toBe(false);
+  });
+
+  test('a disk that fills during the copy ends the same way, and the half copy is removed', async () => {
+    const h = await home();
+    record(h, OLD);
+    const full = withDisk({
+      async copyFile() {
+        throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+      },
+    });
+    expect((await run(h, NEW, full)).kind).toBe('refused');
+    expect(backupsOf(h)).toEqual([]);
+    record(h, { ...OLD, forms: NEW.forms });
+    expect((await run(h, NEW, full)).kind).toBe('without-copy');
+    expect(backupsOf(h)).toEqual([]);
+  });
+});
+
+describe('the record and the two copies kept', () => {
+  test('the record is read back, the first start of a build keeps its time, and a damaged record is no record', async () => {
+    const h = await home();
+    expect(await readLastBuild(nodeCopyDisk(), h)).toBeUndefined();
+    const made = recordFor(NEW, 5, undefined);
+    put(`${h}/state/kernel/last-build.json`, serializeLastBuild(made));
+    expect(await readLastBuild(nodeCopyDisk(), h)).toEqual(made);
+    expect(recordFor(NEW, 99, made)).toBe(made);
+    put(`${h}/state/kernel/last-build.json`, '{"format":2}');
+    expect(await readLastBuild(nodeCopyDisk(), h)).toBeUndefined();
+  });
+
+  test('an old copy is given up only after the new build served, and two are kept', async () => {
+    const h = await home();
+    for (const [at, build] of [
+      [0, OLD],
+      [1, { ...OLD, buildTime: 150 }],
+      [2, NEW],
+    ] as const) {
+      record(h, build);
+      await run(h, { ...build, buildTime: build.buildTime + 1 }, nodeCopyDisk(), NOW + at * 60_000);
+    }
+    expect(backupsOf(h)).toHaveLength(3);
+    const served = await markServedAndPrune(nodeCopyDisk(), h, recordFor(NEW, 5, undefined), NOW);
+    expect(served.servedAt).toBe(NOW);
+    expect(backupsOf(h)).toHaveLength(2);
+    expect(backupsOf(h).every(name => name >= '20261224T153100Z')).toBe(true);
+  });
+});

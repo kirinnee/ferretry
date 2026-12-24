@@ -15,4 +15,6 @@ export const ConversationLeaseFiles = defineState({
   format: 1,
   schema: z.instanceof(Uint8Array),
   mode: 0o600,
+  // `fy history claim` writes leases with no daemon running: a lease from before could give one conversation to two ferrets.
+  outsideWriter: true,
 });

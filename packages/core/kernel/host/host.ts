@@ -170,6 +170,7 @@ import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
 import { openPrivateSaves, type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
+import { beforeOpen, type CopyDisk } from './backup/index.ts';
 import { type HostedAdapters, hostedAtBoot } from './hosted/index.ts';
 import { receiptDoctorLines } from './receipts/doctor-lines.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
@@ -330,6 +331,11 @@ export interface HostAdapters {
    * Throws {@link StateHomeLockedError} when another daemon holds it.
    */
   readonly homeLock: (home: string) => Promise<HomeLockLease>;
+  /**
+   * The disk the copy before an update works on (`./backup/`): absent, no copy is made and none is recorded (a suite that
+   * builds its own home, and a host that is not a real machine).
+   */
+  readonly copyDisk?: CopyDisk;
   readonly publicWeb?: import('../contract/ports/public-web.ts').PublicWebPort;
 }
 
@@ -431,7 +437,7 @@ export type BootOutcome =
       readonly sentence: string;
       readonly trace: readonly string[];
       /** `'home'` when the folder itself was refused (not ours, or unreadable): nothing else about the boot is wrong. */
-      readonly cause?: 'home';
+      readonly cause?: 'home' | 'copy';
     };
 
 /**
@@ -550,10 +556,42 @@ async function bootLocked(
   const clock = adapters.clock;
   const storeWatch = new StoreWatch((sentence, fields) => log.warn(sentence, fields));
 
+  // The copy of the home a NEW build makes before it opens anything: under the lock, its own boot phase.
+  const copyManifests: readonly Manifest[] = [
+    kernelManifest,
+    ...options.implementations.map(impl => impl.manifest).filter(manifest => manifest.id !== 'kernel'),
+  ];
+  phases.mark('copy');
+  const bootCopy =
+    adapters.copyDisk === undefined
+      ? undefined
+      : await beforeOpen({
+          home,
+          version: options.version,
+          buildTime: options.buildTime ?? BUILD_TIME,
+          manifests: copyManifests,
+          workers: options.implementations.flatMap(impl =>
+            Object.entries(impl.workers ?? {}).map(([name, url]) => ({ plugin: impl.manifest.id, name, url })),
+          ),
+          disk: adapters.copyDisk,
+          nowMs: () => clock.nowMs(),
+        });
+  if (bootCopy?.outcome.kind === 'refused')
+    return { kind: 'refused', sentence: bootCopy.outcome.sentence, trace, cause: 'copy' };
   // Home and fence, identity (before anything is read from the home).
   const opened = await openHome(adapters.fs, home, `fyd ${options.version}`, clock.now() as Instant);
   if (opened.kind === 'refused') return { kind: 'refused', sentence: opened.decision.sentence, trace, cause: 'home' };
   if (opened.kind === 'logs-refused') return { kind: 'refused', sentence: opened.sentence, trace };
+  if (bootCopy !== undefined) {
+    // The log is written from here: say what the copy did, and record this build before anything else touches the home.
+    const copied = bootCopy.outcome;
+    if (copied.kind === 'copied')
+      log.info(
+        `${copied.reused ? 'a copy of your data from before this start was already whole' : 'made a copy of your data before this start'}: ${copied.files} files, ${copied.bytes} bytes, in backups/${copied.name}`,
+      );
+    if (copied.kind === 'without-copy') log.warn(copied.note);
+    await bootCopy.afterOpen(adapters.fs);
+  }
   // From here the log is written: a folder made or tightened now is the first thing it says.
   options.onHomeOpened?.();
   if (opened.logs !== undefined)
@@ -1888,6 +1926,8 @@ async function bootLocked(
   phase = 'started';
   own(held.start());
   serving = true;
+  // This build SERVED: only now may an older copy be given up (a build that fails and flips never pushes the last good one out).
+  if (bootCopy !== undefined) for (const line of await bootCopy.afterServing(adapters.fs)) log.warn(line);
   events.publish(PluginsChanged, { generation: 1 });
   // 9. Stop in reverse.
   let stopping: Promise<void> | undefined;

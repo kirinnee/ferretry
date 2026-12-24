@@ -246,6 +246,12 @@ export interface StateFileDef<Name extends string = string, Shape = unknown> {
    */
   readonly outsideReader?: 'tail';
   /**
+   * A program OTHER than the daemon writes in this file or tree (a ferret's own `fy` command, a harness): the copy made
+   * before an update never takes it and a way back never puts it back, because a copy of a file somebody else keeps
+   * writing is stale the moment it is made (`manifest/copy-skips.ts` is the one place that reads this).
+   */
+  readonly outsideWriter?: true;
+  /**
    * How a file written in the PREVIOUS format (`format - 1`) becomes this one (CORE-76), or why it never does. One step
    * per file, forward only: the next `format` bump REPLACES it, and a file two formats behind is damaged `too_old`,
    * never wiped. Absent on a def whose `format` is 1, and on a store that cannot have one.
@@ -350,6 +356,7 @@ export function defineState<const Name extends string, Shape = unknown>(spec: {
   readonly mode?: number;
   readonly maxBytes?: number;
   readonly outsideReader?: 'tail';
+  readonly outsideWriter?: true;
   readonly upgrade?: StateUpgrade;
 }): StateFileDef<Name, Shape> {
   if (!Number.isInteger(spec.format) || spec.format < 1) throw new TypeError(`state ${spec.name}: format starts at 1`);

@@ -13,6 +13,7 @@
 const SINGLE_PHASES: ReadonlySet<string> = new Set([
   'home',
   'lock',
+  'copy',
   'identity',
   'config',
   'check',

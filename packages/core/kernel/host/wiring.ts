@@ -2,6 +2,7 @@ import type { Manifest } from '../manifest/types.ts';
 import { httpsWebIO } from './public-web/adapters/https.ts';
 import { publicWeb } from './public-web/lib/get.ts';
 import { systemClock } from './adapters/clock.ts';
+import { nodeCopyDisk } from './adapters/copy-disk.ts';
 import { nodeFs } from './adapters/node-fs.ts';
 import { homedir, hostname } from 'node:os';
 import { platformRootPinner } from './adapters/pinned/index.ts';
@@ -305,6 +306,7 @@ export function realAdapters(
       ? {}
       : { updateHost: updateHostFor({ home, binary: options.binary, release: options.release }) }),
     homeLock: async lockedHome => await acquireHomeLock({ home: lockedHome, binary: options.binary }),
+    copyDisk: nodeCopyDisk(),
   };
 }
 
