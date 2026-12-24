@@ -1,9 +1,10 @@
 /**
  * "YOU HAD STARTED AN ANSWER HERE. IT WAS NOT SENT:" the words typed on THIS device that were never sent, drawn on a page that turned
- * answered or closed (another device answered it, or the ferret ended it). Each question with the words typed for it, one Copy for all,
+ * answered or closed (another device answered it, or the ferret ended it). Each question with the words typed for it (a half-filled form's
+ * picks and texts; the message box needs no line: it still holds its words on the page), one Copy for all,
  * and a Remove that takes them off this device for good. Nothing is sent and nothing is put into another box.
  *
- * What it reads is what the device already keeps for a half-filled form and the page's own message box (`use-kept.ts`); the page that SENT
+ * What it reads is what the device already keeps for a half-filled form (`use-kept.ts`); the page that SENT
  * an answer removes its entry, so a page that sent shows nothing, and an entry that holds exactly what the machine took shows nothing either.
  * Never for an input item (passwords, codes) nor for a plugin's own card: nothing typed there is kept, so nothing is shown.
  */
@@ -41,18 +42,13 @@ const longEntry = (raw: string): { readonly form: string; readonly wrote: readon
   }
 };
 
-/** What the machine took in the closed round (a form's values, or its words), when the read carries it. */
-const takenOf = (
-  round: AgendaRound,
-): { readonly values: Readonly<Record<string, unknown>>; readonly text: string | undefined } => {
+/** What the machine took in the closed round (a form's values), when the read carries it. */
+const takenOf = (round: AgendaRound): Readonly<Record<string, unknown>> => {
   const reply = (
-    round.agenda.rounds.at(-1) as
-      | { readonly reply?: { readonly answer?: { readonly values?: unknown; readonly text?: unknown } } }
-      | undefined
+    round.agenda.rounds.at(-1) as { readonly reply?: { readonly answer?: { readonly values?: unknown } } } | undefined
   )?.reply;
   const values = reply?.answer?.values;
-  const text = reply?.answer?.text;
-  return { values: isRecord(values) ? values : {}, text: typeof text === 'string' ? text : undefined };
+  return isRecord(values) ? values : {};
 };
 
 const said = (value: string | readonly string[]): string => (typeof value === 'string' ? value : value.join(', '));
@@ -64,8 +60,7 @@ const unsentLines = (input: {
   readonly titles: Readonly<Record<string, string>>;
   readonly kept: readonly string[];
   readonly wrote: readonly UnsentLine[];
-  readonly box: string;
-  readonly taken: ReturnType<typeof takenOf>;
+  readonly taken: Readonly<Record<string, unknown>>;
 }): readonly UnsentLine[] => {
   const lines: UnsentLine[] = [];
   const seen = new Set<string>();
@@ -73,15 +68,13 @@ const unsentLines = (input: {
     const draft = readKept(text)?.draft;
     if (draft === undefined) continue;
     for (const [id, value] of Object.entries(formReply(input.fields, draft).values)) {
-      if (seen.has(id) || sameWords(input.taken.values[id], value)) continue;
+      if (seen.has(id) || sameWords(input.taken[id], value)) continue;
       seen.add(id);
       const field = input.fields.find(each => each.id === id);
       lines.push({ title: input.titles[id] ?? field?.label ?? id, text: said(value) });
     }
   }
   for (const each of input.wrote) if (!lines.some(line => line.text === each.text)) lines.push(each);
-  const box = input.box.trim();
-  if (box !== '' && box !== input.taken.text?.trim()) lines.push({ title: 'Your message', text: box });
   return lines;
 };
 
@@ -105,11 +98,10 @@ export function UnsentWords({
   const keys = useMemo(
     () =>
       round === undefined
-        ? { form: undefined, long: undefined, words: `${daemon}/${id}/words` }
+        ? { form: undefined, long: undefined }
         : {
             form: `${daemon}/${round.id}/form/${round.agenda.rounds.length}`,
             long: itemDraftKey(daemon, id, currentRound(round)),
-            words: `${daemon}/${id}/words`,
           },
     [daemon, id, round],
   );
@@ -123,8 +115,7 @@ export function UnsentWords({
       titles: Object.fromEntries((page?.sections ?? []).map(section => [section.id, section.title])),
       kept: [keys.form === undefined ? '' : peekKept(owner, keys.form), long.form],
       wrote: long.wrote,
-      box: peekKept(owner, keys.words),
-      taken: round === undefined ? { values: {}, text: undefined } : takenOf(round),
+      taken: round === undefined ? {} : takenOf(round),
     });
   }, [hidden, owner, keys, round, removed]);
   if (lines.length === 0) return null;
@@ -157,7 +148,7 @@ export function UnsentWords({
         <Button
           data-ask-unsent-remove=""
           onClick={() => {
-            for (const key of [keys.form, keys.long, keys.words]) if (key !== undefined) forgetKept(owner, key);
+            for (const key of [keys.form, keys.long]) if (key !== undefined) forgetKept(owner, key);
             setRemoved(count => count + 1);
           }}
           size="sm"
