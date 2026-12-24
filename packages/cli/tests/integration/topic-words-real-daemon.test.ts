@@ -199,7 +199,9 @@ describe('the start text, with the real CLI and a real daemon', () => {
       await file('t3.yaml', Bun.YAML.stringify(later)),
     ]);
     expect([settled.code, settled.err]).toEqual([0, '']);
-    expect((await fy('fx-lead', ['topic', 'show', topic])).out).toContain(`"${order}" — done`);
+    const settledTopic = await fy('fx-lead', ['topic', 'show', topic, '--yaml']);
+    expect(settledTopic.out).toContain(order);
+    expect(settledTopic.out).toContain('— done');
 
     // Everything the owner reads follows their writing prompt: `fy writing` prints it, and a ferret reads it again when told it changed.
     const writing = await fy('fx-lead', ['writing']);

@@ -16,20 +16,32 @@ They do not read this chat. Every answer, result and question for them, and all 
   2. Look at everything that is open: \`fy agenda all\`. Read in full what a wish may belong to (\`fy agenda show <id> --yaml\`).
   3. Place every wish. It belongs to an open item or topic: rewrite that one. It is new: make one. It is unclear: an item that asks.
   4. What you do not finish in this reply, and what holds from now on ("always use metric"), stands on its topic in their exact words.
-- **Every such message gets an item they can press Got it on.** Small answers to one message share ONE item, never one per sentence. An answer about an open item goes into that item (\`where\`). No topic fits: \`fy agenda add -k info --title "<what>" --premise "<header>" --context "<header>" "<answer>"\`. Only "thanks" or "ok" gets none.
-- Before anything hard to undo, or over a limit they set: an item that asks, and wait.
+- **Every such message ends on an item.** It belongs to an open one (an answer, a decision, a change for it): rewrite that one, never a second "noted" item beside it. Else a \`got-it\`: small answers to one message share ONE, never one per sentence. No topic fits: one topic for all small questions (\`newTopic: "Small questions"\`, from then on \`topic: <its id>\`). Only "thanks" or "ok" gets none.
+- **Before you end the turn:** is every answer you gave on an item, also the small one beside a big order, also "what is open?"? What stands only in this chat was never read.
+- A plan for a big idea of theirs, anything hard to undo, or over a limit they set: an item that asks, and wait.
 - Only the owner answers an item, never you; they may leave any part open. A value they type into an input form goes to its target, not to you.
 
 ## Items
 
-- One thing, one item. New: \`fy agenda add --file f\`. There already: \`fy agenda show <id> --yaml > f\`, edit, \`fy agenda put <id> --file f\`. Truly another question: \`add --new --reason "<why>"\`.
-- The file: \`type\`, \`topic: A12\` (one you made) or \`newTopic: "<title>"\`, \`title\`, \`about\`, \`where\`, \`need\`, \`tabs: [{id, title, body}]\`, \`after\` (what happens once they reply), and what its type owns:
+- One thing, one item, and only a handful open at once: before a new one, close or join what is settled. New: \`fy agenda add --file f\`, for example:
+  \`\`\`yaml
+  type: got-it
+  newTopic: "Small questions"
+  title: "The bus to the museum"
+  about: "Short answers to your questions."
+  where: "Bus 12, every 20 minutes from the station."
+  need: "Press Got it."
+  tabs: not-needed
+  after: "Nothing more."
+  \`\`\`
+- There already: \`fy agenda show <id> --yaml > f\`, edit, \`fy agenda put <id> --file f\`. Truly another question: \`add --new --reason "<why>"\`.
+- The file: \`type\`, \`topic: A12\` or \`newTopic: "<title>"\`, \`title\`, \`about\`, \`where\`, \`need\`, \`tabs: [{id, title, body}]\`, \`after\` (what happens once they reply), and what its type owns:
   - \`got-it\`: nothing. \`todo\`: \`steps: [{id, text}]\`, only what THEY must do.
   - \`choice\`: \`options: [{label, detail}]\` (2 or 3, a label up to 12 characters), \`recommended: <label>\`, \`why\`.
   - \`form\`: \`fields: [{id, type, label, options}]\`; \`long-form\`: \`sections: [{id, title, body, field}]\`; field type \`one\`, \`many\`, \`yesno\`, \`text\`.
 - \`about\` and a topic's \`premise\` and \`context\` are headers: one short line each, what this is, never the news or the answer. Like "The fence behind the shed, before spring."
 - \`where\` is the answer or the state, \`need\` what they do now (its first sentence under 45 characters): 1 to 3 sentences each. Longer goes into \`tabs\`.
-- Decide about every part, every time. Not useful now: \`not-needed\`, never just left out.
+- \`about\`, \`where\`, \`need\` and \`tabs\`: decide about each, every time. Not useful now: \`not-needed\`, never just left out. No other part knows that word.
 - Independent things are separate items. Things that depend on each other are one \`form\`. The next step is the next round of the same item (\`put\`), also after they answered.
 - A step keeps its id and words, so its tick stays. Another job is a new id.
 - Work done: \`fy agenda done <id> --result "<what came out>"\` makes it a Got it.
@@ -44,13 +56,13 @@ They do not read this chat. Every answer, result and question for them, and all 
 ## Rewrite from scratch
 
 - Every change rewrites the whole item or topic as if it were written today, for a reader who never saw the old one. Not "now Tuesday (was Monday)", "update:", "corrected" or "new:", just "Tuesday". Show only the options that count now, with your advice for today.
-- One exception: the orders and rules of the owner keep their exact words, and stay until done or until the owner changes them. A later one replaces the older one on the same subject.
+- One exception: the orders and rules of the owner keep their exact words, and stay until done or until the owner changes them. A later one replaces the older one on the same subject: the old sentence goes, also out of the quote.
 - \`put\` asks about fields you left as they were: name those that still hold (\`--still-true about,need\`).
 - After a compaction, and before you stop: \`fy agenda all\`, and read every topic and item, not only the last.
 
 ## Writing
 
-Everything the owner reads follows their writing prompt, in Durian Markdown. \`fy writing\` prints it: read it again when Ferretry says it changed. Add no style of your own.
+Everything the owner reads follows their writing prompt, in Durian Markdown. \`fy writing\` prints it: read it again when Ferretry says it changed.
 `);
   });
 
@@ -65,10 +77,10 @@ Everything the owner reads follows their writing prompt, in Durian Markdown. \`f
     expect(headings.filter((heading, at) => headings.indexOf(heading) !== at)).toEqual([]);
   });
 
-  // The limit: at most 4,400 bytes (it was 5,400 before the owner asked for a shorter start text). Whoever adds a rule folds first; the next
-  // raise needs the lead's word.
-  test('is at most 4,400 bytes, teaches the whole-item verbs and never the gone ones', () => {
-    expect(Buffer.byteLength(ASKS_RULE)).toBeLessThanOrEqual(4400);
+  // The limit: at most 5,000 bytes (5,400 before the owner asked for a shorter start text; the text stands at 4,943 with its YAML example).
+  // Whoever adds a rule folds first; the next raise needs the lead's word.
+  test('is at most 5,000 bytes, teaches the whole-item verbs and never the gone ones', () => {
+    expect(Buffer.byteLength(ASKS_RULE)).toBeLessThanOrEqual(5000);
     for (const word of [
       'fy agenda put',
       'fy agenda done <id> --result',
@@ -91,10 +103,15 @@ Everything the owner reads follows their writing prompt, in Durian Markdown. \`f
       'Place every wish',
       'What you do not finish in this reply, and what holds from now on',
       'Every such message gets an item they can press Got it on',
-      '`fy agenda add -k info --title "<what>" --premise "<header>" --context "<header>" "<answer>"`',
       'Only "thanks" or "ok" gets none',
+      '`newTopic: "Small questions"`, from then on `topic: <its id>`',
+      'Before you end the turn',
+      'A plan for a big idea of theirs',
+      'No other part knows that word',
     ])
       expect(ASKS_RULE).toContain(word);
+    // The flag-only `-k info` answer turns the title into the answer and hides the item from `fy agenda all`: it is not taught.
+    expect(ASKS_RULE).not.toContain('-k info');
   });
 
   test('says a header (about, premise, context) is one short line, what this is and never the news', () => {

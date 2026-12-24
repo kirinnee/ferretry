@@ -9,7 +9,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * acknowledge (a Got it), a long answer sits on a page of the topic, and the item says it in a sentence or two. The commands below
  * are the ones `core/asks/instructions/asks.md` ("The owner reads only the agenda", "Items") names, run by the real `fy` against a real
  * `fyd` as a made-up ferret: `fy agenda add --file` (type: got-it, on its topic), `fy agenda show <id> --yaml` and
- * `fy agenda put <id> --file f --still-true …` with the answer in `where`, and `fy agenda add -k info --title … --premise … --context … "<answer>"` when no topic fits.
+ * `fy agenda put <id> --file f --still-true …` with the answer in `where`. (No topic fits: the small-questions flow, `small-questions-real-daemon.test.ts`.)
  */
 
 setDefaultTimeout(180_000);
@@ -71,7 +71,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       'Every such message gets an item they can press Got it on',
       'ONE item',
       'An answer about an open item goes into that item (`where`)',
-      '`fy agenda add -k info --title "<what>" --premise "<header>" --context "<header>" "<answer>"`',
+      '`newTopic: "Small questions"`',
       'Only "thanks" or "ok" gets none',
     ])
       expect(section).toContain(word);
@@ -165,88 +165,6 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect([again.code, again.err]).toEqual([0, '']);
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('two days to fix');
     expect((await fy('sq-lead', ['agenda', 'all'])).out).not.toContain('1 Got it answered');
-
-    // No topic fits: ONE `fy agenda add -k info` (a Got it).
-    const loose = await fy('sq-lead', [
-      'agenda',
-      'add',
-      '-k',
-      'info',
-      '--title',
-      'Which port the relay uses',
-      '--premise',
-      'He asked beside the work which port.',
-      '--context',
-      'The relay listens on the port its config names.',
-      'It is the port its config names.',
-      '--json',
-    ]);
-    expect([loose.code, loose.err]).toEqual([0, '']);
-    const looseId = idOf(loose.out) || ((loose.json as { items: { id: string }[] }).items.at(-1)?.id ?? '');
-    expect(looseId).not.toBe('');
-
-    // A second question about THAT item. A `-k info` item has no `where` (it holds its words in `why`): the answer goes in `why`, by the same
-    // show --yaml and put (the refusal, if it comes, names what still holds).
-    const looseYaml = await fy('sq-lead', ['agenda', 'show', looseId, '--yaml']);
-    expect(looseYaml.code).toBe(0);
-    expect(looseYaml.out, 'a -k info item holds the answer in why').toMatch(/^why:/mu);
-    expect(looseYaml.out).not.toMatch(/^where:/mu);
-    const reworded = looseYaml.out.replace(
-      /^why:.*$/mu,
-      'why: He asked again, and it is a port above 7000, so no root is needed.',
-    );
-    const loosePath = await file('l.yaml', reworded);
-    const first = await fy('sq-lead', ['agenda', 'put', looseId, '--file', loosePath]);
-    let put = first;
-    if (first.code !== 0) {
-      const named = /--still-true ([a-zA-Z,:]+)/u.exec(first.out + first.err)?.[1] ?? '';
-      expect(named, first.out + first.err).not.toBe('');
-      put = await fy('sq-lead', ['agenda', 'put', looseId, '--file', loosePath, '--still-true', named]);
-    }
-    expect(put.code, put.err + put.out).toBe(0);
-    expect((await fy('owner', ['agenda', 'show', looseId, '--session', 'sq-lead'])).out).toContain('no root is needed');
-
-    // He acknowledges it: it leaves his list.
-    const doneLoose = await fy('owner', ['agenda', 'done', looseId, '--session', 'sq-lead']);
-    expect(doneLoose.code, doneLoose.err + doneLoose.out).toBe(0);
-    expect((await fy('sq-lead', ['agenda', 'ls'])).out).not.toContain('It is the port its config names.');
-
-    // He had acknowledged it and asks again: the closed item cannot be put back (the refusal says it is closed), so the way is ONE new
-    // item, `fy agenda add -k info` again. (The refusal does not yet say so itself.)
-    const reopened = await fy('sq-lead', ['agenda', 'show', looseId, '--yaml']);
-    expect(reopened.code).toBe(0);
-    const refused = await fy('sq-lead', [
-      'agenda',
-      'put',
-      looseId,
-      '--file',
-      await file(
-        'l2.yaml',
-        reopened.out.replace(/^why:.*$/mu, 'why: He asked a third time, and the relay port is set in the config.'),
-      ),
-      '--still-true',
-      'title,howToResolve,context',
-    ]);
-    expect(refused.code).toBe(1);
-    // The refusal names the way: it stays as it was, and what is new goes on a new item.
-    expect(refused.out + refused.err).toContain(
-      'that ask is closed: it stays as it was; put what is new on a new item (`agenda add`)',
-    );
-    const fresh = await fy('sq-lead', [
-      'agenda',
-      'add',
-      '-k',
-      'info',
-      '--title',
-      'Where the relay port is set',
-      '--premise',
-      'He asked a third time which port the relay uses.',
-      '--context',
-      'The port is set in the config.',
-      'It is set in the config.',
-    ]);
-    expect([fresh.code, fresh.err]).toEqual([0, '']);
-    expect((await fy('sq-lead', ['agenda', 'ls'])).out).toContain('It is set in the config.');
 
     console.log(transcript.join('\n\n'));
   });
