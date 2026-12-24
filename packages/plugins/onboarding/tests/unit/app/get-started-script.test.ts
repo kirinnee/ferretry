@@ -212,6 +212,8 @@ describe('the stamped page', () => {
     const note = /<p class="note">(Before you take a newer build[\s\S]*?)<\/p>/u.exec(preview)?.[1] ?? '';
     expect(note).not.toBe('');
     expect(note).toContain('copy your Ferretry folder');
+    expect(note).toContain('an older build can refuse a database that a newer one has changed');
+    expect(note).not.toContain('cannot read files');
     expect(note.indexOf('stop the daemon (fy daemon stop)')).toBeGreaterThan(-1); // the stop is named
     expect(note.indexOf('stop the daemon')).toBeLessThan(note.indexOf('copy your Ferretry folder')); // before the copy
     expect(note).toContain('nix profile upgrade --refresh v5, then fy daemon restart');

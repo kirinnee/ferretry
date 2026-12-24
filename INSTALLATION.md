@@ -202,11 +202,13 @@ fy daemon update           # update the way it was installed, restart, and roll 
 Homebrew and nix profile installs, and standalone binaries, update themselves: `fy daemon update`
 runs `brew update` then `brew upgrade --cask kirinnee/ferretry/ferretry@5` (the cask it was installed from), or `nix profile upgrade`, restarts the daemon, and checks that the
 new version serves within 30 seconds — rolling back the nix profile or the previous binary when it does
-not (that puts back the programs only; before an update, stop the daemon and copy your Ferretry folder, because an older build cannot read files a newer one has changed: see
-[Going back to an older build](docs/updating.md#going-back-to-an-older-build)). A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
+not. A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
 fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon install` offers the same).
 home-manager, nix-darwin, NixOS and apt/dnf installs are shown the exact steps instead: their version
 is pinned by your own configuration, or needs `sudo`.
+
+That puts back the programs only. Homebrew keeps no previous version, so nothing is put back there.
+**Before an update, keep a copy:** stop the daemon (`fy daemon stop`), copy your Ferretry folder, then update. With the daemon stopped the update does not try the new version on your folder, so start it yourself afterwards: `fy daemon start`. Why a copy: an older build can refuse a database that a newer one has changed, see [Going back to an older build](docs/updating.md#going-back-to-an-older-build).
 
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
 
