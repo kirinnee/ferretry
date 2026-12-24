@@ -7,7 +7,12 @@
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useState } from 'react';
-import { type LoopsAskCard, LoopsEndpoints, type WatchRow } from '../../../contract/index.ts';
+import {
+  type LoopsAskCard,
+  LoopsEndpoints,
+  WATCH_APPROVAL_ON_AGENDA,
+  type WatchRow,
+} from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { pacific } from '../../views/pacific.ts';
@@ -120,11 +125,14 @@ function WatchBody({
   card,
   row,
   reload,
+  approvalOn,
 }: {
   readonly client: Client;
   readonly card: WatchAsk;
   readonly row: WatchRow;
   readonly reload: () => void;
+  /** Whether the card offers Approve and Reject at all (the switch of the agenda approval). */
+  readonly approvalOn: boolean;
 }): ReactNode {
   const [sending, setSending] = useState<'approve' | 'reject' | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -189,7 +197,13 @@ function WatchBody({
           This watch changed after you were asked. What is shown is what it is now, and what Approve would approve.
         </p>
       )}
-      {settled === undefined ? (
+      {settled === undefined && !approvalOn ? (
+        <p className="fy-ask-card__line" data-approval-off="">
+          Approving a watch from the agenda is switched off for now. Only the owner approves it, by typing{' '}
+          <code>{SHOWN_COMMANDS.watchApprove(card.task, row.digest)}</code> himself after reading it with{' '}
+          <code>{SHOWN_COMMANDS.watchShow(card.task)}</code>. Nothing runs until then.
+        </p>
+      ) : settled === undefined ? (
         <div className="fy-ask-card__actions">
           {unreadableFolder ? null : (
             <Button
@@ -227,7 +241,7 @@ function WatchBody({
           <p className="fy-ask-card__line" data-settled={settled} role="status">
             {SETTLED[settled]}
           </p>
-          {settled === 'approvedUnreadable' ? (
+          {settled === 'approvedUnreadable' && approvalOn ? (
             <div className="fy-ask-card__actions">
               <Button
                 busy={sending === 'reject'}
@@ -253,7 +267,15 @@ function WatchBody({
   );
 }
 
-export function WatchCard({ client, card }: { readonly client: Client; readonly card: WatchAsk }): ReactNode {
+export function WatchCard({
+  client,
+  card,
+  approvalOn = WATCH_APPROVAL_ON_AGENDA,
+}: {
+  readonly client: Client;
+  readonly card: WatchAsk;
+  readonly approvalOn?: boolean;
+}): ReactNode {
   const { state, reload } = useLiveRead(
     () => endpointsClient(LoopsEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
     [client, card.task],
@@ -265,5 +287,5 @@ export function WatchCard({ client, card }: { readonly client: Client; readonly 
       </p>
     );
   if (state.kind === 'failed') return <WatchUnreadable task={card.task} why={state.why} />;
-  return <WatchBody card={card} client={client} reload={reload} row={state.value} />;
+  return <WatchBody approvalOn={approvalOn} card={card} client={client} reload={reload} row={state.value} />;
 }

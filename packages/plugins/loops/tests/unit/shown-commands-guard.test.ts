@@ -87,7 +87,7 @@ describe('the text Loops produces shows only the table’s commands', () => {
       choices: [],
       board: { moved: true },
     });
-    expect(expectShown(ask.context).length).toBe(3);
+    expect(expectShown(ask.context).length).toBe(4);
   });
 
   test('`fy watch show` of a pending watch names the approve command', async () => {
