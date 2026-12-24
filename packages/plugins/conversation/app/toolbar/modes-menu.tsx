@@ -33,13 +33,23 @@ const placementUnder = (button: HTMLElement | null): { readonly top: number; rea
   return { top: Math.round((rect?.bottom ?? 0) + 6), right: Math.max(8, Math.round(width - (rect?.right ?? width))) };
 };
 
-export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonly ferret: string }) {
+export function ModesMenu({
+  daemon,
+  ferret,
+  moved = false,
+}: {
+  readonly daemon: string;
+  readonly ferret: string;
+  /** The ferret went to another machine: the menu is offered no more, but a dialog it opened stays (the receipt of that move). */
+  readonly moved?: boolean;
+}) {
   const id = useId();
   const phone = useLayoutMode() === 'drawer';
   const hasFerretRows = useSlotHasUsablePanels(daemon, FERRET_MENU_SLOT);
   const hasModes = useSlotHasUsablePanels(daemon, CONVERSATION_MODES_SLOT);
   const offered = hasFerretRows || hasModes;
-  const [open, setOpen] = useState(false);
+  const [asked, setOpen] = useState(false);
+  const open = asked && !moved;
   // Mounted on the first opening and kept (see the file's note).
   const [opened, setOpened] = useState(false);
   // The element the panels are mounted in; the popover or the open sheet adopts it, a shut sheet lets it go (unattached,
@@ -56,7 +66,7 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
   const close = useCallback((): void => setOpen(false), []);
   const { onKeyDown } = useDialogFocus(open && !phone, popover, close);
   const scrim = useScrimDismiss(close);
-  if (!offered) return null;
+  if (!offered || (moved && !opened)) return null;
 
   const floating = typeof document === 'undefined' ? null : document.body;
   const body = opened ? (
@@ -77,7 +87,7 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
   ) : null;
   const mounted: ReactNode = holder === null || body === null ? null : createPortal(body, holder);
   return (
-    <div className="fy-modes" data-modes-menu="">
+    <div className="fy-modes" data-modes-menu="" hidden={moved}>
       {mounted}
       <button
         aria-controls={open ? id : undefined}

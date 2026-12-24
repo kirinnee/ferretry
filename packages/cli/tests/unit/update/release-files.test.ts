@@ -38,8 +38,8 @@ describe('release files', () => {
   });
 
   it('names the installer, and ships with no trusted key until the owner adds one', () => {
-    should(installerCommand()).equal(
-      'curl -fsSL https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash',
+    should(installerCommand('5.0.1')).equal(
+      'curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash',
     );
     should(DAEMON_RELEASE_KEYS).deepEqual([]);
   });

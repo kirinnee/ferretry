@@ -165,6 +165,7 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
         if (agenda === undefined) throw Object.assign(new Error('not found'), { status: 404, code: 'not-found' });
         return agenda;
       }
+      if (route === 'PUT /v1/agendas/:id/ticks') return { changed: true };
       if (route === 'POST /v1/agendas/:id/answer') {
         if (daemon.answer.status >= 400)
           throw Object.assign(new Error(daemon.answer.message ?? 'refused'), {

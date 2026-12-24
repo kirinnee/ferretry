@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type AgendaCreate } from '@ferretry/core-asks/contract/v2';
+import type { AgendaCreate } from '@ferretry/core-asks/contract/v2';
 import { splitAgendaTitle, type TopicTreeResponse } from '../../../contract/index.ts';
 import { CliInputError } from '../../../cli/lib/errors.ts';
 import { type TopicsGateway, TopicsController } from '../../../cli/lib/topics-controller.ts';
@@ -124,7 +124,8 @@ describe('fy topic split', () => {
       json: false,
     });
     expect(raised).toHaveLength(1);
-    const { agenda, urgency } = raised[0]!.body;
+    const { agenda, urgency, newItem } = raised[0]!.body;
+    expect(newItem?.reason).toBe('split of ^A1 into “Small topic”');
     expect(urgency).toBe(1);
     expect(agenda.title).toBe(splitAgendaTitle('Big topic', 'Small topic'));
     expect(String(agenda.topic)).toBe('A1');
