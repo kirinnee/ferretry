@@ -464,6 +464,7 @@ export default implementDaemon(manifest, {
                     depth: await packFerrets.depth(spec.ferret),
                   },
                   async () => await routingKeep.line(),
+                  message => kernel.log.warn(message),
                 );
                 return [{ kind: 'env' as const, env }];
               },

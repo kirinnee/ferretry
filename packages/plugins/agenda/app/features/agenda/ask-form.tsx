@@ -43,6 +43,8 @@ export interface AskFormProps {
   /** The machine has taken this form: what was kept for it is let go, so it can never come back under a reused place. */
   readonly taken?: boolean;
   readonly onSend: (reply: FormReply) => void;
+  /** Words are typed in the message box and go with the answer: Send is on with nothing picked. (An older form only.) */
+  readonly typed?: boolean | undefined;
 }
 
 const shapeOf = (field: FormField) => {
@@ -186,7 +188,17 @@ function Options({
   );
 }
 
-export function AskForm({ fields, owner, keptKey, disabled, sending, wordsStay, taken = false, onSend }: AskFormProps) {
+export function AskForm({
+  fields,
+  owner,
+  keptKey,
+  disabled,
+  sending,
+  wordsStay,
+  taken = false,
+  onSend,
+  typed,
+}: AskFormProps) {
   const [raw, write] = useKept<string>(owner, keptKey);
   useEffect(() => {
     if (taken) write(() => '');
@@ -245,7 +257,11 @@ export function AskForm({ fields, owner, keptKey, disabled, sending, wordsStay, 
       <div className="fy-ask-form__foot">
         <p className="fy-ask-form__count" data-form-count="" role="status">
           {count.answered} of {count.total} answered
-          {count.answered === 0 ? '. Answer one to send.' : ''}
+          {count.answered === 0 && typed !== true
+            ? typed === undefined
+              ? '. Answer one to send.'
+              : '. Answer at least one, or write something.'
+            : ''}
         </p>
         {wordsStay ? (
           <p className="fy-ask-form__line" data-form-words="">
@@ -256,9 +272,9 @@ export function AskForm({ fields, owner, keptKey, disabled, sending, wordsStay, 
           busy={sending}
           className="fy-ask-form__send"
           data-form-send=""
-          disabled={disabled || count.answered === 0}
+          disabled={disabled || (count.answered === 0 && typed !== true)}
           onClick={() => {
-            if (!disabled && !sending && count.answered > 0) onSend(formReply(fields, draft));
+            if (!disabled && !sending && (count.answered > 0 || typed === true)) onSend(formReply(fields, draft));
           }}
           type="button"
           variant="primary"
