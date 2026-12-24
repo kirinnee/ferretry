@@ -5,6 +5,7 @@
  * daemon refuses it unless the caller may say yes, so a refusal is shown as the daemon's own sentence and the button stays.
  */
 
+import { answersRefused, LIMITED_DEVICE_LINE, useDaemonChangeAuthority } from '@ferretry/app/ui';
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { ROUNDS_STOPS, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
@@ -74,11 +75,14 @@ function TriageSection({ view }: { readonly view: TriageView }) {
 
 /** The yes on a spec: pending, a refusal in the daemon's words, or done (the task then says approved). */
 export function ApproveSpec({
+  daemon,
   version,
   onApprove,
   onRefusal,
   note,
 }: {
+  /** The machine this yes is said to: a limited device (one that may not change the machine) reads one line here instead of the button. */
+  readonly daemon: string;
   readonly version: number;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
@@ -93,6 +97,7 @@ export function ApproveSpec({
     pending: false,
     refusal: null,
   });
+  const limited = answersRefused(useDaemonChangeAuthority(daemon));
   const press = (): void => {
     setState({ pending: true, refusal: null });
     onRefusal?.(null);
@@ -108,6 +113,12 @@ export function ApproveSpec({
       () => refused('The yes was not saved: the machine did not answer.'),
     );
   };
+  if (limited)
+    return (
+      <p className="fy-work-approve__note" data-ask-limited="" role="status">
+        {LIMITED_DEVICE_LINE}
+      </p>
+    );
   return (
     <div className="fy-work-approve">
       <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={press} type="button">
@@ -129,10 +140,12 @@ export function ApproveSpec({
 }
 
 function SpecSection({
+  daemon,
   task,
   view,
   onApprove,
 }: {
+  readonly daemon: string;
   readonly task: Pick<TaskView, 'id' | 'terms' | 'work'>;
   readonly view: SpecView;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
@@ -166,6 +179,7 @@ function SpecSection({
       )}
       {view.canApprove ? (
         <ApproveSpec
+          daemon={daemon}
           note={task.work?.kind === 'make' ? ROUNDS_STOPS : undefined}
           onApprove={onApprove}
           version={view.version}
@@ -195,6 +209,8 @@ function SpecSection({
 }
 
 export interface WorkSectionsProps {
+  /** The machine the task lives on (its yes is refused to a limited device, which reads one line instead). */
+  readonly daemon: string;
   readonly task: Pick<TaskView, 'id' | 'terms' | 'work'>;
   readonly triage: TriageView | null;
   readonly spec: SpecView | null;
@@ -202,11 +218,11 @@ export interface WorkSectionsProps {
 }
 
 /** The two sections in reading order; each is absent when the task has nothing of it. */
-export function WorkSections({ task, triage, spec, onApprove }: WorkSectionsProps): ReactNode {
+export function WorkSections({ daemon, task, triage, spec, onApprove }: WorkSectionsProps): ReactNode {
   return (
     <>
       {triage === null ? null : <TriageSection view={triage} />}
-      {spec === null ? null : <SpecSection onApprove={onApprove} task={task} view={spec} />}
+      {spec === null ? null : <SpecSection daemon={daemon} onApprove={onApprove} task={task} view={spec} />}
     </>
   );
 }

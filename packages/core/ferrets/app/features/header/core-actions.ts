@@ -25,6 +25,8 @@ export interface CoreActionContext {
   readonly name: string;
   /** This connection may change the ferret. Without it only Copy ferret id is offered. */
   readonly canControl: boolean;
+  /** False on a LIMITED device (one that reads and chats): Stop and Resume are not offered. Absent reads as true. */
+  readonly canStopResume?: boolean;
   readonly copyId: () => void;
   /** Opens the move page: "Move to another login…". */
   readonly openMove: () => void;
@@ -128,7 +130,7 @@ export const CORE_FERRET_ACTIONS: readonly FerretActionContribution<CoreActionCo
     group: 'danger',
     order: 20,
     build: context =>
-      reviveOffer(context.ferret, context.canControl).offered
+      reviveOffer(context.ferret, context.canControl && context.canStopResume !== false).offered
         ? { kind: 'run', id: FERRET_ACTION_IDS.resume, label: 'Resume ferret', icon: Play, run: context.resume }
         : null,
   },
@@ -136,7 +138,7 @@ export const CORE_FERRET_ACTIONS: readonly FerretActionContribution<CoreActionCo
     group: 'danger',
     order: 30,
     build: context =>
-      context.canControl && !over(context.ferret)
+      context.canControl && context.canStopResume !== false && !over(context.ferret)
         ? {
             kind: 'confirm',
             id: FERRET_ACTION_IDS.stop,
