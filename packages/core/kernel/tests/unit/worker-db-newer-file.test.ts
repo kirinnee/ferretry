@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { defineState, NEWER_FILE_WORDS } from '../../contract/index.ts';
 import { StoreDamagedError } from '../../host/state/errors.ts';
@@ -18,7 +18,7 @@ describe('a file another version wrote is left exactly as it was', () => {
   const older = ['CREATE TABLE cards (id TEXT PRIMARY KEY, title TEXT NOT NULL)'];
   const newer = [...older, 'CREATE TABLE loops_extra (id TEXT PRIMARY KEY)'];
 
-  /** What a person could tell apart: the folder's names, the file's bytes and mode, and every row of every table. */
+  /** What a person could tell apart: the folder's names, the file's size, mtime, mode and bytes, its -wal, and every row of every table. */
   const look = (home: string, path: string) => {
     const raw = new Database(path, { readonly: true });
     const tables = (
@@ -26,10 +26,16 @@ describe('a file another version wrote is left exactly as it was', () => {
     ).map(table => table.name);
     const rows = Object.fromEntries(tables.map(name => [name, raw.query(`SELECT * FROM "${name}"`).all()]));
     raw.close();
+    const sha = (file: string): string | null =>
+      existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : null;
+    const size = (file: string): number | null => (existsSync(file) ? statSync(file).size : null);
     return {
       names: readdirSync(home).sort(),
-      bytes: createHash('sha256').update(readFileSync(path)).digest('hex'),
       mode: statSync(path).mode & 0o777,
+      // The file: bytes, size AND mtime. The -wal: bytes and size only (an empty -wal gets its mtime touched whenever SQLite opens
+      // a connection in WAL mode, with nothing written to it).
+      file: { size: size(path), mtimeMs: statSync(path).mtimeMs, bytes: sha(path) },
+      wal: { size: size(`${path}-wal`), bytes: sha(`${path}-wal`) },
       rows,
     };
   };
