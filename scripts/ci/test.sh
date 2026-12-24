@@ -132,6 +132,9 @@ if [[ ${mode} == "sit" ]]; then
     [[ ${#sit_files[@]} -gt 0 ]] || { echo "❌ sit half ${group} holds no test files" >&2 && exit 1; }
     echo "🧪 Running sit half ${group}: ${#sit_files[@]} files..."
   else
+    # THE WHOLE TIER (what ready.sh runs) never dealt halves, so a SIT file without a seconds row, or a deal out of balance, passed READY and then stopped
+    # SIT (a) and (b) in the train (E1, Dec 24): check the deal here too.
+    bun scripts/ci/sit-halves.ts check || { echo "❌ sit: the halves are not right (scripts/ci/sit-halves.ts check)" >&2 && exit 1; }
     echo "🧪 Running sit tests..."
   fi
   SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}" "${sit_files[@]}"

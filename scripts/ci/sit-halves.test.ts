@@ -115,6 +115,8 @@ test('test.sh sit takes a or b, nothing else, and says so before it installs any
   expect(refused.stderr).toContain('the sit tier runs whole or as half a or b');
   const script = readFileSync(join(ROOT, 'scripts/ci/test.sh'), 'utf8');
   expect(script).toContain('bun scripts/ci/sit-halves.ts "${group}"');
+  // the whole tier (what ready.sh runs) checks the deal too, so a file with no row is red there and not only in the train
+  expect(script, 'the whole tier checks the halves').toContain('bun scripts/ci/sit-halves.ts check ||');
   expect(script).toContain('"${timeout_flag[@]}" "${sit_files[@]}"');
 });
 

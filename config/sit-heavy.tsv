@@ -1,14 +1,18 @@
 # The SIT files that hold the most memory while they run, and are dealt 3 and 3 to the two halves (scripts/ci/sit-halves.ts `deal`), BEFORE the rest
-# is dealt by seconds. Why: the SIT legs are 2x4 runners (4 GB; about 3.7 GiB for the job). Each of these starts real children (a Codex or Claude
-# process, a tmux server, a compiled daemon) that stay alive until the whole bun process ends, and its test homes sit on a RAM-backed tmpfs.
-# Run 51437007957 (train 24j) and train 24l: `SIT (b)` held all six in one process with import.sit after them and was Killed (exit 137);
-# on a test server, own cgroup, `memory.peak` of that half was 4232 MiB, and of D2's halves (3 heavy files each) 3155 and 2778 MiB.
-# A file is named here when it is one of those starters; a new SIT file that starts a real Codex/Claude/daemon pile belongs here too (a person
-# decides: `scripts/ci/sit-halves.test.ts` goes red when a half holds more than half of these files, or a row names no SIT file).
-# Format: <TAB-separated> one SIT file per line, then a short reason.
-packages/core/ferrets/tests/sit/fence-move.sit.test.ts	two ferrets and a moved fence
-packages/core/ferrets/tests/sit/tools-hand-over.sit.test.ts	a ferret hands tools over: real children, 25 s
-packages/core/ferrets/tests/sit/wait-restart.sit.test.ts	a daemon restarted under a waiting ferret
-packages/plugins/codex/tests/sit/launch-first-turn.test.ts	the pinned Codex, a first turn
-packages/plugins/codex/tests/sit/pane-path-snapshot.test.ts	a Codex shell snapshot, twelve launches
-packages/plugins/codex/tests/sit/protocol-turns.test.ts	Codex turns over its protocol
+# is dealt by seconds. Why: the SIT legs are 2x4 runners (4 GB; about 3.7 GiB for the job) and one bun process runs a half's files one after another:
+# what a file starts and leaves behind (real daemons, a tmux server, a fake claude, RAM-backed test homes on /fyt) counts against the next.
+# Run 51437007957 (train 24j) and train 24l: `SIT (b)` held the heavy files in one process with import.sit after them and was Killed (exit 137);
+# on a test server, own cgroup, `memory.peak` of that half was 4232 MiB, and of the 3 and 3 deals 2879 / 2403 MiB (train E2).
+# THE LIST IS WHAT WAS MEASURED (daven, Dec 24, train E2 3a33e3a4ec: each file alone in its own cgroup, compiled programs, homes on /dev/shm,
+# anon + shmem peak, MiB): wait-restart 1814, shell-first-tmux-server 1541, copy-setup 1533, tools-hand-over 1518, first-task 1041,
+# builtin-first-run 965; below it: fence-move 741, launch-first-turn 67, protocol-turns 171, pane-path-snapshot 50. (import 1728 and two-daemons
+# 1470 run in a process of their own already: ISOLATED in sit-halves.ts.) A new SIT file that starts a pile of real processes belongs here:
+# measure it alone (systemd-run --user --scope -p MemoryAccounting=yes, read memory.peak) and name it when it passes about 900 MiB.
+# `scripts/ci/sit-halves.test.ts` goes red when a half holds more than half of these files, or a row names no SIT file.
+# Format: <file><TAB><peak MiB alone and why>
+packages/core/ferrets/tests/sit/wait-restart.sit.test.ts	1814 MiB: a daemon restarted under a waiting ferret
+packages/plugins/runtimes/tests/sit/shell-first-tmux-server.sit.test.ts	1541 MiB: a shell ferret and its tmux server
+packages/plugins/runtimes/tests/sit/copy-setup.sit.test.ts	1533 MiB: two machines set up and copied
+packages/core/ferrets/tests/sit/tools-hand-over.sit.test.ts	1518 MiB: a ferret hands tools over, real children, 25 s
+packages/plugins/ferretry-harness/tests/sit/first-task.sit.test.ts	1041 MiB: the harness's first task
+packages/plugins/onboarding/tests/sit/builtin-first-run.sit.test.ts	965 MiB: a fresh daemon's first run
