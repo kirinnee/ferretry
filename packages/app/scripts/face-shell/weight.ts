@@ -363,7 +363,7 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
 
   const grids = new Set<Element>(drawing.querySelectorAll('table'));
   /** All that lay out what is in them their own way: most of these alone do no harm, but nobody has measured every mixture. */
-  const boxes = new Set<Element>(drawing.querySelectorAll('table'));
+  const boxes = new Set<Element>(drawing.querySelectorAll('table, svg[height*="%"]'));
   const scrolls = new Set<Element>();
   const asked: Asked[] = [];
   const wearers: number[] = [];

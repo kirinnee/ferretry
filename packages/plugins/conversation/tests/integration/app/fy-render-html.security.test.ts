@@ -832,13 +832,13 @@ describe('a face — the walls', () => {
     should(lines).eql([]);
   });
 
-  test('should draw every starter, with a few ferrets and with forty', async () => {
+  test('should draw every starter, with a few ferrets and with as many as there can be', async () => {
     const folder = new URL('../../../../../app/src/face/kit/starters/', import.meta.url).pathname;
     const drawn: string[] = [];
     for (const name of new Bun.Glob('*.html').scanSync(folder)) {
       const file = readFaceFile(await Bun.file(`${folder}${name}`).text());
       if (!file.ok) throw new Error(`${name}: ${file.sentence}`);
-      for (const count of [3, 12, 40]) {
+      for (const count of [3, 12, 40, 100, 200]) {
         const states = ['working', 'needs-you', 'idle'] as const;
         const ferrets = Array.from({ length: count }, (_, n) => {
           const state = states[n % 3] ?? 'idle';
@@ -853,12 +853,17 @@ describe('a face — the walls', () => {
         });
         await mount(file.code, file.css);
         await set({ ferrets });
-        await said('ready');
+        for (
+          const end = Date.now() + 10_000;
+          Date.now() < end && !(await log()).some(([what]) => what === 'ready' || what === 'ended');
+        )
+          await Bun.sleep(25);
         await Bun.sleep(700);
         const problems = (await log()).filter(([what]) => what === 'problem' || what === 'ended');
         drawn.push(`${name} ${count}: ${problems.length === 0 ? 'drawn' : JSON.stringify(problems[0])}`);
       }
     }
+    console.info(`LOOKS ${JSON.stringify(drawn)}`);
     should(drawn.length).be.above(0);
     should(drawn.filter(one => !one.endsWith(': drawn'))).eql([]);
   });
@@ -953,6 +958,11 @@ describe('a face — the walls', () => {
       [
         `${'<div class="f">'.repeat(2)}${'<p>x</p>'.repeat(1_900)}`,
         '.f{display:flex;flex-direction:column;height:100%}p{height:100%}',
+        'too many elements in boxes',
+      ],
+      [
+        `${'<div class="f">'.repeat(4)}${'<svg height="100%"></svg>'.repeat(1_900)}`,
+        '.f{display:flex;flex-direction:column;height:100%}',
         'too many elements in boxes',
       ],
       [

@@ -450,6 +450,9 @@ const WAYS_ROUND: typeof KINDS = {
   'all at the bottom of eight flex columns': n => [chains(8, 'ffffffff', '<p>x</p>'.repeat(n)), LAYOUTS],
   'all at the bottom of five grids': n => [chains(5, 'ggggg', '<p>x</p>'.repeat(n)), LAYOUTS],
   'words at the bottom of eight boxes': n => [chains(8, 'gggggfff', 'word '.repeat(n * 10)), LAYOUTS],
+  'buttons at the bottom of four flex columns': n => [chains(4, 'ffff', '<button>x</button>'.repeat(n)), LAYOUTS],
+  'buttons of full height in one flex column': n => [chains(1, 'f', '<button class="p">x</button>'.repeat(n)), LAYOUTS],
+  'drawings of full height in one flex column': n => [chains(1, 'f', '<svg height="100%"></svg>'.repeat(n)), LAYOUTS],
   'full height in one flex column': n => [chains(1, 'f', '<p class="p">x</p>'.repeat(n)), LAYOUTS],
   'full height in three flex columns': n => [chains(3, 'fff', '<p class="p">x</p>'.repeat(n)), LAYOUTS],
   'full height in five grids and three flex columns': n => [
