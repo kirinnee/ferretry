@@ -225,8 +225,9 @@ Only after step 9, so a good-looking version 4 channel cannot hide a release tha
 
 ### The later switch for everybody
 
-One line, in `scripts/release/everyone-major`: `4` to `5`, as a `feat(release):` pull request
-the owner merges. The next release then goes everywhere.
+The switch is one line, in `scripts/release/everyone-major`: `4` to `5`, as a `feat(release):` pull request the owner merges. The next release then goes everywhere.
+
+**NOT before the owner has decided how version 4 people are asked.** With that line at 5, an ordinary `brew` or `apt` upgrade replaces their version 4 by a 5.0 that starts empty. Lead's pick (2026-12-23): nobody on version 4 is ever moved by an ordinary upgrade, and 5 keeps a package name of its own everywhere. Until then the line stays 4.
 
 ### Scheduled workflows start on the merge
 
