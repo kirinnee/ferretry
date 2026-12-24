@@ -107,6 +107,24 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/ins
   The tag is not `v<semver>`, so the 5.0 readers (`parseGitHubNewestRelease`, `parseGitHubNewestTag`) skip it through `VersionSchema`.
 - **Which build you hold** is the commit the installer printed; `preview.txt` on the release page names the current one.
 
+## The real 5.0 by Nix
+
+`nix profile install github:kirinnee/ferretry/rebuild/preview#v5` is the real 5.0 for use: the preview's hosted app, passkey on,
+`~/.ferretry` as usual ([INSTALLATION.md](../INSTALLATION.md#the-real-50-by-nix-linux-and-apple-silicon)). It is the `-preview` build
+without the test switch. Plain `github:kirinnee/ferretry` is the production build and still links to the version 4 app.
+The branch is `rebuild/preview` because the live app is built from that branch, and the app refuses a daemon whose plugin contracts differ.
+It is built and run on Intel Linux; `aarch64-linux` and `aarch64-darwin` are defined, not tried.
+Nix needs its `nix-command` and `flakes` features switched on for the install line to work.
+The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
+
+**fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
+
+- **Update to a newer commit of the branch:** _to be decided by the test run; no command is claimed here yet._
+- **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
+- **Go back:** `nix profile rollback`, then `fy daemon restart` (the running daemon keeps the old binary until it restarts).
+- **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
+- **Both builds say `5.0.0`.** A version compare cannot tell the test build from the real one, or one commit from the next.
+
 ## Major versions
 
 **A new major is held back from everybody until one line is changed.** `scripts/release/everyone-major` holds one number, the

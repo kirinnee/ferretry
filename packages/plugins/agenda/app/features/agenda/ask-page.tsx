@@ -35,13 +35,14 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
-import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
+import { type AgendaRound, type AgendaRoundReply, answerAgendaRound, roundMatch } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteAnswered } from '../../lib/answered-notice.ts';
+import { closedWord } from '../../lib/closed-words.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
@@ -273,6 +274,11 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const asking = draftIs === 'question';
   /** The pick that waits because words are typed: a round's reply is a pick and nothing else, and nothing typed is left behind unsaid. */
   const [heldPick, setHeldPick] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(null);
+  /** The word typed to confirm a risky yes: for the round it was typed on, and never kept past the page. */
+  const [confirming, setConfirming] = useState<{ readonly etag: string; readonly typed: string }>({
+    etag: '',
+    typed: '',
+  });
   /** Words stand in the message box: an older form can then be sent with nothing picked. */
   const [noted, setNoted] = useState(false);
   const onDraft = useCallback(
@@ -467,6 +473,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   );
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
+  const match = readyRound === undefined ? undefined : roundMatch(readyRound);
+  const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
@@ -475,7 +483,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     : readyRound !== undefined && open
       ? roundChoices(readyRound, reply => {
           // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
-          if (reply.type !== 'later') void choose(readyRound, reply);
+          if (reply.type === 'choice' && reply.choice === match?.yes) {
+            // The button is off until the word is right; the word goes with this one pick and nowhere else.
+            if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
+          } else if (reply.type !== 'later') void choose(readyRound, reply);
           else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
         })
       : inWords !== undefined && !ownBox
@@ -574,7 +585,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
         }
         onOwnTime={() => setOwn(true)}
-        onSkip={onSkip ?? onBack}
+        // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
+        onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
       />
     ) : undefined;
   // Nothing is replied to a held change, so no "After you reply" line.
@@ -723,7 +735,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
-              {subject.state}
+              {closedWord(subject)}
             </p>
           ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
@@ -804,6 +816,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               </>
             ) : (
               <AskNeed
+                asksNothing={shown.type === 'notice'}
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
@@ -817,6 +830,20 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                         keep: () => setSureOf(null),
                       }
                     : undefined
+                }
+                confirm={
+                  match === undefined || heldChange || readyRound === undefined
+                    ? undefined
+                    : {
+                        key: match.yes,
+                        text: match.text,
+                        typed: confirmTyped,
+                        onTyped: typed => {
+                          setConfirming({ etag: readyRound.etag, typed });
+                          // Another word: a pick that waits for the message box is pressed again.
+                          setHeldPick(null);
+                        },
+                      }
                 }
                 note={note}
                 onAsk={onAsk === undefined ? undefined : () => onAsk('What I need from you', need ?? subject.title)}
