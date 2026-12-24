@@ -503,6 +503,8 @@ describe('the deck', () => {
       await spin();
       expect(count(root)).toBe('2 of 2');
       expect(root.querySelector('[data-deck-later]')?.textContent).toContain('tomorrow');
+      // The line names the card that went, while the NEXT card is already on screen.
+      expect(root.querySelector('[data-deck-later] span')?.textContent).toMatch(/^Ask 1: back at /u);
       await interact(() => gate.release('sent'));
     } finally {
       restore();
