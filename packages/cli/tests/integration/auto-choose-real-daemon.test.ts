@@ -12,7 +12,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 setDefaultTimeout(240_000);
 
-const PROMPT = 'Everyday coding: gpt-6.1-sol. Never claude-opus-5-6.';
+const PROMPT = 'Everyday coding: gpt-6.1-sol. Never claude-opus-5-5.';
 
 let daemon: RealDaemon;
 let bin: string;
@@ -28,9 +28,12 @@ beforeAll(async () => {
   daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {
     'config/logins/la.yaml': 'harness: claude-code\nstore: ferretry\n',
     'config/logins/lb.yaml': 'harness: codex\nstore: ferretry\n',
-    'config/profiles/plain.yaml': 'contents: []\n',
-    'config/runtimes/ra.yaml': 'login: la\nprofile: plain\n',
-    'config/runtimes/rb.yaml': 'login: lb\nprofile: plain\n',
+    'config/model-sets/set-a.yaml': 'models:\n  - claude-opus-5-5\ndefault: claude-opus-5-5\n',
+    'config/model-sets/set-b.yaml': 'models:\n  - gpt-6.1-sol\ndefault: gpt-6.1-sol\n',
+    'config/profiles/pa.yaml': 'contents:\n  - modelSets/set-a\n',
+    'config/profiles/pb.yaml': 'contents:\n  - modelSets/set-b\n',
+    'config/runtimes/ra.yaml': 'login: la\nprofile: pa\n',
+    'config/runtimes/rb.yaml': 'login: lb\nprofile: pb\n',
     'config/runtimes.yaml': 'defaultRuntime: ra\n',
     ...signedInFiles(),
     'config/packs.yaml': `routing:\n  prompt: ${JSON.stringify(PROMPT)}\n`,
@@ -62,8 +65,14 @@ const signedInFiles = (): Record<string, string> => ({
 });
 
 const listed = async (): Promise<Row[]> => {
-  const ran = await daemon.fy('owner', ['recommend', '--json']);
-  return (ran.json as { available?: Row[] } | undefined)?.available ?? [];
+  let rows: Row[] = [];
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const ran = await daemon.fy('owner', ['recommend', '--json']);
+    rows = (ran.json as { available?: Row[] } | undefined)?.available ?? [];
+    if (rows.some(row => row.ready)) break;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  return rows;
 };
 
 describe('fy new --auto on a real daemon', () => {
