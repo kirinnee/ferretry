@@ -14,7 +14,14 @@
  * their folders, still bold and badged. Without a provider the list draws none of it.
  */
 
-import { useAppHook, useDeviceControls, useDeviceViewport, useOptionalRouter } from '@ferretry/app';
+import {
+  MachineOfflineLine,
+  useAppHook,
+  useDeviceControls,
+  useDeviceViewport,
+  useMachineAway,
+  useOptionalRouter,
+} from '@ferretry/app';
 import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
@@ -57,6 +64,9 @@ import {
   showAllOffer,
 } from './list-model.ts';
 import { STALE_LIST, useFerretList } from './use-ferret-list.ts';
+
+/** What the list says when its machine has not answered for 3 s and no rows were saved: no wheel, one way out. */
+const listOfflineWords = (machine: string): string => `${machine} is offline. The ferret list can’t be read until it is back.`;
 
 export function FerretList({ client }: { readonly client: LiveFerretsClient }): ReactNode {
   const daemon = useListDaemon();
@@ -117,6 +127,8 @@ export function FerretListBody({
   // The phone's page list keeps its place (`use-list-place.ts`): the scroll box is a state because it is not drawn until the list is read.
   const [listBox, setListBox] = useState<HTMLDivElement | null>(null);
   useListPlace(listBox, daemon, useDeviceViewport() === 'phone');
+  // The list is never a wheel that turns for ever (owner, OB-S2: "else error + Retry"): a machine that has not answered for 3 s says so.
+  const away = useMachineAway(daemon ?? '');
   if (daemon === undefined) return null;
   const onNavigate = router === null ? undefined : (to: string) => router.navigate(to);
   const navigation = onNavigate === undefined ? {} : { onNavigate };
@@ -131,6 +143,8 @@ export function FerretListBody({
       </button>
     </div>
   );
+  if (read.kind === 'loading' && !locked && away && daemon !== undefined)
+    return <MachineOfflineLine daemon={daemon} away words={listOfflineWords} />;
   if (read.kind === 'loading') return locked ? lockedLine : <Loading kind="page" compact label="Reading ferrets…" />;
   if (read.kind === 'failed' && locked) return lockedLine;
   if (read.kind === 'failed')
