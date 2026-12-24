@@ -103,8 +103,12 @@ export class ConversationHistory {
       });
     this.#cancelKept?.();
     this.#cancelKept = after(GONE_ROWS_MS, () => {
+      const last = this.#object;
       this.#reset();
-      this.#say({ status: 'gone', heldAt: undefined });
+      if (last?.value === undefined) return this.#say({ status: 'gone', heldAt: undefined });
+      // The log is there and still holds nothing: then it is an empty conversation.
+      this.#object = undefined;
+      this.accept(last);
     });
   }
   #reset(): void {
@@ -147,6 +151,14 @@ export class ConversationHistory {
     const previous = this.#object;
     this.#object = object;
     const { missing } = this.#view;
+    // A reader that has only just started has the log and no row of it yet: that is not the log being back.
+    if (
+      missing &&
+      previous?.generation === object.generation &&
+      Array.isArray(object.value) &&
+      object.value.length === 0
+    )
+      return;
     // The log is back after it was called gone: what it holds now takes the place of every row kept, and of any read under way,
     // in this one step. Nothing says that the rows kept are all still in it.
     const back = missing && object.value !== undefined;
