@@ -13,12 +13,13 @@ afterEach(async () => {
 const FILE = '# mine\nreplyVoice:\n  provider: elevenlabs # keep\n';
 
 /** A machine that keeps one voice.yaml. */
-function machine(initial: string, options: { refuse?: boolean } = {}) {
+function machine(initial: string, options: { refuse?: boolean; hold?: Promise<void> } = {}) {
   const state = { file: initial, writes: 0 };
   const client = {
     request: async (path: string, schema: { parse: (value: unknown) => unknown }, init?: { body?: string }) => {
       if (path.startsWith('/v1/config/file?')) return schema.parse({ text: state.file, etag: `e${state.writes}` });
       if (options.refuse === true) throw new Error('The machine refused the change.');
+      if (options.hold !== undefined && state.writes === 0) await options.hold; // the first write waits
       state.file = (JSON.parse(init?.body ?? '{}') as { text: string }).text;
       state.writes += 1;
       return schema.parse({ outcome: 'applied' });
@@ -59,11 +60,11 @@ describe("Settings › Voice mode › Computer's voice", () => {
     const m = machine(FILE);
     mounted = await mount(<ReplySpeedRow client={m.client} />);
     await idle();
-    await slide('1.4');
-    expect(readReplySpeed(m.state.file)).toBe(1.4);
+    await slide('1.2');
+    expect(readReplySpeed(m.state.file)).toBe(1.2);
     expect(m.state.file).toContain('# mine');
     expect(m.state.file).toContain('provider: elevenlabs # keep');
-    expect(shown()).toBe('1.4×');
+    expect(shown()).toBe('1.2×');
     await slide('1');
     expect(m.state.file).not.toContain('speed');
     expect(shown()).toBe('Normal');
@@ -94,5 +95,60 @@ describe("Settings › Voice mode › Computer's voice", () => {
     await idle();
     expect(slider().disabled).toBe(true);
     expect(mounted.container.textContent).toContain('Not used by ElevenLabs');
+  });
+
+  test('two steps on the keyboard end at 1.2, the slider is never disabled while a save runs and keeps the focus', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const m = machine(FILE, { hold });
+    mounted = await mount(<ReplySpeedRow client={m.client} />);
+    await idle();
+    slider().focus();
+    await typeInto(slider(), '1.1');
+    await interact(() => slider().dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight' })));
+    await idle();
+    // The first step is still being written: the slider stays usable and focused.
+    expect(slider().disabled).toBe(false);
+    expect(document.activeElement).toBe(slider());
+    await typeInto(slider(), '1.2');
+    await interact(() => slider().dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight' })));
+    release();
+    await idle();
+    expect(readReplySpeed(m.state.file)).toBe(1.2);
+    expect(m.state.writes).toBe(2);
+    expect(slider().disabled).toBe(false);
+    expect(document.activeElement).toBe(slider());
+    expect(shown()).toBe('1.2×');
+  });
+
+  test('a file that says more than is offered shows where it stands and can be pulled down to the end', async () => {
+    const m = machine('replyVoice:\n  speed: 1.5\n');
+    mounted = await mount(<ReplySpeedRow client={m.client} />);
+    await idle();
+    expect(slider().max).toBe('1.5');
+    expect(slider().value).toBe('1.5');
+    expect(shown()).toBe('1.5×');
+    await slide('1.2');
+    expect(readReplySpeed(m.state.file)).toBe(1.2);
+    expect(slider().max).toBe('1.2');
+  });
+
+  test('the words name the end of what is offered, on the slow engine too', async () => {
+    mounted = await mount(<ReplySpeedRow client={machine('').client} />);
+    await idle();
+    expect(mounted.container.textContent).toContain('0.8');
+    await mounted.unmount();
+    mounted = await mount(<ReplySpeedRow client={machine('').client} slowEngine />);
+    await idle();
+    expect(mounted.container.querySelector('[data-voice-speed-slow-engine]')).not.toBeNull();
+  });
+
+  test('while this device reads the replies itself the line is off and says so', async () => {
+    mounted = await mount(<ReplySpeedRow client={machine('').client} onDevice />);
+    await idle();
+    expect(slider().disabled).toBe(true);
+    expect(mounted.container.textContent).toContain('Not used while this device reads replies');
   });
 });
