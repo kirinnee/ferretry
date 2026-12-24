@@ -7858,6 +7858,24 @@ async function s70(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S71x EXPLORE (A4): what the task/board/loop commands accept in this build, so the real scene can be written ──────────
+async function s71x(rig: Rig, w: World): Promise<void> {
+  await rig.step('S71x', 'A4 explore: commands of the board, the task and the loop in this build', async api => {
+    const { m } = w;
+    const run = async (args: string[]): Promise<void> => {
+      const r = await rig.fy(m, args);
+      api.seen(`fy ${args.join(' ')}: exit ${String(r.code)} :: ${flat(r.out + ' ' + r.err).slice(0, 1800)}`);
+    };
+    await run(['board']);
+    await run(['project', 'ls']);
+    await run(['task', 'create', '--help']);
+    await run(['task', 'spec', '--help']);
+    await run(['task', 'ls']);
+    await run(['loop', '--help']);
+    await run(['agenda', 'add', '--help']);
+  });
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -7908,6 +7926,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S68')) await s68(rig, w);
     if (only?.includes('S69')) await s69(rig, w);
     if (only?.includes('S70')) await s70(rig, w);
+    if (only?.includes('S71x')) await s71x(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7959,6 +7978,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S68')) await s68(rig, w);
     if (only?.includes('S69')) await s69(rig, w);
     if (only?.includes('S70')) await s70(rig, w);
+    if (only?.includes('S71x')) await s71x(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
