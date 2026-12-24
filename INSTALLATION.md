@@ -22,6 +22,7 @@ service manager is left alone.
 Homebrew (macOS):
 
 ```bash
+brew install tmux
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
 brew install --cask kirinnee/ferretry/ferretry
 fy setup
@@ -123,6 +124,7 @@ sudo dnf install fy
 The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd` and `fyd-browser-worker`:
 
 ```bash
+brew install tmux
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
 brew install --cask kirinnee/ferretry/ferretry
 ```
