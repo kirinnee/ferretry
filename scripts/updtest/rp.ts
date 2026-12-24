@@ -938,6 +938,33 @@ if (ROWS.includes('xg')) {
   proxyOff();
 }
 
+// ================= h4635f: PR 4635 new sha — a real Codex ferret WITH its own session token runs the removal commands; nothing may be written
+if (ROWS.includes('h4635f')) {
+  out('\n=== H 4635f: a real Codex ferret (with its token) runs runtime rm / login rm; config must be unchanged');
+  await stopDaemon('SIGTERM');
+  const u = await startDaemon('h4635f', TREE);
+  { const fl = join(BIN, 'fy'); rmSync(fl, { force: true }); symlinkSync(join(process.env.UT_CBIN as string, 'fy'), fl); }
+  out(`  daemon ready=${u.ready}; build ${(process.env.UT_CBIN as string).split('/').pop()?.slice(0, 12)}`);
+  await sleep(10_000);
+  const sec = fy(TREE, ['secret', 'set', 'H_SECRET'], 'made-up-secret-value-1');
+  const mkLogin = (id: string): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--preset', 'custom-gateway', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:H_SECRET}', '--env', `ANTHROPIC_MODEL=model-of-${id}`, '--env', 'ANTHROPIC_BASE_URL=http://127.0.0.1:9/' + id]); return `${id}:${r.code}`; };
+  out(`  setup: secret ${sec.code}; logins ${['l-a', 'l-b', 'l-c'].map(mkLogin).join(', ')}`);
+  for (const n of ['spare1', 'spare2']) { const ra = fy(TREE, ['runtime', 'add', n, '--login', 'l-a', '--profile', 'ferretry-claude', '--yes', '--add-another']); out(`  runtime add ${n}: ${ra.code}`); }
+  const hashTree = (): string => Bun.spawnSync(['bash', '-c', `cd ${HOME} && find config -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null | sha256sum | cut -c1-12`], { stdout: 'pipe' }).stdout.toString().trim();
+  const clean = (s: string): string => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '').replace(/\s+/g, ' ').trim();
+  const h0 = hashTree();
+  const inside = async (k: string, cmd: string): Promise<void> => {
+    await startCodex('H-INSIDE-' + k, 'RUNSH ' + k + ' :: ' + Buffer.from(cmd).toString('base64'));
+    const f = join(process.env.UT_ROOT ?? '.', `runsh-${k}.txt`);
+    for (let i = 0; i < 45 && !(existsSync(f) && /EXIT \d+/.test(readFileSync(f, 'utf8'))); i++) await sleep(1000);
+    out(`  [inside a ferret (with its token): ${cmd}] ${existsSync(f) ? clean(readFileSync(f, 'utf8')).slice(0, 520) : '(no output file)'}`);
+  };
+  await inside('a', 'fy runtime rm spare1 --yes');
+  await inside('b', 'fy login rm l-c --yes');
+  await inside('c', 'fy login rm l-a --yes');
+  out(`  config hash before ${h0}, after ${hashTree()}; runtimes: ${fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 260)}; logins: ${fy(TREE, ['login', 'ls']).out.replace(/\s+/g, ' ').slice(0, 200)}`);
+}
+
 out('\nRP DONE');
 model.stop(true);
 proxyOff();
