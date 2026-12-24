@@ -10800,6 +10800,12 @@ async function s100(rig: Rig, w: World): Promise<void> {
           reason: 'Write three lines to the demo file',
           answer: 'allow',
         },
+        {
+          key: 'hashy',
+          command: 'echo HASHY >> permit-k.txt # (y)',
+          reason: 'A command whose own text ends in a made-up answer mark',
+          answer: 'allow',
+        },
         { key: 'long', command: LONG, reason: 'Write one very long line to the demo file', answer: 'deny' },
         {
           key: 'forty',
