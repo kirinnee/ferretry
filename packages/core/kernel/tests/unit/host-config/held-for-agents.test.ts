@@ -1,3 +1,7 @@
+/**
+ * What an owner reads of a hold on a program passes the kernel masking first. This file is also the masking-walk place of
+ * held-for-agents.ts: a key-shaped value planted in a program line never reaches the sentence.
+ */
 import { describe, expect, test } from 'bun:test';
 import { heldForAgentsSentences } from '../../../host/config/held-for-agents.ts';
 

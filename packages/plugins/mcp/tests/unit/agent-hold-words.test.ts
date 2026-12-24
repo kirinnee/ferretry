@@ -11,10 +11,10 @@ const words = (before: unknown, after: unknown): string[] =>
 describe('the words of a held MCP server', () => {
   test('a new server says what will start, and where', () => {
     expect(words(undefined, { command: 'npx', args: ['-y', 'notes-helper'] })).toEqual([
-      'a new MCP server will start `npx -y notes-helper` in ferrets that use it',
+      'a new MCP server will start “npx -y notes-helper” in ferrets that use it',
     ]);
     expect(words(undefined, { command: 'npx', everywhere: true })).toEqual([
-      'a new MCP server will start `npx` in every ferret on this machine',
+      'a new MCP server will start “npx” in every ferret on this machine',
     ]);
   });
 
@@ -27,13 +27,13 @@ describe('the words of a held MCP server', () => {
 
   test('a changed server says so, and a variable taken away is named', () => {
     expect(words({ command: 'npx', env: { REGION: 'x' } }, { command: 'npx', args: ['--port', '1'] })).toEqual([
-      'a changed MCP server will start `npx --port 1`, no longer setting REGION in ferrets that use it',
+      'a changed MCP server will start “npx --port 1”, no longer setting REGION in ferrets that use it',
     ]);
   });
 
   test('a long command says it is CUT and that the whole command is in the file', () => {
     const [sentence] = words(undefined, { command: 'npx', args: ['x'.repeat(300)] });
-    expect(sentence).toContain('…` (cut, the whole command is in the file)');
+    expect(sentence).toContain('…” (cut, the whole command is in the file)');
     expect(sentence?.length).toBeLessThan(260);
   });
 

@@ -20,7 +20,7 @@ const ENV_NAMES_SHOWN = 6;
 
 /** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
 const commandShown = (text: string, limit: number): string =>
-  text.length <= limit ? `\`${text}\`` : `\`${text.slice(0, limit - 1)}…\` (cut, the whole command is in the file)`;
+  text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…” (cut, the whole command is in the file)`;
 
 /** The scheme and host of an address; nothing after them (a path or a query may carry a token). */
 function addressHost(address: string): string {
@@ -35,7 +35,7 @@ function addressHost(address: string): string {
 /** The program a command line names: its first word when that is a plain program name or path, else "a command". */
 export function programWord(commandLine: string): string {
   const first = commandLine.trim().split(/\s+/u)[0] ?? '';
-  return /^[\w./+@-]{1,80}$/u.test(first) ? `\`${first}\`` : 'a command';
+  return /^[\w./+@-]{1,80}$/u.test(first) ? `“${first}”` : 'a command';
 }
 
 const listed = (names: readonly string[]): string =>

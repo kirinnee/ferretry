@@ -21,29 +21,42 @@ const DEPTH = 4;
 
 /** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
 const commandShown = (text: string, limit: number): string =>
-  text.length <= limit ? `\`${text}\`` : `\`${text.slice(0, limit - 1)}…\` (cut, the whole command is in the file)`;
+  text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…” (cut, the whole command is in the file)`;
 
 /** The whole list as a sentence shows it: cut at the limit AND saying so. */
 const listShown = (text: string, limit: number): string =>
   text.length <= limit ? text : `${text.slice(0, limit - 1)}… (cut, the rest is in the file)`;
 
-/** Every `command` string an entry holds, nested groups included, in order. */
-function commandsOf(entry: unknown, depth = 0): readonly string[] {
-  if (depth > DEPTH || typeof entry !== 'object' || entry === null) return [];
-  if (Array.isArray(entry)) return entry.flatMap(item => commandsOf(item, depth + 1));
+/** What an entry runs: each command line (a command's string `args` joined on, as Claude Code's exec form runs them) and how many hooks of another kind sit beside them. */
+interface Runs {
+  readonly commands: readonly string[];
+  readonly others: number;
+}
+
+/** The command line one hook runs: its `command` and, when it has them, its string `args` (the exec form). */
+const lineOf = (record: Readonly<Record<string, unknown>>, command: string): string => {
+  const args = Array.isArray(record.args) ? record.args.filter((arg): arg is string => typeof arg === 'string') : [];
+  return args.length === 0 ? command : [command, ...args].join(' ');
+};
+
+/** Every command an entry holds, nested groups included, in order; a hook that names a `type` but no command counts as another kind. */
+function runsOf(entry: unknown, depth = 0): Runs {
+  if (depth > DEPTH || typeof entry !== 'object' || entry === null) return { commands: [], others: 0 };
+  if (Array.isArray(entry)) {
+    const inner = entry.map(item => runsOf(item, depth + 1));
+    return { commands: inner.flatMap(run => run.commands), others: inner.reduce((sum, run) => sum + run.others, 0) };
+  }
   const record = entry as Readonly<Record<string, unknown>>;
-  return [
-    ...(typeof record.command === 'string' ? [record.command] : []),
-    ...Object.entries(record)
-      .filter(([key]) => key !== 'command')
-      .flatMap(([, value]) => commandsOf(value, depth + 1)),
-  ];
+  if (typeof record.command === 'string') return { commands: [lineOf(record, record.command)], others: 0 };
+  if (record.type !== undefined) return { commands: [], others: 1 };
+  const inner = Object.values(record).map(value => runsOf(value, depth + 1));
+  return { commands: inner.flatMap(run => run.commands), others: inner.reduce((sum, run) => sum + run.others, 0) };
 }
 
 /** The program a command line names: its first word when that is a plain program name or path, else "a command". */
 const programWord = (commandLine: string): string => {
   const first = commandLine.trim().split(/\s+/u)[0] ?? '';
-  return /^[\w./+@-]{1,80}$/u.test(first) ? `\`${first}\`` : 'a command';
+  return /^[\w./+@-]{1,80}$/u.test(first) ? `“${first}”` : 'a command';
 };
 
 /** A hook entry that says nothing at all (no keys, no items): 'no command', not 'a kind this machine does not know'. */
@@ -88,11 +101,11 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
   const approved = (event: string, entry: unknown): boolean =>
     (before?.hooks[event] ?? []).some(old => JSON.stringify(old) === JSON.stringify(entry));
   const lines = events.flatMap(([event, entries]) =>
-    entries.filter(entry => !approved(event, entry)).map(entry => ({ event, entry, commands: commandsOf(entry) })),
+    entries.filter(entry => !approved(event, entry)).map(entry => ({ event, entry, ...runsOf(entry) })),
   );
   const words = lines.map(
-    ({ event, entry, commands }) =>
-      `on ${event}: ${commands.length === 0 ? (isEmptyEntry(entry) ? 'a hook with no command' : 'a hook of a kind this machine does not know') : commands.map(command => commandShown(command, COMMAND_SHOWN)).join(' and ')}`,
+    ({ event, entry, commands, others }) =>
+      `on ${event}: ${commands.length === 0 ? (isEmptyEntry(entry) ? 'a hook with no command' : 'a hook of a kind this machine does not know') : `${commands.map(command => commandShown(command, COMMAND_SHOWN)).join(' and ')}${others > 0 ? ' and a hook of a kind this machine does not know (see the file)' : ''}`}`,
   );
   let shown = '';
   let count = 0;

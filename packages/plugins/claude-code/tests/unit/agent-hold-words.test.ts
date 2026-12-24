@@ -14,7 +14,7 @@ const words = (before: unknown, after: unknown): string[] =>
 describe('the words of a held Claude Code hook', () => {
   test('a new hook says what will run, on which event', () => {
     expect(words(undefined, hook('PreToolUse', 'bash check-edit.sh'))).toEqual([
-      'a new Claude Code hook will run on PreToolUse: `bash check-edit.sh`',
+      'a new Claude Code hook will run on PreToolUse: “bash check-edit.sh”',
     ]);
   });
 
@@ -22,7 +22,7 @@ describe('the words of a held Claude Code hook', () => {
     const before = { hooks: { ...hook('PreToolUse', 'bash guard.sh').hooks, ...hook('Stop', 'echo done').hooks } };
     const after = { hooks: { Stop: hook('Stop', 'echo done', 'echo more').hooks.Stop } };
     expect(words(before, after)).toEqual([
-      'a changed Claude Code hook will run on Stop: `echo more` and removes hooks (one of them may be a safety check) on PreToolUse',
+      'a changed Claude Code hook will run on Stop: “echo more” and removes hooks (one of them may be a safety check) on PreToolUse',
     ]);
   });
 
@@ -42,7 +42,7 @@ describe('the words of a held Claude Code hook', () => {
 
   test('a long command says it is CUT and that the whole command is in the file', () => {
     const [sentence] = words(undefined, hook('Stop', `curl ${'x'.repeat(300)}`));
-    expect(sentence).toContain('…` (cut, the whole command is in the file)');
+    expect(sentence).toContain('…” (cut, the whole command is in the file)');
   });
 
   test('an entry with no command says so; one of another kind says this machine does not know it', () => {
@@ -51,6 +51,31 @@ describe('the words of a held Claude Code hook', () => {
     ]);
     expect(words(undefined, { hooks: { Stop: [{ matcher: 'Bash' }] } })).toEqual([
       'a new Claude Code hook will run on Stop: a hook of a kind this machine does not know',
+    ]);
+  });
+
+  test('a command with string args shows the args too: the owner reads what will really run', () => {
+    const after = {
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: '/bin/sh', args: ['-c', 'echo made-up | tee x'] }] }] },
+    };
+    expect(words(undefined, after)).toEqual([
+      'a new Claude Code hook will run on Stop: “/bin/sh -c echo made-up | tee x”',
+    ]);
+  });
+
+  test('a long command in the args form is cut and says so', () => {
+    const after = {
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sh', args: ['-c', `echo ${'x'.repeat(300)}`] }] }] },
+    };
+    expect(words(undefined, after)[0]).toContain('…” (cut, the whole command is in the file)');
+  });
+
+  test('a group that holds a command AND a hook of another kind says both', () => {
+    const after = {
+      hooks: { Stop: [{ hooks: [{ command: 'true' }, { type: 'http', url: 'http://x.example/hook' }] }] },
+    };
+    expect(words(undefined, after)).toEqual([
+      'a new Claude Code hook will run on Stop: “true” and a hook of a kind this machine does not know (see the file)',
     ]);
   });
 });

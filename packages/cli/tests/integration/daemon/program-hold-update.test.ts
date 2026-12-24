@@ -87,9 +87,12 @@ describe('a daemon of this build starting on a home an earlier daemon made', () 
     await put(daemon, 'mcp/viaapp.yaml', APP_MCP);
     await mkdir(join(daemon.home, 'config', 'mcp'), { recursive: true });
     await writeFile(join(daemon.home, 'config', 'mcp', 'ferret.yaml'), HAND_MCP);
-    expect(await until(async () => await stateOf(daemon as StartedDaemon, 'mcp/ferret.yaml'), state => state === 'pending')).toBe(
-      'pending',
-    );
+    expect(
+      await until(
+        async () => await stateOf(daemon as StartedDaemon, 'mcp/ferret.yaml'),
+        state => state === 'pending',
+      ),
+    ).toBe('pending');
 
     const home = daemon.home;
     daemon = await daemon.restart(undefined, async () => {
