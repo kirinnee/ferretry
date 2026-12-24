@@ -60,38 +60,44 @@ const installationUrl = (tag: string | undefined): string =>
 const optionsLead = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined ? "The preview's options are in" : 'Every option is in';
 
-/** What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview"). */
+/** The section of docs/updating.md a preview reader is sent to; its heading is "Going back to an older build". */
+const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
+
+/**
+ * What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview").
+ * A newer build may change the files in the Ferretry folder and an older build can refuse a database that a newer one has changed, so the note promises
+ * no way back by rolling the programs back: it asks for a copy of the folder first and links the section.
+ */
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
-    ? `To take a newer build, run nix profile upgrade --refresh ${nixPackage(tag)}, then fy daemon restart. To go back, run nix profile rollback, then fy daemon restart.`
-    : 'Updates with fy update, no config to edit.';
+    ? `Before you take a newer build, stop the daemon (<code>fy daemon stop</code>) and copy your Ferretry folder: an older build can refuse a database that a newer one has changed. Then run <code>nix profile upgrade --refresh ${nixPackage(tag)}</code>, then <code>fy daemon restart</code>. <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
+    : 'Updates with <code>fy update</code>, no config to edit.';
 
-/** The lines the static get-started page stamps in. */
-const getStartedInstallLines = (
-  tag: string | undefined,
-): { readonly brewBlock: string; readonly brewNote: string; readonly script: string } => {
-  const version = releaseVersionOfTag(tag);
-  return version === undefined
-    ? {
-        brewBlock: '',
-        brewNote: 'There is no Homebrew cask for 5.0 before its release: use the Installer tab or Nix for the preview.',
-        script: PREVIEW_INSTALLER,
-      }
-    : {
-        brewBlock: `<div class="command">
+/**
+ * The parts of the page only a release has (the Homebrew tab: there is no 5.0 cask before the release), between
+ * `<!-- release-only -->` and `<!-- /release-only -->`. A test build is served without them, as the Connect page leaves Homebrew out.
+ */
+const RELEASE_ONLY = /[ \t]*<!-- release-only -->\n([\s\S]*?)[ \t]*<!-- \/release-only -->\n/gu;
+
+const BREW_BLOCK = `<div class="command">
                   <header><span>Homebrew · macOS</span><button class="copy" type="button" hidden>Copy</button></header>
                   <pre><code data-command>brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry</code><code data-command>brew install --cask ${BREW_CASK}</code><code data-command>fy onboard</code></pre>
-                </div>`,
-        brewNote: "The cask clears macOS's quarantine flag for you, so the first run just works.",
-        script: releaseInstaller(version),
-      };
-};
+                </div>`;
+const BREW_NOTE = "The cask clears macOS's quarantine flag for you, so the first run just works.";
+
+/** The build the page is part of: a release by its version, anything else as a test build (that version is not released yet). */
+const buildName = (version: string, tag: string | undefined): string =>
+  releaseVersionOfTag(tag) === undefined
+    ? `Test build of <strong>${version.split('.').slice(0, 2).join('.')}</strong>`
+    : `This release <strong>v${version}</strong>`;
 
 /** The get-started page as served: the release version and the install lines of THIS build's tag. */
 export const stampGetStarted = (page: string, version: string, tag: string | undefined): string => {
-  const lines = getStartedInstallLines(tag);
+  const release = releaseVersionOfTag(tag);
   return page
-    .replaceAll('%FY_BREW_BLOCK%', lines.brewBlock)
+    .replaceAll(RELEASE_ONLY, release === undefined ? '' : '$1')
+    .replaceAll('%FY_BUILD_NAME%', buildName(version, tag))
+    .replaceAll('%FY_BREW_BLOCK%', BREW_BLOCK)
     .replaceAll('%FY_NIX_INSTALL%', nixProfileInstall(tag))
     .replaceAll('%FY_NIX_INPUT%', nixFlake(tag))
     .replaceAll('%FY_NIX_PACKAGE%', nixPackage(tag))
@@ -99,7 +105,7 @@ export const stampGetStarted = (page: string, version: string, tag: string | und
     .replaceAll('%FY_OPTIONS_LEAD%', optionsLead(tag))
     .replaceAll('%FY_INSTALLATION_URL%', installationUrl(tag))
     .replaceAll('%FY_REPO_URL%', repoUrl(tag))
-    .replaceAll('%FY_BREW_NOTE%', lines.brewNote)
-    .replaceAll('%FY_SCRIPT_INSTALL%', lines.script)
+    .replaceAll('%FY_BREW_NOTE%', BREW_NOTE)
+    .replaceAll('%FY_SCRIPT_INSTALL%', release === undefined ? PREVIEW_INSTALLER : releaseInstaller(release))
     .replaceAll('%FY_RELEASE_VERSION%', version);
 };

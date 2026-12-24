@@ -73,6 +73,7 @@ describe('app half: components the plugin owns', () => {
         deps={{
           speedups: async () => ({ vault: 'ok', providers: [] }),
           catalog: async () => ({ accounts: [] }),
+          pending: async () => false,
           useConfigChange: () => undefined,
         }}
       />,

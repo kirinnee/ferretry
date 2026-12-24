@@ -25,6 +25,7 @@ export * from './notification-filter.ts';
 export * from './once.ts';
 export * from './pacer.ts';
 export * from './config-waiting.ts';
+export * from './newer-file.ts';
 export * from './terminal-line.ts';
 export * from './unreachable.ts';
 export * from './visible-controls.ts';

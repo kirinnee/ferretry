@@ -718,6 +718,11 @@ export type ConversationFollowProof =
       readonly proved: true;
       /** A `/clear` stands between the held conversation and the new one. */
       readonly cleared: boolean;
+      /**
+       * The proof goes the other way round: the HELD conversation came from this one. That says nothing about whose it was (a
+       * fork's source is another ferret's), so Ferrets follows it only when this ferret's own journal says it was in it.
+       */
+      readonly back?: true;
       /** The new conversation's size in bytes when it was proved: where what was carried into it ends. */
       readonly size: number;
     }
