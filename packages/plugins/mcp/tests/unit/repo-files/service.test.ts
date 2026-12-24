@@ -1417,6 +1417,54 @@ describe('starting again by itself when the first try after an approval is refus
     ]);
   });
 
+  test('a refused try, a start by hand (its change withdraws the row), then a refusal for NEW files: the approval starts it, once', async () => {
+    const { w, files } = await approvedButNotStarted({ ask: 'ask_1' });
+    // The person presses Resume by hand: it runs, and its change withdraws the row.
+    w.status = { stopped: false, stoppedOnPurpose: false, refusedStart: false, mark: 'm2' };
+    await files.changed('ferret-1', 'state', false);
+    expect(w.state.waiting).toEqual({});
+    // Later in the same daemon run it is refused for other files, and the person approves those.
+    w.status = { stopped: true, stoppedOnPurpose: false, refusedStart: true, mark: 'm3' };
+    w.files['.claude/settings.json'] = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo other' }] }] } };
+    await expect(files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    w.resumeOk = () => true;
+    const { read } = await files.read(subject());
+    expect((await files.approve(subject(), read.digest as string)).resumed).toBe(1);
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 started');
+  });
+
+  test('a write that fails for one claimed row ends only that row’s try: the others still start, and a second press starts the first', async () => {
+    const w = world();
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    await expect(w.files.gate(subject({ id: 'ferret-2' }))).rejects.toBeInstanceOf(LaunchRefusal);
+    const { read } = await w.files.read(subject());
+    const update = w.deps.state.update;
+    let failNext = false;
+    let failed = false;
+    w.deps.state.update = async change => {
+      if (failNext) {
+        failNext = false;
+        throw new Error('disk');
+      }
+      return await update(change);
+    };
+    w.deps.ferrets.resume = async id => {
+      w.w.resumed.push(id);
+      // The start worked; the write that removes its row fails.
+      failNext = id === 'ferret-1' && !failed;
+      failed ||= failNext;
+      return 'started';
+    };
+    const first = await w.files.approve(subject(), read.digest as string);
+    expect(first.resumed).toBe(1);
+    expect(Object.keys(w.w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.w.logged).toEqual(['repo files: ferret-1 needs-you', 'repo files: ferret-2 started']);
+    // Neither row stayed in flight: the button finds the first one again.
+    const second = await w.files.approve(subject(), read.digest as string);
+    expect(second.resumed).toBe(1);
+    expect(w.w.state.waiting).toEqual({});
+  });
+
   test('the daemon stopping ends the loop: nothing more is tried, and the row waits', async () => {
     const { w } = await approvedButNotStarted();
     w.stopping = true;

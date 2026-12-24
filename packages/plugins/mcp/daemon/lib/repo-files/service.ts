@@ -500,6 +500,9 @@ export class RepoFiles {
           this.#said(id, word);
         } else if (word === 'retry') again.push([id, { key, digest }]);
         else this.#said(id, word);
+      } catch {
+        // A write that fails ends this ferret's try only: no other claimed row stays in flight, and the button can try this one again.
+        this.#said(id, 'needs-you');
       } finally {
         this.#inFlight.delete(id);
       }
@@ -745,6 +748,8 @@ export class RepoFiles {
   /** Drops a ferret's waiting row and closes its ask when nobody else waits on it. */
   async #withdraw(ferret: string, note: string): Promise<void> {
     this.#pending.delete(ferret);
+    // What the last refused try saw is of no use to a later refusal for other files.
+    this.#marks.delete(ferret);
     const row = await this.deps.state.update(file => {
       const held = file.waiting[ferret];
       if (held === undefined) return { result: undefined };
