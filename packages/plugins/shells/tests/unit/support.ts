@@ -119,6 +119,9 @@ function fakeNix(): FakeNix {
       const found = fake.metadata.get(reference);
       return found === undefined ? err('nix could not read it') : ok(found);
     },
+    async defaultNixpkgs() {
+      return fake.flakeMetadata('nixpkgs');
+    },
     async devEnv() {
       fake.builds += 1;
       return fake.env;
