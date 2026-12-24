@@ -103,7 +103,7 @@ const SETTINGS_PATH = 'claude-code/settings/base.yaml';
 const CODEX_PATH = 'codex/settings/base.yaml';
 const PROFILE_PATH = 'profiles/main.yaml';
 const RUNTIME_PATH = 'runtimes/main.yaml';
-const BASE_LOGIN = 'harness: claude\nstore: environment\nlabel: Work\n';
+const BASE_LOGIN = 'harness: claude-code\nstore: environment\nlabel: Work\n';
 const BASE_PROFILE = 'contents:\n  - instructions/house\n  - hooks/guard\n';
 const BASE_RUNTIME = 'login: work\nprofile: main\n';
 
