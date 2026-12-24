@@ -180,7 +180,11 @@ const judge6 = (facts: Facts): Verdict => {
 };
 
 // ---------- step 9 ----------
-const phaseProblems = (name: string, phase: Record<string, unknown>, needTools: boolean): string[] => {
+/** An answer that is only the word "unauthorized" (no other refusal text beside it): all the old-pane excuse covers. */
+const onlyTheWord = (r: CallResult | undefined): boolean =>
+  r !== undefined && /unauthori[sz]ed/iu.test(r.text) && !REFUSED.test(r.text.replace(/unauthori[sz]ed/giu, ''));
+
+const phaseProblems = (name: string, phase: Record<string, unknown>, needTools: boolean, excused = false): string[] => {
   const problems: string[] = [];
   if (phase.answered !== true) problems.push(`${name} was not answered`);
   if (phase.typed !== 1) problems.push(`${name} was typed ${String(phase.typed)}x (once wanted)`);
@@ -190,17 +194,48 @@ const phaseProblems = (name: string, phase: Record<string, unknown>, needTools: 
   for (const tool of ['terminal_list', 'browser_list']) {
     const hits = calls.filter(c => c.call.endsWith(tool));
     if (hits.length !== 1) problems.push(`${name}: ${tool} was called ${String(hits.length)}x (once wanted)`);
-    else if (!isOk(hits[0]))
+    else if (!isOk(hits[0]) && !(excused && onlyTheWord(hits[0])))
       problems.push(`${name}: ${tool} did not answer without an error: ${hits[0]?.text.slice(0, 200) ?? ''}`);
   }
   const fy = calls.find(c => c.text.includes('fy-rc='));
   if (fy === undefined) problems.push(`${name}: fy status gave no answer`);
-  else if (!/fy-rc=0/u.test(fy.text) || REFUSED.test(fy.text))
+  else if ((!/fy-rc=0/u.test(fy.text) || REFUSED.test(fy.text)) && !(excused && onlyTheWord(fy)))
     problems.push(`${name}: fy status did not end 0: ${fy.text.replace(/\s+/gu, ' ').slice(0, 200)}`);
   return problems;
 };
 
-const judge9 = (facts: Facts): Verdict => {
+/**
+ * The old-pane excuse of row 9, and nothing wider: the ferret was started BEFORE the update, so its pane has no FY_HOME and, while the
+ * daemon is away, its client asks the well-known port, where a foreign daemon on this server says "unauthorized". It holds only when
+ * EVERY call that said the word was made between the swap's start and its end, no other refusal text stands beside it, the foreign
+ * daemon was really there, the old pane really had no FY_HOME, AND the cure is proved in the same run (a fresh ferret and a
+ * restarted old one both carry FY_HOME). Never in 9a (the daemon already serves). Returns the sentence, or undefined: no excuse.
+ */
+export const oldPaneExcuse = (facts: Facts): string | undefined => {
+  if (facts.afterServe === true) return undefined;
+  const ev = rec(facts.oldPaneEvidence);
+  const at = Array.isArray(ev.wordCallsAtSeconds) ? ev.wordCallsAtSeconds.map(Number) : [];
+  const swap = Number(ev.swapSeconds);
+  const holds =
+    Number(ev.wordCalls) > 0 &&
+    at.length === Number(ev.wordCalls) &&
+    Number.isFinite(swap) &&
+    at.every(t => Number.isFinite(t) && t >= 0 && t <= swap) &&
+    ev.otherRefusals === 0 &&
+    ev.foreignOn7457 === true &&
+    ev.paneKnown === true &&
+    ev.paneHasHome === false &&
+    ev.freshPaneHasHome === true &&
+    typeof ev.restartStatus === 'number' &&
+    ev.restartStatus < 300 &&
+    ev.restartedPaneHasHome === true;
+  return holds
+    ? 'this ferret was started BEFORE the update, so its pane has no FY_HOME (the old daemon started it); while the daemon was away its client asked the well-known port 7457, where another daemon on this server said "unauthorized" (every such call inside the swap). Expected until its CLI is restarted: a fresh ferret and the restarted old one both carry FY_HOME'
+    : undefined;
+};
+
+const judge9 = (facts: Facts, allowOldPane = true): Verdict => {
+  const excuse = allowOldPane ? oldPaneExcuse(facts) : undefined;
   const problems: string[] = [];
   if (facts.started !== true || facts.workingBeforeUpdate !== true)
     problems.push('the ferret was not at work (long command running) when the update came');
@@ -213,7 +248,7 @@ const judge9 = (facts: Facts): Verdict => {
     problems.push('the daemon before the update was the same program as the build under test: nothing was updated');
   const phases = rec(facts.phases);
   problems.push(...phaseProblems('the first task', rec(phases.first), false));
-  problems.push(...phaseProblems('the queued message', rec(phases.queued), true));
+  problems.push(...phaseProblems('the queued message', rec(phases.queued), true, excuse !== undefined));
   problems.push(...phaseProblems('the message 45 s later', rec(phases.late), true));
   if (facts.sleepEnded !== true) problems.push('the long command did not end after the update');
   const sends = [facts.queuedSend, facts.lateSend].map(rec);
@@ -224,11 +259,10 @@ const judge9 = (facts: Facts): Verdict => {
         .join(' / ')
         .slice(0, 160)}`,
     );
-  return {
-    pass: problems.length === 0,
-    problems,
-    seen: `update to the build under test took ${String(facts.updateMs)} ms; new daemon, each tool answered once in both rounds after it`,
-  };
+  const seen = `update to the build under test took ${String(facts.updateMs)} ms; new daemon, each tool answered once in both rounds after it`;
+  // the excuse stands only when NOTHING else is wrong: any other problem is red, whatever the word says
+  if (excuse !== undefined && problems.length === 0) return { pass: false, problems: [], seen, oldPane: excuse };
+  return { pass: problems.length === 0, problems, seen };
 };
 
 // ---------- step 10 ----------
@@ -442,7 +476,7 @@ const judges: Record<string, (facts: Facts) => Verdict> = {
   '3': judge3,
   '6': judge6,
   '9': judge9,
-  '9a': judge9,
+  '9a': f => judge9(f, false),
   '10': judge10,
   '11': judge11,
   '11d': judge11d,
@@ -456,8 +490,6 @@ export const rowsOfStep = (id: string): string[] => (id === '11' ? ['11', '11d']
 export const judge = (id: string, facts: Facts): Verdict => {
   // a step that names a rig failure is never judged: it could not have caught the product either way
   if (typeof facts.rig === 'string' && facts.rig !== '') return { pass: false, problems: [], seen: '', rig: facts.rig };
-  if (typeof facts.oldPane === 'string' && facts.oldPane !== '')
-    return { pass: false, problems: [], seen: '', oldPane: facts.oldPane };
   const one = judges[id];
   if (one === undefined) return { pass: false, problems: [`no judge for step ${id}`], seen: '' };
   return one(facts);
@@ -483,6 +515,7 @@ export const exitCodeOf = (verdicts: readonly Verdict[], expected: number): numb
     return 1;
   if (real.some(v => v.rig !== undefined)) return 4;
   if (real.some(v => v.notRun !== undefined)) return 3;
-  if (real.every(v => v.na !== undefined)) return 3;
+  // only n/a and old-pane rows is nothing proved: not green, exit 3
+  if (real.every(v => v.na !== undefined || v.oldPane !== undefined)) return 3;
   return 0;
 };

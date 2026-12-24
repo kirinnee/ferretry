@@ -3,10 +3,11 @@
  * that the OLD judge called green and this one calls red: the green twin right beside it proves the rule is not simply always red.
  */
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildProblems } from './build-check.ts';
+import { listFerrets } from './ctx.ts';
 import { exitCodeOf, judge, judgeRow, rowsOfStep, type Verdict } from './judge.ts';
 import { startModel } from './model.ts';
 import { claude } from './programs/claude.ts';
@@ -214,14 +215,131 @@ describe('B: step 9', () => {
     expect(judge('9', nine({ rig: reason })).rig).toBe(reason);
     expect(judge('9', nine({ rig: reason })).pass).toBe(false);
   });
-  it('an old pane (the ferret was started before the update) is expected: not green, not red, not RIG, and it does not fail the exit code', () => {
-    const v = judge('9', nine({ oldPane: 'started before the update' }));
-    expect(v.oldPane).toBe('started before the update');
+  // ---- the old-pane excuse (huey's musts 1 to 3): the word, inside the swap, with the cure proved, and NOTHING else wrong ----
+  const wordPhase = {
+    ...toolsPhase,
+    results: [
+      { text: 'unauthorized', error: true },
+      { text: 'unauthorized', error: true },
+      ok('unauthorized\nfy-rc=1'),
+    ],
+  };
+  const evidence = (over: Facts = {}): Facts => ({
+    wordCalls: 2,
+    wordCallsAtSeconds: [0.13, 0.19],
+    swapSeconds: 5.2,
+    otherRefusals: 0,
+    foreignOn7457: true,
+    paneKnown: true,
+    paneHasHome: false,
+    freshPaneHasHome: true,
+    restartStatus: 200,
+    restartedPaneHasHome: true,
+    ...over,
+  });
+  const withWord = (over: Facts = {}, ev: Facts = {}): Facts =>
+    nine({
+      afterServe: false,
+      phases: { first: toolsPhase, queued: wordPhase, late: toolsPhase },
+      oldPaneEvidence: evidence(ev),
+      ...over,
+    });
+  it('the old pane: the word inside the swap with the cure proved is expected, never green, and alone it is not a pass (exit 3)', () => {
+    const v = judge('9', withWord());
+    expect(v.oldPane).toMatch(/started BEFORE the update/);
     expect(v.pass).toBe(false);
-    expect(v.rig).toBeUndefined();
+    expect(v.problems).toEqual([]);
+    expect(exitCodeOf([v], 1)).toBe(3);
     expect(exitCodeOf([{ pass: true, problems: [], seen: '' }, v], 2)).toBe(0);
-    // a real problem beside it still fails
     expect(exitCodeOf([{ pass: false, problems: ['x'], seen: '' }, v], 2)).toBe(1);
+  });
+  it('MUST 1: the excuse hides nothing else: the daemon not back, the same pid, the wrong build, no message answered stay red', () => {
+    const broken = withWord({
+      daemonReadyAfter: false,
+      newPid: false,
+      newExeIsBuildUnderTest: false,
+      phases: {
+        first: { ...toolsPhase, answered: false },
+        queued: { ...wordPhase, answered: false },
+        late: toolsPhase,
+      },
+    });
+    const v = judge('9', broken);
+    expect(v.oldPane).toBeUndefined();
+    red(v, /did not come up/);
+    expect(exitCodeOf([v], 1)).toBe(1);
+    // a facts.oldPane written by a step is no excuse at all any more
+    expect(judge('9', nine({ oldPane: 'anything', daemonReadyAfter: false })).oldPane).toBeUndefined();
+  });
+  it('MUST 1: a refusal with other words beside "unauthorized", or an error that is not the word, stays red', () => {
+    const other = {
+      ...wordPhase,
+      results: [
+        { text: 'unauthorized', error: true },
+        { text: 'Asks differs between fy and the daemon', error: true },
+        ok('x\nfy-rc=0'),
+      ],
+    };
+    red(
+      judge('9', withWord({ phases: { first: toolsPhase, queued: other, late: toolsPhase } }, { otherRefusals: 1 })),
+      /browser_list did not answer/,
+    );
+  });
+  it('MUST 2: a word call made long after the swap (a credential refused for good) is red, and so is every word in row 9a', () => {
+    const late = judge('9', withWord({}, { wordCallsAtSeconds: [0.13, 45.2] }));
+    expect(late.oldPane).toBeUndefined();
+    // the old step took any word at any time and wrote the excuse into the facts itself: the judge must not honour that
+    expect(
+      judge('9', withWord({ oldPane: 'written by the step' }, { wordCallsAtSeconds: [45.2] })).oldPane,
+    ).toBeUndefined();
+    expect(judge('9a', withWord({ afterServe: true, oldPane: 'written by the step' })).oldPane).toBeUndefined();
+    red(late, /unauthorized|did not answer/);
+    const before = judge('9', withWord({}, { wordCallsAtSeconds: [-3, 0.19] }));
+    expect(before.oldPane).toBeUndefined();
+    const nineA = judge('9a', withWord({ afterServe: true }));
+    expect(nineA.oldPane).toBeUndefined();
+    red(nineA, /did not answer without an error/);
+  });
+  it('MUST 3: no cure proved, no old pane: a fresh ferret without FY_HOME, a restart that failed or a restarted pane without it is red', () => {
+    for (const ev of [
+      { freshPaneHasHome: false },
+      { restartStatus: 404 },
+      { restartStatus: 'none' },
+      { restartedPaneHasHome: false },
+      { foreignOn7457: false },
+      { paneKnown: false },
+      { paneHasHome: true },
+    ]) {
+      const v = judge('9', withWord({}, ev));
+      expect(v.oldPane).toBeUndefined();
+      expect(judge('9', withWord({ oldPane: 'written by the step' }, ev)).oldPane).toBeUndefined();
+      expect(v.pass).toBe(false);
+      expect(v.problems.length).toBeGreaterThan(0);
+    }
+  });
+});
+describe('B2: row 1c reads the ferrets the way the daemon answers (huey must 4)', () => {
+  it('the daemon answers GET /v1/ferrets with a plain list: the rig reads json.items, so a ferret left behind by the refused press is seen', async () => {
+    const ctx = {
+      world: {
+        api: async () => ({ status: 200, text: '', json: { items: [{ id: 'my-1', name: 'x', state: 'idle' }] } }),
+      },
+    };
+    const listed = await listFerrets(ctx as never);
+    expect(listed.map(f => f.id)).toEqual(['my-1']);
+    // and the judge fires on it
+    const click = {
+      first: { left: false, alert: 'refused' },
+      second: { left: true, url: 'u' },
+      ferretId: 'my-2',
+      modelAnswered: true,
+      taskTyped: 1,
+    };
+    red(judge('1c', { ...click, afterFirst: ['my-1/idle'] }), /left ferrets behind/);
+  });
+  it('the step no longer reads a field the daemon never sends', () => {
+    const text = readFileSync(join(import.meta.dir, 'steps/s1-click.ts'), 'utf8');
+    expect(text).not.toContain('json.ferrets');
   });
 });
 describe('B: step 10', () => {

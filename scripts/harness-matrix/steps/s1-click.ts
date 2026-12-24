@@ -30,6 +30,7 @@ import {
   type StepDef,
   answeredNonce,
   lastSeen,
+  listFerrets,
   newNonce,
   sleep,
   typedNonce,
@@ -109,11 +110,7 @@ export const s1c: StepDef = {
       const added = ctx.world.fy(['project', 'add', ctx.world.project, '--name', projectName]);
       ctx.log(`project add: exit ${String(added.code)} ${flat(added.out + added.err).slice(0, 160)}`);
       rigIf(added.code !== 0, `fy project add failed: ${flat(added.out + added.err).slice(0, 160)}`);
-      const known = new Set(
-        (((await ctx.world.api('GET', '/v1/ferrets')).json.ferrets as { id: string }[] | undefined) ?? []).map(
-          f => f.id,
-        ),
-      );
+      const known = new Set((await listFerrets(ctx)).map(f => f.id));
       click = await openClick({ world: ctx.world, siteFolder: site, kind: 'normal', out: ctx.out, log: ctx.log }).catch(
         (error: unknown) => {
           const said = String(error);
@@ -188,14 +185,22 @@ export const s1c: StepDef = {
       // a press: the target must be there and enabled BEFORE (rig otherwise); after it, whatever the product answers is the product's
       const press = async (label: string): Promise<Record<string, unknown>> => {
         const start = page.getByRole('button', { name: /^Start/u }).first();
-        rigIf(
-          !(await start.isVisible().catch(() => false)),
-          `before ${label}: the Start button is not visible (page: ${(await bodyText()).slice(0, 160)})`,
-        );
-        rigIf(
-          !(await start.isEnabled().catch(() => false)),
-          `before ${label}: the Start button is disabled (the form says: ${String(facts.blocker)})`,
-        );
+        // the first press needs a target: the rig's own page. The SECOND press follows a refused one: a Start that is gone or stays
+        // disabled then is the very fault this row looks for (a refused start that locks the form), so it is answered, never RIG
+        const second = label !== 'press-1-refused';
+        const gone = !(await start.isVisible().catch(() => false));
+        const disabled = !gone && !(await start.isEnabled().catch(() => false));
+        if (second && (gone || disabled))
+          return {
+            skipped: gone
+              ? `the Start button is not on the page after the refused first press (page: ${(await bodyText()).slice(0, 160)})`
+              : `the Start button stays disabled after the refused first press (the form says: ${String(facts.blocker)})`,
+            left: false,
+            alert: '',
+            url: page.url(),
+          };
+        rigIf(gone, `before ${label}: the Start button is not visible (page: ${(await bodyText()).slice(0, 160)})`);
+        rigIf(disabled, `before ${label}: the Start button is disabled (the form says: ${String(facts.blocker)})`);
         const urlBefore = page.url();
         const t0 = Date.now();
         facts.pressed = Number(facts.pressed) + 1;
@@ -243,10 +248,7 @@ export const s1c: StepDef = {
         ctx.log('program put back');
       }
       const listAll = async (): Promise<{ id: string; state?: string }[]> =>
-        (
-          ((await ctx.world.api('GET', '/v1/ferrets')).json.ferrets as { id: string; state?: string }[] | undefined) ??
-          []
-        ).filter(f => !known.has(f.id));
+        (await listFerrets(ctx)).filter(f => !known.has(f.id));
       const afterFirst = await listAll();
       facts.afterFirst = afterFirst.map(f => `${f.id}/${f.state ?? '-'}`);
 

@@ -124,8 +124,13 @@ const paneText = (home: string): string[] => {
 };
 
 /** Every pane process of the program in this world: which ferret it belongs to (its id, not a secret) and the NAMES of its FY_ variables. */
-const allPanes = (project: string, program: string): string[] => {
-  const out: string[] = [];
+interface PaneOf {
+  readonly pid: string;
+  readonly ferret: string;
+  readonly names: readonly string[];
+}
+const allPanes = (project: string, program: string): PaneOf[] => {
+  const out: PaneOf[] = [];
   for (const pid of readdirSync('/proc').filter(n => /^\d+$/u.test(n))) {
     try {
       if (readlinkSync(`/proc/${pid}/cwd`) !== project) continue;
@@ -138,7 +143,7 @@ const allPanes = (project: string, program: string): string[] => {
         .map(l => l.split('=')[0] ?? '')
         .filter(n => n.startsWith('FY_'))
         .sort();
-      out.push(`pid ${pid}, ferret ${session}: ${names.join(' ')}`);
+      out.push({ pid, ferret: session, names });
     } catch {
       // a process that ended while it was read
     }
@@ -233,7 +238,8 @@ const makeStep9 = (v: Variant): StepDef => ({
     const queuedSendAt = Date.now();
     let queued = v.afterServe ? { code: -1, out: 'not sent yet' } : send(ctx, id, `${queuedNonce} words\n${CALLS}`);
     await sleep(1500);
-    const paneEnv = paneEnvNames(ctx.world.project, 'claude');
+    const program = ctx.program.harness === 'claude-code' ? 'claude' : 'codex';
+    const paneEnv = paneEnvNames(ctx.world.project, program);
     const oldPid = ctx.world.pid();
     const oldExe = existsSync(`/proc/${String(oldPid)}/exe`) ? sha256File(`/proc/${String(oldPid)}/exe`) : '';
     const swapStart = Date.now();
@@ -259,7 +265,12 @@ const makeStep9 = (v: Variant): StepDef => ({
     const said = await waitSaid(ctx, [first, queuedNonce, lateNonce]);
     // for the reader: the panes after the update. The ferret of this step was started by the OLD daemon (it keeps its old pane); a ferret
     // started now is started by the new daemon; and a Restart CLI of the old one relaunches its pane with the new daemon's variables.
-    const program = ctx.program.harness === 'claude-code' ? 'claude' : 'codex';
+    // the three phases are taken NOW, before the fresh start and the restart add messages of their own to the model's record
+    const phases = {
+      first: phaseOf(ctx, id, first, said),
+      queued: phaseOf(ctx, id, queuedNonce, said),
+      late: phaseOf(ctx, id, lateNonce, said),
+    };
     const panesOldFerret = allPanes(ctx.world.project, program);
     const fresh = await startFerret(ctx, { name: 'FreshAfterUpdate', prompt: `${newNonce()}\nRUN: true` });
     await sleep(8000);
@@ -287,24 +298,39 @@ const makeStep9 = (v: Variant): StepDef => ({
       );
     const wantedExe = sha256File(buildFiles(ctx.buildAfter).fyd ?? '');
     // a ferret's pane has no state home: when the run file is gone it dials the well-known port, where ANOTHER daemon on this server
-    // (a second Ferretry) answers "unauthorized" in milliseconds. That is the rig's server, not the build: said as RIG, never as red.
+    // (a second Ferretry) answers "unauthorized" in milliseconds. Only the judge excuses it, and only when every call of that word fell inside the swap.
     const foreignOn7457 = samples.some(x => /port 7457 \d{3}/u.test(x.s));
     // the word alone is excused, never a different refusal beside it (a real fault shows as another error text: "Asks … differs between fy and the daemon")
     const otherRefusals = requests
       .flatMap(r => r.results)
       .filter(x => x.error && !/unauthori[sz]ed/iu.test(x.text)).length;
-    const wordSaid = refused.length > 0 && otherRefusals === 0;
     // only a pane that really has no FY_HOME is excused: a build that puts FY_HOME into the pane carries the cure, and the word is then red
     // even with a foreign daemon on the port (the cure's own proof); a pane that could not be read is never excused
-    const paneKnown = paneEnv.startsWith('claude pid');
+    const paneKnown = paneEnv.startsWith(`${program} pid`);
     const paneHasHome = /\bFY_HOME\b/u.test(paneEnv);
+    // facts for the judge's old-pane excuse: WHEN the calls that said "unauthorized" were made (seconds from the swap start), how long the
+    // swap lasted, what the fresh ferret's pane and the restarted old one's pane carry
+    const swapSeconds = (swapDone - swapStart) / 1000;
+    const refusedCallsAt = requests
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => r.results.some(x => x.error && /unauthori[sz]ed/iu.test(x.text)))
+      .map(({ r, i }) => Number((((requests[i - 1]?.at ?? r.at) - swapStart) / 1000).toFixed(2)));
+    const carriesHome = (panes: readonly PaneOf[], ferret: string): boolean =>
+      panes.some(p => p.ferret === ferret && p.names.includes('FY_HOME'));
     return {
-      ...(wordSaid && foreignOn7457 && paneKnown && !paneHasHome
-        ? {
-            oldPane:
-              'this ferret was started BEFORE the update, so its pane has no FY_HOME (the old daemon started it) and, while the daemon is away, its client asks the well-known port 7457, where another daemon on this server says "unauthorized": expected until its CLI is restarted (Restart CLI)',
-          }
-        : {}),
+      afterServe: v.afterServe,
+      oldPaneEvidence: {
+        wordCalls: refusedCallsAt.length,
+        wordCallsAtSeconds: refusedCallsAt,
+        swapSeconds,
+        otherRefusals,
+        foreignOn7457,
+        paneKnown,
+        paneHasHome,
+        freshPaneHasHome: fresh.id !== '' && carriesHome(panesWithFresh, fresh.id),
+        restartStatus: restarted.status,
+        restartedPaneHasHome: carriesHome(panesAfterRestart, id),
+      },
       started: lead.status < 300 && id !== '',
       workingBeforeUpdate: working,
       queuedSend: queued,
@@ -319,11 +345,7 @@ const makeStep9 = (v: Variant): StepDef => ({
       queuedAnswered,
       lateAnswered,
       secondsBetween: Math.round((Date.now() - firstPhaseDone) / 1000),
-      phases: {
-        first: phaseOf(ctx, id, first, said),
-        queued: phaseOf(ctx, id, queuedNonce, said),
-        late: phaseOf(ctx, id, lateNonce, said),
-      },
+      phases,
       // the long command leaves a file when it is done: whatever the program says about it, the file says if the update let it end
       sleepEnded: existsSync(join(ctx.world.project, 'SLEPT-9')),
       requestsAfterUpdate: after.length,
@@ -339,9 +361,9 @@ const makeStep9 = (v: Variant): StepDef => ({
           freshFerret: fresh.id,
           restartStatus: restarted.status,
           restartSaid: restarted.text.slice(0, 160),
-          before: panesOldFerret,
-          withFresh: panesWithFresh,
-          afterRestart: panesAfterRestart,
+          before: panesOldFerret.map(p => `pid ${p.pid}, ferret ${p.ferret}: ${p.names.join(' ')}`),
+          withFresh: panesWithFresh.map(p => `pid ${p.pid}, ferret ${p.ferret}: ${p.names.join(' ')}`),
+          afterRestart: panesAfterRestart.map(p => `pid ${p.pid}, ferret ${p.ferret}: ${p.names.join(' ')}`),
         },
         foreignDaemonOn7457: foreignOn7457,
         paneHasFyHome: paneHasHome,

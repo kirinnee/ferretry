@@ -56,7 +56,7 @@ found: Codex first messages lost (quiet 3 of 5 missed) and Claude Code / Codex f
 ## One rule: every row asked for was really done
 
 A row that was asked for and is missing, empty, "not run", or has fewer rounds than asked is **not green and the exit is not 0**
-(1 red, 3 not run, 4 RIG). The diagnostic probes `x1` and `x2` are never in the default list and never make a run green.
+(1 red, 3 not run, 4 RIG). Rows that are n/a or OLD PANE never fail the exit, but a run with nothing else in it exits 3: nothing was proved. The diagnostic probes `x1` and `x2` are never in the default list and never make a run green.
 Step 9 ends on `--build` (the build under test): `--before` is the build it starts from, and `--after` no longer exists.
 Every task and message carries its own nonce (`MXN-…`); the made-up model answers `ACK <nonce>`, and an answer counts only when the
 **program's own transcript** holds it too. `NO-NONCE` / `NO-FILE` answer a task whose file has none or cannot be read.
@@ -72,6 +72,11 @@ The running daemon's own executable is hashed (`/proc/<pid>/exe`) against the in
 - **RIG** — a NAMED fault of the rig (a build that is not what it says, a program of another version, a page that did not load before
   the first press, a missing site build): the row names why and exits 4. Anything that breaks AFTER a press or in the middle of a step is
   **red** with the reason, never RIG.
+- **OLD PANE, expected** — row 9 only, a narrow excuse the JUDGE decides from facts (never a step): the ferret was started before the
+  update, so its pane has no `FY_HOME` and a foreign daemon on the well-known port said "unauthorized" to a tool call. It holds only when
+  every such call was made between the swap's start and its end, no other refusal text stands beside it, nothing else in row 9 is wrong
+  (daemon back, new pid, the build under test, every message answered once), and the same run proves the cure: a fresh ferret started
+  after the update AND the old ferret after the app's own Restart CLI call both carry `FY_HOME`. Never in row 9a. It is not green.
 - **not run, because …** — the step cannot run in this setup (for example step 9 without `--before`), and says why. It fails the exit.
 - **n/a, because …** — only what the program's file declares, fixed before the run.
 
