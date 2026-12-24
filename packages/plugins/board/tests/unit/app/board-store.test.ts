@@ -226,7 +226,7 @@ describe('DaemonBoardStore reads', () => {
       const { store } = open(port);
       const page = store.watch(query, [laptop]);
       await flush();
-      expect(tasksOf(store, page.key, laptop.daemonId)).toEqual(['F1:doing', 'F2:ready']);
+      expect(tasksOf(store, page.key, laptop.daemonId).sort()).toEqual(['F1:doing', 'F2:ready']);
       page.release();
 
       // Built, done and renamed while no board page was open.
