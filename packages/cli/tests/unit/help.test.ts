@@ -255,7 +255,7 @@ describe('help names the flags the handlers read', () => {
       should(flags).containEql(flag);
   });
 
-  it('should list every option `new` reads, say it needs --runtime or --auto, and offer none it refuses', () => {
+  it('should list every option `new` reads, say it needs --runtime, list --auto as refused, and offer none it refuses', () => {
     const flags = flagsOf('new [words...]');
     for (const flag of [
       ...SHARED,
