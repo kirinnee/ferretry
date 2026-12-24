@@ -4,6 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { Deck } from '../../../../app/features/deck/deck.tsx';
@@ -515,6 +516,65 @@ describe('the deck', () => {
     await click(root, '[data-deck-close]');
     expect(closed).toBe(1);
     await interact(() => gate.release('sent'));
+  });
+
+  /** A deck whose list the test moves by hand: the machine's list drops an item when it is put off and gives it back later. */
+  const listed = async (table: ReturnType<typeof tableOf>) => {
+    timers.length = 0;
+    const both = [row(1), row(2)];
+    const control: { set: (rows: ReturnType<typeof row>[]) => void } = { set: () => undefined };
+    function Moving() {
+      const [rows, setRows] = useState(both);
+      control.set = setRows;
+      return <Deck after={after} onClose={() => {}} place="Inbox" rows={rows} runtime={table.runtime} start={both} />;
+    }
+    mounted = await mountShell(<Moving />);
+    await spin();
+    await settle();
+    return { root: mounted.container, control, both };
+  };
+
+  it("after Undo the same card stays on screen until the machine's list holds the item again", async () => {
+    const restore = wide();
+    try {
+      const table = worldOf(choice(1), choice(2));
+      const { root, control, both } = await listed(table);
+      await key(root, 'ArrowRight');
+      await settle();
+      expect(count(root)).toBe('2 of 2');
+      // The machine's list has dropped the put-off item.
+      await interact(() => control.set([row(2)]));
+      await click(root, '[data-deck-undo-button]');
+      await spin();
+      // The unsnooze is done but the list does not hold the item yet: its card is the one on screen, all the time.
+      expect(count(root)).toBe('1 of 2');
+      // Three seconds later (the pin lasts ten, its timer has not fired) the list has it again: nothing moves.
+      await interact(() => control.set(both));
+      await spin();
+      expect(count(root)).toBe('1 of 2');
+    } finally {
+      restore();
+    }
+  });
+
+  it('an item closed elsewhere after an Undo does not stick: the pin is let go and the list decides', async () => {
+    const restore = wide();
+    try {
+      const table = worldOf(choice(1), choice(2));
+      const { root, control } = await listed(table);
+      await key(root, 'ArrowRight');
+      await settle();
+      await interact(() => control.set([row(2)]));
+      await click(root, '[data-deck-undo-button]');
+      await spin();
+      expect(count(root)).toBe('1 of 2');
+      // The pin is for a few seconds at most (its timer fires here); the list never got the item back.
+      await settle();
+      await spin();
+      expect(count(root)).toBe('2 of 2');
+    } finally {
+      restore();
+    }
   });
 
   it('leaves a typed value (Vault draws it) out of the deck and says it is in the list', async () => {
