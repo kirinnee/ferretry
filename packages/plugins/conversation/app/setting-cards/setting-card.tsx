@@ -302,10 +302,9 @@ export function SettingCard({
           {note}
         </p>
       ))}
-      {everywhereOffer ? (
+      {keptEverywhere ? (
         <p className="fy-setting-note">
-          “On all my devices” keeps it on your computer for every device at this screen width. A device that chose its
-          own keeps it.
+          Kept on your computer for every device at this screen size. A device that chose its own keeps it.
         </p>
       ) : null}
       {/* Always in the page, so its change is heard; the words above are the ones to see. */}
@@ -336,11 +335,7 @@ export function SettingCard({
           </Button>
         ) : waits ? (
           <span className="fy-setting-keeps">
-            {everywhereOffer ? (
-              <Button className="fy-setting-press" disabled={busy} onClick={useEverywhere}>
-                {busy ? 'Saving…' : 'On all my devices'}
-              </Button>
-            ) : null}
+            {/* The filled button first, so it stands highest when a keyboard leaves little room. */}
             <Button
               className="fy-setting-press"
               disabled={offered.length === 0 || busy}
@@ -350,6 +345,11 @@ export function SettingCard({
             >
               {`${asked.length > 1 ? 'Use these' : only === undefined ? 'Use it' : `Use ${targetText(only)}`}${everywhereOffer ? ' here' : ''}`}
             </Button>
+            {everywhereOffer ? (
+              <Button className="fy-setting-press" disabled={busy} onClick={useEverywhere}>
+                {busy ? 'Saving…' : 'On all my devices'}
+              </Button>
+            ) : null}
           </span>
         ) : null}
       </div>

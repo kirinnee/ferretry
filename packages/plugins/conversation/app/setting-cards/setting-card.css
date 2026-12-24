@@ -124,21 +124,25 @@
 }
 /* Quiet hours: the two times under the words, each a native time field at 44 px, side by side where there is room and stacked where not. */
 .fy-setting-times {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  padding-top: 4px;
-  gap: 4px 10px;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
   min-width: 0;
+  padding-top: 4px;
 }
+/* "From" and "Until" take one column width, so both fields start at one left edge and are one width. */
 .fy-setting-time {
   align-items: center;
   color: var(--fy-muted);
-  display: inline-flex;
+  display: grid;
   font-size: var(--text-sm, 13px);
   gap: 6px;
+  grid-template-columns: 3.5em minmax(0, 11rem);
+  max-width: 100%;
 }
 .fy-setting-time input {
+  min-width: 0;
+  width: 100%;
   background: var(--fy-bg);
   border: var(--divider-width) solid var(--fy-border);
   border-radius: var(--card-radius);

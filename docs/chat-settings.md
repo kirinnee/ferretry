@@ -48,7 +48,9 @@ The settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-butt
 - **"On all my devices"** is a second press on the box, offered only when every line of it can be kept there and the machine's
   Layouts and config routes are allowed. It is the person's own act, through today's route (`PATCH /v1/layouts/current`, the
   write `fy layout set` makes), at the key of this width. This device's own key would hide the change, so the same press takes
-  it away. A ferret's credential is refused on that route and on the config write below (a test each).
+  it away. A ferret's credential is refused on that route and on the config write below (a test each). The box says one short
+  line before the press (the setting's note) and puts the filled "Use … here" button first, so a keyboard that leaves little
+  room still shows it; the longer sentence about "all my devices" appears only after that press.
 - **Its Undo** puts back both: the machine's key exactly as it was, by an edit of `layout.yaml` through the person's
   `PUT /v1/config/file` (the PATCH can set a key and never remove one), and this device's own. It refuses, and puts nothing
   back, when another device changed the layout since, or when this device chose its own since.
@@ -61,7 +63,9 @@ The five notices and `notify.quiet-hours` are bound by Agenda over the one devic
 first. `notify.quiet-hours` takes `22:00-07:00` (24 hours, this device's clock, it may pass midnight) or `off`. **Quiet hours
 hide every notice, "needs you" included, and only on this device**: the setting's note says so on the box and to the ferret,
 and turning "needs you" off warns before the press. The box shows the window's two times as fields, so a wrong guess is a
-touch. Undo gives back all three fields, also a window that was off.
+touch. The window is written everywhere on the box (the line, the button, the fields) as this device writes a time, "10:00 PM to
+7:00 AM" or "22:00 to 07:00" by its habit; the stored value and what a ferret reads stay the 24-hour text. Undo gives back all
+three fields, also a window that was off.
 
 ## The words
 

@@ -393,7 +393,7 @@ export default definePlugin({
       // The menu and the room between rows, on this device and at the width it is held at (`layoutBindings`, the app's shell).
       settable('layout.menu', {
         where: 'device',
-        title: 'Menu place',
+        title: 'Where the menu is',
         says: ['menu', 'navigation', 'nav', 'bar', 'bottom', 'side', 'sidebar', 'tabs', 'places', 'layout'],
         value: {
           kind: 'choice',
@@ -402,7 +402,7 @@ export default definePlugin({
             { id: 'bottom', label: 'A bar at the bottom' },
           ],
         },
-        note: 'For this device, at this screen’s width: a phone and a wide screen keep their own.',
+        note: 'At this screen size. Your phone and laptop each keep their own.',
       }),
       settable('layout.density', {
         where: 'device',
@@ -415,7 +415,7 @@ export default definePlugin({
             { id: 'compact', label: 'Compact' },
           ],
         },
-        note: 'For this device, at this screen’s width: a phone and a wide screen keep their own.',
+        note: 'At this screen size. Your phone and laptop each keep their own.',
       }),
     ],
   },

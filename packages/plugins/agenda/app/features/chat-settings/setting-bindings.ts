@@ -19,6 +19,18 @@ import {
 const quietHoursText = ({ enabled, startMinute, endMinute }: QuietHours): string =>
   enabled ? `${clockOfMinute(startMinute)}-${clockOfMinute(endMinute)}` : 'off';
 
+/** One minute of the day as this device writes a time (the same way its own time fields do): "10:00 PM", or "22:00" where that is the habit. */
+const deviceClock = (minute: number): string =>
+  new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(
+    Date.UTC(2000, 0, 1, 0, minute),
+  );
+
+/** The window the way the person reads it on this device, so the heading, the button and the fields all say one thing. */
+const quietHoursLabel = (value: string): string => {
+  const span = minutesOfTimes(value);
+  return span === undefined ? 'Off' : `${deviceClock(span.start)} to ${deviceClock(span.end)}`;
+};
+
 const KINDS: Readonly<Record<string, NotificationCategory>> = {
   'notify.needs-you': 'needs-you',
   'notify.finished': 'finished',
@@ -92,6 +104,7 @@ export function notifySettingBindings(store: DeviceNotificationFilterStore): Rea
       store.reload();
       store.set({ quietHours: parsed });
     },
+    label: quietHoursLabel,
     subscribe,
     kept: () => store.persisted,
   };

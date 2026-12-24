@@ -87,6 +87,28 @@ describe('the kinds of notice', () => {
   });
 });
 
+describe('quiet hours as this device writes a time', () => {
+  const clockOf = (hour: number, minute: number): string =>
+    new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(
+      Date.UTC(2000, 0, 1, hour, minute),
+    );
+
+  it('names the window with the own clock of the device, never the stored 24-hour text', () => {
+    const { bindings } = rig();
+    const label = bindings['notify.quiet-hours']?.label;
+    expect(label?.('22:00-07:00')).toBe(`${clockOf(22, 0)} to ${clockOf(7, 0)}`);
+    expect(label?.('21:30-06:15')).toBe(`${clockOf(21, 30)} to ${clockOf(6, 15)}`);
+    expect(label?.('off')).toBe('Off');
+  });
+
+  it('leaves the stored value as it was: 24-hour text', () => {
+    const { bindings, store } = rig();
+    bindings['notify.quiet-hours']?.write('22:00-07:30');
+    expect(bindings['notify.quiet-hours']?.read()).toBe('22:00-07:30');
+    expect(store.get().quietHours.startMinute).toBe(1_320);
+  });
+});
+
 describe('a browser that does not keep it', () => {
   it('says so through kept, and holds the only copy: a reload of storage never takes it back', () => {
     const refusing: NotificationFilterStorage = {

@@ -73,7 +73,7 @@ export const ran = (words: string, more: Partial<ConversationRowFyCommand> = {})
 
 export const MENU = settable('layout.menu', {
   where: 'device',
-  title: 'Menu place',
+  title: 'Where the menu is',
   says: [],
   value: {
     kind: 'choice',
@@ -82,7 +82,7 @@ export const MENU = settable('layout.menu', {
       { id: 'bottom', label: 'A bar at the bottom' },
     ],
   },
-  note: 'For this device, at this screen’s width.',
+  note: 'At this screen size. Your phone and laptop each keep their own.',
 });
 export const QUIET = settable('notify.quiet-hours', {
   where: 'device',

@@ -87,8 +87,11 @@ describe('On all my devices', () => {
     expect(labels()).toContain('On all my devices');
     expect(labels()).toContain('Use A bar at the bottom here');
     expect(text()).toContain('This device or all');
-    expect(text()).toContain('keeps it on your computer for every device at this screen width');
-    expect(text()).toContain('For this device, at this screen’s width.');
+    // One short line before the press; the longer sentence about "all my devices" comes only after it.
+    expect(text()).toContain('At this screen size. Your phone and laptop each keep their own.');
+    expect(text()).not.toContain('Kept on your computer');
+    // The filled button comes first, so a keyboard that leaves little room still shows it.
+    expect(labels().indexOf('Use A bar at the bottom here')).toBeLessThan(labels().indexOf('On all my devices'));
     expect(setting.value).toBe('side');
     expect(machine.writes).toEqual([]);
   });
@@ -111,8 +114,9 @@ describe('On all my devices', () => {
     expect(setting.value).toBe('bottom');
     expect(card().dataset['settingCard']).toBe('kept');
     expect(text()).toContain('All my devices');
+    expect(text()).toContain('Kept on your computer for every device at this screen size.');
     expect(view.container.querySelector('[role="status"]')?.textContent).toBe(
-      'Changed on all your devices: Menu place A bar at the bottom.',
+      'Changed on all your devices: Where the menu is A bar at the bottom.',
     );
     expect(labels()).not.toContain('On all my devices');
     await press('Undo');
