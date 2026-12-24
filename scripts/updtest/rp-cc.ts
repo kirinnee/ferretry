@@ -541,6 +541,30 @@ const clearFlow = async (name: string, after: string, lin: { mode?: string; othe
   lineage.stop();
   return id;
 };
+// ================= x rows (H head): after ONE /clear, five messages: each once at the model, once in the chat, delivery ticks; x1 = derived-from line, x2 = none, x3 = line + Restart CLI + one more
+for (const row of ROWS.filter(r => /^x[1-3]$/.test(r))) {
+  const name = 'X' + row.slice(1); const mode = row === 'x2' ? 'none' : 'clear';
+  out('\n=== ROW ' + row.toUpperCase() + ': /clear then five messages (' + (mode === 'none' ? 'NO derived-from line' : 'derived-from line added by the rig') + (row === 'x3' ? ', then Restart CLI and one more' : '') + ')');
+  if (proxy === undefined) await settle();
+  const m = (n: number): string => 'MK-' + name + 'm' + n;
+  const id = await startCC(name, m(0) + ' first'); const lineage = startLineage(id, { mode });
+  out('  ferret ' + id + '; first reply: ' + await waitReply(id, m(0), 60));
+  const oldConv = await recConv(id); out('  conversation BEFORE /clear: ' + oldConv.slice(0, 8));
+  out('  typed /clear: ' + await typePane(id, '/clear')); await sleep(12000);
+  out('  record conversation after /clear + 12 s: ' + (await recConv(id)).slice(0, 8) + '; journal: ' + journalOf(id));
+  const oneMessage = async (n: number): Promise<void> => {
+    const mk = m(n); const t0 = Date.now();
+    out('  ' + send(id, mk + ' say it'));
+    const ok = await waitReply(id, mk, 70); await sleep(5000);
+    const atModel = reqs.filter(r => r.prompt.includes(mk) && r.at >= t0).length;
+    const q = fy(TREE, ['queue', id]); const qLine = (q.out + q.err).split('\n').filter(l => l.includes(mk.slice(0, 14)) || /✓|✗|waiting|arrived|read/.test(l)).slice(-3).join(' | ').replace(/\s+/g, ' ').slice(0, 260);
+    out('  [msg ' + n + ' ' + mk + '] reply seen ' + ok + '; model requests carrying it: ' + atModel + ' (prompt text at the model, new request count); in the chat: sent x' + countIn(transcriptOf(id), mk) + ', reply x' + countIn(transcriptOf(id), 'REPLY(' + mk + ')') + '; in the conversation files: ' + whereMarker(mk) + '; in the OLD file ' + oldConv.slice(0, 8) + ': ' + (jsonls().find(j => j.path.includes(oldConv))?.text.split(mk).length ?? 1) + ' hit(s) -1; ticks/queue: ' + qLine);
+  };
+  for (let n = 1; n <= 5; n++) await oneMessage(n);
+  if (row === 'x3') { const r = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + r.code + ' ' + (r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)); await sleep(20000); await oneMessage(6); }
+  await snap(id, row + ' end', [1, 2, 3, 4, 5, 6].map(m));
+  lineage.stop();
+}
 for (const row of ROWS.filter(r => /^f/.test(r))) {
   out('\n=== ROW ' + row.toUpperCase() + ' (line added by the rig, appended after the file appeared; a real Claude writes it near the top)');
   if (proxy === undefined) await settle();
