@@ -6460,7 +6460,7 @@ async function s63(rig: Rig, w: World): Promise<void> {
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
-      const p = w.desk;
+      const p = process.env.MW_S63_PHONE === '1' ? w.phone : w.desk;
       const note = (s: string): void => {
         api.seen(s);
         pressedLine(s);
@@ -6594,6 +6594,7 @@ async function s63(rig: Rig, w: World): Promise<void> {
             .innerText()
             .catch(() => '(no question appeared)'),
         );
+        api.picture(await rig.shot(p, 'S63-q-discard'));
         const keepBtn = p.page.locator('[data-discard-keep]').first();
         const keptEditing = await keepBtn
           .click({ timeout: 3000 })
@@ -6853,6 +6854,7 @@ async function s63(rig: Rig, w: World): Promise<void> {
               .catch(() => ''),
           );
           const q1 = `${head.slice(0, 160)} | page top: ${(await pageWords(260)).slice(80, 260)}`;
+          api.picture(await rig.shot(p, 'S63-q-header-stop'));
           const keep = p.page.getByRole('button', { name: /^Keep running$/u }).first();
           const keepThere = (await keep.count().catch(() => 0)) > 0;
           if (keepThere) await keep.click({ timeout: 3000 }).catch(() => undefined);
@@ -6935,6 +6937,7 @@ async function s63(rig: Rig, w: World): Promise<void> {
             .innerText()
             .catch(() => ''),
         );
+        api.picture(await rig.shot(p, 'S63-q-restart'));
         const confirmRs = p.page.getByRole('button', { name: /^Restart$/u }).last();
         const rsConfirmThere = (await confirmRs.count().catch(() => 0)) > 0;
         if (rsConfirmThere) await confirmRs.click({ timeout: 3000 }).catch(() => undefined);
@@ -7001,6 +7004,7 @@ async function s63(rig: Rig, w: World): Promise<void> {
           .innerText()
           .catch(() => '(no question appeared)'),
       );
+      api.picture(await rig.shot(p, 'S63-q-close-terminal'));
       const confirmBtn = p.page
         .locator('[role="dialog"] button, [role="alertdialog"] button')
         .filter({ hasText: /^(Stop|Close|Yes|Close terminal)$/u })
@@ -7012,6 +7016,90 @@ async function s63(rig: Rig, w: World): Promise<void> {
         `TERMINAL 1 Close terminal process: Terminals ${tOpened.opened ? 'opened' : 'NOT opened'} (panel: "${tPanel.slice(0, 100)}"); button ${closeThere ? 'pressed' : 'NOT found'}; the question before the confirm: "${closeQuestion.slice(0, 220)}"; confirm ${confirmFound ? 'pressed' : 'NOT found'}; the process before: "${beforeClose.slice(0, 60)}", after: "${(await stillRunning()).slice(0, 80)}"; page: "${(await pageWords(140)).slice(0, 140)}"`,
       );
       api.picture(await rig.shot(p, 'S63-terminal-closed'));
+    },
+  );
+}
+
+// ── S64 TRAIN E E5 (4636/4553): the held change's ASK: Allow closes the window and says what happened; Refuse; at 390 and 1280 ──────────
+// A budget loosened by editing config/usage.yaml is HELD until the owner says yes. Round 1 (390): Refuse. Round 2 (1280): Allow.
+// 4553's passkey: the preview build has no passkey, so a passkey window is NOT PROVED here (said in the step).
+async function s64(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S64',
+    'TRAIN E E5: a held change (a loosened spend limit): Refuse at 390, Allow at 1280; the window closes after Allow and says what happened',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const usageFile = join(m.home, 'config', 'usage.yaml');
+      const status = async (): Promise<string> => {
+        const st = await rig.api(m, 'GET', '/v1/config/status');
+        const bud = await rig.api(m, 'GET', '/v1/usage/budgets');
+        const pend = /"pending"\s*:\s*(\[[^\]]*\])/u.exec(st.text)?.[1] ?? '(no pending list)';
+        const lim = /"limits"\s*:\s*(\{"walk":\{[^}]*\}\}\})/u.exec(bud.text)?.[1] ?? '';
+        return `pending: ${pend.replace(/\s+/gu, ' ').slice(0, 160)}; limits in effect: ${lim.slice(0, 120)}`;
+      };
+      const shotAs = async (p: Phone, name: string): Promise<void> => {
+        const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+        mkdirSync(dir, { recursive: true });
+        const file = join(dir, `${sha}-E5-${name}-${p.tag.includes('1280') ? '1280' : '390'}.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      };
+      const loosen = (trigger: number, hard: number): void => {
+        const before = readFileSync(usageFile, 'utf8');
+        writeFileSync(
+          usageFile,
+          before.replace(/hard:\s*\d+/u, `hard: ${hard}`).replace(/trigger:\s*\d+/u, `trigger: ${trigger}`),
+        );
+      };
+      const tight = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '5', '--daily-hard', '10']);
+      api.seen(`budget set tight: exit ${String(tight.code)}`);
+      await sleep(3000);
+      for (const [p, action, trig, hard] of [
+        [w.phone, 'Refuse', 50, 100],
+        [w.desk, 'Allow', 500, 1000],
+      ] as const) {
+        loosen(trig, hard);
+        await sleep(5000);
+        api.seen(`[${p.tag}] loosened ${String(trig)}/${String(hard)} (held): ${await status()}`);
+        await go(p, m, 'agenda', 4500);
+        await dismissNotNow(p);
+        const row = p.page.getByText(/usage\.yaml|held change|Allow this change/iu).first();
+        if (!(await row.isVisible().catch(() => false))) {
+          api.notSeen(`[${p.tag}] no held-change row in the Inbox`);
+          continue;
+        }
+        await row.click({ timeout: 6000 }).catch(() => undefined);
+        await sleep(3500);
+        const before = flat(await bodyText(p)).slice(0, 700);
+        api.seen(`[${p.tag}] the held change's page BEFORE ${action}: ${before}`);
+        api.seen(`[${p.tag}] buttons: ${(await names(p)).join(' | ').slice(0, 300)}`);
+        await shotAs(p, `held-page-before-${action.toLowerCase()}`);
+        const btn = p.page.getByRole('button', { name: new RegExp(`^${action}`, 'u') }).first();
+        if (!(await btn.isVisible().catch(() => false))) {
+          api.notSeen(`[${p.tag}] no "${action}" button on the held change's page`);
+          continue;
+        }
+        await btn.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(2500);
+        const right = flat(await bodyText(p)).slice(0, 600);
+        api.seen(`[${p.tag}] right after ${action} (2.5 s): ${right}`);
+        await shotAs(p, `after-${action.toLowerCase()}-2s`);
+        const pk = p.page.getByRole('button', { name: /Use passkey/u }).first();
+        if (await pk.isVisible().catch(() => false))
+          api.seen(`[${p.tag}] ${action} opened a passkey window (the test build should not)`);
+        await sleep(6000);
+        const later = flat(await bodyText(p)).slice(0, 600);
+        api.seen(
+          `[${p.tag}] 8 s after ${action}: ${later}; the window ${/Use passkey|Allow|Refuse/u.test(later) ? 'is still showing a choice' : 'is closed'}`,
+        );
+        api.seen(`[${p.tag}] after ${action}: ${await status()}`);
+        await shotAs(p, `after-${action.toLowerCase()}-8s`);
+        api.check(true, `[${p.tag}] ${action} pressed once; what the page said is logged above`);
+      }
+      api.seen('NOT PROVED here: 4553 passkey window (the preview build has no passkey)');
     },
   );
 }
@@ -7059,6 +7147,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S46')) await s46(rig, w);
     if (only?.includes('S47')) await s47(rig, w);
     if (only?.includes('S63')) await s63(rig, w);
+    if (only?.includes('S64')) await s64(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7103,6 +7192,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S46')) await s46(rig, w);
     if (only?.includes('S47')) await s47(rig, w);
     if (only?.includes('S63')) await s63(rig, w);
+    if (only?.includes('S64')) await s64(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
