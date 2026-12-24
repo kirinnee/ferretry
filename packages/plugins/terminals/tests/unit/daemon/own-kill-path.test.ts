@@ -116,6 +116,7 @@ describe('the PATH of what an agent opens', () => {
       });
       expect(lastOpen(tmux)).toEqual(['OWNER=1', ...FUNCTIONS]);
       expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("the daemon's own PATH cannot be read");
     }
   });
 

@@ -61,7 +61,7 @@ export function ownKillPath(
       const path = composePath(folder, environment, daemon);
       if (path === undefined) {
         warn(
-          "an agent's terminal or job opened without Ferretry's pkill and killall first on PATH (it has no PATH to put them before)",
+          "an agent's terminal or job opened without Ferretry's pkill and killall first on PATH (the daemon's own PATH cannot be read)",
         );
         return environment;
       }
