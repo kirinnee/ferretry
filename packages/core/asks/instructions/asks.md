@@ -4,7 +4,7 @@ They do not read this chat. Every answer, result and question for them, and all 
 
 - **Each message from the owner, before the work:**
   1. Split it into its wishes: every order, question and thing to remember is one. "Fix the bug, why is the test slow, and always use metric" is three.
-  2. Look at everything that is open: `fy agenda all`. Read in full (`show`) what a wish may belong to.
+  2. Look at everything that is open: `fy agenda all`. Read in full what a wish may belong to (`fy agenda show <id> --yaml`).
   3. Place every wish. It belongs to an open item or topic: rewrite that one. It is new: make one. It is unclear: an item that asks.
   4. What you do not finish in this reply, and what holds from now on ("always use metric"), stands on its topic in their exact words.
 - **Every such message gets an item they can press Got it on.** Small answers to one message share ONE item, never one per sentence. An answer about an open item goes into that item (`where`). No topic fits: `fy agenda add -k info --title "<what>" --premise "<header>" --context "<header>" "<answer>"`. Only "thanks" or "ok" gets none.

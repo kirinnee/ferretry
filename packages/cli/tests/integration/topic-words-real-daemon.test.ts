@@ -173,11 +173,6 @@ describe('the start text, with the real CLI and a real daemon', () => {
     ]);
     expect([another.code, another.err]).toEqual([0, '']);
 
-    // Items read in full: `fy agenda show <id>` prints the whole item (what a wish may belong to is read whole before it is placed).
-    const whole = await fy('fx-lead', ['agenda', 'show', first]);
-    expect([whole.code, whole.err]).toEqual([0, '']);
-    expect(whole.out).toContain('Pick the post wood');
-
     // What is not finished in this reply, and what holds from now on, stands on its topic in their exact words (here a page `orders`); only its state changes later.
     const shownTopic = await fy('fx-lead', ['topic', 'show', topic, '--yaml']);
     const document = Bun.YAML.parse(shownTopic.out) as { topic: { tabs: object[] } };

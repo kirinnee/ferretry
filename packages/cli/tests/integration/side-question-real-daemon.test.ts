@@ -8,7 +8,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * THE ONE-ITEM RULE IS TRUE, end to end and offline: a question the owner asks beside the work ends as ONE item they can
  * acknowledge (a Got it), a long answer sits on a page of the topic, and the item says it in a sentence or two. The commands below
  * are the ones `core/asks/instructions/asks.md` ("The owner reads only the agenda", "Items") names, run by the real `fy` against a real
- * `fyd` as a made-up ferret: `fy agenda add --file` (type: got-it, on its topic), `fy agenda show <id>` and `fy agenda show <id> --yaml` and
+ * `fyd` as a made-up ferret: `fy agenda add --file` (type: got-it, on its topic), `fy agenda show <id> --yaml` and
  * `fy agenda put <id> --file f --still-true …` with the answer in `where`, and `fy agenda add -k info --title … --premise … --context … "<answer>"` when no topic fits.
  */
 
@@ -67,7 +67,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     for (const word of [
       'Split it into its wishes',
       '`fy agenda all`',
-      '`show`',
+      '`fy agenda show <id> --yaml`',
       'Every such message gets an item they can press Got it on',
       'ONE item',
       'An answer about an open item goes into that item (`where`)',
@@ -124,10 +124,6 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect(id).not.toBe('');
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('got-it');
     expect((await fy('sq-lead', ['agenda', 'all'])).out).toContain('Why the launch is a Tuesday');
-    // Read in full (`show`): what a wish may belong to is read whole before it is placed.
-    const full = await fy('sq-lead', ['agenda', 'show', id]);
-    expect([full.code, full.err]).toEqual([0, '']);
-    expect(full.out).toContain('Why the launch is a Tuesday');
 
     // About an item that is open: show --yaml, the answer in `where`, put with the fields that still hold named.
     const yaml = await fy('sq-lead', ['agenda', 'show', id, '--yaml']);
