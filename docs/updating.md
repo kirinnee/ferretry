@@ -144,10 +144,14 @@ Use it as part of that release's migration instructions, after preparing the hom
 passes it.
 
 **Package managers bypass this guard.** Plain `brew upgrade`, `brew upgrade --cask ferretry` and
-tools such as topgrade still move the unversioned cask to the next major. So do `nix profile upgrade`
+tools such as topgrade move the unversioned cask to the major that everybody gets (while a new major is held, see above,
+that is still the old one; then the way to the new major is `ferretry@5`). The same holds for the others, once a major is for
+everybody. So do `nix profile upgrade`
 (including `--all`), a home-manager/nix-darwin/NixOS flake-input update followed by a switch,
 `apt upgrade`, `dnf upgrade`, and re-running `install.sh`. None calls the guarded updater. Keep
-those sources pinned until a migration is intended.
+those sources pinned until a migration is intended. While a major is held, the apt/yum repositories and the plain cask stay on
+the old major, and `install.sh` without a version takes GitHub's latest, which is the old major too; only a named version
+(`VERSION=v5.0.0`), `ferretry@5`, or Nix (which follows the main branch) reach the held one.
 
 ### The version judged is the version installed
 
@@ -223,9 +227,11 @@ update with `--major` refuse before refreshing or changing anything. After prepa
 the migration explains, switch the cask explicitly:
 
 ```bash
-brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry
+brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry@5
 fy daemon restart
 ```
+
+`ferretry@5` is the way while 5.x is held (the plain cask is still 4.x then). Once 5 is for everybody the plain `ferretry` cask is 5.x too, and either works.
 
 On a normal Homebrew install, the v4 launchd plist records the selected PATH link, usually
 `/opt/homebrew/bin/fyd`, without resolving it into a versioned Caskroom path. The cask swap relinks

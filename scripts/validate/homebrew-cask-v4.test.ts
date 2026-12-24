@@ -30,6 +30,11 @@ function checkout(mutate: (path: (file: string) => string) => void = () => {}): 
   for (const file of ['package.json', '.goreleaser.yaml', 'Casks', 'scripts/release', '.github/workflows/cd.yaml'])
     copy(file);
   for (const manifest of manifests(join(repository, 'packages'))) copy(relative(repository, manifest));
+  // The fixture states its OWN fact and its OWN cask versions, never the committed ones, so the one-line switch 4 -> 5 and
+  // the 5.x casks a release writes cannot turn these tests red (each test sets 5 itself where it means 5).
+  writeFileSync(join(directory, 'scripts/release/everyone-major'), '4\n');
+  for (const cask of ['Casks/ferretry.rb', 'Casks/ferretry@4.rb'])
+    edit(join(directory, cask), /\n  version "[0-9.]+"/u, '\n  version "4.1.0"');
   const git = Bun.spawnSync(['git', 'init', '-q', '.'], { cwd: directory });
   if (git.exitCode !== 0) throw new Error(`git setup failed: ${git.stderr.toString()}`);
   mutate(file => join(directory, file));
@@ -51,7 +56,7 @@ function gate(directory: string) {
   return { status: result.exitCode, err: result.stderr.toString() };
 }
 
-const SKIP_UPLOAD = /\n    skip_upload: '\{\{ ne \.Major 4 \}\}'/u;
+const SKIP_UPLOAD = /\n    skip_upload: '\{\{ if and \(eq \.Major 4\)[^\n]*'/u;
 
 describe('the homebrew-cask contract keeps ferretry@4 safe from every other major', () => {
   test('this checkout passes', () => {
@@ -63,9 +68,7 @@ describe('the homebrew-cask contract keeps ferretry@4 safe from every other majo
   });
 
   test('a skip_upload that no longer gates on major 4 is refused', () => {
-    expect(
-      gate(checkout(p => edit(p('.goreleaser.yaml'), "'{{ ne .Major 4 }}'", "'{{ ne .Major 5 }}'"))).status,
-    ).not.toBe(0);
+    expect(gate(checkout(p => edit(p('.goreleaser.yaml'), '(eq .Major 4)', '(eq .Major 5)'))).status).not.toBe(0);
   });
 
   test('a plain cask that does not conflict with ferretry@4 is refused', () => {
@@ -150,6 +153,41 @@ describe('the held channels: a major above scripts/release/everyone-major reache
       writeFileSync(p('scripts/release/everyone-major'), '5\n');
     });
     expect(gate(directory).status).toBe(0);
+  });
+
+  test('ferretry@4 written by a pre-release (a v4.x-rc) is refused', () => {
+    refused(p => edit(p('.goreleaser.yaml'), '(eq .Major 4) (eq .Prerelease "")', '(eq .Major 4)'));
+  });
+
+  test('a missing Casks/ferretry@4.rb is refused: the way back to v4 must always be there', () => {
+    refused(p => rmSync(p('Casks/ferretry@4.rb')));
+  });
+
+  test('a committed ferretry@5 that is not a 5.x release, or does not conflict with the plain cask, is refused', () => {
+    const at = (version: string, conflict: string) => (p: (file: string) => string) =>
+      writeFileSync(
+        p('Casks/ferretry@5.rb'),
+        `cask "ferretry@5" do\n  version "${version}"\n  conflicts_with cask: [\n      "${conflict}",\n    ]\nend\n`,
+      );
+    expect(gate(checkout(at('5.0.0', 'ferretry'))).status).toBe(0);
+    refused(at('4.9.0', 'ferretry'));
+    refused(at('5.0.0', 'ferretry-nightly'));
+  });
+
+  test('the one-line switch: with ONLY the fact changed to 5 the contract still passes', () => {
+    expect(gate(checkout(p => writeFileSync(p('scripts/release/everyone-major'), '5\n'))).status).toBe(0);
+  });
+
+  test('the switch after a 5.x release wrote its casks (plain 5.x, ferretry@5 5.x, ferretry@4 still 4.x) passes', () => {
+    const casks = (p: (file: string) => string) => {
+      writeFileSync(p('scripts/release/everyone-major'), '5\n');
+      edit(p('Casks/ferretry.rb'), /\n  version "[0-9.]+"/u, '\n  version "5.0.0"');
+      writeFileSync(
+        p('Casks/ferretry@5.rb'),
+        'cask "ferretry@5" do\n  version "5.0.0"\n  conflicts_with cask: [\n      "ferretry",\n      "ferretry@4",\n    ]\nend\n',
+      );
+    };
+    expect(gate(checkout(casks)).status).toBe(0);
   });
 
   test('a missing or odd fact is refused', () => {

@@ -34,6 +34,29 @@ export FY_RELEASE_HELD
 echo "🔒 held back from everybody: ${FY_RELEASE_HELD}"
 [ -n "${GITHUB_OUTPUT:-}" ] && echo "held=${FY_RELEASE_HELD}" >>"${GITHUB_OUTPUT}"
 
+# A STABLE tag must be what its binaries say they are: the tag, VERSION and both stamped manifests are one version. Else a
+# mistaken tag (say v4.298.0 on a tree that is 5.x) would package 5.x binaries as a 4.x release for everybody. Stopped before the compile.
+# A pre-release is stamped from its tag by bump.sh above, so there is nothing to compare.
+if [ "${SNAPSHOT}" -eq 0 ] && [ "${PRERELEASE}" -eq 0 ]; then
+  stamped_version="$(tr -d '[:space:]' <VERSION)"
+  stamped_cli="$(jq -r '.version' packages/cli/package.json)"
+  stamped_kernel="$(jq -r '.version' packages/core/kernel/package.json)"
+  if [ "${GITHUB_REF_NAME#v}" != "${stamped_version}" ] || [ "${stamped_version}" != "${stamped_cli}" ] || [ "${stamped_version}" != "${stamped_kernel}" ]; then
+    echo "❌ the tag ${GITHUB_REF_NAME} and the tree disagree: VERSION says ${stamped_version}, packages/cli says ${stamped_cli}, packages/core/kernel says ${stamped_kernel}. Refusing to publish binaries under a version that is not their own." >&2
+    exit 1
+  fi
+  # An older release must not move a shared channel (latest, the casks, the apt/yum repositories) backwards: a stable tag of the
+  # SAME major that is higher than this one stops it. A re-run of the newest one is fine. (The checkout holds every tag.)
+  tag_major="${GITHUB_REF_NAME#v}"
+  tag_major="${tag_major%%.*}"
+  newest_same_major="$(git tag --list "v${tag_major}.*" | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -1 || true)"
+  if [ -n "${newest_same_major}" ] && [ "${newest_same_major}" != "${GITHUB_REF_NAME}" ] &&
+    [ "$(printf '%s\n%s\n' "${GITHUB_REF_NAME}" "${newest_same_major}" | sort -V | tail -1)" = "${newest_same_major}" ]; then
+    echo "❌ ${GITHUB_REF_NAME} is older than ${newest_same_major}, which exists already: publishing it again would move latest, the casks and the packages backwards. Run the newest release instead." >&2
+    exit 1
+  fi
+fi
+
 # Prebuilt binaries go into prebuilt/ (survives GoReleaser's --clean, unlike dist/).
 echo "🔨 Compiling prebuilt Bun binaries into prebuilt/ ..."
 COMPILE_OUTDIR="prebuilt" ./scripts/release/compile.sh

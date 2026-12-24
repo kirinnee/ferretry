@@ -21,6 +21,15 @@ const git = (directory: string, ...args: string[]) => {
   if (result.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr.toString()}`);
 };
 
+/** What the release stamps: VERSION and the two manifests all say the tag's version (a stable tag must equal them). */
+function stamp(directory: string, version: string): void {
+  for (const manifest of ['packages/cli/package.json', 'packages/core/kernel/package.json']) {
+    mkdirSync(dirname(join(directory, manifest)), { recursive: true });
+    writeFileSync(join(directory, manifest), `{\n  "name": "x",\n  "version": "${version}"\n}\n`);
+  }
+  writeFileSync(join(directory, 'VERSION'), `${version}\n`);
+}
+
 /** A committed checkout holding the real scripts, the three stamped files and the pre-release notes page. */
 function checkout(): string {
   const directory = mkdtempSync(join(tmpdir(), 'publish-prerelease-'));
@@ -29,17 +38,14 @@ function checkout(): string {
     'scripts/release/publish.sh',
     'scripts/release/bump.sh',
     'scripts/release/is-held.sh',
-    'scripts/release/everyone-major',
     'docs/release-notes/prerelease.md',
   ]) {
     mkdirSync(dirname(join(directory, file)), { recursive: true });
     cpSync(join(repository, file), join(directory, file));
   }
-  for (const manifest of ['packages/cli/package.json', 'packages/core/kernel/package.json']) {
-    mkdirSync(dirname(join(directory, manifest)), { recursive: true });
-    writeFileSync(join(directory, manifest), '{\n  "name": "x",\n  "version": "5.0.0"\n}\n');
-  }
-  writeFileSync(join(directory, 'VERSION'), '5.0.0\n');
+  // The fact is the fixture's own (never the committed one), so the one-line switch 4 -> 5 cannot turn a test red.
+  writeFileSync(join(directory, 'scripts/release/everyone-major'), '4\n');
+  stamp(directory, '4.1.0');
   writeFileSync(join(directory, 'Changelog.md'), '## [4.1.0](x) (2026-01-01)\n\nstable notes\n');
   writeFileSync(join(directory, 'Changelog.old.md'), '');
   // Fakes: compile records the version it saw stamped; goreleaser records its arguments and the notes file it was given.
@@ -93,7 +99,7 @@ describe('publish.sh', () => {
     const directory = checkout();
     const result = publish(directory, 'v4.1.0');
     expect(result.status).toBe(0);
-    expect(read(directory, 'compiled-saw-version').trim()).toBe('5.0.0');
+    expect(read(directory, 'compiled-saw-version').trim()).toBe('4.1.0');
     expect(read(directory, 'goreleaser.args')).not.toContain('--skip=validate');
     expect(read(directory, 'goreleaser.notes')).toContain('stable notes');
   });
@@ -101,6 +107,7 @@ describe('publish.sh', () => {
   test('a 5.x release is held while the fact says 4: GoReleaser is told, and the job output says so', () => {
     const directory = checkout();
     const output = join(directory, 'github-output');
+    stamp(directory, '5.0.0');
     const result = publish(directory, 'v5.0.0', { GITHUB_OUTPUT: output });
     expect(result.status).toBe(0);
     expect(read(directory, 'goreleaser.held').trim()).toBe('true');
@@ -114,9 +121,11 @@ describe('publish.sh', () => {
     expect(read(directory, 'goreleaser.held').trim()).toBe('false');
     expect(read(directory, 'github-output')).toBe('held=false\n');
     writeFileSync(join(directory, 'scripts/release/everyone-major'), '5\n');
+    stamp(directory, '5.0.0');
     expect(publish(directory, 'v5.0.0').status).toBe(0);
     expect(read(directory, 'goreleaser.held').trim()).toBe('false');
     // after the switch a late 4.x repair is held: not latest, not the plain cask
+    stamp(directory, '4.297.5');
     expect(publish(directory, 'v4.297.5').status).toBe(0);
     expect(read(directory, 'goreleaser.held').trim()).toBe('true');
   });
@@ -124,9 +133,51 @@ describe('publish.sh', () => {
   test('a missing fact stops the release before GoReleaser runs', () => {
     const directory = checkout();
     rmSync(join(directory, 'scripts/release/everyone-major'));
+    stamp(directory, '5.0.0');
     const result = publish(directory, 'v5.0.0');
     expect(result.status).not.toBe(0);
     expect(() => read(directory, 'goreleaser.args')).toThrow();
+  });
+
+  test('a stable tag that is not the stamped version is refused before the compile, naming both', () => {
+    const directory = checkout();
+    stamp(directory, '5.0.0');
+    const result = publish(directory, 'v4.298.0');
+    expect(result.status).not.toBe(0);
+    expect(result.err).toContain('v4.298.0');
+    expect(result.err).toContain('5.0.0');
+    expect(() => read(directory, 'compiled-saw-version')).toThrow();
+    expect(() => read(directory, 'goreleaser.args')).toThrow();
+  });
+
+  test('a stable tag that matches VERSION but not a manifest is refused too', () => {
+    const directory = checkout();
+    writeFileSync(join(directory, 'packages/cli/package.json'), '{\n  "name": "x",\n  "version": "4.0.9"\n}\n');
+    const result = publish(directory, 'v4.1.0');
+    expect(result.status).not.toBe(0);
+    expect(result.err).toContain('packages/cli');
+    expect(() => read(directory, 'goreleaser.args')).toThrow();
+  });
+
+  test('an older release does not move a shared channel backwards: a higher stable tag of the same major refuses it', () => {
+    const directory = checkout();
+    stamp(directory, '5.0.0');
+    git(directory, 'tag', 'v5.0.1');
+    const result = publish(directory, 'v5.0.0');
+    expect(result.status).not.toBe(0);
+    expect(result.err).toContain('v5.0.1');
+    expect(() => read(directory, 'goreleaser.args')).toThrow();
+  });
+
+  test('a re-run of the newest release of its major, and an older major beside a newer one, still publish', () => {
+    const directory = checkout();
+    stamp(directory, '5.0.1');
+    git(directory, 'tag', 'v5.0.1');
+    git(directory, 'tag', 'v5.0.0');
+    expect(publish(directory, 'v5.0.1').status).toBe(0);
+    stamp(directory, '4.297.5');
+    git(directory, 'tag', 'v4.297.4');
+    expect(publish(directory, 'v4.297.5').status).toBe(0);
   });
 
   test('a page for the exact version stands before the changelog section; a release without one is unchanged', () => {
