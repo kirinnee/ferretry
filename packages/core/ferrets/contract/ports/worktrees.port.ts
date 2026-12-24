@@ -1,7 +1,9 @@
 import type {
+  CreatedWorktree,
   GuardedWorktreeRemovalRequest,
   ProjectWorktreeRemovalRequest,
   RemovedWorktree,
+  RunWorktreeRequest,
   WorktreeRemovalDecision,
 } from '../worktrees.ts';
 import type { FerretId } from '@ferretry/kernel/contract';
@@ -29,6 +31,12 @@ export interface WorktreesApi {
   purgeTrashed?(authorization: TrashAuthorization): Promise<void>;
   /** Read-only: never settles registry intents or changes a checkout. Missing evidence refuses removal. */
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
+  /**
+   * Loops' alone: makes the checkout a task's rounds work in, through the same lock, registry and Git steps as `POST /v1/worktrees`. WHERE it goes
+   * is never the caller's: always under this daemon's own managed folder, in the project's `group`. It is removed the way every managed
+   * worktree is (Tidy, after the merge); this makes no promise to take it away.
+   */
+  createRunWorktree?(request: RunWorktreeRequest): Promise<CreatedWorktree>;
   /** Re-proves identity and occupancy through the existing managed/adopted removal path. */
   removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
   /**

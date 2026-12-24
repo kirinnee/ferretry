@@ -341,6 +341,10 @@ export const CreateWorktreeRequestSchema = z.strictObject({
 });
 export type CreateWorktreeRequest = z.infer<typeof CreateWorktreeRequestSchema>;
 
+/** A checkout made for a task's rounds: the project's `group` is a must, and no ferret owns it (every role of the run works in it). */
+export const RunWorktreeRequestSchema = CreateWorktreeRequestSchema.omit({ sessionId: true }).required({ group: true });
+export type RunWorktreeRequest = z.input<typeof RunWorktreeRequestSchema>;
+
 export const CreatedWorktreeSchema = z.object({
   worktree: ManagedWorktreeViewSchema,
   /**

@@ -13,6 +13,7 @@ import {
   hasLocalFolder,
   GuardedWorktreeRemovalRequestSchema,
   ProjectWorktreeRemovalRequestSchema,
+  RunWorktreeRequestSchema,
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   TerminalRoots,
@@ -135,6 +136,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           }),
       repoWorktrees: async (commonDir, only) => await worktrees.listRepo(commonDir, undefined, only).catch(refuse),
       checkWorktreeRemoval: async (path, cwd) => await worktrees.service.checkRemoval(path, cwd, true).catch(refuse),
+      createRunWorktree: async request =>
+        await worktrees.service.create(RunWorktreeRequestSchema.parse(request)).catch(refuse),
       removeWorktree: async request =>
         await worktrees.service
           .remove({
@@ -157,9 +160,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   };
 }
 
-/** Only Tidy may apply its configure-gated, exact-head merged-worktree decision; only Projects may remove a deleted project's worktrees. */
+/** Only Tidy may apply its configure-gated, exact-head merged-worktree decision; only Projects may remove a deleted project's worktrees; only Loops may make one for a run. */
 export function worktreePortFor(needer: string, port: Partial<FerretsApi>): Partial<FerretsApi> {
   const {
+    createRunWorktree,
     removeWorktree,
     removeProjectWorktree,
     trashWorktree,
@@ -171,6 +175,7 @@ export function worktreePortFor(needer: string, port: Partial<FerretsApi>): Part
   } = port;
   return {
     ...reads,
+    ...(needer === 'loops' && createRunWorktree !== undefined ? { createRunWorktree } : {}),
     ...(needer === 'tidy' && removeWorktree !== undefined ? { removeWorktree } : {}),
     ...(needer === 'tidy' && trashWorktree !== undefined ? { trashWorktree } : {}),
     ...(needer === 'warden' && worktreeTrashCandidates !== undefined ? { worktreeTrashCandidates } : {}),
