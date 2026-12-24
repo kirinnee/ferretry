@@ -1,15 +1,18 @@
 /**
- * THE FINDING, PROVED (24 Dec 2026): the spending and run limits of a loop are saved, shown and held, but nothing enforces them.
+ * THE SIX LOOP LIMITS THAT STILL DO NOTHING, PROVED (24 Dec 2026): `config/loops.yaml` `startsPerMinute` and `queueMax`, and a project's
+ * `perLoop.maxRuns`, `perLoop.concurrent`, `haltAfter` and `selfHalt` are saved, shown and held, but nothing reads them. The round
+ * runner is told limits through ONE channel, the `RoundLimits` port, whose real adapter (`limitsAdapter`) hands over three numbers only
+ * (the machine's and the project's `concurrentRuns`, the project's `run.minutes`); the money and run counts reach it through the money
+ * door (rounds/money.ts, `effectiveLimits`), and `effectiveLimits` reads none of these six into a decision.
  *
- * `config/loops.yaml` `usdPerDay`, `runsPerDay`, `startsPerMinute`, `queueMax` and a project's `run.usd`, `perLoop.*`, `haltAfter`,
- * `selfHalt`, `usdPerDay`, `runsPerDay` reach the round runner through ONE channel, the `RoundLimits` port, and its real adapter
- * (`limitsAdapter`) hands over three numbers only: the machine's and the project's `concurrentRuns`, and the project's `run.minutes`.
- * `effectiveLimits` (contract/effective.ts), which would turn all of them into a decision, has no caller (the guard test
- * `round-starts-guard.test.ts` keeps that visible).
+ * The limits that DO work have their own tests, not repeated here: the money per run, task, project and machine a day
+ * (`rounds-money-boundaries.test.ts`, `money-settings-live.test.ts`), the runs a day (`money-review-liveness.test.ts`), and
+ * `concurrentRuns` and `run.minutes` (`rounds-coverage.test.ts`, and the CONTROL below).
  *
- * Each test here uses the REAL adapter over REAL parsed files, the real round and run stores, and the real runner; only the
- * outside (ferrets, git, CI, the board) is a stand-in. The CONTROL (a key that IS read does stop a start) is what makes the
- * other rows mean something. When enforcement is built these rows turn red on purpose: change them then, not before.
+ * Each test here uses the REAL adapter over REAL parsed files, the real round and run stores and the real runner; only the outside
+ * (ferrets, git, CI, the board) is a stand-in. The CONTROL (a key that IS read does stop a start) is what makes the other rows mean
+ * something. When one of these six is built, its row turns red on purpose: its builder deletes it here and takes it out of
+ * contract/not-in-effect.ts.
  */
 import { describe, expect, test } from 'bun:test';
 import {
@@ -22,20 +25,12 @@ import { limitsAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { HEAD_A, facts } from '../support/rounds-facts.ts';
 import { CONFIG, rig, toReviewing } from '../support/rounds-rig.ts';
 
-/** Every key nothing reads, set so low that it would stop everything if it were read. */
-const TIGHT_MACHINE = MachineLoopCeilingSchema.parse({
-  usdPerDay: 0.01,
-  runsPerDay: 1,
-  startsPerMinute: 1,
-  queueMax: 1,
-});
+/** The six keys nothing reads, set so low that they would stop everything if they were read. */
+const TIGHT_MACHINE = MachineLoopCeilingSchema.parse({ startsPerMinute: 1, queueMax: 1 });
 const TIGHT_PROJECT = ProjectLoopSettingsSchema.parse({
-  run: { usd: 0.01 },
-  perLoop: { usdPerDay: 0.01, runsPerDay: 1, maxRuns: 1, concurrent: 1 },
+  perLoop: { maxRuns: 1, concurrent: 1 },
   haltAfter: 1,
   selfHalt: 1,
-  usdPerDay: 0.01,
-  runsPerDay: 1,
 });
 
 const adapter = (
@@ -49,7 +44,7 @@ const adapter = (
   });
 
 describe('the loop limits files, as the runner sees them', () => {
-  test('every dollar and run limit set to almost nothing changes nothing the runner is told', async () => {
+  test('the six limits set to almost nothing change nothing the runner is told', async () => {
     const loose = adapter(DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS);
     const tight = adapter(TIGHT_MACHINE, TIGHT_PROJECT);
     expect(tight.ceiling('unfiled')).toEqual(loose.ceiling('unfiled'));
@@ -67,7 +62,7 @@ describe('the loop limits files, as the runner sees them', () => {
   });
 });
 
-describe('a round under limits that are far past on every count', () => {
+describe('a round under the six limits set far below what it does', () => {
   /** The same run twice, ticked the same number of times: which ferrets did it start, and is it still going? */
   const play = async (limits: ReturnType<typeof adapter>) => {
     const r = await rig({ ...CONFIG, runtimes: { builder: 'claude-build', reviewers: ['codex-a', 'glm-b'] } }, f => {

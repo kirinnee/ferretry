@@ -1080,13 +1080,13 @@ test where changing the value changes nothing. One proof is "not sure" and gets 
 registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` (the Warden stops no background job and does not move a ferret while background jobs that block the move are running). A page that draws one of them says "not in
 effect yet" beside it. No stored value is dropped.
 
-**Loops.** `loops.yaml` `usdPerDay`, `runsPerDay`, `startsPerMinute` and `queueMax`, and in `loop-projects/<project>.yaml` `run.usd`, `perLoop.*`,
-`haltAfter`, `selfHalt`, `usdPerDay` and `runsPerDay` are saved, shown and held, but the round runner is told only `concurrentRuns` and
-`run.minutes`; `effectiveLimits` has no caller. Today that matters little because no round starts by itself (a loop file's triggers are
-drawn, never fired; a round opens only when the owner or the lead ferret asks, and `tests/unit/round-starts-guard.test.ts` turns red the
-day that changes). A round started by hand is stopped by a login that is off or over its limit in `usage.yaml` (a new ferret is refused past its soft limit, a running one is stopped past its hard limit),
-`run.minutes`, `concurrentRuns` and the round breaker; it is not stopped by those dollar and run limits, nor by `work.yaml`'s daily limit, which
-only holds back what the Board starts itself. `fy loop settings` and the file check say so in the same words.
+**Loops.** Six loop limits are saved, shown and held, and nothing reads them yet: `loops.yaml` `startsPerMinute` and `queueMax`, and in
+`loop-projects/<project>.yaml` `perLoop.maxRuns`, `perLoop.concurrent`, `haltAfter` and `selfHalt`. The money per run, per task, per project and
+across all loops on the machine a day, the runs a day, `run.minutes` and `concurrentRuns` work ([loops-money.md](loops-money.md)), so they get no warning.
+The file check says so once per file and `fy loop settings` prints the same line, with what does stop a round. A login over its limit in
+`usage.yaml` also stops its ferrets; `work.yaml`'s daily limit does not stop a round, it only holds back what the Board starts itself. No round
+starts by itself today (a loop file's triggers are drawn, never fired), and `tests/unit/round-starts-guard.test.ts` turns red the day that changes.
+When a builder makes one of the six work, it takes the limit out of `contract/not-in-effect.ts`.
 
 ## Copy and Export
 
