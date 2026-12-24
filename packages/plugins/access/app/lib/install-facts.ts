@@ -1,3 +1,5 @@
+import { BREW_CASK, nixProfileInstall, PREVIEW_INSTALLER, releaseInstaller, releaseVersionOfTag } from '@ferretry/std';
+
 /**
  * FERRETRY'S OWN INSTALL FACTS, for the Connect page's one disclosure ("Ferretry isn't on that computer yet").
  *
@@ -9,7 +11,7 @@
 
 /* ---------- install channels, verbatim from INSTALLATION.md ---------------- */
 
-export type InstallChannelId = 'apt' | 'dnf' | 'brew' | 'nix' | 'curl';
+export type InstallChannelId = 'brew' | 'nix' | 'curl';
 
 export interface InstallChannel {
   readonly id: InstallChannelId;
@@ -35,70 +37,45 @@ export interface InstallChannel {
 }
 
 /**
- * The five documented install routes.
+ * The documented install routes that exist for THIS build.
  *
- * Copied character for character out of `INSTALLATION.md`, which
- * `scripts/validate/cli-contracts.sh` pins — a paraphrase here would be a
- * command that has never been tested. macOS is arm64-only upstream, so no Intel
- * option is offered. The Nix route is the flake's default package, which
- * `nix/ferretry.nix` builds as a `symlinkJoin` of `fy` and `fyd`.
+ * Copied out of `INSTALLATION.md`, which `scripts/validate/cli-contracts.sh` pins; a paraphrase here would be a
+ * command that has never been tested. apt and dnf are not offered: they give version 4 while 5.x is held. macOS is
+ * arm64-only upstream. The Nix route is the flake's default package. A release build gets the `ferretry@5` cask and
+ * its versioned installer; a preview build gets only the preview's installer (and Nix), nothing that does not exist yet.
  */
-const CHANNELS: Readonly<Record<InstallChannelId, InstallChannel>> = Object.freeze({
-  apt: Object.freeze({
-    id: 'apt' as const,
-    label: 'Debian / Ubuntu',
-    command: [
-      'echo "deb [trusted=yes] https://apt.fury.io/kirinnee97/ /" | sudo tee /etc/apt/sources.list.d/fury.list',
-      'sudo apt update',
-      'sudo apt install fy',
-    ].join('\n'),
-  }),
-  dnf: Object.freeze({
-    id: 'dnf' as const,
-    label: 'Fedora / RHEL',
-    command: [
-      "sudo tee /etc/yum.repos.d/fury.repo <<'EOF'",
-      '[fury]',
-      'name=Gemfury kirinnee97',
-      'baseurl=https://yum.fury.io/kirinnee97/',
-      'enabled=1',
-      'gpgcheck=0',
-      'EOF',
-      'sudo dnf install fy',
-    ].join('\n'),
-  }),
-  brew: Object.freeze({
-    id: 'brew' as const,
-    label: 'macOS',
-    command: ['brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry', 'brew install --cask ferretry'].join(
-      '\n',
-    ),
-  }),
-  nix: Object.freeze({
-    id: 'nix' as const,
-    label: 'Nix',
-    command: 'nix profile install github:kirinnee/ferretry',
-  }),
-  curl: Object.freeze({
-    id: 'curl' as const,
-    label: 'Anything else (script)',
-    command:
-      'curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash',
-    fallback: true as const,
-  }),
-});
+export const installChannels = (tag: string | undefined): readonly InstallChannel[] => {
+  const version = releaseVersionOfTag(tag);
+  return Object.freeze([
+    ...(version === undefined
+      ? []
+      : [
+          Object.freeze({
+            id: 'brew' as const,
+            label: 'macOS',
+            command: [
+              'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
+              `brew install --cask ${BREW_CASK}`,
+            ].join('\n'),
+          }),
+        ]),
+    Object.freeze({
+      id: 'nix' as const,
+      label: 'Nix',
+      command: nixProfileInstall(tag),
+    }),
+    Object.freeze({
+      id: 'curl' as const,
+      label: 'Anything else (script)',
+      command: version === undefined ? PREVIEW_INSTALLER : releaseInstaller(version),
+      fallback: true as const,
+    }),
+  ]);
+};
 
-/** Every documented route, in switcher order. */
-export const INSTALL_CHANNELS: readonly InstallChannel[] = Object.freeze([
-  CHANNELS.apt,
-  CHANNELS.dnf,
-  CHANNELS.brew,
-  CHANNELS.nix,
-  CHANNELS.curl,
-]);
-
-/** Total, because the id is a closed union — an unknown channel cannot be constructed. */
-export const installChannel = (id: InstallChannelId): InstallChannel => CHANNELS[id];
+/** The channel with this id, or `undefined` when this build offers none by that name (Homebrew in a preview). */
+export const installChannel = (id: InstallChannelId, tag: string | undefined): InstallChannel | undefined =>
+  installChannels(tag).find(channel => channel.id === id);
 
 /** Proves the install landed. */
 export const VERIFY_COMMAND = 'fy --version';
@@ -114,13 +91,11 @@ export const PAIR_COMMAND = 'fy pair';
  * scanned the QR is pointing at a laptop. Phones therefore resolve to the route
  * most likely to work on the machine they are standing next to: an iPhone's
  * owner is probably at a Mac, an Android's owner probably at Linux. Anything
- * unrecognised gets the one-line installer, which is the only route that works
- * on every supported target.
+ * unrecognised gets the one-line installer, the only route that works on every
+ * supported target (and the only one a preview build has besides Nix).
  */
-export const detectInstallChannel = (userAgent: string | undefined): InstallChannelId => {
+export const detectInstallChannel = (userAgent: string | undefined, tag: string | undefined): InstallChannelId => {
   const agent = (userAgent ?? '').toLowerCase();
-  if (agent.includes('mac') || agent.includes('iphone') || agent.includes('ipad')) return 'brew';
-  if (agent.includes('ubuntu') || agent.includes('debian')) return 'apt';
-  if (agent.includes('fedora') || agent.includes('red hat') || agent.includes('centos')) return 'dnf';
-  return 'curl';
+  const onMac = agent.includes('mac') || agent.includes('iphone') || agent.includes('ipad');
+  return onMac && releaseVersionOfTag(tag) !== undefined ? 'brew' : 'curl';
 };

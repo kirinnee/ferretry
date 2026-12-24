@@ -11,7 +11,7 @@ import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
 import { SettingsNav } from './settings-nav.tsx';
-import { SettingsOfflineLine, useHeldTrue } from './settings-offline-line.tsx';
+import { SettingsLines, settingsViewOf, useReopenedPage } from './settings-back.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
 import {
   APPEARANCE_TAB,
@@ -214,7 +214,8 @@ export function DaemonSettingsPage({
   const shellEntry = SHELL_PAGES.find(entry => entry.page === shellPage);
   const active = choice.kind === 'tab' && !listOnly && shellPage === undefined ? choice.tab : undefined;
   // A machine page of an away machine: the shell's one line stands over it and no loader turns under the line (`shell.css`), once it has been away a moment: a machine still being connected to is not away yet.
-  const away = useHeldTrue(!online && active !== undefined && scopeOf(active) !== 'device');
+  const back = useReopenedPage(daemon, active, online);
+  const { away } = back;
   // A tab the address NAMES (a click on its link, or a deep link) takes focus (a screen reader says its name) and the
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings
   // steals no focus, and a Back/Forward/reload whose scroll was saved is the scroll memory's to put back.
@@ -289,14 +290,13 @@ export function DaemonSettingsPage({
             aria-label={choice.tab.label}
             tabIndex={-1}
             data-machine-offline={away ? '' : undefined}
+            {...back.touch}
           >
             {/* The shell owns the panel's heading, for EVERY tab at EVERY width: one h2 from the tab's own label (a tab draws none). */}
             <h2 className="fy-settings-title">{choice.tab.label}</h2>
-            {!away || paired === undefined ? null : (
-              <SettingsOfflineLine machine={daemonTitle(paired)} onLookAgain={() => runtime.retryReads()} />
-            )}
+            <SettingsLines paired={paired} away={away} back={back} retry={() => runtime.retryReads()} />
             <PanelTitleContext.Provider value={choice.tab.label}>
-              <PluginView daemon={daemon} plugin={choice.tab.plugin} section="settings" id={choice.tab.id} props={{}} />
+              <PluginView key={back.round} {...settingsViewOf(daemon, choice.tab)} />
             </PanelTitleContext.Provider>
           </section>
         )}

@@ -18,7 +18,13 @@ import { useViewPlace } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { type BoardResult, formatTaskRef, type TaskView, type WorkSpecResponse } from '../../contract/index.ts';
+import {
+  type BoardResult,
+  formatTaskRef,
+  ROUNDS_STOPS,
+  type TaskView,
+  type WorkSpecResponse,
+} from '../../contract/index.ts';
 import { useBoardTask } from '../hooks/use-board.ts';
 import { useSpecState } from '../hooks/use-spec-state.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
@@ -215,7 +221,11 @@ function SpecTab({
       {/* Only the version on screen can be said yes to, and only while it is also the version the board holds. */}
       {!newer && view.canApprove && view.version === shown.version ? (
         settled ? (
-          <ApproveSpec onApprove={approve} version={shown.version} />
+          <ApproveSpec
+            note={task.work?.kind === 'make' ? ROUNDS_STOPS : undefined}
+            onApprove={approve}
+            version={shown.version}
+          />
         ) : (
           <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
         )

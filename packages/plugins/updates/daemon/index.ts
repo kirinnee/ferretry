@@ -51,12 +51,11 @@ export default implementDaemon(manifest, {
       product: names.product,
       clientName: names.client,
       install: new HostInstallFacts(host, factCommand(kernel.spawn)),
-      // A test build (`5.0.0-rc.N`) follows pre-releases; `releases/latest` would never name its next rc.
+      // Both read the release list: `releases/latest` names no pre-release, and stays on 4.x while a 5.x is held.
       releases: new GitHubLatestRelease(kernel.fetch, {
         userAgent: `${names.daemon}/${port.release}`,
-        ...(isPrereleaseVersion(port.release)
-          ? { channel: 'preview' as const, current: port.release }
-          : { channel: 'stable' as const }),
+        current: port.release,
+        channel: isPrereleaseVersion(port.release) ? 'preview' : 'stable',
       }),
       documents: new StateUpdateDocuments(kernel.state, kernel.log),
       autoInstall: { current: autoInstall },

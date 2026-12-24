@@ -627,7 +627,8 @@ export {
 export { PluginsSettings } from './loading/plugins-settings.tsx';
 
 // ─── plugin hooks (docs/code-plugins): what a half uses to show what a plugin supplied, never what it may do ───────────────
-export { ProcessedText, useHasProcessors, useSeenOnScreen } from './hooks/processed-text.tsx';
+export { useHasProcessors, useSeenOnScreen } from './hooks/processor-gate.tsx';
+export { ProcessedText } from './hooks/processed-text.tsx';
 export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
 
 // ─── the one "this machine is offline" line a settings page shows (the shell draws it over machine pages; a device page draws its own) ───

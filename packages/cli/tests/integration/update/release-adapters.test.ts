@@ -45,6 +45,60 @@ describe('asking GitHub for the latest release', () => {
     should(seen).eql(['https://api.github.com/repos/kirinnee/ferretry/releases/latest']);
   });
 
+  it('should read the release list for a running version: its own major, a later major told, none said truly', async () => {
+    const entry = (tag: string, extra: Record<string, unknown> = {}) => ({
+      tag_name: tag,
+      html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+      draft: false,
+      prerelease: false,
+      ...extra,
+    });
+    const seen: string[] = [];
+    const read = async (list: unknown, current: string) =>
+      await new GitHubLatestRelease('ferretry', { fetcher: answering(() => Response.json(list), seen) }).latest(
+        current,
+      );
+    const own = await read([entry('v6.0.0'), entry('v5.0.1'), entry('v4.297.4')], '5.0.0');
+    should(own.kind === 'found' && own.release.version).equal('5.0.1');
+    const told = await read([entry('v6.0.0'), entry('v5.0.1')], '5.0.1');
+    should(told.kind === 'found' && told.release.version).equal('6.0.0');
+    const rc = await read([entry('v5.0.0-rc.2', { prerelease: true })], '5.0.0-rc.1');
+    should(rc.kind === 'found' && rc.release.version).equal('5.0.0-rc.2');
+    should(await read([entry('v4.297.4')], '5.0.0')).eql({
+      kind: 'failed',
+      reason: 'No 5.x release found yet. This looks like a test build.',
+    });
+    should(await read([entry('v4.297.4')], '5.0.0-rc.1')).eql({
+      kind: 'failed',
+      reason: 'No 5.x release found yet. This looks like a test build.',
+    });
+    should(seen.every(url => url.endsWith('/releases?per_page=20'))).be.true();
+  });
+
+  it('should refuse a release list over the size cap, declared or streamed', async () => {
+    const declared = await new GitHubLatestRelease('ferretry', {
+      fetcher: answering(() => new Response('[]', { headers: { 'content-length': String(2 * 1024 * 1024) } })),
+    }).latest('5.0.0');
+    should(declared).eql({ kind: 'failed', reason: 'GitHub answer too large' });
+    const streamed = await new GitHubLatestRelease('ferretry', {
+      fetcher: answering(() => new Response(' '.repeat(1024 * 1024 + 1))),
+    }).latest('5.0.0');
+    should(streamed).eql({ kind: 'failed', reason: 'GitHub answer too large' });
+    const broken = await new GitHubLatestRelease('ferretry', {
+      fetcher: answering(
+        () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.error(new Error('reset'));
+              },
+            }),
+          ),
+      ),
+    }).latest('5.0.0');
+    should(broken).eql({ kind: 'failed', reason: 'could not read the GitHub answer' });
+  });
+
   it('should read the newest stable tag from the tags API', async () => {
     const seen: string[] = [];
     const tags = [{ name: 'v1.3.0' }, { name: 'v1.3.1' }, { name: 'v1.4.0-rc.1' }, { name: 'nightly' }];

@@ -8,3 +8,5 @@ export * from './spec.ts';
 export * from './stats.ts';
 export * from './wake-line.ts';
 export * from './window.ts';
+export * from '../watch-approval.ts';
+export * from '../watch-wire.ts';

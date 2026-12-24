@@ -14,11 +14,17 @@ import {
 } from '@ferretry/kernel/worker-db';
 import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
+import { isNewerFile, NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { type LoopId, type LoopState, LoopStateSchema, type RunId } from '../../contract/index.ts';
 
 export class LoopsStoreError extends Error {
   constructor(readonly failure: DbFailure) {
-    super(`the loops database could not answer (${failure.kind})`);
+    // A file another version wrote is not damaged: say so, and that nothing was lost (the same words as the board).
+    super(
+      failure.kind === 'damaged' && isNewerFile(failure.damage)
+        ? NEWER_FILE_WORDS
+        : `the loops database could not answer (${failure.kind})`,
+    );
     this.name = 'LoopsStoreError';
   }
 }

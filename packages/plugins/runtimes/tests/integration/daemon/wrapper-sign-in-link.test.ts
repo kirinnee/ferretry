@@ -45,6 +45,21 @@ describe('signInLinkLines — a Codex wrapper signs in through the file Logins n
     expect(await readFile(link.path, 'utf8')).toBe('FAKE-SIGN-IN-MARKER');
   });
 
+  it('should make the folder of the file, private, when there is none, so a first sign-in has somewhere to go', async () => {
+    // Arrange
+    const { link, run, store } = await world();
+    await rm(store, { recursive: true });
+
+    // Act
+    const outcome = await run();
+    await writeFile(link.path, 'FAKE-SIGN-IN-MARKER');
+
+    // Assert
+    expect(outcome).toEqual({ status: 0, stderr: '' });
+    expect((await lstat(store)).mode & 0o777).toBe(0o700);
+    expect(await readFile(link.target, 'utf8')).toBe('FAKE-SIGN-IN-MARKER');
+  });
+
   it('should leave a link that is already right, and move one that points elsewhere', async () => {
     // Arrange
     const { link, run, store } = await world();
