@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stampGetStarted } from '@ferretry/std';
+import { nixUpdateWithCopy, stampGetStarted } from '@ferretry/std';
 import '../support/dom.ts';
 
 // Boots the page's own script in a DOM; `../support/dom.ts` is happy-dom.
@@ -173,6 +173,8 @@ describe('the stamped page', () => {
     expect(page).toContain('Updates with fy update, no config to edit.');
   });
 
+  const decode = (text: string): string =>
+    text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
   /** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens. */
   const slug = (heading: string): string =>
     heading
@@ -207,32 +209,41 @@ describe('the stamped page', () => {
     expect(page).toContain('blob/main/INSTALLATION.md"');
   });
 
-  it('tells a preview Nix reader to copy the folder first, gives the update line, links the section, promises no rollback', () => {
+  it('tells a preview Nix reader to copy the folder first, gives THE update line, links the section, promises no rollback', () => {
     const preview = stampGetStarted(source, '5.0.0', undefined);
     const note = /<p class="note">(Before you take a newer build[\s\S]*?)<\/p>/u.exec(preview)?.[1] ?? '';
     expect(note).not.toBe('');
     expect(note).toContain('copy your Ferretry folder');
-    expect(note.indexOf('stop the daemon (fy daemon stop)')).toBeGreaterThan(-1); // the stop is named
-    expect(note.indexOf('stop the daemon')).toBeLessThan(note.indexOf('copy your Ferretry folder')); // before the copy
-    expect(note).toContain('nix profile upgrade --refresh v5, then fy daemon restart');
-    expect(note).not.toMatch(/rollback/iu);
-    expect(note).not.toMatch(/go back, run/iu);
-    expect(note).not.toContain('install line again');
-    expect(note).not.toContain('fy update');
-    expect(note.split('. ').length).toBeLessThanOrEqual(3);
-    // The entry name in the note is the attribute of the install line.
+    // The entry name is the attribute of the install line.
     const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
     expect(entry).not.toBe('');
-    expect(note).toContain(`--refresh ${entry},`);
+    const line = decode(/<code>([\s\S]*?)<\/code>/u.exec(note)?.[1] ?? '');
+    expect(line).toBe(nixUpdateWithCopy(entry));
+    expect(line.indexOf('fy daemon stop')).toBeLessThan(line.indexOf('cp -a')); // no stop = no copy
+    expect(line.indexOf('cp -a')).toBeLessThan(line.indexOf('nix profile upgrade')); // no copy = no upgrade
+    expect(line.endsWith('; fy daemon start')).toBe(true); // the daemon starts again in every case
+    const prose = note.replace(/<code>[\s\S]*?<\/code>/u, '');
+    expect(prose).not.toMatch(/rollback/iu);
+    expect(prose).not.toMatch(/go back, run/iu);
+    expect(prose).not.toContain('install line again');
+    expect(prose).not.toContain('fy update');
+    expect(note.split('. ').length).toBeLessThanOrEqual(3);
     // The link goes to the preview branch and its anchor stands as a heading in docs/updating.md.
     const link = /<a href="([^"]+)">Going back to an older build<\/a>/u.exec(note)?.[1] ?? '';
     expect(link).toStartWith('https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#');
     const anchor = link.split('#')[1] ?? '';
-    const headings = readFileSync(join(pluginDir, '../../../docs/updating.md'), 'utf8')
-      .split('\n')
-      .filter(line => /^#{2,4} /u.test(line))
-      .map(line => slug(line.replace(/^#+ /u, '')));
+    const docLines = readFileSync(join(pluginDir, '../../../docs/updating.md'), 'utf8').split('\n');
+    const headings = docLines.filter(l => /^#{2,4} /u.test(l)).map(l => slug(l.replace(/^#+ /u, '')));
     expect(headings).toContain(anchor); // a renamed heading turns this red
+    // The doc shows the SAME line.
+    expect(docLines).toContain(nixUpdateWithCopy(entry));
+  });
+
+  it('accepts only a safe profile entry name in the update line', () => {
+    for (const ok of ['v5', 'ferretry-1', 'a.b_c']) expect(nixUpdateWithCopy(ok)).toContain(`--refresh ${ok}; `);
+    for (const bad of ['', 'v5; rm -rf ~', 'a b', '$(x)', 'v5\n', "v5'", 'a&b', 'a|b', '`x`']) {
+      expect(() => nixUpdateWithCopy(bad)).toThrow();
+    }
   });
 
   it('keeps the release note as it was', () => {

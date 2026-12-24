@@ -143,6 +143,12 @@ To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder 
 
 Without a copy, do not go back: install the newer build again. Your data is still there.
 
+To take a newer build with a copy first, run this one line. This line is a stand-in until it has been walked, and the Get started page shows the same line:
+
+```bash
+fy daemon stop && cp -a --reflink=auto ~/.ferretry ~/.ferretry-before-$(date +%Y%m%d-%H%M%S) && nix profile upgrade --refresh v5; fy daemon start
+```
+
 <!-- going-back-lines: magaly -->
 
 Tested commands for this do not stand here yet. Until they do, do not go back without a copy.
