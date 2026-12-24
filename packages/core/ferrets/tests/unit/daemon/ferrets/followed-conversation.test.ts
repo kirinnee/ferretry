@@ -194,6 +194,19 @@ describe('a ferret whose harness went on in another conversation by itself', () 
     expect(w.registry.get(w.id)).toMatchObject({ handle: before.handle, state: before.state });
   });
 
+  test('stays a ferret that ran: its launches and their count are kept and it always names a conversation, there and back', async () => {
+    const w = world([YES, BACK]);
+    const { launchCount, launches } = await w.runningOn();
+    expect(launchCount).toBeGreaterThan(0);
+    expect(launches?.length).toBeGreaterThan(0);
+
+    for (const reported of [NEW, OLD]) {
+      expect(await w.follower.follow(w.id, reported)).toBe('followed');
+      // Exactly what `firstTaskOwed` reads to tell a ferret that never ran: a first task is never typed a second time.
+      expect(w.registry.get(w.id)).toMatchObject({ launchCount, launches, harnessConversation: reported });
+    }
+  });
+
   test('is resumed on the new conversation by a Restart, a resume and a revive from then on', async () => {
     const w = world();
     await w.runningOn();
