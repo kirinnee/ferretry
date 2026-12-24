@@ -13,6 +13,7 @@ import { implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import {
   CarriersChanged,
+  ACCEPTED_HOSTED_APP_ORIGINS,
   HOSTED_APP_ORIGIN,
   HOSTED_RELAY_DIRECTORY_ORIGIN,
   isLoopbackHost,
@@ -387,7 +388,7 @@ export function buildConnections(
    */
   const allowedOrigins = (): readonly string[] =>
     browserOrigins({
-      corsOrigins: bindings?.corsOrigins ?? [HOSTED_APP_ORIGIN],
+      corsOrigins: bindings?.corsOrigins ?? ACCEPTED_HOSTED_APP_ORIGINS,
       host: bindings?.host ?? config?.direct?.host ?? '127.0.0.1',
       ...(bindings?.publicUrl === undefined ? {} : { publicUrl: bindings.publicUrl }),
       ...((bindings?.port ?? config?.direct?.port) === undefined

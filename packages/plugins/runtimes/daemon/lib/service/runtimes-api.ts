@@ -56,6 +56,8 @@ export interface RuntimesApiDeps {
   currentName?(former: string): Promise<string | undefined>;
   /** The harnesses installed here (`derived-runtimes.ts`): a login that drives both CLIs runs the first installed. Absent: not known. */
   installed?(): readonly HarnessKind[] | undefined;
+  /** The tool each login's runtime has while nothing can be said of that tool (`derived-runtimes.ts`), as of the same lookup. */
+  standing?(): ReadonlyMap<string, HarnessKind> | undefined;
   /** Looks the harness commands up ahead of reading `installed`, the way the catalogue's read does, so both see the same CLIs. Absent: nothing to look up. */
   primeInstalled?(): Promise<void>;
   /**
@@ -125,7 +127,8 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
   const isInstalled = (harness: string): boolean => {
     const kind = kindOrUndefined(harness);
     const installed = deps.installed?.();
-    return kind === undefined || installed === undefined || installed.includes(kind);
+    if (kind === undefined || installed === undefined || installed.includes(kind)) return true;
+    return [...(deps.standing?.()?.values() ?? [])].includes(kind);
   };
 
   type Read = { readonly summary: RuntimeSummary } | { readonly refusal: Extract<ResolveResult, { ok: false }> };
@@ -146,6 +149,7 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
       modelSets: new Map(),
       logins: [...logins.values()],
       installed: deps.installed?.(),
+      standing: deps.standing?.(),
       withoutRuntime: deps.withoutRuntime?.(),
       ...from,
       ...(launch === undefined ? {} : { launch }),

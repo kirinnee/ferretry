@@ -1211,7 +1211,7 @@ mode (docs/harness-dialogs.md). Not reached yet, each a declared GAP:
 write them, but **every add and every change is held** for the owner (each file's rule holds all of them, not only a
 loosening), because instructions are what a ferret is told and a hook is a shell command. The owner's write through `fy`, the app or
 `PUT /v1/config/file` is never held (a paired device confirms it with a passkey: saving or deleting an instructions item in the app
-asks for it before anything is written, because a change that is held is not written at all); a hand edit or a file copied onto disk is held like any unacknowledged edit until
+asks for it before anything is written, because a change that is held is not written at all; so does a change that takes a runtime off its login: moving it to another login, removing it, or removing a login with its runtimes moved or removed, one passkey bound to that staged change); a hand edit or a file copied onto disk is held like any unacknowledged edit until
 `fy config confirm`.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It

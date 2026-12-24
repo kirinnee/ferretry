@@ -51,6 +51,8 @@ export interface WatchServiceDeps {
   readonly started: (task: string) => void;
   /** Told after a watch was approved or stopped by a request: the owner's item for it is looked at now, not at the next pass. */
   readonly changed?: (task: string) => void;
+  /** How the Board says the task ended (`undefined`: not ended, or the Board cannot be read): a watch ends with its task, so none starts on one that is over. */
+  readonly taskEnd?: (task: string) => Promise<'dropped' | 'done' | 'superseded' | undefined>;
 }
 
 export class WatchService {
@@ -64,6 +66,14 @@ export class WatchService {
         409,
         'a github probe waits for the pulls checks reader; use a command or http probe for now',
         'unsupported',
+      );
+    // A watch ends with its task: one started on a task that is already over would say "active" and die unheard. A Board that cannot be read starts it as before.
+    const over = await this.deps.taskEnd?.(task).catch(() => undefined);
+    if (over !== undefined)
+      throw new ApiError(
+        409,
+        `${task} ${over === 'done' ? 'is done' : `was ${over}`}, and a watch ends with its task: start it on a task that is still open.`,
+        'task-ended',
       );
     if ((await this.deps.store.countActive()) >= MAX_WATCHES)
       throw new ApiError(409, `this machine already holds ${String(MAX_WATCHES)} watches: stop one first`, 'full');

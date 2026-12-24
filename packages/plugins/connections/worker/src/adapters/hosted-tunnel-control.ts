@@ -34,6 +34,7 @@ import {
   type TunnelRefusalCode,
   TunnelReleaseRequestSchema,
   type TunnelRow,
+  type TunnelAdoption,
   type TunnelRowPage,
   TunnelRowSchema,
   TunnelSettingsSchema,
@@ -54,6 +55,13 @@ export const TUNNEL_RECLAIM_CONTINUE_MS = 60_000;
 
 const ACTIVE_PREFIX = 'tunnel:active:';
 const DELETING_PREFIX = 'tunnel:deleting:';
+/**
+ * The name the 4.x Worker stored a tunnel waiting for deletion under. Version 4 and 5.0 share one live Worker, so rows written by
+ * the 4.x Worker must still be finished. They are ADOPTED (see `adoptOldDeletingRows`): moved under the current name, and read, written
+ * and removed under that name alone. It goes when no `tunnel:retired:` name is left in the store (lead decision 2026-12-23:
+ * scripts/validate/no-compat.ts names this one literal, and goes with it).
+ */
+const FOUR_X_DELETING_PREFIX = 'tunnel:retired:';
 const INDEX_PREFIX = 'tunnel:index:';
 const ZONE_PREFIX = 'tunnel:zone:';
 const CHALLENGES_KEY = 'tunnel:challenges';
@@ -277,6 +285,65 @@ export class DurableTunnelStore implements TunnelStore {
     return this.page(DELETING_PREFIX, after, limit);
   }
 
+  /**
+   * Move the rows the 4.x Worker left under its own name to the current one, at most `limit` moved or dropped per call.
+   *
+   * Labels are 80 random bits, so the same label twice means already damaged data; then nothing is deleted on a guess, the old row
+   * stays and is reported. A row is adopted only when its label stands nowhere else; each row is one transaction (all or nothing on
+   * Cloudflare's storage; the test double does not roll back):
+   *   - the ACTIVE row of the same daemon has this label, or a row under the current name differs in ANY field (null is never proof)
+   *     -> leave it and count it; it is looked at again on the next run;
+   *   - a row under the current name equals it in every field -> remove the old key only (the one index key already belongs to that
+   *     row: the same label is the same tunnel, which rests on the same assumption);
+   *   - nothing stands there -> write it under the current name with its index key and remove the old key.
+   * A row that does not parse is left and counted too. Neither stops the rows behind it.
+   */
+  async adoptOldDeletingRows(limit: number): Promise<TunnelAdoption> {
+    let adopted = 0;
+    let left = 0;
+    let after: string | undefined;
+    for (;;) {
+      const entries = await this.storage.list<unknown>({
+        prefix: FOUR_X_DELETING_PREFIX,
+        limit: LIST_PAGE_SIZE,
+        ...(after === undefined ? {} : { startAfter: after }),
+      });
+      for (const [key, raw] of entries) {
+        const parsed = TunnelRowSchema.safeParse(raw);
+        if (!parsed.success || `${FOUR_X_DELETING_PREFIX}${parsed.data.label}` !== key) {
+          left += 1;
+          continue;
+        }
+        const row = parsed.data;
+        const moved = await this.storage.transaction(async transaction => {
+          const raw = await transaction.get(`${ACTIVE_PREFIX}${row.daemonId}`);
+          if (raw !== undefined) {
+            const active = TunnelRowSchema.safeParse(raw);
+            if (!active.success || active.data.label === row.label) return false;
+          }
+          const standing = await transaction.get(`${DELETING_PREFIX}${row.label}`);
+          if (standing !== undefined) {
+            const same = TunnelRowSchema.safeParse(standing);
+            if (!same.success || !sameRow(same.data, row)) return false;
+          } else {
+            await transaction.put(`${DELETING_PREFIX}${row.label}`, row);
+            await transaction.put(indexKey(row), 1);
+          }
+          await transaction.delete(key);
+          return true;
+        });
+        if (!moved) {
+          left += 1;
+          continue;
+        }
+        adopted += 1;
+        if (adopted >= limit) return { adopted, left, more: true };
+      }
+      if (entries.size < LIST_PAGE_SIZE) return { adopted, left, more: false };
+      after = [...entries.keys()].at(-1);
+    }
+  }
+
   async countOnAccount(accountId: string, limit: number): Promise<number> {
     return (await this.storage.list({ prefix: `${INDEX_PREFIX}${accountId}:`, limit })).size;
   }
@@ -330,6 +397,11 @@ export class DurableTunnelStore implements TunnelStore {
     }
     return { rows, damaged, next: entries.size < limit ? null : ([...entries.keys()].at(-1) ?? null) };
   }
+}
+
+/** Equal in every field: a null is never taken for "the same as" anything but a null. */
+function sameRow(left: TunnelRow, right: TunnelRow): boolean {
+  return (Object.keys(TunnelRowSchema.shape) as (keyof TunnelRow)[]).every(field => left[field] === right[field]);
 }
 
 function indexKey(row: TunnelRow): string {

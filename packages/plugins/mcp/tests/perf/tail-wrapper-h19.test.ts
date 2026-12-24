@@ -100,7 +100,8 @@ describe('H19: a tool call through the wrapper does not wait for the daemon', ()
       });
     const { upstream } = JSON.parse(await nextLine()) as { upstream: number };
 
-    // The wrapper, as the Tail host starts it: configure, a grant, a token, then it says which port it listens on.
+    // The wrapper, as the Tail host starts it: configure, the port it says it listens on, the grants, `granted` (all of them were sent:
+    // until then every call is answered 503), the token.
     const events: Array<{ type: string; port?: number }> = [];
     const wrapper = childWrapperSpawner(process.execPath).start(event => events.push(event));
     cleanup.push(() => wrapper.kill());
@@ -112,6 +113,7 @@ describe('H19: a tool call through the wrapper does not wait for the daemon', ()
     }
     const port = events.find(event => event.type === 'ready')?.port as number;
     send({ type: 'grant', digest: createHash('sha256').update(CREDENTIAL).digest('hex') });
+    send({ type: 'granted' });
     send({ type: 'token', token: 'invented-h19-token' });
 
     const run = async (durationMs: number): Promise<Measured> => {
