@@ -1,0 +1,290 @@
+/**
+ * THE PREVIEW OF A FACE IN THE CHAT (piece 7): what stands where a ferret's `<!-- fy face 1 -->` file is, and the one line of OURS
+ * under it.
+ *
+ *   - A stage that plays the face in the REAL frame (`FaceFrame` of `@ferretry/app`: the face's code runs in a Worker inside a
+ *     sealed frame) with MADE-UP ferrets (`madeUpWorld`), at phone or laptop size. A press on a ferret says "Here the real chat
+ *     opens." and the hole the face leaves for it shows as a labelled box. There is no real ferret in it.
+ *   - Under it, OUTSIDE the frame: **Use this look**, then **Undo**. The use itself is the app's (`actions.use`; until the app gives
+ *     it the button stays off). ONLY A PRESS ON THIS BUTTON USES A FACE: not a reload, not an old chat, not another device, and not a
+ *     button the face paints, because the face is in a frame that holds no way to call `actions`, and a press inside it never
+ *     reaches this document.
+ *   - A file that is not a face, or a preview that stopped: one line of plain text a person can select and copy (a "Tell the
+ *     ferret" button that puts it in the message box is left for the next piece).
+ *
+ * It holds no credential and no connection: its props are the file's text, a paint and two callbacks.
+ */
+import { FaceFrame, type FacePaint, facePaint, MADE_UP_LAPTOP, MADE_UP_PHONE, madeUpWorld } from '@ferretry/app';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type FaceEnd, type FacePart, type FacePlace, type FaceProblem, readFaceFile } from '../../contract/index.ts';
+import './fy-render-face.css';
+import type { FyRenderHtmlPaint } from './fy-render-html-frame.tsx';
+
+/** What the preview may ask of the app: both are the app's, none is the face's. */
+export interface FyRenderFaceActions {
+  /**
+   * The person pressed **Use this look**: make this file the front of the app on this device. Absent until the app gives it: the
+   * button is then shown but cannot be pressed, so it never claims a look is in use that is not.
+   */
+  readonly use?: (file: string) => void;
+  /** The person pressed **Undo**: back to the look before. */
+  readonly undo?: () => void;
+}
+
+interface FyRenderFaceProps {
+  /** The face file, as the block carries it. */
+  readonly source: string;
+  readonly alt: string;
+  readonly paint: FyRenderHtmlPaint;
+  readonly actions?: FyRenderFaceActions;
+}
+
+type PreviewView = 'phone' | 'laptop';
+
+/** What a window looks like at each size: the face is told this, and the stage is this big before it is scaled to the column. */
+/** After the preview changes its size or its words, "Use this look" waits this long: a finger already on its way must not hit a button that moved. */
+const SETTLE_MS = 750;
+
+const STAGE = {
+  phone: { width: 390, height: 640 },
+  laptop: { width: 1000, height: 560 },
+} as const satisfies Record<PreviewView, { width: number; height: number }>;
+
+/** The made-up crowd, and how often its states move. */
+const PREVIEW_FERRETS = 12;
+const TICK_MS = 1_000;
+
+/** The words the stand-in says for a press; the real app opens the real thing. */
+const OPEN_NOTE = 'Here the real chat opens.';
+
+const END_WORDS: Readonly<Record<FaceEnd, string>> = {
+  failed: 'The face did not start.',
+  silent: 'The face stopped answering.',
+  flood: 'The face sent too many messages.',
+  slow: 'The face made the page slow.',
+  left: 'The face left its frame.',
+  closed: 'The preview could not start.',
+};
+
+const ended = (why: FaceEnd, problem?: FaceProblem): string =>
+  problem === undefined
+    ? END_WORDS[why]
+    : `${END_WORDS[why]} ${problem.words}${problem.line === undefined ? '' : ` (line ${problem.line})`}`;
+
+const prefersStill = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const startView = (): PreviewView => (typeof window !== 'undefined' && window.innerWidth < 640 ? 'phone' : 'laptop');
+
+const HOLE_LABEL: Readonly<Record<FacePart['name'], string>> = {
+  chat: 'The real chat goes here',
+  feed: 'The real feed goes here',
+};
+
+const PLACE_NOTE: Readonly<Record<FacePlace, string>> = {
+  home: 'Here the real home page opens.',
+  agenda: 'Here the real agenda opens.',
+  board: 'Here the real board opens.',
+};
+
+/**
+ * The world a preview plays: MADE-UP ferrets only ('madeUpWorld'), the size of a window of that kind.
+ *
+ * @internal Exported so a test can hold that no real name is ever in it.
+ */
+export const previewWorld = (view: PreviewView, seconds: number, dark: boolean, still: boolean, open?: number) =>
+  madeUpWorld(PREVIEW_FERRETS, seconds, {
+    ...(view === 'phone' ? MADE_UP_PHONE : MADE_UP_LAPTOP),
+    ...STAGE[view],
+    dark,
+    still,
+    ...(open === undefined ? {} : { open }),
+  });
+
+export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps) {
+  const parsed = useMemo(() => readFaceFile(source), [source]);
+  const [view, setView] = useState<PreviewView>(startView);
+  const [used, setUsed] = useState(false);
+  const [stoppedWords, setStoppedWords] = useState<string | null>(null);
+  const [softProblem, setSoftProblem] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [open, setOpen] = useState<number | undefined>(undefined);
+  const [parts, setParts] = useState<readonly FacePart[]>([]);
+  const [seconds, setSeconds] = useState(0);
+  const [scale, setScale] = useState(1);
+  const [colours, setColours] = useState<FacePaint | null>(null);
+  const still = useMemo(prefersStill, []);
+  const stage = useRef<HTMLDivElement | null>(null);
+  const [settling, setSettling] = useState(true);
+
+  // The made-up world moves a little each second, unless the person asked for stillness.
+  useEffect(() => {
+    if (still || stoppedWords !== null) return;
+    const timer = window.setInterval(() => setSeconds(each => each + TICK_MS / 1_000), TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [still, stoppedWords]);
+
+  const world = useMemo(
+    () => previewWorld(view, seconds, paint.scheme === 'dark', still, open),
+    [view, seconds, paint.scheme, still, open],
+  );
+
+  // The app's colours, read where the stage stands, again whenever the scheme changes.
+  useLayoutEffect(() => {
+    if (stage.current !== null) setColours(facePaint(stage.current, paint.scheme));
+  }, [paint.scheme]);
+
+  // The stage is as big as a window of that kind, scaled down to the column it stands in.
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (element === null) return;
+    const fit = (): void => {
+      const room = element.parentElement?.clientWidth ?? STAGE[view].width;
+      setScale(room > 0 ? Math.min(1, room / STAGE[view].width) : 1);
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watcher = new ResizeObserver(fit);
+    if (element.parentElement !== null) watcher.observe(element.parentElement);
+    return () => watcher.disconnect();
+  }, [view]);
+
+  const onEnded = useCallback((why: FaceEnd, problem?: FaceProblem) => setStoppedWords(ended(why, problem)), []);
+  const onProblem = useCallback(
+    (problem: FaceProblem) =>
+      setSoftProblem(`${problem.words}${problem.line === undefined ? '' : ` (line ${problem.line})`}`),
+    [],
+  );
+  const onOpen = useCallback((id: number) => {
+    setOpen(id);
+    setNote(OPEN_NOTE);
+  }, []);
+  const onClose = useCallback(() => {
+    setOpen(undefined);
+    setNote(null);
+  }, []);
+  const onGo = useCallback((place: FacePlace) => setNote(PLACE_NOTE[place]), []);
+
+  const problem = !parsed.ok ? parsed.sentence : (stoppedWords ?? softProblem);
+  const playing = parsed.ok && stoppedWords === null;
+  const size = STAGE[view];
+
+  // A new size, a new view or new words start the wait again; the button is off until the preview has stood still.
+  useEffect(() => {
+    setSettling(true);
+    const timer = window.setTimeout(() => setSettling(false), SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [scale, view, source, problem, note]);
+
+  return (
+    <div className="fy-face-preview" data-fy-face-preview="true">
+      {parsed.ok && stoppedWords === null ? (
+        <>
+          <div className="fy-face-preview__views">
+            {(['phone', 'laptop'] as const).map(each => (
+              <button
+                aria-label={each === 'phone' ? 'Preview as a phone' : 'Preview as a laptop'}
+                aria-pressed={view === each}
+                className="fy-face-preview__view"
+                key={each}
+                onClick={() => {
+                  setParts([]);
+                  setOpen(undefined);
+                  setNote(null);
+                  setView(each);
+                }}
+                type="button"
+              >
+                {each === 'phone' ? 'Phone' : 'Laptop'}
+              </button>
+            ))}
+          </div>
+          <div
+            className="fy-face-preview__stage"
+            data-fy-face-preview-view={view}
+            style={{ height: size.height * scale, width: size.width * scale }}
+          >
+            <div
+              className="fy-face-preview__window"
+              ref={stage}
+              style={{ height: size.height, transform: `scale(${scale})`, width: size.width }}
+            >
+              {colours === null ? null : (
+                <FaceFrame
+                  file={parsed}
+                  key={`face:${view}:${source.length}`}
+                  onClose={onClose}
+                  onEnded={onEnded}
+                  onGo={onGo}
+                  onOpen={onOpen}
+                  onParts={setParts}
+                  onProblem={onProblem}
+                  paint={colours}
+                  shown
+                  title={`Preview of a face, with made-up ferrets: ${alt}`}
+                  world={world}
+                />
+              )}
+              {parts.map(part => (
+                <div
+                  className="fy-face-preview__hole"
+                  key={`${part.name}:${part.ferret}`}
+                  style={{ height: part.h, left: part.x, top: part.y, width: part.w }}
+                >
+                  {HOLE_LABEL[part.name]}
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      ) : stoppedWords !== null ? (
+        <div className="fy-face-preview__stage" style={{ height: size.height * scale, width: size.width * scale }} />
+      ) : null}
+      <div className="fy-face-preview__says" data-fy-face-preview-says="true">
+        {note === null || !playing ? null : (
+          <p className="fy-face-preview__note" role="status">
+            {note}
+          </p>
+        )}
+        {problem === null ? null : (
+          <p className="fy-face-preview__problem" role="alert">
+            {problem}
+          </p>
+        )}
+      </div>
+      <div className="fy-face-preview__line" data-fy-face-preview-line="true">
+        {used ? (
+          <>
+            <span className="fy-face-preview__used" role="status">
+              This look is in use.
+            </span>
+            <button
+              className="fy-face-preview__button"
+              onClick={() => {
+                actions?.undo?.();
+                setUsed(false);
+              }}
+              type="button"
+            >
+              Undo
+            </button>
+          </>
+        ) : (
+          <button
+            className="fy-face-preview__button fy-face-preview__button--primary"
+            disabled={settling || !parsed.ok || stoppedWords !== null || actions?.use === undefined}
+            onClick={() => {
+              actions?.use?.(source);
+              setUsed(true);
+            }}
+            type="button"
+          >
+            Use this look
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
