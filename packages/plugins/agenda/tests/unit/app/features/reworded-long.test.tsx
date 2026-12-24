@@ -335,9 +335,10 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     keep(`${day}/A9/form/1`, keepForm(FIELDS(), { colour: 'Red' }));
     const world = askWorld();
     world.daemon.asks.A9 = full(9, {
+      type: 'agenda',
       state: 'answered',
-      raiser: 'loops',
-      raiseKey: 'loops.watch:F12:' + 'a'.repeat(64),
+      raiser: 'mcp',
+      raiseKey: 'mcp.evening:2026-12-17',
     });
     world.daemon.agendas.A9 = longRound('answered', FIELDS(), SECTIONS(), 2);
     const table = tableOf(world);
@@ -469,7 +470,7 @@ describe('who answered', () => {
       ['host', 'You answered: Red'],
       ['device:abc', 'You answered: Red'],
       [undefined, 'You answered: Red'],
-      ['my0j2cn3-b3e63890', 'Answered for you: Red'],
+      ['f-1', 'Answered for you: Red'],
     ] as const) {
       const root = await open(answeredBy(by), 'answered');
       expect(line(root)).toBe(expected);
@@ -610,15 +611,62 @@ describe('Undo puts back ONLY what was removed, into the form as it stands then'
   });
 });
 
+describe('Undo of a long text, and the same words with a trailing new line', () => {
+  const treeFields: readonly FormField[] = [{ id: 'tree', type: 'text', label: 'The tree' }];
+  const oldEntry = (text: string, left: readonly { id: string; question: string; answer: string }[] = []): string =>
+    JSON.stringify({
+      form: keepForm(treeFields, {}, left),
+      sig: { tree: wordsOf(section('tree', 'Cut the tree down?', 'The old tree.')) },
+      titles: { tree: 'Cut the tree down?' },
+      wrote: { tree: { title: 'Cut the tree down?', text } },
+    });
+
+  it('a NEWER long text of the same question stands by the time of Undo: the old one goes to the left list, the newer one stays', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/item/1`, oldEntry('older words'));
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', state: 'open', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+    world.daemon.agendas.A9 = longRound('open', treeFields, [section('tree', 'Keep the tree?', 'The old tree.')]);
+    const table = tableOf(world);
+    mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+    await spin(20);
+    const root = mounted.container;
+    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('older words');
+    await click(root, '[data-item-wrote-remove]');
+    await typeInto(root.querySelector('[data-section="tree"] textarea') as HTMLTextAreaElement, 'newer words');
+    await spin();
+    // The question is reworded once more while his page is open: what he typed since moves to the long texts that left.
+    world.daemon.agendas.A9 = longRound('open', treeFields, [section('tree', 'Cut it later?', 'The old tree.')]);
+    await interact(() => world.changed());
+    await spin(20);
+    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('newer words');
+    await click(root, '[data-left-undo-button]');
+    await spin();
+    flushKept();
+    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('newer words');
+    expect(root.querySelector('[data-left-words]')?.textContent).toContain('Cut the tree down?');
+    expect(root.querySelector('[data-left-words]')?.textContent).toContain('older words');
+    expect(allStored()).toContain('newer words');
+    expect(allStored()).toContain('older words');
+  });
+
+  it('words that end in a new line are shown once, not as a long text AND as its trimmed copy', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/item/1`, oldEntry('Yes\n', [{ id: 'tree', question: 'Cut the tree down?', answer: 'Yes' }]));
+    const root = await open(longRound('open', treeFields, [section('tree', 'Keep the tree?', 'The old tree.')]));
+    expect(root.querySelectorAll('[data-item-wrote]')).toHaveLength(1);
+    expect(root.querySelector('[data-left-words]')).toBeNull();
+  });
+});
 describe('who answered: a lead ferret with a known name', () => {
   it('"Answered by <name>" when the list names the ferret', async () => {
     const round = longRound('answered', FIELDS(), SECTIONS());
     (round.agenda.rounds[0] as { reply?: unknown }).reply = {
       at: '2026-12-24T01:00:00.000Z',
-      by: 'my0j2cn3-b3e63890',
+      by: 'f-1',
       answer: { effect: 'answer', values: { colour: 'Red' } },
     };
-    const root = await open(round, 'answered', [{ id: 'my0j2cn3-b3e63890', name: 'maleigha' }]);
-    expect(root.querySelector('[data-item-given]')?.textContent).toBe('Answered by Maleigha: Red');
+    const root = await open(round, 'answered', [{ id: 'f-1', name: 'fern' }]);
+    expect(root.querySelector('[data-item-given]')?.textContent).toBe('Answered by Fern: Red');
   });
 });
