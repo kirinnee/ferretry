@@ -16,7 +16,7 @@ export const FACE_LOOK = `@layer fy {
   #face { overflow: auto; overscroll-behavior: contain }
   h1, h2, h3, h4 { margin: 0 0 .4em; line-height: 1.25 }
   p { margin: 0 0 .6em }
-  img, svg, canvas { max-width: 100% }
+  img, svg { max-width: 100% }
   button {
     appearance: none; min-height: 44px; min-width: 44px; padding: 8px 14px; font: inherit; color: var(--fg, inherit);
     background: var(--surface-2, transparent); border: 1px solid var(--border-strong, currentColor);
