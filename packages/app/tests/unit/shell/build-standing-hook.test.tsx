@@ -23,46 +23,57 @@ let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
-  for (const daemons of lists.splice(0)) daemons.remove('d1');
+  for (const daemons of lists.splice(0)) for (const id of ['d1', 'd2']) daemons.remove(id);
 });
 
-/** A runtime with ONE connected machine, id `d1`, built at `daemonBuild` against an app built at `appBuild`. */
-async function runtimeOf(appBuild: number, daemonBuild: number): Promise<ShellRuntime> {
-  const transport = new FakeTransport(request =>
-    request.path === '/v1/plugins'
-      ? json(inventoryOf(CORE))
-      : json({ protocol: 1, version: '5.0.0', build: daemonBuild }),
-  );
+/** A runtime with connected machines `d1` and `d2`, each built at its own stamp, against an app built at `appBuild`. */
+async function runtimeOf(appBuild: number, builds: Readonly<Record<string, number>>): Promise<ShellRuntime> {
+  const transportOf = (build: number) =>
+    new FakeTransport(request =>
+      request.path === '/v1/plugins' ? json(inventoryOf(CORE)) : json({ protocol: 1, version: '5.0.0', build }),
+    );
   const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
   lists.push(daemons);
-  daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+  for (const id of Object.keys(builds))
+    daemons.add({
+      daemon: id,
+      machine: `machine-${id}`,
+      deviceId: 'dev',
+      address: `http://127.0.0.1:4024${id.slice(1)}`,
+    });
   const runtime = new ShellRuntime({
     appVersion: '5.0.0',
     appBuild,
     surfaces: CORE,
     daemons,
-    connect: async () => transport,
+    connect: async paired => transportOf(builds[paired.daemon] ?? 0),
     openingGraceMs: 0,
   });
-  runtime.connection('d1');
+  for (const id of Object.keys(builds)) runtime.connection(id);
   await settle();
   return runtime;
 }
 
-/** What the hook answers when drawn for the place `d1` / "Durian". */
-async function standingDrawn(appBuild: number, daemonBuild: number): Promise<string> {
-  const runtime = await runtimeOf(appBuild, daemonBuild);
-  let seen = 'nothing';
-  const Probe = () => {
+/** What the hook answers in each place: `machine` is the owner's label, `daemon` the paired id the runtime is keyed by. */
+async function standingsDrawn(
+  appBuild: number,
+  builds: Readonly<Record<string, number>>,
+  places: readonly { readonly daemon: string; readonly machine: string }[],
+): Promise<string[]> {
+  const runtime = await runtimeOf(appBuild, builds);
+  const seen: string[] = places.map(() => 'nothing');
+  const Probe = ({ at }: { readonly at: number }) => {
     const standing = useAppBuildStanding();
-    seen = standing === undefined ? 'undefined' : standing.remedy;
+    seen[at] = standing === undefined ? 'undefined' : standing.remedy;
     return null;
   };
   view = await mount(
     <ShellContext.Provider value={{ runtime } as unknown as ShellModel}>
-      <WithViewPlace place={{ daemon: 'd1', machine: 'Durian' } as unknown as ViewPlace}>
-        <Probe />
-      </WithViewPlace>
+      {places.map((place, at) => (
+        <WithViewPlace key={place.daemon} place={place as unknown as ViewPlace}>
+          <Probe at={at} />
+        </WithViewPlace>
+      ))}
     </ShellContext.Provider>,
   );
   await settle();
@@ -71,9 +82,19 @@ async function standingDrawn(appBuild: number, daemonBuild: number): Promise<str
 
 describe('useAppBuildStanding reads the machine by its paired id, not by its label', () => {
   test('the same stamps on both sides: "same-build" (the label "Durian" is not an id)', async () => {
-    expect(await standingDrawn(100, 100)).toBe('same-build');
+    expect(await standingsDrawn(100, { d1: 100 }, [{ daemon: 'd1', machine: 'Durian' }])).toEqual(['same-build']);
   });
   test('an app newer than the machine: "update-daemon"', async () => {
-    expect(await standingDrawn(200, 100)).toBe('update-daemon');
+    expect(await standingsDrawn(200, { d1: 100 }, [{ daemon: 'd1', machine: 'Durian' }])).toEqual(['update-daemon']);
+  });
+  test('two machines with different builds each get their OWN answer, even when one label is the other machine id', async () => {
+    // d1 is built as the app is; d2 is built later. d2's label is the text "d1": a hook that reads the label answers d2's
+    // place with d1's standing, and d1's place (label "Durian") with nothing.
+    expect(
+      await standingsDrawn(100, { d1: 100, d2: 200 }, [
+        { daemon: 'd1', machine: 'Durian' },
+        { daemon: 'd2', machine: 'd1' },
+      ]),
+    ).toEqual(['same-build', 'reload-app']);
   });
 });
