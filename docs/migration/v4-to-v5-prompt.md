@@ -64,7 +64,7 @@ Older version 4 builds have no such guard: if you run one, update to 4.297.4 fir
 
 ## Replace 4 by 5 on this machine
 
-Only for **Homebrew** and a **Nix profile** (`nix profile install`), and only if your folder is the default `~/.ferretry`. Not for Home Manager, nix-darwin, NixOS, a unit file you wrote yourself, apt, dnf, the script, a mix of ways, or **anybody who set `FY_HOME`**: use another machine for now.
+Only for **Homebrew**, a **Nix profile** (`nix profile install`), the **install line** (`install.sh`) and a **deb or rpm package**, and only if your folder is the default `~/.ferretry`. Not for Home Manager, nix-darwin, NixOS, a unit file you wrote yourself, a mix of ways, or **anybody who set `FY_HOME`**: use another machine for now.
 To know: `echo "$FY_HOME"` prints nothing, and the `FY_HOME` line in the service's file is exactly your own `~/.ferretry`, written out in full (like `/home/you/.ferretry` or `/Users/you/.ferretry`). Another path, or no such file: use another machine. The file is `~/.config/systemd/user/fyd.service` on Linux (under `XDG_CONFIG_HOME` if you set it) and `~/Library/LaunchAgents/com.ferretry.fyd.plist` on macOS.
 Nothing on disk is lost: you move the version 4 folder aside. But 5.0 starts empty.
 
@@ -79,7 +79,7 @@ Ferrets and terminals run on after a daemon stop, so **restarting the computer**
    - Homebrew: `brew list --cask` shows `ferretry` or `ferretry@4`. Uninstall the one that is really installed, then `brew install --cask kirinnee/ferretry/ferretry@5`. They own the same program names, so both cannot be installed.
    - Nix profile (once 5.0 is on `main`): `nix profile list`, `nix profile remove <the ferretry element>`, `nix profile install github:kirinnee/ferretry`.
    - Install line: run the 5.0 install line of the Get started page again (it installs over the programs in `~/.local/bin`); it runs `fy daemon install` for you.
-   - Package (deb, rpm): in the order the package's refusal says: remove the 4 package, then install the 5 package.
+   - Package (deb, rpm): remove the 4 package, then install the 5 package you downloaded from the release (apt and dnf themselves offer only 4).
 
    Then `fy daemon which` must show a 5.x version.
 
@@ -106,6 +106,8 @@ The same steps in the same order:
 5. **Change the program.**
    - Homebrew: `brew uninstall --cask ferretry@5`, then `brew install --cask kirinnee/ferretry/ferretry@4`.
    - Nix profile: `nix profile remove <the ferretry element>`, then `nix profile install github:kirinnee/ferretry/v4.297.4`.
+   - Install line: `curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v4.297.4/install.sh | VERSION=v4.297.4 bash`.
+   - Package (deb, rpm): remove the 5 package, then install the 4.297.4 package from its [release page](https://github.com/kirinnee/ferretry/releases/tag/v4.297.4).
 
    `nix profile rollback` is right for exactly one case: one plain `nix profile upgrade` brought 5.0 and you moved no folder. After a remove and an install, one rollback lands on a profile with no Ferretry at all.
 
@@ -117,11 +119,13 @@ Anything you did in 5.0 stays in the folder you moved away. Version 4 never sees
 
 ## Not run by the author of this page
 
+Walked on test Linux machines: 5.0 refusing a version 4 folder from the install line and from the deb, the install line run again after the folder was moved, and the way back to 4 that `fy` prints for the deb. Not on a Mac, not the rpm.
+
 Read from the version 4 and 5 code and docs, never run:
 
 - `sudo apt-mark hold fy` and `sudo dnf versionlock add fy` (standard tools; the package name `fy` is from INSTALLATION.md).
 - `nix profile list`, `nix profile remove`, `nix profile install` and `nix profile rollback` on a real profile.
-- `fy daemon uninstall|install|status|which`, the computer restart and every `mv` step: the whole replace and the way back. (Read in both versions: `uninstall` takes the service away and may leave a daemon running that was started by hand, which is why the restart is needed; `install` installs the service and starts the daemon under it.)
+- `fy daemon uninstall|install|status|which`, the computer restart and every `mv` step for Homebrew and a Nix profile: the whole replace and the way back. (Read in both versions: `uninstall` takes the service away and may leave a daemon running that was started by hand, which is why the restart is needed; `install` installs the service and starts the daemon under it.)
 - The `brew uninstall` and `brew install --cask` lines for `ferretry`, `ferretry@4` and `ferretry@5`.
 
 Seen: the tag `v4.297.4` exists, and its `install.sh` answers HTTP 200.

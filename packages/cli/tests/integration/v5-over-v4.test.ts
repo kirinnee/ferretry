@@ -380,12 +380,12 @@ describe('from a real path, through the classifier, to the printed lines', () =>
     const { method, said } = await answerFrom('/opt/homebrew/Caskroom/ferretry@5/5.0.0/fy', 'darwin');
     should(method.kind).equal('homebrew');
     should(said).containEql('  brew uninstall --cask kirinnee/ferretry/ferretry@5');
-    should(said).containEql('  brew install --cask kirinnee/ferretry/ferretry@4');
+    should(said).containEql(' && brew install --cask kirinnee/ferretry/ferretry@4 && fy daemon restart');
   });
   it('should uninstall the plain ferretry cask for /opt/homebrew/Caskroom/ferretry/5.0.0/fy', async () => {
     const { method, said } = await answerFrom('/opt/homebrew/Caskroom/ferretry/5.0.0/fy', 'darwin');
     should(method.kind).equal('homebrew');
-    should(said).containEql('  brew uninstall --cask kirinnee/ferretry/ferretry\n');
+    should(said).containEql('  brew uninstall --cask kirinnee/ferretry/ferretry && brew install --cask');
   });
   it('should give the apt downgrade when dpkg owns /usr/bin/fy', async () => {
     const { method, said } = await answerFrom(
@@ -398,7 +398,9 @@ describe('from a real path, through the classifier, to the printed lines', () =>
       command => (command === 'dpkg' ? '/usr/bin/dpkg' : undefined),
     );
     should(method).deepEqual({ kind: 'system-package', manager: 'apt' });
-    should(said).containEql('sudo apt install --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb');
+    should(said).containEql(
+      'sudo apt install -y --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb',
+    );
   });
   it('should carry BIN_DIR for a plain binary that lives in another folder, and not for ~/.local/bin', async () => {
     const other = await answerFrom('/opt/tools/fy', 'linux');
