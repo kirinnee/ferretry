@@ -74,7 +74,7 @@ describe('Insights with ferrets running', () => {
           // the words
           const line = (await page.locator('[data-analytics-running]').textContent()) ?? '';
           // ONE sentence with ONE total: 6 running, 3 in the numbers, 3 not counted yet
-          expect(line).toContain('6 ferrets running: 3 are in the numbers below (striped), 3 not counted yet.');
+          expect(line).toContain('6 ferrets running: 3 in the numbers below, 3 not counted yet.');
           expect(line).not.toContain('join the numbers below');
           // the three notes are in ONE fold, closed at the start with the counts in its heading
           expect(await page.locator('[data-analytics-recount]').count()).toBe(0);

@@ -73,7 +73,7 @@ client; it is not built.
 Every read of the overview asks for the running ferrets too (`running=true`, see [insights-query.md](insights-query.md#running-ferrets)),
 so they are IN the numbers: the running part of each bar of "Over time" is drawn striped, "Still running" stands in the legend and
 in the readout of the bar (under Cost it tells apart a running ferret whose model has no price, "1 no price": its tokens are counted and it has no price now, from one not read yet, "1 not counted yet"), and nothing is told by colour alone (the lower-bound cap is dots, never stripes). The line on top is then
-ONE sentence with one total: "6 ferrets running: 3 are in the numbers below (striped), 3 not counted yet. At least ~$6.80 so far.",
+ONE sentence with one total: "6 ferrets running: 3 in the numbers below, 3 not counted yet. At least ~$6.80 so far." (short on purpose: see "No jumping" below),
 where "running", "not counted yet" (the ferrets read in part and the ones not read yet) and "just ended" are the daemon's `running`
 counts of its first answer (they ignore the question, so one machine's counts are taken once, never added across the page's many
 reads) and **"in the numbers" is counted from the rows on the page**: the running ferrets of the period shown that have a figure.
