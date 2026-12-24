@@ -78,6 +78,8 @@ Ferrets and terminals run on after a daemon stop, so **restarting the computer**
 6. **Change the program.**
    - Homebrew: `brew list --cask` shows `ferretry` or `ferretry@4`. Uninstall the one that is really installed, then `brew install --cask kirinnee/ferretry/ferretry@5`. They own the same program names, so both cannot be installed.
    - Nix profile (once 5.0 is on `main`): `nix profile list`, `nix profile remove <the ferretry element>`, `nix profile install github:kirinnee/ferretry`.
+   - Install line: run the 5.0 install line of the Get started page again (it installs over the programs in `~/.local/bin`); it runs `fy daemon install` for you.
+   - Package (deb, rpm): in the order the package's refusal says: remove the 4 package, then install the 5 package.
 
    Then `fy daemon which` must show a 5.x version.
 
@@ -91,7 +93,7 @@ Ferrets and terminals run on after a daemon stop, so **restarting the computer**
 > Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then `fy daemon install`, and Ferretry starts empty. Or point FY_HOME at another folder.
 > If it is a Ferretry 5 home whose home.json was lost, restore home.json from a backup.
 
-That is the order of "Replace 4 by 5 on this machine" above: `fy daemon uninstall`, restart the computer, move the folder (keep it, do not delete it), `fy daemon install`. A wrong jump loses no data. "Or point FY_HOME at another folder" is for a computer without a Ferretry 4 service; if Ferretry 4 runs as a service, follow the order.
+That is the order of "Replace 4 by 5 on this machine" above: `fy daemon uninstall`, restart the computer, move the folder (keep it, do not delete it), `fy daemon install`. A wrong jump loses no data. "Or point FY_HOME at another folder" is for a computer without a Ferretry 4 service; if Ferretry 4 runs as a service, follow the order. When the install line or Homebrew is what refuses, the last step reads "run it again" instead of `fy daemon install`: Ferretry 5 was not put in place, so `fy` is still version 4 and `fy daemon install` would start an empty version 4.
 
 ## The way back to 4
 
