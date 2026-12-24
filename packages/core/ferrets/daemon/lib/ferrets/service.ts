@@ -3439,7 +3439,7 @@ export class FerretsService
           runtime: pick.runtime,
           options: {
             ...rest,
-            model: options.model ?? pick.model,
+            model: pick.model,
             ...(options.effort === undefined && pick.effort === undefined
               ? {}
               : { effort: options.effort ?? pick.effort }),

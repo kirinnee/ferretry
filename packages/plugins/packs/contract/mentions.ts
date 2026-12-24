@@ -236,59 +236,112 @@ export function modelNamed(vocabulary: ModelVocabulary, name: string): PackFleet
 
 // ── What the prompt forbids ─────────────────────────────────────────────────────────────────────
 
-const NEGATION = /\b(?:never|not|no|don't|do not|avoid|without|except|instead of)\b/giu;
-/** Where a sentence part ends: a comma, `;`, `:`, a line end, or a full stop that is followed by a space (not the dot in `gpt-6.2-sol`). */
-const PART_END = /[,;:\n]|\.(?=\s|$)/u;
-/** What may stand between two names of one ban: `never X, Y or Z`. */
-const LIST_GAP = /^\s*(?:,\s*)?(?:(?:or|and)\s+)?$/iu;
-/** "any Astra model" after a negation: a FAMILY word, which forbids every model whose id or label holds it. */
-const FAMILY_BAN = /^\s*(?:any|all)\s+(?:of\s+the\s+)?([\p{L}\p{N}.-]+)\s+models?\b/iu;
-/** A name's own ban right after it: `X is not allowed`, `X: never`. */
-const OWN_BAN = /^\s*(?::\s*)?(?:(?:is|are)\s+)?(?:never|not|no)\b/iu;
+const NEGATION =
+  /\b(?:never|not|no|don't|dont|do not|avoid|without|except|instead of|stop using|forbidden|banned|prohibited)\b/giu;
+/** A word that gives permission again: what follows it is wanted, not banned (`never X, then Y`, `not X, use Y`). */
+const ALLOWS = /\b(?:then|but|instead|prefer|take|try|use)\b/iu;
+/** What a negation about an effort says nothing about a model: `never at max`, `not at high`. */
+const EFFORT_NEGATION = /^\s*(?:at\s+|on\s+|with\s+)?(?:max|xhigh|high|medium|low|minimal|effort|reasoning)\b/iu;
+/** What a negation about quota says nothing about a model: `if no model-a quota, model-b`. */
+const QUOTA_WORDS = /\b(?:quota|limits?|credits?|capacity|rate)\b/iu;
+/** "Astra models", "any Acme model" after a negation: a FAMILY word (a maker or a series), which forbids every model it is in. */
+const FAMILY_BAN =
+  /^\s*(?:(?:use|using)\s+)?(?:(?:any|all)\s+)?(?:of\s+the\s+)?(?:the\s+)?([\p{L}\p{N}.-]+)\s+models?\b/iu;
+const FAMILY_STOP = new Set(['use', 'any', 'all', 'the', 'these', 'those', 'other', 'more', 'of', 'a', 'an', 'model']);
+/** A name's own ban right after it: `X is not allowed`, `X: do not use`, `X (never)`, `X must not be used`, `X is forbidden`. */
+const OWN_BAN =
+  /^[\s:,(–—-]*(?:(?:is|are|must|should|may|can|will|shall)\s+)?(?:(?:never|not|no|do\s+not|don't)\b|(?:forbidden|banned|prohibited|excluded|off[- ]limits)\b)/iu;
+/** What may follow such a negation before the NEXT name, so that the negation belongs to that name (`A, never B`). */
+const INTRODUCES = /^\s*(?:(?:to|ever|use|using|be|used|run|allowed|at|all|anything|for|with)\b\s*)*$/iu;
+/** What may stand between two names that share one fate: `A, B and C`, `A/B`, `A & B`. */
+const JOINED = /^\s*(?:,|\/|&|and|or)?\s*(?:(?:,|\/|&|and|or)\s*)?$/iu;
+const LIST_MARKER = /^[ \t]*(?:[-*•]|\d+[.)])\s/u;
+
+/** Where each clause of the prompt ends: `;`, a full stop followed by a space (not the dot in `gpt-6.2-sol`), an empty line, or a line end that does not continue a list. */
+function clauseEnds(text: string): number[] {
+  const ends: number[] = [];
+  for (const match of text.matchAll(/;|\.(?=\s|$)|\n/gu)) {
+    const at = match.index ?? 0;
+    if (match[0] === '\n') {
+      const before = text.slice(0, at).trimEnd();
+      const line = text.slice(before.lastIndexOf('\n') + 1, at);
+      const next = text.slice(at + 1);
+      const empty = /^[ \t]*(?:\n|$)/u.test(next) || line.trim() === '';
+      const continues = /[:,]$/u.test(line.trimEnd()) || LIST_MARKER.test(next);
+      if (!empty && continues) continue;
+    }
+    ends.push(at);
+  }
+  return ends;
+}
 
 /**
- * The names the prompt tells a ferret NOT to use. A negation (never, not, no, don't, do not, avoid, without, except,
- * instead of) forbids the names that FOLLOW it, up to the next comma, `;`, `:`, full stop or line end; it goes on over a
- * comma or "or"/"and" only when it has already met a name and the next thing is again a name ("never X, Y or Z"). It
- * meets no name, it forbids nothing ("never at max", "if no quota there, X"). A name followed by its own ban ("X: never",
- * "X is not allowed") and a FAMILY word after a negation ("never any Astra model") forbid too. In doubt a name is
- * forbidden — that only makes the automatic choice smaller, and a model the owner ruled out for its cost must never be
- * started because it was "named".
+ * The names the prompt tells a ferret NOT to use. Read by CLAUSE (a clause ends at `;`, a full stop, or a line that does not
+ * lead into a list — never at a comma, colon or bracket): every name after a negation (never, not, no, don't, do not, avoid,
+ * without, except, instead of) is forbidden until a word that gives permission again (then, but, instead, prefer, take, try,
+ * use). A negation about an effort ("never at max") or about quota ("if no quota, X") says nothing about a model. A name with
+ * its own ban after it ("X: do not use", "X (never)", "X is forbidden") and a FAMILY word ("never Astra models", "never any
+ * Acme model": a series or the maker) forbid too. In doubt a name is forbidden: that only makes the automatic choice smaller,
+ * and a model the owner ruled out for its cost must never be started because it was "named".
  */
-function forbiddenKeys(text: string, segments: readonly MentionSegment[]): ReadonlySet<string> {
+function readBans(
+  rawText: string,
+  segments: readonly MentionSegment[],
+): { readonly keys: ReadonlySet<string>; readonly families: readonly string[] } {
+  const text = rawText.replaceAll('’', "'").replaceAll('‘', "'");
   const mentions = segments.filter(segment => segment.kind !== 'text' && segment.model !== undefined);
   const forbidden = new Set<string>();
+  const families = new Set<string>();
   const forbid = (segment: MentionSegment): void => {
     if (segment.model !== undefined) forbidden.add(modelKey(segment.model));
   };
+  const ends = clauseEnds(text);
+  const clauseEndAfter = (at: number): number => ends.find(end => end >= at) ?? text.length;
   for (const negation of text.matchAll(NEGATION)) {
-    const end = (negation.index ?? 0) + negation[0].length;
-    const family = FAMILY_BAN.exec(text.slice(end))?.[1]?.toLocaleLowerCase();
-    if (family !== undefined)
+    const start = negation.index ?? 0;
+    const end = start + negation[0].length;
+    const clauseEnd = clauseEndAfter(end);
+    const scope = text.slice(end, clauseEnd);
+    if (EFFORT_NEGATION.test(scope)) continue;
+    const toComma = scope.split(',')[0] ?? scope;
+    if (QUOTA_WORDS.test(toComma)) continue;
+    const family = FAMILY_BAN.exec(scope)?.[1]?.toLocaleLowerCase();
+    if (family !== undefined && !FAMILY_STOP.has(family)) families.add(family);
+    if (family !== undefined && !FAMILY_STOP.has(family))
       for (const mention of mentions)
         if (
           mention.model !== undefined &&
-          `${mention.model.id} ${mention.model.label}`.toLocaleLowerCase().includes(family)
+          `${mention.model.id} ${mention.model.label} ${mention.model.provider} ${mention.model.providerLabel}`
+            .toLocaleLowerCase()
+            .includes(family)
         )
           forbid(mention);
-    let from = end;
-    let met = false;
-    for (const mention of mentions.filter(segment => segment.start >= end)) {
-      const gap = text.slice(from, mention.start);
-      if (met ? !LIST_GAP.test(gap) : PART_END.test(gap)) break;
-      forbid(mention);
-      met = true;
-      from = mention.end;
-    }
+    // "never use X": the `use` right after the negation is part of it; a later one gives permission.
+    const lead = /^\s*(?:use|using|run)\b/iu.exec(scope)?.[0].length ?? 0;
+    const permission = ALLOWS.exec(scope.slice(lead));
+    const reach = permission === null ? clauseEnd : end + lead + permission.index;
+    for (const mention of mentions) if (mention.start >= end && mention.start < reach) forbid(mention);
   }
   for (const mention of mentions) {
-    const after = text.slice(mention.end);
-    const part = after.search(PART_END);
-    if (OWN_BAN.test(part === -1 ? after : after.slice(0, part))) forbid(mention);
-    // `X: never` — the colon ends the part, so the ban after it is read as its own.
-    else if (after.startsWith(':') && OWN_BAN.test(after.slice(1, 40))) forbid(mention);
+    const clauseEnd = clauseEndAfter(mention.end);
+    const next = mentions.find(other => other.start >= mention.end && other.start < clauseEnd);
+    const after = text.slice(mention.end, next?.start ?? clauseEnd);
+    const own = OWN_BAN.exec(after);
+    if (own === null) continue;
+    const bare = /never|not|no|do\s+not|don't/iu.test(own[0]);
+    // `A, never B`: the negation belongs to B, which the first pass already forbade.
+    if (bare && next !== undefined && INTRODUCES.test(after.slice(own[0].length))) continue;
+    forbid(mention);
+    // Names joined to it by a comma, "and", "or", "/" or "&" share its fate: "A and B should not be used" bans both.
+    let joined = mention;
+    for (const before of mentions.toReversed()) {
+      if (before.end > joined.start) continue;
+      if (!JOINED.test(text.slice(before.end, joined.start))) break;
+      forbid(before);
+      joined = before;
+    }
   }
-  return forbidden;
+  return { keys: forbidden, families: [...families] };
 }
 
 // ── The models a routing prompt names, in order ─────────────────────────────────────────────────
@@ -319,7 +372,7 @@ function effortAfter(text: string, end: number, model: PackFleetModel): string |
  */
 export function namedModels(text: string, vocabulary: ModelVocabulary): readonly NamedModel[] {
   const segments = modelMentions(text, vocabulary);
-  const forbidden = forbiddenKeys(text, segments);
+  const forbidden = readBans(text, segments).keys;
   return mentionedModels(segments)
     .flatMap(segment => {
       const model = segment.model;

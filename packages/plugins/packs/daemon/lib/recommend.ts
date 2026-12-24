@@ -226,7 +226,7 @@ export function availableModels(
   const named = new Map<string, { readonly position: number; readonly effort?: string; readonly forbidden?: true }>();
   for (const entry of namedModels(prompt, modelVocabulary(vocabulary))) {
     for (const key of [rowKey(entry.model.label), rowKey(entry.model.id)])
-      if (!named.has(key))
+      if (!named.has(key) || (entry.forbidden === true && named.get(key)?.forbidden !== true))
         named.set(key, {
           position: entry.position,
           ...(entry.effort === undefined ? {} : { effort: entry.effort }),

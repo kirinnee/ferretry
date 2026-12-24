@@ -159,7 +159,7 @@ describe('a start that asked Ferretry to choose', () => {
     expect(details?.notice).toContain('Chosen: Model X on rt-a.');
   });
 
-  test('the caller’s model, effort and harness reach the chooser, and the caller’s own model and effort are kept', async () => {
+  test('the caller’s model, effort and harness reach the chooser, and the effort stays the caller’s and the model is the chosen one’s id', async () => {
     const f = fixture(chooses('rt-a'));
     const started = await f.service.start(
       { ...request({ model: 'mine', effort: 'low' }), harness: 'claude-code' },
@@ -168,7 +168,8 @@ describe('a start that asked Ferretry to choose', () => {
     expect(started.ok).toBe(true);
     expect(f.asked).toEqual([{ by: 'owner', model: 'mine', harness: 'claude-code', effort: 'low' }]);
     if (started.ok)
-      expect(f.registry.detailsOf(started.value)?.options).toMatchObject({ model: 'mine', effort: 'low' });
+      // The caller's label narrowed the offers; what starts is the chosen model's own id.
+      expect(f.registry.detailsOf(started.value)?.options).toMatchObject({ model: 'model-x', effort: 'low' });
   });
 
   test('nobody to choose (no chooser bound) is a refusal in a sentence, nothing written, never the default runtime', async () => {
