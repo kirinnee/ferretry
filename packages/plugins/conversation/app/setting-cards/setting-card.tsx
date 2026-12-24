@@ -319,7 +319,7 @@ function Line({
   const warning = open ? here.binding?.warning?.(state.target) : undefined;
   return (
     <li className="fy-setting-line" data-setting-line={state.kind} data-setting-name={here.decl.name}>
-      <div className="fy-setting-row">
+      <div className="fy-setting-pair">
         <span className="fy-setting-words">
           {named ? <span id={nameId}>{here.decl.title}</span> : null}
           {settled && state.kind === 'offer' ? (
