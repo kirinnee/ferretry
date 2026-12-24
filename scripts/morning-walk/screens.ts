@@ -9513,6 +9513,153 @@ async function s93(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S94 NEVER-PRESSED, THE PASSKEY STEP-UP on a NORMAL build with the rig's virtual passkey (rows 22, 24, 65, 67): "Ask again for each change", the Confirm dialog Cancel / Use passkey, What devices may do ──
+async function s94(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S94',
+    'PRESSED (normal build, virtual passkey): the step-up dialog (Cancel, X, Use passkey), "Ask again for each change", What devices may do',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const p = w.desk;
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const content = (t: string): string => flat(t.split('Host checks Files').pop() ?? t);
+      const say = (label: string, text: string): void => {
+        const t = flat(text);
+        for (let i = 0; i < Math.min(Math.max(t.length, 1), 1200); i += 290)
+          api.seen(`${label}${i === 0 ? '' : ' (cont.)'}: ${t.slice(i, i + 290)}`);
+      };
+      const buttons = async (): Promise<string> =>
+        flat(
+          (
+            await p.page
+              .getByRole('button')
+              .allInnerTexts()
+              .catch(() => [])
+          )
+            .filter(x => x.trim() !== '')
+            .join(' | '),
+        );
+      if (rig.build !== 'normal') {
+        row('22/24/65/67', 'NOT PRESSED: this run is a preview build (no passkey); run with MW_BUILD=normal');
+        return;
+      }
+      await go(p, m, 'settings/access/security', 4500);
+      say('security page', content(await bodyText(p)));
+      api.seen(`security buttons: ${(await buttons()).slice(0, 400)}`);
+      api.picture(await rig.shot(p, 'S94-security-w1280'));
+      // turn "Ask again for each change" on
+      const askOn = p.page.locator('[role="radio"], button').filter({ hasText: /^On$/ }).first();
+      api.seen(`"On" controls found: ${String(await askOn.count())}`);
+      await askOn.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(3000);
+      say('after pressing On', content(await bodyText(p)).slice(-500));
+      // a change that needs the step-up: Warden save
+      await go(p, m, 'settings/warden/warden', 4500);
+      const move = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+      await move.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(800);
+      await p.page
+        .getByRole('button', { name: /save warden settings/i })
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+      await sleep(3000);
+      const dialog = p.page.getByRole('dialog').first();
+      const dText = flat(await dialog.innerText().catch(() => ''));
+      api.seen(`dialog after a Warden Save: ${dText.slice(0, 300) || 'NONE'}`);
+      api.seen(`buttons now: ${(await buttons()).slice(0, 300)}`);
+      api.picture(await rig.shot(p, 'S94-step-up-dialog-w1280'));
+      if (dText !== '') {
+        const cancel = dialog.getByRole('button', { name: /^cancel$/i }).first();
+        if ((await cancel.count()) > 0) {
+          await cancel.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(2000);
+          const wardenFile = (() => {
+            try {
+              return readFileSync(join(m.home, 'config', 'warden.yaml'), 'utf8');
+            } catch {
+              return '(no file)';
+            }
+          })();
+          row(
+            '24a',
+            `step-up dialog: pressed Cancel: dialog ${(await p.page.getByRole('dialog').count()) > 0 ? 'STILL open' : 'closed'}; warden.yaml: ${flat(wardenFile).slice(0, 120)}`,
+          );
+        }
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3000);
+        const x = p.page
+          .getByRole('dialog')
+          .first()
+          .getByRole('button', { name: /close|dismiss|×/i })
+          .first();
+        if ((await x.count()) > 0) {
+          await x.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(1500);
+          row(
+            '65x',
+            `step-up dialog: pressed the close X: dialog ${(await p.page.getByRole('dialog').count()) > 0 ? 'STILL open' : 'closed'}`,
+          );
+        } else row('65x', 'NOT PRESSED: no close X in the dialog');
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3000);
+        const use = p.page
+          .getByRole('dialog')
+          .first()
+          .getByRole('button', { name: /passkey|confirm|continue/i })
+          .first();
+        if ((await use.count()) > 0) {
+          const lab = flat(await use.innerText().catch(() => '?'));
+          await use.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(6000);
+          const wardenFile = (() => {
+            try {
+              return readFileSync(join(m.home, 'config', 'warden.yaml'), 'utf8');
+            } catch {
+              return '(no file)';
+            }
+          })();
+          row(
+            '65',
+            `step-up dialog: pressed "${lab}" (virtual passkey): dialog ${(await p.page.getByRole('dialog').count()) > 0 ? 'STILL open' : 'closed'}; warden.yaml: ${flat(wardenFile).slice(0, 140)}`,
+          );
+          api.picture(await rig.shot(p, 'S94-after-passkey-w1280'));
+        } else row('65', 'NOT PRESSED: no passkey/confirm button in the dialog');
+      } else row('65', 'NOT SEEN: no dialog came up after a Warden Save with "Ask again for each change" on');
+      // 22: What devices may do
+      await go(p, m, 'settings/access/grants', 4500);
+      say('grants page', content(await bodyText(p)));
+      api.seen(`grants buttons: ${(await buttons()).slice(0, 400)}`);
+      api.picture(await rig.shot(p, 'S94-grants-w1280'));
+      const confirm = p.page.getByRole('button', { name: /confirm with passkey/i }).first();
+      if ((await confirm.count()) > 0) {
+        await confirm.click({ timeout: 4000 }).catch(() => undefined);
+        await sleep(5000);
+        row('22', `pressed "Confirm with passkey…": ${content(await bodyText(p)).slice(-260)}`);
+      } else row('22', 'NOT PRESSED: no "Confirm with passkey…" button (already unlocked?)');
+      const sw = p.page.getByRole('switch').first();
+      if ((await sw.count()) > 0) {
+        const was = await sw.isChecked().catch(() => undefined);
+        await sw.click({ timeout: 4000 }).catch(() => undefined);
+        await sleep(4000);
+        row(
+          '22b',
+          `pressed the first grant switch (was ${String(was)}): now ${String(await sw.isChecked().catch(() => '?'))}; dialogs open: ${String(await p.page.getByRole('dialog').count())}`,
+        );
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -9573,6 +9720,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S91')) await s91(rig, w);
     if (only?.includes('S92')) await s92(rig, w);
     if (only?.includes('S93')) await s93(rig, w);
+    if (only?.includes('S94')) await s94(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -9634,6 +9782,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S91')) await s91(rig, w);
     if (only?.includes('S92')) await s92(rig, w);
     if (only?.includes('S93')) await s93(rig, w);
+    if (only?.includes('S94')) await s94(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
