@@ -742,7 +742,7 @@ admin token. In order:
   the provider still reads its key itself and is authenticated. It is `set`, not `exclude`, on purpose: a `-c` list REPLACES a list
   we cannot see (a project's own `config.toml`), while a dotted `set` key joins the table and drops nothing of the person's. A login
   with no key of its own, and every other ferret, launches with the same argv byte for byte. Snapshot files an earlier launch left
-  are removed: the ferret's own folder at its next launch, and once at the daemon's start those of every STOPPED ferret (never a
+  are removed: the ferret's own folder at EVERY launch (a ferret moved from a key login to a sign-in keeps no old file), and once at the daemon's start those of every STOPPED ferret (never a
   running one, whose Codex reads them; Codex writes a new one at the next start). Nothing takes the folder along: purge never
   touches the harness's home (`modules/purge.ts` header), a Codex conversation travels as its rollout file only
   (`adapters/relocation.ts`, `sessions/…/rollout-*.jsonl`), and the history pool is its own tree outside `agent-homes`
@@ -750,7 +750,14 @@ admin token. In order:
   `GITHUB_TOKEN`) is NOT emptied, because that would break the person's work: Codex writes it into the same snapshot file, as plain
   Codex does; the clean-up of old files covers those files too, new ones hold it again. (2) What the person's own `.zshrc` or shell
   files export reaches the snapshot as in plain Codex. (3) A `set` of the same name in a layer Codex applies after our flag (none
-  known; a project's `.codex/config.toml` was not measured) is not ours to undo.
+  known; a project's `.codex/config.toml` was not measured) is not ours to undo. (4) The program itself must hold the key to reach its
+  provider, so a ferret on this login can still read it from Codex's own process (`/proc/<pid>/environ`, same user): this stops COPIES IN
+  FILES, not that. (5) A login whose file waits for a yes or is broken is published as a WITHHELD template (no variable names), so no
+  keep-out flag is made for it while its launcher still carries the key; the template's own fix is Logins' (the version in effect decides),
+  and the clean-up of old files covers it meanwhile. (6) The start-up sweep asks "stopped" twice, right before the removal, but a start
+  can still land in the milliseconds between; a ferret whose snapshot is removed under a running Codex is answered with a new one (the
+  measurement is below). (7) After the update a RUNNING keyed ferret is not restarted by itself: its launch record reads "a restart
+  applies the change" (`launchSettings` drifts on the settings section) until it is restarted.
 - **The yaml log switches are cleared, and the daemon's workers are told so.** The `yaml` library prints every token it
   parses when `LOG_TOKENS` or `LOG_STREAM` is set, and a config text can hold a credential, so `fy`, `fyd` and the
   converter delete both first. That deletion does not reach a `new Worker(url)` given no options object or a

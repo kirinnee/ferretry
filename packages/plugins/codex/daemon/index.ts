@@ -29,6 +29,7 @@ import {
 } from '../contract/index.ts';
 import { codexHarness } from './adapters/codex-harness.ts';
 import { SNAPSHOT_FOLDER } from './lib/provider-flags.ts';
+import { removeSnapshotFolder } from './lib/snapshot-folder.ts';
 import { sweepStoppedSnapshots } from './lib/snapshot-sweep.ts';
 import { CodexAppServerLink } from './adapters/app-server-link.ts';
 import { CodexProtocolConnections } from './adapters/protocol-threads.ts';
@@ -219,14 +220,20 @@ export default implementDaemon(manifest, {
         if (!base.ok) return;
         const result = await sweepStoppedSnapshots({
           homes: async () => await homes.list(base.value),
+          has: async ferret => {
+            try {
+              const own = kernel.roots.root('agent-homes', { ferret: ferret as FerretId, subfolder: ferret });
+              const at = own.resolve(SNAPSHOT_FOLDER);
+              return at.ok && (await own.lstat(at.value)) !== undefined;
+            } catch {
+              return false;
+            }
+          },
           stopped: async ferret => (await ctx.uses.ferrets.current()?.get(ferret as FerretId))?.state === 'stopped',
           clear: async ferret => {
             try {
               const own = kernel.roots.root('agent-homes', { ferret: ferret as FerretId, subfolder: ferret });
-              const at = own.resolve(SNAPSHOT_FOLDER);
-              if (!at.ok || (await own.lstat(at.value)) === undefined) return false;
-              await own.remove(at.value);
-              return true;
+              return await removeSnapshotFolder(own);
             } catch {
               return false;
             }

@@ -29,6 +29,11 @@ export function launchSettingsCases(): void {
   const HOME = '/state/codex/agent-homes/f1' as FencedPath;
   const FOLDER = '/work/project-w2c' as FencedPath;
 
+  /** The folders the fake home holds, and what a launch removed from it (the old shell snapshots). */
+  const held = new Map<string, 'directory' | 'symlink'>();
+  const removed: string[] = [];
+  const unlinked: string[] = [];
+
   const roots = (): KernelPorts['roots'] => {
     const handle = {
       name: 'agent-homes',
@@ -37,6 +42,15 @@ export function launchSettingsCases(): void {
       list: async () => [],
       entries: async () => [],
       stat: async () => undefined,
+      lstat: async (path: string) => (held.has(path) ? { kind: held.get(path) } : undefined),
+      remove: async (path: string) => {
+        removed.push(path);
+        held.delete(path);
+      },
+      unlink: async (path: string) => {
+        unlinked.push(path);
+        held.delete(path);
+      },
       writeText: async () => undefined,
       ensurePrivateDirectory: async () => undefined,
     } as unknown as RootHandle;
@@ -332,7 +346,75 @@ export function launchSettingsCases(): void {
         await withheld.harness.start(withheld.keyed, withheld.capturing, {} as never);
         expect(failing.commands[0]).toEqual(baseline.commands[0] as readonly string[]);
         expect(withheld.commands[0]).toEqual(baseline.commands[0] as readonly string[]);
+        // WHAT HAPPENS TODAY for a login whose file waits for a yes or is broken: Logins publishes a WITHHELD template (no variable names a
+        // key), so no keep-out flag is made while the launcher still carries the key. Said under "Left" in docs/secrets.md.
+        expect(withheld.commands[0]?.some(word => word.includes('shell_environment_policy'))).toBe(false);
         expect(baseline.commands[0]?.some(word => word.includes('model_provider'))).toBe(false);
+      });
+
+      test('a start AND a resume of a keyed login keep the key out: one set flag, LAST in the argv, after the profile’s flags; the key value is never in it', async () => {
+        const { harness, commands, capturing, keyed } = await run(
+          codexLoginProvider(template()),
+          new Map([['guard', { settings: {}, flags: ['--search', '-c', 'shell_environment_policy.set.PATH="/x"'] }]]),
+        );
+        await harness.start(keyed, capturing, {} as never);
+        await harness.resume(keyed, capturing, {} as never, 'conv-1');
+        for (const command of commands) {
+          expect(command.slice(-2)).toEqual(['-c', 'shell_environment_policy.set.PROVIDER_API_KEY=""']);
+          expect(command.join(' ')).not.toContain('DEEP_KEY');
+        }
+      });
+
+      test('the profile’s own provider still gets the keep-out flag: its own settings do not carry the login’s key out of the snapshot', async () => {
+        const own = await run(
+          codexLoginProvider(template()),
+          new Map([['mine', { settings: { model_provider: 'mine' } }]]),
+        );
+        await own.harness.start(own.keyed, own.capturing, {} as never);
+        expect(own.commands[0]?.slice(-2)).toEqual(['-c', 'shell_environment_policy.set.PROVIDER_API_KEY=""']);
+      });
+
+      test('the old shell snapshots go at EVERY launch: a keyed login, a plain one, and a ferret moved to a sign-in; nothing is asked when there are none', async () => {
+        const folder = `${HOME}/shell_snapshots`;
+        for (const provider of [codexLoginProvider(template()), undefined] as const) {
+          held.clear();
+          removed.length = 0;
+          held.set(folder, 'directory');
+          const fresh = await run(provider);
+          await fresh.harness.start(fresh.keyed, fresh.capturing, {} as never);
+          await fresh.harness.resume(fresh.keyed, fresh.capturing, {} as never, 'conv-1');
+          expect(removed).toEqual([folder]);
+        }
+        // A LINK at that name goes ALONE: unlink never follows it, so what it points at stays (and an outside target is still removable).
+        held.clear();
+        removed.length = 0;
+        held.set(folder, 'symlink');
+        const linked = await run(codexLoginProvider(template()));
+        await linked.harness.start(linked.keyed, linked.capturing, {} as never);
+        expect(unlinked).toEqual([folder]);
+        expect(removed).toEqual([]);
+        removed.length = 0;
+        unlinked.length = 0;
+        const none = await run(undefined);
+        await none.harness.start(none.keyed, none.capturing, {} as never);
+        expect(removed).toEqual([]);
+        expect(unlinked).toEqual([]);
+      });
+
+      test('after the update a RUNNING keyed ferret is not restarted by itself: it reads as "a restart applies the change", and nothing is launched', async () => {
+        // The record an OLDER build wrote: the provider's flags, no keep-out flag.
+        const real = codexLoginProvider(template());
+        if (real?.kind !== 'provider') throw new Error('the test login must build');
+        const older = await run({ ...real, keyVariables: [] }, new Map(), { runtime: 'rt' } as never);
+        await older.harness.start(older.keyed, older.capturing, {} as never);
+        expect(await older.harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+        const launches = older.commands.length;
+        // The same record read by THIS build: the settings section drifts. Reading starts, stops and resumes nothing.
+        const newer = over({ value: 'auto' }, older.port, new Map(), new Map(), undefined, {
+          loginProvider: async () => real,
+        });
+        expect(await newer.launchSettings?.(FERRET)).toEqual({ kind: 'drifted', sections: ['settings'] });
+        expect(older.commands).toHaveLength(launches);
       });
 
       test('the login is read ONCE per launch: the argv and the record are made from the same answer', async () => {

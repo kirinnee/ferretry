@@ -14,6 +14,8 @@ export interface SnapshotSweepPorts {
   readonly homes: () => Promise<readonly string[]>;
   /** Whether the ferret of that name is KNOWN and stopped. A name that is no ferret, a failed look or a running ferret is `false`. */
   readonly stopped: (ferret: string) => Promise<boolean>;
+  /** Whether that ferret has a `shell_snapshots` to remove (a look; nothing is changed). */
+  readonly has: (ferret: string) => Promise<boolean>;
   /** Removes that ferret's `shell_snapshots`; `true` when there was one and it is gone. A failure is `false` (said by the port, never a value). */
   readonly clear: (ferret: string) => Promise<boolean>;
 }
@@ -29,6 +31,11 @@ export async function sweepStoppedSnapshots(ports: SnapshotSweepPorts): Promise<
   let cleared = 0;
   for (const ferret of await ports.homes()) {
     looked += 1;
+    if (!(await ports.stopped(ferret))) continue;
+    if (!(await ports.has(ferret))) continue;
+    // ASKED AGAIN right before the removal: a start can land between the first look and here (there is no launch lock within reach of
+    // this plugin), and a ferret that is no longer stopped keeps its folder; its own launch clears it. Codex of a start that lands after
+    // this second look would find no snapshot, which Codex answers with a new one (measured, docs/secrets.md).
     if (!(await ports.stopped(ferret))) continue;
     if (await ports.clear(ferret)) cleared += 1;
   }
