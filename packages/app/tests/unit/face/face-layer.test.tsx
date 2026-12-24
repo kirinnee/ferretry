@@ -63,9 +63,11 @@ function FrameDouble(props: FaceFrameProps) {
 }
 
 const feedSays = { realAsk: false };
+let feedNow: unknown;
 const feedPanel = ({ feed }: PanelProps & { readonly feed?: unknown }) => {
   useEffect(() => {
     if (!isFaceFeed(feed)) return;
+    feedNow = feed;
     feed.ferrets(FERRETS);
     feed.needsYou(2);
     feed.realAsk(feedSays.realAsk);
@@ -687,13 +689,52 @@ describe('something real asks', () => {
     await interact(() => sheet.remove());
   });
 
-  test('a plugin that says something real waits hides it too (the feed)', async () => {
+  test('ten open things elsewhere (the Asks of the computer, another ferret that needs you) do not hide the look', async () => {
     lookStore.choose(FACE);
     feedSays.realAsk = true;
     const page = await open();
-    await pass(300);
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    expect(layer(page)?.hasAttribute('data-asking')).toBe(false);
+    expect(frame().shown).toBe(true);
+    expect(document.querySelector('[data-fy-face-hidden]')).toBeNull();
+  });
+
+  test('the chat open in the look asks: the look goes with one line; answered, it comes back', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(FOLLOW);
     expect(layer(page)?.hasAttribute('data-asking')).toBe(true);
     expect(frame().shown).toBe(false);
+    expect(document.querySelector('[data-fy-face-hidden]')?.textContent).toBe(
+      'Your look is hidden while second asks you something. Answer it and it comes back.',
+    );
+    // Answered: that ferret is working again.
+    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await pass(200);
+    expect(frame().shown).toBe(true);
+    expect(document.querySelector('[data-fy-face-hidden]')).toBeNull();
+    // The wait holds when it comes back.
+    expect(cover()?.getAttribute('data-scope')).toBe('window');
+  });
+
+  test('a window of the app that asks hides it with the line naming Ferretry', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    await interact(() => document.body.appendChild(sheet));
+    await pass(200);
+    expect(document.querySelector('[data-fy-face-hidden]')?.textContent).toBe(
+      'Your look is hidden while Ferretry asks you something. Answer it and it comes back.',
+    );
+    await interact(() => sheet.remove());
+    await pass(200);
+    expect(document.querySelector('[data-fy-face-hidden]')).toBeNull();
   });
 });
 

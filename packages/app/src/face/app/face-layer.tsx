@@ -271,7 +271,13 @@ function FaceStage({
   // An app opened at an address that is not a home page (a notification, a share link) shows that page: the face does not lie over it.
   const [away, setAway] = useState(() => awayAtStart && !OPENS_IN_FACE.has(router.route.kind));
   const [modal, setModal] = useState(false);
-  const asking = modal || snapshot.realAsk;
+  const [shown, setShown] = useState<ChatShown>(undefined);
+  // The look is hidden ONLY (1) while a window of the app asks on this device (approval, sign-in, passkey, a held change), or (2) while the
+  // chat open in the look has an open ask. Agenda items and asks of other ferrets never hide it: they count in the corner button.
+  const chatAsks =
+    shown !== undefined && snapshot.ferrets.some(ferret => ferret.key === shown.key && ferret.state === 'needs-you');
+  const asking = modal || chatAsks;
+  const hiddenBy = modal ? 'Ferretry' : shown === undefined ? '' : nameOf(snapshot.ferrets, shown, maker);
   // Settings are always in the Normal look; and a step the person took in the app below (a link, a notification, Find) is a step away from the face.
   const onSettings = router.route.kind === 'device-settings' || router.route.kind === 'daemon-settings';
   const firstEntry = useRef(router.entryKey);
@@ -299,7 +305,6 @@ function FaceStage({
   // What is in the hole, and what the box does while a person types.
   const [parts, setParts] = useState<readonly FacePart[]>([]);
   const typing = useRef(false);
-  const [shown, setShown] = useState<ChatShown>(undefined);
   // Back on a chat the face still has a hole for: that FERRET stays away until the face has no hole for it any more or opens it again.
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   // The computer in front changed: the ferret the face opened and the one Back put away belonged to the computer before.
@@ -530,6 +535,7 @@ function FaceStage({
           <PanelSlot key={daemon} daemon={daemon} slot="face.feed" props={{ feed: hub }} />
         </div>
       )}
+      {asking && !away && !onSettings ? <HiddenLine by={hiddenBy} /> : null}
       <div className="fy-face__stage" data-shown={visible ? '' : undefined}>
         {world === undefined ? null : (
           <FaceFrame
@@ -603,6 +609,16 @@ function DeadCover({ scope, onPress }: { readonly scope: 'stage' | 'window'; rea
   }, [scope, onPress]);
   const cover = <div ref={box} className="fy-face__cover" data-scope={scope} data-fy-face-cover="" />;
   return scope === 'window' ? createPortal(cover, document.body) : cover;
+}
+
+/** The one line of ours while the look is hidden for a real ask: in the document body, left of the corner, above every cover. */
+function HiddenLine({ by }: { readonly by: string }) {
+  return createPortal(
+    <p className="fy-face__hidden-line" role="status" data-fy-face-hidden="">
+      {`Your look is hidden while ${by === '' ? 'something' : by} asks you something. Answer it and it comes back.`}
+    </p>,
+    document.body,
+  );
 }
 
 /** OUR line over the real chat: the ferret's real name from the feed, one clean line. It is ours and outside the frame; it never reaches the world. */

@@ -225,3 +225,24 @@
   background: var(--bg);
   color: var(--fg);
 }
+
+/* The one line while the look is hidden for a real ask: left of the corner button, never over a press (no pointer events). */
+.fy-face__hidden-line {
+  position: fixed;
+  z-index: 2147483001;
+  top: calc(var(--inset-top, 0px) + 8px);
+  left: 8px;
+  right: 72px;
+  min-height: 44px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--pad-control-x, 12px);
+  border-radius: var(--radius-control, 12px);
+  background: var(--surface-raised, #fff);
+  color: var(--text-default, #111);
+  border: 1px solid var(--border-subtle, #ccc);
+  font-size: 13px;
+  line-height: 1.3;
+  pointer-events: none;
+}
