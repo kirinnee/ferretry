@@ -302,6 +302,33 @@ describe('removing a login a runtime still uses', () => {
     expect(view.calls.filter(call => call.route === 'GET /v1/logins').length).toBeGreaterThan(reads);
   });
 
+  it('the passkey window closed without a proof: the step stays, says it was not confirmed, the button works again, nothing says removed', async () => {
+    let asked = 0;
+    const view = await open({
+      data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
+      routes: {
+        [APPLY]: () => {
+          asked += 1;
+          throw Object.assign(new Error('No.'), {
+            status: 403,
+            code: 'grant_step_up_required',
+            message: 'Waiting for your confirmation. Try again and confirm with your passkey.',
+          });
+        },
+      },
+    });
+    await chooseStarting(box(view.view, 'claude-work'), 'Move to');
+    await click(view.view.container, '[data-login-remove-check]');
+    await click(view.view.container, '[data-change-submit]');
+    expect(view.events).toEqual([]);
+    expect(view.view.container.querySelector('[data-change-refusal]')).not.toBeNull();
+    expect(view.view.container.querySelector('[data-change-submit]')).not.toBeNull();
+    expect(view.view.container.querySelector('[data-change-submit]')?.hasAttribute('disabled')).toBe(false);
+    expect(said(view.view)).not.toContain('The login is gone');
+    await click(view.view.container, '[data-change-submit]');
+    expect(asked).toBe(2);
+  });
+
   it('held after the runtimes were changed: says they moved, that the login waits, and is not "removed"', async () => {
     const holder: { view?: Awaited<ReturnType<typeof open>> } = {};
     const view = await open({
