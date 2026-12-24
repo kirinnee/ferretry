@@ -1,5 +1,6 @@
 import {
   DEFAULT_TUNNEL_SETTINGS,
+  type TunnelAdoption,
   type TunnelChallengeBook,
   type TunnelRow,
   type TunnelRowPage,
@@ -50,8 +51,11 @@ export class MemoryTunnelStore implements TunnelStore {
     return page(this.deleting, after, limit, this.damaged.deleting);
   }
 
+  /** What the next calls of `adoptOldDeletingRows` answer, in order; nothing queued means nothing waits. */
+  readonly adoptions: TunnelAdoption[] = [];
+
   async adoptOldDeletingRows() {
-    return { adopted: 0, left: 0, more: false };
+    return this.adoptions.shift() ?? { adopted: 0, left: 0, more: false };
   }
 
   async countOnAccount(accountId: string, limit: number) {
