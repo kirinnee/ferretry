@@ -403,7 +403,7 @@ describe('DaemonUpdater — artifact binding', () => {
       should(h.host.trail.some(step => step === 'restart' || step.startsWith('install:'))).be.false();
       should(h.report().message).containEql(
         kind === 'homebrew'
-          ? 'brew uninstall --cask ferretry, then install 5.0.9 again from https://github.com/kirinnee/ferretry/releases/tag/v5.0.9 and run fy daemon restart'
+          ? 'brew uninstall --cask ferretry && brew install --cask kirinnee/ferretry/ferretry@5 && fy daemon restart'
           : 'nix profile rollback',
       );
     });
@@ -434,7 +434,8 @@ describe('DaemonUpdater — major versions', () => {
   for (const kind of ['homebrew', 'nix-profile', 'nix-shell']) {
     // Only v4 has a pinned cask, so a v5 Homebrew install is told no way to stay; nix can pin any release.
     const stay = (message: string, nix: string) => {
-      if (kind === 'homebrew') should(message).not.containEql('brew install --cask');
+      // 5.x has a pinned cask of its own, so the way back names it (while 5.x is held the plain cask is version 4).
+      if (kind === 'homebrew') should(message).containEql('brew install --cask kirinnee/ferretry/ferretry@5');
       else should(message).containEql(nix);
     };
 
