@@ -300,19 +300,17 @@ export function wardenNotes(written: unknown): readonly string[] {
       | undefined
   )?.autoMove;
   const when = moving?.when;
-  // ONE warning per file: the sentences below share it. `waitMinutes` has no reader and `forceStopBackground` stops nothing (the wiring's
-  // `stopsJobs` is false), so the Warden never stops a ferret's background jobs and does not move the ferret while they are running.
+  // ONE warning per file: the sentences below share it. `waitMinutes` is in effect (a move the Warden makes by itself waits that long for
+  // the jobs to end); `forceStopBackground` stops nothing (the wiring's `stopsJobs` is false), so the Warden never stops a ferret's background
+  // jobs and does not move the ferret while they are still running after the wait.
   const jobKeys = [
-    ...(moving?.waitMinutes !== undefined && moving.waitMinutes !== DEFAULT_WARDEN_AUTO_MOVE.waitMinutes
-      ? ['how long the Warden waits for background jobs (autoMove.waitMinutes)']
-      : []),
     ...(moving?.forceStopBackground === true ? ['stopping background jobs (autoMove.forceStopBackground)'] : []),
   ];
   const parts = [
     ...(jobKeys.length === 0
       ? []
       : [
-          `Not in effect yet, so a change does nothing: ${jobKeys.join('; ')}. The Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running.`,
+          `Not in effect yet, so a change does nothing: ${jobKeys.join('; ')}. The Warden waits autoMove.waitMinutes for a ferret’s background jobs to end by itself, but does not stop them, and does not move a ferret while background jobs that block the move are still running after the wait.`,
         ]),
     ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
       ? [

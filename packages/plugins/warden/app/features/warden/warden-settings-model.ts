@@ -88,7 +88,7 @@ const autoMoveErrors = (config: WardenConfig): WardenFormErrors => {
   if (!moving.enabled) return {};
   const { moveWaitMinutes, movesPerHour, minHeadroomPercent } = WARDEN_FORM_LIMITS;
   return {
-    ...(moving.forceStopBackground || wholeInRange(moving.waitMinutes, moveWaitMinutes)
+    ...(wholeInRange(moving.waitMinutes, moveWaitMinutes)
       ? {}
       : { moveWaitMinutes: `${moveWaitMinutes.min} to ${moveWaitMinutes.max} minutes.` }),
     ...(wholeInRange(moving.maxMovesPerHour, movesPerHour)
@@ -130,9 +130,9 @@ export const autoMoveSummary = (config: WardenConfig): string => {
     errors.movesPerHour === undefined
       ? `at most ${moving.maxMovesPerHour === 1 ? 'once' : `${moving.maxMovesPerHour} times`} an hour`
       : '(fix) times an hour';
-  // The forced stop is not built (a declared GAP): both settings read the same, so the summary never promises it.
-  const jobs =
-    'Its background jobs are not stopped by the Warden yet: it names them and does not move the ferret while background jobs that block the move are running.';
+  // The forced stop is not built (a declared GAP): the summary never promises it. The wait is real, for a move the Warden makes by itself.
+  const waits = errors.moveWaitMinutes === undefined ? `${moving.waitMinutes} minutes` : '(fix) minutes';
+  const jobs = `Its background jobs are not stopped by the Warden yet: it waits ${waits} for them to end by itself, then names them and does not move the ferret while background jobs that block the move are running.`;
   return ` When ${when}, a ferret is moved to ${where} — same chat, same task — ${often}. ${jobs}`;
 };
 
