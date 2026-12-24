@@ -84,8 +84,11 @@ nfpms:
     # Debian nor Fedora ships it in the default repositories (Cloudflare publishes its own), so it is a
     # weak dependency here: installed when a configured repository has it, never a reason the install
     # fails. Without it the tunnel carrier is off and `fyd --check` names the remedy.
+    # tmux (every Claude Code and Codex ferret runs in it) and git are in the default repositories, so apt and dnf install them along.
     recommends:
       - cloudflared
+      - tmux
+      - git
     bindir: /usr/bin
     # A 5.x package must not replace a Ferretry 4 (the deb says `upgrade 4.x`, the rpm can ask which version is installed):
     # package-preinstall.sh refuses with the sentence BEFORE anything is unpacked. Version 4 stays whole.
@@ -133,8 +136,10 @@ homebrew_casks:
     # The daemon's hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). It is a
     # DEPENDENCY, never a download: Homebrew installs it beside the daemon, and Ferretry never fetches
     # a binary itself. Without it the tunnel carrier is off and `fyd --check` says so.
+    # tmux runs every Claude Code and Codex ferret. Seen on a new Mac: without it Ferretry serves and no ferret starts.
     dependencies:
       - formula: cloudflared
+      - formula: tmux
     # The Bun binary ships unsigned; strip the macOS quarantine attribute on install.
     hooks:
       # Only a release of 5 or newer carries this check (a 4.x cask must still install over a 4 home): before the install it looks at the

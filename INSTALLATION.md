@@ -388,7 +388,7 @@ fyd --version
 
 A few commands take you from a fresh install to a phone watching an agent work. Install `claude`
 (Claude Code) or `codex` first, and `tmux`, which runs each session — 3.2 or newer works, 3.7 or newer is best.
-The one-line installer installs `tmux` and `git` for you if they are missing (it asks first). The tmux your
+The one-line installer installs `tmux` and `git` for you if they are missing (it asks first); the Homebrew cask brings `tmux`, and the deb and rpm bring both. The tmux your
 distribution ships is fine: Ubuntu 22.04 (3.2a), Debian 12 (3.3a) and Ubuntu 24.04 (3.4) all work. What they lack is
 a fix: tmux 3.6 and older can crash their whole server, ending every session at once, when one session ends from
 outside Ferretry (Ferretry's own stops are made safe, and a pane that finishes is kept, so this is rare);
