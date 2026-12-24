@@ -185,3 +185,31 @@ test('the repair step restores a missing known stamp and a real ended stamp clea
   expect(await w.service.refreshLoopRun(w.id)).toBe(false);
   expect((await w.service.get(w.id))?.loopRun).toBeUndefined();
 });
+
+test('R7: an ended-run answer clears the live resume stamp durably before the send shortcut', async () => {
+  const w = world();
+  await w.service.setLoopRun(w.id, run);
+  const record = w.registry.get(w.id);
+  if (record === undefined) throw new Error('missing fixture');
+  w.registry.put({ ...record, state: 'idle' });
+  w.ports.loopStart = () => ({ admit: async () => ({ allow: true, outside: true }) });
+  expect((await w.service.resume(w.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
+  expect((await w.stamp.read(w.id)).run).toBeUndefined();
+  expect(await w.state.read(FerretLoopRunFiles, w.id)).toMatchObject({ ok: true, value: { state: 'ended' } });
+  expect(w.registry.get(w.id)?.loopRun).toBeUndefined();
+  w.ports.loopStart = () => undefined;
+  expect((await w.service.resume(w.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
+});
+
+test('R7: a new helper never inherits the active stamp of a run Loops says ended normally', async () => {
+  const w = world();
+  await w.service.setLoopRun(w.id, run);
+  const child = ferretId('outside-child');
+  w.ports.newId = () => child;
+  w.ports.newName = () => 'outside child';
+  w.ports.loopStart = () => ({ admit: async () => ({ allow: true, outside: true }) });
+  const answer = await w.service.start({ folder: '/work', parent: w.id, by: 'owner' }, PERSON_ORIGIN);
+  expect(answer.ok).toBe(true);
+  expect(w.registry.get(child)?.loopRun).toBeUndefined();
+  expect(await w.state.read(FerretLoopRunFiles, child)).toMatchObject({ ok: true, value: { state: 'ended' } });
+});

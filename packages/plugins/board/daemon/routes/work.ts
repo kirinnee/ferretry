@@ -1,5 +1,5 @@
 import { headerValue, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
-import { CAPABILITIES, claimEveryCallerProof, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { requirePairedConfigPerson, claimEveryCallerProof, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { loopMoneyApprovalSubject } from '../../contract/rounds-stops.ts';
 import type { SpecMoneyProof } from '../lib/work/spec-service.ts';
 import {
@@ -143,14 +143,7 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
         )
           throw new ApiError(409, 'The version or money amount changed: read the spec again.', 'version-conflict');
         if (request.maxUsd > money.settingUsd) {
-          if (call.credential?.tokenClass !== 'device' || call.governance?.governed !== true)
-            throw new ApiError(
-              403,
-              'Allow more money from the app on a paired device, with your passkey.',
-              'forbidden',
-            );
-          if (!call.governance.decide({ capability: CAPABILITIES.fleet, axis: 'configure' }).allowed)
-            throw new ApiError(403, 'This device may not raise the money amount.', 'forbidden');
+          requirePairedConfigPerson(call);
           const subject = loopMoneyApprovalSubject(id, version, request.maxUsd);
           if (!claimEveryCallerProof(call, STEP_UP_ACTS.approveLoopMoney, subject))
             return jsonResponse(

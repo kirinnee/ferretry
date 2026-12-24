@@ -41,7 +41,6 @@ export function moneyViews(input: {
     view: {
       read: (project, markdown) => {
         const amount = readSpecMoney(markdown);
-        if (!amount.ok) return undefined;
         const setting = effectiveLimits(
           { budget: {}, stop: {} },
           input.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS,
@@ -51,7 +50,11 @@ export function moneyViews(input: {
         const named = limits(project, markdown, true);
         const maximum = displayed(named);
         return {
-          ...(amount.value === undefined ? {} : { requestedUsd: amount.value }),
+          ...(!amount.ok
+            ? { refusal: amount.error.join(' ') }
+            : amount.value === undefined
+              ? {}
+              : { requestedUsd: amount.value }),
           settingUsd: Math.min(setting.runUsd.value, setting.loopUsdPerDay.value),
           maximumUsd: maximum.value,
           settingMaximumUsd: base.value,

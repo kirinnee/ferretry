@@ -23,7 +23,7 @@ import type { RunStore } from './run-store.ts';
 import type { RoundMoney } from './money-service.ts';
 
 export interface RunsServiceDeps {
-  readonly money?: RoundMoney;
+  readonly money: RoundMoney;
   readonly runs: RunStore;
   /** The round store: a ruling is written here. */
   readonly rounds: Pick<RoundStore, 'addRuling' | 'latestFindingOf' | 'latestRoundMeta'>;
@@ -108,7 +108,7 @@ export class RunsService {
           specVersion: facts.specVersion,
           specDigest: facts.specDigest,
         });
-      started = this.deps.money === undefined ? await write() : await this.deps.money.start(facts, write);
+      started = await this.deps.money.start(facts, write);
     } catch (error) {
       if (error instanceof LoopsStoreError && error.failure.kind === 'conflict')
         throw new ApiError(409, 'that request id was already used for a different request', 'conflict');

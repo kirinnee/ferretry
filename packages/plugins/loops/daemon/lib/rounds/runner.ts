@@ -99,7 +99,7 @@ import type { RunStore } from './run-store.ts';
 import type { RoundMoney } from './money-service.ts';
 
 export interface RunnerDeps {
-  readonly money?: RoundMoney;
+  readonly money: RoundMoney;
   readonly rounds: RoundStore;
   readonly runs: RunStore;
   readonly ledger: Ledger;
@@ -317,7 +317,11 @@ export class RoundRunner {
 
   /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
-    await this.deps.money?.tick();
+    try {
+      await this.deps.money.tick();
+    } catch (error) {
+      this.deps.warn('money stops could not finish; each run still checks before work', { error: String(error) });
+    }
     for (const run of await this.deps.runs.active()) {
       try {
         await this.step(run);
@@ -331,8 +335,8 @@ export class RoundRunner {
   // ── one step of one run ───────────────────────────────────────────────────────────────────────────────────────────────
 
   async step(run: RoundRunRow): Promise<void> {
-    const money = await this.deps.money?.check(run, false);
-    if (money !== undefined && money.kind !== 'allow') return;
+    const money = await this.deps.money.check(run, false);
+    if (money.kind !== 'allow') return;
     const { board, ferrets, rounds } = this.deps;
     const facts = await board.facts(run.task);
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
@@ -581,8 +585,8 @@ export class RoundRunner {
 
   /** May one more role start now? A halt, a broken settings file or the machine's and the project's ceiling say no, with a reason. */
   private async mayStart(run: RoundRunRow): Promise<string | undefined> {
-    const money = await this.deps.money?.check(run, true);
-    if (money !== undefined && money.kind !== 'allow') return money.sentence;
+    const money = await this.deps.money.check(run, true);
+    if (money.kind !== 'allow') return money.sentence;
     const gate = await this.deps.limits.gate(run.project);
     if (!gate.open) return gate.reason;
     const ceiling = this.deps.limits.ceiling(run.project);

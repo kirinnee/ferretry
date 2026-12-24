@@ -13,7 +13,7 @@ const money = {
   settingSource: 'the project’s setting',
 };
 const id = 'F1' as TaskId;
-const world = () =>
+const world = (allowance = money) =>
   workWorld(
     [
       boardTask({
@@ -27,13 +27,13 @@ const world = () =>
         },
       }),
     ],
-    { money: () => money },
+    { money: () => allowance },
   );
 
 test('an ordinary owner approval stores no lift and reports the setting', async () => {
   const w = world();
   const result = await w.spec.approve(id, { version: 3 }, { kind: 'owner' });
-  expect(w.store.cards.get(id)?.work?.spec?.approved?.moneyUsd).toBeUndefined();
+  expect(w.store.moneyApprovals.get(id)).toBeUndefined();
   expect(result.moneySentence).toContain('The amount stays at $3.00');
 });
 
@@ -50,5 +50,13 @@ test('an unproved amount or a stale version writes nothing', async () => {
 test('a trusted route proof stores only its exact version and amount', async () => {
   const w = world();
   await w.spec.approve(id, { version: 3, maxUsd: 25 }, { kind: 'owner' }, undefined, { version: 3, usd: 25 });
-  expect(w.store.cards.get(id)?.work?.spec?.approved?.moneyUsd).toBe(25);
+  expect(w.store.moneyApprovals.get(id)).toMatchObject({ version: 3, usd: 25 });
+  expect((await w.board.view(id)).card.approvedMoneyUsd).toBe(25);
+});
+
+test('R11: approving at the setting reports the same tighter amount as the button', async () => {
+  const w = world({ ...money, maximumUsd: 2, settingMaximumUsd: 2 });
+  const result = await w.spec.approve(id, { version: 3 }, { kind: 'owner' });
+  expect(result.moneySentence).toContain('The amount stays at $2.00');
+  expect(result.moneySentence).not.toContain('$3.00');
 });

@@ -85,3 +85,15 @@ describe('spec money approval uses the same fresh proof', () => {
     expect(w.writes[0]?.[4]).toEqual({ version: 3, usd: 25 });
   });
 });
+
+test('D3: pairing does not replace the fleet.configure grant', async () => {
+  const w = world();
+  const device = call({ version: 3, maxUsd: 25 }, 'device', () => true);
+  await expect(
+    w.approve({
+      ...device,
+      governance: { governed: true, decide: () => ({ allowed: false, refusal: 'not-granted' }) },
+    } as CallContext),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(w.writes).toEqual([]);
+});

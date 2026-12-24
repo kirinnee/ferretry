@@ -1206,8 +1206,7 @@ export class FerretsService
       return {
         allow: false as const,
         refusal: { kind: 'unknown' as const },
-        sentence:
-          'This ferret’s run stamp cannot be read. Take it out of the run from the app on a paired device, or restore loop-run.json from a backup.',
+        sentence: 'This ferret’s run stamp cannot be read. Take it out of the run from the app on a paired device.',
       };
     if (run !== undefined && this.ports.after === undefined)
       return { allow: false as const, sentence: 'Loops could not check this run’s money: the clock is unavailable.' };
@@ -1220,15 +1219,26 @@ export class FerretsService
       // Production always supplies the kernel clock; a stamped record without it cannot be admitted.
       after: (ms, fire) => this.ports.after?.(ms, fire) ?? (() => {}),
     });
-    if (run !== undefined && answer.allow && by === 'start') this.pendingLoopStarts.add(ferret);
+    if (run !== undefined && answer.allow && !answer.outside && by === 'start') this.pendingLoopStarts.set(ferret, run);
     return answer;
   }
 
-  private readonly pendingLoopStarts = new Set<FerretId>();
+  /** Called only while this ferret's lifecycle queue is held. A normal local end is durable before any launch. */
+  private async clearEndedLoopStamp(ferret: FerretId): Promise<void> {
+    await this.ports.loopStamp?.write(ferret, undefined);
+    const current = this.registry.get(ferret);
+    if (current !== undefined) {
+      const { loopRun: _old, loopRunUnreadable: _bad, ...outside } = current;
+      this.registry.put(outside);
+    }
+  }
+
+  private readonly pendingLoopStarts = new Map<FerretId, LoopRunMembership>();
 
   private async releaseLoopAdmission(ferret: FerretId): Promise<void> {
-    if (!this.pendingLoopStarts.delete(ferret) || this.registry.get(ferret) !== undefined) return;
-    await this.ports.loopStart?.()?.release?.(ferret);
+    const run = this.pendingLoopStarts.get(ferret);
+    if (run === undefined || !this.pendingLoopStarts.delete(ferret) || this.registry.get(ferret) !== undefined) return;
+    await this.ports.loopStart?.()?.release?.(ferret, run);
   }
 
   async start(
@@ -1564,7 +1574,7 @@ export class FerretsService
             format: 1,
             id,
             name,
-            ...(loopRun === undefined ? {} : { loopRun }),
+            ...(loopRun === undefined || money.outside ? {} : { loopRun }),
             ...(request.parent === undefined ? {} : { parent: request.parent }),
             ...(request.pack === undefined ? {} : { pack: request.pack }),
             role,
@@ -1610,6 +1620,11 @@ export class FerretsService
                 ...(money.refusal === undefined ? {} : { money: money.refusal }),
               });
             }
+            if (money.outside) {
+              await this.clearEndedLoopStamp(running.id);
+              const { loopRun: _old, loopRunUnreadable: _bad, ...outside } = running;
+              running = outside;
+            }
             return await this.launch(running, opening.value.prompt, running.harnessConversation, 'start', undefined, {
               attached: opening.value.files,
               bound: bound.value,
@@ -1618,6 +1633,7 @@ export class FerretsService
             });
           };
           const launched = this.serial.run(id, async () => {
+            if (money.outside) await this.clearEndedLoopStamp(id);
             if (admission.released !== undefined) {
               // Its turn came: the record and its cause were written when it queued. A stop that came first settled it, and that stands.
               const waiting = this.registry.get(id);
@@ -2048,8 +2064,8 @@ export class FerretsService
   ): Promise<Result<FerretId, StartFailure>> {
     await this.ports.ready?.();
     const stamp = await this.refreshLoopStamp(ferret);
-    const found = this.registry.get(ferret);
-    if (found === undefined) return failed('refused', `no ferret ${ferret}`);
+    const beforeMoney = this.registry.get(ferret);
+    if (beforeMoney === undefined) return failed('refused', `no ferret ${ferret}`);
     const money = await this.loopMayStart(ferret, stamp.run, 'resume', undefined, stamp.unreadable);
     if (!money.allow)
       return err({
@@ -2057,6 +2073,10 @@ export class FerretsService
         reason: money.sentence,
         ...(money.refusal === undefined ? {} : { money: money.refusal }),
       });
+    if (money.outside) {
+      await this.clearEndedLoopStamp(ferret);
+    }
+    const found = this.registry.get(ferret) ?? beforeMoney;
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
     // No folder here is the same fact as a machine there (the record's schema), and is what the launch below needs.
     if (!hasLocalFolder(found)) return resumeOnMachine();

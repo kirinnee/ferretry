@@ -15,6 +15,8 @@ export interface MoneyRunRow extends MoneyRun {
 export interface MoneyMemberRow extends MoneyMember {
   readonly intent: string | null;
   readonly detached: number;
+  readonly closedFlag: number;
+  readonly closeWaitMs: number;
   readonly pending: number;
   readonly finalPartialFlag: number;
 }
@@ -33,11 +35,13 @@ export interface MoneyStop {
 const RUN_COLUMNS = `task, generation, project, started_at AS startedAt, ended_at AS endedAt,
   spec_digest AS specDigest, spec_version AS specVersion, unknown_ms AS unknownMs, stop_key AS stopKey`;
 const MEMBER_COLUMNS = `ferret AS id, task, generation, project, started_at AS startedAt, ended_at AS endedAt,
-  start_usd_micros AS startUsdMicros, final_usd_micros AS finalUsdMicros, final_partial AS finalPartialFlag, intent, detached, pending`;
+  start_usd_micros AS startUsdMicros, final_usd_micros AS finalUsdMicros, final_partial AS finalPartialFlag,
+  closed AS closedFlag, close_wait_ms AS closeWaitMs, intent, detached, pending`;
 const STOP_COLUMNS = `key, scope, subject, day_start AS dayStart, sentence, at, details`;
 const PAGE = 500;
 
 export class MoneyStore {
+  #backfilled: Promise<void> | undefined;
   constructor(
     private readonly store: LoopsStore,
     private readonly db: WorkerDb,
@@ -49,6 +53,14 @@ export class MoneyStore {
 
   /** Add facts from the previous build; never rewrite its rows. A machine with no runs writes nothing. */
   async backfill(): Promise<void> {
+    this.#backfilled ??= this.backfillOnce().catch(error => {
+      this.#backfilled = undefined;
+      throw error;
+    });
+    await this.#backfilled;
+  }
+
+  private async backfillOnce(): Promise<void> {
     const any = unwrap(await this.db.read<{ task: string }>('SELECT task FROM round_runs LIMIT 1'))[0];
     if (any === undefined) return;
     await this.write(
@@ -150,17 +162,51 @@ export class MoneyStore {
     return row === undefined ? undefined : this.memberOf(row);
   }
 
-  async members(dayStart?: number): Promise<readonly MoneyMemberRow[]> {
-    const result: MoneyMemberRow[] = [];
-    let after = '';
+  async hasUnclosedMembers(): Promise<boolean> {
+    return unwrap(await this.db.read('SELECT ferret FROM round_money_members WHERE closed = 0 LIMIT 1')).length > 0;
+  }
+
+  async heldRuns(): Promise<readonly MoneyRunRow[]> {
+    const result: MoneyRunRow[] = [];
     let task = '';
     let generation = 0;
     for (;;) {
       const rows = unwrap(
+        await this.db.page<MoneyRunRow>(
+          `SELECT ${RUN_COLUMNS} FROM round_money_runs
+        WHERE stop_key IS NOT NULL AND (task, generation) > (?, ?) ORDER BY task, generation LIMIT ?`,
+          [task, generation, PAGE],
+        ),
+      );
+      result.push(...rows);
+      const last = rows.at(-1);
+      if (last === undefined || rows.length < PAGE) return result;
+      task = last.task;
+      generation = last.generation;
+    }
+  }
+
+  /** undefined is a full history read; null is bounded while Usage's day is unknown. */
+  async members(dayStart?: number | null, runs: readonly MoneyRun[] = []): Promise<readonly MoneyMemberRow[]> {
+    const result: MoneyMemberRow[] = [];
+    let after = '';
+    let task = '';
+    let generation = 0;
+    const identities = [...new Map(runs.map(run => [`${run.task}:${run.generation}`, run])).values()];
+    const runFilter = identities.map(() => '(task = ? AND generation = ?)').join(' OR ');
+    const filter =
+      dayStart === undefined
+        ? ''
+        : `AND (closed = 0 OR ended_at IS NULL OR
+      (? IS NOT NULL AND ended_at >= ?) ${runFilter === '' ? '' : `OR ${runFilter}`})`;
+    const args =
+      dayStart === undefined ? [] : [dayStart, dayStart, ...identities.flatMap(run => [run.task, run.generation])];
+    for (;;) {
+      const rows = unwrap(
         await this.db.page<Omit<MoneyMemberRow, 'live'> & { finalUsdMicros: number | null }>(
           `SELECT ${MEMBER_COLUMNS} FROM round_money_members WHERE (ferret, task, generation) > (?, ?, ?)
-          AND (? IS NULL OR ended_at IS NULL OR ended_at >= ?) ORDER BY ferret, task, generation LIMIT ?`,
-          [after, task, generation, dayStart ?? null, dayStart ?? null, PAGE],
+          ${filter} ORDER BY ferret, task, generation LIMIT ?`,
+          [after, task, generation, ...args, PAGE],
         ),
       );
       result.push(...rows.map(row => this.memberOf(row)));
@@ -178,8 +224,8 @@ export class MoneyStore {
     const { finalUsdMicros, ...rest } = row;
     return {
       ...rest,
-      live: row.endedAt === null && row.detached === 0,
-      closed: row.detached === 1,
+      live: row.endedAt === null && row.detached === 0 && row.closedFlag === 0,
+      closed: row.closedFlag === 1,
       finalPartial: row.finalPartialFlag === 1,
       ...(finalUsdMicros === null ? {} : { finalUsdMicros }),
     };
@@ -188,8 +234,8 @@ export class MoneyStore {
   async admit(member: MoneyMember, intent?: string): Promise<void> {
     await this.write(
       `INSERT INTO round_money_members (ferret, task, generation, project, started_at, intent, pending, start_usd_micros)
-      VALUES (?, ?, ?, ?, ?, ?, 1, ?) ON CONFLICT (ferret, task, generation) DO UPDATE SET ended_at = NULL, final_usd_micros = NULL, final_partial = 0
-        WHERE round_money_members.task = excluded.task AND round_money_members.generation = excluded.generation AND detached = 0`,
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?) ON CONFLICT (ferret, task, generation) DO UPDATE SET ended_at = NULL, final_usd_micros = NULL, final_partial = 0, close_wait_ms = 0
+        WHERE round_money_members.task = excluded.task AND round_money_members.generation = excluded.generation AND detached = 0 AND closed = 0`,
       [
         member.id,
         member.task,
@@ -217,11 +263,28 @@ export class MoneyStore {
     );
   }
 
-  async release(id: string): Promise<void> {
+  async release(id: string, run: Pick<MoneyRun, 'task' | 'generation'>): Promise<void> {
     // A reservation that never became a session carries no spend. Never delete an ended/read member.
     await this.write(
-      'DELETE FROM round_money_members WHERE ferret = ? AND pending = 1 AND ended_at IS NULL AND final_usd_micros IS NULL',
-      [id],
+      'DELETE FROM round_money_members WHERE ferret = ? AND task = ? AND generation = ? AND pending = 1 AND ended_at IS NULL AND final_usd_micros IS NULL',
+      [id, run.task, run.generation],
+    );
+  }
+
+  async undoAdmission(id: string, run: Pick<MoneyRun, 'task' | 'generation'>, before?: MoneyMemberRow): Promise<void> {
+    if (before === undefined) return await this.release(id, run);
+    await this.write(
+      `UPDATE round_money_members SET ended_at = ?, final_usd_micros = ?, final_partial = ?, close_wait_ms = ?
+      WHERE ferret = ? AND task = ? AND generation = ?`,
+      [
+        before.endedAt,
+        before.finalUsdMicros ?? null,
+        before.finalPartialFlag,
+        before.closeWaitMs,
+        id,
+        run.task,
+        run.generation,
+      ],
     );
   }
 
@@ -232,11 +295,23 @@ export class MoneyStore {
     );
   }
 
-  async closeMembership(member: MoneyMember, rawUsdMicros: number | undefined, partial: boolean): Promise<void> {
+  async closeMembership(
+    member: MoneyMember,
+    rawUsdMicros: number | undefined,
+    partial: boolean,
+    detached = false,
+  ): Promise<void> {
     await this.write(
-      `UPDATE round_money_members SET detached = 1, final_usd_micros = ?, final_partial = ?
+      `UPDATE round_money_members SET closed = 1, detached = max(detached, ?), final_usd_micros = ?, final_partial = ?
       WHERE ferret = ? AND task = ? AND generation = ?`,
-      [rawUsdMicros ?? null, partial ? 1 : 0, member.id, member.task, member.generation],
+      [detached ? 1 : 0, rawUsdMicros ?? null, partial ? 1 : 0, member.id, member.task, member.generation],
+    );
+  }
+
+  async closingWait(member: MoneyMember, elapsedMs: number): Promise<void> {
+    await this.write(
+      'UPDATE round_money_members SET close_wait_ms = ? WHERE ferret = ? AND task = ? AND generation = ?',
+      [elapsedMs, member.id, member.task, member.generation],
     );
   }
 

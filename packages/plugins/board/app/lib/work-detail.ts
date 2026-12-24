@@ -105,6 +105,7 @@ interface SpecVersionLine {
 }
 
 export interface SpecView {
+  readonly moneyAtSetting?: boolean;
   readonly money?: WorkSpecState['money'];
   readonly version: number;
   readonly bytes: number;
@@ -239,6 +240,7 @@ export const specView = (
   return {
     version: spec.version,
     ...(live?.money === undefined ? {} : { money: live.money }),
+    ...(live?.moneyAtSetting === undefined ? {} : { moneyAtSetting: live.moneyAtSetting }),
     bytes: spec.bytes,
     markdown: spec.markdown ?? null,
     state,

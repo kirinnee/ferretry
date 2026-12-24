@@ -78,7 +78,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
       amount.ok &&
       amount.value !== undefined &&
       work?.spec?.approved?.via === 'owner' &&
-      work.spec.approved.moneyUsd === amount.value,
+      view.approvedMoneyUsd === amount.value,
     deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
     prs: livePrs(view).map(pr => ({
       url: pr.url,

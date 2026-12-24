@@ -196,6 +196,11 @@ function SpecSection({
           version={view.version}
         />
       ) : null}
+      {!view.canApprove && view.money !== undefined ? (
+        <p className="fy-work-approve__note">
+          {roundsStops(view.money, view.moneyAtSetting === true, view.state === 'approved')}
+        </p>
+      ) : null}
       {view.markdown === null ? (
         <p className="fy-board-detail__quiet">The text of version {view.version} is not on this read.</p>
       ) : (

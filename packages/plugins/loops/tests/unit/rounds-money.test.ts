@@ -233,6 +233,7 @@ describe('Usage is the source of money', () => {
       ])
     )[0];
     expect(read?.usdMicros).toBe(3_000_000);
-    expect(read?.unknown).toContain('lower bound');
+    expect(read?.unknown).toBeUndefined();
+    expect(read?.finalPartial).toBe(true);
   });
 });

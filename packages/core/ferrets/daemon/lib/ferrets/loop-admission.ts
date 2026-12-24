@@ -31,7 +31,7 @@ export function inheritedLoop(input: {
       ok: false,
       refusal: { kind: 'unknown' },
       sentence:
-        'The caller’s or parent’s run stamp cannot be read. Take that ferret out of the run from the app on a paired device, or restore loop-run.json from a backup.',
+        'The caller’s or parent’s run stamp cannot be read. Take that ferret out of the run from the app on a paired device.',
     };
   const caller = callerRecord?.loopRun;
   const parent = parentRecord?.loopRun;

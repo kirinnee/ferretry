@@ -19,8 +19,9 @@ interface Reply {
 type Script = Partial<Record<'has-session' | 'send-keys' | 'kill-session', Reply | 'throw'>>;
 
 /** The pane `%5` is `LIVE_OWNER`'s and alive; every command answers OK unless the script says otherwise. */
-function runner(script: Script) {
+function runner(script: Script, productionGrace = false) {
   const calls: (readonly string[])[] = [];
+  let waited = 0;
   const subject = new TmuxRunner({
     tmux: {
       execute: async args => {
@@ -42,12 +43,15 @@ function runner(script: Script) {
       },
     },
     socketPath: '/fixture/tmux.sock',
-    politeGraceMs: 0,
+    ...(productionGrace ? {} : { politeGraceMs: 0 }),
+    sleep: async ms => {
+      waited += ms;
+    },
     instantOf: () => '2026-11-08T10:00:00.000Z' as never,
     now: () => '2026-11-08T10:00:00.000Z' as never,
   });
   const writes = () => calls.filter(args => args[0] === 'kill-session' || args[0] === 'send-keys');
-  return { subject, writes };
+  return { subject, writes, waited: () => waited };
 }
 
 describe('TmuxRunner.stop by name (a handle that is another ferret’s)', () => {
@@ -114,5 +118,12 @@ describe('TmuxRunner.stop on a handle the ferret owns', () => {
     const now = runner({});
     await now.subject.stop(PANE, 'now', LIVE_OWNER);
     expect(now.writes().map(args => args[0])).toEqual(['kill-session']);
+  });
+
+  test('S3: ignoring the interrupt ends the session after the production five-second grace', async () => {
+    const w = runner({}, true);
+    await w.subject.stop(PANE, 'polite', LIVE_OWNER);
+    expect(w.waited()).toBe(5000);
+    expect(w.writes().map(args => args[0])).toEqual(['send-keys', 'kill-session']);
   });
 });

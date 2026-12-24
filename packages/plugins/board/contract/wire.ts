@@ -649,6 +649,8 @@ export type Rollup = z.infer<typeof RollupSchema>;
 
 const TaskViewShape = {
   ...TaskShape,
+  /** Read-only authority on this home for this exact spec; never part of a stored or moved task. */
+  approvedMoneyUsd: z.number().positive().optional(),
   /**
    * One card's read only: the oldest `seq` of the newest events `history` carries. Events before it that the window
    * left out (notes, clarifications) are the card's child page (`BoardStore.cardEvents`; its route is B3's); absent when

@@ -27,6 +27,9 @@ export interface MoneySession {
   /** Missing is unknown; even a partial read's known floor can already enforce a stop. */
   readonly usdMicros?: number;
   readonly unknown?: string;
+  /** Closed memberships can no longer spend for this run; an uncertain final figure holds one reserve. */
+  readonly closed?: boolean;
+  readonly finalPartial?: boolean;
 }
 
 export type MoneyScope = 'run' | 'task-day' | 'project-day' | 'machine-day';
@@ -45,6 +48,7 @@ export type MoneyDecision =
       readonly unknownForMs: number;
       readonly bound?: MoneyBound;
       readonly unknown?: true;
+      readonly observeUnknown?: true;
       readonly refusal: LoopMoneyRefusal;
     };
 
@@ -54,7 +58,8 @@ export interface MoneyInput {
   readonly sessions: readonly MoneySession[];
   readonly limits: EffectiveLimits;
   readonly now: number;
-  readonly day: { readonly startMs: number; readonly endMs: number };
+  /** Absent when Usage cannot establish its day. Only a known run figure may then trigger an amount stop. */
+  readonly day?: { readonly startMs: number; readonly endMs: number };
   readonly start: boolean;
   /** Only time observed while this daemon runs; a restart must not book its time switched off. */
   readonly unknownForMs: number;
@@ -79,7 +84,7 @@ const scopeWords = (scope: MoneyScope): string => {
 };
 
 /** Whole cost on every local day the session overlaps: a midnight crossing never undercounts. */
-const moneyOnDay = (session: MoneySession, day: MoneyInput['day']): boolean =>
+const moneyOnDay = (session: MoneySession, day: NonNullable<MoneyInput['day']>): boolean =>
   session.startedAt < day.endMs && (session.endedAt === null || session.endedAt >= day.startMs);
 
 export function decideMoney(input: MoneyInput): MoneyDecision {
@@ -98,23 +103,44 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
     ).values(),
   ];
   // Broad scopes first: a machine day also caps the effective project/task values, but must stop EVERY affected run.
-  const scopes: readonly [MoneyScope, Limit, (session: MoneySession) => boolean][] = [
-    ['machine-day', limits.machineUsdPerDay, session => moneyOnDay(session, day)],
-    ['project-day', limits.projectUsdPerDay, session => session.project === run.project && moneyOnDay(session, day)],
-    ['task-day', limits.loopUsdPerDay, session => session.task === run.task && moneyOnDay(session, day)],
+  const scopes: [MoneyScope, Limit, (session: MoneySession) => boolean][] = [
     ['run', limits.runUsd, session => sameRun(session, run)],
   ];
-  let unknown: string | undefined;
+  if (day !== undefined)
+    scopes.unshift(
+      ['machine-day', limits.machineUsdPerDay, session => moneyOnDay(session, day)],
+      ['project-day', limits.projectUsdPerDay, session => session.project === run.project && moneyOnDay(session, day)],
+      ['task-day', limits.loopUsdPerDay, session => session.task === run.task && moneyOnDay(session, day)],
+    );
+  let unknown = day === undefined ? 'Usage’s day and spend could not be read.' : undefined;
+  let observed = day === undefined;
   const bounds: MoneyBound[] = scopes.map(([scope, limit, concerns]) => {
     const members = sessions.filter(concerns);
-    for (const session of members)
-      if (session.unknown !== undefined || session.usdMicros === undefined)
-        unknown ??= session.unknown ?? 'A ferret’s spend has not been read yet.';
+    for (const session of members) {
+      if (session.unknown === undefined && session.usdMicros !== undefined) continue;
+      if (session.closed) {
+        if (session.usdMicros === undefined && session.task === run.task && input.start)
+          unknown ??= `The final spend of ${session.id} is not known.`;
+        continue;
+      }
+      if (session.task === run.task) {
+        observed = true;
+        unknown ??= `${session.id}: ${session.unknown ?? 'Spend has not been read yet.'}`;
+      } else if (input.start) unknown ??= `${session.id}: ${session.unknown ?? 'Spend has not been read yet.'}`;
+    }
     return {
       scope,
       limit,
       usedUsd: members.reduce((sum, session) => sum + (session.usdMicros ?? 0), 0) / MICROS,
-      reservedUsd: reserve * (members.filter(session => session.live).length + (input.start ? 1 : 0)),
+      reservedUsd:
+        reserve *
+        (members.filter(
+          session =>
+            session.live ||
+            (!session.closed && session.unknown !== undefined) ||
+            (session.closed && session.finalPartial && session.usdMicros !== undefined),
+        ).length +
+          (input.start ? 1 : 0)),
     };
   });
   // Enforce an already-known floor even when some other spend is unknown.
@@ -125,22 +151,24 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       bound: spent,
       unknownForMs: input.unknownForMs,
       refusal: spent.scope.endsWith('-day')
-        ? { kind: 'later', scope: spent.scope, laterAtMs: day.endMs }
+        ? { kind: 'later', scope: spent.scope, laterAtMs: day!.endMs }
         : { kind: 'needs-yes', scope: spent.scope },
       sentence: `Stopped at ${dollars(spent.usedUsd)} of the ${dollars(spent.limit.value)} ${scopeWords(spent.scope)}.`,
     };
   if (unknown !== undefined)
     return {
-      kind: input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS ? 'stop' : 'refuse',
+      kind: observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS ? 'stop' : 'refuse',
       unknown: true,
+      ...(observed ? { observeUnknown: true as const } : {}),
       refusal: { kind: 'unknown' },
       unknownForMs: input.unknownForMs,
       sentence:
-        input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS
+        observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS
           ? `Stopped because spend could not be read for five minutes. ${unknown}`
           : `No new ferret may start until spend is known. ${unknown}`,
     };
   if (!input.start) return { kind: 'allow', unknownForMs: 0 };
+  if (day === undefined) throw new Error('An unknown day must have refused before counting runs.');
   const dayRuns = [
     ...new Map(input.runs.map(each => [`${each.task}:${String(each.generation)}`, each])).values(),
   ].filter(each => each.startedAt >= day.startMs && each.startedAt < day.endMs);

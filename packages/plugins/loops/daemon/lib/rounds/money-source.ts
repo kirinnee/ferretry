@@ -52,8 +52,8 @@ export function moneySource(input: {
               ...member,
               usdMicros:
                 member.finalUsdMicros === undefined ? undefined : Math.max(0, member.finalUsdMicros - baseline),
-              ...(member.finalPartial || member.finalUsdMicros === undefined
-                ? { unknown: 'This membership ended with only a lower bound for spend.' }
+              ...(member.finalUsdMicros === undefined
+                ? { unknown: `The final spend of ${member.id} is not known.` }
                 : {}),
             };
           const read = reads?.get(member.id);

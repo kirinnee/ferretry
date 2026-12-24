@@ -26,12 +26,12 @@ export interface LoopMoneyRefusal {
   readonly laterAtMs?: number;
 }
 export type LoopStartAnswer =
-  | { readonly allow: true }
+  | { readonly allow: true; readonly outside?: true }
   | { readonly allow: false; readonly sentence: string; readonly refusal?: LoopMoneyRefusal };
 export interface LoopStartSource {
   admit(input: LoopStartInput): Promise<LoopStartAnswer>;
   /** A start refused before its record existed releases only its own admission. */
-  release?(ferret: string): Promise<void>;
+  release?(ferret: string, run: LoopRunMembership): Promise<void>;
   /** Explicit damaged-stamp repair only. A member row always uses its task/version/amount route. */
   membership?(ferret: string, signal: AbortSignal): Promise<'known' | 'none'>;
 }

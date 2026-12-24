@@ -16,6 +16,7 @@ export function moneyItems(input: {
         if ((await asks.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 })).rows.length > 0)
           continue;
         const day = stop.scope.endsWith('-day');
+        const unknown = stop.scope === 'unknown';
         const context = [
           stop.sentence,
           ...stop.runs.map(run => `Task ${run.task}: work is kept in \`${run.folder}\`.`),
@@ -24,17 +25,25 @@ export function moneyItems(input: {
                 `The day turns ${zonedWords(stop.resetsAtMs, input.displayZone() ?? stop.timeZone, true)}. It stays stopped until you choose.`,
               ]
             : []),
-          'Raise the limit in Settings, then allow more money from the app on a paired device.',
+          ...(unknown
+            ? [
+                'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
+              ]
+            : day
+              ? [
+                  'Raise the day limit in Settings, or wait until the day turns, then allow more money from the app on a paired device.',
+                ]
+              : ['Allow more money from the app on a paired device, or approve a new spec with a higher amount.']),
           'Or choose New spec or Drop it on the task. More rounds keeps the money already used today.',
         ].join('\n');
         await asks.raise(
           {
             kind: 'reply',
-            title: 'Loops stopped at their money limit',
+            title: unknown ? 'Loops stopped: spend could not be read' : 'Loops stopped at their money limit',
             why: clipAtWord(stop.sentence, NOTICE_LINE_LENGTH),
             context,
             urgency: 2,
-            about: { kind: 'task', ref: stop.runs[0]?.task ?? stop.subject },
+            ...(stop.runs[0] === undefined ? {} : { about: { kind: 'task' as const, ref: stop.runs[0].task } }),
             raisedBy: 'daemon',
           },
           { requestId: `money-item:${stop.key}`, raiseKey: key },

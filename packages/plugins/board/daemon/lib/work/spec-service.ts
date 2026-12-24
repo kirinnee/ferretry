@@ -66,6 +66,7 @@ import {
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
 import { roundsStops, type RoundMoneyAllowance } from '../../../contract/rounds-stops.ts';
+import { specMoneyIdentity, type SpecMoneyApproval } from './money-approval.ts';
 
 /** Trusted route evidence. No public Board port or request body accepts this field. */
 export interface SpecMoneyProof {
@@ -152,6 +153,7 @@ interface Context {
   readonly caller: BoardCaller;
 }
 interface Stored {
+  readonly moneyApproval?: SpecMoneyApproval;
   readonly task: Task;
   readonly response: Pick<WorkSpecResponse, 'approval' | 'made' | 'moneySentence'>;
   readonly retriage: readonly TaskId[];
@@ -251,6 +253,7 @@ export class SpecService {
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
       const money = this.effects.money?.(held);
+      if (money?.refusal !== undefined) throw new BoardError('invalid', money.refusal);
       if (request.maxUsd !== undefined) {
         if (request.version !== spec.version || money?.requestedUsd !== request.maxUsd)
           throw new BoardError('version-conflict', 'The version or money amount changed: read the spec again.');
@@ -285,6 +288,7 @@ export class SpecService {
     const work = held.work;
     const spec = work?.spec;
     const money = this.effects.money?.(held);
+    const approvedMoneyUsd = await this.ports.store.approvedMoneyUsd(held);
     const none = (version: number | null): WorkSpecState => ({
       ...(money === undefined
         ? {}
@@ -292,7 +296,7 @@ export class SpecService {
             money,
             moneyAtSetting:
               spec?.approved !== undefined &&
-              spec.approved.moneyUsd === undefined &&
+              approvedMoneyUsd === undefined &&
               money.requestedUsd !== undefined &&
               money.requestedUsd > money.settingUsd,
           }),
@@ -310,7 +314,7 @@ export class SpecService {
     if (work.stage !== 'spec') return none(spec.version);
     const decided = await this.decide(held, spec.markdown ?? '');
     const answer = approvalAnswer(decided.approver, false, decided.reasons);
-    let canApprove = true;
+    let canApprove = money?.refusal === undefined;
     try {
       this.requireMaySay(held, decided, await this.host.standing(caller, held));
     } catch {
@@ -530,6 +534,7 @@ export class SpecService {
         const version = task.work?.spec?.version ?? 0;
         return {
           task,
+          ...(stored.moneyApproval === undefined ? {} : { moneyApproval: stored.moneyApproval }),
           result: { task, response, stopped: stored.stopped, version, current: true },
           answer: { response, stopped: stored.stopped, version },
         };
@@ -678,7 +683,6 @@ export class SpecService {
         via,
         at: context.now,
         ...(by === undefined ? {} : { by }),
-        ...(moneyUsd === undefined ? {} : { moneyUsd }),
       },
     };
     let written = withEvent(
@@ -710,16 +714,26 @@ export class SpecService {
         context,
       );
     } else if (moved.error.code !== 'blocked-by') throw new BoardError(moved.error.code, moved.error.message);
+    const identity = specMoneyIdentity(written);
     return {
       task: written,
+      ...(moneyUsd === undefined || identity === undefined
+        ? {}
+        : {
+            moneyApproval: {
+              ...identity,
+              usd: moneyUsd,
+              at: context.now,
+            },
+          }),
       response: {
         ...(money === undefined
           ? {}
           : {
               moneySentence:
                 money.requestedUsd !== undefined && money.requestedUsd > money.settingUsd && moneyUsd === undefined
-                  ? `Approved. The amount stays at $${money.settingUsd.toFixed(2)} (${money.settingSource}): allow more from the app on a paired device.`
-                  : roundsStops(money),
+                  ? `Approved. The amount stays at $${money.settingMaximumUsd.toFixed(2)} (${money.settingSource}): allow more from the app on a paired device.`
+                  : roundsStops(money, false, true),
             }),
         approval: approvalAnswer(via === 'none' ? 'none' : decided.approver, true, decided.reasons),
         made: [],
