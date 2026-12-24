@@ -24,7 +24,8 @@ interface Pair {
 
 /**
  * The pairs the app promises that the render contract has no word for: the top bar, a bubble, the soft and strong accent
- * (the box that asks a question, a chosen row, the main button under the pointer), the faint notes, and the focus ring (a mark: 3:1).
+ * (the box that asks a question, a chosen row, the main button under the pointer), the faint notes, and the focus ring. 3:1 for the
+ * pairs of a quiet note, a mark or the soft accent as ink (the usual paper, sepia and Solarized themes stay whole); 4.5:1 for the rest.
  * `tests/unit/theme-render-contract.test.ts` holds every shipped palette to them. A see-through ground is judged over `card-bg`
  * unless the pair says what it is drawn on.
  * @public §5.3: read by the palette test, so a palette that breaks one is named.
@@ -32,13 +33,13 @@ interface Pair {
 export const APP_PAIRS = [
   { ink: 'chrome-fg', ground: 'bar-bg', over: 'bg', floor: 4.5 },
   { ink: 'bubble-fg', ground: 'bubble-bg', floor: 4.5 },
-  { ink: 'accent', ground: 'accent-soft', floor: 4.5 },
+  { ink: 'accent', ground: 'accent-soft', floor: 3 },
   { ink: 'accent-strong', ground: 'accent-soft', floor: 4.5 },
   { ink: 'fg-soft', ground: 'accent-soft', floor: 4.5 },
   { ink: 'fg', ground: 'accent-soft', floor: 4.5 },
   { ink: 'accent-fg', ground: 'accent-strong', floor: 4.5 },
-  { ink: 'faint', ground: 'bg', floor: 4.5 },
-  { ink: 'faint', ground: 'card-bg', floor: 4.5 },
+  { ink: 'faint', ground: 'bg', floor: 3 },
+  { ink: 'faint', ground: 'card-bg', floor: 3 },
   { ink: 'focus-color', ground: 'bg', floor: 3 },
   { ink: 'focus-color', ground: 'card-bg', floor: 3 },
 ] as const satisfies readonly Pair[];
@@ -151,7 +152,9 @@ export function unreadableTokens(
       .map(name => themeName(name) as ThemeToken)
       .filter(token => written[token] !== undefined);
     if (mine.length === 0) continue;
-    const [inkRgb, groundRgb] = [rgbOf(ink), rgbOf(ground, normal(over ?? 'card-bg'))];
+    // The two grounds everything stands on are never judged over anything: they must be one solid colour themselves.
+    const solidGround = themeName(ground) === 'bg' || themeName(ground) === 'card-bg';
+    const [inkRgb, groundRgb] = [rgbOf(ink), rgbOf(ground, solidGround ? undefined : normal(over ?? 'card-bg'))];
     if (inkRgb !== undefined && groundRgb !== undefined && contrastBetween(inkRgb, groundRgb) >= floor) continue;
     for (const token of mine) dropped.add(token);
   }
@@ -210,5 +213,5 @@ export function themeLeftOutSays(colours: number, sizes: number): string {
   const part = (count: number, noun: string): string | undefined =>
     count === 0 ? undefined : `${count} ${noun}${count === 1 ? '' : 's'}`;
   const what = [part(colours, 'colour'), part(sizes, 'size')].filter(each => each !== undefined).join(' and ');
-  return `This theme sets ${what} that would be hard to read. ${colours + sizes === 1 ? 'It is' : 'They are'} left out.`;
+  return `This theme sets ${what} that ${colours + sizes === 1 ? 'is' : 'are'} hard to read or can not be checked. ${colours + sizes === 1 ? 'It is' : 'They are'} left out.`;
 }

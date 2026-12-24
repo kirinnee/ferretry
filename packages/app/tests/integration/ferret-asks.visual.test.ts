@@ -177,6 +177,22 @@ const themeStaysReadable = async (viewport: Viewport, mode: 'light' | 'dark') =>
     expect(drawn.ratio).toBeGreaterThanOrEqual(4.5);
     if (shotsDir !== '')
       await dialog.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-bad-theme-dialog.png`) });
+    // Settings tells the person what was left out: the layout and the theme, one sentence each, the names behind Show.
+    await tab.keyboard.press('Escape');
+    const origin = new URL(tab.url()).origin;
+    await tab.goto(`${origin}/d/ws/settings/device?theme=studio-${mode}&badtheme=1&badlayout=1&asks=1`);
+    await tab.waitForSelector('[data-theme-left-out]');
+    expect(await tab.locator('[data-theme-left-out]').innerText()).toMatch(
+      /^This theme sets \d+ colours? and \d+ sizes? that are hard to read or can not be checked\. They are left out\.$/u,
+    );
+    await tab.waitForSelector('[data-layout-in-use]');
+    expect(await tab.locator('[data-layout-in-use]').innerText()).toMatch(
+      /This layout leaves out \d+ parts that must be seen, such as .+\. They are shown anyway\./u,
+    );
+    for (const summary of await tab.locator('summary', { hasText: 'Show' }).all()) await summary.click();
+    expect(await tab.locator('[data-layout-left-out] li').count()).toBeGreaterThan(1);
+    if (shotsDir !== '')
+      await tab.screenshot({ fullPage: true, path: join(shotsDir, `${viewport.name}-${mode}-settings-left-out.png`) });
   } finally {
     await close();
   }

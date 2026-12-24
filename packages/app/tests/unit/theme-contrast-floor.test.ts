@@ -115,6 +115,8 @@ describe('the floor', () => {
     expect(dropped({ 'accent-soft': '#4f52d6' })).toEqual(['accent-soft']);
     expect(dropped({ 'accent-strong': '#ffffff' })).toEqual(['accent-strong']);
     expect(dropped({ faint: '#ffffff' })).toEqual(['faint']);
+    // A quiet note and the soft accent as ink are held at 3:1: a paper ground stays whole, a note the colour of its ground does not.
+    expect(dropped({ bg: '#f2efe6' }, { ...light, faint: '#8a8a8a' })).toEqual([]);
     expect(dropped({ faint: 'transparent' })).toEqual(['faint']);
     expect(dropped({ 'accent-soft': '#eeeefc', 'accent-strong': '#0a3f99', faint: '#6b6b6b' })).toEqual([]);
   });
@@ -124,6 +126,11 @@ describe('the floor', () => {
     expect(dropped({ err: '#a40000' }, see)).toEqual([]);
     expect(dropped({ err: '#a40000', 'err-bg': 'rgba(164,0,0,0.1)' }, see)).toEqual([]);
     expect(dropped({ err: '#f0c0c0' }, see)).toEqual(['err']);
+  });
+
+  test('the page and the panel are never judged over anything: a see-through bg beside a solid top bar is still left out', () => {
+    expect(dropped({ bg: 'rgba(255,255,255,0)', 'bar-bg': '#ffffff' })).toContain('bg');
+    expect(dropped({ 'card-bg': 'rgba(255,255,255,0.5)' })).toEqual(['card-bg']);
   });
 
   test('a visible focus ring stays: a ring the colour of what it is on is dropped', () => {
@@ -278,10 +285,14 @@ describe('applying a theme', () => {
 
   test('the sentence Settings says: how many colours and sizes were left out', () => {
     expect(themeLeftOutSays(2, 1)).toBe(
-      'This theme sets 2 colours and 1 size that would be hard to read. They are left out.',
+      'This theme sets 2 colours and 1 size that are hard to read or can not be checked. They are left out.',
     );
-    expect(themeLeftOutSays(1, 0)).toBe('This theme sets 1 colour that would be hard to read. It is left out.');
-    expect(themeLeftOutSays(0, 2)).toBe('This theme sets 2 sizes that would be hard to read. They are left out.');
+    expect(themeLeftOutSays(1, 0)).toBe(
+      'This theme sets 1 colour that is hard to read or can not be checked. It is left out.',
+    );
+    expect(themeLeftOutSays(0, 2)).toBe(
+      'This theme sets 2 sizes that are hard to read or can not be checked. They are left out.',
+    );
   });
 
   test('no theme clears every override', () => {

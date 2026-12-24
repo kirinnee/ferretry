@@ -125,6 +125,14 @@ describe('the two files that used to hide what must be seen', () => {
     }
   });
 
+  test('the sentence names each kind once: a whole slot of one name is not said twice', () => {
+    const left = planFrame(resolveLayout(noNeeds, 'wide'), views).leftOut;
+    expect(left.length).toBeGreaterThan(1);
+    const says = leftOutSays(left);
+    expect(says).toContain('such as a line in "Needs you". They are shown anyway.');
+    expect(says).not.toContain('"Needs you" and a line in');
+  });
+
   test('a layout that lists every required part says nothing', () => {
     const whole = mine({
       'conversation.above-composer': ['permission-request', 'harness-dialog', 'ferret-asks', 'ferret-agenda-line'],

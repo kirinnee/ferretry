@@ -91,6 +91,7 @@ export function requiredSays(slot: string, plugin: string, id: string): string {
  */
 export function leftOutSays(names: readonly string[]): string {
   if (names.length === 1) return 'This layout leaves out 1 part that must be seen. It is shown anyway.';
-  const [first, second] = names.map(name => name.replace(/ \([^)]*\)$/u, ''));
-  return `This layout leaves out ${names.length} parts that must be seen, such as ${first} and ${second}. They are shown anyway.`;
+  // Every panel of a whole slot has the same name once its id is cut off: each name once, then the first two.
+  const named = [...new Set(names.map(name => name.replace(/ \([^)]*\)$/u, '')))].slice(0, 2).join(' and ');
+  return `This layout leaves out ${names.length} parts that must be seen, such as ${named}. They are shown anyway.`;
 }
