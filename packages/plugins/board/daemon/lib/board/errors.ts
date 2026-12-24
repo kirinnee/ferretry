@@ -41,11 +41,11 @@ export class BoardUnavailableError extends Error {
     this.detail = detail;
   }
 
-  /** What a failed read of the board is, for the paths that name their own detail: a newer file says so, anything else keeps `detail`. */
-  static fromFailure(failure: DbFailure, detail: string): BoardUnavailableError {
+  /** What a failed read of the board is, for the paths that name their own detail: a newer file says so, anything else keeps `what` and the kind as its detail. */
+  static fromFailure(failure: DbFailure, what: string): BoardUnavailableError {
     return failure.kind === 'damaged'
       ? BoardUnavailableError.fromDamage(failure.damage)
-      : new BoardUnavailableError(detail);
+      : new BoardUnavailableError(`${what} (${failure.kind})`);
   }
 
   /** A database the board could not open: a file another version wrote says so ({@link NEWER_FILE_WORDS}), anything else keeps the fixed words. */

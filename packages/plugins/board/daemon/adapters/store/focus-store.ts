@@ -133,9 +133,7 @@ export class SqliteFerretFocus implements FerretFocus {
     const message = `the board's focus could not be ${what} for ${ferret}: ${refusal.message}`;
     this.diagnostics.warn(message);
     // A file another version wrote keeps its words; every other refusal is the fixed ones.
-    return refusal instanceof BoardUnavailableError
-      ? new BoardUnavailableError(message, refusal.message)
-      : new BoardUnavailableError(message);
+    return new BoardUnavailableError(message, refusal instanceof BoardUnavailableError ? refusal.message : undefined);
   }
 
   private async write(ferret: string, sql: string, params: readonly unknown[]): Promise<void> {
