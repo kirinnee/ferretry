@@ -83,7 +83,7 @@ export interface MachineStop {
  * it answers "already up to date" (`updater.ts` `#refreshDefinition`). A real machine installs as the nix profile entry `v5`
  * (`nix profile install …#v5`), which a refreshed upgrade moves to the newest build; then the daemon restarts. The name is `v5`,
  * not `preview`: `#preview` is only the TEST build, and `upgrade preview` on a machine with no such entry finds nothing, restarts the
- * old daemon and brings this page back (a dead end). A test machine uses `preview`: the hint below says so.
+ * old daemon and brings this page back (a dead end). The hint below says what to do when the entry has another name.
  *
  * THE LINE IS ALWAYS THE ONE WITH A COPY: `nixUpdateWithCopy` (`@ferretry/std`, `install-lines.ts`, the one spelling) stops the daemon,
  * copies the Ferretry folder and only then upgrades, so a newer build that changes stored files can be undone. No page shows
@@ -101,17 +101,21 @@ const COPY_FIRST = 'This keeps a copy of your data first.';
  */
 export function nixUpdatePart(name: string, entry: string): { readonly next: string; readonly command?: string } {
   try {
-    return { next: `${COPY_FIRST} ${runOn(name)}`, command: nixUpdateWithCopy(entry) };
+    return { next: `${COPY_FIRST} ${nixRunOn(name)}`, command: nixUpdateWithCopy(entry) };
   } catch {
     return {
-      next: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
+      next: `Installed with Nix on Linux? Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
     };
   }
 }
 
-/** Small, in front of the reference line, and only beside the nix command: the entry's name can differ, and a test build's is preview. */
+/**
+ * Small, in front of the reference line, and only beside the nix command: the entry's name can differ; the line copies `~/.ferretry` unless
+ * `FY_HOME` is set in THAT terminal (a service can have it while the terminal has not), so a person with data elsewhere sets it first; and
+ * a machine that was not set up with Nix has no such entry, so it copies the folder and updates the way it was installed.
+ */
 const ENTRY_NAME_HINT =
-  'Is the entry called something else in nix profile list? Use that name in place of v5 (the test build: preview). Set up with the preview installer? Copy the folder ~/.ferretry first. Run the installer again.';
+  'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Set FY_HOME to it in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again).';
 
 /**
  * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The words make
@@ -120,6 +124,9 @@ const ENTRY_NAME_HINT =
  * long it takes is not measured. So the page says: press Reload if it is still here.
  */
 const runOn = (name: string): string => `Run this in a terminal on ${name}:`;
+
+/** The same, in front of the Nix line: a Mac's `cp` may stop at the home's socket file and nobody tried it, so only Linux is promised. */
+const nixRunOn = (name: string): string => `Installed with Nix on Linux? ${runOn(name)}`;
 
 const the = (machine: string | undefined): string => machine ?? 'that machine';
 
@@ -204,6 +211,7 @@ export function describeStop(facts: StopFacts): MachineStop {
         headline: `Update ${name} to keep using it`,
         why: `This app is newer than ${name}. Update it, then press Reload if this page is still here.`,
         // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
+        // Bare `fy update` (versions differ) makes no copy: it stays until the updater with the copy inside has landed, before 5.0.1.
         ...(facts.sameVersion === undefined
           ? { next: runOn(name), command: UPDATE_DAEMON_COMMAND }
           : nixUpdatePart(name, REAL_ENTRY)),

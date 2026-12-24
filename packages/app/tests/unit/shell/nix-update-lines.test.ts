@@ -1,66 +1,135 @@
 import { expect, test } from 'bun:test';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 /**
- * NO SCREEN OR SHOWN TEXT GIVES `nix profile upgrade` FOR THE REAL ENTRY WITHOUT THE COPY. The line that updates a Nix profile entry
- * is one string (`nixUpdateWithCopy`, `packages/std/src/install-lines.ts`); a second spelling anywhere in the sources, with the entry
- * `v5` or with a refreshed upgrade, would let a person update with no copy of their data. This reads the SOURCES (not one constant):
- * every non-test source file of the repository's packages, line by line.
+ * NO SHOWN TEXT GIVES `nix profile upgrade` WITHOUT THE COPY BEFORE IT. The line that updates a Nix profile entry is one string
+ * (`nixUpdateWithCopy`, `packages/std/src/install-lines.ts`); a second spelling anywhere in shown text, for the entry `v5`, a refreshed
+ * upgrade, `--all`, an entry from a variable or any other, would let a person update with no copy of their data.
+ *
+ * This reads the SOURCES (not one constant): EVERY line naming `nix profile upgrade` in the non-test text files of `packages/`, in
+ * `INSTALLATION.md` and in `scripts/release/install.sh`. A hit passes only as: the one spelling (copy first), a comment (it explains, it
+ * shows nothing), steps in WORDS that say the copy first, or a NAMED entry of the allow-list below, each with the true reason.
+ * NOT scanned: `docs/` (prose; `docs/updating.md` owns the update line and its examples carry the copy) and `*.test.*` / `tests/` (they
+ * quote the bad forms on purpose).
  */
 
 const repository = join(import.meta.dir, '../../../../..');
 const OWNER = 'packages/std/src/install-lines.ts';
 
-const sources = (directory: string): string[] =>
+/** A line that may name `nix profile upgrade` WITHOUT the copy before it, and why that is true. Each must match exactly once. */
+const ALLOWED: readonly { readonly file: string; readonly contains: string; readonly reason: string }[] = [
+  {
+    file: 'packages/plugins/updates/contract/install.ts',
+    contains: 'steps: [{ command: `nix profile upgrade ${method.element}` }, restart]',
+    reason:
+      'the nix-profile plan is `kind: self` data: never run (the updater runs its own upgrade) and no screen lists its steps, but `fy update check --json` and `fy daemon update --check --json` print it',
+  },
+  {
+    file: 'packages/cli/src/lib/update/updater.ts',
+    contains: 'failedCommand(`nix profile upgrade ${method.element}`',
+    reason:
+      'the report of the command the updater itself ran and that failed, with its error: a sentence about what happened, not a line to paste',
+  },
+  {
+    file: 'INSTALLATION.md',
+    contains: 'or `nix profile upgrade`, restarts the daemon',
+    reason: 'prose naming what `fy daemon update` runs for a Nix install, not a line to paste',
+  },
+];
+
+const TEXT = /\.(ts|tsx|css|html|sh|md|json|ya?ml|txt)$/u;
+
+const files = (directory: string): string[] =>
   readdirSync(directory).flatMap(name => {
     if (name === 'node_modules' || name === 'tests' || name === 'dist' || name.startsWith('.')) return [];
     const path = join(directory, name);
-    if (statSync(path).isDirectory()) return sources(path);
-    return /\.(ts|tsx|css|html)$/u.test(name) && !/\.test\./u.test(name) ? [path] : [];
+    if (statSync(path).isDirectory()) return files(path);
+    return TEXT.test(name) && !/\.test\./u.test(name) ? [path] : [];
   });
 
-/** The lines of the sources that name a Nix profile upgrade of the real entry or a refreshed one. */
-const shown = (): { file: string; line: number; text: string }[] =>
-  sources(join(repository, 'packages')).flatMap(path =>
-    readFileSync(path, 'utf8')
-      .split('\n')
-      .flatMap((text, index) =>
-        /nix profile upgrade/u.test(text) && /(--refresh|\bv5\b)/u.test(text)
-          ? [{ file: relative(repository, path), line: index + 1, text }]
-          : [],
-      ),
-  );
+type Hit = { readonly file: string; readonly line: number; readonly text: string };
 
-test('a shown nix profile upgrade of the real entry always has the copy before it, and is spelled in one file', () => {
-  const found = shown();
+const hitsIn = (file: string, content: string): Hit[] =>
+  content
+    .split('\n')
+    .flatMap((text, index) => (/nix\s+profile\s+upgrade/u.test(text) ? [{ file, line: index + 1, text }] : []));
+
+/** Why a hit is NOT allowed, or `null` when it is. Pure: the same rule judges the real sources and the bad samples below. */
+const problemWith = (hit: Hit): string | null => {
+  const text = hit.text;
+  if (hit.file === OWNER) {
+    if (/^\s*(\/\/|\*|\/\*)/u.test(text)) return null;
+    return text.includes('cp -a') && text.indexOf('cp -a') < text.indexOf('nix profile upgrade')
+      ? null
+      : 'the one spelling has no copy before it';
+  }
+  if (/^\s*(\/\/|\*|\/\*|#|<!--)/u.test(text)) return null;
+  if (text.includes('copy the folder') && text.indexOf('copy the folder') < text.indexOf('nix profile upgrade'))
+    return null;
+  if (ALLOWED.some(entry => entry.file === hit.file && text.includes(entry.contains))) return null;
+  return `${hit.file}:${hit.line}: a shown nix profile upgrade with no copy before it: ${text.trim()}`;
+};
+
+const scanned = (): Hit[] => {
+  const paths = [
+    ...files(join(repository, 'packages')),
+    join(repository, 'INSTALLATION.md'),
+    join(repository, 'scripts/release/install.sh'),
+  ].filter(path => existsSync(path));
+  return paths.flatMap(path => hitsIn(relative(repository, path), readFileSync(path, 'utf8')));
+};
+
+test('every nix profile upgrade in shown text has the copy before it, or is a named exception', () => {
+  const found = scanned();
   // A positive control: the one spelling is found, so the search is not blind.
-  expect(found.some(hit => hit.file === OWNER)).toBe(true);
-  for (const hit of found) {
-    if (hit.file === OWNER) {
-      expect(hit.text.indexOf('cp -a'), `${hit.file}:${hit.line}`).toBeGreaterThanOrEqual(0);
-      expect(hit.text.indexOf('cp -a'), `${hit.file}:${hit.line}`).toBeLessThan(
-        hit.text.indexOf('nix profile upgrade'),
-      );
-    } else {
-      // Anywhere else only a comment (it explains, it does not show) may name it, or steps in WORDS that say the copy first
-      // (the page's fallback for an entry name the line cannot hold); never a ready line without the copy.
-      const comment = /^\s*(\/\/|\*|\/\*)/u.test(hit.text);
-      const copyFirst =
-        hit.text.includes('copy the folder') &&
-        hit.text.indexOf('copy the folder') < hit.text.indexOf('nix profile upgrade');
-      expect(comment || copyFirst, `${hit.file}:${hit.line}: ${hit.text.trim()}`).toBe(true);
-    }
+  expect(found.some(hit => hit.file === OWNER && hit.text.includes('cp -a'))).toBe(true);
+  expect(found.filter(hit => problemWith(hit) !== null).map(problemWith)).toEqual([]);
+  // The allow-list is true today: every entry matches exactly one line, so a stale entry (or a second line) is red.
+  for (const entry of ALLOWED) {
+    const matches = found.filter(hit => hit.file === entry.file && hit.text.includes(entry.contains));
+    expect(matches, `${entry.file}: ${entry.reason}`).toHaveLength(1);
   }
 });
 
+test('the check turns red on the bad forms: every entry, a variable, --all, a refresh, a page string', () => {
+  const bad: readonly string[] = [
+    "const line = 'nix profile upgrade --refresh v5; fy daemon restart';",
+    'const line = `nix profile upgrade ${REAL_ENTRY}`;',
+    'const line = `nix profile upgrade --refresh ${entry} && fy daemon restart`;',
+    "command: 'nix profile upgrade --all',",
+    '<code>nix  profile   upgrade v5</code>',
+    '  nix profile upgrade --refresh v5 && fy daemon restart',
+  ];
+  for (const text of bad) {
+    const hit = hitsIn('packages/app/src/shell/some-page.tsx', text)[0];
+    expect(hit, text).toBeDefined();
+    expect(problemWith(hit as Hit), text).not.toBeNull();
+  }
+  // The same words in a comment, or with the copy first, or the owner's line, pass.
+  expect(
+    problemWith({ file: 'packages/app/src/x.ts', line: 1, text: ' * `nix profile upgrade` is spelled once' }),
+  ).toBeNull();
+  expect(
+    problemWith({
+      file: OWNER,
+      line: 1,
+      text: 'fy daemon stop && cp -a ~/.ferretry ~/b && nix profile upgrade --refresh v5; fy daemon restart',
+    }),
+  ).toBeNull();
+  expect(problemWith({ file: OWNER, line: 1, text: 'nix profile upgrade --refresh v5' })).not.toBeNull();
+  // An exception names its file: the same text in another file is not covered.
+  expect(problemWith({ file: 'packages/app/src/x.ts', line: 1, text: ALLOWED[0]?.contains ?? '' })).not.toBeNull();
+});
+
 /**
- * THE ONE ALLOWED EXCEPTION: `packages/plugins/updates/contract/install.ts`, the `nix-profile` plan's step `nix profile upgrade <element>`. It
- * is data of a `kind: 'self'` plan, which is neither shown (the CLI and the app print `fy update` for a self plan and list steps only for a
- * plan that is not self) nor run (the updater runs its own upgrade). This test goes red the day that plan stops being `self`, or a
- * second such line appears there, because then the line could be shown without the copy.
+ * THE NAMED EXCEPTION IN THE UPDATE PLAN: `packages/plugins/updates/contract/install.ts`, the `nix-profile` plan's step
+ * `nix profile upgrade <element>`. It is data of a `kind: 'self'` plan, which no screen lists (the CLI and the app print `fy update`
+ * for a self plan and list steps only for a plan that is not self) and nobody runs (the updater runs its own upgrade) — but the JSON
+ * of `fy update check --json` and `fy daemon update --check --json` prints it. This test goes red the day that plan stops being
+ * `self`, or a second such line appears there, because then a screen could show it without the copy.
  */
-test('the nix-profile step of the update plan stays the one unshown exception', () => {
+test('the nix-profile step of the update plan stays the one exception, in a self plan', () => {
   const file = 'packages/plugins/updates/contract/install.ts';
   const lines = readFileSync(join(repository, file), 'utf8').split('\n');
   const steps = lines.flatMap((text, index) => (/command: `nix profile upgrade \$\{/u.test(text) ? [index] : []));

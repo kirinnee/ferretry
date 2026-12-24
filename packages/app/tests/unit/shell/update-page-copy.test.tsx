@@ -72,7 +72,7 @@ test('the older machine on the same version shows the line with the copy, and on
   const line = nixUpdateWithCopy('v5');
   expect(view.container.querySelector('[data-stop-command]')?.textContent).toBe(line);
   expect(view.container.textContent).toContain(
-    'This keeps a copy of your data first. Run this in a terminal on laptop:',
+    'This keeps a copy of your data first. Installed with Nix on Linux? Run this in a terminal on laptop:',
   );
   const buttons = [...view.container.querySelectorAll('button')].filter(
     button => button.getAttribute('aria-label') === 'Copy command',
