@@ -220,7 +220,7 @@ describe('what a lead is told about a move that was refused', () => {
     );
     should(jobs.why).containEql('will check again');
     should(jobs.why).not.containEql('approv');
-    should(approved.why).containEql('the owner must approve again once they have ended');
+    should(approved.why).containEql('the approval is over: move it yourself once they have ended');
     should(survivors.why).containEql('still running after the Warden stopped them: pid 41 (bun)');
   });
 

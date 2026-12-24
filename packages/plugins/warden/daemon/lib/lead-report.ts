@@ -419,7 +419,7 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
       return `It was already moved ${why.moves === 1 ? 'once' : `${why.moves} times`} in the last hour, the most the Warden settings allow (${why.max} an hour).`;
     case 'jobs':
       return why.approved === true
-        ? `Its background jobs are still running (${why.jobs}). The Warden does not stop a ferret's background jobs yet, so approving it did not move it: the owner must approve again once they have ended.`
+        ? `Its background jobs are still running (${why.jobs})${why.waitedMinutes === undefined ? '' : ` after the Warden waited ${why.waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet, so the move the owner approved was not made and the approval is over: move it yourself once they have ended.`
         : `Its background jobs are still running (${why.jobs})${why.waitedMinutes === undefined ? '' : ` after the Warden waited ${why.waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet, so it left it where it is and will check again.`;
     case 'survivors':
       return `These background jobs were still running after the Warden stopped them: ${why.jobs}.`;
