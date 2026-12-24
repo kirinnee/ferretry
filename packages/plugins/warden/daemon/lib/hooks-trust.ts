@@ -1,8 +1,8 @@
 /**
  * Codex runs no hook until a person trusts it in Codex's own screen ("Hooks need review"; design: screens › Case 14). Ferretry's
  * own four come approved with the launch (docs/harness-dialogs.md), so a screen that stands is about SOMEBODY ELSE'S hooks: the
- * owner's own, or a repository's. Warden never answers that screen with a yes and never writes a trust mark. What it does, from the STATE of the fleet
- * on each look (never from a hook report):
+ * owner's own, or a repository's. Warden never answers that screen with a yes and never writes a trust mark. What it does, from the
+ * STATE of the fleet on each look (never from a hook report):
  *
  * - ONE notice per Codex login and Pacific day is raised when a ferret on that login shows the screen and the login has no notice
  *   standing. It never closes by itself: it stays until the owner dismisses it, and a dismissed one is raised again only when the
@@ -35,7 +35,7 @@ export function hooksTrustAsk(login: string): MachineRaise {
   return {
     title: "Codex found commands that are not Ferretry's",
     subject: "Codex found commands that are not Ferretry's",
-    why: 'They stay off until you say yes. Ferrets that work alone go on without them; one you drive waits for your answer.',
+    why: 'They stay off until you say yes. Ferrets that work alone go on without them.',
     context: [
       `Login: \`${login}\``,
       'Codex calls them hooks: commands it runs by itself.',
@@ -47,7 +47,7 @@ export function hooksTrustAsk(login: string): MachineRaise {
       'This stays until you dismiss it. If you dismiss it and a Codex ferret on this login shows that screen on a later day, it comes back.',
     ].join('\n'),
     howToResolve:
-      'Start a Codex ferret on this login that you drive yourself. At its start Codex shows "Hooks need review": press 1, "Review hooks", and read each one. Trust only a hook you know; "Trust all and continue" lets every hook on the list run. If you do not know them, change nothing: they stay off. In a Codex that is already running, type `/hooks` to review them there.',
+      'Start a Codex ferret on this login that you drive yourself, without a task. At its start Codex shows "Hooks need review": press 1, "Review hooks", and read each one. Trust only a hook you know; "Trust all and continue" lets every hook on the list run. If you do not know them, change nothing: they stay off. In a Codex that is already running, type `/hooks` to review them there.',
     notice: true,
   };
 }

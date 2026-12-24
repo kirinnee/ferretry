@@ -12,7 +12,7 @@ import type { FeatureContribution, FerretsContext, FerretsFeature } from './type
 const JOURNAL_LIMIT_BYTES = 16 * 1024 * 1024;
 
 /**
- * A harness's own hook reports about its ferret (Claude's `Stop`, `Notification`, `PreCompact`; Codex's next): a fact the
+ * A harness's own hook reports about its ferret (Claude's `Stop`, `Notification`, `PreCompact`; four of Codex's): a fact the
  * daemon turns into the `ferret.signal` hook, which Warden hears to sweep at once. Nothing is stored here: the report is
  * only worth acting on now, and the journal and the transcript already hold what happened.
  *

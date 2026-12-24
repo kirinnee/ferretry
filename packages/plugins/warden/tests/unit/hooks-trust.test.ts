@@ -94,6 +94,8 @@ describe('the notice about hooks in Codex that are not Ferretry’s', () => {
     should(ask.context).not.match(/closes by itself/u);
     should(ask.howToResolve).match(/read each one\. Trust only a hook you know/u);
     should(ask.howToResolve).not.match(/press 2/u);
+    // A start WITH a task gives up on that screen after half a minute.
+    should(ask.howToResolve).match(/drive yourself, without a task/u);
     should(`${ask.why} ${ask.context}`).not.match(/cannot hear|are lost/u);
     checkNoticeWords({
       title: ask.title ?? '',
