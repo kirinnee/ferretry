@@ -518,29 +518,61 @@ hosted app** (a passkey and each browser's device key belong to the address, so 
 ### The app follows releases
 
 Once 5.0.0 is out, the app at this address must follow the release, not the preview slot: a newer preview app would tell
-every real user "Update <machine> to keep using it". So the workflow has **two ways in**, and only two:
+every real user "Update <machine> to keep using it". So the workflow has **two ways in**, and only two. The rule for both:
+on the day of a release the app goes live by itself, or the run is **red** and says what to do. Never a green run without the
+app, never an older app over a newer one.
 
-1. **The preview** — a push to `rebuild/preview`. It deploys as before **until a stable release of major 5 or higher is
-   public on GitHub**. From then on it deploys nothing; the run stays green and says why. If GitHub cannot be read, the
-   run is red and nothing deploys.
+1. **The preview** — a push to `rebuild/preview`. It deploys as before **until a stable tag `vX.Y.Z` of major 5 or higher
+   exists** (`git ls-remote --tags`) or a stable release of it is public. The tag ends the preview, not the public release:
+   the release run needs 30 to 50 minutes, and a preview push in that time could put an older app over the one that run is about to
+   deploy. From then on a preview push deploys nothing; the gate stays green and says why. If the tags or the releases cannot be
+   read, the run is red and nothing deploys.
 2. **A release** — a push of a stable tag `vX.Y.Z` of major 5 (never one with a `-`). The commit must be on `origin/main`
-   (what `cd.yaml` proves for a release). A 4.x repair or a later 6.0.0 skips quietly, with the reason. The deploy waits
-   until the GitHub release is public with every file `checksums.txt` names, plus `checksums.txt` and
-   `install.sh` (the `.sig` is not waited for: it exists only once a release key is set) (job `wait-release`, up to 50 minutes, read-only, no secret). Then it builds, signs, verifies and
-   Then it builds, signs, verifies and
-   deploys the same way as the preview, from the same environments and key, and the same never-backwards rule holds.
+   (what `cd.yaml` proves for a release). A 4.x repair or a later 6.0.0 skips quietly, with the reason.
+
+What a release run does, in this order:
+
+1. `gate` decides the way in and relates the tag's commit to the live app. Only `ahead` or `identical` goes on. `behind` or
+   `diverged` is **red**, with the way out in the text. One green exception: the live commit itself carries a newer stable tag of
+   major 5, so a newer release is live already (`scripts/ci/pwa-live-is-newer-release.sh`). A preview push keeps its quiet green skip.
+2. `build` and `sign` run, and `wait-release` waits until the GitHub release is public (up to 50 minutes, read-only, no secret). An
+   asset counts when its state is `uploaded` and its size is above 0. `checksums.txt` and `install.sh` must be there; `checksums.txt`
+   must be whole (every line 64 hex digits and a name) and name at least the archive of every platform and a `.deb` and a `.rpm`;
+   every file it names must be an asset. The `.sig` is not waited for: it exists only once a release key is set. An empty or cut-off file
+   is "not yet", and one bad answer from GitHub, a broken answer included, is asked again; only five minutes of wrong answers in a row end the run (red).
+3. **After** the wait, `project` reads the Pages project and `verify` proves the signed release and approves the live deployment's id. (A
+   preview run does not wait: `wait-release` is skipped there.)
+4. `deploy`, the one job in the concurrency group, takes a **last look** right before the upload, with curl, jq and `git ls-remote` only:
+   it reads the project's live deployment id again and compares it with the id `verify` approved (`none` counts as a value). Different or
+   unreadable is red: "the live app changed since this was checked: re-run ALL jobs of this run". A preview run also looks for a stable
+   tag once more; one that exists is red, never a green run that deployed nothing. It also refuses a ref that moved (a branch whose head
+   is not this commit, a tag that no longer names it).
+5. `served-app` compares every served file with the signed list.
 
 Facts that hold in both:
 
 - The major (`5`) is held in one place: `env.FY_APP_MAJOR` of the workflow.
-- On a release the build gets `FY_RELEASE_TAG=<tag>`; on a preview push it gets nothing, so a preview app never offers a release that does not exist yet.
+- On a release the build gets `FY_RELEASE_TAG=<tag>`, which `packages/app/vite.config.ts` reads for the install lines; on a preview
+  push it gets nothing, so a preview app never offers a release that does not exist yet.
 - `public-build` and `publish-build` (the rolling test build's files) run for the preview only, never for a tag.
 - The concurrency group `pwa-pages-v5` is on the `deploy` job alone. A group around the whole run would hold every preview
-  push behind a release run that waits, and a third run would drop the pending second one.
-- The deploy refuses a moved ref: a branch whose head is not this commit, or a tag that no longer names it.
-- The check that every served file equals the signed list (`served-app`) runs after either deploy.
+  push behind a release run that waits.
 - The owner runs `scripts/local/setup-pwa-release-v5.sh --rules-only` once so both environments also allow the tags `v*.*.*`.
   Until then a release run is stopped at the environment gate and nothing is published.
+- **Merge day:** from `merge-check.sh` until the app of 5.0.0 is live, nobody moves `rebuild/preview`.
+
+#### When the app of a release did not go live
+
+- **(a) Red before the upload** (rules missing, GitHub slow, the live app changed): repair the cause, then **re-run ALL jobs of the same
+  tag**, not `deploy` alone. A deploy-only re-run finds none of the earlier attempt's hand-offs and fails on purpose.
+- **(b) The live commit is not in the tag's history** (gate or `verify` red, "behind" or "diverged"): merge the live commit into `main` by a
+  normal pull request with a `fix:` title; the next 5.0.x release brings the app.
+- **(c) Uploaded, but the served bytes are wrong** (`served-app` red): a re-run of the same commit uploads nothing, because the live commit is
+  then the run's own commit and `verify` skips. Roll back to the deployment before in Cloudflare Pages first, then re-run ALL jobs: the live
+  sequence is then lower than the run's, so the build is uploaded again. (A new patch tag does the same with a new sequence.) An app that
+  received wrong bytes refuses them: every file is checked against the signed list.
+- **(d) More than two uploads waiting:** GitHub keeps one waiting run per group and drops the middle one; it shows as cancelled. Re-run it
+  if it was the newest.
 
 **Two gaps, said plainly.** After 5.0.0 the preview slot no longer moves this address; it needs an address of its own, and that is a later part, not built here.
 After 5.0.0 a Nix user follows `main`; between a push to `main` and its release (about 30 to 40 minutes) the machine is newer than the app and reads
