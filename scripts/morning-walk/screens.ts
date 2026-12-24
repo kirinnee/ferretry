@@ -8833,48 +8833,62 @@ async function s91(rig: Rig, w: World): Promise<void> {
       api.seen(`devices listed before: ${devRows}`);
       await add.click({ timeout: 5000 }).catch(() => undefined);
       await sleep(4000);
-      const codeBox = p.page.locator('div, section').filter({ hasText: 'Read the code below' }).last();
-      const boxButtons = await codeBox
-        .getByRole('button')
-        .allInnerTexts()
-        .catch(() => []);
-      const panel = await mainText();
+      const codeNow = flat(await mainText());
+      const hasCode = /[A-Z0-9]{4}-[A-Z0-9]{4}/u.test(codeNow);
       row(
         18,
-        `pressed "Add a device": ${/[A-Z0-9]{4}-[A-Z0-9]{4}/u.test(panel) ? 'a pairing code stands on the page' : 'NO code seen'}; buttons in the code box: ${flat(boxButtons.join(' | '))}; words: ${hide(panel).slice(panel.indexOf('Read the code below'), panel.indexOf('Read the code below') + 200)}`,
+        `pressed "Add a device": ${hasCode ? 'a pairing code stands on the page' : 'NO code seen'}; ${hide(codeNow).slice(codeNow.indexOf('Read the code below'), codeNow.indexOf('Read the code below') + 200)}`,
       );
       api.picture(await rig.shot(p, 'S91-add-a-device-code-w1280'));
-      const codeRevoke = codeBox.getByRole('button', { name: /revoke|cancel|stop/i }).first();
-      if ((await codeRevoke.count()) > 0) {
-        await codeRevoke.click({ timeout: 5000 }).catch(() => undefined);
-        await sleep(3000);
-        const t = await mainText();
-        row(
-          20,
-          `pressed the code's own "${flat(await codeRevoke.innerText().catch(() => '?'))}" button: the code box ${t.includes('Read the code below') ? 'STILL stands' : 'is gone'}; ${hide(t).slice(0, 160)}`,
-        );
+      const namesNow = async (): Promise<string[]> =>
+        (
+          await p.page
+            .getByRole('button')
+            .allInnerTexts()
+            .catch(() => [])
+        )
+          .map(x => flat(x))
+          .filter(x => x.length > 0);
+      const before = await namesNow();
+      const rv = p.page.locator('[data-pair-revoke-code]').first();
+      if ((await rv.count()) > 0) {
+        await rv.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(2000);
+        const after = await namesNow();
+        const fresh = after.filter(x => !before.includes(x));
+        api.seen(`after "Revoke now": new buttons: ${fresh.join(' | ') || 'none'}`);
+        api.picture(await rig.shot(p, 'S91-revoke-code-ask-w1280'));
+        const confirm = p.page.getByRole('button', { name: /yes|confirm|sure|revoke it|revoke the code/i }).first();
+        if ((await confirm.count()) > 0) {
+          const lab = flat(await confirm.innerText().catch(() => '?'));
+          await confirm.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(3000);
+          const t = await mainText();
+          row(
+            20,
+            `pressed "Revoke now" and then "${lab}": the code ${/[A-Z0-9]{4}-[A-Z0-9]{4}/u.test(t) ? 'STILL stands' : 'is gone'}; ${hide(t).slice(t.indexOf('Add a device'), t.indexOf('Add a device') + 140)}`,
+          );
+        } else {
+          const t = await mainText();
+          row(
+            20,
+            `pressed "Revoke now"; no further confirm button (${fresh.join(' | ') || 'none'}); the code ${/[A-Z0-9]{4}-[A-Z0-9]{4}/u.test(t) ? 'STILL stands' : 'is gone'}`,
+          );
+        }
         api.picture(await rig.shot(p, 'S91-code-revoked-w1280'));
-      } else
-        row(
-          20,
-          `NOT PRESSED: no revoke/cancel button inside the code box (its buttons: ${flat(boxButtons.join(' | '))})`,
-        );
+      } else row(20, `NOT PRESSED: no [data-pair-revoke-code] button (buttons: ${before.join(' | ').slice(0, 200)})`);
       await add.click({ timeout: 5000 }).catch(() => undefined);
       await sleep(3000);
-      const done = p.page
-        .locator('div, section')
-        .filter({ hasText: 'Read the code below' })
-        .last()
-        .getByRole('button', { name: /^done$/i })
-        .first();
+      const done = p.page.locator('[data-pair-discard]').first();
       if ((await done.count()) > 0) {
         await done.click({ timeout: 4000 }).catch(() => undefined);
         await sleep(2500);
+        const t = await mainText();
         row(
           20,
-          `pressed the code's "Done": the code box ${(await mainText()).includes('Read the code below') ? 'STILL stands' : 'is gone'}`,
+          `pressed the code's "Done": the code ${/[A-Z0-9]{4}-[A-Z0-9]{4}/u.test(t) ? 'STILL stands' : 'is gone'}`,
         );
-      }
+      } else row(20, 'NOT PRESSED: no [data-pair-discard] "Done" button');
       // (B) two new devices pair; the first page shows the notices
       const d3 = await rig.openApp(m, 'phone');
       await sleep(4000);
@@ -8982,7 +8996,18 @@ async function s91(rig: Rig, w: World): Promise<void> {
           await sleep(2500);
           say('after pressing Revoke on the row', await mainText());
           api.picture(await rig.shot(p, 'S91-revoke-device-ask-w1280'));
-          const yes = p.page.getByRole('button', { name: /^(revoke|yes|confirm|remove)/i }).last();
+          api.seen(
+            `buttons after the row Revoke: ${(
+              await p.page
+                .getByRole('button')
+                .allInnerTexts()
+                .catch(() => [])
+            )
+              .map(x => flat(x))
+              .filter(x => /revoke|keep|cancel|confirm|yes/i.test(x))
+              .join(' | ')}`,
+          );
+          const yes = p.page.getByRole('button', { name: /yes|confirm|sure|revoke \S+/i }).last();
           if ((await yes.count()) > 0 && (await yes.isVisible().catch(() => false))) {
             const lab = flat(await yes.innerText().catch(() => '?'));
             await yes.click({ timeout: 5000 }).catch(() => undefined);
@@ -9033,6 +9058,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
         for (let i = 0; i < Math.min(Math.max(t.length, 1), 1400); i += 290)
           api.seen(`${label}${i === 0 ? '' : ' (cont.)'}: ${t.slice(i, i + 290)}`);
       };
+      const content = (t: string): string => flat(t.split('Host checks Files').pop() ?? t);
       const yamlOf = (name: string): string => {
         try {
           return readFileSync(join(m.home, 'config', name), 'utf8');
@@ -9072,21 +9098,32 @@ async function s92(rig: Rig, w: World): Promise<void> {
       await section('warden', async () => {
         await page('warden/warden');
         const before = yamlOf('warden.yaml');
-        say('warden page', await bodyText(p));
-        // 69: the Warden on switch
+        say('warden page', content(await bodyText(p)));
         const on = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
         const wasOn = await on.isChecked().catch(() => undefined);
         await on.click({ timeout: 5000 }).catch(() => undefined);
         await sleep(800);
         api.picture(await rig.shot(p, 'S92-warden-switch-changed-w1280'));
         await press(/save warden settings/i, 'Save Warden settings');
-        say('after Save (switch off)', await bodyText(p));
-        row('69', `"Warden on" was ${String(wasOn)}; pressed it and Save; ${lineDiff(before, yamlOf('warden.yaml'))}`);
+        say('after Save (switch off)', content(await bodyText(p)).slice(-500));
+        row('69a', `"Warden on" was ${String(wasOn)}; pressed it and Save; ${lineDiff(before, yamlOf('warden.yaml'))}`);
+        await page('warden/warden');
+        const off = yamlOf('warden.yaml');
+        await p.page
+          .getByRole('checkbox', { name: /^Warden on$/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(800);
+        await press(/save warden settings/i, 'Save Warden settings');
+        row('69b', `pressed it again (back ON) and Save; ${lineDiff(off, yamlOf('warden.yaml'))}`);
         // 68: Discard returns a changed value
         await page('warden/warden');
         const nums = p.page.locator('input[type="number"]');
         const nCount = await nums.count();
-        api.seen(`number fields on the Warden page: ${String(nCount)}`);
+        api.seen(
+          `number fields on the Warden page: ${String(nCount)}; labels: ${(await nums.evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? e.getAttribute('name') ?? '?'))).join(' | ')}`,
+        );
         if (nCount > 0) {
           const first = nums.first();
           const orig = await first.inputValue().catch(() => '?');
@@ -9101,35 +9138,37 @@ async function s92(rig: Rig, w: World): Promise<void> {
             '68',
             `changed the first number from ${orig} to 7.5, pressed "Discard changes": value now ${back} (${back === orig ? 'came back' : 'DID NOT COME BACK'})`,
           );
-          // 70: caps saved
           const mid = yamlOf('warden.yaml');
-          await nums
-            .first()
-            .fill('3')
-            .catch(() => undefined);
-          if (nCount > 1)
+          const vals = [3, 4, 9];
+          for (let i = 0; i < Math.min(nCount, 3); i += 1) {
             await nums
-              .nth(1)
-              .fill('4')
+              .nth(i)
+              .fill(String(vals[i]))
               .catch(() => undefined);
-          if (nCount > 2)
-            await nums
-              .nth(2)
-              .fill('9')
-              .catch(() => undefined);
-          await sleep(600);
+            await sleep(300);
+          }
+          api.picture(await rig.shot(p, 'S92-warden-caps-typed-w1280'));
           await press(/save warden settings/i, 'Save Warden settings');
-          say('after Save (caps 3 / 4 / 9)', await bodyText(p));
-          api.picture(await rig.shot(p, 'S92-warden-caps-saved-w1280'));
-          row('70', `caps set to 3 / 4 / 9 and saved: ${lineDiff(mid, yamlOf('warden.yaml'))}`);
+          say('after Save (caps 3 / 4 / 9)', content(await bodyText(p)).slice(-600));
+          await page('warden/warden');
+          const nowVals = await nums.evaluateAll(els => els.map(e => (e as HTMLInputElement).value));
+          row(
+            '70',
+            `caps typed 3 / 4 / 9 and Save; after a reload the fields hold ${nowVals.join(' / ')}; ${lineDiff(mid, yamlOf('warden.yaml'))}`,
+          );
+          say('warden.yaml now', yamlOf('warden.yaml').replace(/\n/gu, ' ; '));
         } else row('70', 'NOT PRESSED: no number fields');
-        // 71 + 72: radios and the move-to-another-login box
         await page('warden/warden');
         const midB = yamlOf('warden.yaml');
         const radios = p.page.locator('input[type="radio"], [role="radio"]');
         const rCount = await radios.count();
-        api.seen(`radios on the Warden page: ${String(rCount)}`);
-        for (let i = 0; i < Math.min(rCount, 7); i += 1) {
+        const rNames = await radios.evaluateAll(els =>
+          els.map(e =>
+            (e.getAttribute('aria-label') ?? e.closest('label')?.textContent ?? '' ?? '?').trim().slice(0, 30),
+          ),
+        );
+        api.seen(`radios on the Warden page (${String(rCount)}): ${rNames.join(' | ')}`);
+        for (let i = 1; i < rCount; i += 2) {
           await radios
             .nth(i)
             .click({ timeout: 3000, force: true })
@@ -9137,11 +9176,11 @@ async function s92(rig: Rig, w: World): Promise<void> {
           await sleep(300);
         }
         await press(/save warden settings/i, 'Save Warden settings');
+        await page('warden/warden');
         row(
           '71',
-          `pressed every radio (${String(Math.min(rCount, 7))}) and Save: ${lineDiff(midB, yamlOf('warden.yaml'))}`,
+          `pressed every second radio (the other choice of each pair) and Save; ${lineDiff(midB, yamlOf('warden.yaml'))}`,
         );
-        await page('warden/warden');
         const midC = yamlOf('warden.yaml');
         const move = p.page.getByRole('checkbox', { name: /move the ferret to another login/i }).first();
         const moveWas = await move.isChecked().catch(() => undefined);
@@ -9149,10 +9188,16 @@ async function s92(rig: Rig, w: World): Promise<void> {
         await sleep(1200);
         api.picture(await rig.shot(p, 'S92-warden-login-runs-out-w1280'));
         await press(/save warden settings/i, 'Save Warden settings');
-        say('after Save (login runs out)', await bodyText(p));
+        await page('warden/warden');
         row(
           '72',
-          `"Move the ferret to another login" was ${String(moveWas)}; pressed it and Save: ${lineDiff(midC, yamlOf('warden.yaml'))}`,
+          `"Move the ferret to another login" was ${String(moveWas)}; pressed it and Save; ${lineDiff(midC, yamlOf('warden.yaml'))}; the box now ${String(
+            await p.page
+              .getByRole('checkbox', { name: /move the ferret to another login/i })
+              .first()
+              .isChecked()
+              .catch(() => '?'),
+          )}`,
         );
         row(
           '73/74',
@@ -9162,8 +9207,11 @@ async function s92(rig: Rig, w: World): Promise<void> {
       // ── SECRETS 57-61 ──
       await section('secrets', async () => {
         await page('vault/secrets');
-        say('secrets page', await bodyText(p));
-        const name = p.page.locator('input[type="text"]').first();
+        say('secrets page', content(await bodyText(p)));
+        const name = p.page
+          .locator('input[type="password"]')
+          .first()
+          .locator('xpath=preceding::input[@type="text"][1]');
         const value = p.page.locator('input[type="password"]').first();
         await name.fill('WALK_SCENE_A').catch(() => undefined);
         await value.fill('walk-made-up-value-1').catch(() => undefined);
@@ -9183,7 +9231,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
         row('59', `pressed "Replace WALK_SCENE_A": the name box now holds "${nameNow}"`);
         const limits = await press(/limits for walk_scene_a/i, 'Limits for WALK_SCENE_A');
         if (limits) {
-          say('Limits opened', await bodyText(p));
+          say('Limits opened', content(await bodyText(p)));
           api.picture(await rig.shot(p, 'S92-secret-limits-w1280'));
           const save = p.page.getByRole('button', { name: /^save$/i }).last();
           const close = p.page.getByRole('button', { name: /^close$/i }).first();
@@ -9202,7 +9250,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
           );
         } else row('61', 'NOT PRESSED: no "every terminal" box on the page');
         await press(/delete walk_scene_a/i, 'Delete WALK_SCENE_A');
-        say('after Delete press', await bodyText(p));
+        say('after Delete press', content(await bodyText(p)));
         api.picture(await rig.shot(p, 'S92-secret-delete-ask-w1280'));
         const confirm = p.page.getByRole('button', { name: /^(delete|yes|confirm)/i }).last();
         if ((await confirm.count()) > 0) await confirm.click({ timeout: 4000 }).catch(() => undefined);
@@ -9232,7 +9280,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
           .fill('6')
           .catch(() => undefined);
         await press(/save limits/i, 'Save limits');
-        say('after Save limits', await bodyText(p));
+        say('after Save limits', content(await bodyText(p)));
         await page('access/security');
         const kept = await p.page
           .locator('input[type="number"]')
@@ -9259,19 +9307,22 @@ async function s92(rig: Rig, w: World): Promise<void> {
         if ((await confirm.count()) > 0 && (await confirm.isVisible().catch(() => false)))
           await confirm.click({ timeout: 4000 }).catch(() => undefined);
         await sleep(4000);
-        say('tidy AFTER', await bodyText(p));
+        say('tidy AFTER', content(await bodyText(p)));
         api.picture(await rig.shot(p, 'S92-tidy-after-w1280'));
         row('6', 'pressed "Clear now" after stopping one ferret (before/after words above)');
       });
       // ── RUNTIMES 34-36 ──
       await section('runtimes', async () => {
         await page('runtimes/runtimes');
-        say('runtimes page', await bodyText(p));
+        say('runtimes page', content(await bodyText(p)));
         const sw = p.page.getByRole('switch').first();
         const was = await sw.isChecked().catch(() => undefined);
         await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(2000);
+        await press(/^switch off/i, 'Switch off API key');
+        await sleep(1500);
         await sleep(3000);
-        say('after the runtime switch', await bodyText(p));
+        say('after the runtime switch', content(await bodyText(p)));
         row('35', `runtime switch was ${String(was)}, pressed: now ${String(await sw.isChecked().catch(() => '?'))}`);
         const sw2 = p.page.getByRole('switch').first();
         if ((await sw2.isChecked().catch(() => undefined)) !== was)
@@ -9286,11 +9337,11 @@ async function s92(rig: Rig, w: World): Promise<void> {
           .catch(() => []);
         api.seen(`menu of Actions for API key: ${flat(items.join(' | '))}`);
         api.picture(await rig.shot(p, 'S92-runtime-actions-w1280'));
-        const setDefault = p.page.getByRole('menuitem', { name: /set as default/i }).first();
+        const setDefault = p.page.getByRole('menuitem', { name: /make default|set as default/i }).first();
         if ((await setDefault.count()) > 0) {
           await setDefault.click({ timeout: 4000 }).catch(() => undefined);
           await sleep(2500);
-          say('after Set as default', await bodyText(p));
+          say('after Set as default', content(await bodyText(p)));
           const undo = p.page.getByRole('button', { name: /undo/i }).first();
           row('36', `pressed "Set as default": Undo button ${(await undo.count()) > 0 ? 'there' : 'not found'}`);
           if ((await undo.count()) > 0) {
@@ -9305,7 +9356,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
         if ((await remove.count()) > 0) {
           await remove.click({ timeout: 4000 }).catch(() => undefined);
           await sleep(2000);
-          say('Remove dialog', await bodyText(p));
+          say('Remove dialog', content(await bodyText(p)));
           api.picture(await rig.shot(p, 'S92-runtime-remove-dialog-w1280'));
           const close = p.page.getByRole('button', { name: /^(close|cancel|keep)/i }).first();
           if ((await close.count()) > 0) await close.click({ timeout: 4000 }).catch(() => undefined);
@@ -9316,7 +9367,7 @@ async function s92(rig: Rig, w: World): Promise<void> {
           const go2 = p.page.getByRole('button', { name: /^remove/i }).last();
           if ((await go2.count()) > 0) await go2.click({ timeout: 4000 }).catch(() => undefined);
           await sleep(3500);
-          const listed = await rig.fy(m, ['runtime', 'list']);
+          const listed = await rig.fy(m, ['runtime', 'ls']);
           row(
             '34',
             `pressed Remove (dialog Close first, then confirm): fy runtime list: ${flat(listed.out).slice(0, 220)}`,
@@ -9327,11 +9378,11 @@ async function s92(rig: Rig, w: World): Promise<void> {
       await section('login', async () => {
         await page('logins/logins');
         await press(/^open api key$/i, 'Open API key');
-        say('login page', await bodyText(p));
+        say('login page', content(await bodyText(p)));
         api.picture(await rig.shot(p, 'S92-login-page-w1280'));
         const rm = await press(/remove this login/i, 'Remove this login…');
         if (rm) {
-          say('after Remove this login…', await bodyText(p));
+          say('after Remove this login…', content(await bodyText(p)));
           const keep = p.page.getByRole('button', { name: /^keep/i }).first();
           if ((await keep.count()) > 0) {
             await keep.click({ timeout: 4000 }).catch(() => undefined);
@@ -9342,8 +9393,8 @@ async function s92(rig: Rig, w: World): Promise<void> {
           const sure = p.page.getByRole('button', { name: /^remove/i }).last();
           if ((await sure.count()) > 0) await sure.click({ timeout: 4000 }).catch(() => undefined);
           await sleep(4000);
-          say('after the remove confirm', await bodyText(p));
-          const logins = await rig.fy(m, ['login', 'list']);
+          say('after the remove confirm', content(await bodyText(p)));
+          const logins = await rig.fy(m, ['login', 'ls']);
           row('26b', `confirmed the removal: fy login list: ${flat(logins.out).slice(0, 220)}`);
         }
         row('27', 'NOT PRESSED: "Sign out" belongs to a harness sign-in; this machine holds an API-key login only');
