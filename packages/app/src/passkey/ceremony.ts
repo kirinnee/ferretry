@@ -98,7 +98,7 @@ export class PasskeyCeremonyError extends Error {
  */
 export function passkeySentence(kind: PasskeyCeremonyError['kind'], origin: string, browser?: BrowserSaid): string {
   const sentence = kindSentence(kind, origin);
-  // A dismissed or timed-out prompt (`cancelled`) is three short sentences with no error name (owner: niyah, 2026-12-24); the
+  // A dismissed or timed-out prompt (`cancelled`) is three short sentences with no error name; the
   // browser's own words still ride on the error for every other kind, and on `cancelled` for a caller that wants them.
   return browser === undefined || kind === 'cancelled'
     ? sentence

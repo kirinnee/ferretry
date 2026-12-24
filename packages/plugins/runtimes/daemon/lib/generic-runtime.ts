@@ -25,6 +25,8 @@ import {
   MODEL_SET_ITEMS,
   RUNTIMES_CONFIG,
   RuntimesChanged,
+  runtimeFileLoosens,
+  runtimesFileLoosens,
   type AccountChange,
   type AccountChangeView,
   CloneBundleSchema,
@@ -54,7 +56,6 @@ import { type createRuntimesApi, FALLBACK_DEFAULT_RUNTIME } from './service/runt
 import { InstallProgress } from './install-progress.ts';
 import { scrubInstallOutput } from './service/install-output.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
-import { runtimeFileLoosens } from '../../contract/config.ts';
 import { type ApplyAct, assertRequestLive } from './service/apply-bracket.ts';
 import { nativeModelPlan } from './native-model-profile.ts';
 import { nativeSettingsEdit } from './native-machine-settings.ts';
@@ -250,28 +251,32 @@ export class GenericRuntimes {
       }),
     };
   }
-  /**
-   * Whether the set takes a native runtime off its login (moved or removed) or into a shell it was not in: what
-   * `runtimeFileLoosens` reports for each runtime file it writes, the SAME rule Claude Code's and Codex's runtimes use. The
-   * kernel holds every such set for a caller that may not loosen, and a held set is written nowhere, so the page asks for the
-   * one passkey BEFORE the write. A whole-text edit of a file that already exists cannot be read here: it asks too.
-   */
-  private takesRuntimeOffItsLogin(documents: readonly ConfigWriteAllDocument[]): boolean {
-    return documents.some(document => {
-      if (!Object.is(document.def, runtimeItems) || document.name === undefined) return false;
-      const before = this.file(document.name);
-      if (before === undefined) return false;
-      if (typeof document.edit === 'string') return true;
-      if ('remove' in document.edit) return runtimeFileLoosens(before, undefined).length > 0;
-      return runtimeFileLoosens(before, { ...before, ...document.edit.patch }).length > 0;
-    });
-  }
   private file(name: string): RuntimeFile | undefined {
     return this.deps.kernel.config.collection(runtimeItems).get(name);
   }
   /** The logins nothing is derived for (`runtimes.yaml` `withoutRuntime`). */
   private withoutRuntime(): readonly string[] {
     return this.deps.kernel.config.file(runtimesConfig)?.withoutRuntime ?? [];
+  }
+  /**
+   * Whether the config layer would hold this set for a device that may not loosen: judged by the files' own two rules, so there is
+   * no second one beside them. A held set is written nowhere, so the page has to ask for the passkey before the write.
+   */
+  private async wouldHold(documents: readonly ConfigWriteAllDocument[]): Promise<boolean> {
+    const logins = (await this.deps.logins.list()).logins.map(login => login.id as string);
+    const next = <T>(current: T | undefined, edit: ConfigWriteAllDocument['edit']): T | undefined => {
+      if (typeof edit === 'string') return JSON.parse(edit) as T;
+      return 'remove' in edit ? undefined : ({ ...current, ...edit.patch } as T);
+    };
+    return documents.some(({ def, name, edit }) => {
+      if (def === runtimeItems && name !== undefined) {
+        const current = this.file(name);
+        return runtimeFileLoosens(current, next(current, edit), { name, names: () => logins }).length > 0;
+      }
+      if (def !== runtimesConfig) return false;
+      const current = this.deps.kernel.config.file(runtimesConfig);
+      return runtimesFileLoosens(current, next(current, edit)).length > 0;
+    });
   }
   private nativeFile(name: string): boolean {
     const key = this.file(name)?.harness;
@@ -1088,21 +1093,15 @@ export class GenericRuntimes {
           if (!this.#changes.knows(id)) return await base.catalog.apply(id, governance, stepUp, bracket);
           return await base.catalog.serialise(async () => {
             let record: FleetProposalRecord<Staged, NativeChange>;
+            let act: ApplyAct | undefined;
             try {
               record = this.#changes.consume(id);
             } catch {
               return refused('The runtime change has expired or was already applied; review it again');
             }
-            // The one passkey a governed device gives for a set that takes a runtime off its login: opened before any write and
-            // ended whatever the write does, so a thrown write never leaves the proof covering a later call.
-            let act: ApplyAct | undefined;
             try {
               bracket?.known?.();
               assertRequestLive(bracket);
-              act = bracket?.open?.(
-                record.mutation.kind,
-                this.takesRuntimeOffItsLogin([...record.payload.documents, ...record.payload.dependencies]),
-              );
               // Staged apart, two creates of a machine sign-in harness were each unique when proposed: check again here, serialised.
               const mutation = record.mutation;
               const harness =
@@ -1114,6 +1113,23 @@ export class GenericRuntimes {
                 );
                 if (other !== undefined) this.machineSecond(registered, other[0]);
               }
+              // Each document is compared with the file as it is BEFORE the passkey is asked for, so a stale change costs no proof.
+              for (const document of [...record.payload.documents, ...record.payload.dependencies]) {
+                if (document.ifMatch === undefined) continue;
+                const now =
+                  document.name === undefined
+                    ? await this.deps.kernel.config.etag(document.def)
+                    : await this.deps.kernel.config.etag(document.def, document.name);
+                if (now !== document.ifMatch) {
+                  this.#changes.restore(record);
+                  return refused(
+                    'The runtime configuration changed on this machine after this change was previewed; review it again',
+                  );
+                }
+              }
+              assertRequestLive(bracket);
+              // Asked here, in the serialised section, for the change as it is now: with no proof nothing is written and it stays pending.
+              act = bracket?.open?.(mutation.kind, await this.wouldHold(record.payload.documents));
               const outcome = await this.deps.kernel.config.writeAll([
                 ...record.payload.documents,
                 ...record.payload.dependencies,

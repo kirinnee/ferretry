@@ -4,7 +4,7 @@ import type { KnownHarnessKey } from '@ferretry/core-ferrets/contract';
 import { THIRD_HARNESS_KEY } from '@ferretry/core-ferrets/contract/testing';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { ProfileFile, RuntimeFile } from '../../../contract/index.ts';
-import { stableSuffix } from '../../../daemon/lib/account/derived-runtimes.ts';
+import { stableSuffix } from '../../../contract/derived-name.ts';
 import { runtimeStartAnswer } from '../../../daemon/lib/service/runtime-start-answer.ts';
 import { loginUsers } from '../../../daemon/lib/service/login-users.ts';
 import { createRuntimesApi, type RuntimesApiDeps } from '../../../daemon/lib/service/runtimes-api.ts';

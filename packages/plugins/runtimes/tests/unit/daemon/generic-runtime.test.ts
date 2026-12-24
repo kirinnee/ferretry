@@ -1910,6 +1910,49 @@ describe('a tool of its own and the logins nothing is derived for', () => {
     expect((await f.api.list()).map(row => row.id as string)).not.toContain('key');
   });
 
+  test('what the config layer would hold asks for the passkey before the write; without it nothing is written and the change waits', async () => {
+    const f = await fixture({ solo: true });
+    const native = f.generic.assembly(f.base);
+    const on = (name: string, credential: string) =>
+      ({ kind: 'runtime.put', name, credential, profile: 'plain', harness: 'fourth', create: true }) as const;
+    const asked: [string, boolean | undefined][] = [];
+    const ends: string[] = [];
+    const bracket = (yes: boolean) => ({
+      open: (kind: string, needs?: boolean) => {
+        asked.push([kind, needs]);
+        if (needs === true && !yes) throw new Error('the page asks for a passkey');
+        return { covered: true, end: () => void ends.push(kind) };
+      },
+    });
+    const file = (name: string) =>
+      f.kernel.config.collection(RUNTIME_ITEMS as never).get(name) as { login?: string } | undefined;
+
+    // The name of the login `solo`'s own runtime, on another login.
+    const taken = await native.catalog.propose(on('solo', 'key'));
+    await expect(native.catalog.apply(taken.id, undefined, undefined, bracket(false))).rejects.toThrow('passkey');
+    expect(file('solo')).toBeUndefined();
+    await native.catalog.apply(taken.id, undefined, undefined, bracket(true));
+    expect(file('solo')?.login).toBe('key');
+    // Added under a new name: nothing to ask.
+    const added = await native.catalog.propose(on('evening', 'solo'));
+    await native.catalog.apply(added.id, undefined, undefined, bracket(false));
+    // Taken away.
+    const removed = await native.catalog.propose({ kind: 'runtime.remove', name: 'evening' });
+    await expect(native.catalog.apply(removed.id, undefined, undefined, bracket(false))).rejects.toThrow('passkey');
+    expect(file('evening')?.login).toBe('solo');
+    await native.catalog.apply(removed.id, undefined, undefined, bracket(true));
+    expect(file('evening')).toBeUndefined();
+
+    expect(asked).toEqual([
+      ['runtime.put', true],
+      ['runtime.put', true],
+      ['runtime.put', false],
+      ['runtime.remove', true],
+      ['runtime.remove', true],
+    ]);
+    expect(ends).toEqual(['runtime.put', 'runtime.put', 'runtime.remove']);
+  });
+
   test('removing one of two keeps the login off the list, and removing the default clears it in the same write', async () => {
     const f = await fixture({ files: { second: { harness: 'fourth', login: 'key', profile: 'plain' } } });
     f.host.setConfig('runtimes.yaml', { defaultRuntime: 'second' });
@@ -2240,18 +2283,79 @@ describe('native tools: a governed device removes or moves a runtime with ONE pa
     expect((await f.apply(id)).status).toBeGreaterThanOrEqual(400);
   });
 
-  test('a rename, off and on ask nothing', async () => {
+  test('a MOVE of a runtime to another login asks for the passkey first, like a removal', async () => {
+    const governed = { fresh: 0 };
+    const f = await fixture({ governed, solo: true });
+    const staged = await f.proposal({
+      kind: 'runtime.put',
+      name: 'custom',
+      credential: 'solo',
+      profile: 'plain',
+      harness: 'fourth',
+      create: false,
+      addAnother: true,
+    });
+    expect([staged.status, staged.status === 200 ? '' : JSON.stringify(staged.json())]).toEqual([200, '']);
+    const id = staged.json<{ id: string }>().id;
+    const refused = await f.apply(id);
+    expect(refused.status).toBe(403);
+    expect(refused.json()).toMatchObject({
+      code: 'grant_step_up_required',
+      demand: { act: 'loosen-config', subject: id },
+    });
+    governed.fresh = 1;
+    expect((await f.apply(id)).status).toBe(200);
+  });
+
+  test('a label asks nothing; off and on are not changes of a native tool here (staging answers 409, no passkey question)', async () => {
     const governed = { fresh: 0 };
     const f = await fixture({ governed });
+    const label = await f.proposal({ kind: 'runtime.label', name: 'custom', label: 'Fourth tool' });
+    expect(label.status).toBe(200);
+    expect((await f.apply(label.json<{ id: string }>().id)).status).toBe(200);
     for (const change of [
-      { kind: 'runtime.label', name: 'custom', label: 'Fourth tool' },
       { kind: 'runtime.disable', name: 'custom' },
       { kind: 'runtime.enable', name: 'custom' },
     ]) {
       const staged = await f.proposal(change);
-      if (staged.status !== 200) continue;
-      const applied = await f.apply(staged.json<{ id: string }>().id);
-      expect([change.kind, applied.status === 403 ? 'asked' : 'not asked']).toEqual([change.kind, 'not asked']);
+      expect([change.kind, staged.status]).toEqual([change.kind, 409]);
     }
+    expect(governed.fresh).toBe(0);
+  });
+});
+
+describe('native tools: a FIRST runtime file over another login’s own runtime name asks, an ordinary new name does not', () => {
+  const put = (name: string) => ({
+    kind: 'runtime.put',
+    name,
+    credential: 'solo',
+    profile: 'plain',
+    harness: 'fourth',
+    create: true,
+  });
+
+  test('named like the login "key" own runtime: asked for the passkey before the write, and lands with one proof', async () => {
+    const governed = { fresh: 0 };
+    const f = await fixture({ governed, solo: true, configured: false });
+    const staged = await f.proposal(put('key'));
+    expect([staged.status, staged.status === 200 ? '' : JSON.stringify(staged.json())]).toEqual([200, '']);
+    const id = staged.json<{ id: string }>().id;
+    const refused = await f.apply(id);
+    expect(refused.status).toBe(403);
+    expect(refused.json()).toMatchObject({
+      code: 'grant_step_up_required',
+      demand: { act: 'loosen-config', subject: id },
+    });
+    governed.fresh = 1;
+    expect((await f.apply(id)).status).toBe(200);
+  });
+
+  test('an ordinary new name asks nothing', async () => {
+    const governed = { fresh: 0 };
+    const f = await fixture({ governed, solo: true, configured: false });
+    const staged = await f.proposal(put('plain-new'));
+    expect([staged.status, staged.status === 200 ? '' : JSON.stringify(staged.json())]).toEqual([200, '']);
+    const applied = await f.apply(staged.json<{ id: string }>().id);
+    expect([applied.status, applied.status === 403 ? 'asked' : '']).toEqual([200, '']);
   });
 });
