@@ -104,6 +104,30 @@ const open = async (viewport: Viewport, mode: 'light' | 'dark', query: string, r
   return { tab, close: async () => await context.close() };
 };
 
+/**
+ * A FILE THAT TRIES TO HIDE WHAT MUST BE SEEN (`layout/required-parts.ts`) still shows the notice above the composer, and it can be pressed.
+ * The scene's real panel there is Agenda's line (the permission prompt is Claude Code's, drawn in the same slot by the same rule). It is
+ * checked inside the one existing test below, so the browser-test count stays where it was (config/browser-tests.tsv).
+ */
+const cardsStayVisible = async (viewport: Viewport, mode: 'light' | 'dark') => {
+  const { tab, close } = await open(viewport, mode, 'badlayout=1&asks=2', '[data-session-input]');
+  try {
+    const line = tab.locator('[data-agenda-line]');
+    await line.waitFor({ state: 'visible' });
+    // Nothing covers it: the middle of the line is the line's own pixel.
+    expect(
+      await line.evaluate(node => {
+        const at = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2));
+      }),
+    ).toBe(true);
+    // Playwright's click waits until the line is visible, still and receives the press: a covered one would time out.
+    await line.click();
+  } finally {
+    await close();
+  }
+};
+
 describe('a ferret with a pending ask', () => {
   for (const mode of modesAt(VIEWPORTS[1]))
     it(`at 390 in ${mode}: agenda mode off — the phone has chips, no toggle, and the page does not overflow`, async () => {
@@ -115,5 +139,8 @@ describe('a ferret with a pending ask', () => {
       } finally {
         await close();
       }
+      // The same chat under a layout file that lists nothing above the composer, at 390 and at 1280.
+      await cardsStayVisible(VIEWPORTS[1], mode);
+      await cardsStayVisible(VIEWPORTS[0], 'light');
     });
 });
