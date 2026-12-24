@@ -60,10 +60,17 @@ const installationUrl = (tag: string | undefined): string =>
 const optionsLead = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined ? "The preview's options are in" : 'Every option is in';
 
-/** What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview"). */
+/** The section of docs/updating.md a preview reader is sent to; its heading is "Going back to an older build". */
+const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
+
+/**
+ * What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview").
+ * A newer build may change the files in the Ferretry folder and an older build can refuse a database that a newer one has changed, so the note promises
+ * no way back by rolling the programs back: it asks for a copy of the folder first and links the section.
+ */
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
-    ? `To take a newer build, run nix profile upgrade --refresh ${nixPackage(tag)}, then fy daemon restart. To go back, run nix profile rollback, then fy daemon restart.`
+    ? `Before you take a newer build, stop the daemon (fy daemon stop) and copy your Ferretry folder: an older build can refuse a database that a newer one has changed. Then run nix profile upgrade --refresh ${nixPackage(tag)}, then fy daemon restart. <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
     : 'Updates with fy update, no config to edit.';
 
 /** The lines the static get-started page stamps in. */
