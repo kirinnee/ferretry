@@ -905,3 +905,65 @@ describe('the words left in the message box, named before the press (read 2, blo
     expect(root.querySelector('[data-item-words]')).toBeNull();
   });
 });
+
+describe('an ask approved from outside while its page is open', () => {
+  const approve = async (world: ReturnType<typeof askWorld>, over: Parameters<typeof full>[1] = {}) => {
+    world.daemon.asks.A1 = full(1, {
+      from: FERRET,
+      title: 'Allow the invented commands',
+      state: 'dismissed',
+      closeReason: 'approved',
+      ...over,
+    });
+    await interact(() => world.changed());
+    await spin();
+  };
+
+  it('leaves by itself when nothing is unsent, and says Approved where it goes back to', async () => {
+    const { box, world } = await open({ title: 'Allow the invented commands' });
+    await approve(world);
+    expect(box.closed).toBe(1);
+  });
+
+  it('stays, says Approved on itself and keeps the real composer’s words, when words stand unsent', async () => {
+    const { root, box, world, type } = await open({ title: 'Allow the invented commands' });
+    await type('Ask me again on Monday');
+    await approve(world);
+    expect(box.closed).toBe(0);
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved: Allow the invented commands');
+    expect(box.draft).toBe('Ask me again on Monday');
+    // It never leaves later by itself, not even when the box gets empty.
+    await type('');
+    await interact(() => world.changed());
+    await spin();
+    expect(box.closed).toBe(0);
+  });
+
+  it('stays when the page cannot know the draft: the message box belongs on it but has not said it is usable', async () => {
+    const { root, box, world } = await open({ title: 'Allow the invented commands' }, undefined, { usable: null });
+    await approve(world);
+    expect(box.closed).toBe(0);
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved: Allow the invented commands');
+  });
+
+  it('stays when a file stands unsent in the composer', async () => {
+    const { box, world } = await open({ title: 'Allow the invented commands' });
+    box.more = true;
+    await approve(world);
+    expect(box.closed).toBe(0);
+  });
+
+  it('stays and keeps the words of the page’s own box, drawn though the ask is closed', async () => {
+    const { root, box, world } = await open({ type: 'review', title: 'Allow the invented commands' }, undefined, {
+      usable: false,
+    });
+    const own = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]');
+    expect(own).not.toBeNull();
+    await typeInto(own as HTMLTextAreaElement, 'Ask me again on Monday');
+    await approve(world, { type: 'review' });
+    expect(box.closed).toBe(0);
+    expect(root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]')?.value).toBe(
+      'Ask me again on Monday',
+    );
+  });
+});
