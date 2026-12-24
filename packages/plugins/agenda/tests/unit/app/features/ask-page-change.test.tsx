@@ -486,3 +486,10 @@ describe('a list row never sends Change without the box', () => {
     });
   });
 });
+
+const hadOwnScrollIntoViewProbe = false;
+describe('probe: this file leaves the page API as it found it', () => {
+  it('no own scrollIntoView stays on HTMLElement.prototype', () => {
+    expect(Object.hasOwn(HTMLElement.prototype, 'scrollIntoView')).toBe(hadOwnScrollIntoViewProbe);
+  });
+});
