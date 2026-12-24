@@ -13,6 +13,7 @@ import {
   FACE_ATTRIBUTES,
   FACE_CSS_FUNCTIONS,
   FACE_ELEMENT_ATTRIBUTES,
+  FACE_FORBIDDEN_ROLES,
   FACE_HTML_ELEMENTS,
   FACE_IMAGE_TYPES,
   FACE_PART_NAMES,
@@ -28,6 +29,7 @@ const SVG_ELEMENTS: ReadonlySet<string> = new Set(FACE_SVG_ELEMENTS);
 const CSS_FUNCTIONS: ReadonlySet<string> = new Set(FACE_CSS_FUNCTIONS.map(name => name.toLowerCase()));
 const SVG_ATTRIBUTES: ReadonlySet<string> = new Set(FACE_SVG_ATTRIBUTES);
 const PRESS_ELEMENTS: ReadonlySet<string> = new Set(FACE_PRESS_ELEMENTS);
+const ROLES: ReadonlySet<string> = new Set(FACE_FORBIDDEN_ROLES);
 const TABINDEX: ReadonlySet<string> = new Set(FACE_TABINDEX_VALUES);
 /** Plain words on any element. `id`, `style` and `tabindex` have rules of their own below. */
 const COMMON: ReadonlySet<string> = new Set(
@@ -37,15 +39,19 @@ const COMMON: ReadonlySet<string> = new Set(
 const NAMES_IDS = /^aria-(?:activedescendant|controls|describedby|details|flowto|labelledby|owns)$/u;
 
 const SMALL_NUMBER = /^\d{1,4}$/u;
+/** One to twenty: Safari takes seconds for a table of cells that reach over a hundred. */
+const SPAN = /^(?:1?[1-9]|10|20)$/u;
+/** How large a drawing is on the page: a number, with px or %. `inherit`, `calc()` and the like could be a % that `weight.ts` does not see. */
+const DRAWING_SIZE = /^\d{1,5}(?:\.\d{1,4})?(?:px|%)?$/u;
 /** What the value of an attribute of a single element must look like. */
 const ELEMENT_VALUES: Readonly<Record<string, RegExp>> = {
-  colspan: /^\d{1,2}$/u,
+  colspan: SPAN,
   ferret: SMALL_NUMBER,
   height: SMALL_NUMBER,
   max: /^[\d.]{1,8}$/u,
   name: new RegExp(`^(?:${FACE_PART_NAMES.join('|')})$`, 'u'),
   pose: /^[a-z]{1,20}$/u,
-  rowspan: /^\d{1,2}$/u,
+  rowspan: SPAN,
   src: new RegExp(`^data:image/(?:${FACE_IMAGE_TYPES.join('|')});base64,[A-Za-z0-9+/=]+$`, 'u'),
   value: /^[\d.]{1,8}$/u,
   width: SMALL_NUMBER,
@@ -68,12 +74,15 @@ export const REFERENCES: Readonly<Record<string, readonly string[]>> = {
   stroke: ['linearGradient', 'radialGradient'],
 };
 
+const SHAPES: ReadonlySet<string> = new Set(['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon']);
+
 /** An id of the face never collides with a name the drawer or the browser uses. */
 export const faceId = (id: string): string => `face-${id}`;
 
 export const cssAllowed = (text: string): boolean => {
   if (text.includes('\\')) return false;
-  for (const [, name = ''] of text.matchAll(/([\w\-\u{80}-\u{10ffff}]*)\(/gu))
+  // Only from where a word starts: from every letter of a long one it would take minutes.
+  for (const [, name = ''] of text.matchAll(/(?<![\w\-\u{80}-\u{10ffff}])([\w\-\u{80}-\u{10ffff}]*)\(/gu))
     if (name !== '' && !CSS_FUNCTIONS.has(name.toLowerCase())) return false;
   return true;
 };
@@ -82,6 +91,15 @@ export const elementAllowed = (svg: boolean, name: string): boolean => (svg ? SV
 
 /** The value to set, or null: the attribute is dropped. */
 export const attributeValue = (svg: boolean, element: string, name: string, value: string): string | null => {
+  if (
+    name === 'aria-live' ||
+    (name === 'role' &&
+      value
+        .toLowerCase()
+        .split(/\s+/u)
+        .some(role => ROLES.has(role)))
+  )
+    return null;
   if (NAMES_IDS.test(name)) return value.trim().split(/\s+/u).map(faceId).join(' ');
   if (COMMON.has(name) || FACE_ATTRIBUTE_PREFIXES.some(prefix => name.startsWith(prefix))) return value;
   if (name === 'id') return faceId(value);
@@ -95,7 +113,12 @@ export const attributeValue = (svg: boolean, element: string, name: string, valu
     return own.includes(name) && ELEMENT_VALUES[name]?.test(value) === true ? value : null;
   }
   if (!SVG_ATTRIBUTES.has(name)) return null;
+  if (element === 'svg' && (name === 'width' || name === 'height')) return DRAWING_SIZE.test(value) ? value : null;
   const reference = name in REFERENCES ? LOCAL_REFERENCE.exec(value)?.[1] : undefined;
-  if (reference !== undefined) return `url(#${faceId(reference)})`;
+  if (reference !== undefined)
+    // A colour on a group goes down to everything in it, and would be counted once.
+    return name === 'clip-path' || name === 'mask' || SHAPES.has(element) ? `url(#${faceId(reference)})` : null;
+  if (name === 'clip-path' || name === 'mask' || (value.trim().toLowerCase() === 'inherit' && name === 'opacity'))
+    return null;
   return cssAllowed(value) ? value : null;
 };
