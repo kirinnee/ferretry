@@ -170,6 +170,8 @@ describe('words typed here that were not sent, on a page answered elsewhere', ()
     expect(unsent(root)).toContain('A note');
     expect(unsent(root)).toContain('A long thought about the gate');
     expect(unsent(root)).toContain('Words from a question that was taken out');
+    // Words that left their question (it was reworded or went while his page was open) are said to be for an earlier wording, never bare.
+    expect(unsent(root)).toContain('Typed for an earlier wording of “An old question”:');
   });
 
   it('the page’s own message box keeps its words itself: they are not repeated in the block', async () => {
