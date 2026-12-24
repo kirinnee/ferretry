@@ -163,9 +163,28 @@ from an optional source is skipped). Then, at once:
 
 **An ask does not outlive its reason.** On every `ferret.changed` of a ferret that waits, the row and its ask (closed as `withdrawn`, with a plain note) go when the ferret is gone or archived; when a person stopped it (its end cause is `stopped` — a REFUSED start ends `start_failed`, exactly when the ask is needed, so a failed ferret keeps it); or when it runs with its files approved (started some other way). New files that raise a second ask for the same ferret close the first. The check reads the ferret's state and files now, never the event's words. A daemon restart does not sweep rows of ferrets that vanished while it was down.
 
-The tap claims, **in one write, only the waiting ferrets of that repository and that digest** and starts them by themselves
-(Ferrets' resume, as the person who approved). A ferret that did not start goes back to waiting; an ask is closed only after every
+The tap claims, **in memory, only the waiting ferrets of that repository and that digest** and starts them by themselves
+(Ferrets' resume, as the person who approved). The row stays in `waiting` until the ferret started, so a daemon that dies between the
+claim and the start loses nothing. A ferret that did not start keeps its row; an ask is closed only after every
 ferret that waited on it started. Approving one branch never starts, or closes the ask of, another branch that waits for other files.
+
+**A start refused too early is tried again by itself.** Right after a restart Ferrets may refuse the resume ("no runtime … exists",
+"its models are not ready yet"). Such a refusal comes with the code `refused` and **before anything is written to the ferret** (no
+pane, no cause, no state change); only that is retried, by ONE loop for all waiting rows: pauses of 2, 5, 10, 20, 30, 30 … seconds, for
+at most 3 minutes from the approval (or the boot) by the loop's own count AND by the wall clock (it gives up when it was armed more than
+5 minutes ago or the clock went back: a laptop that slept never goes on trying later), ended when the daemon stops. Any other answer, or a refusal after which the
+ferret's state or launch count moved, is never tried again by itself: the person's button starts it. **Before every try** all of it
+is judged again: the approval still stands for exactly that key and digest; the row still waits; the person has not skipped the ask or said it is not
+needed (the row goes), nor put it off with Later (the tries end but the row STAYS, so the button works when the ask comes back); an ask that
+cannot be read is NOT started; a ferret Ferrets does not know yet (its records still load) is never taken for gone: it is tried again, and a
+ferret really removed or archived is withdrawn by its own change; a change event never withdraws a row whose own start is running; the ferret is stopped, not on purpose, its last end is still the
+refused start and nothing was written to it since (a ferret started by hand is never started a second time). The gate stays in
+front of every launch. The log keeps one line per outcome, `repo files: <ferret id> <word>`, the word from a closed list
+(`retrying`, `started`, `gave-up`, `needs-you`, `revoked`, `changed-files`, `skipped`, `put-off`, `ask-unreadable`, `stopped`, `running`,
+`moved-on`, `too-old`), never a refusal's text or a path. A boot tries only rows whose approval is 0 to 15 minutes old (a date in the future, or one that cannot be read, is not young); an
+older one waits for the button, so a ferret never wakes days later by itself. The approve answer never waits for the loop. On the ask's
+page, where the files are already approved and the ask is still open (so a ferret waits), **Start the waiting ferret** presses the
+same approve (same digest, `changed: false`): no route and no field of its own.
 
 ## Declared gaps
 

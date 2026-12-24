@@ -30,7 +30,6 @@ import {
   type RepoFilesChanges,
   type RepoFilesRead,
   type RepoFilesState,
-  type RepoFilesWaiting,
   repoFilesContextOf,
 } from '../../../contract/index.ts';
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
@@ -86,7 +85,59 @@ export interface RepoFilesAsks {
     readonly howToResolve: string;
   }): Promise<string | undefined>;
   close(id: string, note: string): Promise<void>;
+  /**
+   * Whether the ask still waits for the person: `open`; `later` when they put it off (it comes back); `closed` when they skipped it,
+   * said it is not needed or it is gone; `undefined` when that cannot be read. Absent: the agenda is not reachable.
+   */
+  open?(id: string): Promise<'open' | 'later' | 'closed' | undefined>;
 }
+
+/**
+ * What a resume answered, as the closed word the loop works with. ONLY the code `refused` can have come before a pane: Ferrets
+ * answers it from the start's own checks (an unknown or not-yet-published runtime, "its models are not ready yet", "its auto launch
+ * could not be checked", a taker's no), every one of them before anything is written. Every other code (a launch that failed, a
+ * missing harness or folder …) is `failed`, never tried again by itself. The refusal's text is never read.
+ */
+export function resumeAnswerOf(
+  result: { readonly ok: true } | { readonly ok: false; readonly error: { readonly code: string } },
+): 'started' | 'refused' | 'failed' {
+  if (result.ok) return 'started';
+  return result.error.code === 'refused' ? 'refused' : 'failed';
+}
+
+/** What the retry loop needs from the daemon: a sleep that ends with it, whether it is stopping, and one log line per outcome. */
+export interface RepoFilesRetry {
+  sleep(ms: number): Promise<void>;
+  /** The wall clock, in ms: how long ago the loop was armed, whatever the sleeps did (a laptop that slept, a clock set back). */
+  nowMs(): number;
+  stopped(): boolean;
+  /** One line: `repo files: <ferret id> <word>`. The word is from the closed list ({@link RetryWord}); never a refusal's text or a path. */
+  log(line: string): void;
+}
+
+/** The pauses between tries (the last one repeats) and how long a ferret is tried for after an approval or a boot. */
+const RETRY_PAUSES_MS: readonly number[] = [2_000, 5_000, 10_000, 20_000, 30_000];
+const RETRY_FOR_MS = 180_000;
+/** The loop gives up when it was armed more than this long ago by the wall clock (or the clock went back): never days later. */
+const RETRY_ARMED_WITHIN_MS = 5 * 60_000;
+/** A boot starts by itself only a ferret whose approval is younger than this; an older one waits for the person's button. */
+const BOOT_START_WITHIN_MS = 15 * 60_000;
+
+/** How one ferret's waiting ended, in the closed words the log keeps. */
+export type RetryWord =
+  | 'retrying' // the first try was refused before anything was started or written: tries go on by themselves
+  | 'started'
+  | 'gave-up' // 3 minutes of tries: the row still waits, the person's button starts it
+  | 'needs-you' // a start that got as far as writing something failed: never tried again by itself
+  | 'revoked' // the approval no longer stands: the row waits for a new one
+  | 'changed-files' // the row was replaced by one for other files
+  | 'skipped' // the person skipped the ask or said it is not needed: the row goes
+  | 'put-off' // the person pressed Later: the tries end and the row STAYS, so the button works when the ask comes back
+  | 'ask-unreadable' // the ask's state cannot be read: not started
+  | 'stopped' // the person stopped the ferret
+  | 'running' // it runs already (started by hand)
+  | 'moved-on' // its last end is no longer this refused start
+  | 'too-old'; // a boot found an approval older than {@link BOOT_START_WITHIN_MS}
 
 /** What of a ferret decides which files its harness reads. */
 export interface RepoFilesSubject {
@@ -110,11 +161,28 @@ export interface RepoFilesDeps {
   family(harness: string): RepoFilesFamily | undefined;
   readonly ferrets: {
     get(id: string): Promise<RepoFilesSubject | undefined>;
-    /** Starts a ferret whose start was refused again: its resume, as the person who just approved. Resolves whether it started. */
-    resume(id: string): Promise<boolean>;
-    /** Where the ferret stands now: `undefined` when it is gone; `stopped` and `stoppedOnPurpose` (its end cause is "stopped", never a refused or failed start) otherwise. */
-    status(id: string): Promise<{ readonly stopped: boolean; readonly stoppedOnPurpose: boolean } | undefined>;
+    /**
+     * Starts a ferret whose start was refused again: its resume, as the person who just approved. `started`; `refused`: the start
+     * said no by its code `refused` (the only answer that can have come before a pane); `failed`: any other answer, or a throw.
+     */
+    resume(id: string): Promise<'started' | 'refused' | 'failed'>;
+    /**
+     * Where the ferret stands now: `undefined` when it is gone; `stopped`; `stoppedOnPurpose` (its end cause is "stopped");
+     * `refusedStart` (its last end is a refused start); and `mark`, which differs from an earlier read when anything was
+     * written to the ferret since (its state time and its count of launches).
+     */
+    status(id: string): Promise<
+      | {
+          readonly stopped: boolean;
+          readonly stoppedOnPurpose: boolean;
+          readonly refusedStart: boolean;
+          readonly mark: string;
+        }
+      | undefined
+    >;
   };
+  /** Absent: a refused start waits for the person's button and is never tried again by itself. */
+  readonly retry?: RepoFilesRetry;
   /** Absent: the agenda is not reachable; the refusal sentence still names everything. */
   readonly asks?: RepoFilesAsks;
   /** Masks what the Vault holds: a command may carry a key the person stored. */
@@ -210,6 +278,38 @@ function mainCheckout(facts: RepoFacts): string | undefined {
 
 export class RepoFiles {
   constructor(private readonly deps: RepoFilesDeps) {}
+
+  /** The ferrets being started right now (an approval's claim or one try of the loop): two never start one ferret twice. */
+  readonly #inFlight = new Set<string>();
+  /** The ferrets whose start was refused before anything was written and that the loop tries again, with the key and digest they wait for. */
+  readonly #pending = new Map<string, { readonly key: string; readonly digest: string }>();
+  /** What each pending ferret's record looked like after the last refused try: a change since means somebody else acted on it. */
+  readonly #marks = new Map<string, string>();
+  /** The one loop; `#budget` is how long it has run since the last approval or boot armed it. */
+  #loop: Promise<void> | undefined;
+  #budget = { waited: 0, step: 0 };
+  /** The wall-clock time the loop was last armed. */
+  #armedAt = 0;
+
+  /**
+   * A boot: a row that was approved and never started is tried by itself, but only when its approval is younger than
+   * {@link BOOT_START_WITHIN_MS}; an older one waits for the button, so a ferret never wakes days later at the owner's cost.
+   */
+  async boot(): Promise<void> {
+    if (this.deps.retry === undefined) return;
+    const file = await this.deps.state.read();
+    const now = Date.parse(this.deps.now());
+    const due: [string, { key: string; digest: string }][] = [];
+    for (const [id, row] of Object.entries(file.waiting)) {
+      const approval = (file.files[row.key] ?? []).find(held => held.digest === row.digest);
+      if (approval === undefined) continue;
+      // Only an age of 0 to 15 minutes: a clock that went back (a negative age) or a date that cannot be read is not young.
+      const age = now - Date.parse(approval.at);
+      if (!(age >= 0 && age <= BOOT_START_WITHIN_MS)) this.deps.retry.log(`repo files: ${id} too-old`);
+      else due.push([id, { key: row.key, digest: row.digest }]);
+    }
+    this.#arm(due);
+  }
 
   /** What this ferret's repository files stand at: read now, from the files, once. */
   async read(subject: RepoFilesSubject): Promise<RepoFilesReading> {
@@ -373,44 +473,161 @@ export class RepoFiles {
   }
 
   /**
-   * Starts again every waiting ferret of THIS approval — the same key AND the same digest, claimed in one write so two approvals
-   * never start one ferret twice. A ferret that did not start goes back to waiting (so a later approval or start finds it), and an
-   * ask is closed only when every ferret waiting on it started.
+   * Starts again every waiting ferret of THIS approval — the same key AND the same digest. The claim is in memory, so two approvals
+   * never start one ferret twice, and the ROW STAYS in the file until the ferret started: a daemon that dies in between loses
+   * nothing. A ferret that did not start keeps its row (so a later approval, the loop or a boot finds it), and an ask is closed
+   * only when every ferret waiting on it started. Answers at once: what is refused before anything was written is tried again by
+   * the loop, never waited for here.
    */
   async #start(key: string, digest: string): Promise<number> {
     const claimed = await this.deps.state.update(file => {
-      const due = Object.entries(file.waiting).filter(([, row]) => row.key === key && row.digest === digest);
-      if (due.length === 0) return { result: [] as [string, RepoFilesWaiting][] };
-      const gone = new Set(due.map(([id]) => id));
+      const due = Object.entries(file.waiting).filter(
+        ([id, row]) => row.key === key && row.digest === digest && !this.#inFlight.has(id),
+      );
+      for (const [id] of due) this.#inFlight.add(id);
+      return { result: due.map(([id]) => id) };
+    });
+    let started = 0;
+    const again: [string, { key: string; digest: string }][] = [];
+    for (const id of claimed) {
+      try {
+        // A daemon that is stopping starts nobody else; the row stays.
+        if (this.deps.retry?.stopped() === true) continue;
+        // The person's own act: an ask they skipped earlier does not stop the Approve they press now.
+        const word = await this.#attempt(id, key, digest, true);
+        if (word === 'started') {
+          started += 1;
+          this.#said(id, word);
+        } else if (word === 'retry') again.push([id, { key, digest }]);
+        else this.#said(id, word);
+      } finally {
+        this.#inFlight.delete(id);
+      }
+    }
+    this.#arm(again);
+    return started;
+  }
+
+  /**
+   * ONE try of one waiting ferret, everything judged again first: the row still waits for exactly this key and digest, that
+   * approval still stands, the person has not skipped the ask (an ask that cannot be read is NOT started), and the ferret is
+   * stopped, not on purpose, still at the refused start nothing has been written to since. Then the start: its gate stays in
+   * front of every launch as ever. `retry` is a refusal that came before anything was started or written.
+   */
+  async #attempt(id: string, key: string, digest: string, byPerson = false): Promise<RetryWord | 'retry'> {
+    const file = await this.deps.state.read();
+    const row = file.waiting[id];
+    if (row === undefined || row.key !== key || row.digest !== digest) return 'changed-files';
+    if (!(file.files[key] ?? []).some(held => held.digest === digest)) return 'revoked';
+    if (row.ask !== undefined && !byPerson) {
+      const ask = await this.deps.asks?.open?.(row.ask).catch(() => undefined);
+      if (ask === 'closed') {
+        await this.#drop(id, key, digest);
+        return 'skipped';
+      }
+      // Later: the ask comes back with its button, so the row must still be there. No tries meanwhile.
+      if (ask === 'later') return 'put-off';
+      if (ask === undefined) return 'ask-unreadable';
+    }
+    const before = await this.deps.ferrets.status(id).catch(() => undefined);
+    // Not known yet (the records are still loading, one could not be read): never "gone". A ferret really removed or archived is
+    // withdrawn by its own change (`changed`); here the tries go on, and after 3 minutes the row still waits.
+    if (before === undefined) return 'retry';
+    if (!before.stopped) {
+      await this.#withdraw(id, 'The ferret started without this approval, so nothing waits for it.');
+      return 'running';
+    }
+    if (before.stoppedOnPurpose) {
+      await this.#withdraw(id, 'The ferret was stopped, so nothing waits for this approval.');
+      return 'stopped';
+    }
+    const seen = this.#marks.get(id);
+    if (!before.refusedStart || (seen !== undefined && seen !== before.mark)) {
+      await this.#withdraw(id, 'The ferret moved on without this approval, so nothing waits for it.');
+      return 'moved-on';
+    }
+    const result = await this.deps.ferrets.resume(id).catch(() => 'failed' as const);
+    if (result === 'started') {
+      await this.#drop(id, key, digest);
+      if (row.ask !== undefined) await this.#closeIfUnwanted(row.ask, 'Approved: the ferret starts again by itself.');
+      return 'started';
+    }
+    if (result === 'failed') return 'needs-you';
+    // Refused: tried again only when nothing was written to the ferret by it (no pane, no cause, no state change).
+    const after = await this.deps.ferrets.status(id).catch(() => undefined);
+    if (after?.mark !== before.mark) return 'needs-you';
+    this.#marks.set(id, after.mark);
+    return 'retry';
+  }
+
+  /** Removes the row of one ferret, only while it is still the row of this key and digest. */
+  async #drop(id: string, key: string, digest: string): Promise<void> {
+    await this.deps.state.update(file => {
+      const held = file.waiting[id];
+      if (held === undefined || held.key !== key || held.digest !== digest) return { result: undefined };
       return {
-        file: { ...file, waiting: Object.fromEntries(Object.entries(file.waiting).filter(([id]) => !gone.has(id))) },
-        result: due,
+        file: { ...file, waiting: Object.fromEntries(Object.entries(file.waiting).filter(([other]) => other !== id)) },
+        result: undefined,
       };
     });
-    const started: [string, RepoFilesWaiting][] = [];
-    const failed: [string, RepoFilesWaiting][] = [];
-    for (const row of claimed)
-      ((await this.deps.ferrets.resume(row[0]).catch(() => false)) ? started : failed).push(row);
-    if (failed.length > 0)
-      await this.deps.state.update(file => ({
-        file: {
-          ...file,
-          waiting: {
-            ...Object.fromEntries(failed),
-            // A refusal that waited again while this ran has the newer row.
-            ...file.waiting,
-          },
-        },
-        result: undefined,
-      }));
-    const stillWaiting = new Set(failed.flatMap(([, row]) => (row.ask === undefined ? [] : [row.ask])));
-    const closed = new Set<string>();
-    for (const [, row] of started) {
-      if (row.ask === undefined || stillWaiting.has(row.ask) || closed.has(row.ask)) continue;
-      closed.add(row.ask);
-      await this.deps.asks?.close(row.ask, 'Approved: the ferret starts again by itself.').catch(() => undefined);
+  }
+
+  /** One trace per outcome: a ferret's end is logged once, never per try. */
+  #said(id: string, word: RetryWord): void {
+    this.#pending.delete(id);
+    this.#marks.delete(id);
+    this.deps.retry?.log(`repo files: ${id} ${word}`);
+  }
+
+  /** Puts ferrets in the loop and starts it when it does not run; every arming gives the whole 3 minutes again. */
+  #arm(rows: readonly (readonly [string, { readonly key: string; readonly digest: string }])[]): void {
+    const retry = this.deps.retry;
+    if (retry === undefined || rows.length === 0) return;
+    for (const [id, waiting] of rows) {
+      if (!this.#pending.has(id)) retry.log(`repo files: ${id} retrying`);
+      this.#pending.set(id, waiting);
     }
-    return started.length;
+    this.#budget = { waited: 0, step: 0 };
+    this.#armedAt = retry.nowMs();
+    this.#loop ??= this.#run(retry);
+  }
+
+  async #run(retry: RepoFilesRetry): Promise<void> {
+    try {
+      await this.#tries(retry);
+    } finally {
+      // The last thing the loop does, with nothing awaited after it: rows armed from now on start a loop of their own.
+      this.#loop = undefined;
+    }
+  }
+
+  async #tries(retry: RepoFilesRetry): Promise<void> {
+    while (this.#pending.size > 0) {
+      const left = RETRY_FOR_MS - this.#budget.waited;
+      if (left <= 0) break;
+      const pause = Math.min(RETRY_PAUSES_MS[Math.min(this.#budget.step, RETRY_PAUSES_MS.length - 1)] ?? 30_000, left);
+      this.#budget.step += 1;
+      await retry.sleep(pause);
+      if (retry.stopped()) return;
+      this.#budget.waited += pause;
+      // The loop counted its own pauses; the wall clock says how long ago it was armed (a laptop that slept, a clock set back).
+      const armedFor = retry.nowMs() - this.#armedAt;
+      if (!(armedFor >= 0 && armedFor <= RETRY_ARMED_WITHIN_MS)) break;
+      for (const [id, waiting] of [...this.#pending]) {
+        if (retry.stopped()) return;
+        if (this.#inFlight.has(id)) continue;
+        this.#inFlight.add(id);
+        try {
+          const word = await this.#attempt(id, waiting.key, waiting.digest);
+          if (word !== 'retry') this.#said(id, word);
+        } catch {
+          this.#said(id, 'needs-you');
+        } finally {
+          this.#inFlight.delete(id);
+        }
+      }
+    }
+    for (const id of [...this.#pending.keys()]) this.#said(id, 'gave-up');
   }
 
   /** The entries a ferret's files make, and what a Claude launch is pinned to. `file` and `label` are masked here, so no later step can show them raw. */
@@ -527,6 +744,7 @@ export class RepoFiles {
 
   /** Drops a ferret's waiting row and closes its ask when nobody else waits on it. */
   async #withdraw(ferret: string, note: string): Promise<void> {
+    this.#pending.delete(ferret);
     const row = await this.deps.state.update(file => {
       const held = file.waiting[ferret];
       if (held === undefined) return { result: undefined };
@@ -557,6 +775,8 @@ export class RepoFiles {
         await this.#withdraw(ferret, 'The ferret was stopped, so nothing waits for this approval.');
       return;
     }
+    // Its own start is running now (it wrote 'starting'): the attempt drops the row after a start, and keeps it after a failure.
+    if (this.#inFlight.has(ferret)) return;
     const subject = await this.deps.ferrets.get(ferret);
     if (subject === undefined) return;
     const { read } = await this.read(subject);

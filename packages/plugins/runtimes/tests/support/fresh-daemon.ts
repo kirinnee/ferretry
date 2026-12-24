@@ -35,6 +35,12 @@ export interface FreshDaemon {
     body?: unknown,
   ) => Promise<{ status: number; text: string; json: any }>;
   readonly stop: () => Promise<void>;
+  /**
+   * Stops the daemon (SIGTERM) and starts it again on the SAME home and port, answering as soon as the new one accepts requests
+   * (not when it has finished starting what it owes): the moment a person's first press after a restart lands in.
+   * `whileDown` runs with no daemon (a file the next boot will find changed). Answers how long the stop took.
+   */
+  readonly restart: (whileDown?: () => Promise<void>) => Promise<{ readonly stopMs: number }>;
 }
 
 export interface FreshDaemonOptions {
@@ -124,27 +130,29 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
   let logs = '';
   // Offline, and gone when this test process is, even if it is killed before its teardown.
   const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [LOOPBACK_ONLY]);
-  const child = Bun.spawn([daemonExecutable, ...launch.cmd.slice(1)], {
-    cwd: ROOT,
-    env: {
-      PATH: `${bin}:/usr/bin:/bin`,
-      HOME: userHome,
-      FERRETRY_TEST: process.env.FERRETRY_TEST ?? '1',
-      FY_HOME: home,
-      FY_PORT: String(port),
-      FY_URL: url,
-      LANG: 'C.UTF-8',
-      ...(options.withoutClaude === true ? {} : { FY_CLAUDE_BIN: path.join(bin, 'claude') }),
-      FY_MODEL_CATALOG: 'off',
-      FY_LOCAL_MODELS: 'off',
-      FY_RELAY_DIRECTORY_ORIGIN: 'off',
-      FY_UPDATE_CHECK: 'off',
-      FYD_BACKGROUND_DELAY_SECONDS: '3600',
-      ...launch.env,
-    },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const spawnDaemon = () =>
+    Bun.spawn([daemonExecutable, ...launch.cmd.slice(1)], {
+      cwd: ROOT,
+      env: {
+        PATH: `${bin}:/usr/bin:/bin`,
+        HOME: userHome,
+        FERRETRY_TEST: process.env.FERRETRY_TEST ?? '1',
+        FY_HOME: home,
+        FY_PORT: String(port),
+        FY_URL: url,
+        LANG: 'C.UTF-8',
+        ...(options.withoutClaude === true ? {} : { FY_CLAUDE_BIN: path.join(bin, 'claude') }),
+        FY_MODEL_CATALOG: 'off',
+        FY_LOCAL_MODELS: 'off',
+        FY_RELAY_DIRECTORY_ORIGIN: 'off',
+        FY_UPDATE_CHECK: 'off',
+        FYD_BACKGROUND_DELAY_SECONDS: '3600',
+        ...launch.env,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+  let child = spawnDaemon();
   let ready = false;
   const pump = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
     for await (const chunk of stream) {
@@ -152,8 +160,11 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
       if (/\bfyd \S+ ready \(/u.test(logs)) ready = true;
     }
   };
-  void pump(child.stdout as ReadableStream<Uint8Array>);
-  void pump(child.stderr as ReadableStream<Uint8Array>);
+  const attach = (): void => {
+    void pump(child.stdout as ReadableStream<Uint8Array>);
+    void pump(child.stderr as ReadableStream<Uint8Array>);
+  };
+  attach();
 
   const stop = async (): Promise<void> => {
     child.kill('SIGTERM');
@@ -170,6 +181,34 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
     )
       await Bun.spawn(['tmux', '-S', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' }).exited;
     await rm(root, { recursive: true, force: true });
+  };
+
+  const restart = async (whileDown?: () => Promise<void>): Promise<{ readonly stopMs: number }> => {
+    const stoppingAt = Date.now();
+    child.kill('SIGTERM');
+    await Promise.race([child.exited, Bun.sleep(10_000)]);
+    if (child.exitCode === null) child.kill('SIGKILL');
+    await child.exited;
+    const stopMs = Date.now() - stoppingAt;
+    await whileDown?.();
+    logs += '\n--- restarted ---\n';
+    ready = false;
+    child = spawnDaemon();
+    attach();
+    // Accepting requests is enough: a person's first press after a restart comes before the daemon has finished starting.
+    const answerBy = Date.now() + 120_000;
+    for (;;) {
+      if (child.exitCode !== null) throw new Error(`the restarted daemon exited: ${logs.slice(-3000)}`);
+      if (
+        await fetch(url).then(
+          () => true,
+          () => false,
+        )
+      )
+        return { stopMs };
+      if (Date.now() > answerBy) throw new Error(`the restarted daemon did not answer: ${logs.slice(-3000)}`);
+      await Bun.sleep(50);
+    }
   };
 
   const until = Date.now() + 120_000;
@@ -195,6 +234,7 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
     bin,
     logs: () => logs,
     stop,
+    restart,
     call: async (method, route, body) => {
       const response = await fetch(`${url}${route}`, {
         method,
