@@ -318,7 +318,8 @@ describe('a ferret launch carries its login’s environment', () => {
 
     expect(f.asked[0]?.FOO).toBe('login');
     expect(f.asked[0]?.GITHUB_TOKEN).toBe('${secret:GH_TOKEN}');
-    expect(f.asked[0]?.PATH).toBe('/nix/shell/bin');
+    // The shell's folders first, the login's PATH behind them (the login's own PATH was the pane's before the shell).
+    expect(f.asked[0]?.PATH).toBe('/nix/shell/bin:login-path');
   });
 
   test('a plugin env part wins over a shell export of the same FY_* name, whichever comes last; any other name goes to the last part', async () => {

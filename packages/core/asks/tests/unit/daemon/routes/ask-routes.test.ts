@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { AgendaListSnapshotSchema, AgendaSnapshotSchema } from '../../../../contract/index.ts';
+import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../../../../contract/index.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -102,6 +102,25 @@ describe('the list is the snapshot the app reads', () => {
       .view('asks')
       .show(raised?.id as never);
     expect([shown?.state, shown?.answeredBy]).toEqual(['answered', 'host']);
+  });
+
+  test('an option keeps the words the command line gave it (optionDetails), for the page to draw', async () => {
+    const made = await send(FERRET, agentIn(FERRET), {
+      ...ADD,
+      subject: 'Which login?',
+      ask: { kind: 'multiple-choice', options: [{ label: 'Work' }, { label: 'Home' }] },
+      optionDetails: [{ label: 'Work', detail: 'The company plan.\nBilled monthly.' }],
+    });
+    expect(made.status).toBe(200);
+    const id = AgendaSnapshotSchema.parse(jsonBody(made)).items.find(item => item.subject === 'Which login?')?.id;
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.options).toEqual([
+      { label: 'Work', description: 'The company plan. Billed monthly.' },
+      { label: 'Home' },
+    ]);
   });
 
   test('a device answers as itself, a snoozed ask is parked, unsnooze brings it back, and a ferret withdraws its own', async () => {
@@ -639,6 +658,53 @@ describe('every kind of ask is raised and answered in the words the app sends', 
         )?.state,
       ).toBe('answered');
     });
+});
+
+describe('an older form answered as words (what the page sends)', () => {
+  test('ids 1 and Region-a read back with their fields, and the numbered words are stored exactly as the ferret reads them', async () => {
+    const fields = [
+      { id: '1', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+      {
+        id: 'Region-a',
+        type: 'many',
+        label: 'Which alerts?',
+        name: 'Alerts',
+        options: [{ label: 'Page' }, { label: 'Mail' }],
+      },
+      { id: '3', type: 'text', label: 'Anything else?' },
+    ];
+    const subject = 'Older form as words';
+    const { ask: _drop, ...plain } = ADD;
+    const made = await send(FERRET, agentIn(FERRET), {
+      ...plain,
+      ask: { kind: 'open-question' },
+      fields,
+      subject,
+      kind: 'form',
+    });
+    expect(made.status).toBe(200);
+    const id = idOf(made, subject);
+    // The page reads the questions from the ferret's own item, never from the whole ask.
+    const item = jsonBody(await get(FERRET, human, `/${id}`)) as { fields?: { id: string }[] };
+    expect(item.fields?.map(field => field.id)).toEqual(['1', 'Region-a', '3']);
+    const words = formWords(fields as never, [
+      { id: '1', picked: 'EU' },
+      { id: 'Region-a', picked: ['Page', 'Mail'] },
+    ]);
+    expect(words).toBe('1. Which region: EU\n2. Alerts: Page, Mail\n3. Anything else: (skipped)');
+    const answered = await send(FERRET, human, {
+      action: 'resolve',
+      id,
+      response: { kind: 'open-question', answer: words },
+    });
+    expect(answered.status).toBe(200);
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.state).toBe('answered');
+    expect(JSON.stringify(shown?.answer)).toContain(JSON.stringify(words).slice(1, -1));
+  });
 });
 
 describe('what a request must carry, and how a refusal reads', () => {
