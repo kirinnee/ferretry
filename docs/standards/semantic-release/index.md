@@ -217,6 +217,15 @@ outdated when the version is _different_, so old files on `main` would send vers
 One line, in the file builder A's fact lives in (`scripts/release/everyone-major`): `4` to `5`, as a `feat(release):` pull request
 the owner merges. The next release then goes everywhere.
 
+### Scheduled workflows start on the merge
+
+GitHub fires a `schedule` only from the default branch, so the day 5.0 is on `main`, these start by themselves (read at the 5.0 base: two files have a `schedule:`):
+
+- `int-after.yaml`: the nightly full tests, every day at **3 AM Pacific in winter (PST), 4 AM in summer (PDT)** (cron `0 11 * * *`, UTC). A red night opens or comments on one issue ("Nightly full CI red"); a green night closes it. Until now the lane lead dispatched it by hand.
+- `realworld.yaml`: the timing, memory and rate tier, every day at **1:17 AM Pacific in winter, 2:17 AM in summer** (cron `17 9 * * *`). A red run files or updates an issue. It is advisory and gates nothing.
+
+Neither publishes a release. `int-after.yaml` has `contents: read`, and its `preview` job (the only thing that can publish, the rolling pre-release) runs only when the ref is `rebuild/5.0-after`, which a schedule on `main` is not. `realworld.yaml` has `contents: read` and `issues: write`. Releases still start only from the CI workflow on `main`. Read, not run.
+
 ### The hosted relay after the merge
 
 The relay is deployed **by hand only** (a manual run of `relay-hosted.yaml`). A deploy drops every connection once, for version 4 and 5
