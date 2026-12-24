@@ -170,11 +170,13 @@ test('plan: a deleted source, a helper, contract code and a package file with no
   const helper = plan(
     ['packages/plugins/x/tests/support/helper.ts', 'packages/plugins/x/contract/types.ts'],
     [],
-    finder([]),
+    finder(['packages/plugins/x/tests/integration/one.test.ts']),
     groups,
   );
   expect(groupsOf(helper, 'unit')).toEqual(['u-x']);
   expect(groupsOf(helper, 'int')).toEqual(['i-x']);
+  // A package with no integration test has no int group to run (the probe path of an old rule named one that held none of its tests).
+  expect(groupsOf(plan(['packages/plugins/x/contract/types.ts'], [], finder([]), groups), 'int')).toEqual([]);
   const docsOnly = plan(['packages/plugins/x/README.md'], [], finder([]), groups);
   expect(groupsOf(docsOnly, 'unit')).toEqual([]);
 });
