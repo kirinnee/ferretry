@@ -724,7 +724,7 @@ export class AsksService {
     // An agenda has its own document (`fy agenda show --yaml` reads the item, `fy topic agenda show` the old shape): this one is for the other asks.
     if (found.row.kind === 'agenda')
       throw new AskRefusedError(
-        `${ref} is an agenda: read it with \`fy agenda show ${ref} --yaml\` (an item) or \`fy topic agenda show ${ref} --yaml\``,
+        `${ref} is an agenda made the old way (no about, where or need): read it with \`fy topic agenda show ${ref} --yaml\``,
         'invalid',
       );
     return found.read;
