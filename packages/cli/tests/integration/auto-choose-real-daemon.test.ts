@@ -75,27 +75,73 @@ const listed = async (): Promise<Row[]> => {
   return rows;
 };
 
+/** What `fy new --auto` sends, with the caller's own narrowing on top. */
+const startAuto = async (extra: Record<string, unknown> = {}, requestId: string = crypto.randomUUID()) =>
+  await daemon.call(
+    'POST',
+    '/v1/ferrets',
+    { folder: daemon.home, prompt: 'x', mode: 'auto', auto: true, detach: true, ...extra },
+    { 'x-fy-request-id': requestId },
+  );
+
+const startedIds = async (): Promise<string[]> => {
+  const listing = await daemon.call('GET', '/v1/ferrets');
+  const body = JSON.parse(listing.text) as unknown;
+  const rows = (Array.isArray(body) ? body : ((body as { ferrets?: unknown[] }).ferrets ?? [])) as { id: string }[];
+  return rows.map(row => row.id).sort();
+};
+
 describe('fy new --auto on a real daemon', () => {
-  it('lists the model the prompt names as ready on the runtime that offers it', async () => {
+  it('sees the prompt-named model ready on rb while the default runtime is ra', async () => {
     const rows = await listed();
-    const named = rows.find(row => row.model === 'gpt-6.1-sol');
-    expect(JSON.stringify(rows.map(row => [row.model, row.runtime, row.ready, row.named, row.refusal?.code]))).toBe(
-      'probe',
-    );
-    expect(named?.ready).toBe(true);
+    expect(rows.find(row => row.model === 'gpt-6.1-sol')).toMatchObject({ runtime: 'rb', ready: true, named: 1 });
+    expect(rows.find(row => row.model === 'claude-opus-5-5')?.runtime).toBe('ra');
   });
 
-  it('starts on the model the prompt names (runtime rb), never on the default runtime (ra)', async () => {
-    const started = await daemon.call(
-      'POST',
-      '/v1/ferrets',
-      { folder: daemon.home, prompt: 'x', mode: 'auto', auto: true, detach: true },
-      { 'x-fy-request-id': crypto.randomUUID() },
-    );
-    expect(started.status, started.text).toBe(200);
-    const id = (JSON.parse(started.text) as { id: string }).id;
-    const ferret = await daemon.call('GET', `/v1/ferrets/${id}`);
-    expect(ferret.status, ferret.text).toBe(200);
-    expect((JSON.parse(ferret.text) as { runtime?: string }).runtime, ferret.text).toBe('rb');
+  it('starts on the model the prompt names (runtime rb), never on the default runtime (ra), and says why', async () => {
+    const started = await startAuto();
+    expect(started.status, started.text).toBe(201);
+    const answer = JSON.parse(started.text) as { id: string; notice?: string };
+    expect(answer.notice).toContain('GPT-6.1 Sol');
+    expect(answer.notice).toContain('rb');
+    expect(answer.notice).toContain('login lb');
+    const record = await daemon.call('GET', `/v1/ferrets/${answer.id}`);
+    expect(record.text, record.text).toContain('"runtime":"rb"');
+    expect(record.text).not.toContain('"runtime":"ra"');
+  });
+
+  it('a repeat of the same request answers the one ferret and starts no second', async () => {
+    const id = crypto.randomUUID();
+    const before = await startedIds();
+    const first = await startAuto({}, id);
+    const again = await startAuto({}, id);
+    expect(first.status, first.text).toBe(201);
+    expect(again.text).toBe(first.text);
+    expect((await startedIds()).length).toBe(before.length + 1);
+  });
+
+  it('a model the prompt forbids is refused in words and nothing starts, even when the caller names it', async () => {
+    const before = await startedIds();
+    const refused = await startAuto({ model: 'claude-opus-5-5' });
+    expect(refused.status, refused.text).toBe(409);
+    expect(refused.text).toContain('nothing was started');
+    expect(await startedIds()).toEqual(before);
+  });
+
+  it('a ready model the prompt does not name is never started on quota alone, even when the caller names it', async () => {
+    const before = await startedIds();
+    const refused = await startAuto({ model: 'gpt-6-astra' });
+    expect(refused.status, refused.text).toBe(409);
+    expect(await startedIds()).toEqual(before);
+  });
+
+  it('--auto with a login or a runtime is refused before anything starts', async () => {
+    const before = await startedIds();
+    for (const extra of [{ login: 'la' }, { runtime: 'ra' }]) {
+      const refused = await startAuto(extra);
+      expect(refused.status, refused.text).toBe(400);
+      expect(refused.text).toContain('--auto picks');
+    }
+    expect(await startedIds()).toEqual(before);
   });
 });
