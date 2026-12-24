@@ -22,7 +22,7 @@ import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
 import { countsForTick, plan, settle } from './step.ts';
-import type { WatchRecord, WatchStore } from './store.ts';
+import type { UnsentWake, WatchRecord, WatchStore } from './store.ts';
 import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
 const WATCH_LIST_LIMIT = 200;
@@ -60,6 +60,12 @@ export interface TimerDeps {
   readonly settings: () => { readonly brokenAfter: number; readonly maxProbes: number };
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
+
+/** The finding of an owed wake: what follows "This one:" in the wake line (a check count before it differs from wake to wake and is no part of it). */
+const findingOf = (message: string): string => {
+  const at = message.indexOf(' This one: ');
+  return at < 0 ? message : message.slice(at);
+};
 
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
@@ -174,6 +180,8 @@ export class WatchTimer {
   /** Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. */
   private async retryWakes(): Promise<void> {
     const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS);
+    // What is still owed, per watch and per finding (the part after "This one:"), oldest first: a lead that was away is told the newest ONCE.
+    const owed = new Map<string, UnsentWake[]>();
     for (const wake of waiting) {
       // A wake already owed by an ACTIVE watch whose task was dropped or superseded is never sent: the watch ends, which deletes what it owed. A watch whose window
       // ended still delivers (the Board finishing its own task is how a window ends, not a reason to say nothing).
@@ -198,8 +206,23 @@ export class WatchTimer {
           continue;
         }
       }
-      if (await this.send(wake.lead as FerretId, wake.sendId, wake.message))
-        await this.deps.store.sent(wake.task, wake.tickAt);
+      const key = `${wake.task}\u0000${findingOf(wake.message)}`;
+      owed.set(key, [...(owed.get(key) ?? []), wake]);
+    }
+    for (const same of owed.values()) {
+      const newest = same[same.length - 1];
+      if (newest === undefined) continue;
+      // A later wake of this very list may have stopped the watch: what it owed goes with it.
+      const live = await this.deps.store.get(newest.task);
+      if (live === undefined || live.state === 'stopped') continue;
+      const earlier = same.length - 1;
+      const message =
+        earlier === 0
+          ? newest.message
+          : `${newest.message} ${earlier === 1 ? '1 earlier check found' : `${earlier} earlier checks found`} the same while you were away.`;
+      // The older ones are marked only after the newest was sent (a failed send loses none), and the newest last: a daemon that ends in between repeats at most one.
+      if (!(await this.send(newest.lead as FerretId, newest.sendId, message))) continue;
+      for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt);
     }
   }
 
