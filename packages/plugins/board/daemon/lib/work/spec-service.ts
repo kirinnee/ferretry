@@ -27,6 +27,7 @@ import {
   type Task,
   type TaskId,
   type TreeNode,
+  type TaskRef,
   type WorkApproveRequest,
   type WorkBlock,
   type WorkSpecRequest,
@@ -128,6 +129,8 @@ export interface SpecTold {
   readonly version: number;
   /** His words of a change, whole (the note on the task is cut at 2,000 characters; the lead is not). */
   readonly words?: string;
+  /** An approved task that stays at its spec: the tasks it still waits on (only the open ones; empty when something else holds it). */
+  readonly waitsFor?: readonly TaskRef[];
   /** The request the write was stamped with; for an answer of the owner's it names the answer. */
   readonly requestId?: string;
 }
@@ -262,13 +265,23 @@ export class SpecService {
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
     await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
     // The lead hears what the owner decided; a lead's own yes is not the owner's word.
-    if (caller.kind === 'owner')
+    if (caller.kind === 'owner') {
+      // Still at its spec after the yes OF THIS VERSION (a newer one has no approval): it waits, and the lead is told on what (the
+      // open ones only; what is done holds nothing).
+      const waitsFor =
+        done.task.work?.stage === 'spec' &&
+        done.task.work.spec?.version === done.version &&
+        done.task.work.spec.approved !== undefined
+          ? (await waitingOn(done.task, this.ports).catch(() => [])).map(each => each.ref)
+          : undefined;
       await this.effects.told?.({
         verb: 'approve',
         task: done.task,
         version: done.version,
+        ...(waitsFor === undefined ? {} : { waitsFor }),
         ...(requestId === undefined ? {} : { requestId }),
       });
+    }
     return done.response;
   }
 
