@@ -10735,6 +10735,24 @@ async function s104(rig: Rig, w: World): Promise<void> {
       );
       mkdirSync(join(PROJECT, 'made-up-folder'), { recursive: true });
       writeFileSync(join(PROJECT, 'made-up-folder', 'keep.txt'), 'keep\n');
+      if (process.env.MW_S104_CYCLE === '1') {
+        // the Warden switched off and on again through its own page, as the earlier looks did (S98): does a saved switch start what boot does not?
+        const p = w.desk;
+        await go(p, m, 'settings/warden/warden', 4500);
+        for (const want of [false, true]) {
+          const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+          if ((await sw.isChecked().catch(() => undefined)) !== want)
+            await sw.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(600);
+          await p.page
+            .getByRole('button', { name: /save warden settings/i })
+            .first()
+            .click({ timeout: 5000 })
+            .catch(() => undefined);
+          await sleep(3500);
+        }
+        row('cycle', 'the Warden was switched off, saved, on, saved through its page');
+      }
       const warden = await rig.api(m, 'GET', '/v1/warden/config');
       row('warden-config', flat(warden.text).slice(0, 360));
       const rows = (process.env.MW_S104_ROWS ?? 'safe,del,long').split(',');
