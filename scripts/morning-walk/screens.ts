@@ -9403,6 +9403,102 @@ async function s92(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S93 NEVER-PRESSED, PAIRING FALLBACK SCREENS (rows 62, 63): paste a link and Continue; select / Forget a paired daemon ──
+async function s93(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S93',
+    'PRESSED: the Connect page (paste the pairing link, Continue), the "Your daemons" list (select, Forget + confirm)',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const hide = (t: string): string =>
+        t.replace(/[A-Z0-9]{4}-[A-Z0-9]{4}/gu, '<code>').replace(/fp=[^\s;]+/gu, 'fp=<hidden>');
+      const browser = w.phone.context.browser();
+      if (browser === null) {
+        api.notSeen('no browser handle');
+        return;
+      }
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        ignoreHTTPSErrors: true,
+      });
+      const page = await ctx.newPage();
+      const fake = { tag: 'pair-390', page } as unknown as Phone;
+      const text = async (): Promise<string> =>
+        flat(
+          await page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+      const minted = await rig.fy(m, ['pair', '--no-wait'], { timeoutMs: 40_000 });
+      const link = /(https:\/\/[^\s]*\/pair#v1;[^\s]+)/u.exec(minted.out)?.[1];
+      if (link === undefined) {
+        row('62', `NOT PRESSED: fy pair printed no link (${hide(flat(minted.out)).slice(0, 160)})`);
+        return;
+      }
+      const aliased = link.replace(
+        /url=[^;]+/u,
+        `url=${encodeURIComponent(m.alias.endsWith('/') ? m.alias : `${m.alias}/`)}`,
+      );
+      await page.goto(`${rig.app}/pair`, { waitUntil: 'domcontentloaded' });
+      await sleep(4500);
+      api.picture(await rig.shot(fake, 'S93-connect-empty-w390'));
+      const box = page.getByRole('textbox').first();
+      await box.fill(aliased).catch(() => undefined);
+      await sleep(1500);
+      const cont = page.getByRole('button', { name: /^continue$/i }).first();
+      api.seen(
+        `before Continue: button enabled = ${String(await cont.isEnabled().catch(() => '?'))}; ${hide(await text()).slice(0, 200)}`,
+      );
+      api.picture(await rig.shot(fake, 'S93-connect-link-pasted-w390'));
+      await cont.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(9000);
+      const after = await text();
+      row(
+        '62',
+        `pasted the pairing link and pressed Continue: ${hide(after).slice(0, 260)}; address ${page.url().replace(/#.*/u, '#…')}`,
+      );
+      api.picture(await rig.shot(fake, 'S93-after-continue-w390'));
+      // 63: the "Your daemons" list
+      await page.goto(`${rig.app}/pair`, { waitUntil: 'domcontentloaded' });
+      await sleep(4500);
+      const list = await text();
+      api.seen(`pair page after pairing: ${hide(list).slice(0, 300)}`);
+      api.picture(await rig.shot(fake, 'S93-your-daemons-w390'));
+      const forget = page.getByRole('button', { name: /forget|remove/i }).first();
+      if ((await forget.count()) > 0) {
+        await forget.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(2000);
+        api.seen(`after Forget: ${hide(await text()).slice(0, 260)}`);
+        api.picture(await rig.shot(fake, 'S93-forget-ask-w390'));
+        const sure = page.getByRole('button', { name: /^(forget|remove|yes)/i }).last();
+        if ((await sure.count()) > 0) {
+          const lab = flat(await sure.innerText().catch(() => '?'));
+          await sure.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(3500);
+          row('63', `pressed Forget then "${lab}": ${hide(await text()).slice(0, 220)}`);
+        } else row('63', 'pressed Forget; no further confirm button');
+      } else row('63', 'NOT PRESSED: no Forget/Remove button on the daemon row');
+      const devices = await rig.fy(m, ['daemon', 'audit'], { timeoutMs: 30_000 });
+      api.seen(
+        `audit: ${flat(
+          devices.out
+            .split('\n')
+            .filter(l => /pair|revok|forget/iu.test(l))
+            .slice(-4)
+            .join(' | '),
+        ).slice(0, 300)}`,
+      );
+      await ctx.close().catch(() => undefined);
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -9462,6 +9558,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S90d')) await s90d(rig, w);
     if (only?.includes('S91')) await s91(rig, w);
     if (only?.includes('S92')) await s92(rig, w);
+    if (only?.includes('S93')) await s93(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -9522,6 +9619,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S90d')) await s90d(rig, w);
     if (only?.includes('S91')) await s91(rig, w);
     if (only?.includes('S92')) await s92(rig, w);
+    if (only?.includes('S93')) await s93(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
