@@ -16,6 +16,7 @@ import {
   ProjectLoopSettingsSchema,
 } from './limits.ts';
 import { type LoopFile, LoopFileSchema } from './loop-file.ts';
+import { machineLimitNotes, projectLimitNotes } from './not-in-effect.ts';
 import { loopFileLoosens, MACHINE_CEILING_RULES, PROJECT_SETTINGS_RULES, settingsLoosens } from './loosens.ts';
 
 /** The file name of a loop under `config/loops/`, without `.yaml`: also the `slug` of its row. */
@@ -39,6 +40,7 @@ export const LOOP_PROJECTS_CONFIG = defineConfig({
   axis: 'configure',
   loosens: (before: ProjectLoopSettings | undefined, after: ProjectLoopSettings | undefined) =>
     settingsLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS)(before, after),
+  notes: written => projectLimitNotes(written),
 });
 
 export const LOOP_CEILING_CONFIG = defineConfig({
@@ -47,4 +49,5 @@ export const LOOP_CEILING_CONFIG = defineConfig({
   axis: 'configure',
   loosens: (before: MachineLoopCeiling | undefined, after: MachineLoopCeiling | undefined) =>
     settingsLoosens(MACHINE_CEILING_RULES, DEFAULT_MACHINE_LOOP_CEILING)(before, after),
+  notes: written => machineLimitNotes(written),
 });

@@ -7,6 +7,7 @@ import {
   type LoopSettingsAnswer,
   type LoopWriteAnswer,
   type RunRow,
+  settingsNotInEffectLines,
 } from '../../contract/index.ts';
 
 export const renderWrite = (answer: LoopWriteAnswer, what: string): string => {
@@ -65,7 +66,7 @@ export const renderSettings = (answer: LoopSettingsAnswer): string => {
       : answer.outcome === 'held'
         ? ['waiting for the owner:', ...answer.sentences.map(sentence => `  - ${sentence}`)]
         : ['saved.'];
-  return `${[head, ...body, ...verdict].join('\n')}\n`;
+  return `${[head, ...body, ...settingsNotInEffectLines(answer.scope), ...verdict].join('\n')}\n`;
 };
 
 export const renderHalt = (halt: LoopHaltAnswer['halted']): string =>
