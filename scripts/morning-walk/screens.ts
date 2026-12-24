@@ -7,7 +7,18 @@
  * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
  * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -8023,6 +8034,47 @@ async function s72(rig: Rig, w: World): Promise<void> {
       const afterReload = await state();
       api.seen(`after a reload: ${afterReload}`);
       await shot('3-after-reload');
+      // 1b. the app changes under the open page: another build's daemon (which carries the app) swapped in, the daemon restarted, the page left open
+      const other = process.env.MW_SWAP_FYD;
+      if (other !== undefined && other !== '') {
+        const pid = m.child.pid;
+        let exe = '';
+        try {
+          exe = readlinkSync(`/proc/${String(pid)}/exe`).replace(/ \(deleted\)$/u, '');
+        } catch {
+          exe = '';
+        }
+        if (exe === '') api.notSeen('could not find the running daemon file to swap');
+        else {
+          copyFileSync(other, `${exe}.new`);
+          chmodSync(`${exe}.new`, 0o755);
+          renameSync(`${exe}.new`, exe);
+          api.seen(`swapped the daemon file ${exe} for ${other} (another build, so another app)`);
+          const t0 = Date.now();
+          await rig.restartMachine(m, {});
+          api.seen(`daemon restarted with the other build in ${String(Date.now() - t0)} ms; the page was left open`);
+          for (let k = 0; k < 20; k += 1) {
+            await sleep(2000);
+            if (
+              (await p.page
+                .getByText(/Walk form one/u)
+                .count()
+                .catch(() => 0)) > 0
+            )
+              break;
+          }
+          await sleep(3000);
+          api.seen(
+            `the open page after the swap (no reload by me): ${await state()}; page says: ${flat(await bodyText(p)).slice(0, 200)}`,
+          );
+          await shot('3b-after-swap-open-page');
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(5000);
+          await dismissNotNow(p);
+          api.seen(`after a reload on the other app: ${await state()}`);
+          await shot('3c-after-swap-and-reload');
+        }
+      }
       // 2. leave to the second form and come back
       const twoOpened = await open('Walk form two');
       const two = twoOpened ? await state() : 'the second form is not in the Inbox';
