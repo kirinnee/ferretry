@@ -296,6 +296,29 @@ describe('DaemonUpdater — artifact binding', () => {
     should(h.host.trail).deepEqual([BREW_REFRESH]);
   });
 
+  it('names no way back for a homebrew install of a major with no pinned cask (6.x)', async () => {
+    const h = harness('homebrew', {
+      version: '6.0.1',
+      latest: new FakeLatest({ kind: 'found', release: { version: '6.0.2', url: 'https://example.com/v6.0.2' } }),
+    });
+    h.packages.upgradeTo = '7.0.0';
+    h.packages.sourceVersion = '6.0.2';
+    await h.run({ yes: true, report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql(
+      'brew uninstall --cask ferretry, then install 6.0.1 again from https://github.com/kirinnee/ferretry/releases/tag/v6.0.1',
+    );
+    h.packages.sourceVersion = '7.0.0';
+    const refused = harness('homebrew', {
+      version: '6.0.1',
+      latest: new FakeLatest({ kind: 'found', release: { version: '7.0.0', url: 'https://example.com/v7' } }),
+    });
+    refused.packages.sourceVersion = '7.0.0';
+    await refused.run({ yes: true, report: '/r.json' });
+    should(refused.report().message).containEql('7.0.0 is the next major version');
+    should(refused.report().message).not.containEql('brew install --cask');
+  });
+
   it('refuses a cask older than the version asked for with --to, and starts no upgrade', async () => {
     const h = harness('homebrew-v4', { version: '4.291.9' });
     h.packages.sourceVersion = '4.291.10';

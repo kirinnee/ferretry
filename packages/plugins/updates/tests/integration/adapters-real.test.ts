@@ -121,13 +121,14 @@ describe('the latest release read, with a loopback server where GitHub would be'
         await fetch(String(input).replace('https://api.github.com', `http://127.0.0.1:${String(port)}`), init),
     };
   }
-  function github(answer: (request: Request) => Response | Promise<Response>) {
+  function github(answer: (request: Request) => Response | Promise<Response>, current = '4.28.0', channel?: 'preview') {
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: answer });
     servers.push(server);
     return new GitHubLatestRelease(toLoopback(server.port ?? 0), {
       userAgent: 'fyd/4.28.0',
       timeoutMs: 1_000,
-      current: '4.28.0',
+      current,
+      ...(channel === undefined ? {} : { channel }),
     });
   }
 
@@ -150,6 +151,34 @@ describe('the latest release read, with a loopback server where GitHub would be'
 
     should(answer.kind).equal('ok');
     should(seen).deepEqual([{ path: '/repos/kirinnee/ferretry/releases', agent: 'fyd/4.28.0' }]);
+  });
+
+  it('should read the newest stable release of its own major from the list, and say so when the list holds none', async () => {
+    const entry = (tag: string, extra: Record<string, unknown> = {}) => ({
+      tag_name: tag,
+      html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+      draft: false,
+      prerelease: false,
+      ...extra,
+    });
+    const held = github(() => Response.json([entry('v5.0.1'), entry('v5.0.0'), entry('v4.297.4')]), '5.0.0');
+    const only4 = github(() => Response.json([entry('v4.297.4'), entry('v6.0.0')]), '5.0.0');
+    const rc = github(
+      () => Response.json([entry('v5.0.0-rc.2', { prerelease: true }), entry('v4.297.4')]),
+      '5.0.0-rc.1',
+      'preview',
+    );
+    const rcNothing = github(() => Response.json([entry('v4.297.4')]), '5.0.0-rc.1', 'preview');
+
+    const found = await held.latest();
+    should(found.kind === 'ok' && found.release.version).equal('5.0.1');
+    should(await only4.latest()).deepEqual({
+      kind: 'failed',
+      reason: "GitHub's 20 newest releases hold none of version 5",
+    });
+    const next = await rc.latest();
+    should(next.kind === 'ok' && next.release.version).equal('5.0.0-rc.2');
+    should(await rcNothing.latest()).deepEqual({ kind: 'failed', reason: 'GitHub did not name a published release' });
   });
 
   it('should turn a bad status, a body that is not a release and an unreachable host into one sentence each', async () => {
