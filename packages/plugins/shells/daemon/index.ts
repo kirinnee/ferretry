@@ -2,6 +2,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import manifest from '../manifest.ts';
 import { nixTool } from './adapters/nix.ts';
+import { lockKeeper } from './lib/lock-keeper.ts';
 import { nixLocator } from './lib/nix-locator.ts';
 import { shellsRoutes } from './lib/routes.ts';
 import { createShellsService } from './lib/service.ts';
@@ -25,6 +26,9 @@ export default implementDaemon(manifest, {
       },
     });
     const source: LaunchPartSource = { parts: async spec => await service.launchParts(spec.runtime) };
+    // A lock goes with its file, however the file goes (a removal allowed later, a delete by hand, a daemon that was off).
+    const locks = lockKeeper({ config: kernel.config, state: kernel.state, log: kernel.log });
+    kernel.lifecycle.onStop(locks.watch());
     return {
       routes: shellsRoutes(service),
       provides: {
@@ -38,6 +42,8 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: { 'launch.parts': () => [{ id: 'shells', order: 40, item: source }] },
+      // A file deleted while the daemon was off is seen here, at boot: its lock goes too.
+      beforeListen: async () => await locks.sweep(),
     };
   },
 });
