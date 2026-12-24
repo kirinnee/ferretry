@@ -695,6 +695,95 @@ if (ROWS.includes('r4621')) {
   out('  helper -> HTTP ' + h1.status); if (h1.status < 300) { const hid = String(h1.json?.id); out('  helper reply ' + await waitReply(hid, 'MK-H1', 90)); secs('helper', hid, 'MK-H1', heads(hid)); phr('helper', 'MK-H1'); }
 }
 
+// ================= h4635: remove a login that runtimes still use (PR 4635): the daemon's sentences, who moves / goes, by-hash before and after, Cancel changes nothing, running ferrets named
+if (ROWS.includes('h4635')) {
+  out('\n=== H 4635: remove a login that runtimes still use (made-up logins cc-a / cc-b / cc-c, runtimes ra1 ra2 rb1)');
+  const { createHash } = await import('node:crypto');
+  const walk = (root: string, label: string, into: Map<string, string>): void => {
+    const rec = (dir: string): void => {
+      let ents: import('node:fs').Dirent[] = [];
+      try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of ents) {
+        const p = join(dir, e.name);
+        if (/(^|\/)(logs|run|tmp|cache|terminals|\.git|node_modules)$/.test(p) || /\.(sock|pid|log|lock)$/.test(e.name) || e.name === 'state.json') continue;
+        const key = label + ':' + p.slice(root.length);
+        if (e.isSymbolicLink()) into.set(key, 'link->' + readlinkSync(p).slice(-40));
+        else if (e.isDirectory()) rec(p);
+        else if (e.isFile()) { try { into.set(key, createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 10)); } catch { /* gone */ } }
+      }
+    };
+    rec(root);
+  };
+  const snapH = (): Map<string, string> => { const m = new Map<string, string>(); walk(HOME, 'home', m); walk(PROJ, 'proj', m); walk(join(USER_HOME, '.claude'), 'claudehome', m); return m; };
+  const diffH = (label: string, a: Map<string, string>, b: Map<string, string>, guard: RegExp): void => {
+    const ch: string[] = []; const ad: string[] = []; const rm: string[] = [];
+    for (const [k, v] of b) { if (!a.has(k)) ad.push(k); else if (a.get(k) !== v) ch.push(k); }
+    for (const k of a.keys()) if (!b.has(k)) rm.push(k);
+    const bad = [...ch, ...ad, ...rm].filter(k => guard.test(k));
+    out(`  [${label}] files: changed ${ch.length}, added ${ad.length}, removed ${rm.length}; GUARDED paths touched: ${bad.length}${bad.length > 0 ? ' -> ' + bad.slice(0, 8).join(' , ') : ''}`);
+    for (const [n, l] of [['changed', ch], ['added', ad], ['removed', rm]] as const) if (l.length > 0) out(`     ${n}: ${l.slice(0, 14).join(' | ').slice(0, 900)}${l.length > 14 ? ' …(+' + (l.length - 14) + ')' : ''}`);
+  };
+  const mkL = (id: string): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`, '--env', `H_WHICH=${id}`]); return `login ${id} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)}`; };
+  for (const id of ['cc-a', 'cc-b', 'cc-c', 'cc-d']) out('  ' + mkL(id));
+  await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+  out('  login cc-c disabled (an unusable target): ' + (fy(TREE, ['login', 'disable', 'cc-c', '--yes']).code));
+  for (const [n, l] of [['ra1', 'cc-a'], ['ra2', 'cc-a'], ['rb1', 'cc-b']] as const) { const r = fy(TREE, ['runtime', 'add', n, '--login', l, '--yes']); out(`  runtime ${n} on ${l} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 100)}`); }
+  await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+  out('  runtimes now: ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 600));
+  out('  logins now: ' + fy(TREE, ['login', 'ls']).out.replace(/\s+/g, ' ').slice(0, 600));
+  const F1 = await startCC('H-F1', 'SLOW20 MK-F1', 'ra1');
+  const F2 = await startCC('H-F2', 'MK-F2 hi', 'ra2');
+  const F3 = await startCC('H-F3', 'MK-F3 hi', 'rb1');
+  out(`  ferrets: F1 ${F1} (on ra1, in the middle of an 80 s turn), F2 ${F2} (ra2, idle), F3 ${F3} (rb1 on cc-b, idle): replies F2 ${await waitReply(F2, 'MK-F2', 60)}, F3 ${await waitReply(F3, 'MK-F3', 60)}; H_WHICH in F1/F2/F3: ${envOfFerret(F1)?.H_WHICH}/${envOfFerret(F2)?.H_WHICH}/${envOfFerret(F3)?.H_WHICH}`);
+  await sleep(4000);
+  const guard = new RegExp(`cc-b|rb1|${F3}|proj:|cc-c|cc-d`);
+  const stage = async (label: string, change: Record<string, unknown>): Promise<{ id?: string; status: number; refused: boolean }> => {
+    const r = await call('POST', '/v1/runtimes/proposals', { change });
+    const j = r.json ?? {};
+    out(`  [${label}] stage -> HTTP ${r.status}; keys ${Object.keys(j).join(',')}`);
+    out(`     summary: ${String(j.summary ?? j.error?.message ?? j.message ?? r.text.slice(0, 300)).replace(/\s+/g, ' ').slice(0, 400)}`);
+    const cons = Array.isArray(j.consequences) ? j.consequences : [];
+    for (const c of cons) out(`     consequence: ${String(c).replace(/\s+/g, ' ').slice(0, 360)}`);
+    const pv = j.preview ?? {};
+    out(`     preview: kind=${String(pv.kind)} runtimes=${JSON.stringify((pv.runtimes ?? []).map((x: Record<string, unknown>) => ({ name: x.name, launch: String(x.launch ?? '').slice(0, 90) }))).slice(0, 500)}`);
+    if (r.status >= 300) out(`     refusal body: ${r.text.replace(/\s+/g, ' ').slice(0, 600)}`);
+    return { id: (j.id ?? j.proposalId) as string | undefined, status: r.status, refused: r.status >= 300 };
+  };
+  let s0 = snapH();
+  await stage('S0 today: no choice, runtimes still on it', { kind: 'credential.remove', id: 'cc-a' });
+  let s1 = snapH(); diffH('S0 after stage', s0, s1, /./); s0 = s1;
+  await stage('S1 move ra1 to a DISABLED login cc-c', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-c' }, removeRuntimes: ['ra2'] });
+  s1 = snapH(); diffH('S1 after stage', s0, s1, /./); s0 = s1;
+  await stage('S1b move ra1 to a login that does not exist', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-nope' }, removeRuntimes: ['ra2'] });
+  s1 = snapH(); diffH('S1b after stage', s0, s1, /./); s0 = s1;
+  const good = await stage('S2 move ra1 -> cc-b, remove ra2 with the login', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-b' }, removeRuntimes: ['ra2'] });
+  s1 = snapH(); diffH('S2 after stage (CANCEL = the staged change is never applied: nothing may differ)', s0, s1, /./);
+  out(`  F1 right now: ${(await record(F1)).state}; F1 H_WHICH ${envOfFerret(F1)?.H_WHICH}`);
+  const before = snapH();
+  const beforeRt = fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500);
+  if (good.id !== undefined && process.env.UT_H_APPLY !== '0') {
+    const ap = await call('POST', `/v1/runtimes/proposals/${good.id}/apply`, {});
+    out(`  [S3 APPLY] HTTP ${ap.status}; ${JSON.stringify(ap.json ?? ap.text).replace(/\s+/g, ' ').slice(0, 900)}`);
+    await sleep(6000);
+    const after = snapH();
+    diffH('S3 after apply (guarded = cc-b, rb1, F3, project, cc-c, cc-d must NOT change)', before, after, guard);
+    out('  runtimes before: ' + beforeRt);
+    out('  runtimes after:  ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500));
+    out('  logins after:    ' + fy(TREE, ['login', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500));
+    out(`  F1 after: state ${(await record(F1)).state}; still on the OLD login (H_WHICH ${envOfFerret(F1)?.H_WHICH}); F2 state ${(await record(F2)).state}; F3 state ${(await record(F3)).state}`);
+    for (let i = 0; i < 40 && !(await waitReply(F1, 'MK-F1', 1)); i++) await sleep(3000);
+    out('  ' + send(F1, 'MK-F1b after the move')); out(`  F1 answers the next message on the old login: ${await waitReply(F1, 'MK-F1b', 70)}`);
+    const rs1 = fy(TREE, ['restart', F1]); out(`  Restart CLI F1 -> ${rs1.code}: ${(rs1.out + rs1.err).replace(/\s+/g, ' ').slice(0, 200)}`); await sleep(22000);
+    out(`  F1 after Restart CLI: H_WHICH ${envOfFerret(F1)?.H_WHICH} (cc-b = comes back on the new login); ${send(F1, 'MK-F1c after restart')}; answers ${await waitReply(F1, 'MK-F1c', 70)}`);
+    const rs2 = fy(TREE, ['restart', F2]); out(`  Restart CLI F2 (its runtime ra2 was removed) -> ${rs2.code}: ${(rs2.out + rs2.err).replace(/\s+/g, ' ').slice(0, 260)}`);
+    out(`  F2 still running: ${(await record(F2)).state}; F3 untouched, answers: ${send(F3, 'MK-F3b')} ${await waitReply(F3, 'MK-F3b', 60)}`);
+  }
+  // control: a login nobody uses
+  const c0 = snapH();
+  const cs = await stage('S4 control: remove cc-d, nothing uses it', { kind: 'credential.remove', id: 'cc-d' });
+  if (cs.id !== undefined && process.env.UT_H_APPLY !== '0') { const ap = await call('POST', `/v1/runtimes/proposals/${cs.id}/apply`, {}); out(`  [S4 APPLY] HTTP ${ap.status}; ${JSON.stringify(ap.json ?? ap.text).replace(/\s+/g, ' ').slice(0, 500)}`); await sleep(4000); diffH('S4 after apply', c0, snapH(), new RegExp(`cc-b|rb1|${F3}|proj:|cc-c`)); }
+}
+
 // ================= c5: ROW 5, Claude Code half: stop/resume, Restart CLI, daemon restart in the middle of a turn: what the state says, second by second
 if (ROWS.includes('c5')) {
   out('\n=== ROW 5 (Claude Code): state (record state / turnState) while a turn is interrupted');
