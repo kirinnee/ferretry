@@ -205,6 +205,11 @@ function claudeSubject(title: string | undefined, body: readonly string[], below
       return { tool: 'Edit', action: 'edit', what: body[0] };
     case 'create file':
       return { tool: 'Write', action: 'create', what: body[0] };
+    case 'overwrite file':
+      // A Write on a file that is there already: never `create`, which would say that nothing is lost.
+      return { tool: 'Write', action: 'edit', what: body[0] };
+    case 'edit notebook':
+      return { tool: 'NotebookEdit', action: 'edit', what: body[0] };
     case 'fetch':
       return { tool: 'WebFetch', action: 'fetch', what: /https?:\/\/[^\s"',]+/u.exec(body.join(' '))?.[0] };
     case 'tool use': {
@@ -300,6 +305,9 @@ function findQuestion(
 const asksCodex = (rows: readonly Row[]): boolean =>
   rows.some(row => CODEX_HINT.test(row.label)) && !rows.some(row => row.claudeCursor);
 
+/** The dialogs that show a file's new text under its path, between two fences. */
+const EDIT_TITLE = /^(?:(?:edit|create|overwrite) file|edit notebook)$/iu;
+
 /**
  * The RAW rows of a Claude dialog that a card's text is made from: all of them, but of an edit only those above its first fence (the
  * diff's own lines are on no card).
@@ -312,7 +320,7 @@ function shownRows(
   title: string | undefined,
 ): readonly string[] {
   const rows = lines.slice(top, questionAt);
-  const fence = /^(?:edit|create) file$/iu.test(title ?? '') ? rows.findIndex(line => FENCE.test(bare(line))) : -1;
+  const fence = EDIT_TITLE.test(title ?? '') ? rows.findIndex(line => FENCE.test(bare(line))) : -1;
   return fence < 0 ? rows : rows.slice(0, fence);
 }
 
