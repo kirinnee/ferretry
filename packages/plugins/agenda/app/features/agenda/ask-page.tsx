@@ -76,12 +76,15 @@ import {
 } from '../../lib/ask-view.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import {
+  answersRefused,
   Button,
   composeQuotedDraft,
   composerQuoteTarget,
   daemonFerretScope,
+  LIMITED_DEVICE_LINE,
   PanelSlot,
   ReferenceSurfaceProvider,
+  useChangeAuthority,
   useFerretWorkspace,
   useProjectReferences,
   useReferenceSurface,
@@ -224,6 +227,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   );
   /** The round of a send whose arrival is not known (a broken line): a later refusal as answered may be this device's own answer. */
   const maybeSent = useRef<string | null>(null);
+  /** A limited device (one that holds no right to change the machine) reads and chats and answers nothing: no answer buttons, once the line. Unknown or unreadable = the buttons as before. */
+  const limited = answersRefused(useChangeAuthority(runtime.client));
   /** The question under the buttons: brought into view when it appears (above the box, so a phone shows it). */
   const heldLine = useRef<HTMLParagraphElement | null>(null);
   /** This page saw the item open: a block that shows later was brought about by the item closing under the owner. */
@@ -733,7 +738,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     }
   };
   /** Only a notice has no clock; an agenda round is put off by its own reply, which needs the round read and open. */
-  const canLater = putOff && sendable && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
+  const canLater = !limited && putOff && sendable && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
   /** Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot. */
   const deckLater: LaterAct | null = deck === undefined || !open || !canLater ? null : laterWith;
   const sure = shown !== undefined && sureOf === shown.version && sendable;
@@ -771,7 +776,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               : undefined
         }
         onNotNeeded={
-          putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
+          !limited && putOff && (!agenda || readyRound !== undefined) && sendable
+            ? () => setSureOf(shown.version)
+            : undefined
         }
         onOwnTime={() => setOwn(true)}
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
@@ -781,6 +788,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   // Nothing is replied to a held change, so no "After you reply" line.
   const after = heldChange ? undefined : readyRound?.agenda.rounds.at(-1)?.after;
   const changeShown =
+    !limited &&
     changeOpen &&
     open &&
     readyRound !== undefined &&
@@ -895,7 +903,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           }}
         />
       ) : null}
-      {later === null ? null : (
+      {later === null || limited ? null : (
         <AskLaterBar
           back={later.at}
           busy={later.busy}
@@ -1065,7 +1073,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 </Button>
               </p>
             ) : null}
-            {readyRound === undefined ? null : (
+            {readyRound === undefined || (limited && open) ? null : (
               <ItemRound
                 disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
@@ -1113,14 +1121,20 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 </Button>
               </div>
             ) : null}
-            {!open || shown === undefined ? (
+            {!open || shown === undefined || limited ? (
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
                 {need === undefined || owned ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
-                <div className="fy-ask-page__after">{note}</div>
+                {limited && open ? (
+                  <p className="fy-ask-page__line" data-ask-limited="" role="status">
+                    {LIMITED_DEVICE_LINE}
+                  </p>
+                ) : (
+                  <div className="fy-ask-page__after">{note}</div>
+                )}
               </>
             ) : (
               <AskNeed

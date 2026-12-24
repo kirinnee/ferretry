@@ -395,6 +395,32 @@ describe('a notice about a ferret on the first page', () => {
     });
   });
 
+  it('draws no Dismiss for a LIMITED device (it reads and chats), and keeps it for a full one', async () => {
+    const grants = (configure: boolean) => ({
+      capabilities: [{ capability: 'fleet', configure, configureRefusal: configure ? 'granted' : 'device-not-granted' }],
+    });
+    for (const [configure, dismiss] of [
+      [false, null],
+      [true, 'Dismiss'],
+    ] as const) {
+      const client = {
+        call: async (route: string) => {
+          if (route === 'GET /v1/grants') return grants(configure);
+          return wardenStatus({ ferretNotices: [notice] } as never);
+        },
+      } as never;
+      const view = await draw(client);
+      try {
+        await settle();
+        expect(view.container.querySelector('.fy-need')).not.toBeNull();
+        const last = [...view.container.querySelectorAll('button')].at(-1)?.textContent ?? null;
+        expect(last === 'Dismiss' ? 'Dismiss' : null).toBe(dismiss);
+      } finally {
+        await view.unmount();
+      }
+    }
+  });
+
   it('is closed by Dismiss, which then reads the status again; a refusal offers another try', async () => {
     const sent: { route: string; init: unknown }[] = [];
     let open = true;

@@ -114,6 +114,8 @@ export interface TopicWorld {
   /** While set, a page of open agendas waits for it before answering (a read still in flight). */
   openGate: Promise<void> | undefined;
   answer: { status: number; message?: string } | undefined;
+  /** What `GET /v1/grants` answers (the grants view); none: refused 404, which reads as an unreadable grant. */
+  grants: unknown;
   /** Board's ranked decisions for the topic: its answer, or a status to refuse with (a machine with no board is 404). */
   ranking: unknown;
   /** The board's task history for the topic (`GET /v1/board/history`), by the `before` cursor a page is asked with ('' for the first), or a status to refuse with; none: a machine with no board (404). */
@@ -144,6 +146,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
     openPages: {},
     openGate: undefined,
     answer: undefined,
+    grants: undefined,
     ranking: { status: 404 },
     history: {},
   } as unknown as TopicWorld;
@@ -191,6 +194,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
         const ranking = world.ranking as { status?: number };
         return typeof ranking.status === 'number' ? refuse(ranking.status) : world.ranking;
       }
+      if (route === 'GET /v1/grants') return world.grants ?? refuse(404);
       if (route === 'POST /v1/agendas/:id/answer') {
         if (world.answer?.status === 0) throw 'the session dropped';
         if (world.answer !== undefined) return refuse(world.answer.status, world.answer.message);

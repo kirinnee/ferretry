@@ -235,6 +235,31 @@ describe('the Inbox', () => {
     expect(titles(root, 'inbox')).toEqual(['Pick a colour']);
   });
 
+  it('draws no answer on a row of a LIMITED device (it reads and chats), and the buttons stay for a full one and for an unreadable grant', async () => {
+    const grants = (configure: boolean) => ({
+      capabilities: [
+        { capability: 'fleet', configure, configureRefusal: configure ? 'granted' : 'device-not-granted' },
+      ],
+    });
+    const limited = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.routes = { 'GET /v1/grants': () => grants(false) };
+    });
+    expect(limited.root.querySelector('[data-ask="A1"] [data-row-answer]')).toBeNull();
+    // The row still opens the item, which says why.
+    expect(limited.root.querySelector('[data-ask="A1"] .fy-ask-row__open')).not.toBeNull();
+    await mounted?.unmount();
+    const full = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.routes = { 'GET /v1/grants': () => grants(true) };
+    });
+    expect(full.root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Approve');
+    await mounted?.unmount();
+    // The grant could not be read: the buttons stay, and a refusal says the daemon's own words.
+    const unknown = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.routes = { 'GET /v1/grants': () => new Error('down') };
+    });
+    expect(unknown.root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Approve');
+  });
+
   it('puts the row back with the machine’s own words when the answer is refused', async () => {
     const { root } = await draw({ open: OPEN }, 'inbox', world => {
       world.daemon.answer = { status: 409, message: 'The ask changed.' };

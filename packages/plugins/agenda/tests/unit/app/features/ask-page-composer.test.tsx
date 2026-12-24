@@ -87,6 +87,7 @@ const open = async (
       ],
       uiHidden: () => false,
       appHook: () => undefined,
+      authority: () => ({ kind: 'unknown' }),
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
