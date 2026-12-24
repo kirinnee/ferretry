@@ -566,13 +566,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const lostRecordSaid = new Set<string>();
   const readAdopted = async (): Promise<{ readonly marked: ReadonlySet<string>; readonly readable: boolean }> => {
     const read = await journalState.read(programHoldFile);
-    // A damaged file reads as absent (its policy is the narrower reading), which must NOT look like "never adopted": the port's
-    // own damage list is what tells them apart.
-    const damage = journalState.damaged().find(found => found.file.endsWith('program-hold.json'));
-    if (!read.ok || damage !== undefined) {
+    // A damaged file reads as absent (its policy is the narrower reading), which must NOT look like "never adopted": a file
+    // that is there on the disk but gave no value is what tells them apart.
+    const unreadable =
+      read.ok && read.value === undefined && (await fs.info(`${home}/state/kernel/program-hold.json`)) !== undefined;
+    if (!read.ok || unreadable) {
       if (!holdDamageSaid)
         log.warn(
-          `config: the record of the first start with the hold on programs cannot be read (${read.ok ? (damage?.reason ?? 'damaged') : read.error.reason}), so nothing is taken as already in use and every program with no accepted record waits for the owner`,
+          `config: the record of the first start with the hold on programs cannot be read (${read.ok ? 'damaged' : read.error.reason}), so nothing is taken as already in use and every program with no accepted record waits for the owner`,
         );
       holdDamageSaid = true;
       return { marked: new Set(), readable: false };
