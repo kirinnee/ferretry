@@ -8144,6 +8144,8 @@ async function s73(rig: Rig, w: World): Promise<void> {
         'Please build a made-up stop button for the made-up job.',
         '--ask-source',
         'session:made-up-walk-owner',
+        '--assignee',
+        helper,
         '--public',
         '--session',
         helper,
