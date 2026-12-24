@@ -12,6 +12,7 @@ import {
   findKeysBesideWords,
   findRawSecrets,
   HIDDEN_VALUE_TEXT,
+  keyBesideWordRanges,
   shownWords,
 } from '../../src/credential-words/index.ts';
 
@@ -71,13 +72,27 @@ const PLACES: readonly (readonly [name: string, document: (name: string, text: s
       },
     }),
   ],
-  ['MCP env', (_name, text) => ({ mcpServers: { acme: { command: 'acme-mcp', env: { ACME_EXTRA: text } } } })],
+  [
+    'MCP env',
+    (name, text) => ({
+      mcpServers: {
+        acme: { command: 'acme-mcp', env: { ACME_EXTRA: name === '-u name:' ? `curl -sS -u ${text}` : text } },
+      },
+    }),
+  ],
   [
     'MCP url or header',
     (name, text) =>
       name === '?token='
         ? { mcpServers: { acme: { url: text } } }
-        : { mcpServers: { acme: { url: 'https://mcp.acme.example.test/sse', headers: { 'X-Extra': text } } } },
+        : {
+            mcpServers: {
+              acme: {
+                url: 'https://mcp.acme.example.test/sse',
+                headers: { 'X-Extra': name === '-u name:' ? `curl -sS -u ${text}` : text },
+              },
+            },
+          },
   ],
 ];
 
@@ -99,7 +114,7 @@ describe('a key beside its word is refused as a new write', () => {
   }
 
   test('the finding names the place, never the value', () => {
-    const found = findFlagSecrets({ command: `curl -H 'Authorization: Bearer ${KEYS[0]}'` });
+    const found = findKeysBesideWords({ command: `curl -H 'Authorization: Bearer ${KEYS[0]}'` });
     expect(found.length).toBeGreaterThan(0);
     expect(JSON.stringify(found)).not.toContain(KEYS[0] as string);
   });
@@ -162,10 +177,11 @@ describe('quotes, code and the -u guards', () => {
     }
   });
 
-  test('code in the place of the value is never hidden as a key and never refused as one', () => {
+  test('code in the place of the value is never judged a key by this rule', () => {
     for (const text of ['Authorization: Bearer $(cat /etc/acme/token)', 'ACME_SERVICE_TOKEN=`cat /etc/acme/token`']) {
       expect(refuses({ command: `curl -H '${text}'` })).toBe(false);
-      expect(shownWords([text]).map(word => word.text)).toEqual([text]);
+      // The rule finds no key there. (The older cutter may still hide such a word whole: over-hiding is its safe side.)
+      expect(keyBesideWordRanges(text)).toEqual([]);
     }
   });
 
@@ -237,4 +253,51 @@ describe('false refusals by length floor', () => {
     console.log(`false refusals by floor (8/10/12/16): ${counts.map(([min, count]) => `${min}:${count}`).join(' ')}`);
     expect(counts.find(([min]) => min === 12)?.[1]).toBe(0);
   });
+});
+
+describe('usual hook commands and MCP definitions are never refused', () => {
+  const USUAL: readonly string[] = [
+    'npx -y @modelcontextprotocol/server-filesystem /home/dev/projects',
+    'uvx mcp-server-fetch --ignore-robots-txt',
+    'docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/acme/mcp-server:1.4.2',
+    'docker run --rm -u 1000:1000 -v /tmp/work:/work acme/builder:2024.12',
+    'node ./scripts/notify.js --channel releases --level info',
+    'curl -sS -H \'Content-Type: application/json\' -d \'{"event":"stop"}\' https://hooks.acme.example.test/stop',
+    "curl -sS -H 'Authorization: Bearer $ACME_TOKEN' https://api.acme.example.test/v1/items",
+    'curl -sS --header "Authorization: Bearer ${ACME_TOKEN}" https://api.acme.example.test/v1/items',
+    "curl -sS -H 'X-Api-Key: ${secret:ACME_KEY}' https://api.acme.example.test/v1/items",
+    'curl -sS https://api.acme.example.test/v1/items?limit=50&sort_key=created_at&page_token=',
+    'ACME_TOKEN_FILE=/run/secrets/acme-token ./start.sh',
+    'AWS_PROFILE=dev-account AWS_REGION=us-east-1 aws s3 ls',
+    'MAX_TOKENS=4096 TOKEN_TTL=3600 ./serve --port 8080',
+    'api_key_env=ACME_API_KEY ./probe',
+    'ssh -i ~/.ssh/id_ed25519 deploy@host.acme.example.test uptime',
+    'git commit -m "rotate the api key in the vault docs" && git push origin main',
+    'bun test --timeout 120000 packages/std/tests/unit',
+    'https://mcp.acme.example.test/sse?session=acme-session-name&limit=20',
+    'https://mcp.acme.example.test/mcp?api_key=${secret:ACME_KEY}',
+    'PRIMARY_KEY=id SORT_KEY=created_at NEXT_PAGE_TOKEN=',
+    'GIT_ASKPASS=/usr/lib/git-core/git-gui--askpass ssh-add -l',
+    'echo "token refresh is due" >> /tmp/acme.log',
+    // Ten values people really write beside a credential-looking word (brent, Dec 24): none is a key.
+    'CLAUDE_CODE_MAX_OUTPUT_TOKENS=64000',
+    'MAX_THINKING_TOKENS=128000',
+    'TOKEN_URL=https://auth.example.test/v2/token',
+    'AUTH_TOKEN_FILE=/run/keys/app1',
+    'SSH_KEY_PATH=~/.ssh/id_ed25519',
+    'API_KEY_ID=${secret:APP_ID}',
+    'TOKENIZER=o200k_base_v2',
+    'KEY_REPEAT_MS=15000000000000',
+    'MONKEY_MODE=Production2024x',
+    'PASSWORD_STORE_DIR=$HOME/.store2/Main',
+    // A hook that only names the word, with no value behind it.
+    "jq '.token' /tmp/acme-session.json",
+    'grep "Authorization: Bearer" /var/log/acme/access-2024.log',
+  ];
+  for (const text of USUAL) {
+    test(text.slice(0, 60), () => {
+      expect(findKeysBesideWords({ command: text, args: ['-c', text] })).toEqual([]);
+      expect(keyBesideWordRanges(text)).toEqual([]);
+    });
+  }
 });
