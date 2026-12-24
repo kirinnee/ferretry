@@ -75,7 +75,7 @@ export function ReposSection({ read, contains = [], onState, wait, outside }: Re
     );
   if (state.phase === 'failed')
     return (
-      <div className="grid gap-sm" data-repos="failed" role="alert">
+      <div className="grid gap-sm [overflow-wrap:anywhere]" data-repos="failed" role="alert">
         <p className="m-0 flex items-start gap-xs text-meta text-err">
           <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
           Could not look for repos: {state.message}
@@ -93,7 +93,7 @@ export function ReposSection({ read, contains = [], onState, wait, outside }: Re
   const refused = truncatedBy === 'refused';
   const note = refused ? undefined : truncationNote(truncatedBy);
   return (
-    <div className="grid min-w-0 gap-sm" data-repos="ready">
+    <div className="grid min-w-0 gap-sm [overflow-wrap:anywhere]" data-repos="ready">
       {repos.length === 0 ? (
         // Unknown is never none: a refused look says what it did not do, not that the folder holds nothing.
         refused ? null : (

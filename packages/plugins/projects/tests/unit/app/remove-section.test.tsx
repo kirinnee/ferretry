@@ -52,6 +52,10 @@ describe('the remove section shows what it says whole', () => {
     expect(path.textContent).toBe(LONG);
     expect(path.className).toContain('break-all');
     expect(path.className).not.toContain('truncate');
+    // A very long name with no break runs on inside the card rather than out of it: the section's root wraps anywhere.
+    expect(must(m.container.querySelector('[data-settings-remove]'), 'root').className).toContain(
+      'overflow-wrap:anywhere',
+    );
     await m.unmount();
   });
 
@@ -70,6 +74,7 @@ describe('the remove section shows what it says whole', () => {
     await settleUntil(() => m.container.querySelector('[data-remove-progress]') !== null, 'the wait line', interact);
     const line = must(m.container.querySelector('[data-remove-progress]'), 'the wait line');
     expect(line.textContent).toContain('Deleting 2 worktrees.');
+    expect(line.textContent).toContain('waits until it is finished');
     expect(line.textContent).not.toMatch(/\d+ of \d+/);
     await m.unmount();
   });

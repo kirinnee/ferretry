@@ -128,7 +128,7 @@ export function RemoveSection({ name, state, loadPreview, onRemove }: RemoveSect
   const loss = read === undefined || effective === 'keep' ? undefined : lossLine(read);
 
   return (
-    <div className="grid min-w-0 gap-sm" data-settings-remove="">
+    <div className="grid min-w-0 gap-sm [overflow-wrap:anywhere]" data-settings-remove="">
       <p className="m-0 text-ui text-muted">
         Ferretry forgets {name} and its settings. The folder and everything in it stay exactly where they are.
       </p>

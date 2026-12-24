@@ -219,5 +219,12 @@ describe('a scan that failed outright', () => {
     await settleUntil(() => text(refusedGrant).includes('may not look there'), 'the refusal', interact);
     expect(refusedGrant.container.querySelectorAll('button')).toHaveLength(0);
     await refusedGrant.unmount();
+    // The daemon could not decide: asking again may pass, so Try again stays.
+    const undecided = await mount(
+      <ReposSection read={failing(withStatus(403, 'grant_undetermined', 'could not decide just now'))} />,
+    );
+    await settleUntil(() => text(undecided).includes('could not decide'), 'the undecided refusal', interact);
+    expect([...undecided.container.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Try again']);
+    await undecided.unmount();
   });
 });

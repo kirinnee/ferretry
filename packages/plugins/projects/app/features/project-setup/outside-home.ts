@@ -59,7 +59,9 @@ export const refusedForGood = (cause: unknown): boolean =>
   cause !== null &&
   'code' in cause &&
   typeof cause.code === 'string' &&
-  cause.code.startsWith('grant_');
+  cause.code.startsWith('grant_') &&
+  // The daemon could not decide: asking again may pass, so it is not a refusal for good.
+  cause.code !== 'grant_undetermined';
 
 export const outsideAskFor = (client: ProjectsClient, projectPath: string): OutsideAsk => {
   /** One listing of the project's own folder, as a press (`quiet: false`: the step-up may be asked for) or quietly. */
