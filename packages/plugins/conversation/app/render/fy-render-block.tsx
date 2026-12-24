@@ -64,6 +64,7 @@ import { flushSync } from 'react-dom';
 import { useDialogFocus } from '@ferretry/app/ui';
 import './fy-render.css';
 import {
+  FACE_FILE_START,
   FY_RENDER_LIMITS,
   type FyRenderSandboxTheme,
   type FyRenderWorkspaceReader,
@@ -271,9 +272,6 @@ const humanType: Record<ParsedBlock['type'], string> = {
   svg: 'SVG',
   video: 'video',
 };
-
-/** The first line of a face file (`<!-- fy face 1 -->`): what makes an `html` block a face. */
-const FACE_FILE_START = /^\uFEFF?<!--\s*fy face\b/iu;
 
 const RETRYABLE: ReadonlySet<Fallback['kind']> = new Set(['startup', 'library', 'deadline']);
 

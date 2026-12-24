@@ -742,6 +742,9 @@ export type FyRenderWorkspaceReader = (
  * every failure is an `ok: false` reason the caller renders as an ordinary
  * escaped fence.
  */
+/** The first line of a face file (`<!-- fy face 1 -->`): what makes an `html` block a face. */
+export const FACE_FILE_START = /^\uFEFF?<!--\s*fy face\b/iu;
+
 export function parseFyRender(source: string): FyRenderParseResult {
   const lines = source.split('\n');
   const boundary = lines.indexOf('---');
