@@ -19,11 +19,11 @@ import {
   type OpenedAnalyticsIndexStore,
 } from '../../lib/analytics/store.ts';
 import { NO_ANALYTICS_WRITES } from '../../lib/analytics/store-writes.ts';
-import {
-  type CommandCostEntry,
-  type CommandCostMarker,
-  type CommandCostSession,
-  type CommandCostStore,
+import type {
+  CommandCostEntry,
+  CommandCostMarker,
+  CommandCostSession,
+  CommandCostStore,
 } from '../../lib/analytics/command-costs.ts';
 import { COMMAND_GROUPS, type CommandCost, CommandCostSchema, mergeCommandCosts } from '../../../contract/index.ts';
 import type {

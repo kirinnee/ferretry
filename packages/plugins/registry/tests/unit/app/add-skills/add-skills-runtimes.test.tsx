@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, mount, noteClientDaemon, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { RuntimeCatalogSchema, type RuntimeView } from '@ferretry/plugin-runtimes/contract';
-import { type FunctionComponent } from 'react';
+import type { FunctionComponent } from 'react';
 import { accountSentence, PICK_A_PLACE } from '../../../../app/features/add-skills/add-skills-model.ts';
 import { readRuntimeChoices, useRuntimeChoices } from '../../../../app/lib/runtime-choices.ts';
 import { createAddSkillsScreen } from '../../../../app/views/add-skills-views.tsx';

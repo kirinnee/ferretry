@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
-import { type StreamSnapshot } from '../../../contract/index.ts';
+import type { StreamSnapshot } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { registerSpeakerLock } from '../../../app/features/speaker-lock/speaker-lock.tsx';
 import { SPEAKER_ASK_SENTENCE } from '../../../app/features/speaker-lock/speaker-view.ts';
