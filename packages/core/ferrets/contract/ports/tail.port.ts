@@ -39,6 +39,11 @@ export interface TailHostStanding {
   down(): boolean;
   /** Hears each time it becomes down, until the returned function is called. */
   onDown(listener: () => void): () => void;
+  /**
+   * Resolves once this daemon can say what a conversation holds: its ferrets are loaded and the first rows of their tails are
+   * in, or the host cannot give them (there is none, it is parked, or they take too long). Never rejects; once is for good.
+   */
+  ready(): Promise<void>;
 }
 
 /** The conversation, published to the plugins that read a ferret's conversation as it grows (Voice, Conversation, Device Sync). */
