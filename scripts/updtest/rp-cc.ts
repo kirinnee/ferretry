@@ -695,6 +695,90 @@ if (ROWS.includes('r4621')) {
   out('  helper -> HTTP ' + h1.status); if (h1.status < 300) { const hid = String(h1.json?.id); out('  helper reply ' + await waitReply(hid, 'MK-H1', 90)); secs('helper', hid, 'MK-H1', heads(hid)); phr('helper', 'MK-H1'); }
 }
 
+// ================= c8: ROW 8, Claude Code half: a ferret started BEFORE the swap (old build), in the middle of a turn, then the daemon is swapped for the joined build
+if (ROWS.includes('c8')) {
+  out('\n=== ROW 8 (Claude Code): a ferret started on the OLD build, mid-turn, then the daemon is swapped to the new build');
+  const NEW = process.env.UT_CBIN as string; const OLD = process.env.UT_CBIN_RED as string;
+  out('  old build ' + OLD.split('/').pop()?.slice(0, 12) + '  ->  new build ' + NEW.split('/').pop()?.slice(0, 12));
+  await stopDaemon('SIGTERM'); process.env.UT_CBIN = OLD;
+  const upO = await startDaemon('c8old', TREE); proxyOn(); await sleep(14000);
+  const homeIn = (id: string): string => (envOfFerret(id)?.FY_HOME !== undefined ? 'FY_HOME is in its environment' : 'FY_HOME NOT in its environment');
+  const mainAsked = (mk: string): number => reqs.filter(r => r.stream && !r.nested && r.k === 0 && r.prompt.includes(mk)).length;
+  const cnt = (id: string, mk: string): number => countIn(transcriptOf(id), `REPLY(${mk})`);
+  const idle = await startCC('C8-idle', 'MK-I1 hi'); const okI = await waitReply(idle, 'MK-I1', 60);
+  const mid = await startCC('C8-mid', 'SLOW10 MK-M1'); await sleep(9000);
+  out(`  OLD daemon ready=${upO.ready}: idle ferret ${idle} replied=${okI}; mid ferret ${mid} state=${(await record(mid)).state}; ${homeIn(mid)}; reports for mid so far: ${kinds(mid)}`);
+  proxyOff(); const t0 = Date.now();
+  await stopDaemon('SIGTERM'); process.env.UT_CBIN = NEW;
+  const upN = await startDaemon('c8new', TREE); proxyOn();
+  out(`  SWAPPED: new daemon ready=${upN.ready} after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  const tl: string[] = [];
+  for (let t = 0; t <= 90; t += 3) { const st = (await record(mid)).state; const done = cnt(mid, 'MK-M1') > 0; tl.push(`${t}s ${st}${done ? '+reply' : ''}`); if (done) break; await sleep(3000); }
+  out('  mid-turn ferret after the swap: ' + tl.join(' | '));
+  await sleep(4000);
+  out(`  mid ferret: reply count for MK-M1 = ${cnt(mid, 'MK-M1')} (1 = once); main model requests for MK-M1: ${mainAsked('MK-M1')}; reports seen for it: ${kinds(mid)} (expected none: launched without FY_HOME)`);
+  for (const [name, id, mk] of [['mid', mid, 'MK-M2'], ['idle', idle, 'MK-I2']] as const) {
+    out('  ' + send(id, `${mk} after swap, no restart`)); const ok = await waitReply(id, mk, 70);
+    out(`  send to ${name} after the swap: reply ${ok}; reply count ${cnt(id, mk)}; main requests ${mainAsked(mk)}; state ${(await record(id)).state}; reports ${kinds(id)}`);
+  }
+  const h1 = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'cc-env', name: 'C8-helper', prompt: 'MK-H1 hi', parent: idle });
+  out(`  helper started by the NEW daemon under the old idle ferret -> HTTP ${h1.status}`);
+  if (h1.status < 300) { const hid = String(h1.json?.id); const okH = await waitReply(hid, 'MK-H1', 70); await sleep(4000); out(`  helper ${hid}: reply ${okH}; reply count ${cnt(hid, 'MK-H1')}; main requests ${mainAsked('MK-H1')}; ${homeIn(hid)}; reports ${kinds(hid)}`); }
+  const rs = fy(TREE, ['restart', mid]); out(`  Restart CLI on the mid ferret -> exit ${rs.code}: ${(rs.out + rs.err).replace(/\s+/g, ' ').slice(0, 160)}`);
+  await sleep(24000);
+  out(`  after Restart CLI: ${homeIn(mid)}; state ${(await record(mid)).state}`);
+  out('  ' + send(mid, 'MK-M3 after restart')); const ok3 = await waitReply(mid, 'MK-M3', 70); await sleep(5000);
+  out(`  message after Restart CLI: reply ${ok3}; reply count ${cnt(mid, 'MK-M3')}; main requests ${mainAsked('MK-M3')}; reports for it: ${kinds(mid)}`);
+  proxyOff();
+}
+
+// ================= c9: ROW 9, Claude Code half: the daemon is AWAY (stopped 62 s; then there but silent 62 s) while a ferret ends turns, compacts and asks a permission
+if (ROWS.includes('c9')) {
+  out('\n=== ROW 9 (Claude Code): the daemon is AWAY while a Claude Code ferret ends turns, compacts, asks a permission');
+  const PANE_ERR = /hook[^\n]{0,60}(fail|error|timed)|ECONN|connection refused|daemon|fyd|timed out/i;
+  await stopDaemon('SIGTERM');
+  const up9 = await startDaemon('c9', TREE); proxyOn();
+  out(`  daemon started (ready=${up9.ready}); look-through ON`);
+  await setHarness('auto');
+  mkdirSync(join(PROJ, '.claude'), { recursive: true });
+  writeFileSync(join(PROJ, '.claude', 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }));
+  await sleep(14000);
+  const id = await startCC('C9', 'MK-C0 hi'); out(`  ferret ${id}; first reply ${await waitReply(id, 'MK-C0', 60)}`); await sleep(5000);
+  const turn = async (tag: string): Promise<number> => { const t = Date.now(); await typePane(id, `MK-${tag} hi`); for (let i = 0; i < 300; i++) { if (shot(paneOf(id)).includes(`REPLY(MK-${tag})`)) break; await sleep(200); } return (Date.now() - t) / 1000; };
+  const compact = async (): Promise<number> => { const n = reqs.filter(r => r.kind === 'compact').length; const t = Date.now(); await typePane(id, '/compact'); for (let i = 0; i < 300; i++) { if (reqs.filter(r => r.kind === 'compact').length > n) break; await sleep(200); } await sleep(3000); return (Date.now() - t) / 1000; };
+  const ask = async (tag: string): Promise<string> => {
+    const marker = join(process.env.UT_ROOT ?? '.', `marker-${tag}`); const runs = (): number => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l !== '').length : 0);
+    await typePane(id, `PERM ${tag} MK-${tag}`); let qAt = -1; const t = Date.now();
+    for (let i = 0; i < 100; i++) { if (/Do you want to|proceed\?|1\. Yes|Yes, and/i.test(shot(paneOf(id)))) { qAt = Math.round((Date.now() - t) / 100) / 10; break; } await sleep(200); }
+    const stood = qAt >= 0; if (stood) { await sleep(3000); keyPane(id, 'Enter'); await sleep(8000); }
+    return `question in the pane at ${qAt} s (-1 never); command ran ${runs()} time(s) after Enter (expect 1)`;
+  };
+  const stats = (a: number[]): string => `${a.map(x => x.toFixed(1)).join('/')} (mean ${(a.reduce((s, x) => s + x, 0) / Math.max(1, a.length)).toFixed(1)})`;
+  const tail = (): string => shot(paneOf(id)).split('\n').slice(-6).join(' / ').replace(/\s+/g, ' ').slice(0, 300);
+  const A: number[] = []; for (let i = 0; i < 4; i++) A.push(await turn(`A${i}`));
+  const cA = await compact(); await sleep(4000);
+  out(`  A  daemon UP: 4 turns seconds ${stats(A)}; compaction ${cA.toFixed(1)} s; reports ${kinds(id)}; ${await ask('c9a')}`);
+  proxyOff(); await stopDaemon('SIGTERM'); const t1 = Date.now();
+  out(`  B  daemon STOPPED at ${new Date().toISOString().slice(11, 19)} UTC`);
+  const B: number[] = []; for (let i = 0; i < 4; i++) B.push(await turn(`B${i}`));
+  const cB = await compact();
+  out(`  B  stopped: 4 turns seconds ${stats(B)}; compaction ${cB.toFixed(1)} s; pane error text ${PANE_ERR.test(shot(paneOf(id)).split('\n').slice(-12).join('\n'))}; pane alive ${/\u276f|>/.test(shot(paneOf(id)))}; permission: ${await ask('c9b')}`);
+  while (Date.now() - t1 < 62000) await sleep(500);
+  out(`  B  after 62 s stopped: pane error text ${PANE_ERR.test(shot(paneOf(id)).split('\n').slice(-12).join('\n'))}; tail: ${tail()}`);
+  const up10 = await startDaemon('c9b', TREE); proxyOn(); await sleep(8000);
+  out(`  B  daemon back (ready=${up10.ready}); ferret state ${(await record(id)).state}`);
+  proxy?.mute(true); const t2 = Date.now();
+  const C: number[] = []; for (let i = 0; i < 4; i++) C.push(await turn(`C${i}`));
+  const cC = await compact();
+  out(`  C  daemon SILENT (listens, never answers): 4 turns seconds ${stats(C)}; compaction ${cC.toFixed(1)} s; reports seen (no answer) ${(proxy?.seen ?? []).filter(s => s.muted).map(s => `${s.kind}:${s.status ?? 'no-answer'}`).join(', ') || 'none'}; pane error text ${PANE_ERR.test(shot(paneOf(id)).split('\n').slice(-12).join('\n'))}; permission: ${await ask('c9c')}`);
+  while (Date.now() - t2 < 62000) await sleep(500);
+  proxy?.mute(false);
+  out(`  C  after 62 s silent: pane error text ${PANE_ERR.test(shot(paneOf(id)).split('\n').slice(-12).join('\n'))}; tail: ${tail()}`);
+  const D: number[] = []; for (let i = 0; i < 3; i++) D.push(await turn(`D${i}`)); await sleep(4000);
+  out(`  D  daemon answering again: 3 turns seconds ${stats(D)}; reports since the unmute ${(proxy?.seen ?? []).filter(s => !s.muted).map(s => `${s.kind}:${s.status}`).join(', ') || 'none'}`);
+  proxyOff(); await setHarness('skip');
+}
+
 out('\nRP-CC DONE');
 server.stop(true);
 proxyOff();
