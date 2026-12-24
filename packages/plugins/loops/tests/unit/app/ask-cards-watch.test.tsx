@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
 import { watchAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
-import { DIGEST, fakeClient, flush, OTHER_DIGEST, press, refused, typeInto, watchRow } from './ask-cards-rig.ts';
+import { DIGEST, fakeClient, flush, OTHER_DIGEST, press, refused, typeIntoInput, watchRow } from './ask-cards-rig.ts';
 
 ensureDom();
 let mounted: Mounted | null = null;
@@ -99,7 +99,7 @@ describe('the watch card of ask:loops', () => {
   test('the cost line follows the number in the field, and Approve sends exactly that number', async () => {
     const { client, sent } = fakeClient({ [WATCH]: () => watchRow({}), [APPROVE]: () => ({}) });
     const root = await draw(client);
-    await typeInto(root, '[data-watch-limit] input', '50');
+    await typeIntoInput(root, '[data-watch-limit] input', '50');
     expect(root.querySelector('[data-watch-cost]')?.textContent).toContain('at most 50 times a day');
     await press(root, '[data-ask-approve]');
     expect(sent(APPROVE)[0]?.init?.body).toEqual({ digest: DIGEST, maxWakesPerDay: 50 });
@@ -108,7 +108,7 @@ describe('the watch card of ask:loops', () => {
   test('a number that is not one ("abc") shows one line why, no cost line, and Approve is off: there is no silent fallback', async () => {
     const { client, sent } = fakeClient({ [WATCH]: () => watchRow({}), [APPROVE]: () => ({}) });
     const root = await draw(client);
-    await typeInto(root, '[data-watch-limit] input', 'abc');
+    await typeIntoInput(root, '[data-watch-limit] input', 'abc');
     expect(root.querySelector('[data-watch-limit-invalid]')).not.toBeNull();
     expect(root.querySelector('[data-watch-cost]')).toBeNull();
     expect((root.querySelector('[data-ask-approve]') as HTMLButtonElement | null)?.disabled).toBe(true);

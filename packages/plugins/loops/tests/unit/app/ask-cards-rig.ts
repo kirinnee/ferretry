@@ -96,3 +96,14 @@ export const typeInto = async (root: ParentNode, selector: string, text: string)
     node.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
+
+/** Types into a React input the way a person does: the native setter of an input, then an input event. */
+export const typeIntoInput = async (root: ParentNode, selector: string, text: string): Promise<void> => {
+  const node = root.querySelector(selector) as HTMLInputElement | null;
+  if (node === null) throw new Error(`nothing matches ${selector}`);
+  await interact(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(node, text);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await flush();
+};
