@@ -7057,7 +7057,8 @@ async function s64(rig: Rig, w: World): Promise<void> {
       const tight = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '5', '--daily-hard', '10']);
       api.seen(`budget set tight: exit ${String(tight.code)}`);
       await sleep(3000);
-      const actionRe = (a: string): RegExp => (a === 'Allow' ? /^Allow/u : /^(Refuse|Reject|Decline|Discard)/iu);
+      const actionRe = (a: string): RegExp =>
+        a === 'Allow' ? /^(Allow|Confirm)/u : /^(Refuse|Reject|Decline|Discard)/iu;
       for (const [p, action, trig, hard] of [
         [w.phone, 'Refuse', 50, 100],
         [w.desk, 'Allow', 500, 1000],
@@ -7092,7 +7093,7 @@ async function s64(rig: Rig, w: World): Promise<void> {
             await shotAs(p, `settings-page-before-${action.toLowerCase()}`);
             api.seen(
               `[${p.tag}] answer-like buttons there: ${(await names(p))
-                .filter(n => /allow|refuse|reject|decline|discard|keep|default/iu.test(n))
+                .filter(n => /allow|confirm|refuse|reject|decline|discard|keep|default/iu.test(n))
                 .join(' | ')
                 .slice(0, 300)}`,
             );
@@ -7377,9 +7378,9 @@ async function s66(rig: Rig, w: World): Promise<void> {
       for (const p of [w.phone, w.desk]) {
         const wd = p.tag.includes('1280') ? '1280' : '390';
         await go(p, m, 'settings', 4500);
-        const line = p.page.getByText(/In Sort quickly, show Skip and Later as/u).first();
+        const line = p.page.locator('section[aria-label="Agenda"]').first();
         if ((await line.count().catch(() => 0)) === 0) {
-          api.notSeen(`[${p.tag}] the Agenda settings line was not on Settings`);
+          api.notSeen(`[${p.tag}] the Agenda settings section was not on Settings`);
           continue;
         }
         const head = p.page.locator('section[aria-label="Agenda"] h2').first();
