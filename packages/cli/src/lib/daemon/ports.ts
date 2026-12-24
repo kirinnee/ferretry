@@ -20,6 +20,12 @@ export interface DetachedLaunch {
   readonly logFile: string;
 }
 
+/** What a direct start adds to the daemon's environment and command line (the port and host a restart keeps). */
+export interface DaemonLaunchChoice {
+  readonly environment?: Readonly<Record<string, string>>;
+  readonly argv?: readonly string[];
+}
+
 /** A process this CLI started, so a readiness wait can watch that exact child rather than a pid file. */
 export interface DaemonStartHandle {
   readonly pid?: number | undefined;
@@ -172,8 +178,12 @@ export interface IDaemonSupervisor {
   /** Install supervision and launch this exact absolute executable. */
   install(executable: string): Promise<void>;
   uninstall(): Promise<void>;
-  /** Bring this exact absolute executable up; the controller guards healthy incumbents. */
-  start(executable: string): Promise<DaemonStartHandle>;
+  /**
+   * Bring this exact absolute executable up; the controller guards healthy incumbents. `launch` is what a daemon this
+   * CLI starts itself is handed beyond its usual environment and arguments; a service manager's definition decides
+   * for its daemon, so it ignores it.
+   */
+  start(executable: string, launch?: DaemonLaunchChoice): Promise<DaemonStartHandle>;
   stop(request: StopRequest): Promise<void>;
   /** `handle` lets the direct supervisor watch the child it just started. */
   inspect(handle?: DaemonStartHandle): Promise<DaemonSupervisorReport>;
@@ -243,6 +253,10 @@ export interface IDaemonHealthPort {
 /** Showing the daemon log: the one-shot read, or following it as it grows. */
 export interface IDaemonLogPort {
   exists(logFile: string): Promise<boolean>;
+  /** Where the log ends now, so a later read can be of only what a start wrote. */
+  mark?(logFile: string): Promise<number>;
+  /** What was appended since `mark`, or `undefined` when it cannot be read. */
+  since?(logFile: string, mark: number): Promise<string | undefined>;
   /** Streams the log to this terminal; the exit code of the reader. */
   show(logFile: string, follow: boolean): Promise<number>;
 }

@@ -1,6 +1,11 @@
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { readCappedText } from '@ferretry/std';
-import { parseGitHubNewestRelease, parseGitHubStableReleases, releasesApiUrl } from '../../contract/index.ts';
+import {
+  noReleaseYetSentence,
+  parseGitHubNewestRelease,
+  parseGitHubStableReleases,
+  releasesApiUrl,
+} from '../../contract/index.ts';
 import type { LatestReleaseAnswer, LatestReleaseSource } from '../lib/ports.ts';
 
 /** How long the latest-release question may take before the answer is "could not reach GitHub". */
@@ -64,21 +69,14 @@ export class GitHubLatestRelease implements LatestReleaseSource {
     }
     if (body === undefined) return { kind: 'failed', reason: 'GitHub answer too large' };
     const json = parseJson(body);
-    if (preview) {
-      const newest = parseGitHubNewestRelease(json, current);
-      return newest === undefined
-        ? { kind: 'failed', reason: 'GitHub did not name a published release' }
-        : { kind: 'ok', release: newest };
-    }
     const { own, published } = parseGitHubStableReleases(json, current);
-    if (own !== undefined) return { kind: 'ok', release: own };
-    // The list was read and holds none of this major: not "up to date", and not unknown by accident. A failed check
-    // keeps the check time and the last good answer, which a new answer kind would lose.
+    const found = preview ? parseGitHubNewestRelease(json, current) : own;
+    if (found !== undefined) return { kind: 'ok', release: found };
+    // The list was read and holds releases, none of this major: not "up to date", and not unknown by accident. A failed
+    // check keeps the check time and the last good answer, which a new answer kind would lose.
     return {
       kind: 'failed',
-      reason: published
-        ? `GitHub's 20 newest releases hold none of version ${current.split('.')[0] ?? current}`
-        : 'GitHub did not name a published release',
+      reason: published ? noReleaseYetSentence(current) : 'GitHub did not name a published release',
     };
   }
 }

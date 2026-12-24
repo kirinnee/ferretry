@@ -130,7 +130,7 @@ called `fy`:
 ```text
 Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Prefer them to built-in subagents for real work; do small things yourself. Pick models by the Routing line.
 1. `fy recommend` lists usable models, most quota first, with start commands.
-2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
+2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one. Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
 4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
 Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.
@@ -248,8 +248,8 @@ ONE setting says which model runs which kind of sub-task: `prompt` in `config/mo
 at most **1,200 characters**. Both deciders read the same text, in either mode:
 
 - **The asking ferret** reads it whole in the Pack section of its system prompt, and again in `fy recommend`.
-- **Jev** is given it as its guidance when Jev decides.
-- **`fy new --auto`** tries the models it **names**, in the order it names them.
+- **Jev** is given it as its guidance once Jev is connected (it is not today).
+- **`fy new --auto`** is not available yet: it refuses and starts nothing, because nothing chooses a model for it today. `fy recommend` lists the ready models, most quota first; its `next` line follows this prompt's order, and `--auto` will too once it is wired in.
 
 ```yaml
 # yaml-language-server: $schema=.schema/modelsGuide.json
@@ -262,8 +262,8 @@ prompt: |
 - **A model is named** by its id or its catalog label, ignoring case — `claude-opus-5-6`, `Claude Opus 5.6` —
   exactly as the editor highlights it (`packages/protocol/src/lib/pack-mentions.ts` is the one recogniser both
   use), so the highlighter and the router never disagree about which word named which model. An **effort**
-  written right after a name — `claude-opus-5-6 at max`, `@max`, `(max)` — is that model's effort for
-  `--auto`, when it is one of the model's own.
+  written right after a name — `claude-opus-5-6 at max`, `@max`, `(max)` — is that model's effort, when it is one of the model's own: `fy recommend` prints it in the start command; `--auto` uses it only once it is wired in.
+  (The editor marks an unknown or unavailable model; `--auto` uses neither yet.)
 - **No `prompt`: the default.** A machine that never wrote one gets one rendered from the catalogs in effect:
   the strongest tier at its highest effort for planning, review and the hardest code (with another family's
   strongest for a second opinion), the balanced tier for everyday coding, the fast tier at its lowest effort
@@ -271,7 +271,7 @@ prompt: |
   OpenAI, Z.ai, DeepSeek, Kimi, MiniMax, Qwen, Ollama, then the rest. It moves with the catalogs without a
   release.
 - **A model the prompt names that nothing here runs is kept**, never removed: a prompt is portable between
-  machines. `--auto` skips it; the editor shows it muted, and an unknown model-like word red.
+  machines. The editor shows it muted, and an unknown model-like word red.
 - **Where it came from.** `suggested: {by, via, at, acceptedAt, mode?}` records the model that rewrote an accepted
   clean-up, or wrote one (`mode: generate`); `fy recommend` and the settings page say so. Saving the prompt by hand drops it — the text is the
   owner's own words again.
@@ -304,7 +304,7 @@ longer reads and is dropped. Clean up turns a migrated prompt into a short one.
 where it came from) and a **live list of the models usable now** — one row per model a runtime here offers:
 the runtime with the most headroom that could start it, whether it can (and why not), its quota, where the
 prompt names it and the effort it names, and the command that starts it. Nothing is matched against the task:
-the asking ferret decides with the prompt and the list. `next` is the command `--auto` would try first.
+the asking ferret decides with the prompt and the list. `next` is the command to start the first ready model: the first ready model the prompt names, else the ready one with the most headroom. `--auto` does not use it yet.
 `--json` prints the payload. `fy guide show [--json]` prints the prompt alone.
 
 Each runtime is checked **now**, in the order a person would fix it:
@@ -359,15 +359,14 @@ refused `scratch_cwd` unless `--allow-scratch` says it is meant. A parent's own 
 
 ```text
 fy new --runtime claude-auto-work --model claude-opus-5-6 --effort high --name "Fix Login Redirect" "<complete brief>"
-fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mode picks
 ```
 
 1. **Admission**: Pack mode on for the machine and the parent; the parent's limits (below).
-2. **Order**: the named runtime — checked as `recommend` checks it — or, with `--auto`, the ready models the
+2. **Order**: the named runtime — checked as `recommend` checks it. (`--auto` will take the ready models the
    routing prompt **names, in the order it names them** (each at the effort written after it, unless
    `--effort` says otherwise), then the ready model with the most headroom it does not name — or **Jev's**
-   order when Jev decides.
-3. **Probe — always, in both modes.** Each candidate in turn is asked to "Reply with exactly: OK" — a real round
+   order when Jev decides — none of this is wired into `--auto` yet, which refuses.)
+3. **Planned, not built yet (PENDING.md) — Probe, always, in both modes.** Each candidate in turn is asked to "Reply with exactly: OK" — a real round
    trip to the model, not a check that a CLI exists — through its
    own wrapper — resolved exactly as the start resolves it, the published absolute launcher in
    `$FY_HOME/fleet/bin` and never a name looked up on `PATH`, with the same login environment — in its CLI's one-shot mode (`claude -p` with the start's own `--model` and `--effort`, `codex exec` at `low`
@@ -375,7 +374,7 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
    `probe.timeoutSeconds` (45 s). A probe spends a token or two, and only when a ferret asked for a start —
    never on a timer. A **pass** is kept per runtime, model and effort for `probe.cacheSeconds` (180 s) and probes
    already running are shared, so twenty sub-ferrets started at once probe once; a failure is not kept, so the
-   next start asks again. A failed probe refuses that candidate and the next is tried; nothing is launched for
+   next start asks again. A failed probe will refuse that candidate and the next will be tried (there is no retry with the next model today); nothing is launched for
    it. The CLI's own words say which failure it was — `out_of_quota`, `not_logged_in` or `model_unavailable` —
    and anything else is `probe_failed`; the words themselves are never repeated. The start line shows the
    check: `started claude-work (probe OK 640 ms)`, `(probe OK, cached)`, `refused … (probe failed 3436 ms)`.
@@ -416,8 +415,8 @@ refusal (a failure of the command itself is 1).
 `pack.yaml` `decision`:
 
 - **`agent`** (default) — the asking ferret picks, reading the routing prompt in its system prompt and the live
-  list from `fy recommend`, and names `--runtime/--model/--effort`. `--auto` takes the routing prompt's order.
-- **`jev`** — `fy new --auto` asks Jev (TypeSafe AI's System One model, the Warden's guard) to rank the ready
+  list from `fy recommend`, and names `--runtime/--model/--effort`.
+- **`jev`** — once Jev is connected, `fy new --auto` will ask Jev (TypeSafe AI's System One model, the Warden's guard) to rank the ready
   models for the task, **guided by the same routing prompt**: one cheap question per start, only when a ferret asks, within `jev.usdPerDay`
   (default $0.25 per UTC day, counted at the Warden's `guard.usdPerMillionInputTokens` (default $0.042 per million), separate from the
   Warden's own cap). Jev sees the task text (bounded), the routing prompt, and up to twelve ready models — the prompt's
@@ -678,7 +677,7 @@ are kept out of the session list and the palette, though a link to one still ope
 - **A clean-up's session stays on record.** Once its rewrite is read the ferret is stopped and its run folder
   is pruned after five newer runs, but the session itself is kept like any stopped ferret, only hidden from the
   list.
-- **`--auto` reads names, not meaning.** It tries the models the prompt names in the order they first appear;
+- **The order reads names, not meaning.** `next` (and `--auto`, once it is wired in) takes the models the prompt names in the order they first appear;
   "never use claude-opus-5-6 for chores" still names Opus first. Write the prompt in the order to try, or let
   Clean up reorder it; Jev and the asking ferret read the meaning.
 - **No burn rate.** Headroom is what is left now; how fast a login is spending is not measured, so two logins

@@ -1,34 +1,60 @@
-import { ProcessedText, useHasProcessors, useSeenOnScreen, useViewPlace } from '@ferretry/app';
+import { useHasProcessors, useSeenOnScreen, useViewPlace } from '@ferretry/app';
 import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
 import type { Document } from 'durian-hypermedia';
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import { Component, lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import type { RunData } from './plugin-run.tsx';
 import { type Inline, mapProseRuns } from './with-references.ts';
 
 /** The inline name a run of prose is registered under while a plugin may change how it is drawn. */
 const PLUGIN_TEXT_INLINE = 'fy-plugin-text';
 
 /**
- * ONE RUN OF PROSE THAT A PLUGIN MAY CHANGE ON SCREEN: the words as written, until a plugin of this machine has answered, then what
- * it made of them (`ProcessedText`). The original is what the message holds, what Copy copies and what a selection copies; a
- * plugin that is slow, silent or fails leaves these words exactly where they are. A run says which plugins changed it to the
- * message's one "Changed by" line (`report`), and writes nothing of its own into the sentence.
+ * ONE RUN OF PROSE THAT A PLUGIN MAY CHANGE (`plugin-run.tsx`), drawn from a chunk that comes only when a plugin of this machine
+ * asked for the text. Until it is here, and for good if it cannot come, the run is its words exactly as written: the same words the
+ * message is drawn with today, so nothing moves when the drawing arrives.
  */
-function PluginRun({ text, data }: { readonly text: string; readonly data?: unknown }) {
-  const daemon = useViewPlace()?.daemon;
-  const own = data as RunData | undefined;
-  if (own === undefined) return <>{text}</>;
-  return (
-    <ProcessedText daemon={daemon} onChanged={by => own.report(own.run, by)} target={own.target} text={text}>
-      {text}
-    </ProcessedText>
-  );
+type RunModule = typeof import('./plugin-run.tsx');
+let loadRun = (): Promise<RunModule> => import('./plugin-run.tsx');
+let LazyRun = lazy(() => loadRun());
+
+/** For suites: fetch the drawing from `next` until the returned function gives the real chunk back. */
+export const swapRunLoader = (next: () => Promise<RunModule>): (() => void) => {
+  loadRun = next;
+  LazyRun = lazy(() => loadRun());
+  return () => {
+    loadRun = () => import('./plugin-run.tsx');
+    LazyRun = lazy(() => loadRun());
+  };
+};
+
+/** Fetches the drawing ahead of the first run, so a message a plugin changed does not wait for it. */
+const preloadRun = (): void => {
+  void loadRun().catch(() => undefined);
+};
+
+class KeepWords extends Component<
+  { readonly text: string; readonly children: ReactNode },
+  { readonly failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { readonly failed: boolean } {
+    return { failed: true };
+  }
+
+  override render(): ReactNode {
+    return this.state.failed ? this.props.text : this.props.children;
+  }
 }
 
-interface RunData {
-  readonly target: PostProcessingTarget;
-  /** This run's place in its message, and where it says which plugins changed it. */
-  readonly run: number;
-  readonly report: (run: number, by: readonly string[] | undefined) => void;
+function PluginRun(props: { readonly text: string; readonly data?: unknown }) {
+  return (
+    <KeepWords text={props.text}>
+      <Suspense fallback={props.text}>
+        <LazyRun {...props} />
+      </Suspense>
+    </KeepWords>
+  );
 }
 
 /** "Changed by notes", "Changed by notes and emoji", "Changed by notes and 2 more". */
@@ -80,6 +106,10 @@ export function usePluginProse<Read extends { readonly doc: Document }>(
   const offered = useHasProcessors(daemon, target ?? 'ferret-message');
   const processed = target !== undefined && !arriving && offered;
   const [ref, seen] = useSeenOnScreen(processed);
+  // A plugin wants this text: the drawing is fetched now, while the row is still on its way to the screen.
+  useEffect(() => {
+    if (processed) preloadRun();
+  }, [processed]);
   const shown = processed && seen;
   // Which plugins changed each run of this message: the one "Changed by" line is made from all of them.
   const [changed, setChanged] = useState<ReadonlyMap<number, readonly string[]>>(new Map());

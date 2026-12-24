@@ -9,6 +9,7 @@
  */
 
 import { type BoardActivityFilter, type BoardProjectId, WORK_LANES } from '../../contract/index.ts';
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyFerret, Loading } from '@ferretry/app/ui';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
@@ -415,6 +416,8 @@ export function BoardPage({
   const finished = 'done';
   const reading = board.status === 'loading' || board.status === 'idle';
   const failed = board.status === 'error';
+  // A file another version of Ferretry wrote is not damaged: the daemon says so, and so does the page, instead of "try again".
+  const newerFile = failed && board.machines.some(machine => machine.error === NEWER_FILE_WORDS);
 
   return (
     <section aria-label="Board" className="fy-board" data-phone={phone ? '' : undefined} data-view={view} ref={pageRef}>
@@ -482,9 +485,12 @@ export function BoardPage({
         </>
       )}
       {board.machines
-        .filter(machine => machine.status === 'error')
+        .filter(machine => machine.status === 'error' && !(newerFile && machine.error === NEWER_FILE_WORDS))
         .map(machine => {
-          const said = `${machine.machine} did not answer: ${machine.error ?? 'unreachable'}`;
+          const said =
+            machine.error === NEWER_FILE_WORDS
+              ? `${machine.machine}: ${NEWER_FILE_WORDS}`
+              : `${machine.machine} did not answer: ${machine.error ?? 'unreachable'}`;
           const key = `${machine.daemonId}:${said}`;
           if (dismissedErrors.has(key)) return null;
           return (
@@ -502,7 +508,7 @@ export function BoardPage({
         <Loading kind="page" label="Reading the board…" />
       ) : failed ? (
         <p className="fy-board__empty" role="alert">
-          The board could not be read.{' '}
+          {newerFile ? NEWER_FILE_WORDS : 'The board could not be read.'}{' '}
           <button className="fy-board__retry" onClick={board.refresh} type="button">
             Try again
           </button>

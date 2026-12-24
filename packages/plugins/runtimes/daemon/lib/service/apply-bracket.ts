@@ -1,5 +1,7 @@
 import { ApiError } from '@ferretry/kernel/contract';
+import { type RuntimeFile, runtimeFileLoosens } from '../../../contract/config.ts';
 import type { ComponentWriter } from '../account/owner-components.ts';
+import type { AccountModel } from '../account/schema.ts';
 
 /** The error an apply whose request already ended is answered with (nothing was written, the change stays pending). */
 export function assertRequestLive(bracket: ApplyBracket | undefined): void {
@@ -71,6 +73,33 @@ export interface ApplyAct {
  */
 export const writesInstructions = (documents: readonly { readonly path: string }[]): boolean =>
   documents.some(({ path }) => /\/instructions\/[^/]+\.yaml$/u.test(path));
+
+/**
+ * Whether a set takes a runtime off its login (moved to another, or removed) or puts one into a shell it was not in: exactly what
+ * `runtimeFileLoosens` (the config layer's own judge) reports for the runtime files the set writes, read from the model before and
+ * after, so there is no second rule beside it. The file cannot see a budget, so it holds EVERY such change for a device that may not
+ * loosen; a held set is written nowhere, so the page has to ask for the passkey before the write (as for instructions).
+ */
+export const takesRuntimeOffItsLogin = (
+  before: AccountModel,
+  after: AccountModel,
+  /** A rename moves a runtime's file to its new name: the same runtime, so it is compared with itself, never as a removal. */
+  rename?: { readonly from: string; readonly to: string },
+): boolean =>
+  Object.keys({ ...before.runtimes, ...after.runtimes }).some(name => {
+    if (rename !== undefined && name === rename.to) return false;
+    const afterOne = after.runtimes[rename !== undefined && name === rename.from ? rename.to : name];
+    return runtimeFileLoosens(runtimeFileOf(before.runtimes[name]), runtimeFileOf(afterOne)).length > 0;
+  });
+
+const runtimeFileOf = (runtime: AccountModel['runtimes'][string] | undefined): RuntimeFile | undefined =>
+  runtime === undefined
+    ? undefined
+    : ({
+        login: runtime.credential,
+        profile: runtime.profile,
+        ...(runtime.shell === undefined ? {} : { shell: runtime.shell }),
+      } as RuntimeFile);
 
 /**
  * What the boundary lends ONE apply, used inside the serialised section: the proposal is resolved there, so the act

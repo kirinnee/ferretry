@@ -221,6 +221,26 @@ export function nameToSaveOn(next: AccountModel, runtime: Runtime, harness: Harn
 }
 
 /**
+ * The real profile a runtime that names a GENERATED one is saved on, and the model written into it; `undefined` when its
+ * profile is a real one already, or nothing says its model. The one rule for the files and for what is said before them.
+ */
+export function savedProfileOf(
+  next: AccountModel,
+  runtime: Runtime,
+  harness: HarnessKind,
+  derived: Pick<DerivedAtSave, 'profiles' | 'pinnedModelOf'>,
+): { readonly name: string; readonly model: string } | undefined {
+  const { profile } = runtime;
+  if (!derived.profiles.has(profile)) return undefined;
+  // A generated profile that is named after its model says which one; the built-in one follows what the login is pinned to.
+  const model =
+    profile === builtinProfileName(harness)
+      ? derived.pinnedModelOf(runtime.credential as string, harness)
+      : next.components.modelSets[profile]?.default;
+  return model === undefined ? undefined : { name: nameToSaveOn(next, runtime, harness, model), model };
+}
+
+/**
  * {@link ownedFileEdits} for a model whose derived runtimes are not on disk. A derived runtime that is saved (edited, or
  * renamed) is written WHOLE, because no file of it exists to patch, and it never keeps a reference to a GENERATED profile:
  * that profile follows the live catalog (or is not there once nothing derives it), so the saved runtime would move on its
@@ -271,18 +291,14 @@ export function realisedEdits(
       continue;
     }
     const harness = runtimeHarness(next, runtime);
-    // A generated profile that is named after its model says which one; the built-in one follows what the login is pinned to.
-    const builtIn = harness !== undefined && profile === builtinProfileName(harness);
-    const model = builtIn
-      ? derived.pinnedModelOf(runtime.credential as string, harness)
-      : next.components.modelSets[profile]?.default;
+    const saved = harness === undefined ? undefined : savedProfileOf(next, runtime, harness, derived);
     const why = harness === undefined ? undefined : derived.refusedFor(runtime.credential as string, harness);
     if (why !== undefined) refused.push(`${name}: ${why}`);
-    if (harness === undefined || model === undefined) {
+    if (harness === undefined || saved === undefined) {
       edits.set(path, { path, patch: whole });
       continue;
     }
-    const real = nameToSaveOn(next, runtime, harness, model);
+    const { name: real, model } = saved;
     edits.set(path, { path, patch: { ...whole, profile: real } });
     // The real profile and model set are written unless an explicit file of that name is already there.
     const held = before.profiles[real] !== undefined && !derived.profiles.has(real);

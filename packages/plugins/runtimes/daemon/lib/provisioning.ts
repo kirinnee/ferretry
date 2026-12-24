@@ -181,11 +181,6 @@ export interface UnlessUnrecorded {
    * this folder — the one only Ferretry fills — is still provably its own and is claimed once, then stamped.
    */
   readonly ownLinksUnder?: string;
-  /**
-   * With a record from before links were fingerprinted: a link at this name that record NAMES is Ferretry's. For the
-   * credential link, whose target the fleet root cannot read; replacing it costs a link, never the file it leads to.
-   */
-  readonly namedLinkIsOurs?: true;
 }
 
 /** What a record holds for the entries one apply materialised, relative to their runtime home. */
