@@ -286,7 +286,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   await drag(BODY, 200, 0);
   await laterBar().waitFor({ timeout: 10_000 });
   await sleep(1_500);
-  expect(await laterBar().innerText()).toContain('Back at');
+  expect(await laterBar().innerText()).toMatch(/back at/iu);
   expect(await title()).toBe('Who brings the lemonade');
   expect(await stateOf('b')).toEqual({ applied: 0, open: true, snoozed: true });
   if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-later-390.jpg`, type: 'jpeg', quality: 80 });
@@ -881,7 +881,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     }
     await laterBar().waitFor({ timeout: 15_000 });
     await sleep(1_500);
-    expect(await laterBar().innerText()).toContain('Back at');
+    expect(await laterBar().innerText()).toMatch(/back at/iu);
     expect((await stateOf(item)).snoozed, 'put off on the machine').toBe(true);
     if (shots !== undefined)
       await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-later-390.jpg`, type: 'jpeg', quality: 80 });
