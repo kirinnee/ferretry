@@ -360,8 +360,10 @@ export class TunnelProvisioner {
     const liveByAccountId = new Map<string, number>();
     const orphanedRows: TunnelRow[] = [];
     let pendingDeletions = 0;
-    // The rows the 4.x Worker left are taken over first, so each tunnel is counted once; the ones that cannot be taken yet show as damaged.
-    let damagedRows = (await store.adoptOldDeletingRows(TUNNEL_ADOPTIONS_PER_CALL)).left;
+    // The rows the 4.x Worker left are taken over first, ALL of them (no cap that gives a half answer), so each tunnel is counted once; the ones that cannot be taken yet show as damaged.
+    let adoption = await store.adoptOldDeletingRows(TUNNEL_ADOPTIONS_PER_CALL);
+    while (adoption.more) adoption = await store.adoptOldDeletingRows(TUNNEL_ADOPTIONS_PER_CALL);
+    let damagedRows = adoption.left;
     for (const kind of ['active', 'deleting'] as const) {
       const rows = this.rows(kind, damaged => {
         damagedRows += damaged;

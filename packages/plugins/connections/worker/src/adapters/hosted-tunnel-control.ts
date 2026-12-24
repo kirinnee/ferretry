@@ -286,11 +286,17 @@ export class DurableTunnelStore implements TunnelStore {
   }
 
   /**
-   * Move the rows the 4.x Worker left under its own name to the current one, at most `limit` moved or dropped per call. Each row is one
-   * transaction (all or nothing on Cloudflare's storage; the test double does not roll back): nothing under the current name for its
-   * label -> write it there and remove the old key; the SAME tunnel already there (same account and tunnel id) -> remove the old key
-   * only; ANOTHER tunnel there, or a row that does not parse -> leave it and count it, and go on with the rows behind it (it is taken
-   * on a later run, once the first is gone).
+   * Move the rows the 4.x Worker left under its own name to the current one, at most `limit` moved or dropped per call.
+   *
+   * Labels are 80 random bits, so the same label twice means already damaged data; then nothing is deleted on a guess, the old row
+   * stays and is reported. A row is adopted only when its label stands nowhere else; each row is one transaction (all or nothing on
+   * Cloudflare's storage; the test double does not roll back):
+   *   - the ACTIVE row of the same daemon has this label, or a row under the current name differs in ANY field (null is never proof)
+   *     -> leave it and count it; it is looked at again on the next run;
+   *   - a row under the current name equals it in every field -> remove the old key only (the one index key already belongs to that
+   *     row: the same label is the same tunnel, which rests on the same assumption);
+   *   - nothing stands there -> write it under the current name with its index key and remove the old key.
+   * A row that does not parse is left and counted too. Neither stops the rows behind it.
    */
   async adoptOldDeletingRows(limit: number): Promise<TunnelAdoption> {
     let adopted = 0;
@@ -310,11 +316,15 @@ export class DurableTunnelStore implements TunnelStore {
         }
         const row = parsed.data;
         const moved = await this.storage.transaction(async transaction => {
+          const raw = await transaction.get(`${ACTIVE_PREFIX}${row.daemonId}`);
+          if (raw !== undefined) {
+            const active = TunnelRowSchema.safeParse(raw);
+            if (!active.success || active.data.label === row.label) return false;
+          }
           const standing = await transaction.get(`${DELETING_PREFIX}${row.label}`);
           if (standing !== undefined) {
             const same = TunnelRowSchema.safeParse(standing);
-            if (!same.success || same.data.accountId !== row.accountId || same.data.tunnelId !== row.tunnelId)
-              return false;
+            if (!same.success || !sameRow(same.data, row)) return false;
           } else {
             await transaction.put(`${DELETING_PREFIX}${row.label}`, row);
             await transaction.put(indexKey(row), 1);
@@ -387,6 +397,11 @@ export class DurableTunnelStore implements TunnelStore {
     }
     return { rows, damaged, next: entries.size < limit ? null : ([...entries.keys()].at(-1) ?? null) };
   }
+}
+
+/** Equal in every field: a null is never taken for "the same as" anything but a null. */
+function sameRow(left: TunnelRow, right: TunnelRow): boolean {
+  return (Object.keys(TunnelRowSchema.shape) as (keyof TunnelRow)[]).every(field => left[field] === right[field]);
 }
 
 function indexKey(row: TunnelRow): string {
