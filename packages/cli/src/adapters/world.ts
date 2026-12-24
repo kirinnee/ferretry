@@ -98,6 +98,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
     probe,
     launch,
     prompt: terminalPrompt,
+    stderrIsTty: Boolean(process.stderr.isTTY),
     statusline: createStatuslinePorts(home),
     promptHidden: terminalHiddenPrompt,
     runningUnit: createRunningUnitReader({

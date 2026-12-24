@@ -3,7 +3,7 @@
  * against the manifests' declarations, opens the guarded client, and hands the plugin's own `cli` half the call.
  */
 import type { VerbHandler } from '@ferretry/kernel/manifest';
-import { declaredSwitches, parseArgs } from './argv.ts';
+import { declaredSwitches, optionOn, parseArgs } from './argv.ts';
 import { runAddedCommand } from './added-commands.ts';
 import { renamedPointer } from './renamed-verbs.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
@@ -331,7 +331,11 @@ async function runPluginVerb(
     io.err(`${half.instead ?? skeletonSentence(plugin.facts.title)}\n`);
     return EXIT.unavailable;
   }
-  const { prompt } = world;
+  // Asked only where a person sees the question and can answer: a terminal on all three streams, no `--json` (a program reads
+  // that), and never a ferret's own pane, which would wait for ever. Anywhere else a verb is told so and refuses.
+  const attended =
+    io.isTty && world.stderrIsTty !== false && !optionOn(invocation, 'json') && !inPane(world.environment);
+  const prompt = attended ? world.prompt : undefined;
   const built = half.build({
     manifest,
     // The client opens lazily: a verb that never calls the daemon never reads a credential.
@@ -344,8 +348,7 @@ async function runPluginVerb(
     readBytes: path => world.host.readBytes(path),
     exists: path => world.host.exists(path),
     stdin: () => world.host.stdin(),
-    // Only at a terminal: with nobody to ask, a verb is told so and refuses, and never waits on a pipe.
-    ...(prompt === undefined || !io.isTty
+    ...(prompt === undefined
       ? {}
       : { prompt: question => prompt.ask(question), confirm: question => saidYes(prompt, question) }),
     ...(world.promptHidden === undefined ? {} : { promptHidden: world.promptHidden }),
