@@ -702,6 +702,8 @@ export class DaemonUpdater {
     else if (current !== undefined && isNewerMajorVersion(current, release.version))
       lines.push(this.#majorUpdateMessage(current, release.version));
     else if (available) lines.push(`update available: ${current} → ${release.version} (${release.url})`);
+    else if (current !== undefined && compareVersions(current, release.version) === 1)
+      lines.push(`newest release: ${release.version}, older than yours`);
     else lines.push(`up to date (latest is ${release.version})`);
     if (unfinished !== undefined) {
       const next =
