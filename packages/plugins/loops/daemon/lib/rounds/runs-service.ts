@@ -67,8 +67,10 @@ export class RunsService {
       throw forbidden('a ferret starts rounds only under itself: leave --lead out');
     if (caller.kind === 'ferret' && facts.holder !== caller.ferret)
       throw forbidden(`${task} is held by ${facts.holder ?? 'nobody'}: only its holder starts its rounds`);
-    if (!(await this.deps.ferrets.leadExists(lead)))
-      throw new ApiError(422, `the lead ${lead} does not exist`, 'invalid');
+    const standing = await this.deps.ferrets.leadStanding(lead);
+    if (standing === 'unknown')
+      throw new ApiError(503, 'the daemon is still loading its ferrets: try again in a few seconds', 'unavailable');
+    if (standing === 'gone') throw new ApiError(422, `the lead ${lead} does not exist`, 'invalid');
     if (facts.kind !== 'make')
       throw new ApiError(
         422,

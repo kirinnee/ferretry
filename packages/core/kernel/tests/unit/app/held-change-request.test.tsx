@@ -43,7 +43,12 @@ const settle = async (): Promise<void> => {
 function card(
   reply: (route: string) => unknown,
   held: ConfigPending = pending,
-  extra: { readonly edited?: boolean; readonly reviewTo?: string; readonly askPasskey?: AskPasskey } = {},
+  extra: {
+    readonly edited?: boolean;
+    readonly reviewTo?: string;
+    readonly askPasskey?: AskPasskey;
+    readonly warnings?: ComponentProps<typeof HeldChangeCard>['warnings'];
+  } = {},
 ) {
   const recorded = recordingClient(route => reply(route));
   const done: string[] = [];
@@ -53,6 +58,7 @@ function card(
       pending={held}
       {...(extra.edited === undefined ? {} : { edited: extra.edited })}
       {...(extra.reviewTo === undefined ? {} : { reviewTo: extra.reviewTo })}
+      {...(extra.warnings === undefined ? {} : { warnings: extra.warnings })}
       {...(extra.askPasskey === undefined ? {} : { askPasskey: extra.askPasskey })}
       onLooked={etag => void done.push(`looked ${etag}`)}
       onDone={() => void done.push('done')}
@@ -77,6 +83,46 @@ describe('the card of one held change', () => {
     expect(text).toContain('Made by the ferret :wren (named by its session credential).');
     expect(w.calls).toEqual([]);
     await view.unmount();
+  });
+
+  it('draws the file’s warnings beside Allow, with each fix, and draws nothing extra when there are none', async () => {
+    const warning = {
+      severity: 'warning' as const,
+      path: 'voice.yaml',
+      message:
+        'Not in effect yet, so a change does nothing: how many lesson miners one run may start (maxMinersPerRun).',
+      fix: 'They change nothing today, so do not rely on them.',
+    };
+    const withWarning = await mount(card(() => ({}), pending, { warnings: [warning] }).element);
+    const text = withWarning.container.textContent ?? '';
+    expect(text).toContain(
+      'Not in effect yet, so a change does nothing: how many lesson miners one run may start (maxMinersPerRun).',
+    );
+    expect(text).toContain('do not rely on them');
+    expect(withWarning.container.querySelectorAll('[data-config-issue="warning"]')).toHaveLength(1);
+    await withWarning.unmount();
+    const bare = await mount(card(() => ({})).element);
+    expect(bare.container.querySelector('[data-config-issues]')).toBeNull();
+    await bare.unmount();
+  });
+
+  it('the Requests list hands each held file only its own warnings', async () => {
+    const warn = (path: string) => ({ severity: 'warning', path, message: `warning of ${path}`, fix: 'f' });
+    const w = card(route =>
+      route === 'GET /v1/config/status'
+        ? {
+            ...status([pending, { ...pending, path: 'limits.yaml', etag: 'e2' }]),
+            issues: [warn('voice.yaml'), warn('limits.yaml'), { ...warn('voice.yaml'), severity: 'error' }],
+          }
+        : {},
+    );
+    const cards = await heldChangeKind(w.client, 'warn-m').list();
+    const first = await mount(<>{cards[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    const text = first.container.textContent ?? '';
+    expect(text).toContain('warning of voice.yaml');
+    expect(text).not.toContain('warning of limits.yaml');
+    expect(first.container.querySelectorAll('[data-config-issue]')).toHaveLength(1);
+    await first.unmount();
   });
 
   it('says plainly when who made it is not known (the daemon named nobody)', async () => {

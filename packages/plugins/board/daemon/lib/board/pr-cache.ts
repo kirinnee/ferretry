@@ -25,6 +25,7 @@ import {
 } from '../../../contract/index.ts';
 import { type TaskContext, requireStanding, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
+import { chainOf, heldInNew } from '../work/triage-first.ts';
 import { prHistory, provisionalPr, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
 
 /**
@@ -123,6 +124,8 @@ interface LinkChange {
   readonly link: PrLink;
   readonly closedUnmerged: boolean;
   readonly turnedRed: boolean;
+  /** The PR merged on this poll. */
+  readonly newlyMerged: boolean;
 }
 
 const factsDiffer = (before: PrLink, after: PrLink): boolean =>
@@ -201,6 +204,7 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
     link,
     closedUnmerged: link.state === 'closed' && pr.state !== 'closed',
     turnedRed: link.state === 'open' && link.checks === 'failing' && pr.checks !== 'failing',
+    newlyMerged: link.state === 'merged' && pr.state !== 'merged',
   };
 };
 
@@ -292,6 +296,20 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
       nudges.push({
         reason: 'closed-unmerged',
         message: `${ref} ${name} was closed without merging. Reopen it, link its replacement, or drop the task.`,
+      });
+    }
+    // A task still in New (his ask nobody triaged, a task held under it, or one waiting for its spec and his yes): a merge moves
+    // nothing there, so the ferret (or its lead) is told, never left in silence.
+    const held = change.newlyMerged
+      ? heldInNew(
+          next,
+          chainOf(next, id => context.index.get({ id })),
+        )
+      : undefined;
+    if (held !== undefined) {
+      nudges.push({
+        reason: 'merged-held',
+        message: `${ref} ${name} merged, but ${ref} is still in New, so nothing moves it. ${held.sentence}`,
       });
     }
     if (change.turnedRed) {
