@@ -141,7 +141,14 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
+/**
+ * How long a member that ended because its terminal vanished (a COMPUTER restart) still counts as live: Ferretry brings it back through the
+ * money door, two at a time and, when the door cannot answer, again every 15 s for five minutes, so the look must not call it ended and
+ * start a second builder in the same folder. The same ten minutes as the start line's LEAD_DOWN_GRACE_MS.
+ */
+export const RESTART_GRACE_MS = 10 * 60_000;
+
+export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number = () => Date.now()): RoundFerrets {
   return {
     start: async request => {
       const started = await ferrets.start(
@@ -168,7 +175,12 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
       if (summary === undefined) return 'gone';
-      return summary.state === 'stopped' ? 'ended' : 'live';
+      if (summary.state !== 'stopped') return 'live';
+      if (summary.cause?.kind !== 'terminal_gone' || nowMs() - Date.parse(summary.stateAt) >= RESTART_GRACE_MS)
+        return 'ended';
+      // The resume of the restart may still be on its way; once it has said a final no for this ferret the grace ends at once.
+      const report = await ferrets.lastAutoResume?.().catch(() => undefined);
+      return report?.skipped.some(each => each.sessionId === ferret) === true ? 'ended' : 'live';
     },
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
