@@ -397,6 +397,22 @@ describe('answering an ask', () => {
     expect(root.querySelector('[data-ask-sent]')?.textContent).toContain('may already have had it');
   });
 
+  it('"Why" stands under the pick: directly under a short row, naming it, and inside its button in a list', async () => {
+    const row = await open(setup({ type: 'yesno', recommendation: 'Yes — it is cheaper.' }));
+    expect(row.querySelector('[data-ask-recommend]')?.textContent).toBe('Yes, because it is cheaper');
+    expect(row.querySelector('.fy-ask-page__answers [data-ask-recommend]')).toBeNull();
+    const list = await open(
+      setup({
+        type: 'choice',
+        options: [{ label: 'Blue', description: 'A calm colour.' }, { label: 'Red' }],
+        recommendation: 'Blue — it reads best.',
+      }),
+    );
+    expect(list.querySelector('.fy-ask-page__answers button[data-recommended] [data-ask-recommend]')?.textContent).toBe(
+      'it reads best.',
+    );
+  });
+
   it('reads the ask again after an answer is given', async () => {
     const table = setup({ from: 'ferret-1' });
     const root = await open(table);
@@ -671,7 +687,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const root = await open(setup(), 'A9');
 
     expect(labels(root)).toEqual([
-      'ApproveMy pickThe spec is right: start the work.',
+      'ApproveMy pickThe spec is right: start the work.Approve starts the work when you say yes.',
       'ChangeIt needs changes.',
       'Not now',
     ]);
@@ -770,7 +786,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     table.world.daemon.answer = { status: 409, code: 'closed', message: 'That round was already answered.' };
     const root = await open(table, 'A9');
 
-    expect(labels(root)).toEqual(['Keep going on its own', 'Ask me every timeMy pick']);
+    expect(labels(root)).toEqual([
+      'Keep going on its own',
+      'Ask me every timeMy pickAsking costs a tap; running on cannot be called back.',
+    ]);
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 

@@ -87,8 +87,6 @@ export class AskStore {
   readonly #peeked = new Set<string>();
   /** How many pages each list holds, and the query of each: what a refresh re-reads. */
   readonly #depth = new Map<string, number>();
-  /** The first page of each list as the machine last sent it, before this device hid anything: what a `304` stands for. */
-  readonly #firstPage = new Map<string, readonly AskRow[]>();
   readonly #queries = new Map<string, { readonly daemon: DaemonId; readonly query: AskQuery }>();
   /** The ids the owner answered here and the machine has not yet confirmed: hidden from every list meanwhile. */
   readonly #settled = new Map<DaemonId, Set<string>>();
@@ -152,15 +150,16 @@ export class AskStore {
           const now = this.list(daemon, query);
           if (this.#outrun(key, leftAt)) return;
           // A `304` against a live list: what is held is what the machine says, so no row is replaced; only when it was confirmed (`readAt`) moves.
-          if (unchanged && !now.held && now.next !== undefined && !now.failed)
-            return void this.#set(key, {
-              ...now,
-              rows: this.#fromHeld(daemon, key, now.rows),
-              reading: false,
-              readAt: leftAt,
-            });
+          if (unchanged && !now.held && now.next !== undefined && !now.failed) {
+            // The `304` carries the page the machine holds (what this device drew may lack an item it hid when it was put off and
+            // brought back): that page, minus the ids still on their way, then the deeper rows already drawn. The same array when equal.
+            const first = this.#visible(daemon, page.rows);
+            const onFirst = new Set(first.map(each => each.id));
+            const rows = [...first, ...now.rows.filter(each => !onFirst.has(each.id))];
+            const same = rows.length === now.rows.length && rows.every((each, at) => each.id === now.rows[at]?.id);
+            return void this.#set(key, { ...now, rows: same ? now.rows : rows, reading: false, readAt: leftAt });
+          }
           if (page.reset === true) return void (await this.#reread(daemon, client, query, generation));
-          this.#firstPage.set(key, page.rows);
           this.#set(key, {
             rows: this.#visible(daemon, page.rows),
             next: page.next,
@@ -236,7 +235,6 @@ export class AskStore {
         try {
           let rows: readonly AskRow[] = [];
           let page = (await readAskPage(client, query)).page;
-          const firstPage = page.rows;
           let next = page.next;
           let total = totalOf(page);
           rows = this.#visible(daemon, page.rows);
@@ -249,7 +247,6 @@ export class AskStore {
             total = totalOf(page) ?? total;
           }
           if (!this.#current(daemon, generation) || this.#outrun(key, leftAt)) return;
-          this.#firstPage.set(key, firstPage);
           this.#set(key, {
             rows,
             next,
@@ -290,7 +287,6 @@ export class AskStore {
       this.#lists.delete(key);
       this.#peeked.delete(key);
       this.#depth.delete(key);
-      this.#firstPage.delete(key);
       this.#queries.delete(key);
       this.#usedAt.delete(key);
       changed = true;
@@ -401,19 +397,6 @@ export class AskStore {
 
   #current(daemon: DaemonId, generation: number): boolean {
     return (this.#generations.get(daemon) ?? 0) === generation;
-  }
-
-  /**
-   * A `304` says the machine's list is the one held, so its rows are the held first page (minus the ids still on their way), not
-   * whatever this device drew since: an item put off here and brought back must be given back. Pages already walked stay.
-   */
-  #fromHeld(daemon: DaemonId, key: string, drawn: readonly AskRow[]): readonly AskRow[] {
-    const held = this.#firstPage.get(key);
-    if (held === undefined) return drawn;
-    const first = this.#visible(daemon, held);
-    const known = new Set(first.map(each => each.id));
-    const rows = [...first, ...drawn.filter(each => !known.has(each.id))];
-    return rows.length === drawn.length && rows.every((each, at) => each.id === drawn[at]?.id) ? drawn : rows;
   }
 
   #visible(daemon: DaemonId, rows: readonly AskRow[]): readonly AskRow[] {
