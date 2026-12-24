@@ -11,7 +11,7 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
@@ -661,11 +661,14 @@ export function SignInsTab(props: SignInsTabProps) {
 }
 
 function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browser }: SignInsTabProps) {
-  const [state, reload] = useLoginReads(client);
+  const [state, reload, settle] = useLoginReads(client);
   const [adding, setAdding] = useState(false);
   // The page the address names, and the way the tab opens one: a link from another tab (Runtimes'
   // "Add a new login in Sign-ins", a runtime's login that needs sign-in) lands on the login's page.
   const [detail, openDetail] = useSignInsLogin(state.kind === 'ready' ? state.list.machine : null, browser);
+  // Opening or leaving a login's page is the moment to show what was held back: nobody has begun anything on it yet.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `detail` is the moment, not a value the effect reads
+  useEffect(() => settle(), [detail, settle]);
   // One change state for every card on the list: only one act is under way at a time.
   const cardChanges = useLoginChanges(client);
   // The ONE card act open on the list, by login: opening another card's act waits for this one to finish or be cancelled.
