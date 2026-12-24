@@ -122,14 +122,17 @@ const kept = (
   ...(held === undefined ? {} : { held }),
 });
 
+/** A file's own name: `logins/walk.yaml` is `walk` (a collection item's id). */
+export const configNameOf = (path: string): string => (path.split('/').at(-1) ?? path).replace(/\.ya?ml$/u, '');
+
 /** The "not active yet" sentences a def says about a file that checks, as warnings: the file stays in effect as written. */
 function notesOf(def: ConfigDef, path: string, written: unknown): readonly ConfigIssue[] {
   try {
-    return (def.notes?.(written) ?? []).map(message => ({
+    return (def.notes?.(written, configNameOf(path)) ?? []).map(note => ({
       path,
       severity: 'warning' as const,
-      message,
-      fix: 'nothing needs doing; remove the key if you do not want the reminder',
+      message: typeof note === 'string' ? note : note.message,
+      fix: typeof note === 'string' ? 'nothing needs doing; remove the key if you do not want the reminder' : note.fix,
     }));
   } catch {
     return [];
@@ -178,7 +181,14 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
       ...judgeLoosening(def, previous?.value, checked.value),
       ...addedSecretReferenceSentences(previous?.value, checked.value),
     ];
-    if (sentences.length > 0) return kept('pending', previous, [], { etag, sentences });
+    if (sentences.length > 0) {
+      // No yes may be given beside a silent dead setting: the notes of the waiting text stay on it, and when only the text in
+      // effect still names such a key, that one's notes do.
+      const waiting = notesOf(def, path, checked.written);
+      const inEffect = previous === undefined ? undefined : checkOf(input, previous.text);
+      const notes = waiting.length > 0 || inEffect?.ok !== true ? waiting : notesOf(def, path, inEffect.written);
+      return kept('pending', previous, notes, { etag, sentences });
+    }
   }
   return {
     state: 'ok',
