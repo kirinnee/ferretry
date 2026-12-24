@@ -9749,6 +9749,28 @@ async function s95(rig: Rig, w: World): Promise<void> {
       const CMD_A = 'echo A >> permit-ran.txt';
       const CMD_B = 'echo B >> permit-ran.txt';
       // ── Part A
+      await go(p, m, 'settings/warden/warden', 4500);
+      for (const want of [false, true]) {
+        const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+        if ((await sw.isChecked().catch(() => undefined)) !== want)
+          await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(600);
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3500);
+      }
+      api.seen(
+        `Warden switch written on: ${String(
+          await p.page
+            .getByRole('checkbox', { name: /^Warden on$/i })
+            .first()
+            .isChecked()
+            .catch(() => '?'),
+        )}`,
+      );
       const id = await newFerret(rig, m, 'Permit Pat', `Do this:\nPERMIT: ${CMD_A}`);
       await waitFor('the dialog of command A', () => count('SHOWN', CMD_A) >= 1);
       await waitFor('the Warden to answer it', () => count('DENIED', CMD_A) >= 1 || count('RUN', CMD_A) >= 1, 60_000);
@@ -9944,7 +9966,7 @@ async function s96(rig: Rig, w: World): Promise<void> {
       // the same command again: once means once, so it must ask again
       await rig.sayAs(m, id, `PERMIT: ${Q1}`, 'owner');
       await waitFor('the second dialog of Q1', () => count('SHOWN', Q1) >= 2);
-      await sleep(3000);
+      await waitFor('the chat card for the second ask', cardUp, 45_000);
       row(
         'B3',
         `the same command again: dialog shown ${String(count('SHOWN', Q1))}x in all; ran ${String(count('RUN', Q1))}x; card up: ${String(await cardUp())}`,
@@ -9965,7 +9987,7 @@ async function s96(rig: Rig, w: World): Promise<void> {
       } else row('B4', 'NOT PRESSED: no "Always allow" button on the card');
       await rig.sayAs(m, id, `PERMIT: ${Q2}`, 'owner');
       await waitFor('the dialog of Q2', () => count('SHOWN', Q2) >= 1);
-      await sleep(3500);
+      await waitFor('the chat card for Q2', cardUp, 45_000);
       api.picture(await rig.shot(ph, 'S95-chat-card-q2-w390'));
       const deny = card(/^deny$/i);
       if ((await deny.count()) > 0) {
@@ -9985,12 +10007,9 @@ async function s96(rig: Rig, w: World): Promise<void> {
       );
       // ── Part C: "Save this rule"
       await setWarden(true);
-      const sid = await newFerret(
-        rig,
-        m,
-        'Screen Sam',
-        'Do this:\nSCREEN: Update available | Update now | Skip this version | Remind me later',
-      );
+      const sid = await newFerret(rig, m, 'Screen Sam', 'Wait for my next message.');
+      await sleep(6000);
+      await rig.sayAs(m, sid, 'SCREEN: Update available | Update now | Skip this version | Remind me later', 'owner');
       await waitFor('the screen to be shown', () => logText().includes('SCREEN SHOWN'));
       await sleep(2500);
       await go(p, m, 'settings/warden/warden', 5000);
