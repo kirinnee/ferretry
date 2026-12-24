@@ -5,12 +5,13 @@
  * daemon id, so switching paired daemons can never briefly render — or save — the previous daemon's
  * settings, and a late answer from the daemon just left is dropped.
  *
- * A SAVE IS THE OWNER'S OWN ACT. The PATCH carries only what changed, and it is in effect at once. The
+ * A SAVE IS THE OWNER'S OWN ACT. The PATCH carries only what changed, and it is in effect at once unless it loosens something: then the daemon holds the WHOLE save for the owner and answers `held`, and the bar says so. The
  * daemon may still answer with `warnings` — that a loosening change was noted, that an account is
  * unknown — and those are shown verbatim, because the daemon is the one that knows.
  */
 
 import { Loading } from '@ferretry/app/ui';
+import { RouteLink } from '../../ui.ts';
 import type { WardenAccount, WardenConfig, WardenConfigPatch, WardenConfigView } from '../../wire.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -18,6 +19,7 @@ import { daemonSettingsHref, SettingFieldset, SettingSavesNote, SettingSaveBar }
 import { configChangeEffect } from '../../hooks/use-config-change-effect.ts';
 import { type PickerAccount, readAccountPickerCatalog } from '../../lib/account-picker.ts';
 import type { DaemonConnection } from '../../lib/machine.ts';
+import { readWardenPending } from '../../lib/warden-pending.ts';
 import { readSpeedups, type SpeedupsView } from '../../lib/speedups.ts';
 import { useDaemonReach, useWardenClientFactory, type WardenClientFactory } from '../../lib/warden-client-context.tsx';
 import type { WardenClient } from '../../lib/warden-client.ts';
@@ -62,8 +64,27 @@ export interface WardenConfigCardProps {
   readonly saving?: boolean;
   readonly error?: string | null;
   readonly saved?: boolean;
+  /**
+   * The last save was HELD: the daemon left the whole change waiting for the owner, so nothing it carried is in effect.
+   * Only a save's own answer says so (`held`); an older edit waiting beside a save that took effect does not.
+   */
+  readonly waits?: boolean;
+  /**
+   * `warden.yaml` holds a change for the owner right now (the daemon's own status, read again after a reload, a save and
+   * every config change). `undefined`: the status could not be read, so no line is shown rather than a false one.
+   */
+  readonly pending?: boolean;
+  /** Where the owner confirms a waiting change: Settings › Files of this machine. */
+  readonly filesHref?: string;
   readonly onSave: (patch: WardenConfigPatch) => void;
 }
+
+/** What the bar says once a save landed and the daemon left it waiting; the line on top carries the rest. */
+const WARDEN_SAVE_WAITS_WORDS = 'Saved. It waits for your yes.';
+
+/** The line on top of the page while a change to these settings waits for the owner. */
+const WARDEN_CHANGE_WAITS_WORDS =
+  'A change to these settings waits for your yes. Until then the values below are in effect.';
 
 export function WardenConfigCard({
   view,
@@ -80,6 +101,9 @@ export function WardenConfigCard({
   saving = false,
   error = null,
   saved = false,
+  waits = false,
+  pending,
+  filesHref,
   onSave,
 }: WardenConfigCardProps) {
   const errors = wardenFormErrors(draft);
@@ -93,6 +117,18 @@ export function WardenConfigCard({
       data-setting-group="Warden settings"
       data-setting-saves="on-save"
     >
+      {(waits || pending === true) && filesHref !== undefined ? (
+        <p className="m-0 text-ui text-warn" role="status" data-warden-change-waits="">
+          {WARDEN_CHANGE_WAITS_WORDS}{' '}
+          <RouteLink
+            to={filesHref}
+            {...(onNavigate === undefined ? {} : { onNavigate })}
+            className="font-semibold text-accent"
+          >
+            Settings › Files
+          </RouteLink>
+        </p>
+      ) : null}
       {/* Every control here (the three on/off boxes too) is held until the ONE Save bar below is pressed. */}
       <SettingSavesNote saves="on-save" />
       {/* Fields are off while a Save is in flight: the answer replaces the whole draft, so a keystroke made meanwhile would be erased. */}
@@ -122,7 +158,7 @@ export function WardenConfigCard({
         error={error}
         blocked={hasWardenFormErrors(errors)}
         saveLabel="Save Warden settings"
-        savedWords="Saved — in effect now."
+        savedWords={waits ? WARDEN_SAVE_WAITS_WORDS : 'Saved — in effect now.'}
         onSave={() => onSave(patch)}
         onDiscard={() => onChange(view.config)}
       />
@@ -144,6 +180,11 @@ export interface WardenConfigDeps {
   readonly speedups: (connection: DaemonConnection) => Promise<SpeedupsView | 'off'>;
   /** The logins the machine has and the models each offers. */
   readonly catalog: (connection: DaemonConnection) => Promise<{ readonly accounts: readonly PickerAccount[] } | 'off'>;
+  /**
+   * Whether `warden.yaml` has a version held for the owner (`GET /v1/config/status`, a quiet read), or `null` when the
+   * status cannot be read: the page then shows no line, never a false one.
+   */
+  readonly pending: (connection: DaemonConnection) => Promise<boolean | null>;
   /** Runs `onChange` whenever one of `kinds` moves on the daemon. */
   readonly useConfigChange: (
     daemonId: DaemonConnection['daemonId'],
@@ -159,6 +200,7 @@ const useRoutedDeps = (): WardenConfigDeps => {
     () => ({
       speedups: async connection => await readSpeedups(await reach(connection)),
       catalog: async connection => await readAccountPickerCatalog(await reach(connection)),
+      pending: async connection => await readWardenPending(await reach(connection)),
       useConfigChange: configChangeEffect(reach),
     }),
     [reach],
@@ -213,6 +255,10 @@ export function WardenConfigSurface({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // The last save was held by the daemon (its answer's own `held`), so the bar says it waits instead of "in effect".
+  const [waits, setWaits] = useState(false);
+  // The daemon's own word on whether warden.yaml holds a change; `null`: not readable, so no line.
+  const [pending, setPending] = useState<boolean | null>(null);
   const [loadFailure, setLoadFailure] = useState<DaemonConnection['daemonId'] | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `deps` is a test seam handed in once; its functions must not restart the load
@@ -221,10 +267,12 @@ export function WardenConfigSurface({
     setLoaded(null);
     setError(null);
     setSaved(false);
+    setWaits(false);
     setLoadFailure(null);
+    setPending(null);
     void createClient(connection)
       .then(async client => {
-        const [view, status, speedups, runtimes] = await Promise.all([
+        const [view, status, speedups, runtimes, held] = await Promise.all([
           client.config(),
           client.status().catch(() => null),
           deps.speedups(connection).catch(() => null),
@@ -233,8 +281,11 @@ export function WardenConfigSurface({
             catalog => (catalog === 'off' ? [] : catalog.accounts),
             () => [],
           ),
+          // A change waiting for the owner shows after a reload too; an unreadable status shows no line.
+          deps.pending(connection).catch(() => null),
         ]);
         if (!current) return;
+        setPending(held);
         setLoaded({
           daemonId: connection.daemonId,
           client,
@@ -270,8 +321,11 @@ export function WardenConfigSurface({
         catalog => (catalog === 'off' ? [] : catalog.accounts),
         () => null,
       ),
+      deps.pending(connection).catch(() => null),
     ])
-      .then(([view, speedups, runtimes]) => {
+      .then(([view, speedups, runtimes, held]) => {
+        // Allowed or discarded elsewhere: the line goes with it.
+        setPending(held);
         setLoaded(current => {
           if (current === null || current.daemonId !== before.daemonId) return current;
           const untouched = JSON.stringify(current.draft) === JSON.stringify(current.view.config);
@@ -292,6 +346,8 @@ export function WardenConfigSurface({
   // left, so neither its "Saved" nor its error may appear on this one.
   const showing = useRef(connection.daemonId);
   showing.current = connection.daemonId;
+  const readPendingRef = useRef(async (): Promise<boolean | null> => null);
+  readPendingRef.current = async () => await deps.pending(connection).catch(() => null);
 
   const save = useCallback(async (state: Loaded, patch: WardenConfigPatch) => {
     setSaving(true);
@@ -309,6 +365,9 @@ export function WardenConfigSurface({
       if (showing.current !== state.daemonId) return;
       setLoaded({ ...state, view, draft: view.config });
       setSaved(true);
+      setWaits((answer.held ?? []).length > 0);
+      // What the daemon holds now, asked again: a save that took effect may still sit beside an older waiting edit.
+      void readPendingRef.current().then(setPending);
     } catch (cause) {
       if (showing.current === state.daemonId) setError(reasonOf(cause));
     } finally {
@@ -374,6 +433,7 @@ export function WardenConfigSurface({
       onChange={draft => {
         setLoaded({ ...loaded, draft });
         setSaved(false);
+        setWaits(false);
       }}
       jevKey={loaded.jevKey}
       loginOptions={loaded.loginOptions}
@@ -386,6 +446,9 @@ export function WardenConfigSurface({
       saving={saving}
       error={error}
       saved={saved}
+      waits={waits}
+      pending={pending === true}
+      filesHref={daemonSettingsHref(connection.daemonId, 'kernel', 'files')}
       onSave={patch => void save(loaded, patch)}
     />
   );

@@ -178,6 +178,7 @@ const client = (overrides: Partial<Client> = {}): Client =>
 const quiet = (overrides: Partial<WardenConfigDeps> = {}): WardenConfigDeps => ({
   speedups: async () => speedups(false),
   catalog: async () => ({ accounts: [] }),
+  pending: async () => false,
   useConfigChange: () => undefined,
   ...overrides,
 });
@@ -988,4 +989,148 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
     expect(json(bare)).not.toContain('Use stored key');
     for (const renderer of [naming, bare]) run(() => renderer.unmount());
   });
+});
+
+describe('the Warden save bar, when a change waits for the owner', () => {
+  const WAITS = 'Saved. It waits for your yes.';
+  const LINE = 'A change to these settings waits for your yes. Until then the values below are in effect.';
+  const NOW = 'Saved — in effect now.';
+  const LOOSEN = 'Turns on: the Warden may stop background jobs by itself.';
+
+  /** Opens the surface on daemon `a`, turns Warden off, saves, and returns the renderer once the daemon has answered. */
+  const saveWith = async (answer: WardenConfigView, deps: WardenConfigDeps = QUIET): Promise<ReactTestRenderer> => {
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        createClient={async () => client({ updateConfig: async () => answer })}
+        deps={deps}
+      />,
+    );
+    await settle();
+    turnOff(renderer);
+    await runAsync(async () => {
+      button(renderer, 'Save Warden settings').props.onClick();
+      await Promise.resolve();
+    });
+    await settle();
+    return renderer;
+  };
+
+  it('should say the whole change waits, and link Settings › Files, when the save only loosened', async () => {
+    // Arrange + Act
+    const renderer = await saveWith({ ...view(), held: [LOOSEN] });
+
+    // Assert
+    expect(json(renderer)).toContain(WAITS);
+    expect(json(renderer)).not.toContain(NOW);
+    expect(json(renderer)).toContain('/d/a/settings/kernel/files');
+    expect(json(renderer)).toContain(LINE);
+    expect(json(renderer)).toContain(`Waiting for your approval: ${LOOSEN}`);
+    run(() => renderer.unmount());
+  });
+
+  it('should say it is in effect, with no link, when the save only tightened', async () => {
+    // Arrange + Act
+    const renderer = await saveWith(view(wardenConfig({ enabled: false })));
+
+    // Assert
+    expect(json(renderer)).toContain(NOW);
+    expect(json(renderer)).not.toContain(WAITS);
+    expect(json(renderer)).not.toContain('/d/a/settings/kernel/files');
+    expect(json(renderer)).toContain(LINE);
+    run(() => renderer.unmount());
+  });
+
+  it('should say the whole change waits when one save loosened one thing and tightened another', async () => {
+    // Arrange + Act — the daemon holds the whole patch and names only what loosens
+    const renderer = await saveWith({ ...view(), held: [LOOSEN] });
+
+    // Assert
+    expect(json(renderer)).toContain(WAITS);
+    expect(json(renderer)).not.toContain(NOW);
+    run(() => renderer.unmount());
+  });
+
+  it('should not claim this save waits when an older edit waits beside a save that is in effect', async () => {
+    // Arrange + Act — the daemon answers no `held` for THIS save; the older edit is only a warning
+    const renderer = await saveWith(
+      view(wardenConfig({ enabled: false }), ['An older change still waits in warden.yaml.']),
+      quiet({ pending: async () => true }),
+    );
+
+    // Assert
+    expect(json(renderer)).toContain(NOW);
+    expect(json(renderer)).not.toContain(WAITS);
+    expect(json(renderer)).toContain('An older change still waits in warden.yaml.');
+    expect(json(renderer)).toContain(LINE);
+    run(() => renderer.unmount());
+  });
+
+  it('should drop the waiting words as soon as the next edit is made', async () => {
+    // Arrange
+    const renderer = await saveWith({ ...view(), held: [LOOSEN] });
+    expect(json(renderer)).toContain(WAITS);
+
+    // Act
+    run(() => renderer.root.findByProps({ 'aria-label': 'Warden on' }).props.onChange({ target: { checked: false } }));
+
+    // Assert
+    expect(json(renderer)).not.toContain(WAITS);
+    expect(json(renderer)).not.toContain('/d/a/settings/kernel/files');
+    expect(json(renderer)).toContain(LINE);
+    run(() => renderer.unmount());
+  });
+
+  const open = async (
+    deps: WardenConfigDeps,
+    harnessOf?: ReturnType<typeof configChangeHarness>,
+  ): Promise<ReactTestRenderer> => {
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        createClient={async () => client()}
+        deps={harnessOf === undefined ? deps : { ...deps, useConfigChange: harnessOf.useConfigChange }}
+      />,
+    );
+    await settle();
+    return renderer;
+  };
+
+  it('should show the line on top after a reload, with no save in this session', async () => {
+    const renderer = await open(quiet({ pending: async () => true }));
+    expect(json(renderer)).toContain(LINE);
+    expect(json(renderer)).toContain('/d/a/settings/kernel/files');
+    expect(json(renderer)).not.toContain(WAITS);
+    run(() => renderer.unmount());
+  });
+
+  it('should show no line when nothing waits', async () => {
+    const renderer = await open(quiet({ pending: async () => false }));
+    expect(json(renderer)).not.toContain(LINE);
+    run(() => renderer.unmount());
+  });
+
+  it('should show no line, and say nothing false, when the status cannot be read', async () => {
+    const failing = await open(quiet({ pending: async () => Promise.reject(new Error('no answer')) }));
+    const unknown = await open(quiet({ pending: async () => null }));
+    for (const renderer of [failing, unknown]) {
+      expect(json(renderer)).not.toContain(LINE);
+      expect(json(renderer)).not.toContain('waits for your yes');
+      run(() => renderer.unmount());
+    }
+  });
+
+  for (const how of ['allowed', 'discarded']) {
+    it(`should drop the line once the change is ${how}`, async () => {
+      const harness = configChangeHarness(connection('a').daemonId);
+      let waiting = true;
+      const renderer = await open(quiet({ pending: async () => waiting }), harness);
+      expect(json(renderer)).toContain(LINE);
+      waiting = false;
+      await harness.move(['warden']);
+      await settle();
+      expect(json(renderer)).not.toContain(LINE);
+      run(() => renderer.unmount());
+    });
+  }
 });
