@@ -81,6 +81,14 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       headers: { 'content-type': 'text/event-stream' },
     });
   // the limit ends by itself at the reset: MW_LIMIT_RESET_S seconds after this model server started (one hour by default)
+  // which window is spent: five_hour (default), seven_day, seven_day_opus, seven_day_sonnet (MW_LIMIT_KIND)
+  const limitKind = process.env.MW_LIMIT_KIND ?? 'five_hour';
+  const limitAbbrev =
+    limitKind === 'five_hour'
+      ? '5h'
+      : limitKind === 'seven_day'
+        ? '7d'
+        : limitKind.replace('seven_day', '7d').replace('_', '-');
   const limitUntil = Date.now() / 1000 + Number(process.env.MW_LIMIT_RESET_S ?? '3600');
   const modelServer = Bun.serve({
     hostname: '127.0.0.1',
@@ -109,10 +117,10 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
               'content-type': 'application/json',
               'anthropic-ratelimit-unified-status': 'rejected',
               'anthropic-ratelimit-unified-reset': String(reset),
-              'anthropic-ratelimit-unified-representative-claim': 'five_hour',
-              'anthropic-ratelimit-unified-5h-status': 'rejected',
-              'anthropic-ratelimit-unified-5h-reset': String(reset),
-              'anthropic-ratelimit-unified-5h-utilization': '1',
+              'anthropic-ratelimit-unified-representative-claim': limitKind,
+              [`anthropic-ratelimit-unified-${limitAbbrev}-status`]: 'rejected',
+              [`anthropic-ratelimit-unified-${limitAbbrev}-reset`]: String(reset),
+              [`anthropic-ratelimit-unified-${limitAbbrev}-utilization`]: '1',
               'anthropic-ratelimit-unified-overage-status': 'rejected',
               'anthropic-ratelimit-unified-overage-disabled-reason': 'org_level_disabled',
               'retry-after': '3600',
