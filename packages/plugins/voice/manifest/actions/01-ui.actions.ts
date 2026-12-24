@@ -12,6 +12,7 @@ import {
   CONVERSATION_ROW_ACTIONS_SLOT,
   CONVERSATION_ROW_BODY_SLOT,
 } from '@ferretry/plugin-conversation/contract';
+import { VOICE_CLEANUP_STYLES } from '../../contract/index.ts';
 import { fragment } from '../kit.ts';
 
 export default fragment({
@@ -71,7 +72,8 @@ export default fragment({
         scope: 'machine',
       }),
     ],
-    // What a person can change by asking a ferret (`fy setting`), each kept in this browser (`app/features/chat-settings/`).
+    // What a person can change by asking a ferret (`fy setting`): kept in this browser (`app/features/chat-settings/`), or, the
+    // last ones, keys of the computer's `voice.yaml`.
     settables: [
       settable('voice.speed', {
         where: 'device',
@@ -120,6 +122,45 @@ export default fragment({
         },
         note: 'It counts from the next time voice mode is turned on.',
         page: { tab: 'voice-mode' },
+      }),
+      settable('voice.short-words', {
+        where: 'computer',
+        title: 'Send short words too',
+        says: ['voice', 'short', 'words', 'okay', 'um', 'ignores', 'noise'],
+        value: { kind: 'switch' },
+        stored: { file: 'voice.yaml', key: ['sendShortWords'], unset: 'off' },
+        page: { tab: 'voice-mode' },
+      }),
+      settable('voice.fix-names', {
+        where: 'computer',
+        title: 'Repair misheard names',
+        says: ['voice', 'names', 'misheard', 'files', 'wrong', 'words', 'spelling'],
+        value: { kind: 'switch' },
+        note: 'It uses names from the ferret’s last messages, in voice mode.',
+        stored: { file: 'voice.yaml', key: ['contextTerms'], unset: 'on' },
+      }),
+      settable('voice.stop-words', {
+        where: 'computer',
+        title: 'Stop on “stop” or “wait”',
+        says: ['voice', 'stop', 'wait', 'interrupt', 'pause', 'cancel', 'listen'],
+        value: { kind: 'switch' },
+        note: 'It works where the small word listener is installed.',
+        stored: { file: 'voice.yaml', key: ['keywordSpotter'], unset: 'on' },
+      }),
+      settable('voice.clean-up', {
+        where: 'computer',
+        title: 'Dictation clean-up',
+        says: ['dictation', 'dictated', 'clean', 'polish', 'mistakes', 'text'],
+        value: {
+          kind: 'choice',
+          options: VOICE_CLEANUP_STYLES.map(id => ({
+            id,
+            label: { off: 'Off', fix: 'Fix mistakes', polish: 'Polish' }[id],
+          })),
+        },
+        note: 'Who cleans up is chosen in Settings. With nobody chosen there, this changes nothing yet.',
+        stored: { file: 'voice.yaml', key: ['postProcessing', 'style'], unset: 'fix' },
+        page: { tab: 'voice-cleanup' },
       }),
     ],
   },
