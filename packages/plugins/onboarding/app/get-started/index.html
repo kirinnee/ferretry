@@ -325,6 +325,8 @@
       }
       .note code {
         padding: 1px 4px;
+        /* A command in a sentence is never broken inside (`--refresh` between its two dashes, on a phone). */
+        white-space: nowrap;
         background: var(--paper-shade);
         color: var(--ink);
       }
