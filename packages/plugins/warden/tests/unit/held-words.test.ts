@@ -142,11 +142,9 @@ describe('the words of a held Warden change', () => {
     let compared = 0;
     for (const before of [undefined, ...BASES])
       for (const after of [...BASES, ...AFTERS]) {
-        if (
-          !WardenFileSchema.safeParse(after).success ||
-          (before !== undefined && !WardenFileSchema.safeParse(before).success)
-        )
-          continue;
+        // A row the schema refuses would be skipped in silence, so it fails here instead.
+        expect(WardenFileSchema.safeParse(after).success, JSON.stringify(after)).toBe(true);
+        if (before !== undefined) expect(WardenFileSchema.safeParse(before).success, JSON.stringify(before)).toBe(true);
         const old = oldWardenLoosens(before, after);
         const now = wardenLoosens(before, after);
         expect(now.map(kindOf)).toEqual(old.map(kindOf));
@@ -175,7 +173,7 @@ describe('the words of a held Warden change', () => {
         expect(decisionApiLoosens(before, after).length).toBe(oldDecisionApiLoosens(before, after).length);
   });
 
-  test('no sentence is over 160 characters with the longest real values (the approval window hides longer ones)', () => {
+  test('no sentence (but the logins list) is over 159 characters, as the card adds a full stop with the longest real values (the approval window hides longer ones)', () => {
     const long = (tag: string): string => `${tag}-${'x'.repeat(60)}`;
     const mostly: WardenFile = {
       enabled: true,
@@ -190,7 +188,7 @@ describe('the words of a held Warden change', () => {
         cleanUpWorktrees: true,
         kill: true,
       },
-      caps: { jevUsdPerDay: 1234.5678, investigationUsdPerDay: 9999.99, maxInvestigationsPerHour: 60 },
+      caps: { jevUsdPerDay: 99.99, investigationUsdPerDay: 99.99, maxInvestigationsPerHour: 60 },
       jevActs: { nudge: 0.3, resume: 0.3, restart: 0.3, stop: 0.3 },
       guard: { threshold: 0.3, usdPerMillionInputTokens: 0 },
       autoMove: {
@@ -223,9 +221,19 @@ describe('the words of a held Warden change', () => {
       autoMove: { enabled: false },
       decisionApi: { enabled: false, endpoint: 'https://api.typesafe.ai/v1/systemone', handoffConfidence: 0.95 },
     };
-    const sentences = wardenLoosens(base, mostly);
+    // The added-logins sentence names ALL of them, however long: the card shows it whole below the approval window.
+    const sentences = wardenLoosens(base, mostly).filter(
+      sentence => !sentence.startsWith('Investigations may also run'),
+    );
     expect(sentences.length).toBeGreaterThan(25);
-    for (const sentence of sentences) expect(sentence.length, sentence).toBeLessThanOrEqual(160);
+    for (const sentence of sentences) expect(sentence.length, sentence).toBeLessThanOrEqual(159);
+  });
+
+  test('every added login is named, never cut to "and N more"', () => {
+    const names = [1, 2, 3, 4, 5, 6].map(n => `claude-llm${String(n)}`);
+    const [sentence] = wardenLoosens({}, { accounts: names.map(agent => ({ agent, model: 'claude-opus-5-6' })) });
+    for (const name of names) expect(sentence).toContain(name);
+    expect(sentence).not.toContain('more');
   });
 
   test('a Jev price of 0 never stops Jev, and the Jev layer then names no daily amount', () => {

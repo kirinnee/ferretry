@@ -24,7 +24,7 @@ import {
   everyMinutes,
   investigationsWords,
   JEV_ACT_WORDS,
-  listWithin,
+  listWords,
   MAY_ACT_ALONE_WORDS,
   minutesWords,
   movesWords,
@@ -388,9 +388,8 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   );
   if (added.length > 0)
     out.push(
-      `Investigations may also run on the ${added.length === 1 ? 'login' : 'logins'} ${listWithin(
+      `Investigations may also run on the ${added.length === 1 ? 'login' : 'logins'} ${listWords(
         added.map(account => (account.model === undefined ? account.agent : `${account.agent} (${account.model})`)),
-        70,
       )}`,
     );
   return out;
