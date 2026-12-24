@@ -441,12 +441,12 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
   const who = ferretLabel(names, ferret);
   const drawn =
-    shown === undefined || (from === undefined && shown.raiser !== 'mcp')
+    shown === undefined || (from === undefined && shown.raiser !== 'mcp' && shown.raiser !== 'loops')
       ? {}
       : askFormFor(daemon, shown, from ?? { ferret: '', ferretName: '' });
-  // A closed approval of repository files is a record: the list that was asked about, never the live card, which could approve what is there now.
+  // A closed approval of repository files (or of a Loops watch or stopped loop) is a record: what was asked about, never the live card, which could approve what is there now.
   const forms: ReturnType<typeof askFormFor> =
-    !open && shown?.raiser === 'mcp' && drawn.planForm !== undefined ? {} : drawn;
+    !open && (shown?.raiser === 'mcp' || shown?.raiser === 'loops') && drawn.planForm !== undefined ? {} : drawn;
   /** Another plugin draws this ask's own part: it says the background itself. */
   const owned = forms.planForm !== undefined || forms.inputForm !== undefined || forms.details !== undefined;
   /** The plugin that owns the answer draws its own controls: a generic button or box beside them would answer past it. */

@@ -30,6 +30,8 @@ import {
   type TaskResponse,
   WorkMoveResponseSchema,
   type WorkBlock,
+  type WorkHoldChoice,
+  type WorkHoldRequest,
   type WorkMoveResponse,
   type WorkStageRequest,
   type WorkTriageRequest,
@@ -96,6 +98,13 @@ export type WorkPorts = Pick<
   readonly valid: (task: Task) => Task;
   /** The actor a caller is recorded as. */
   readonly actorOf: (caller: BoardCaller) => Promise<Task['createdBy']>;
+};
+
+/** What each choice on a stop the rounds made is called in the task's history. */
+const HOLD_LABELS: Readonly<Record<WorkHoldChoice, string>> = {
+  'more-rounds': 'more rounds',
+  'new-spec': 'new spec',
+  drop: 'drop',
 };
 
 const refusal = (failed: WorkRefusal): BoardError => new BoardError(failed.code, failed.message);
@@ -331,6 +340,122 @@ export class WorkService {
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
     if (request.stage === 'work' && next.task.work.stage === 'work') await this.workStarted?.(next.task, caller);
+    return next.response;
+  }
+
+  /**
+   * `POST /v1/board/tasks/:taskId/hold`: the owner's disposition of a stop the rounds made (`work.ownerHold`).
+   *
+   * ONE guarded write: it acts only while the task is `stalled` OR `parked` (a lead may park a held task: the hold is kept by design) and its
+   * hold is the one the owner SAW (`request.ask`): ONE rule for a park by the lead and by the owner. Any other
+   * state (a second device pressed first, a newer stop replaced it, the task has no hold or failed on its deadline) is refused
+   * as already answered and writes nothing. The hold is cleared in the same write as the move:
+   * - `more-rounds`: back to `work` through the SAME admission a person's `/stage` to work has; a refusal (open waits…) keeps the hold.
+   * - `new-spec`: parked with no hold, his words in the history; the lead's `supersede` then works. A task already parked STAYS
+   *   parked (no stage move exists from parked to parked): the event is written by hand in the same write.
+   * - `drop`: dropped with no hold.
+   * It is the owner's alone: a ferret never reaches it (the manifest says `person`, and this refuses again).
+   */
+  async hold(id: TaskId, request: WorkHoldRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse> {
+    if (caller.kind !== 'owner')
+      throw new BoardError(
+        'forbidden',
+        'the owner alone answers a stop the rounds made: it is not a ferret’s to answer',
+      );
+    let replayed = false;
+    const stamp =
+      requestId === undefined
+        ? undefined
+        : writeStamp(caller, requestId, { id, hold: request }, () => (replayed = true));
+    const seen = await this.answerOf(stamp);
+    if (seen !== undefined) return this.repeated(seen.answer);
+    const checked = await this.orTwin(stamp, async () => {
+      await this.requireMayMove(caller, await this.requireTask(id));
+    });
+    if ('twin' in checked) return checked.twin;
+    let queued = false;
+    // archived: refuse (default) — an answer on an archived board is turned away, inside this write.
+    const write = (inSection: boolean) =>
+      this.host.write(
+        id,
+        async current => {
+          const held = this.requireCard(current, id);
+          await this.requireMayMove(caller, held);
+          const hold = held.work.ownerHold;
+          // The check and the write are one step: the stop he saw must still be the task's current one.
+          if (
+            (held.work.stage !== 'stalled' && held.work.stage !== 'parked') ||
+            hold === undefined ||
+            hold.ask !== request.ask
+          )
+            throw new BoardError(
+              'version-conflict',
+              `&${held.id} was already answered: that stop is no longer the current one (nothing was written)`,
+            );
+          const now = this.ports.clock.now();
+          const actor = await this.ports.actorOf(caller);
+          const label = HOLD_LABELS[request.choice];
+          const reason = request.words === undefined ? label : `${label}: ${request.words}`;
+          let written: Task;
+          if (request.choice === 'drop') {
+            const { ownerHold: _lifted, proof: _ended, ...rest } = held.work;
+            const work: WorkBlock = { ...rest, stage: 'dropped' };
+            written = withEvent(
+              {
+                ...held,
+                work,
+                laneId: workLaneOfTask({ work, assignee: held.assignee }),
+                dropped: { reason, at: now },
+              },
+              { type: 'dropped', reason },
+              { now, actor },
+            );
+          } else if (request.choice === 'new-spec' && held.work.stage === 'parked') {
+            // Already parked: a parked-to-parked stage is refused 'already at', so the disposition is written by hand, hold cleared.
+            const { ownerHold: _cleared, ...work } = held.work;
+            const lane = workLaneOfTask({ work, assignee: held.assignee });
+            written = withEvent(
+              { ...held, work, laneId: lane },
+              { type: 'staged', from: 'parked', to: 'parked', reason, lane },
+              { now, actor },
+            );
+          } else {
+            const waiting = await waitingOn(held, this.ports);
+            const decided = stagedWork(
+              held,
+              { stage: request.choice === 'more-rounds' ? 'work' : 'parked', reason },
+              now,
+              waiting,
+              await this.holdsOn(held),
+              true,
+            );
+            if (!decided.ok) throw refusal(decided.error);
+            const { from, to } = decided.value;
+            // A park keeps a hold (parking is no disposition); his choice IS one, so it goes in this write.
+            const { ownerHold: _cleared, ...work } = decided.value.work;
+            const lane = workLaneOfTask({ work, assignee: held.assignee });
+            written = withEvent(
+              { ...held, work, laneId: lane },
+              { type: 'staged', from, to, reason, lane },
+              { now, actor },
+            );
+          }
+          const stored = this.ports.valid(written);
+          queued = queueMoved(held, stored);
+          const response = await this.responseOf(stored, [], { made: [] });
+          return { task: stored, result: { task: stored, response }, answer: { response } };
+        },
+        stamp,
+        undefined,
+        inSection,
+      );
+    // Back to work needs every wait cleared: the same section and settling as `move`'s admission.
+    const admitting = request.choice === 'more-rounds';
+    const next = await admitted(this.ports, this.host, admitting, write);
+    if (admitting && queued && !replayed) await this.host.settleAfterWrite();
+    if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
+    await this.host.afterWrite(caller, next.task, [next.task.projectId]);
+    if (next.task.work.stage === 'work') await this.workStarted?.(next.task, caller);
     return next.response;
   }
 

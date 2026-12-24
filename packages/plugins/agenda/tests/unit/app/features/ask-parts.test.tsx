@@ -276,6 +276,23 @@ describe('who draws an ask’s own part', () => {
     expect(askRendererFor({ ...repo, raiser: undefined }, from)).toBeUndefined();
   });
 
+  it('draws Loops’ card in the plan slot for its watch and stopped-loop items only; every other Loops key keeps the ordinary buttons', () => {
+    for (const raiseKey of ['loops.watch:F12:' + 'a'.repeat(64), 'loops.held:F12:g1:3']) {
+      const item = { ...full(20), raiser: 'loops', raiseKey };
+      const drawn = askRendererFor(item, from);
+      expect(drawn?.key).toBe('ask:loops');
+      expect(drawn?.slot).toBe('plan');
+      expect((askFormFor('d1', item, from).planForm as ReactElement<{ rendererKey: string }>).props.rendererKey).toBe(
+        'ask:loops',
+      );
+    }
+    // an old trip item, a closed-watch note or any other key of Loops: no card, so the buttons stay
+    for (const raiseKey of ['loops.trip:F12:g1:3', 'loops.watch-closed:F12:x:1', 'loops.other:1'])
+      expect(askRendererFor({ ...full(21), raiser: 'loops', raiseKey }, from)).toBeUndefined();
+    // the raiser still decides
+    expect(askRendererFor({ ...full(22), raiser: 'vault', raiseKey: 'loops.held:F12:g1:3' }, from)).toBeUndefined();
+  });
+
   it('draws nothing for a Vault ask of another kind', () => {
     expect(askRendererFor({ ...full(4), type: 'task' as const, raiser: 'vault' }, from)).toBeUndefined();
   });
