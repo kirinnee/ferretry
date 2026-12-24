@@ -53,14 +53,13 @@ describe('the reporter of an item to its deck', () => {
     // The item is put off: its page re-renders with no Later of its own.
     await interact(() => control.off());
     await until(() => facts.at(-1)?.later === null);
-    await held?.(null);
+    // Change (a second Later) goes on with the pressed act, and so does the page being gone; the Undo then ends it.
     await held?.('2099-01-01T10:00:00.000Z');
-    expect(calls).toEqual(['2099-01-01T09:00:00.000Z', null, '2099-01-01T10:00:00.000Z']);
-    // And once the page is gone for good.
     await mounted?.unmount();
     mounted = null;
+    await held?.('2099-01-01T11:00:00.000Z');
     await held?.(null);
-    expect(calls.at(-1)).toBeNull();
+    expect(calls).toEqual(['2099-01-01T09:00:00.000Z', '2099-01-01T10:00:00.000Z', '2099-01-01T11:00:00.000Z', null]);
   });
 
   it('never put off from here and the page says no Later: refused, not run with an old act', async () => {
@@ -72,6 +71,43 @@ describe('the reporter of an item to its deck', () => {
     await until(() => facts.at(-1)?.later === null);
     await expect(held?.('2099-01-01T09:00:00.000Z')).rejects.toThrow('cannot be put off');
     expect(calls).toEqual([]);
+  });
+
+  it('a refused first Later keeps nothing: after the page says no Later, a new press is refused and nothing is sent', async () => {
+    const calls: (string | null)[] = [];
+    const act: LaterAct = async until => {
+      calls.push(until);
+      throw new Error('refused');
+    };
+    const facts: DeckFact[] = [];
+    const seam = { facts: (fact: DeckFact) => void facts.push(fact) } as unknown as AskDeckSeam;
+    const control: { off: () => void } = { off: () => undefined };
+    function Page() {
+      const [later, setLater] = useState<LaterAct | null>(() => act);
+      control.off = () => setLater(null);
+      return <DeckReporter deck={seam} id="A1" later={later} version="1:" />;
+    }
+    mounted = await mountShell(<Page />);
+    await until(() => facts.length > 0);
+    const held = facts.at(-1)?.later;
+    await expect(held?.('2099-01-01T09:00:00.000Z')).rejects.toThrow('refused');
+    await interact(() => control.off());
+    await until(() => facts.at(-1)?.later === null);
+    await expect(held?.('2099-01-01T10:00:00.000Z')).rejects.toThrow('cannot be put off');
+    expect(calls).toEqual(['2099-01-01T09:00:00.000Z']);
+  });
+
+  it('Later, Undo, then the page says no Later: a new press is refused (an Undo ends the kept act)', async () => {
+    const { calls, facts, control, Page } = setup();
+    mounted = await mountShell(<Page />);
+    await until(() => facts.length > 0);
+    const held = facts.at(-1)?.later;
+    await held?.('2099-01-01T09:00:00.000Z');
+    await held?.(null);
+    await interact(() => control.off());
+    await until(() => facts.at(-1)?.later === null);
+    await expect(held?.('2099-01-01T10:00:00.000Z')).rejects.toThrow('cannot be put off');
+    expect(calls).toEqual(['2099-01-01T09:00:00.000Z', null]);
   });
 
   it('says so when an item never had a Later', async () => {
