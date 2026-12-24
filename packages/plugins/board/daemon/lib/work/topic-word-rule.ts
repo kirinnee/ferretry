@@ -10,6 +10,10 @@
 /** The owner of a topic the board makes for a project's approvals (`AskRef.ferret`): the one standing topic, never a topic of a wish. */
 export const STANDING_TOPIC_FERRET = 'board';
 
+/** Why a question about how a topic runs is closed on the standing topic: said on the item, so it does not just disappear, and no yes. */
+export const STANDING_TOPIC_NOTE =
+  'No longer asked here: this topic holds the approvals of the whole project, so one word for it would hold for every plan. Each plan still comes to you.';
+
 /** Whether a topic is the project's standing approvals topic: recognised from its ref, never by making one. */
 export const isStandingTopic = (topic: { readonly ferret: string }): boolean => topic.ferret === STANDING_TOPIC_FERRET;
 

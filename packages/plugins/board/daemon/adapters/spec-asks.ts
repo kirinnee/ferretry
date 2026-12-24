@@ -128,10 +128,12 @@ export class AsksSpecAsks implements SpecAsks {
    * The question of an entry ends with `reason`: an open one is closed with it; one the owner already ANSWERED (the agenda's own buttons)
    * keeps its answer and the time it ended and gains the reason, so the Log reads "approved", "changes asked" or "not now" and not "answered".
    */
-  async withdraw(entry: string, reason: SpecClose): Promise<void> {
+  async withdraw(entry: string, reason: SpecClose, note?: string): Promise<void> {
     const found = await this.asks.find({ key: boardKeyOf(entry), state: ['open', 'answered'] });
     for (const ask of found.rows)
-      await this.asks.close(ask.id, { reason }, { requestId: requestIdOf('spec-close', ask.id, reason) });
+      await this.asks.close(ask.id, note === undefined ? { reason } : { reason, note }, {
+        requestId: requestIdOf('spec-close', ask.id, reason),
+      });
   }
 
   async raised(entry: string): Promise<boolean> {
