@@ -64,16 +64,17 @@ Older version 4 builds have no such guard: if you run one, update to 4.297.4 fir
 
 ## Replace 4 by 5 on this machine
 
-Only for **Homebrew** and a **Nix profile** (`nix profile install`). Not for Home Manager, nix-darwin, NixOS, a unit file you wrote yourself, apt, dnf, the script, or a mix of ways: use another machine for now.
+Only for **Homebrew** and a **Nix profile** (`nix profile install`), and only if your folder is the default `~/.ferretry`. Not for Home Manager, nix-darwin, NixOS, a unit file you wrote yourself, apt, dnf, the script, a mix of ways, or **anybody who set `FY_HOME`**: use another machine for now.
+To know: `echo "$FY_HOME"` prints nothing, and the service's file names no `FY_HOME` (Linux: `~/.config/systemd/user/fyd.service`; macOS: `~/Library/LaunchAgents/com.ferretry.fyd.plist`).
 Nothing on disk is lost: you move the version 4 folder aside. But 5.0 starts empty.
 
-The safe way is the same few steps every time. Ferrets and terminals run on after a daemon stop, and a list cannot prove that none is left, so **restarting the computer** is what ends everything.
+Ferrets and terminals run on after a daemon stop, so **restarting the computer** is what ends everything.
 
 1. **Finish your work.** What your ferrets are doing is cut off at step 4, and every Ferretry terminal closes too. If you made a login task, a script or a terminal that reopens by itself and runs `fy`, switch it off first.
-2. **Write down three things while version 4 still runs:** the folder, the version, and how you installed it. `fy daemon which` shows the _program_, not the folder. The folder is `~/.ferretry`, unless you set `FY_HOME`: then read it from the service's environment (its unit file or plist) **before step 3**, and use that same folder in every later step. Cannot say which folder it is? Use another machine.
-3. **`fy daemon uninstall`.** It takes the service away; it removes no data. Go on only if it says it removed the service.
-4. **Restart the computer.** This is what ends the daemon, the ferrets and the terminals; do not look for proof that they stopped. `fy daemon which` and `fy daemon status` only read, so they are fine now; run no other `fy` command until step 7.
-5. **Move the folder to a name that does not exist yet.** Look first: `ls -d ~/.ferretry-v4-saved` must answer "No such file or directory". Then `mv ~/.ferretry ~/.ferretry-v4-saved` (your own folder if you set `FY_HOME`). If the name exists, `mv` puts the folder _inside_ it: choose another name. Keep the name and the old path.
+2. **Write down** the version (`fy daemon which` shows the program) and how you installed it.
+3. **`fy daemon uninstall`.** It takes the service away; it removes no data. A daemon started by hand may still run, which is why step 4 is needed. Go on only if it says it removed the service.
+4. **Restart the computer.** Then `fy daemon status` must say that **nothing serves**. If it says running or starting, or you are not sure: move nothing, use another machine. `fy daemon which` and `fy daemon status` only read; run no other `fy` command until step 7.
+5. **Move the folder to a name that does not exist yet.** Look first: `ls -d ~/.ferretry-v4-saved` must answer "No such file or directory". Then `mv ~/.ferretry ~/.ferretry-v4-saved`. If the name exists, `mv` puts the folder _inside_ it: choose another name. **Write the name down.**
 6. **Change the program.**
    - Homebrew: `brew list --cask` shows `ferretry` or `ferretry@4`. Uninstall the one that is really installed, then `brew install --cask kirinnee/ferretry/ferretry@5`. They own the same program names, so both cannot be installed.
    - Nix profile (once 5.0 is on `main`): `nix profile list`, `nix profile remove <the ferretry element>`, `nix profile install github:kirinnee/ferretry`.
@@ -97,9 +98,9 @@ So a wrong jump loses no data. Do not "point FY_HOME at another folder" for a da
 The same steps in the same order:
 
 1. Finish your work, and switch off any login task, script or terminal that runs `fy` by itself. Then **`fy daemon uninstall`** (5.0's); go on only if it says it removed the service.
-2. **Restart the computer.** That ends everything. `fy daemon which` and `fy daemon status` only read; run no other `fy` command until step 6.
-3. **Move 5.0's folder away** to a name that does not exist yet (look with `ls -d`), for example `mv ~/.ferretry ~/.ferretry-v5-saved` (the same folder you used in the steps above if you set `FY_HOME`).
-4. **Put the same saved folder back:** `mv ~/.ferretry-v4-saved ~/.ferretry`. The path `~/.ferretry` must not exist now (step 3 moved it), else `mv` nests the folder.
+2. **Restart the computer.** Then `fy daemon status` must say that nothing serves; if not, or you are not sure, move nothing and use another machine. Run no other `fy` command until step 6.
+3. **Move 5.0's folder away** to a name that does not exist yet (look with `ls -d`), for example `mv ~/.ferretry ~/.ferretry-v5-saved`.
+4. **Put the same saved folder back:** the name you wrote down in step 5 above, for example `mv ~/.ferretry-v4-saved ~/.ferretry`. The path `~/.ferretry` must not exist now (step 3 moved it), else `mv` nests the folder.
 5. **Change the program.**
    - Homebrew: `brew uninstall --cask ferretry@5`, then `brew install --cask kirinnee/ferretry/ferretry@4`.
    - Nix profile: `nix profile remove <the ferretry element>`, then `nix profile install github:kirinnee/ferretry/v4.297.4`.
@@ -118,7 +119,7 @@ Read from the version 4 and 5 code and docs, never run:
 
 - `sudo apt-mark hold fy` and `sudo dnf versionlock add fy` (standard tools; the package name `fy` is from INSTALLATION.md).
 - `nix profile list`, `nix profile remove`, `nix profile install` and `nix profile rollback` on a real profile.
-- `fy daemon uninstall|install|status|which`, the computer restart and every `mv` step: the whole replace and the way back. (Read in both versions: `uninstall` stops the daemon and removes its service, `install` installs the service and starts the daemon under it.)
+- `fy daemon uninstall|install|status|which`, the computer restart and every `mv` step: the whole replace and the way back. (Read in both versions: `uninstall` takes the service away and may leave a daemon running that was started by hand, which is why the restart is needed; `install` installs the service and starts the daemon under it.)
 - The `brew uninstall` and `brew install --cask` lines for `ferretry`, `ferretry@4` and `ferretry@5`.
 
 Seen: the tag `v4.297.4` exists, and its `install.sh` answers HTTP 200.
