@@ -9,6 +9,7 @@
  * and nothing is required: Send goes at once with what is answered (off while none is). The reply is built by `lib/form-values.ts`.
  */
 
+import { Check } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, ChoiceList, SelectBox, Textarea } from '../../shell.ts';
 import {
@@ -89,7 +90,7 @@ function GrowBox({
 }
 
 /** One field's control, named by its question. */
-function Options({
+export function Options({
   field,
   draft,
   label,
@@ -134,9 +135,9 @@ function Options({
               type="button"
               variant={on ? 'primary' : 'secondary'}
             >
-              {on ? '✓ ' : ''}
+              {on ? <Check aria-hidden="true" size={16} /> : null}
               {word}
-              {recommended.has(word) ? <span className="fy-ask-form__tag">Recommended</span> : null}
+              {recommended.has(word) ? <span className="fy-ask-form__tag">My pick</span> : null}
             </Button>
           );
         })}
@@ -152,7 +153,7 @@ function Options({
         onChange={value => change(withAnswer(draft, field.id, value === '' ? undefined : value))}
         options={labels.map(each => ({
           value: each,
-          label: recommended.has(each) ? `${each} (recommended)` : each,
+          label: recommended.has(each) ? `${each} (my pick)` : each,
           ...(details.get(each) === undefined ? {} : { hint: details.get(each) as string }),
         }))}
         placeholder="Pick one"
@@ -164,7 +165,7 @@ function Options({
     id: each,
     title: each,
     ...(details.get(each) === undefined ? {} : { value: details.get(each) as string }),
-    ...(recommended.has(each) ? { badge: 'Recommended' } : {}),
+    ...(recommended.has(each) ? { badge: 'My pick' } : {}),
   }));
   const groups = [{ id: field.id, label, options }];
   return field.type === 'one' ? (
@@ -199,7 +200,7 @@ export function AskForm({
   onSend,
   typed,
 }: AskFormProps) {
-  const [raw, write] = useKept<string>(owner, keptKey);
+  const [raw, write] = useKept<string>(owner, keptKey, { persist: true });
   useEffect(() => {
     if (taken) write(() => '');
   }, [taken, write]);
@@ -223,6 +224,9 @@ export function AskForm({
           The form changed. Answers to fields that stayed the same are kept.
         </p>
       ) : null}
+      <p className="fy-ask-form__line" data-form-hint="">
+        Leave empty what you do not want to answer.
+      </p>
       {fields.map(field => {
         const label = field.label;
         return (

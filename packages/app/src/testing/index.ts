@@ -16,6 +16,7 @@ export { DaemonClient } from '../client/daemon-client.ts';
 export { ensureDom, interact, type Mounted, mount, must, pressKey, unregisterDom } from './dom.ts';
 export { render, run, runAsync, runUntil } from './react.ts';
 export { settleUntil } from './settle.ts';
+export { dialogSeen, focusBackOnMenuButton, runMenuRow, ShuttingMenu } from './shutting-menu.tsx';
 export {
   readCssWithImports,
   readPaletteCss,
