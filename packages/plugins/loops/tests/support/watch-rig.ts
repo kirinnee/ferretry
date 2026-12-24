@@ -6,7 +6,7 @@ import { type Observation, StartableWatchSpecSchema, type WatchSpec } from '../.
 import { bindingDigest } from '../../daemon/lib/watch/approval.ts';
 import type { ProbeRun, ProbeRunner } from '../../daemon/lib/watch/probes.ts';
 import { WatchStore } from '../../daemon/lib/watch/store.ts';
-import { WatchTimer } from '../../daemon/lib/watch/timer.ts';
+import { type TaskEnd, type TimerDeps, WatchTimer } from '../../daemon/lib/watch/timer.ts';
 import type { FilterInput, Verdicts } from '../../daemon/lib/watch/filters.ts';
 import type { WakeSender } from '../../daemon/lib/watch/wake.ts';
 import { memoryDb } from './memory-db.ts';
@@ -99,7 +99,11 @@ export async function timerRig(
   /** What the Ferrets port says of the lead now: `live`, `gone` (a complete roster) or `unknown` (still loading). */
   let standing: 'live' | 'gone' | 'unknown' =
     options.leadExists === 'unknown' ? 'unknown' : (options.leadExists ?? true) ? 'live' : 'gone';
-  const timer = new WatchTimer({
+  /** What the Board says of each task: set by the test; `off` answers nothing, `throws` is a Board that cannot be read. */
+  const taskEnds = new Map<string, TaskEnd>();
+  let board: 'on' | 'off' | 'throws' = 'on';
+  const boardAsked: string[] = [];
+  const deps: TimerDeps = {
     store,
     runner,
     clock: time.clock,
@@ -113,9 +117,15 @@ export async function timerRig(
     },
     folderOf,
     leadStanding: async () => standing,
+    taskEnd: async task => {
+      boardAsked.push(task);
+      if (board === 'throws') throw new Error('the Board is not running');
+      return board === 'off' ? undefined : taskEnds.get(task);
+    },
     settings: () => options.settings ?? { brokenAfter: 3, maxProbes: 4 },
     warn: what => warnings.push(what),
-  });
+  };
+  const timer = new WatchTimer(deps);
   const start = async (task: string, watch: WatchSpec, approved: boolean, again = 0) =>
     await store.start('owner', `start-${task}-${String(again)}`, {
       task,
@@ -145,6 +155,19 @@ export async function timerRig(
     setLead: (next: 'live' | 'gone' | 'unknown') => {
       standing = next;
     },
+    /** What the Board says of a task, as the service and the timer ask it. */
+    taskEnd: deps.taskEnd,
+    /** A daemon restart: a new timer on the same rows and the same ports. */
+    restart: () => new WatchTimer(deps),
+    /** The Board says this task ended. */
+    endTask: (task: string, how: TaskEnd) => taskEnds.set(task, how),
+    /** The task is back in work. */
+    reopenTask: (task: string) => taskEnds.delete(task),
+    /** `off`: the Board answers nothing; `throws`: it cannot be read. */
+    setBoard: (mode: 'on' | 'off' | 'throws') => {
+      board = mode;
+    },
+    boardAsked,
     ran,
     woke,
     warnings,

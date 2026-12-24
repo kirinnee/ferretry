@@ -127,4 +127,33 @@ describe('what the card does not show can only be denied', () => {
       ),
     ).be.false();
   });
+
+  it('a write over a file that exists, and a notebook edit, name the file and can be allowed; its new text takes nothing away', () => {
+    const dialog = (title: string, path: string, question: string, text = 'x') =>
+      [
+        RULE,
+        ` ${title}`,
+        ` ${path}`,
+        FENCE,
+        `  1 ${text}`,
+        FENCE,
+        ` ${question}`,
+        ' ❯ 1. Yes',
+        '   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)',
+        '   3. No',
+        '',
+        ' Esc to cancel · Tab to amend',
+      ].join('\n');
+    for (const [title, path, question, tool] of [
+      ['Overwrite file', 'notes.txt', 'Do you want to overwrite notes.txt?', 'Write'],
+      ['Edit notebook', 'plot.ipynb', 'Do you want to make this edit to plot.ipynb?', 'NotebookEdit'],
+    ] as const) {
+      const request = parsePermissionPrompt(dialog(title, path, question));
+      // `edit`, never `create`: the file is there already.
+      should(request).match({ tool, action: 'edit', what: path, question });
+      should(allowed(dialog(title, path, question))).be.true();
+      should(allowed(dialog(title, path, question, 'a\u200Bb'))).be.true();
+      should(allowed(dialog(title, `a\u202E${path}`, question))).be.false();
+    }
+  });
 });

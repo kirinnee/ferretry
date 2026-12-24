@@ -8,6 +8,7 @@
  * Nothing throws: each call answers `applied` or `refused`, and a refusal is ONE sentence a person can read, in the
  * daemon's own words where it gave some. The change is the daemon's to derive: a caller names an intent, never a file.
  */
+import { daemonOfClient } from '@ferretry/app';
 import { type ChangeAuthority, useChangeAuthority } from '@ferretry/app/ui';
 import { useCallback, useState } from 'react';
 import {
@@ -17,8 +18,10 @@ import {
   LoginChangeSchema,
   type LoginChangeView,
   LoginChangeViewSchema,
+  type LoginView,
 } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from './client.ts';
+import { readLogins } from './logins-api.ts';
 
 const STAGE_ROUTE = 'POST /v1/logins/changes' as const;
 const APPLY_ROUTE = 'POST /v1/logins/changes/:changeId/apply' as const;
@@ -77,6 +80,10 @@ export interface LoginChanges {
   readonly clear: () => void;
   /** Show a sentence the caller worded where a change's refusal shows. */
   readonly refuse: (sentence: string) => void;
+  /** The daemon this machine's client is bound to, which a contributed panel is addressed through. */
+  readonly daemon?: string | undefined;
+  /** One login as the daemon lists it now, or `undefined` when it cannot be read or is gone. Never throws. */
+  readonly readLogin?: (id: string) => Promise<LoginView | undefined>;
 }
 
 /** The change state for one machine. The client is per daemon, so another machine is another client. */
@@ -129,5 +136,13 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
     applyStaged,
     clear: () => setRefusal(null),
     refuse: sentence => setRefusal(sentence),
+    daemon: daemonOfClient(client),
+    readLogin: async id => {
+      try {
+        return (await readLogins(client)).logins.find(login => login.id === id);
+      } catch {
+        return undefined;
+      }
+    },
   };
 }

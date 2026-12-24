@@ -83,7 +83,7 @@ async function machine() {
   await writeFile(path.join(assets, 'components', 'instructions', 'extra.md'), 'Extra guidance.\n');
   await mkdir(path.join(assets, 'skills', 'review'), { recursive: true });
   await writeFile(path.join(assets, 'skills', 'review', 'SKILL.md'), '---\nname: review\n---\n');
-  // The person's own Codex login, which the Codex runtime's auth.json links to.
+  // The person's own Codex login, which the Codex runtime's wrapper links its auth.json to.
   const hostCodexHome = path.join(world.parent, 'person', '.codex');
   await writeFile(path.join(hostCodexHome, 'auth.json'), '{"token":"host"}\n');
   const fakeFy = path.join(world.parent, 'fakes', 'fy');
@@ -227,20 +227,16 @@ describe('case 2: a link or a copy is replaced or removed only if it is the one 
     should(left(result)).containEql(file);
   });
 
-  it("should not replace a person's regular auth.json after the managed link was replaced", async () => {
+  it("should never touch the auth.json in a Codex home: it is the wrapper's link, or the person's own file", async () => {
     const host = await machine();
     await host.apply(['mcp/notes']);
     const auth = path.join(host.codexHome, 'auth.json');
-    should(await isLink(auth)).be.true();
-    // The person signs in by hand: the link is gone and their own regular file is there.
-    await rm(auth);
     await writeFile(auth, '{"token":"mine"}\n');
 
     const result = await host.apply(['mcp/notes']);
 
-    should(await isLink(auth)).be.false();
     should(await text(auth)).equal('{"token":"mine"}\n');
-    should(left(result)).containEql(auth);
+    should(left(result)).not.containEql(auth);
     should((await recordOf(host.codexHome)).entries).not.containEql('auth.json');
   });
 
@@ -452,7 +448,7 @@ describe('upgrade: a home an older Ferretry filled is taken over once, and nothi
     );
     await writeFile(
       path.join(host.codexHome, '.fy', 'materialised.json'),
-      `${JSON.stringify({ version: 1, entries: ['AGENTS.md', 'auth.json'] })}\n`,
+      `${JSON.stringify({ version: 1, entries: ['AGENTS.md'] })}\n`,
     );
   };
   const OLD_PLAN = ['instructions/main', 'mcp/notes', 'mcp/old', 'skills/mine'];
@@ -491,8 +487,6 @@ describe('upgrade: a home an older Ferretry filled is taken over once, and nothi
     const claudeMd = path.join(host.claudeHome, 'CLAUDE.md');
     const agentsMd = path.join(host.codexHome, 'AGENTS.md');
     const skill = path.join(host.claudeHome, 'skills', 'review');
-    const auth = path.join(host.codexHome, 'auth.json');
-    const authTarget = await readlink(auth);
 
     // The profile now reads another instructions file and has dropped the old server.
     const first = await host.apply(['instructions/extra', 'mcp/notes', 'skills/mine']);
@@ -503,13 +497,12 @@ describe('upgrade: a home an older Ferretry filled is taken over once, and nothi
     should(await readlink(claudeMd)).endWith(path.join('instructions', 'extra.md'));
     should(await readlink(agentsMd)).endWith(path.join('instructions', 'extra.md'));
     should(await isLink(skill)).be.true();
-    should(await readlink(auth)).equal(authTarget);
     // The server the profile dropped is provably Ferretry's (written exactly as its component renders), so it goes.
     const afterFirst = await servers(host);
     should(Object.keys(afterFirst).toSorted()).eql(['ghost', 'mine', 'notes']);
     // Nothing of Ferretry's own is called the person's; what cannot be proved is kept, and named once.
     const mentioned = named(first);
-    for (const own of [fixed, claudeMd, agentsMd, skill, auth]) should(mentioned).not.containEql(own);
+    for (const own of [fixed, claudeMd, agentsMd, skill]) should(mentioned).not.containEql(own);
     should(
       (first.skipped ?? [])
         .filter(entry => entry.path.endsWith('.claude.json'))

@@ -56,11 +56,14 @@ describe('the install lines before v5.0.0 exists (unset tag or v5-preview)', () 
 });
 
 describe('the get-started page lines come from the same facts', () => {
-  const page = '%FY_BREW_BLOCK%|%FY_SCRIPT_INSTALL%|%FY_NIX_INSTALL%|%FY_RELEASE_VERSION%';
+  // Homebrew stands between the page's release-only markers: a test build is served without it, and never with a marker.
+  const page =
+    '<!-- release-only -->\n%FY_BREW_BLOCK%\n<!-- /release-only -->\n|%FY_SCRIPT_INSTALL%|%FY_NIX_INSTALL%|%FY_RELEASE_VERSION%';
   it('stamp the release lines for a release tag and the preview line otherwise', () => {
     const release = stampGetStarted(page, '5.0.1', 'v5.0.1');
     expect(release).toContain('brew install --cask ferretry@5');
     expect(release).toContain('VERSION=v5.0.1');
+    expect(release).not.toContain('release-only');
     expect(release).toContain('|nix profile install github:kirinnee/ferretry|');
     expect(stampGetStarted(page, '5.0.1', undefined)).toBe(
       `|${PREVIEW_INSTALLER}|nix profile install github:kirinnee/ferretry/rebuild/preview#v5|5.0.1`,

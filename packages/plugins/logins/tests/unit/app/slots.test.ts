@@ -3,9 +3,11 @@ import { isSlotName } from '@ferretry/app';
 import { dependenciesOf, panelsInSlot } from '@ferretry/app/testing';
 import {
   isMissingToolSlotProps,
+  isRemoveInUseSlotProps,
   isWorksWithSlotProps,
   LOGINS_CONTRIBUTED_SLOTS,
   MISSING_TOOL_SLOT,
+  REMOVE_IN_USE_SLOT,
   WORKS_WITH_SLOT,
 } from '../../../contract/index.ts';
 
@@ -34,6 +36,21 @@ describe('the slots Runtimes’ Add runtime page offers and Logins fills', () =>
   });
 });
 
+describe('the slot Conversation offers above its message box', () => {
+  // Written as a literal: Logins imports nothing of Conversation, whose contract pins the same name.
+  const ABOVE_COMPOSER = 'conversation.above-composer';
+
+  test('Logins puts the sign-in card there, after Claude Code’s cards and before the agenda line', () => {
+    expect(isSlotName(ABOVE_COMPOSER)).toBe(true);
+    const panels = panelsInSlot(ABOVE_COMPOSER);
+    const at = (panel: string): number => panels.indexOf(panel);
+    expect(at('logins.ferret-sign-in')).toBeGreaterThan(at('claude-code.harness-dialog'));
+    expect(at('logins.ferret-sign-in')).toBeLessThan(at('agenda.ferret-agenda-line'));
+    expect(dependenciesOf('logins').needs).not.toContain('conversation');
+    expect(dependenciesOf('logins').uses).not.toContain('conversation');
+  });
+});
+
 describe('the slot a sign-in offers when its tool is not on the machine', () => {
   test('Runtimes, which owns the install, fills it', () => {
     expect(isSlotName(MISSING_TOOL_SLOT)).toBe(true);
@@ -56,5 +73,17 @@ describe('the slot a login’s page offers for what can use it', () => {
     expect(isWorksWithSlotProps({ harnesses: ['codex'] })).toBe(true);
     for (const wrong of [null, {}, { harnesses: 'codex' }, { harnesses: [1] }])
       expect(isWorksWithSlotProps(wrong)).toBe(false);
+  });
+});
+
+describe('the slot a login’s removal offers while runtimes still use it', () => {
+  test('Runtimes fills it, and the props are plain data and two callbacks', () => {
+    expect(isSlotName(REMOVE_IN_USE_SLOT)).toBe(true);
+    expect(panelsInSlot(REMOVE_IN_USE_SLOT)).toEqual(['runtimes.remove-in-use']);
+    const props = { loginId: 'claude-work', name: 'work', onRemoved: () => undefined, onKeep: () => undefined };
+    expect(isRemoveInUseSlotProps(props)).toBe(true);
+    for (const missing of Object.keys(props))
+      expect(isRemoveInUseSlotProps({ ...props, [missing]: undefined })).toBe(false);
+    expect(isRemoveInUseSlotProps(null)).toBe(false);
   });
 });
