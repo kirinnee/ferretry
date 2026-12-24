@@ -48,7 +48,7 @@ import { sessionTarget } from '../../lib/tmux/address.ts';
 import { tmuxStartDirectory } from '../../lib/tmux/format-escape.ts';
 import { maskedScreen } from '../../lib/tmux/screen-mask.ts';
 import { DEAD_REPLY_PANE, FreshReads, parsePaneSize, replyPaneOf } from '../../lib/tmux/reply-pane.ts';
-import { PANE_EXIT_FACTS, parsePaneExits } from '../../lib/tmux/pane-exit.ts';
+import { PANE_EXIT_FACTS, type PaneExitFacts, parsePaneExits } from '../../lib/tmux/pane-exit.ts';
 import { killSessionArguments, paneActivityFormat, remainOnExitArguments } from '../../lib/tmux/commands.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../lib/tmux/contracts.ts';
 import { harnessController, harnessTurnLook, launchChainOf, type LaunchChain } from '../../lib/tmux/harness-screen.ts';
@@ -371,12 +371,30 @@ function blockingOf(frame: string): 'permission' | 'dialog' | undefined {
   return paneBlockingDialog(frame) !== undefined ? 'dialog' : undefined;
 }
 
+/**
+ * A dead pane tmux has given NO status and NO signal for. Measured on Ubuntu's tmux 3.4 (the walk of 24 Dec, a real Claude
+ * 2.1.353 ended with TERM or KILL while it thought): tmux says the pane is dead but keeps its exit status back until ANY later
+ * child of that server ends — waiting alone never brings it (longest seen 107 s), one small child does (the code was there 0.3 s
+ * later). So the runner reads again, steps of {@link EXIT_STATUS_STEP_MS} for at most {@link EXIT_STATUS_STEPS} steps (5 s), and
+ * starts ONE small child on that same server (`run-shell true`, never into a pane) at the first look and again at step
+ * {@link EXIT_STATUS_POKE_AGAIN_STEP}. Still empty after that: "not recorded", which is never started again by itself.
+ */
+export const EXIT_STATUS_STEP_MS = 250;
+export const EXIT_STATUS_STEPS = 20;
+export const EXIT_STATUS_POKE_AGAIN_STEP = 8;
+/** The longest one such child is waited for, so a server that hangs holds the reader for this long and nobody else. */
+const EXIT_STATUS_POKE_LIMIT_MS = 2_000;
+
 export class TmuxRunner implements Runner {
   readonly key = 'tmux' as RunnerKey;
   /** One launch at a time: `update-environment` is a server-wide option, set and put back inside one launch. */
   #launching: Promise<unknown> = Promise.resolve();
   /** Frames by pane id: recaptured when activity changes, remasked on every look, forgotten when gone or stopped. */
   readonly #frames = new Map<string, CapturedFrame>();
+  /** Panes that stayed dead with no status through the whole wait: asked again, they answer at once (the settle asks twice). */
+  readonly #exitUnknown = new Set<string>();
+  /** The one small child being run on the server right now, shared by every pane that asks while it runs. */
+  #poking: Promise<void> | undefined;
   /** A stop increments this after forgetting its frame: an in-flight look may never put that frame back. */
   #stopEpoch = 0;
   /** One capture per pane for a pane draft, held for 150 ms (`replyPane`). */
@@ -506,7 +524,9 @@ export class TmuxRunner implements Runner {
    * the ferret's own (named by the ferret, every target the exact `=name`), and `list-panes -s` lists that exact pane id
    * with `pane_dead` 1. A live pane, a pane id the session does not hold (a relaunch replaced it), a session that is not
    * there (that is {@link TmuxRunner.gone}) and every refusal that proves nothing answer `undefined`. It answers the
-   * status and signal only, never what the pane shows ({@link TmuxRunner.deadScreen}). Only asks.
+   * status and signal only, never what the pane shows ({@link TmuxRunner.deadScreen}). A dead pane tmux has given no status or
+   * signal for yet is asked for (one small child on the server, see {@link EXIT_STATUS_STEPS}) and waited for up to 5 s through the
+   * runner's sleep port; this wait is outside the ferret's queue, so a person's Stop never waits for it.
    */
   async exited(ferret: FerretId, handle: RunnerHandle): Promise<RunnerExit | undefined> {
     if (!PANE_ID.test(handle)) return undefined;
@@ -516,16 +536,62 @@ export class TmuxRunner implements Runner {
     } catch {
       return undefined;
     }
-    const listed = await this.options.tmux
-      .execute(['list-panes', '-s', '-t', `=${session}`, '-F', PANE_EXIT_FACTS])
-      .catch(() => undefined);
-    if (listed === undefined || listed.code !== 0) return undefined;
-    const pane = parsePaneExits(listed.stdout).find(candidate => candidate.paneId === handle);
-    if (pane === undefined || !pane.dead) return undefined;
-    return {
+    const key = `${ferret}|${handle}`;
+    const look = async (): Promise<PaneExitFacts | undefined> => {
+      const listed = await this.options.tmux
+        .execute(['list-panes', '-s', '-t', `=${session}`, '-F', PANE_EXIT_FACTS])
+        .catch(() => undefined);
+      if (listed === undefined || listed.code !== 0) return undefined;
+      const pane = parsePaneExits(listed.stdout).find(candidate => candidate.paneId === handle);
+      return pane === undefined || !pane.dead ? undefined : pane;
+    };
+    const answer = (pane: PaneExitFacts): RunnerExit => ({
       ...(pane.status === undefined ? {} : { status: pane.status }),
       ...(pane.signal === undefined ? {} : { signal: pane.signal }),
-    };
+    });
+    const known = (pane: PaneExitFacts): boolean => pane.status !== undefined || pane.signal !== undefined;
+    let pane = await look();
+    if (pane === undefined) {
+      this.#exitUnknown.delete(key);
+      return undefined;
+    }
+    if (known(pane)) {
+      this.#exitUnknown.delete(key);
+      return answer(pane);
+    }
+    if (this.#exitUnknown.has(key)) return {};
+    // Dead and nothing known: tmux holds the status back until another child of its server ends, so it is asked for, not waited for.
+    const wait = this.options.sleep;
+    for (let step = 0; step < (wait === undefined ? 1 : EXIT_STATUS_STEPS); step++) {
+      if (step === 0 || step === EXIT_STATUS_POKE_AGAIN_STEP) await this.#poke();
+      else await wait?.(EXIT_STATUS_STEP_MS);
+      pane = await look();
+      if (pane === undefined) {
+        this.#exitUnknown.delete(key);
+        return undefined;
+      }
+      if (known(pane)) {
+        this.#exitUnknown.delete(key);
+        return answer(pane);
+      }
+    }
+    this.#exitUnknown.add(key);
+    return {};
+  }
+
+  /** One small child on this runner's tmux server, never into a pane; bounded; shared while it runs; a failure is no answer. */
+  async #poke(): Promise<void> {
+    if (this.#poking === undefined) {
+      const run = this.options.tmux.execute(['run-shell', 'true']).then(
+        () => undefined,
+        () => undefined,
+      );
+      const limit = this.options.sleep?.(EXIT_STATUS_POKE_LIMIT_MS) ?? Promise.resolve();
+      this.#poking = Promise.race([run, limit]).finally(() => {
+        this.#poking = undefined;
+      });
+    }
+    await this.#poking;
   }
 
   /**
