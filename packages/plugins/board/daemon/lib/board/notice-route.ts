@@ -54,7 +54,7 @@ export const noticeRecipient = (
 };
 
 /** The alerts a PR raises about a task. */
-export type PrAlertReason = 'ci-failing' | 'closed-unmerged';
+export type PrAlertReason = 'ci-failing' | 'closed-unmerged' | 'merged-held';
 
 /**
  * Who a PR alert goes to when {@link noticeRecipient} found nobody: the same session it went to before routing

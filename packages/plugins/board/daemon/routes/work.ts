@@ -4,6 +4,8 @@ import {
   type TaskId,
   type WorkApproveRequest,
   WorkApproveRequestSchema,
+  type WorkHoldRequest,
+  WorkHoldRequestSchema,
   type WorkMoveResponse,
   type WorkSpecRequest,
   WorkSpecRequestSchema,
@@ -25,6 +27,8 @@ import { ApiError } from '@ferretry/kernel/contract';
 export interface WorkSubsystem {
   triage(id: TaskId, request: WorkTriageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
+  /** The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): one guarded write. */
+  hold(id: TaskId, request: WorkHoldRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   writeSpec(id: TaskId, request: WorkSpecRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   approve(id: TaskId, request: WorkApproveRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   /** Where approval stands now (nothing written): the label and the button of a screen. */
@@ -41,6 +45,7 @@ type WorkRoutes = {
   readonly [Key in
     | 'POST /v1/board/tasks/:taskId/triage'
     | 'POST /v1/board/tasks/:taskId/stage'
+    | 'POST /v1/board/tasks/:taskId/hold'
     | 'PUT /v1/board/tasks/:taskId/spec'
     | 'POST /v1/board/tasks/:taskId/spec/approve'
     | 'GET /v1/board/tasks/:taskId/spec'
@@ -60,7 +65,7 @@ const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
 
 /** The Work writes of a task: the stage moves are the Work service's, the spec's three writes the spec service's. */
 export const workSubsystem = (
-  work: Pick<WorkSubsystem, 'triage' | 'move'>,
+  work: Pick<WorkSubsystem, 'triage' | 'move' | 'hold'>,
   spec: {
     write: WorkSubsystem['writeSpec'];
     approve: WorkSubsystem['approve'];
@@ -70,6 +75,7 @@ export const workSubsystem = (
 ): WorkSubsystem => ({
   triage: (id, request, caller, requestId) => work.triage(id, request, caller, requestId),
   move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
+  hold: (id, request, caller, requestId) => work.hold(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
   approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),
   specState: (id, caller) => spec.approvalState(id, caller),
@@ -93,6 +99,12 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       const id = pathTaskId(call);
       const request = await parseBody(call, WorkStageRequestSchema);
       return await answer(async () => workWire(await work.move(id, request, caller, requestIdOf(call))));
+    },
+    'POST /v1/board/tasks/:taskId/hold': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, WorkHoldRequestSchema);
+      return await answer(async () => workWire(await work.hold(id, request, caller, requestIdOf(call))));
     },
     'PUT /v1/board/tasks/:taskId/spec': async call => {
       const caller = boardCaller(call);
