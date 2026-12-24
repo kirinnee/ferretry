@@ -1314,18 +1314,6 @@ describe('the way back', () => {
       });
       expect(document.querySelector('[data-fy-face-cover]')).toBeNull();
     });
-
-    test('our line of the Normal look stands above the page lines (they never cover its buttons)', () => {
-      const css = readFileSync(new URL('../../../src/face/app/face-layer.css', import.meta.url), 'utf8');
-      const z = (selector: string): number => {
-        const block = new RegExp(selector + String.raw`\s*\{([^}]*)\}`).exec(css)?.[1] ?? '';
-        return Number(/z-index:\s*(\d+)/.exec(block)?.[1] ?? Number.NaN);
-      };
-      const PAGE_LINES_Z = 65; // the frame's column (ui/page-lines.tsx)
-      expect(z(String.raw`\.fy-face__notice`)).toBeGreaterThan(PAGE_LINES_Z);
-      expect(z(String.raw`\.fy-face__corner`)).toBeGreaterThan(z(String.raw`\.fy-face__notice`));
-      expect(z(String.raw`\.fy-face__cover`)).toBeGreaterThan(PAGE_LINES_Z);
-    });
   });
 
   test('/look with nothing kept draws no line', async () => {

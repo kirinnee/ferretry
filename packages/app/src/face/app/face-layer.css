@@ -178,8 +178,8 @@
 /* The line that says why the app is in the Normal look. */
 .fy-face__notice {
   position: fixed;
-  /* Above the page's own lines (z 65, drawn in the body): they never stand over this line or its buttons. Under the corner and our cover. */
-  z-index: 70;
+  /* The page's own lines (drawn in the body) never cover this line: they begin BELOW it (the margin on [data-page-lines] below). */
+  z-index: 35;
   right: 8px;
   top: calc(var(--inset-top, 0px) + 8px);
   left: 8px;
