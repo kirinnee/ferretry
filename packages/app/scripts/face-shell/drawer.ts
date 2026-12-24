@@ -6,6 +6,7 @@
  * second wall; the drawer is written to hold without it, and is tested without it.
  */
 import { FACE_LIMITS } from './protocol.ts';
+import { pixelsOf } from './picture.ts';
 import { beforeLayout, weigh } from './weight.ts';
 import { attributeValue, cssAllowed, elementAllowed, REFERENCES } from './list.ts';
 
@@ -65,7 +66,7 @@ const cleanRules = (owner: RuleOwner): void => {
   }
 };
 
-const copy = (source: Element, depth: number, budget: { left: number }): Element | null => {
+const copy = (source: Element, depth: number, budget: { left: number; pixels: number }): Element | null => {
   const svg = source.namespaceURI === SVG;
   if (!svg && source.namespaceURI !== HTML) return null;
   const name = source.localName;
@@ -82,7 +83,14 @@ const copy = (source: Element, depth: number, budget: { left: number }): Element
       continue;
     }
     const value = attributeValue(svg, name, attribute.name, attribute.value);
-    if (value !== null) made.setAttribute(attribute.name, value);
+    if (value === null) continue;
+    if (attribute.name === 'src') {
+      const pixels = pixelsOf(value);
+      if (pixels === null) continue;
+      budget.pixels -= pixels;
+      if (budget.pixels < 0) throw new DrawingRefused(`pictures of more than ${FACE_LIMITS.pixels} pixels together`);
+    }
+    made.setAttribute(attribute.name, value);
   }
   // A button of a face is a thing to tap and never the button of a form.
   if (name === 'button') made.setAttribute('type', 'button');
@@ -90,7 +98,7 @@ const copy = (source: Element, depth: number, budget: { left: number }): Element
   return made;
 };
 
-const copyChildren = (source: Node, into: Node, depth: number, budget: { left: number }): void => {
+const copyChildren = (source: Node, into: Node, depth: number, budget: { left: number; pixels: number }): void => {
   for (const child of Array.from(source.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) into.appendChild(document.createTextNode(child.nodeValue ?? ''));
     else if (child.nodeType === Node.ELEMENT_NODE) {
@@ -161,7 +169,10 @@ export const createDrawer = (root: HTMLElement): Drawer => {
   };
   const show = (html: string, css: string): void => {
     const next = document.createElement('div');
-    copyChildren(parser.parseFromString(html, 'text/html').body, next, 0, { left: FACE_LIMITS.elements });
+    copyChildren(parser.parseFromString(html, 'text/html').body, next, 0, {
+      left: FACE_LIMITS.elements,
+      pixels: FACE_LIMITS.pixels,
+    });
     checkReferences(next);
     const sheet = cut(css);
     const why = beforeLayout(next, sheet);
@@ -184,7 +195,7 @@ export const createDrawer = (root: HTMLElement): Drawer => {
         // Nothing was painted yet: this runs before the browser's next picture.
         show(last.html, last.css);
         throw new DrawingRefused(
-          `the drawing is too heavy: ${Math.round(weight)} of ${FACE_LIMITS.weight} points. Large areas with gradients, opacity, shadows, filters or masks cost the most`,
+          `the drawing is too heavy: more than ${FACE_LIMITS.weight} points. Large areas with gradients, opacity, shadows, filters or masks cost the most`,
         );
       }
       last = { css, html };

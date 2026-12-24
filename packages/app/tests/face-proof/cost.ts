@@ -6,6 +6,7 @@
  *   bun cost.ts <chrome|firefox|safari> --free   without it: the numbers `weight.ts` is made of
  */
 import { readFile } from 'node:fs/promises';
+import { deflateSync } from 'node:zlib';
 import type { BunPlugin } from 'bun';
 import { buildFaceFrame } from '../../scripts/build-face-shell.ts';
 import { startChrome, startFirefox, startSafari } from './drivers.ts';
@@ -15,6 +16,29 @@ const layers = (n: number, inner = 'x'): string => `<div class="a">${inner}</div
 const css =
   (rule: string): ((n: number) => [string, string]) =>
   n => [layers(n), `.a{${FULL}${rule}}`];
+
+/** A black picture of many pixels in few bytes. */
+const blankPicture = (side: number): string => {
+  const chunk = (name: string, data: Uint8Array): Buffer => {
+    const body = Buffer.concat([Buffer.from(name), data]);
+    const ends = Buffer.alloc(8);
+    ends.writeUInt32BE(data.length, 0);
+    ends.writeUInt32BE(Bun.hash.crc32(body), 4);
+    return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  // One bit for each pixel, shades of grey.
+  head[8] = 1;
+  const rows = Buffer.alloc((Math.ceil(side / 8) + 1) * side);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('IDAT', deflateSync(rows, { level: 9 })),
+    chunk('IEND', new Uint8Array()),
+  ]).toString('base64');
+};
 
 /** Every one covers the whole window, the worst a face can do with it. */
 const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
@@ -122,6 +146,65 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
     layers(n),
     '.a{position:absolute;width:1px;height:1px;background:conic-gradient(red,blue);animation:k 1s 1s infinite}@keyframes k{50%{width:1280px;height:800px}}',
   ],
+  'a blur scaled by zoom': n => [
+    layers(n),
+    '.a{position:absolute;width:9px;height:9px;background:red;zoom:150;filter:blur(1px)}',
+  ],
+  'a shadow scaled up': n => [
+    layers(n),
+    '.a{position:absolute;width:9px;height:9px;transform:scale(99);box-shadow:0 0 9px red}',
+  ],
+  'letters with a shadow, scaled up': n => [
+    layers(n, 'WM'),
+    '.a{position:absolute;width:9px;height:9px;transform:scale(99);text-shadow:0 0 9px red}',
+  ],
+  'a gradient scaled up': n => [
+    layers(n),
+    '.a{position:absolute;width:9px;height:9px;transform:scale(999);background:conic-gradient(#f002,#00f2)}',
+  ],
+  'a blur in a scaled drawing': n => [
+    `<svg style="${FULL}" viewBox="0 0 9 6">${'<g class="a"><circle cx="4" cy="3" r="2" fill="#8882"/></g>'.repeat(n)}</svg>`,
+    '.a{filter:blur(1px)}',
+  ],
+  'a blur scaled in a box without a size': n => [
+    layers(n, '<p></p>'),
+    '.a{position:absolute;width:0;height:0;transform:scale(150);filter:blur(1px)}p{width:9px;height:9px;background:red}',
+  ],
+  'dotted borders': css('border:1px dotted red;border-radius:40px'),
+  'tiles of one pixel': css('background:conic-gradient(#f002,#00f2) 0 0/1px 1px'),
+  'stripes thinner than a pixel': css('background:repeating-radial-gradient(#f002 0,#00f2 .01px,#0f02 .02px)'),
+  'many colours in one gradient': n => [
+    '<div class="a"></div>',
+    `.a{${FULL}background:conic-gradient(${Array(Math.min(n * 4, 15_000))
+      .fill('red,blue')
+      .join(',')})}`,
+  ],
+  'wavy lines under words': n => [
+    `<p>${'<span>words </span>'.repeat(n)}</p>`,
+    'span{text-decoration:underline wavy red}',
+  ],
+  'balanced words': n => [`<p class="a">${'many words '.repeat(n * 4)}</p>`, '.a{text-wrap:balance}'],
+  'pretty words': n => [`<p class="a">${'many words '.repeat(n * 4)}</p>`, '.a{text-wrap:pretty}'],
+  'floats of all sizes': n => [
+    Array.from(
+      { length: n },
+      (_, i) => `<div class="a" style="width:${1 + ((i * 37) % 300)}px;height:${1 + ((i * 53) % 90)}px"></div>`,
+    ).join(''),
+    '.a{float:left}.a:nth-child(3n){float:right}',
+  ],
+  'grids with many columns': n => [
+    layers(n),
+    '.a{display:grid;width:20000px;grid-template:repeat(200,1px)/repeat(auto-fill,1px)}',
+  ],
+  'wide cells': n => [`<table>${'<tr><td colspan="99" rowspan="99">x</td><td>y</td></tr>'.repeat(n / 2)}</table>`, ''],
+  'columns of words': n => [
+    `<div class="a">${'<p>many words stand here</p>'.repeat(n)}</div>`,
+    '.a{columns:20 9px;height:90px}',
+  ],
+  'a picture that unpacks': n => [
+    `<img src="data:image/png;base64,${blankPicture(Math.round(Math.sqrt(n * 60_000)))}">`,
+    '',
+  ],
   'costly selectors': n => [
     `<div>${layers(n, '<span>x</span>')}</div>`,
     Array.from(
@@ -168,10 +251,10 @@ const noBudget: BunPlugin = {
     build.onLoad({ filter: /face-shell\/protocol\.ts$/u }, async ({ path }) => {
       const before = await readFile(path, 'utf8');
       const after = before.replace(
-        /( {2}(?:weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|words): )[\d_]+/gu,
+        /( {2}(?:weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|words|pixels|tracks): )[\d_]+/gu,
         '$1Infinity',
       );
-      if (after.split('Infinity').length !== 9) throw new Error('the limits are spelled another way');
+      if (after.split('Infinity').length !== 11) throw new Error('the limits are spelled another way');
       return { contents: after, loader: 'ts' };
     });
   },
@@ -223,7 +306,7 @@ const attempt = async (html: string, css: string): Promise<Tried> => {
   const { events, last, endedAfter } = JSON.parse(await browser.read("window.proof.read('cost')"));
   await browser.read("window.proof.unmount('cost')");
   const ms = Math.round(Math.max(slowest, slowestPicture));
-  const why = String(last.refused?.why ?? '').replace(/^the drawing is too heavy: (\d+|Infinity) .*/u, '$1 points');
+  const why = String(last.refused?.why ?? '').replace(/^the drawing is too heavy: .*/u, 'too heavy');
   const said = events.refused > 0 ? `refused (${why}), ${ms}` : events.drawn > 0 ? `${ms}` : `${ms} NOT DRAWN`;
   return { ms, refused: events.refused > 0, said: said + (endedAfter === null ? '' : ' ended') };
 };

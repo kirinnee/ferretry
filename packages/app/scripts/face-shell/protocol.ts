@@ -14,6 +14,9 @@ export const FACE_LIMITS = {
   /** Elements times steps of animation that are looked at to weigh a drawing. */
   readings: 20_000,
   animations: 300,
+  /** Pixels of all built-in pictures together. */
+  pixels: 8_000_000,
+  tracks: 200,
   gridsInGrids: 5,
   flexInFlex: 20,
   rulesInRules: 3,
