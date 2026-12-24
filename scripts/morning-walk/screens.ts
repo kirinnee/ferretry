@@ -7814,25 +7814,28 @@ async function s70(rig: Rig, w: World): Promise<void> {
         }
       };
       await look('ordinary');
-      // the layout file: three places that list nothing + an empty nav
-      const layout = [
-        'id: walk-empty',
-        'nav:',
-        '  side: left',
-        '  style: rail',
-        '  items: []',
-        'panels:',
-        "  'home.needs': []",
-        "  'conversation.above-composer': []",
-        "  'ferret.toolbar': []",
-        'density: comfortable',
-        '',
-      ].join('\n');
-      mkdirSync(join(m.home, 'config', 'layouts'), { recursive: true });
-      writeFileSync(join(m.home, 'config', 'layouts', 'walk-empty.yaml'), layout, { mode: 0o600 });
-      const use = await rig.fy(m, ['layout', 'use', 'walk-empty']);
-      rig.log(`fy layout use walk-empty: exit ${String(use.code)} ${flat(use.out + use.err).slice(0, 240)}`);
-      api.seen(`fy layout use walk-empty: exit ${String(use.code)} ${flat(use.out + use.err).slice(0, 240)}`);
+      // the layout file, the way the daemon reads it (config/layout.yaml: a selection and its overrides): three places that list
+      // nothing + an empty nav
+      const file = join(m.home, 'config', 'layout.yaml');
+      const before = existsSync(file) ? readFileSync(file, 'utf8') : null;
+      writeFileSync(
+        file,
+        [
+          'layout: default',
+          'theme: default',
+          'overrides:',
+          '  nav:',
+          '    items: []',
+          '  panels:',
+          '    home.needs: []',
+          '    conversation.above-composer: []',
+          '    ferret.toolbar: []',
+          '',
+        ].join('\n'),
+      );
+      api.seen(`wrote ${file}: nav items [], home.needs [], conversation.above-composer [], ferret.toolbar []`);
+      const shown = await rig.fy(m, ['layout', 'show']);
+      api.seen(`fy layout show: exit ${String(shown.code)} ${flat(shown.out + shown.err).slice(0, 420)}`);
       await sleep(4000);
       await look('empty');
       for (const p of [w.phone, w.desk]) {
@@ -7853,7 +7856,8 @@ async function s70(rig: Rig, w: World): Promise<void> {
         await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
         api.picture(f);
       }
-      await rig.fy(m, ['layout', 'use', 'default']);
+      if (before === null) rmSync(file, { force: true });
+      else writeFileSync(file, before);
     },
   );
 }
