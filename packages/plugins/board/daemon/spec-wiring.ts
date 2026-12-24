@@ -119,6 +119,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     }
     try {
       await tell(lead, line, sendIdOf(event));
+      await tell(String(event.task.assignee ?? "other-lead"), line, `${sendIdOf(event)}-b`);
     } catch (error) {
       // The same send id with other words (another lead, the dispatch switch turned between the first try and a replay) is refused by Asks for
       // good, and it means the line is ALREADY stored: that is told, not "try again" (which would hold every answer of the owner's behind it).
