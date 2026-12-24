@@ -35,7 +35,7 @@ export interface DetectorEngineParts {
  * THE NATIVE ENGINE'S VOICE DETECTOR on a speech thread of its own (Silero, loaded alone: the worker's `vad` load, the one
  * Google's engine already uses). On the native engine Parakeet decodes on the speech thread, and a pause check that landed behind
  * an interim decode waited for it (about half a second on the real bench: `pauseLagMs`); here the check runs BESIDE the decodes.
- * It is the keyword spotter's shape (`keyword-engine.ts`): a thread of its own, loaded in the background at the first use, ended with the speech
+ * It is a thread of its own, loaded in the background at the first use, ended with the speech
  * engine (which calls {@link unload}), with its native handles let go first.
  *
  * NEVER WORSE THAN TODAY, and it never throws at a stream: a thread that will not start or load, a call it refuses or never answers, or a host that

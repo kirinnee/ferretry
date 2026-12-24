@@ -96,8 +96,6 @@ export async function rig(
     /** Which engine decodes: `native` keeps interim words the whole turn (default WebAssembly: 5 s). */
     runtime?: 'native' | 'wasm';
     reply?: StreamParts['reply'];
-    /** The keyword spotter of a playing reply. */
-    spotter?: StreamParts['spotter'];
     decode?: () => Promise<void>;
     /** The switch "Send short words too" and what the ferret is doing (default: none, so every turn is sent). */
     shortWords?: StreamParts['shortWords'];
@@ -160,7 +158,6 @@ export async function rig(
       ),
     },
     ...(options.reply === undefined ? {} : { reply: options.reply }),
-    ...(options.spotter === undefined ? {} : { spotter: options.spotter }),
     ...('speaker' in options && options.speaker !== undefined ? { speaker: options.speaker } : {}),
     ...(options.prints === undefined ? {} : { prints: options.prints }),
     ...(options.shortWords === undefined ? {} : { shortWords: options.shortWords }),

@@ -11,7 +11,6 @@ import {
   StreamStartSchema,
   TICK_MS,
   TURN_MAX_MS,
-  UNIT_SAMPLES,
   UNIT_MS,
   type TurnOutcome,
   UnitAssembler,
@@ -29,7 +28,6 @@ import {
   SPEAKER_DROP_CODES,
 } from '../../../contract/index.ts';
 import { Announcer } from './announce.ts';
-import { type ReplyKeywords, openKeywords } from './keyword-spotter.ts';
 import { onClaimFrame } from './claim.ts';
 import { Deliverer, type TurnMarks } from './deliver.ts';
 import { decodeWithin } from './decode-within.ts';
@@ -83,10 +81,7 @@ export class VoiceStream implements SocketHandler {
     ended: () => this.endWith(STREAM_CLOSES.ended),
     samples: this.samples,
     cap: SAMPLES_CAP,
-    heard: (samples, captured) => this.keywords?.onUnit(samples, captured),
   });
-  /** Hears the uplink for a stop word while the reply plays; `undefined` until opened, and with none. */
-  private keywords: ReplyKeywords | undefined;
   private readonly cancels: (() => void)[] = [];
   private readonly nonces = new NonceLedger();
   private readonly rate = new UplinkRate();
@@ -358,19 +353,6 @@ export class VoiceStream implements SocketHandler {
     } catch (error) {
       this.refuse(codeOf(error));
     }
-    this.keywords = await openKeywords(this.parts.spotter, {
-      ...this.parts,
-      capture: this.capture,
-      replyOut: this.replyOut,
-      ended: () => this.ended,
-      phase: () => this.phase,
-      turn: () => this.turn,
-      began: () => (this.overReply ? this.turnBegan : undefined),
-      speakerLocked: () => this.speaker.locked,
-      vouches: (onsetUnit, endUnit) => this.speaker.spotted(this.spotSpan(onsetUnit, endUnit)),
-      speechEnd: () => this.samples.unitAt(Math.max(0, this.lastSpeechEnd + LEAD_IN - 1)),
-      keyword: (words, onsetUnit) => this.keyword(words, onsetUnit),
-    });
   }
 
   private async step(): Promise<void> {
@@ -534,8 +516,7 @@ export class VoiceStream implements SocketHandler {
     const heard = await stream.push(piece);
     this.speaker.heard(heard, stream.decoded);
     this.pushedTo = upTo;
-    if (this.phase === 'hearing' && heard !== undefined)
-      this.setWords(this.fixer.fix(this.keywords?.withKeyword(heard) ?? heard), false);
+    if (this.phase === 'hearing' && heard !== undefined) this.setWords(this.fixer.fix(heard), false);
   }
 
   /** This turn's stream, opened at the first audio (it may wait for another chat's turn to end: the engine holds one at a time). */
@@ -562,7 +543,6 @@ export class VoiceStream implements SocketHandler {
     const endedUnit = this.samples.unitAt(Math.max(0, this.lastSpeechEnd - 1));
     const speechEndMs = (endedUnit === undefined ? undefined : this.capture.at(endedUnit)) ?? this.parts.clock.nowMs();
     const turn = this.turn;
-    this.keywords?.turnEnded(turn, this.samples.unitAt(Math.max(0, cut - 1)));
     // What the stream has not heard yet (the audio up to the cut), then the end of the turn.
     const audio = this.samples.slice(this.pushedTo, cut);
     const heardLength = Math.max(this.pushedTo, cut) - this.turnStart;
@@ -587,7 +567,7 @@ export class VoiceStream implements SocketHandler {
     // Only the caller's words (another voice in the same turn is cut by its word times); noise written as punctuation is not words.
     const mine = this.speaker.mine(heard).trim();
     this.deliverer.sendNow.vouch(turn, this.speaker.vouchesStop()); // before `judge` clears the reading: only a vouched stop is sent as a send-now
-    const text = this.fixer.final(this.keywords?.withKeyword(mine, true) ?? mine, turn).slice(0, WORDS_MAX_CHARS);
+    const text = this.fixer.final(mine, turn).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Over the reply, "mm-hm", a bare "Stop." (the cut itself) and the reply's own words coming back are no message; once it is over, sent.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
@@ -609,10 +589,8 @@ export class VoiceStream implements SocketHandler {
       this.fixer.fix(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
     );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
-    const spot = this.keywords?.usedFor(turn); // a stop only the spotter heard must be vouched by the window that covers it
-    const callers =
-      drop === 'stop_word' && this.speaker.callersStop(spot && this.spotSpan(spot.onsetUnit, spot.endUnit)); // only the caller's stop (the lock vouches) drops held short words
-    if (drop === 'stop_word') this.deliverer.bareStopped(turn, callers && !this.replyOut.sameStop);
+    const callers = drop === 'stop_word' && this.speaker.callersStop(); // only the caller's stop (the lock vouches) drops held short words
+    if (drop === 'stop_word') this.deliverer.bareStopped(turn, callers);
     if (callers && this.held.short) this.expireShort(false);
     if (drop === 'echo') {
       // The reply's own words, or the person answering with them: kept for one press unless the lock heard only another voice.
@@ -797,10 +775,6 @@ export class VoiceStream implements SocketHandler {
     // A engine that cannot load or has no memory ends the stream: every turn would fail the same way.
     if (code === 'voice_no_memory' || code === 'voice_not_ready' || code === 'engine_failed')
       return void this.refuse(code);
-    // The discarded audio is over too. Not in `working`: the turn had ended at its cut (`finishTurn` told the spotter), and the sound
-    // after it is kept for a new sentence, so its end is not this turn's.
-    if (this.phase !== 'working')
-      this.keywords?.turnEnded(this.turn, this.samples.unitAt(Math.max(0, this.samples.length - 1)));
     this.dropStream();
     this.failures += 1;
     this.words = undefined;
@@ -820,26 +794,6 @@ export class VoiceStream implements SocketHandler {
   }
 
   // ─── downlink ──────────────────────────────────────────────────────────────────────────────────────────────────
-
-  /** Where a stop the spotter heard lies in the open turn's audio (ms from its onset); `null` when the turn's onset is not known. */
-  private spotSpan(onsetUnit: number, endUnit: number): { readonly startMs: number; readonly endMs: number } | null {
-    const [began, unitMs] = [this.turnBegan, (UNIT_SAMPLES / SECOND) * 1000];
-    return began === undefined ? null : { startMs: (onsetUnit - began) * unitMs, endMs: (endUnit - began) * unitMs };
-  }
-
-  /** The spotter heard a stop word: inside a turn it is that turn's words now; with none open it is a bare stop of its own. */
-  private keyword(words: string, onsetUnit: number): void {
-    const bare = this.phase === 'idle';
-    if (bare) {
-      this.turn += 1;
-      this.turnBegan = Math.floor(onsetUnit);
-      this.overReply = true;
-      this.deliverer.bareStopped(this.turn, true, false, this.speaker.vouchesStop(true)); // under a lock the spotter fires only for a vouched stop
-      this.settle({ turn: this.turn, outcome: 'dropped', code: 'stop_word' });
-    }
-    this.setWords(bare ? words : (this.keywords?.withKeyword(this.words?.text ?? '') ?? words), bare);
-    this.emit(() => undefined);
-  }
 
   private setWords(text: string, final: boolean, turn = this.turn): void {
     // Final and held words are already repaired; display exactly what is sent.
@@ -914,7 +868,6 @@ export class VoiceStream implements SocketHandler {
     logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });
     this.speaker.end();
     this.dropStream();
-    this.keywords?.close();
     for (const cancel of this.cancels.splice(0)) cancel();
     this.nonces.release();
     this.releaseFerret?.();

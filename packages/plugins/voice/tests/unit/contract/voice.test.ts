@@ -14,6 +14,11 @@ import { fakeVoice, voiceConformance } from '../../../contract/testing/index.ts'
 voiceConformance('fakeVoice', keys => fakeVoice({ keys }));
 
 describe('voice.yaml', () => {
+  test('a voice.yaml written while the keyword spotter existed (`keywordSpotter`, on or off) still loads: the key is retired, never refused', () => {
+    expect(VoiceConfigSchema.safeParse({ keywordSpotter: true }).success).toBe(true);
+    expect(VoiceConfigSchema.safeParse({ keywordSpotter: false }).success).toBe(true);
+  });
+
   test('an empty file means no post-processing, fix style, no conversation', () => {
     expect(VoiceConfigSchema.parse({}).postProcessing).toMatchObject({
       provider: 'off',
