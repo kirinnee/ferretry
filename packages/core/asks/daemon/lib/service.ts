@@ -901,7 +901,10 @@ export class AsksService {
             'invalid',
           );
         if (row.kind === 'agenda' || row.kind === 'topic')
-          throw new AskRefusedError(`${ref} is a ${row.kind}: finish it with fy topic put`, 'invalid');
+          throw new AskRefusedError(
+            `${ref} is a ${row.kind}: to finish it, rewrite it with fy agenda put ${ref} --file f, the item as type: got-it with what came out (done --result does not take it yet)`,
+            'invalid',
+          );
         if (row.state !== 'open' && row.state !== 'answered') return { statements: [] };
         // An update the owner already acknowledged is never opened again.
         if (row.kind === 'notice' && row.state !== 'open') return { statements: [] };
@@ -961,7 +964,7 @@ export class AsksService {
             ...insertTabs(row.id, words),
             // The answer the owner gave goes into the finishing row with the number of the row it answered: history reads it back exactly.
             ...insertVersion(row.id, row.version + 1, at, words, {
-              finished: { answered, answer: row.answer_json, on: lastRow },
+              finished: { answered, answer: row.answer_json, on: lastRow, answerAt: row.closed_at },
             }),
           ],
           changes: [mark(row.id)],
@@ -1799,11 +1802,18 @@ export class AsksService {
    */
   /** Every answer the owner gave this ask, as recorded when he gave it, oldest first (the item's own copy is cleared when it is finished or re-asked). */
   /** The answer a finishing row recorded for the row it finished, or undefined. */
-  async stampedAnswer(id: string, row: number, next: number | undefined): Promise<string | undefined> {
+  async stampedAnswer(
+    id: string,
+    row: number,
+    next: number | undefined,
+  ): Promise<{ readonly json: string; readonly at: string | undefined } | undefined> {
     if (next === undefined) return undefined;
     const found = await this.versionContent(id, next);
-    const mark = (found?.content as { finished?: { answer?: unknown; on?: unknown } } | undefined)?.finished;
-    return mark?.on === row && typeof mark.answer === 'string' ? mark.answer : undefined;
+    const mark = (found?.content as { finished?: { answer?: unknown; on?: unknown; answerAt?: unknown } } | undefined)
+      ?.finished;
+    return mark?.on === row && typeof mark.answer === 'string'
+      ? { json: mark.answer, at: typeof mark.answerAt === 'string' ? mark.answerAt : undefined }
+      : undefined;
   }
 
   async answerActs(id: string): Promise<readonly { readonly at: string; readonly json: string }[]> {
