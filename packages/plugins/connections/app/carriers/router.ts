@@ -518,8 +518,21 @@ export class CarrierRouter {
       id: 'connections',
       order: 0,
       dial: daemon => this.dial(daemon),
-      control: { paths: CONTROL_PATHS, dial: daemon => this.control(daemon) },
+      control: {
+        paths: CONTROL_PATHS,
+        dial: daemon => this.control(daemon),
+        shares: daemon => this.#onIntroducersOnly(daemon.daemon),
+      },
     };
+  }
+
+  /** Whether this page holds sessions to the machine and each of them travels its own address or a relay. */
+  #onIntroducersOnly(daemonId: string): boolean {
+    const live = [...(this.#entries.get(daemonId)?.live ?? [])];
+    return (
+      live.length > 0 &&
+      live.every(({ choice }) => choice.ok && (choice.method.kind === 'relay' || choice.method.kind === 'direct'))
+    );
   }
 
   /**
