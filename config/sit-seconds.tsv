@@ -54,3 +54,5 @@
 3.1	packages/plugins/runtimes/tests/sit/ferret-with-shell.sit.test.ts
 0.5	packages/plugins/runtimes/tests/sit/profile-instructions-builtin-agent.sit.test.ts
 0.5	packages/plugins/runtimes/tests/sit/shell-first-tmux-server.sit.test.ts
+# first-message-after-approval (from train D, 4644): no row until now. 13.5 s = its three cases on a test server (0.4 + 6.8 + 6.3 s, D final run d5a); the first GitHub round replaces it.
+13.5	packages/plugins/runtimes/tests/sit/first-message-after-approval.sit.test.ts
