@@ -66,8 +66,9 @@ describe('the hook', () => {
         stderr: 'pipe',
       });
       const out = new TextDecoder().decode(result.stdout);
-      expect(out).toContain('OURS pkill one');
-      expect(out).toContain('OURS killall two');
+      // the person's alias comes first and adds its own option; the function still runs our file by its absolute path
+      expect(out).toMatch(/OURS pkill (-f )?one/u);
+      expect(out).toMatch(/OURS killall (-q )?two/u);
     });
   }
 });

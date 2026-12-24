@@ -792,7 +792,15 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       ...hooks.contributions(LaunchParts).map(contribution => contribution.item),
       ...(late.ownKill === undefined ? [] : [late.ownKill]),
     ],
-    daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
+    // A host that holds no launch-guard fact (a test kernel, where Ferrets' `hostFacts` is not declared) has no daemon PATH to give: the
+    // pane's own, or the system's, is the base. The real daemon declares it, so this never answers `undefined` there.
+    daemonPath: () => {
+      try {
+        return kernel.hostFacts.launchGuard().searchPath;
+      } catch {
+        return undefined;
+      }
+    },
     launchFailed: (step, errorClass) => log.warn('a launch failed', { step, error: errorClass }),
     // The kind that HOLDS the login answers (`LoginKind.holds`): no kind trial, no caught throw. Each failure is a
     // fixed sentence; a Logins error is never quoted, because it can sit beside a credential.

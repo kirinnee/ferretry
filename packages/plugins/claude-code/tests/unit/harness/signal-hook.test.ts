@@ -8,6 +8,7 @@ import {
   CLAUDE_PERMISSION_MATCHER,
   CLAUDE_SIGNAL_HOOKS,
   claudeConversationCommand,
+  claudeOwnKillCommand,
   claudeSignalCommand,
   withSignalHooks,
 } from '../../../daemon/lib/harness/signal-hook.ts';
@@ -45,13 +46,15 @@ describe('the Claude report hooks in the fixed layer', () => {
       // The print hook comes first, then the report: the text a ferret reads is unchanged.
       should(commands('PreCompact')).have.length(2);
       should(commands('PreCompact')[1]).equal(claudeSignalCommand('compaction-start'));
-      // SessionStart: the print hook, the compact report, and the conversation report of EVERY source (no matcher).
-      should(commands('SessionStart')).have.length(3);
+      // SessionStart: the print hook, the compact report, the conversation report of EVERY source (no matcher), and last Ferretry's own pkill and killall.
+      should(commands('SessionStart')).have.length(4);
       should(commands('SessionStart')[1]).equal(claudeSignalCommand('compaction-done'));
       should(commands('SessionStart')[2]).equal(claudeConversationCommand());
+      should(commands('SessionStart')[3]).equal(claudeOwnKillCommand());
       should((overlay.hooks.SessionStart as ReadonlyArray<{ matcher?: string }>).map(group => group.matcher)).eql([
         'compact',
         'compact',
+        undefined,
         undefined,
       ]);
       should(commands('UserPromptSubmit')).eql([claudeConversationCommand()]);
