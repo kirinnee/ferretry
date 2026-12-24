@@ -71,6 +71,8 @@ const AgendaOpenReadSchema = z.object({
     links: z.looseObject({ tasks: z.array(z.string()).default([]) }).default({ tasks: [] }),
   }),
   action: AgendaActionSchema,
+  /** The item page, kept whole and read loosely by `itemPageOf` (a row hides what the item leaves out); absent on an agenda that has none. */
+  page: z.unknown().optional(),
 });
 export type AgendaOpenRead = z.infer<typeof AgendaOpenReadSchema>;
 

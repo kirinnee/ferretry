@@ -43,6 +43,8 @@ export interface AskNeedProps {
   readonly onAsk?: (() => void) | undefined;
   /** "Close it without an answer?", asked once, in the page, after Not needed. */
   readonly closing?: { readonly close: () => void; readonly keep: () => void } | undefined;
+  /** The "What I need from you" heading and its Ask: false where the item page draws that heading itself (it is said once). */
+  readonly titled?: boolean;
   /** One line under the options: what to type first, that it was sent, or the machine's refusal. */
   readonly note?: ReactNode;
 }
@@ -58,29 +60,32 @@ export function AskNeed({
   onAsk,
   closing,
   note,
+  titled = true,
 }: AskNeedProps) {
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
   const listed =
     choices.length > 3 || choices.some(choice => choice.detail !== undefined || choice.label.length > SHORT);
   return (
-    <section aria-label="What I need from you" className="fy-ask-need" data-ask-answer="">
-      <div className="fy-ask-part__head">
-        <h2 className="fy-ask-part__label fy-ask-need__label">What I need from you</h2>
-        {onAsk === undefined ? null : (
-          <Button
-            aria-label="Ask about: What I need from you"
-            className="fy-ask-part__ask"
-            data-ask-about="need"
-            icon={<MessageCircleQuestion aria-hidden="true" size={15} />}
-            onClick={onAsk}
-            size="sm"
-            type="button"
-            variant="quiet"
-          >
-            Ask
-          </Button>
-        )}
-      </div>
+    <section aria-label={titled ? 'What I need from you' : 'Answers'} className="fy-ask-need" data-ask-answer="">
+      {titled ? (
+        <div className="fy-ask-part__head">
+          <h2 className="fy-ask-part__label fy-ask-need__label">What I need from you</h2>
+          {onAsk === undefined ? null : (
+            <Button
+              aria-label="Ask about: What I need from you"
+              className="fy-ask-part__ask"
+              data-ask-about="need"
+              icon={<MessageCircleQuestion aria-hidden="true" size={15} />}
+              onClick={onAsk}
+              size="sm"
+              type="button"
+              variant="quiet"
+            >
+              Ask
+            </Button>
+          )}
+        </div>
+      ) : null}
       {children}
       {owned}
       {choices.length === 0 ? null : (

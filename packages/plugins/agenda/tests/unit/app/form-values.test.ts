@@ -49,6 +49,14 @@ describe('what is kept', () => {
     expect(restoreDraft(FIELDS, readKept(keepForm(FIELDS, draft)))).toEqual({ draft, changed: false });
     expect(readKept('not json')).toBeUndefined();
     expect(readKept('')).toBeUndefined();
+    // Good JSON that is not a kept form is nothing either.
+    for (const other of [
+      'null',
+      '{"shapes":"a","draft":{}}',
+      '{"shapes":[1],"draft":{}}',
+      '{"shapes":["a"],"draft":["b"]}',
+    ])
+      expect(readKept(other)).toBeUndefined();
     expect(restoreDraft(FIELDS, undefined)).toEqual({ draft: {}, changed: false });
   });
 
