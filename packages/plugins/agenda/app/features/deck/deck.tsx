@@ -30,8 +30,8 @@ import { useSortPreferences } from '../../lib/sort-preferences.ts';
 import { deckActions, stamp as stampOf } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
-import { NOT_SURE, WITH_YOUR_FERRET } from '../../lib/answer-words.ts';
 import { plainTitle } from '../../lib/ask-view.ts';
+import { NOT_SURE, sentLine } from '../../lib/answer-words.ts';
 import { CHANGED, type DeckSide, ONLY_SKIP, swipeHint } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
@@ -196,12 +196,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       facts: setFact,
       laterAt: (seen, at) => laterPick.current(seen, at),
       onSending: id => !freshNow.current && take(id, 'answer'),
-      onSent: (id, label) => {
+      onSent: (id, sent) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
         pass(id, true);
         setUnsure(null);
         setNotice(null);
-        setBar({ kind: 'sent', text: label === undefined ? WITH_YOUR_FERRET : `${WITH_YOUR_FERRET}: ${label}` });
+        setBar({ kind: 'sent', text: sentLine(sent) });
         free();
       },
       onRefused: id => {

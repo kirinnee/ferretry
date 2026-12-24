@@ -58,7 +58,8 @@ const seamOf = () => {
       events.push('sending');
       return true;
     },
-    onSent: (_id, label) => void events.push(`sent:${label ?? ''}`),
+    onSent: (_id, sent) =>
+      void events.push(`sent:${sent === undefined ? '' : sent.sent === 'choice' ? sent.label : sent.sent}`),
     onRefused: () => void events.push('refused'),
     onUnknown: () => void events.push('unknown'),
   };
