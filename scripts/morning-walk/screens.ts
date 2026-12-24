@@ -10797,6 +10797,15 @@ async function s104(rig: Rig, w: World): Promise<void> {
           if (now !== last) row(`${key}-t+${String(Math.round((Date.now() - t0) / 1000))}s`, now);
           last = now;
         }
+        // what the daemon itself reads of the standing question (brent: the prompt route, the transcript provenance, and whether the Warden thinks the net is down)
+        const pr = await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`);
+        row(`${key}-prompt-route`, `${String(pr.status)} ${flat(pr.text).slice(0, 900)}`);
+        const ws = flat((await rig.api(m, 'GET', '/v1/warden/status')).text);
+        const k2 = ws.search(/online|outage|offline|reachab/iu);
+        row(
+          `${key}-warden-online`,
+          k2 < 0 ? '(no online/outage word in warden status)' : ws.slice(Math.max(0, k2 - 100), k2 + 300),
+        );
         // what the real program drew in its own pane, and what the made-up model and the stand-in logged
         for (const sock of spawnSync(
           'find',
