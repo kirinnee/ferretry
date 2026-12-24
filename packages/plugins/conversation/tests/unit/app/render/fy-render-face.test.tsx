@@ -11,10 +11,9 @@ import { MADE_UP_COUNTS, madeUpWorld } from '@ferretry/app';
 import { ensureDom, render as mountTree, run } from '@ferretry/app/testing';
 
 ensureDom();
-import { FyRenderFace, type FyRenderFaceActions } from '../../../../app/render/fy-render-face.tsx';
-import { facePreviewPage } from '../../../../app/render/fy-render-face-page.ts';
+import { FyRenderFace, type FyRenderFaceActions, previewWorld } from '../../../../app/render/fy-render-face.tsx';
 import type { FyRenderHtmlPaint } from '../../../../app/render/fy-render-html-frame.tsx';
-import { type FaceFerret, faceWorldProblem, readFaceFile } from '../../../../contract/index.ts';
+import { faceWorldProblem } from '../../../../contract/index.ts';
 
 const PAINT: FyRenderHtmlPaint = { scheme: 'light', tokens: {} };
 const mounted: ReactTestRenderer[] = [];
@@ -39,16 +38,14 @@ face(() => '<button data-tap="use">Use this look</button>')
 interface Calls {
   readonly used: string[];
   readonly undone: number[];
-  readonly told: string[];
 }
 
-const actions = (calls: Calls, withTell = true): FyRenderFaceActions => ({
+const actions = (calls: Calls): FyRenderFaceActions => ({
   use: file => void calls.used.push(file),
   undo: () => void calls.undone.push(1),
-  ...(withTell ? { tell: (words: string) => void calls.told.push(words) } : {}),
 });
 
-const calls = (): Calls => ({ used: [], undone: [], told: [] });
+const calls = (): Calls => ({ used: [], undone: [] });
 
 const element = (source: string, withActions: FyRenderFaceActions | undefined): ReactElement => (
   <FyRenderFace actions={withActions} alt="A garden" paint={PAINT} source={source} />
@@ -93,18 +90,12 @@ describe('using a face', () => {
     should(only(tree, 'Use this look')).be.ok();
   });
 
-  test('a "Use this look" painted inside the face is not ours: the face is in a frame and holds nothing that calls use', () => {
+  test('a "Use this look" painted inside the face is not ours: the face is in a frame, so our tree holds exactly one such button', () => {
     const seen = calls();
     const tree = mount(element(GOOD, actions(seen)));
-    // The face's own button is inside the page text the frame receives; in OUR tree there is exactly one such button.
+    // The face's own button lives in the frame's page, never in this document: in OUR tree there is exactly one.
     should(named(tree, 'Use this look').length).equal(1);
     should(seen.used).eql([]);
-    const frames = tree.root.findAllByType('iframe');
-    should(frames.length).equal(1);
-    const callable = Object.entries((frames[0] as ReactTestInstance).props).filter(
-      ([, value]) => typeof value === 'function',
-    );
-    should(callable.map(([name]) => name)).eql([]);
   });
 
   test('with no use given the button cannot be pressed, so it never claims a look is in use', () => {
@@ -124,33 +115,18 @@ describe('a file that is not a face', () => {
     should(only(tree, 'Use this look').props.disabled).equal(true);
   });
 
-  test('Tell the ferret hands the words to the message box and sends nothing', () => {
-    const seen = calls();
-    const tree = mount(element(BAD, actions(seen)));
-    press(only(tree, 'Tell the ferret'));
-    should(seen.told.length).equal(1);
-    should(seen.told[0]).containEql('a face file starts with this line');
-    should(seen.used).eql([]);
-  });
-
-  test('has no Tell the ferret when the app gave no message box', () => {
-    const tree = mount(element(BAD, actions(calls(), false)));
+  test('has no Tell the ferret button: the line is plain text a person can select', () => {
+    const tree = mount(element(BAD, actions(calls())));
     should(named(tree, 'Tell the ferret').length).equal(0);
   });
 });
 
 describe('the preview', () => {
-  test('is a frame with a title that says the ferrets are made up, and two sizes to choose', () => {
+  test('has two sizes to choose, each a press, and the one in use says so', () => {
     const tree = mount(element(GOOD, actions(calls())));
-    const frame = tree.root.findByType('iframe');
-    should(String(frame.props.title)).containEql('made-up ferrets');
     should(named(tree, 'Phone').length).equal(1);
     should(named(tree, 'Laptop').length).equal(1);
     should(tree.root.findAllByType('button').every(button => button.props.type === 'button')).equal(true);
-  });
-
-  test('both sizes are a press, and the one in use says so', () => {
-    const tree = mount(element(GOOD, actions(calls())));
     press(only(tree, 'Phone'));
     should(only(tree, 'Phone').props['aria-pressed']).equal(true);
     press(only(tree, 'Laptop'));
@@ -158,48 +134,25 @@ describe('the preview', () => {
   });
 });
 
-describe('the page that plays a face', () => {
-  const read = readFaceFile(GOOD);
-  if (!read.ok) throw new Error('fixture is not a face');
-  const worlds = [0, 4, 8].map(seconds => madeUpWorld(12, seconds));
+describe('the world a preview plays', () => {
+  const madeUp = new Set(
+    MADE_UP_COUNTS.flatMap(count =>
+      [0, 4, 8].flatMap(seconds => madeUpWorld(count, seconds).ferrets.map(ferret => ferret.name)),
+    ),
+  );
 
-  test('holds the made-up ferrets and nothing else of anybody', () => {
-    const page = facePreviewPage(read, worlds, 'laptop');
-    const embedded = /var WORLDS = ([^\n]*);\n/u.exec(page)?.[1];
-    should(embedded).be.ok();
-    const parsed = JSON.parse(embedded as string) as { ferrets: { name: string }[] }[];
-    const madeUp = new Set(
-      MADE_UP_COUNTS.flatMap(count =>
-        [0, 4, 8].flatMap(seconds => madeUpWorld(count, seconds).ferrets.map(ferret => ferret.name)),
-      ),
-    );
-    for (const world of parsed) {
-      should(faceWorldProblem(world)).equal(undefined);
-      for (const ferret of world.ferrets) should(madeUp.has(ferret.name)).equal(true);
-    }
+  test('holds made-up ferrets and nothing else of anybody, at both sizes', () => {
+    for (const view of ['phone', 'laptop'] as const)
+      for (const seconds of [0, 4, 8, 60]) {
+        const world = previewWorld(view, seconds, false, false);
+        should(faceWorldProblem(world)).equal(undefined);
+        for (const ferret of world.ferrets) should(madeUp.has(ferret.name)).equal(true);
+      }
   });
 
-  test("keeps the face's code in a script of its own and its CSS in a style of its own", () => {
-    const page = facePreviewPage(read, worlds, 'phone');
-    should(page).containEql(`<script>${read.code}</script>`);
-    should(page).containEql(`<style>${read.css}</style>`);
-    should(page).containEql('Here the real chat opens.');
-  });
-
-  test('cannot be ended early by a name with a tag in it', () => {
-    const first = madeUpWorld(3, 0);
-    const hostile = [
-      { ...first, ferrets: [{ ...(first.ferrets[0] as FaceFerret), name: '</script><script>alert(1)</script>' }] },
-    ];
-    const page = facePreviewPage(read, hostile, 'laptop');
-    should(page).not.containEql('</script><script>alert(1)');
-    should(page).containEql('\\u003c/script>');
-  });
-
-  test("says nothing of ours inside the face: no Use this look but the face's own", () => {
-    const plain = readFaceFile(GOOD.replace('Use this look', 'x'));
-    if (!plain.ok) throw new Error('fixture is not a face');
-    const page = facePreviewPage(plain, worlds, 'laptop');
-    should(page).not.containEql('Use this look');
+  test('opens a made-up ferret only, and only one that is in the list', () => {
+    const world = previewWorld('laptop', 0, true, true, 3);
+    should(world.ferrets.some(ferret => ferret.id === 3)).equal(true);
+    should(faceWorldProblem(world)).equal(undefined);
   });
 });
