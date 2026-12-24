@@ -1026,7 +1026,7 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
 });
 
 describe('the Warden save bar, when a change waits for the owner', () => {
-  const WAITS = 'Saved for your approval.';
+  const WAITS = 'Saved for your approval, not applied.';
   const LINE = 'A change to these settings waits for your yes. Until then the previous settings stay in effect.';
   const NOW = 'Saved — in effect now.';
   const LOOSEN = 'Turns on: the Warden may stop background jobs by itself.';
@@ -1324,6 +1324,9 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     run(() => renderer.unmount());
   });
 
+  const capInput = (renderer: ReactTestRenderer, label: string) =>
+    renderer.root.find(node => node.type === 'label' && node.children[0] === label).find(node => node.type === 'input');
+
   const save = async (renderer: ReactTestRenderer): Promise<void> => {
     await runAsync(async () => {
       button(renderer, 'Save Warden settings').props.onClick();
@@ -1594,7 +1597,7 @@ describe('the Warden save bar, when a change waits for the owner', () => {
   it('should not carry an old value back: an approved cap is shown and is not in the next PATCH', async () => {
     // Arrange — the owner is typing; meanwhile the held change (a cap 2 -> 3) is allowed
     const harness = configChangeHarness('a');
-    const base = wardenConfig({ layers: { jev: false, llm: true } });
+    const base = wardenConfig({ layers: { jev: true, llm: true } });
     let fresh = base;
     const patches: WardenConfigPatch[] = [];
     const renderer = render(
@@ -1613,18 +1616,21 @@ describe('the Warden save bar, when a change waits for the owner', () => {
       />,
     );
     await settle();
-    turnOff(renderer);
+    // The draft changes a SIBLING cap of the same section
+    run(() => capInput(renderer, 'Jev cap ($/day)').props.onChange({ target: { value: '0.75' } }));
     fresh = { ...base, caps: { ...base.caps, investigationUsdPerDay: 3 } };
 
     // Act
     await harness.move(['warden']);
     await settle();
+    // The approved cap is in its INPUT before the next save, and the typed sibling is kept
+    expect(capInput(renderer, 'LLM cap ($/day)').props.value).toBe(3);
+    expect(capInput(renderer, 'Jev cap ($/day)').props.value).toBe(0.75);
     await save(renderer);
     await settle();
 
     // Assert — only what the person touched travels, and the approved cap is on screen
-    expect(patches).toEqual([{ enabled: false }]);
-    expect(json(renderer)).toContain('3');
+    expect(patches).toEqual([{ caps: { jevUsdPerDay: 0.75 } }]);
     run(() => renderer.unmount());
   });
 
@@ -1700,6 +1706,120 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     expect(json(renderer)).toContain(`Held for your approval: ${LOOSEN}`);
     run(() => renderer.root.findByProps({ 'aria-label': 'Warden on' }).props.onChange({ target: { checked: false } }));
     expect(json(renderer)).not.toContain(`Held for your approval: ${LOOSEN}`);
+    run(() => renderer.unmount());
+  });
+
+  it('should keep a refresh that was queued while the person types (a typed change over fresh values)', async () => {
+    // Arrange — an event starts a read that will bring a newer login list
+    const harness = configChangeHarness('a');
+    let release: ((value: WardenConfigView) => void) | undefined;
+    let reads = 0;
+    const fresh = view(wardenConfig({ layers: { jev: false, llm: true }, accounts: [{ agent: 'claude-auto-newer' }] }));
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        createClient={async () =>
+          client({
+            config: () => {
+              reads += 1;
+              if (reads === 1) return Promise.resolve(view(wardenConfig({ layers: { jev: false, llm: true } })));
+              return new Promise<WardenConfigView>(resolve => {
+                release = resolve;
+              });
+            },
+          })
+        }
+        deps={quiet({ useConfigChange: harness.useConfigChange })}
+      />,
+    );
+    await settle();
+    await harness.move(['warden']);
+
+    // Act — the refresh answer and the typed change land in the same batch
+    await runAsync(async () => {
+      release?.(fresh);
+      renderer.root.findByProps({ 'aria-label': 'Warden on' }).props.onChange({ target: { checked: false } });
+      await Promise.resolve();
+    });
+    await settle();
+
+    // Assert — the typed change AND the fresh values
+    expect(renderer.root.findByProps({ 'aria-label': 'Warden on' }).props.checked).toBe(false);
+    expect(json(renderer)).toContain('claude-auto-newer');
+    run(() => renderer.unmount());
+  });
+
+  it('should start no more reads once the page is gone and a Save settles', async () => {
+    // Arrange
+    let answer: ((value: WardenConfigView) => void) | undefined;
+    let reads = 0;
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        createClient={async () =>
+          client({
+            config: async () => {
+              reads += 1;
+              return view(wardenConfig({ layers: { jev: false, llm: true } }));
+            },
+            updateConfig: () =>
+              new Promise<WardenConfigView>(resolve => {
+                answer = resolve;
+              }),
+          })
+        }
+      />,
+    );
+    await settle();
+    turnOff(renderer);
+    await save(renderer);
+    const before = reads;
+
+    // Act — the page goes, then the Save answers
+    run(() => renderer.unmount());
+    await runAsync(async () => {
+      answer?.(view());
+      await Promise.resolve();
+    });
+    await settle();
+
+    // Assert
+    expect(reads).toBe(before);
+  });
+
+  it('should not run naming the stored key and a Save at the same time', async () => {
+    // Arrange — the key is being named (the answer is pending)
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        deps={quiet({ speedups: async () => speedups(true) })}
+        createClient={async () =>
+          client({
+            config: async () => ({ ...view(wardenConfig({ layers: { jev: true, llm: false } })), jevKey: 'not_named' }),
+            nameJevKey: () => new Promise(() => undefined),
+          })
+        }
+      />,
+    );
+    await settle();
+    await runAsync(async () => {
+      button(renderer, 'Use stored key').props.onClick();
+      await Promise.resolve();
+    });
+    turnOff(renderer);
+
+    // Assert — Save is off while the naming runs
+    expect(button(renderer, 'Save Warden settings').props.disabled).toBe(true);
+    run(() => renderer.unmount());
+  });
+
+  it('should end the held reasons with a link "Review" to Settings › Files', async () => {
+    // Arrange + Act
+    const renderer = await saveWith({ ...view(), held: [LOOSEN] }, quiet({ pending: async () => true }));
+
+    // Assert
+    expect(json(renderer)).toMatch(/Held for your approval: .*Review/);
+    expect(json(renderer)).toContain('/d/a/settings/kernel/files');
     run(() => renderer.unmount());
   });
 });

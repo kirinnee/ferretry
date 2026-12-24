@@ -69,6 +69,8 @@ export interface WardenConfigCardProps {
    * What happened to the last save, as a receipt: the daemon HELD it for the owner (its own answer's `held`). It says nothing
    * about the status now: a yes, a no or a newer edit elsewhere leaves it true.
    */
+  /** Discard: back to the settings as they are NOW (not as they were when this page last drew). */
+  readonly onDiscard?: () => void;
   readonly savedHeld?: boolean;
   /** The sentences the daemon named when it held the last save: a receipt, gone with the next edit or reread. */
   readonly heldSentences?: readonly string[];
@@ -83,7 +85,7 @@ export interface WardenConfigCardProps {
 }
 
 /** What the bar says once a save landed and the daemon left it waiting; the line on top carries the rest. */
-const WARDEN_SAVE_HELD_WORDS = 'Saved for your approval.';
+const WARDEN_SAVE_HELD_WORDS = 'Saved for your approval, not applied.';
 
 /** The line on top of the page while a change to these settings waits for the owner. */
 const WARDEN_CHANGE_WAITS_WORDS =
@@ -104,6 +106,7 @@ export function WardenConfigCard({
   saving = false,
   error = null,
   saved = false,
+  onDiscard,
   savedHeld = false,
   heldSentences = [],
   pending,
@@ -160,15 +163,27 @@ export function WardenConfigCard({
         saving={saving}
         saved={saved && error === null}
         error={error}
-        blocked={hasWardenFormErrors(errors)}
+        blocked={hasWardenFormErrors(errors) || namingKey}
         saveLabel="Save Warden settings"
         savedWords={savedHeld ? WARDEN_SAVE_HELD_WORDS : 'Saved — in effect now.'}
         onSave={() => onSave(patch)}
-        onDiscard={() => onChange(view.config)}
+        onDiscard={() => (onDiscard === undefined ? onChange(view.config) : onDiscard())}
       />
-      {heldSentences.map(sentence => (
+      {heldSentences.map((sentence, index) => (
         <p key={sentence} className="m-0 text-ui text-warn">
           {`Held for your approval: ${sentence}`}
+          {index === heldSentences.length - 1 && filesHref !== undefined ? (
+            <>
+              {' '}
+              <RouteLink
+                to={filesHref}
+                {...(onNavigate === undefined ? {} : { onNavigate })}
+                className="font-semibold text-accent"
+              >
+                Review
+              </RouteLink>
+            </>
+          ) : null}
         </p>
       ))}
       {view.warnings.map(warning => (
@@ -279,6 +294,7 @@ export function WardenConfigSurface({
   // One number per status read: only the newest STARTED read is applied.
   const statusRead = useRef(0);
   const saveRunning = useRef(false);
+  const namingRunning = useRef(false);
   const rereadAfterSave = useRef(false);
   // One number per settings read: a read started before a Save never lands over the Save's answer.
   const configRead = useRef(0);
@@ -308,6 +324,7 @@ export function WardenConfigSurface({
     statusRead.current += 1;
     saveRunning.current = false;
     rereadAfterSave.current = false;
+    namingRunning.current = false;
     setLoaded(null);
     setError(null);
     setSaved(false);
@@ -355,6 +372,7 @@ export function WardenConfigSurface({
       });
     return () => {
       current = false;
+      generation.current += 1;
     };
   }, [connection, createClient]);
 
@@ -415,6 +433,7 @@ export function WardenConfigSurface({
   const save = useCallback(
     async (state: Loaded, patch: WardenConfigPatch) => {
       const mine = generation.current;
+      if (namingRunning.current) return;
       saveRunning.current = true;
       let failed = false;
       configRead.current += 1;
@@ -456,6 +475,8 @@ export function WardenConfigSurface({
   // line into effect (the owner) or holds it for the owner and says so in `held`, which is shown, never hidden.
   const nameStoredKey = useCallback(async (state: Loaded) => {
     const mine = generation.current;
+    if (saveRunning.current) return;
+    namingRunning.current = true;
     setNaming(true);
     setError(null);
     try {
@@ -475,6 +496,7 @@ export function WardenConfigSurface({
     } catch (cause) {
       if (generation.current === mine) setError(reasonOf(cause));
     } finally {
+      namingRunning.current = false;
       if (generation.current === mine) setNaming(false);
     }
   }, []);
@@ -509,7 +531,11 @@ export function WardenConfigSurface({
       view={loaded.view}
       draft={loaded.draft}
       onChange={draft => {
-        setLoaded({ ...loaded, draft });
+        // On the CURRENT state: a refresh queued while somebody types keeps its fresh values; only this edit is laid on them.
+        const rendered = loaded.draft;
+        setLoaded(current =>
+          current === null ? current : { ...current, draft: draftOnFreshBase(rendered, draft, current.draft) },
+        );
         setSaved(false);
         setSavedHeld(false);
         setHeldWords([]);
@@ -520,6 +546,12 @@ export function WardenConfigSurface({
       speedupsHref={daemonSettingsHref(connection.daemonId, 'voice', 'speedups')}
       browserHref={daemonSettingsHref(connection.daemonId, 'browsers', 'browser')}
       {...(onNavigate === undefined ? {} : { onNavigate })}
+      onDiscard={() => {
+        setLoaded(current => (current === null ? current : { ...current, draft: current.view.config }));
+        setSaved(false);
+        setSavedHeld(false);
+        setHeldWords([]);
+      }}
       onUseStoredKey={() => void nameStoredKey(loaded)}
       namingKey={naming}
       saving={saving}
