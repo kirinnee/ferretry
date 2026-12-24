@@ -32,6 +32,7 @@ beforeAll(async () => {
     'config/runtimes/ra.yaml': 'login: la\nprofile: plain\n',
     'config/runtimes/rb.yaml': 'login: lb\nprofile: plain\n',
     'config/runtimes.yaml': 'defaultRuntime: ra\n',
+    ...signedInFiles(),
     'config/packs.yaml': `routing:\n  prompt: ${JSON.stringify(PROMPT)}\n`,
   });
 });
@@ -51,29 +52,41 @@ interface Row {
   refusal?: { code: string; message: string };
 }
 
+const signedInFiles = (): Record<string, string> => ({
+  // Claude's own sign-in file, as `store: ferretry` keeps it (made-up tokens, far-away expiry).
+  'state/logins/credentials/la/.credentials.json': JSON.stringify({
+    claudeAiOauth: { accessToken: 'test-access', refreshToken: 'test-refresh', expiresAt: 4_102_444_800_000 },
+  }),
+  // Codex's: an API key is a sign-in with nothing to refresh.
+  'state/logins/credentials/lb/auth.json': JSON.stringify({ OPENAI_API_KEY: 'sk-test' }),
+});
+
+const listed = async (): Promise<Row[]> => {
+  const ran = await daemon.fy('owner', ['recommend', '--json']);
+  return (ran.json as { available?: Row[] } | undefined)?.available ?? [];
+};
+
 describe('fy new --auto on a real daemon', () => {
-  it('PROBE: what recommend lists and what a bare auto start answers', async () => {
-    const recommended = await daemon.fy('owner', ['recommend', '--json']);
+  it('lists the model the prompt names as ready on the runtime that offers it', async () => {
+    const rows = await listed();
+    const named = rows.find(row => row.model === 'gpt-6.1-sol');
+    expect(JSON.stringify(rows.map(row => [row.model, row.runtime, row.ready, row.named, row.refusal?.code]))).toBe(
+      'probe',
+    );
+    expect(named?.ready).toBe(true);
+  });
+
+  it('starts on the model the prompt names (runtime rb), never on the default runtime (ra)', async () => {
     const started = await daemon.call(
       'POST',
       '/v1/ferrets',
-      { folder: daemon.home, prompt: 'x', mode: 'auto', auto: true },
+      { folder: daemon.home, prompt: 'x', mode: 'auto', auto: true, detach: true },
       { 'x-fy-request-id': crypto.randomUUID() },
     );
-    const json = recommended.json as { available?: Row[]; next?: string } | undefined;
-    const rows = new Map<string, unknown>();
-    for (const row of json?.available ?? [])
-      if (!rows.has(row.runtime))
-        rows.set(row.runtime, [row.model, row.ready, row.named, row.refusal?.code, row.refusal?.message]);
-    expect(
-      JSON.stringify({
-        code: recommended.code,
-        rows: [...rows],
-        count: json?.available?.length,
-        next: json?.next,
-        err: recommended.err.slice(0, 300),
-        started,
-      }),
-    ).toBe('probe');
+    expect(started.status, started.text).toBe(200);
+    const id = (JSON.parse(started.text) as { id: string }).id;
+    const ferret = await daemon.call('GET', `/v1/ferrets/${id}`);
+    expect(ferret.status, ferret.text).toBe(200);
+    expect((JSON.parse(ferret.text) as { runtime?: string }).runtime, ferret.text).toBe('rb');
   });
 });
