@@ -60,7 +60,9 @@ export default implementCli(manifest, {
           return 1;
         }
       };
-    const topics = sentence(() => new TopicsController(client as never, terminal, !ctx.env?.FY_SESSION_ID));
+    // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
+    const ferret = text(ctx.env?.FY_SESSION_ID);
+    const topics = sentence(() => new TopicsController(client as never, terminal, ferret === undefined, ferret));
     const requests = sentence(() => new RequestsController(client as never, terminal));
     // A removed verb still reads its options (an unknown one is named), then says what to run instead.
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
