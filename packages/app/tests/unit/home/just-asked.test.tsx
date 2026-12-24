@@ -66,17 +66,35 @@ describe('a ferret that just asked something', () => {
     expect(await readJustAsked(clientOf(), [], NOW)).toBe('no');
   });
 
-  test('reads the newest idle ferrets first, at most eight, and is not known when some were left out and none said yes', async () => {
-    const rows = Array.from({ length: 12 }, (_, i) => row(`f${i}`, 1_000 + i * 100));
+  test('reads the newest idle ferrets first, at most 24, and is not known when some were left out and none said yes', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => row(`f${i}`, 1_000 + i * 100));
     const c = clientOf(Object.fromEntries(rows.map(r => [r.id, { turnState: 'your-turn' }])));
     expect(await readJustAsked(c, [...rows].reverse(), NOW)).toBe('unknown');
-    expect(c.asked).toEqual(['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']);
+    expect(c.asked).toEqual(rows.slice(0, 24).map(r => r.id));
   });
 
-  test('is yes when one of the eight newest is stopped on a question, even if more were left out', async () => {
-    const rows = Array.from({ length: 12 }, (_, i) => row(`f${i}`, 1_000 + i * 100));
+  test('is no when up to 24 recent ferrets were all read and none waits', async () => {
+    const rows = Array.from({ length: 24 }, (_, i) => row(`f${i}`, 1_000 + i));
+    const c = clientOf(Object.fromEntries(rows.map(r => [r.id, { turnState: 'your-turn' }])));
+    expect(await readJustAsked(c, rows, NOW)).toBe('no');
+    expect(c.asked).toHaveLength(24);
+  });
+
+  test('reads eight at a time and stops after the batch that found a question, even if more were left out', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => row(`f${i}`, 1_000 + i * 100));
     const c = clientOf({ f2: { turnState: 'needs-input' } });
     expect(await readJustAsked(c, rows, NOW)).toBe('yes');
+    expect(c.asked).toHaveLength(8);
+    const later = clientOf({ f9: { turnState: 'needs-input' } });
+    expect(await readJustAsked(later, rows, NOW)).toBe('yes');
+    expect(later.asked).toHaveLength(16);
+  });
+
+  test('a failed read in one batch is not known, but a question in a later batch still says yes', async () => {
+    const rows = Array.from({ length: 12 }, (_, i) => row(`f${i}`, 1_000 + i * 100));
+    const c = clientOf({ f1: new Error('down'), f10: { turnState: 'needs-input' } });
+    expect(await readJustAsked(c, rows, NOW)).toBe('yes');
+    expect(await readJustAsked(clientOf({ f1: new Error('down') }), rows, NOW)).toBe('unknown');
   });
 
   test('is no when exactly eight were all read and none waits', async () => {
@@ -149,7 +167,8 @@ describe('the page hook', () => {
   test('says "no" at once, with no wait and no read, when no ferret has been idle for under 215 s', async () => {
     const c = clientOf();
     const p = await page(c, [row('a', 3_600_000), row('w', 1_000, 'working')]);
-    expect(p.said).toEqual(['no']);
+    expect(p.said[0]).toBe('no');
+    expect(new Set(p.said)).toEqual(new Set(['no']));
     await wait(5);
     expect(c.asked).toEqual([]);
     await p.view.unmount();
@@ -278,8 +297,10 @@ describe('the page hook', () => {
 
   test('uses the real clock and a five-second rhythm when none is given', async () => {
     const c = clientOf({ a: { turnState: 'your-turn' } });
+    const stateAt = new Date().toISOString();
     function Probe() {
-      useFerretJustAsked(c, [{ id: 'a', state: 'idle', stateAt: new Date().toISOString() }]);
+      // A new array at every draw (Device Sync does the same), with the same ferret: one read, however often it draws.
+      useFerretJustAsked(c, [{ id: 'a', state: 'idle', stateAt }]);
       return null;
     }
     const view = await mount(<Probe />);

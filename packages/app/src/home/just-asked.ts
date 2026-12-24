@@ -31,11 +31,18 @@ export const JUST_ASKED_WITHIN_MS = 215_000;
 /** How often the page asks again while it is open and visible: a line that stays after the question was answered is wrong. */
 export const JUST_ASKED_POLL_MS = 5_000;
 /**
- * The most prompts one read looks at (newest idle first). A machine with more ferrets than this all idle in the same 215 seconds is
- * not read in full, and a read that left some out and found no question says "not known", never "no".
+ * The most prompts one read looks at (newest idle first), read ONE BATCH at a time and not past the first question found. Dozens of
+ * ferrets going idle within 215 seconds is an ordinary moment on a busy computer, so the limit is generous; a machine with more
+ * than this all idle in the same window is still not read in full, and a read that left some out and found no question says "not
+ * known", never "no".
  */
-const MOST_LOOKED_AT = 8;
-/** How long the last settled answer is kept while the next read is out: a refresh of the list must not flip the text. */
+const MOST_LOOKED_AT = 24;
+/** How many prompts are read at once. */
+const BATCH = 8;
+/**
+ * How long the last settled answer is kept while the next read is out: a refresh of the list must not flip the text. Known cost: a
+ * kept "no" stands until the next read is back, so on a very slow line "All done" can stay up to this long after a new question.
+ */
 export const JUST_ASKED_KEEP_MS = 15_000;
 
 const PROMPT_ROUTE = 'GET /v1/ferrets/:ferretId/prompt';
@@ -88,18 +95,23 @@ export async function readJustAsked(
   const all = recentIdle(rows, now);
   const recent = all.slice(0, MOST_LOOKED_AT);
   let unknown = all.length > recent.length;
-  for (const row of recent) {
-    try {
-      const prompt = PromptSchema.safeParse(
-        await client.call(PROMPT_ROUTE, { params: { ferretId: row.id }, quiet: true }),
-      );
-      if (!prompt.success) unknown = true;
-      else if (prompt.data.turnState === 'needs-input') return 'yes';
-    } catch (failure) {
-      if (!refused(failure)) unknown = true;
-    }
+  for (let from = 0; from < recent.length; from += BATCH) {
+    const said = await Promise.all(recent.slice(from, from + BATCH).map(async row => await promptOf(client, row.id)));
+    if (said.includes('yes')) return 'yes';
+    if (said.includes('unknown')) unknown = true;
   }
   return unknown ? 'unknown' : 'no';
+}
+
+/** One ferret's stored prompt: `yes` parked on a question, `no` not, `unknown` unreadable or failed (a refusal is `no`). */
+async function promptOf(client: JustAskedClient, ferretId: string): Promise<JustAsked> {
+  try {
+    const prompt = PromptSchema.safeParse(await client.call(PROMPT_ROUTE, { params: { ferretId }, quiet: true }));
+    if (!prompt.success) return 'unknown';
+    return prompt.data.turnState === 'needs-input' ? 'yes' : 'no';
+  } catch (failure) {
+    return refused(failure) ? 'no' : 'unknown';
+  }
 }
 
 /**
