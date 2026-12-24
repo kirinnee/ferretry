@@ -237,7 +237,7 @@ describe('the words about running ferrets', () => {
     const none = runningCounts([
       { name: 'a', running: { running: 2, counted: 0, partlyRead: 0, notCounted: 2, ending: 0 } },
     ]);
-    expect(runningNowLine(now(2), 1, none)).toBe('2 ferrets running, both not counted yet. ~$2.00 so far.');
+    expect(runningNowLine(now(2), 1, none)).toBe('2 ferrets running, none counted yet. ~$2.00 so far.');
     // no cost route: the counts alone
     expect(runningNowLine(undefined, 0, all)).toBe('4 ferrets running: 1 in the numbers below, 2 not counted yet.');
   });

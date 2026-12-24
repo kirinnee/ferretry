@@ -243,7 +243,9 @@ export function runningNowLine(now: RunningNow | undefined, asked: number, count
         ? []
         : [
             every(counts.notCounted)
-              ? `${counts.running === 1 ? '' : counts.running === 2 ? 'both ' : 'all '}not counted yet`
+              ? counts.running === 1
+                ? 'not counted yet'
+                : 'none counted yet'
               : `${String(counts.notCounted)} not counted yet`,
           ]),
     ];

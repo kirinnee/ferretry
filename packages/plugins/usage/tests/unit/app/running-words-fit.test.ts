@@ -88,6 +88,8 @@ describe('usage#0 the running line fits in two lines in every state', () => {
     expect(line(counts(0, 1, 0, 0), 120_000)).toBe('1 ferret running, started before this period. ~$0.12 so far.');
     expect(line(counts(2, 0, 0, 0), 120_000)).toBe('2 ferrets running, both in the numbers below. ~$0.12 so far.');
     expect(line(counts(0, 0, 0, 1), null)).toBe('1 ferret running, not counted yet. Cost not known yet.');
+    // two or more with none counted: "none counted yet" (not "both" / "all not counted yet", which read crooked)
+    expect(line(counts(0, 0, 0, 3), null)).toBe('3 ferrets running, none counted yet. Cost not known yet.');
     expect(line(counts(40, 30, 10, 19), 1_234_560_000, true)).toBe(
       '99 ferrets running: 40 in the numbers, 59 not yet. At least ~$1,234.56 so far.',
     );
