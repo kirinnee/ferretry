@@ -54,6 +54,12 @@ export const TUNNEL_RECLAIM_CONTINUE_MS = 60_000;
 
 const ACTIVE_PREFIX = 'tunnel:active:';
 const DELETING_PREFIX = 'tunnel:deleting:';
+/**
+ * The name the 4.x Worker stored a tunnel waiting for deletion under. Version 4 and 5.0 share one live Worker, so a row written
+ * by the 4.x Worker must still be found and finished: it is READ and REMOVED under this name, never written. A later major
+ * release may drop it, when no `tunnel:retired:` name is left in the store (lead decision 2026-12-23: scripts/validate/no-compat.ts names this one literal, and goes with it).
+ */
+const FOUR_X_DELETING_PREFIX = 'tunnel:retired:';
 const INDEX_PREFIX = 'tunnel:index:';
 const ZONE_PREFIX = 'tunnel:zone:';
 const CHALLENGES_KEY = 'tunnel:challenges';
@@ -259,12 +265,16 @@ export class DurableTunnelStore implements TunnelStore {
   }
 
   saveDeleting(row: TunnelRow): Promise<void> {
-    return this.storage.put(`${DELETING_PREFIX}${row.label}`, row);
+    return this.storage.transaction(async transaction => {
+      await transaction.put(`${DELETING_PREFIX}${row.label}`, row);
+      await transaction.delete(`${FOUR_X_DELETING_PREFIX}${row.label}`);
+    });
   }
 
   forget(row: TunnelRow): Promise<void> {
     return this.storage.transaction(async transaction => {
       await transaction.delete(`${DELETING_PREFIX}${row.label}`);
+      await transaction.delete(`${FOUR_X_DELETING_PREFIX}${row.label}`);
       await transaction.delete(indexKey(row));
     });
   }
@@ -273,8 +283,18 @@ export class DurableTunnelStore implements TunnelStore {
     return this.page(ACTIVE_PREFIX, after, limit);
   }
 
-  deletingRows(after: string | null, limit: number): Promise<TunnelRowPage> {
-    return this.page(DELETING_PREFIX, after, limit);
+  /**
+   * Rows waiting for deletion: the current name first, then the 4.x name. The cursor is the last storage key read, so its prefix
+   * says which list it is in: a cursor under the old name continues the old list alone, anything else continues the current list, and
+   * a current list that ends short of `limit` is topped up from the old one. Nothing is skipped or repeated across pages.
+   */
+  async deletingRows(after: string | null, limit: number): Promise<TunnelRowPage> {
+    if (after?.startsWith(FOUR_X_DELETING_PREFIX)) return this.page(FOUR_X_DELETING_PREFIX, after, limit);
+    const current = await this.page(DELETING_PREFIX, after, limit);
+    const read = current.rows.length + current.damaged;
+    if (current.next !== null || read >= limit) return current;
+    const old = await this.page(FOUR_X_DELETING_PREFIX, null, limit - read);
+    return { rows: [...current.rows, ...old.rows], damaged: current.damaged + old.damaged, next: old.next };
   }
 
   async countOnAccount(accountId: string, limit: number): Promise<number> {

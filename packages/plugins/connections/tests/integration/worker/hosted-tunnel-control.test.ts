@@ -574,3 +574,72 @@ describe('the durable tunnel store', () => {
     should(heard).eql(['a line']);
   });
 });
+
+describe('the durable tunnel store reads the name the 4.x Worker used', () => {
+  const letter = (index: number) => String.fromCharCode(97 + index);
+  const label = (kind: 'n' | 'o', index: number) => `${kind.repeat(15)}${letter(index)}`;
+
+  async function seeded(current: number, old: number) {
+    const test = harness();
+    await test.provision(await newDaemonIdentity());
+    const [template] = test.rows();
+    if (template === undefined) throw new Error('expected a row');
+    test.storage.values.clear();
+    for (let index = 0; index < current; index += 1) {
+      test.storage.values.set(`tunnel:deleting:${label('n', index)}`, { ...template, label: label('n', index) });
+    }
+    for (let index = 0; index < old; index += 1) {
+      test.storage.values.set(`tunnel:retired:${label('o', index)}`, { ...template, label: label('o', index) });
+    }
+    return { test, template, store: new DurableTunnelStore(test.storage) };
+  }
+
+  it('should page both names without skipping or repeating a row, whatever the page size', async () => {
+    const { store } = await seeded(5, 7);
+    const expected = [
+      ...Array.from({ length: 5 }, (_, i) => label('n', i)),
+      ...Array.from({ length: 7 }, (_, i) => label('o', i)),
+    ];
+    for (const limit of [1, 3, 4, 5, 6, 12, 50]) {
+      const seen: string[] = [];
+      let after: string | null = null;
+      do {
+        const page = await store.deletingRows(after, limit);
+        seen.push(...page.rows.map(row => row.label));
+        after = page.next;
+      } while (after !== null);
+      should(seen.slice().sort()).eql(expected.slice().sort());
+    }
+  });
+
+  it('should finish a tunnel stored under the old name when the reclaim runs', async () => {
+    const test = harness();
+    const daemon = await newDaemonIdentity();
+    await test.provision(daemon);
+    const [row] = test.rows();
+    if (row === undefined) throw new Error('expected a row');
+    // What the 4.x Worker left behind: a tunnel waiting for deletion under the old name (its count index stays).
+    test.storage.values.delete(`tunnel:active:${daemon.daemonId}`);
+    test.storage.values.set(`tunnel:retired:${row.label}`, row);
+    should(test.cloudflare.liveTunnels()).not.be.empty();
+    test.state.clock += MINUTE;
+    await test.object.alarm();
+    should(test.cloudflare.liveTunnels()).be.empty();
+    should([...test.storage.values.keys()].filter(key => key.startsWith('tunnel:retired:'))).be.empty();
+    should([...test.storage.values.keys()].filter(key => key.startsWith('tunnel:index:'))).be.empty();
+  });
+
+  it('should write only the current name, and forget a row under whichever name it has', async () => {
+    const { test, template, store } = await seeded(0, 1);
+    const old = { ...template, label: label('o', 0) };
+    await store.saveDeleting(old);
+    should([...test.storage.values.keys()]).eql([`tunnel:deleting:${old.label}`]);
+    test.storage.values.set(`tunnel:retired:${old.label}`, old);
+    await store.forget(old);
+    should(
+      [...test.storage.values.keys()].filter(
+        key => key.startsWith('tunnel:deleting:') || key.startsWith('tunnel:retired:'),
+      ),
+    ).be.empty();
+  });
+});
