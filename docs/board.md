@@ -1299,9 +1299,14 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
   nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
   A lead approves only what the model gives the lead; a helper never approves.
-- **Once per topic**, when work first starts on it (a spec is written for its first task, or the task reaches `work` by any move,
-  discovery's and the automatic route included, whether or not that spec needs a yes), ONE agenda (`board.autonomy:<topic id>`) with
-  words that name no task, so a second task on the same unanswered topic finds the same agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`).
+- **Once per topic, and not before the second plan.** "Ask me every time" is the default and needs no question, so the first plan of a topic comes
+  to the owner as that one yes alone, and starting work asks nothing. After the owner's yes to a SECOND plan that needed him (another task
+  of the topic whose plan the owner already said yes to exists: a new version of the same task's plan is no second plan, and a finished or
+  archived task still counts), ONE agenda (`board.autonomy:<topic id>`) with words that name no task, so every later plan finds the same
+  agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`). It is never raised again, whatever state its agenda stands in
+  (open, answered, closed without a pick), and never once the topic has a word. The rule is `topic-word-rule.ts`. A task a session starts
+  with is born titled by the ferret's own title (`--name`), else the brief's own words, else "New work" (never the ferret's callsign), and
+  its plan is asked as "Approve the plan: <title>" (while the title is still "New work", the first words of the plan's goal).
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
 - **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked
   under the version that stands, a link made before versions were kept reading as version 1) feeds every live decision (the dependency
