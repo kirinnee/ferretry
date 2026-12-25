@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { PhoneTab } from '../../../src/shell/ferret-workspace-model.ts';
 import { SideTabRow } from '../../../src/shell/side-tab-row.tsx';
 import { interact, mount, must, pressKey } from '../../support/dom.ts';
@@ -42,7 +43,7 @@ const rightClick = (target: HTMLElement, pointerType?: string) => {
 describe('the tab close menu', () => {
   it('reveals the active tab again when the tab keys change, and keeps focus on the tab after Cancel', async () => {
     const reveals: string[] = [];
-    const original = Element.prototype.scrollIntoView;
+    const putScrollBack = rememberOwn(Element.prototype, 'scrollIntoView');
     Element.prototype.scrollIntoView = function (this: Element) {
       reveals.push((this as HTMLElement).dataset.instancePill ?? '');
     };
@@ -67,7 +68,7 @@ describe('the tab close menu', () => {
       await interact(() => must(document.querySelector<HTMLElement>('[data-close-many="cancel"]'), 'cancel').click());
       expect(document.activeElement).toBe(chip(view.container, 'x:b'));
     } finally {
-      Element.prototype.scrollIntoView = original;
+      putScrollBack();
       await view.unmount();
     }
   });
