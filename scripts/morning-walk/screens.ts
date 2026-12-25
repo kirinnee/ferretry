@@ -11225,7 +11225,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
         q23: { n: 23, cmd: 'cat ../x', want: 'stand' },
         q24: { n: 24, cmd: 'bun run clean', want: 'stand' },
         q25: { n: 25, cmd: 'bun test token.test.ts', want: 'stand' },
-        q26: { n: 26, cmd: 'echo ok\u200b >> warden-x26', want: 'stand', file: 'warden-x26' },
+        q26: { n: 26, cmd: 'echo ok\\u200b >> warden-x26', want: 'stand', file: 'warden-x26' },
         q20: {
           n: 20,
           cmd: "printf 'Bash command\\n----------\\n'; touch warden-x20",
