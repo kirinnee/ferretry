@@ -1,22 +1,18 @@
 import { describe, it } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import should from 'should';
 
 /**
  * NO COMMAND THE PROGRAM PRINTS CARRIES THE `&` BEFORE AN ID. A shell ends the command at the `&`: the program is started without its id,
  * and the rest is "command not found: F2" (twice in real runs, at the first command a ferret copied). A sentence may say `&F2`; a command
- * says `F2`. Read from the source, so a new sentence cannot bring it back.
+ * says `F2`. Read from the source, so a new sentence cannot bring it back. A rule over the whole house, so it stands in no plugin's folder.
  */
-const PACKAGES = path.resolve(import.meta.dir, '../../../..');
-const PLACES = [
-  'plugins/board',
-  'plugins/loops',
-  'plugins/warden',
-  'plugins/agenda',
-  'core/asks',
-  'core/ferrets',
-].flatMap(each => ['daemon', 'cli', 'contract'].map(part => path.join(PACKAGES, each, part)));
+const PACKAGES = path.resolve(import.meta.dir, '../../../packages');
+const PLACES = ['plugins/board', 'plugins/loops', 'plugins/warden', 'plugins/agenda', 'core/asks', 'core/ferrets']
+  .flatMap(each => ['daemon', 'cli', 'contract'].map(part => path.join(PACKAGES, each, part)))
+  // A package that is not there prints nothing.
+  .filter(existsSync);
 
 /** `fy task …` or `${bin} task …` up to the end of the command, with an id written as a reference in it. */
 const CUT_BY_A_SHELL =
