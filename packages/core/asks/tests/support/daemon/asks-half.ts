@@ -215,7 +215,10 @@ export async function asksHalf(
       governance?: CallerGovernance,
       query: Readonly<Record<string, string>> = {},
     ): Promise<Answered> {
-      const handler = half.routes[key];
+      // The topic object's routes are the Topics plugin's to mount, from its own view: they answer only in a case that runs it.
+      const mounted: Readonly<Record<string, RouteHandler>> =
+        providers['topics.live:topics'] === undefined ? {} : (asksV2For('topics').topicRoutes ?? {});
+      const handler = half.routes[key] ?? mounted[key];
       if (handler === undefined) throw new Error(`no handler for ${key}`);
       const [method, path] = key.split(' ') as [string, string];
       const request: ApiRequest = {
