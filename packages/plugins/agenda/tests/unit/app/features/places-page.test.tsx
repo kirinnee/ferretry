@@ -195,6 +195,161 @@ describe('the Inbox', () => {
     expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
   });
 
+  describe('never says “All done” over a ferret that just asked something', () => {
+    const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
+    const line = (root: ParentNode) => root.querySelector('[data-asks-empty]')?.textContent;
+    const cheers = (root: ParentNode) => root.querySelector('[data-empty-ferret]') !== null;
+    /** An empty Inbox beside one ferret that went idle `ago` ms before now; `turnState` is what its prompt read answers. */
+    const beside = async (
+      turnState: () => unknown,
+      ago = 5_000,
+      open: readonly AskRow[] = [],
+      setup: (table: ReturnType<typeof tableOf>) => void = () => undefined,
+    ) => {
+      const world = placesWorld({ open });
+      world.daemon.routes = { [PROMPT]: turnState };
+      const table = tableOf(world, DAEMON);
+      table.ferrets = [{ id: 'ferret-1', state: 'idle', stateAt: new Date(Date.now() - ago).toISOString() }];
+      setup(table);
+      const nothing = () => undefined;
+      mounted = await mountShell(
+        <PlacesPage onOpen={nothing} onOpenCard={nothing} onPlace={nothing} place="inbox" runtime={table.runtime} />,
+      );
+      await spin();
+      return { root: mounted.container, world, table };
+    };
+    const needsInput = () => ({ turnState: 'needs-input' });
+    const ASKED = 'A ferret just asked something. If it still needs you in a minute, it shows here.';
+    const lists = (table: ReturnType<typeof tableOf>) =>
+      table.routes.filter(route => route === 'GET /v1/ferrets').length;
+    /** A ferret changed on the machine, and `ms` pass. */
+    const changed = async (world: ReturnType<typeof placesWorld>, ms: number) => {
+      await interact(() => {
+        world.changed();
+        clock.advance(ms);
+      });
+      await spin();
+    };
+
+    it('says so instead, with no cheering ferret, and "All done" again once the question is answered', async () => {
+      let answered = false;
+      const { root } = await beside(() => ({ turnState: answered ? 'your-turn' : 'needs-input' }));
+      expect(line(root)).toBe('A ferret just asked something. If it still needs you in a minute, it shows here.');
+      expect(cheers(root)).toBe(false);
+      answered = true;
+      await interact(async () => void document.dispatchEvent(new Event('visibilitychange')));
+      await spin();
+      expect(line(root)).toBe('All done. Nothing needs an answer.');
+      expect(cheers(root)).toBe(true);
+    });
+
+    it('hears a ferret that stops on a question while the page is open', async () => {
+      const { root, world, table } = await beside(needsInput, 3_600_000);
+      expect(line(root)).toBe('All done. Nothing needs an answer.');
+      table.ferrets = [{ id: 'ferret-1', state: 'idle', stateAt: new Date(Date.now()).toISOString() }];
+      const before = lists(table);
+      // A burst of changes is one more read of the list, and not before five seconds have passed since the last one.
+      await interact(() => {
+        for (let change = 0; change < 20; change += 1) world.changed();
+        clock.advance(4_900);
+      });
+      await spin();
+      expect(lists(table)).toBe(before);
+      await interact(() => clock.advance(200));
+      await spin();
+      expect(lists(table)).toBe(before + 1);
+      expect(line(root)).toBe(ASKED);
+      // Another filter lets go of it all: a change on the machine reads no list any more.
+      await click(root, '[data-inbox-filter="updates"]');
+      await changed(world, 5_100);
+      expect(lists(table)).toBe(before + 1);
+    });
+
+    it('reads nothing while the page is hidden, and what was missed when it is shown or the event feed is back', async () => {
+      let live: (live: boolean) => void = () => undefined;
+      const feed = {
+        isLive: () => true,
+        subscribeLive: (listener: (live: boolean) => void) => {
+          live = listener;
+          return () => undefined;
+        },
+      };
+      const own = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      const visible = (value: 'hidden' | 'visible') =>
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
+      try {
+        const { world, table } = await beside(needsInput, 3_600_000, [], each =>
+          Object.assign(each.runtime.client, { feed }),
+        );
+        const before = lists(table);
+        visible('hidden');
+        await changed(world, 5_100);
+        expect(lists(table)).toBe(before);
+        visible('visible');
+        await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
+        await spin();
+        expect(lists(table)).toBe(before + 1);
+        await interact(() => {
+          live(false);
+          clock.advance(5_100);
+        });
+        await spin();
+        expect(lists(table)).toBe(before + 1);
+        await interact(() => live(true));
+        await spin();
+        expect(lists(table)).toBe(before + 2);
+      } finally {
+        if (own === undefined) Reflect.deleteProperty(document, 'visibilityState');
+        else Object.defineProperty(document, 'visibilityState', own);
+      }
+    });
+
+    it('counts a helper like any ferret: no lead can answer its question, so it is yours from the start', async () => {
+      const { root, world, table } = await beside(needsInput, 3_600_000);
+      table.ferrets = [
+        { id: 'ferret-1', state: 'working', stateAt: new Date(Date.now() - 3_600_000).toISOString() },
+        { id: 'ferret-2', state: 'idle', stateAt: new Date(Date.now()).toISOString(), parent: 'ferret-1' },
+      ];
+      await changed(world, 5_100);
+      expect(line(root)).toBe(ASKED);
+    });
+
+    it('claims nothing while it is not known: a prompt read or the ferret list that failed', async () => {
+      const failed = await beside(() => Object.assign(new Error('down'), { status: 500, code: 'down' }));
+      expect(line(failed.root)).toBe('Checking what needs you…');
+      expect(cheers(failed.root)).toBe(false);
+      await mounted?.unmount();
+      const unlisted = await beside(needsInput, 5_000, [], table => {
+        table.refuseFerrets = 500;
+      });
+      expect(line(unlisted.root)).toBe('Checking what needs you…');
+      // The list is asked for again by itself: nothing changes on a quiet machine, and "Checking" would stay for good.
+      unlisted.table.refuseFerrets = undefined;
+      await interact(() => clock.advance(5_100));
+      await spin();
+      expect(line(unlisted.root)).toBe(ASKED);
+    });
+
+    it('asks nothing when a row stands or another filter is shown, and the other empty lines stay as they are', async () => {
+      const open = [row(1, { title: 'Pick a colour', type: 'choice' })];
+      const { root, world, table } = await beside(needsInput, 5_000, open);
+      expect(titles(root, 'inbox')).toEqual(['Pick a colour']);
+      // One read of the list, for the ferrets' names; none for this.
+      expect(lists(table)).toBe(1);
+      for (const [filter, words] of [
+        ['updates', 'All done. No updates.'],
+        ['later', 'Nothing is put away for later.'],
+        ['done', 'Nothing is done yet.'],
+      ]) {
+        await click(root, `[data-inbox-filter="${filter}"]`);
+        await changed(world, 5_100);
+        expect(line(root)).toBe(words);
+      }
+      expect(lists(table)).toBe(1);
+      expect(calledOn(world, PROMPT)).toHaveLength(0);
+    });
+  });
+
   it('offers Review, never Approve, on an approval with a card of its own: the tap opens the page and sends nothing', async () => {
     const { root, world, opened } = await draw(
       {

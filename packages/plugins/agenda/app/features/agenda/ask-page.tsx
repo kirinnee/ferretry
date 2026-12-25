@@ -105,6 +105,8 @@ import { FieldsRead } from './item/item-read-only.tsx';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { EarlierWords } from './left-words.tsx';
+import { answeredLead } from './answered-by.ts';
+import { GivenAnswers } from './given-answers.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -1015,7 +1017,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
-            {open && readyRound !== undefined && readyRound.state === 'open' ? (
+            {readyRound !== undefined && !owned && subject.type !== 'input' ? (
               <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
             ) : null}
             {open ? null : (
@@ -1035,6 +1037,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 closedHere={sawItOpen.current}
                 typing={typedWords || text.trim() !== ''}
               />
+            )}
+            {open ||
+            owned ||
+            subject.type === 'input' ||
+            readyRound === undefined ||
+            readyRound.state === 'open' ||
+            itemPageOf(readyRound)?.type === 'long-form' ? null : (
+              <GivenAnswers lead={answeredLead(readyRound, names)} round={readyRound} />
             )}
             {read.kind === 'ready' && read.lost === true ? (
               <div className="fy-ask-page__error" data-ask-lost="" role="alert">
@@ -1094,6 +1104,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
                 onAsk={onAsk}
+                answeredLead={answeredLead(readyRound, names)}
                 onRefresh={() => setRoundTurn(turn => turn + 1)}
                 onWorking={working}
                 wordsStay={text.trim() !== '' || typedWords}
@@ -1140,7 +1151,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {need === undefined || owned ? null : (
+                {need === undefined || owned || itemPage !== undefined ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
                 {limited && open ? (
@@ -1269,7 +1280,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 )}
               </AskNeed>
             )}
-            {after === undefined || (limited && open) ? null : (
+            {after === undefined || !open || limited ? null : (
               <p className="fy-ask-page__line" data-agenda-after="">
                 After you reply: {after}
               </p>

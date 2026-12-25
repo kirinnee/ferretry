@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
-import { RouterProvider, ShellContext } from '@ferretry/app/testing';
+import { forgetPageLines, pageSays, RouterProvider, ShellContext } from '@ferretry/app/testing';
+import { pageLines } from '@ferretry/app/ui';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
 import { FerretLifecycle, FerretStatus } from '../../../../app/features/header/status-panel.tsx';
 import { movePath } from '../../../../app/features/header/header-paths.ts';
@@ -15,6 +16,7 @@ let mounted: Mounted | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
 });
 
 class Refused extends Error {
@@ -173,16 +175,19 @@ describe('the name and status panels', () => {
     expect(mounted.container.querySelector('[data-ferret-lifecycle]')).toBeNull();
   });
 
-  it('say a refused Resume in words, beside the button', async () => {
+  it('say a refused Resume in words, on the page', async () => {
     const h = harness(ferretSummary('a1', { state: 'stopped' }));
     h.refuse.set('POST /v1/ferrets/:ferretId/resume', new Refused('not now', 409, 'conflict'));
     const Status = createStatusPanel(h.client) as ComponentType<PanelProps>;
     mounted = await mount(<Status subject="a1" />);
     await settle();
     await click(mounted.container, '[data-ferret-start]');
-    expect(mounted.container.querySelector('[data-ferret-lifecycle-failure]')?.textContent).toContain(
-      'Resume failed: not now',
-    );
+    expect(pageSays('refused')).toEqual([expect.stringMatching(/ was not resumed: not now$/u)]);
+
+    // The next try takes the old refusal back, whichever of the two places it was said from.
+    h.refuse.clear();
+    await click(mounted.container, '[data-ferret-start]');
+    expect(pageSays('refused')).toEqual([]);
   });
 
   it('draw nothing when the ferret cannot be read, and read again when the daemon says it changed', async () => {
@@ -235,9 +240,7 @@ describe('the actions panel', () => {
     const root = await open(h);
     await click(root, '[data-ferret-action-item="stop"]');
     await click(root, '[data-menu-confirm-yes]');
-    expect(must(root.querySelector('[data-ferret-alert]'), 'the alert').textContent).toContain(
-      'Stop ferret failed: only the owner may stop a ferret',
-    );
+    expect(pageSays('refused')).toEqual(['Hadi was not stopped: only the owner may stop a ferret']);
   });
 
   it('offers Resume on a stopped ferret, in the list and as the action, and not Stop or Restart', async () => {
@@ -316,17 +319,16 @@ describe('the actions panel', () => {
     const root = await open(h);
     await click(root, '[data-ferret-action-item="move-login"]');
     expect(window.location.pathname).toBe('/');
-    expect(must(root.querySelector('[data-ferret-alert]'), 'the alert').textContent).toContain('no daemon');
+    expect(pageSays('refused').join()).toContain('no daemon');
   });
 });
 
 describe('the actions panel as the ferret menu mounts it', () => {
-  // The panel keeps the rows other plugins offered (each `run` closes over the ferret it was offered for), the open
-  // form and the last alert in one state, and a slot hands the same mounted panel a new `subject` when the ferret
-  // changes: keying the panel by the ferret is what drops all of it. An alert is the state this can show without a shell.
+  // The panel keeps the rows other plugins offered (each `run` closes over the ferret it was offered for) and the open
+  // form in one state, and a slot hands the same mounted panel a new `subject` when the ferret changes: keying the panel
+  // by the ferret is what drops all of it. What the last ferret answered is the page's, and names it.
   it('starts afresh on another ferret, so nothing opened or offered for the last one stays', async () => {
     const h = harness(ferretSummary('a1', { name: 'hadi' }));
-    h.refuse.set('POST /v1/ferrets/:ferretId/stop', new Refused('only the owner may stop a ferret', 403, 'forbidden'));
     const Panel = createActionsPanel(h.client) as ComponentType<PanelProps>;
     const view = (subject: string) => (
       <RouterProvider>
@@ -336,15 +338,13 @@ describe('the actions panel as the ferret menu mounts it', () => {
     mounted = await mount(view('a1'));
     await settle();
     const root = mounted.container;
-    await click(root, '[data-ferret-action-item="stop"]');
-    await click(root, '[data-menu-confirm-yes]');
-    expect(root.querySelector('[data-ferret-alert]')).not.toBeNull();
+    await click(root, '[data-ferret-action-item="rename"]');
+    expect(document.body.textContent).toContain('Rename Hadi');
 
-    h.refuse.clear();
     h.ferret = ferretSummary('a2', { name: 'nero' });
     await mounted.render(view('a2'));
     await settle();
-    expect(root.querySelector('[data-ferret-alert]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Rename Hadi');
     expect(root.querySelector('[data-ferret-actions-menu]')).not.toBeNull();
     expect(root.querySelector('[data-ferret-actions-trigger]')).toBeNull();
   });
@@ -411,5 +411,78 @@ describe('rows a plugin adds to a ferret’s menu (menu target "ferret")', () =>
     const root = await openWith('task', []);
     expect(root.querySelector('[data-ferret-action-item^="plugin:"]')).toBeNull();
     expect(root.textContent).not.toContain('From plugins');
+  });
+});
+
+describe('the actions panel while the ferret cannot be read again', () => {
+  it('keeps an open form with the words typed in it, and says a refusal that comes after the form was put away', async () => {
+    const h = harness(ferretSummary('a1', { name: 'hadi', title: 'Paint the fence' }));
+    let changed: (change: unknown) => void = () => undefined;
+    let refuse: (reason: Error) => void = () => undefined;
+    const call = h.client.call.bind(h.client) as (route: string, init?: unknown) => Promise<unknown>;
+    const client = {
+      ...h.client,
+      call: (route: string, init?: unknown) =>
+        route.endsWith('/rename') ? new Promise((_, reject) => (refuse = reject)) : call(route, init),
+      subscribe: (_event: unknown, listener: (change: unknown) => void) => {
+        changed = listener;
+        return () => undefined;
+      },
+    } as unknown as typeof h.client;
+    const Panel = createActionsPanel(client) as ComponentType<PanelProps>;
+    const open = async () => {
+      mounted = await mount(
+        <RouterProvider>
+          <Panel subject="a1" />
+        </RouterProvider>,
+      );
+      await settle();
+      await click(mounted.container, '[data-ferret-action-item="rename"]');
+    };
+    const field = (): HTMLInputElement | null => document.querySelector<HTMLInputElement>('input[maxlength="120"]');
+    const type = () =>
+      interact(() => {
+        const input = must(field(), 'the task field');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Paint the gate');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    const submit = () =>
+      interact(() =>
+        must(field()?.closest('form') ?? null, 'the form').dispatchEvent(
+          new Event('submit', { bubbles: true, cancelable: true }),
+        ),
+      );
+    await open();
+    await type();
+    h.refuse.set(GET, new Refused('no answer', 503, 'unavailable'));
+    await interact(() => changed({ ferret: 'a1' }));
+    await settle();
+    expect(field()?.value).toBe('Paint the gate');
+
+    await submit();
+    await mounted?.unmount();
+    mounted = undefined;
+    refuse(new Error('the daemon said no'));
+    await settle();
+    expect(pageSays('refused')).toEqual(['Hadi was not renamed: the daemon said no']);
+
+    // Tried again, the old refusal is no longer true.
+    h.refuse.clear();
+    await open();
+    await type();
+    await submit();
+    expect(pageSays('refused')).toEqual([]);
+  });
+
+  it('names a ferret for the controls that know only its id', async () => {
+    const h = harness(ferretSummary('a1', { name: 'hadi', title: 'Paint the fence' }));
+    const Name = createNamePanel(h.client) as ComponentType<PanelProps>;
+    mounted = await mount(<Name subject="a1" />);
+    await settle();
+    pageLines.say(
+      { daemon: undefined, ferret: 'a1', act: 'pack-mode' },
+      { kind: 'answer', says: ': Pack mode is off.' },
+    );
+    expect(pageSays()).toEqual(['Hadi: Pack mode is off.']);
   });
 });

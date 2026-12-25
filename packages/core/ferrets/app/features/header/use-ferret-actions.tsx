@@ -2,22 +2,23 @@
  * EVERYTHING A SURFACE NEEDS TO DO THINGS TO ONE FERRET — shared by the header's Actions ▾ and a list row's menu, so the
  * two cannot disagree about what a ferret offers.
  *
- * It builds the {@link CoreActionContext} (every Ferrets act, each through the half's own client by route key), holds the
- * alert line and the toast notice a settled act leaves, holds a paused restart ({@link useRestartRefusal}), collects the
+ * It builds the {@link CoreActionContext} (every Ferrets act, each through the half's own client by route key), holds a
+ * paused restart ({@link useRestartRefusal}), says what came of an act on the page's own line (`pageLines`), collects the
  * rows other plugins offer through `ferrets.actions-row` ({@link useOfferedRows}) and answers the registry's sections for
  * that ferret. A surface draws what it is handed; WHO MAY DO an act is the daemon's, and a 403 or a step-up reaches the
- * surface as {@link FerretActions.alert}.
+ * person as that line: it outlives the menu, the drawer and the page the act was started from.
  */
 
-import { useOptionalRouter, usePluginMenuItems } from '@ferretry/app';
+import { daemonOfClient, useOptionalRouter, usePluginMenuItems } from '@ferretry/app';
+import { pageLines } from '@ferretry/app/ui';
 import { Puzzle } from 'lucide-react';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useMemo } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
 import { displayCallsign } from '../../lib/callsign.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import { answersRefused, browserClipboardWriter, useChangeAuthority } from '../../ui.ts';
-import { CORE_FERRET_ACTIONS, type CoreActionContext } from './core-actions.ts';
+import { CORE_FERRET_ACTIONS, type CoreActionContext, FERRET_ACTION_IDS } from './core-actions.ts';
 import {
   newRestartRequestId,
   renameFerret,
@@ -36,12 +37,15 @@ import {
   ferretActionSections,
 } from './registry.ts';
 import { useRestartRefusal } from './restart-refusal.tsx';
+import { type ActionFailure, failureSentence } from './use-action-menu.ts';
 
-/** The one line a failed act leaves on a surface: a sentence, and the daemon's detail when it gave one. */
-interface FerretActionAlert {
-  readonly sentence: string;
-  readonly detail?: string;
-}
+/** How the page's line goes on after the ferret's name when one of these acts was refused; any other says its own sentence. */
+const REFUSED: Readonly<Record<string, string>> = {
+  [FERRET_ACTION_IDS.rename]: 'was not renamed',
+  [FERRET_ACTION_IDS.restart]: 'was not restarted',
+  [FERRET_ACTION_IDS.resume]: 'was not resumed',
+  [FERRET_ACTION_IDS.stop]: 'was not stopped',
+};
 
 export interface FerretActionsOptions {
   /** What this connection may change. Always yes today, as in today's PWA, which never computed it: the daemon refuses an act this device may not do. */
@@ -66,18 +70,12 @@ export interface FerretActions {
   readonly sections: readonly FerretActionSection[];
   /** The rows other plugins have offered so far, and the `offer` a mounted `ferrets.actions-row` panel is handed. */
   readonly offer: (id: string, row: ActionsRowOffer | null) => void;
-  readonly alert: FerretActionAlert | null;
-  readonly fail: (sentence: string, detail?: string) => void;
-  /** What a settled form said, for the surface's toast. */
-  readonly notice: string | null;
-  readonly setNotice: (sentence: string | null) => void;
-  /** The panel a paused restart leaves; draw it wherever the surface keeps its alerts. */
+  /** Says what a settled form came to, on the page's own line. */
+  readonly notify: (sentence: string) => void;
+  /** The panel a paused restart leaves; draw it wherever the surface keeps what it floats. */
   readonly panel: ReactNode;
-  /**
-   * Hands an act's failure to the right place: a paused restart is held by {@link panel}; anything else is the alert
-   * line.
-   */
-  readonly report: (sentence: string, detail?: string, reason?: unknown) => void;
+  /** Hands an act's failure to the right place: a paused restart is held by {@link panel}; anything else is the page's line. */
+  readonly report: ActionFailure;
 }
 
 export function useFerretActions(
@@ -91,12 +89,28 @@ export function useFerretActions(
   const canStopResume = !answersRefused(useChangeAuthority(client));
   const router = useOptionalRouter();
   const daemon = router === null ? undefined : daemonOfRoute(router.route);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [alert, setAlert] = useState<FerretActionAlert | null>(null);
-  const refusal = useRestartRefusal(view => {
-    setNotice(view.notice ?? null);
-    void reload();
-  }, ferret.id);
+  const name = displayCallsign(ferret.name) || ferret.id;
+  const machine = daemonOfClient(client) ?? daemon;
+  const about = useCallback((act: string) => ({ daemon: machine, ferret: ferret.id, act }), [machine, ferret.id]);
+  const answer = useCallback(
+    (act: string, sentence: string | undefined): void => {
+      if (sentence === undefined) pageLines.drop(about(act));
+      else pageLines.say(about(act), { kind: 'answer', name, says: `: ${sentence}` });
+    },
+    [about, name],
+  );
+  // Stable: a plugin's row may name it among what its own offer hangs on, and an offer draws this menu again.
+  const notify = useCallback((sentence: string): void => answer('form', sentence), [answer]);
+  const refused = (act: string, reason: unknown): void =>
+    pageLines.say(about(act), { kind: 'refused', name, says: ` ${REFUSED[act]}: ${failureSentence(reason)}` });
+  const refusal = useRestartRefusal(
+    view => {
+      answer(FERRET_ACTION_IDS.restart, view.notice);
+      void reload();
+    },
+    ferret.id,
+    reason => refused(FERRET_ACTION_IDS.restart, reason),
+  );
   const clipboard = useMemo(() => browserClipboardWriter(), []);
   const offered = useOfferedRows();
   // The rows the plugins of THIS ferret's machine added for a ferret (`ferret` menu target): the app draws them under its own
@@ -119,22 +133,22 @@ export function useFerretActions(
     [pluginRows],
   );
 
-  const fail = useCallback((sentence: string, detail?: string): void => {
-    setAlert({ sentence, ...(detail === undefined ? {} : { detail }) });
-  }, []);
+  const fail = useCallback(
+    (sentence: string, detail?: string): void =>
+      pageLines.say(about('other'), { kind: 'refused', name, says: `: ${sentence}`, detail }),
+    [about, name],
+  );
 
-  const name = displayCallsign(ferret.name) || ferret.id;
-
-  const act = async (work: () => Promise<unknown>): Promise<void> => {
-    setAlert(null);
+  const act = async (id: string, work: () => Promise<unknown>): Promise<void> => {
+    pageLines.drop(about(id));
     await work();
     await reload();
   };
   const restart = async (run: () => Promise<FerretSummary>): Promise<void> => {
-    setAlert(null);
+    pageLines.drop(about(FERRET_ACTION_IDS.restart));
     try {
-      const answer = await run();
-      setNotice(answer.notice ?? null);
+      const restarted = await run();
+      answer(FERRET_ACTION_IDS.restart, restarted.notice);
       await reload();
     } catch (reason) {
       // A restart the daemon paused is held by the panel below; anything else is the caller's to report.
@@ -155,18 +169,20 @@ export function useFerretActions(
       else router.navigate(movePath(daemon, ferret.id));
     },
     restart: async () => await restart(async () => await restartWithResume(client, ferret, newRestartRequestId())),
-    setPinned: async pinned => await act(async () => await setFerretPinned(client, ferret.id, pinned)),
-    stop: async () => await act(async () => await stopFerret(client, ferret.id)),
+    setPinned: async pinned =>
+      await act(FERRET_ACTION_IDS.pin, async () => await setFerretPinned(client, ferret.id, pinned)),
+    stop: async () => await act(FERRET_ACTION_IDS.stop, async () => await stopFerret(client, ferret.id)),
     resume: async () =>
-      await act(async () => {
-        const answer = await resumeFerret(client, ferret.id);
-        setNotice(answer.notice ?? null);
-      }),
+      await act(FERRET_ACTION_IDS.resume, async () =>
+        answer(FERRET_ACTION_IDS.resume, (await resumeFerret(client, ferret.id)).notice),
+      ),
     renderRename: (host: FerretActionFormHost) => (
       <RenameForm
         ferret={ferret}
+        gone={reason => refused(FERRET_ACTION_IDS.rename, reason)}
         host={host}
         rename={async patch => {
+          pageLines.drop(about(FERRET_ACTION_IDS.rename));
           const renamed = await renameFerret(client, ferret.id, patch);
           await reload();
           return renamed;
@@ -184,8 +200,10 @@ export function useFerretActions(
     ],
     context,
   );
-  const report = (sentence: string, detail?: string, reason?: unknown): void => {
-    if (!refusal.capture(reason)) fail(sentence, detail);
+  const report: ActionFailure = (sentence, detail, reason, action) => {
+    if (refusal.capture(reason)) return;
+    if (action !== undefined && REFUSED[action] !== undefined && detail === undefined) refused(action, reason);
+    else pageLines.say(about(action ?? 'other'), { kind: 'refused', name, says: `: ${sentence}`, detail });
   };
 
   return {
@@ -196,10 +214,7 @@ export function useFerretActions(
     context,
     sections,
     offer: offered.offer,
-    alert,
-    fail,
-    notice,
-    setNotice,
+    notify,
     panel: refusal.panel,
     report,
   };
