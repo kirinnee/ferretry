@@ -729,7 +729,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     ]);
   });
 
-  test('with topics off: he is asked on no topic, his yes starts the work, a stopped ferret is asked about, and topics on again ask nothing twice', async () => {
+  test('with topics off: he is asked on no topic, his yes starts the work, and a stopped ferret is asked about', async () => {
     const task = id(400);
     const set = await rigged([{ id: task, askedBy: 'person', owner: 'lead-400' }], {
       topicsOff: true,
@@ -748,12 +748,6 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(set.world.store.cards.get(task)?.work?.topic).toBeUndefined();
     expect(set.notes).toEqual([]);
 
-    // On again while it waits: the same plan written once more finds the question it has.
-    set.options.topicsOff = false;
-    await set.wiring.service.write(task, { markdown: spec() }, OWNER);
-    expect((await items(`board.spec:${task}:`)).map(row => row.id)).toEqual([plan.id]);
-    set.options.topicsOff = true;
-
     await set.reply(plan.id, 'approve');
     await set.drain();
     expect(set.world.store.cards.get(task)?.work?.stage).toBe('work');
@@ -762,6 +756,28 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       stopped?.id as never,
     );
     expect(stopped).toBeDefined();
+  });
+
+  test('topics on again while a plan waits: its yes counts, and a new version is one question, on the project’s approvals topic', async () => {
+    const [first, second] = [id(401), id(402)];
+    const set = await rigged(
+      [first, second].map(task => ({ id: task, askedBy: 'person' as const, owner: `lead-${task}` })),
+      { topicsOff: true },
+    );
+    const open = async (task: TaskId) =>
+      (await set.view.find({ keyPrefix: `board.spec:${task}:`, state: ['open'] })).rows.map(row => row.id);
+    for (const task of [first, second]) await set.wiring.service.write(task, { markdown: spec() }, OWNER);
+
+    set.options.topicsOff = false;
+    await set.reply((await open(first))[0] as string, 'approve');
+    await set.drain();
+    expect(set.world.store.cards.get(first)?.work?.stage).toBe('work');
+    await set.wiring.service.write(second, { markdown: spec().replace('said', 'said more') }, OWNER);
+    const [again, ...more] = await open(second);
+    expect(more).toEqual([]);
+    const topic = set.world.store.cards.get(second)?.work?.topic;
+    expect(topic?.ferret).toBe('board');
+    expect((await topics.readAgenda(again as never, { existing: false }))?.topic).toBe(topic?.id as never);
   });
 
   test('Change: the lead gets his words WHOLE, not cut where the note on the task is cut', async () => {
