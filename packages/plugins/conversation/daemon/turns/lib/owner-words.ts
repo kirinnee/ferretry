@@ -55,6 +55,17 @@ const NOTICES: readonly RegExp[] = [
 
 const firstLine = (text: string): string => text.trimStart().split('\n', 1)[0] ?? '';
 
+/** What Asks and the rules panel start the messages they type for the owner with (the messages stored before they named themselves). */
+const OPENINGS: readonly RegExp[] = [
+  ...NOTICES,
+  /^The owner (?:answered|dismissed|removed|changed) /u,
+  /^\[answer to [\^!]/u,
+  /^\[re [\^!]/u,
+];
+
+/** Whether a text opens as one of Ferretry's own does (a notice, an agenda answer it relays): never what a person typed. */
+export const openedByFerretry = (text: string): boolean => OPENINGS.some(pattern => pattern.test(firstLine(text)));
+
 /**
  * The owner's part of a message with no recorded sender: `null` for a ferret's, and otherwise every paragraph but
  * Ferretry's notices, which a busy ferret is handed in the same delivery as the owner's next message.
@@ -82,7 +93,8 @@ const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): st
     if (part === null) return null;
     const spoken = readVoiceMessage(part);
     const words = (spoken === null ? part : spoken.words).trim();
-    return words === '' ? null : words;
+    // Whoever the record says wrote it, a text that opens as Ferretry's own do is not what a person typed (messages stored before Asks named itself).
+    return words === '' || openedByFerretry(words) ? null : words;
   }
   if (by === undefined) return ownerPartOf(text);
   if (by.kind !== 'owner') return null;
@@ -98,10 +110,14 @@ const queuedByOwner = (message: QueuedMessage, typed = false): string | null =>
 
 /** A person's send (no sending ferret; a ferret's or Ferretry's says so), as far as it is the owner's. */
 const sentByOwner = (
-  record: Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message'>,
+  record: Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message' | 'batch'>,
   typed = false,
 ): string | null =>
-  (record.senderKind ?? 'human') === 'human' && record.from === undefined
+  (record.senderKind ?? 'human') === 'human' &&
+  record.from === undefined &&
+  // A turn that holds ferrets' messages beside the owner's (one ledger row for the whole turn, written before a row said so with
+  // `by.feature: 'Several'`) is nobody's typed words: the owner's own part is read from the queue, one message at a time.
+  !(typed && record.batch !== undefined && record.batch.length > 0)
     ? ownerPart(record.by, record.message, typed)
     : null;
 
@@ -109,7 +125,9 @@ export interface OwnerWordsSources {
   readonly queue: { list(id: SessionId): Promise<readonly QueuedMessage[]> };
   /** Every send to the ferret, with who sent it and the turn it started. */
   readonly sends: {
-    list(id: SessionId): Promise<readonly Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message' | 'turn'>[]>;
+    list(
+      id: SessionId,
+    ): Promise<readonly Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message' | 'turn' | 'batch'>[]>;
   };
   readonly turns: TurnDocuments;
   /** Whether a ferret started this one: a lineage that cannot be read cannot prove the owner wrote the first turn. */

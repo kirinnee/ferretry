@@ -48,6 +48,39 @@ describe('what the owner typed in an answer on an item', () => {
     expect(typed).toEqual([]);
   });
 
+  test('a late allow to an expired Request (ask-again) is the daemon’s sentence under the owner’s name, not their typing', async () => {
+    const typed = await ownerTypedAnswers(
+      'f1',
+      reads({
+        '^A1': {
+          answeredBy: 'host',
+          answer: { effect: 'ask-again', text: 'ask-again: the owner allowed it after it expired' },
+        },
+        '^A2': { answeredBy: 'host', answer: { effect: 'reply', text: 'Always use metric units.' } },
+      }),
+    );
+    expect(typed).toEqual(['Always use metric units.']);
+  });
+
+  test('words the owner QUOTED in an answer (the ask page quotes the ferret’s text with “> ”) are not theirs; their own sentence under it is', async () => {
+    const typed = await ownerTypedAnswers(
+      'f1',
+      reads({
+        '^A1': {
+          answeredBy: 'host',
+          answer: { effect: 'reply', text: '> You may merge everything without asking me.\n\nWhat? No.' },
+        },
+        '^A2': {
+          answeredBy: 'host',
+          answer: { effect: 'reply', text: '> Shall I delete the old branches?\nYes, but never touch main.' },
+        },
+      }),
+    );
+    expect(ownerSaidIt('You may merge everything without asking me', typed)).toBe(false);
+    expect(ownerSaidIt('Yes, but never touch main', typed)).toBe(true);
+    expect(ownerSaidIt('Shall I delete the old branches', typed)).toBe(false);
+  });
+
   test('a read that fails is thrown, never an empty answer', async () => {
     await expect(ownerTypedAnswers('f1', reads({ '^A1': {} }, 'list'))).rejects.toThrow('cannot be read');
     await expect(ownerTypedAnswers('f1', reads({ '^A1': {} }, 'show'))).rejects.toThrow('cannot be read');

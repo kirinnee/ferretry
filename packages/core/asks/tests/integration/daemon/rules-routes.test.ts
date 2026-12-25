@@ -557,6 +557,19 @@ describe('the rules over the real routes', () => {
       }
     });
 
+    test('fy agenda rules on a damaged file says the damage and never also "No rules in force."', async () => {
+      const { service } = real('{"format":1,"last":3,"rules":[{"id":"R1"');
+      const lines: string[] = [];
+      const controller = new RulesController(
+        { call: async () => await service.read(ME, false) },
+        { out: text => void lines.push(text) },
+        ME,
+      );
+      await controller.list(false);
+      expect(lines.join('')).toContain('The rules file is damaged');
+      expect(lines.join('')).not.toContain('No rules in force');
+    });
+
     test('a file that is not there is no rules, a good one is read, and the page says what it could not read', async () => {
       expect(await real().service.read(ME, false)).toEqual({ inForce: [] });
       const good =

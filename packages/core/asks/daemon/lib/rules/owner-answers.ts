@@ -34,6 +34,8 @@ export async function ownerTypedAnswers(ferret: string, reads: OwnerAnswerReads)
   for (const ref of await reads.answeredRefs(ferret)) {
     const item = await reads.show(ref);
     if (item === undefined || item.answeredBy === undefined || !isOwner(item.answeredBy)) continue;
+    // A late allow to an expired Request (`ask-again`) carries a sentence of the daemon's, stored under the owner's name.
+    if ((item.answer as { readonly effect?: unknown } | undefined)?.effect === 'ask-again') continue;
     const text = typedText(item.answer);
     if (text !== undefined) texts.push(text);
   }

@@ -109,7 +109,8 @@ export class RulesController {
     this.io.out(
       [
         ...(read.damaged === undefined ? [] : [`The rules file is damaged and was left as it is: ${read.damaged}`]),
-        read.inForce.length === 0 ? 'No rules in force.' : 'Rules in force:',
+        // A damaged file is not "no rules": the line above says what is wrong, and nothing here may say there are none.
+        ...(read.damaged !== undefined ? [] : [read.inForce.length === 0 ? 'No rules in force.' : 'Rules in force:']),
         ...read.inForce.map(rule => `  ${line(rule)}`),
         ...(all && (read.ended?.length ?? 0) > 0
           ? ['Ended:', ...(read.ended ?? []).map(rule => `  ${ended(rule)}`)]

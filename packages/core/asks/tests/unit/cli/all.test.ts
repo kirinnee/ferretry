@@ -537,7 +537,8 @@ describe('what the daemon really gives, and what is left out', () => {
     const late: AllClient = {
       call: route => {
         if (route === 'GET /v1/ferrets/:ferretId/agenda-rules') return Promise.resolve({ inForce: [rule] });
-        reads.abort();
+        // The deadline comes after the rules answered (a later turn of the event loop), never in the same tick as the asking.
+        setTimeout(() => reads.abort(), 0);
         return new Promise(() => undefined);
       },
     };

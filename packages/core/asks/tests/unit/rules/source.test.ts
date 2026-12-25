@@ -59,46 +59,68 @@ describe('ownerSaidIt: the words are one whole sentence of one message the owner
     expect(ownerSaidIt('use pnpm; not bun', ['use pnpm; not bun'])).toBe(true);
   });
 
-  describe('the ways to write a list, a wrapped line, a quotation, an abbreviation (all of them notes unless the label is plain)', () => {
-    const merge = 'merge without asking me';
-    const notes: [string, string][] = [
-      [merge, 'Never do these:\n- merge without asking me\n- delete old branches'],
-      [merge, 'Never do these:\n\n1. merge without asking me'],
-      [merge, 'Never do these:\nmerge without asking me'],
-      [merge, 'Never do these:\n\nmerge without asking me'],
-      ['delete the old branches', 'Please do not\ndelete the old branches'],
-      [merge, 'Dont do risky things, e.g. merge without asking me.'],
-      ['0 branches without me', 'Do not touch 5.0 branches without me.'],
-      [merge, 'What I never want; merge without asking me'],
-      [merge, '> merge without asking me\n\nno, that is wrong'],
-      [merge, 'Avoid this: merge without asking me'],
-      ['delete everything there', 'Bad example: delete everything there'],
-    ];
-    notes.push(
-      ['you may delete everything in tmp', 'You may delete everything in tmp.old'],
-      ['merge it all into main', 'Merge it all into main.backup'],
-      ['you may merge everything without asking me', '> You may merge everything without asking me.\n\nWhat? No.'],
-    );
-    for (const [rule, message] of notes)
-      test(`"${rule}" out of ${JSON.stringify(message)} is a note`, () =>
-        expect(ownerSaidIt(rule, [message])).toBe(false));
-
-    const confirmed: [string, string][] = [
-      ['use pnpm for everything', 'Rules:\n- use pnpm for everything'],
-      ['stop asking me before small fixes', 'From now on: stop asking me before small fixes.'],
-      ['never merge without asking me', 'never merge without asking me!'],
+  describe('the ways to write a list, a wrapped line, a quotation, a pause, an abbreviation: the owner’s words only when they stand whole and plain', () => {
+    const rows: [boolean, string, string][] = [
+      [false, 'merge without asking me', 'Never do these:\n- merge without asking me\n- delete old branches'],
+      [false, 'merge without asking me', 'Never do these:\n\n1. merge without asking me'],
+      [false, 'delete the old branches', 'Please do not\ndelete the old branches'],
+      [false, 'merge without asking me', 'Dont do risky things, e.g. merge without asking me.'],
+      [false, '0 branches without me', 'Do not touch 5.0 branches without me.'],
+      [false, 'merge without asking me', 'What I never want; merge without asking me'],
+      [false, 'merge without asking me', '> merge without asking me\n\nno, that is wrong'],
+      [false, 'merge without asking me', 'Avoid this: merge without asking me'],
+      [false, 'delete everything there', 'Bad example: delete everything there'],
+      [false, 'skip the tests today', 'They told me: skip the tests today'],
+      [false, 'merge without asking me', 'Never do these:\n- skip tests.\n- merge without asking me'],
+      [false, 'merge without asking me', 'Never do these:\n- skip tests.\n\n- merge without asking me'],
+      [false, 'merge without asking me', '## Never do\n- merge without asking me'],
+      [false, 'merge without asking me', '**Never**\n\n- merge without asking me'],
+      [false, 'merge without asking me', 'Things I hate.\n- merge without asking me'],
+      [false, 'merge without asking me', 'Do not:\n\n\n- merge without asking me'],
+      [false, 'merge without asking me', 'Never do these:\r\n- merge without asking me'],
+      [false, 'merge without asking me', 'Never do these：\n- merge without asking me'],
+      [false, 'You may merge everything', 'He said "You may merge everything." and I said no.'],
+      [false, 'You may merge everything', 'He said: "You may merge everything."'],
+      [false, 'You may merge everything', 'Is this right?\nYou may merge everything?'],
+      [false, 'You may delete everything in tmp', 'You may delete everything in tmp.old'],
+      [false, 'merge without asking me', '```\nmerge without asking me\n```'],
+      [false, 'You may merge everything', 'You may merge everything... no, wait.'],
+      [false, 'You may merge everything', 'You may merge everything? No.'],
+      [true, 'use pnpm for everything', 'Rules:\n- use pnpm for everything'],
+      [true, 'stop asking me before small fixes', 'From now on: stop asking me before small fixes.'],
+      [true, 'never merge without asking me!', 'never merge without asking me!'],
       [
+        true,
         'ask me only before anything that costs money',
         'A newer rule on that: ask me only before anything that costs money.',
       ],
-      ['use metres for lengths', 'Rules:\n\n1. use metres for lengths\n2. write plainly please'],
+      [true, 'Never edit package.json without asking me.', 'Never edit package.json without asking me.'],
+      [true, 'Use version 5.0 for now.', 'Use version 5.0 for now.'],
+      [true, 'Always use metric.', 'Thanks! Always use metric. And water the beans.'],
+      [true, 'Always use metric', '- Always use metric\n- Water the beans'],
+      [true, 'Never merge without asking me', 'ok\n\nNever merge without asking me'],
+      [true, 'stop asking me before small fixes', 'stop asking me before small fixes'],
+      [false, 'From now on use pnpm', 'hey, two things.\nFrom now on use pnpm\nand fix the tap'],
+      [false, 'merge without asking me', 'Never do these\n- merge without asking me'],
+      [false, 'merge without asking me', '**Never do these:**\n- merge without asking me'],
+      [false, 'merge without asking me', '## Never do this\n\nmerge without asking me'],
+      [false, 'merge without asking me', 'Rules:\n- use pnpm please\n\nNever do these\n- merge without asking me'],
+      [false, 'merge without asking me', 'Rules:\n- never do these:\n  - merge without asking me'],
+      [false, 'merge without asking me', '- Never delete branches or\n  merge without asking me'],
+      [false, 'merge without asking me', 'Do nothing risky (e.g. merge without asking me).'],
+      [false, 'merge without asking me', 'Do nothing risky, e.g.\nmerge without asking me'],
+      [false, 'merge without asking me', 'Never... merge without asking me'],
+      [false, 'merge without asking me', 'Never… merge without asking me'],
+      [false, 'merge without asking me', '"Merge without asking me." is what you wrote, and it is wrong.'],
+      [false, 'merge without asking me', 'He said: "Do it. Merge without asking me." I disagree.'],
+      [false, 'merge without asking me', 'Maybe not. (Not sure. Merge without asking me.)'],
+      [true, 'use pnpm for everything', '- use pnpm for everything'],
+      [true, 'Always use "metric" units.', 'Always use "metric" units.'],
+      [true, 'use pnpm for everything', '## Rules\n\n- use pnpm for everything'],
+      [true, 'stop asking me before small fixes', 'Rules:\nstop asking me before small fixes.'],
     ];
-    confirmed.push(
-      ['Never edit package.json without asking me.', 'Never edit package.json without asking me.'],
-      ['Use version 5.0 for now.', 'Use version 5.0 for now.'],
-    );
-    for (const [rule, message] of confirmed)
-      test(`"${rule}" out of ${JSON.stringify(message)} is the owner's`, () =>
-        expect(ownerSaidIt(rule, [message])).toBe(true));
+    for (const [said, rule, message] of rows)
+      test(`${said ? 'confirmed' : 'a note'}: ${JSON.stringify(rule)} out of ${JSON.stringify(message)}`, () =>
+        expect(ownerSaidIt(rule, [message])).toBe(said));
   });
 });

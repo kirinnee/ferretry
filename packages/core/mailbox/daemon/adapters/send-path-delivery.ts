@@ -134,6 +134,9 @@ function originOf(delivery: QueueDelivery): LaunchOrigin {
   return from === undefined ? AGENT_ORIGIN : { kind: 'agent', ferret: from };
 }
 
+/** The name a turn of several messages is recorded under when one of them is a person's (it is no one person's words). */
+const SEVERAL_MESSAGES = 'Several';
+
 /** The typing send's request for one delivery: the send path's request, plus who it is for and what the daemon is. */
 export function typedRequestOf(delivery: QueueDelivery): QueuedSend {
   const { senderReference, origin: _daemon, ...rest } = requestOf(delivery);
@@ -156,9 +159,14 @@ export function typedRequestOf(delivery: QueueDelivery): QueuedSend {
                 : { notice: true as const }),
           ...(feature === 'Monitor' ? { monitor: true as const } : {}),
         }
-      : first?.sender === 'human' && first.by?.kind === 'owner' && first.by.feature !== undefined
-        ? { by: first.by }
-        : {}),
+      : // Several messages in ONE turn, one of them a person's: the ledger row holds the whole turn, and nothing in it says which
+        // sentence is whose (a ferret's, Board's or Asks' words can stand behind the owner's), so it is never the owner's own words.
+        // Each message keeps its own author in the queue, which is where the owner's part is read from.
+        delivery.members.length > 1 && delivery.members.some(member => member.sender === 'human')
+        ? { by: { kind: 'owner' as const, feature: SEVERAL_MESSAGES } }
+        : first?.sender === 'human' && first.by?.kind === 'owner' && first.by.feature !== undefined
+          ? { by: first.by }
+          : {}),
   };
 }
 
