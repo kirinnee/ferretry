@@ -43,7 +43,7 @@ export interface WakeOutcome {
  * (`unreadable`), or it was read and is no JSON or not the schema (`damaged`). They are four answers, never one: an unreadable
  * file must not look like "nothing asked", or every poll would ask again.
  */
-type AskedRead =
+export type AskedRead =
   | { readonly state: 'none' }
   | { readonly state: 'record'; readonly record: OverAsked }
   | { readonly state: 'unreadable' }
@@ -70,6 +70,8 @@ export interface OverPorts {
   warn(message: string): void;
   /** Writes it; `false` when it could not be written (then nothing is asked). */
   writeAsked(ferret: string, asked: OverAsked): Promise<boolean>;
+  /** Writes it over a file read as DAMAGED (the state port refuses to write over one, so it is removed first); `false` when it could not. */
+  rewriteDamaged(ferret: string, asked: OverAsked): Promise<boolean>;
   /** Hands the question to Mailbox under `key` (a repeat of one key is the same message). */
   wake(ferret: string, key: string, text: string): Promise<WakeOutcome>;
   /**
@@ -170,7 +172,7 @@ export class OverService {
     if (read.state === 'damaged') {
       const at = iso(this.ports.nowMs());
       const anew: OverAsked = { launch, over: { at, refusedAt: at } };
-      if (!(await this.ports.writeAsked(ferret, anew))) return this.#cannotRead(ferret);
+      if (!(await this.ports.rewriteDamaged(ferret, anew))) return this.#cannotRead(ferret);
       this.ports.warn(
         `the stored question of ${ferret} was damaged and is written anew as refused; the next idle may ask once`,
       );

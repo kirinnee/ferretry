@@ -95,6 +95,12 @@ function world(change: Partial<OverRecord> = {}) {
       if (w.readMode === 'damaged') w.readMode = 'ok';
       return true;
     },
+    rewriteDamaged: async (_ferret, asked) => {
+      if (!w.writable) return false;
+      w.stored = asked;
+      w.readMode = 'ok';
+      return true;
+    },
     wake: async (_ferret, key, text) => {
       w.sent.push({ key, text });
       return { state: w.wake, at: w.wakeAt };

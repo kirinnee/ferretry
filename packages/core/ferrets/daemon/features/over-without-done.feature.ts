@@ -6,7 +6,6 @@ import {
   type RunnerHandle,
   QUESTION_OPEN_KEY,
   QuestionOpen,
-  OverAskedFiles,
   WAITED_ROUTE,
   WaitedRequestSchema,
   type FerretsApi,
@@ -16,6 +15,7 @@ import { harnessFrom } from '../lib/harnesses.ts';
 import { liveHelpers } from '../lib/over/helpers.ts';
 import { endBounded, fitted, newestAgentText } from '../lib/over/last-words.ts';
 import { readScreen } from '../lib/over/screen.ts';
+import { askedStore } from '../lib/over/asked-store.ts';
 import { OverService } from '../lib/over/service.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -33,6 +33,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const { kernel, hooks, registry, service, runnerOf } = f;
   const serial = new KeyedSerialExecutor();
   const asId = (ferret: string): FerretId => ferret as FerretId;
+  const askedFile = askedStore(kernel.state);
   const over = new OverService({
     nowMs: () => kernel.clock.nowMs(),
     binary: BINARY,
@@ -88,27 +89,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         },
         ferret,
       ),
-    readAsked: async ferret => {
-      try {
-        const read = await kernel.state.read(OverAskedFiles, ferret);
-        if (read.ok) return read.value === undefined ? { state: 'none' } : { state: 'record', record: read.value };
-        // The read itself failed: unreadable. Read, and no JSON or not the schema: damaged.
-        return read.error.reason === 'io' || read.error.reason === 'missing'
-          ? { state: 'unreadable' }
-          : { state: 'damaged' };
-      } catch {
-        return { state: 'unreadable' };
-      }
-    },
+    readAsked: askedFile.read,
+    rewriteDamaged: askedFile.rewriteDamaged,
     warn: message => kernel.log.warn('over-asked', { message }),
-    writeAsked: async (ferret, asked) => {
-      try {
-        await kernel.state.write(OverAskedFiles, asked, ferret);
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    writeAsked: askedFile.write,
     wake: async (ferret, key, text) => {
       const found = hooks.provider(FerretWake, FERRET_WAKE_KEY);
       if (found === 'unavailable') return { state: 'unavailable' };

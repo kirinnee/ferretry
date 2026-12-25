@@ -37,8 +37,9 @@ const fromFerretry = (row: Row): boolean =>
 
 /**
  * A row that was typed into the pane, as far as its fate says (a proof may be missing or late, so an unproven one counts too).
- * A passive notice is written as delivered and is never typed: no turn began for it. `timed_out` is a send PROVEN absent (it
- * lay in the queue until it ran out, nothing was typed): it counts for nothing here either.
+ * A passive notice is written as delivered and is never typed: no turn began for it. `timed_out` is a send that never reached the
+ * ferret: either never typed (it lay in the queue until it ran out), or typed and proven not to have landed. No work came of
+ * it, so it counts for nothing here either.
  */
 const wasTyped = (row: Row): boolean =>
   row.passive !== true && (row.fate === 'delivered' || row.fate === 'unaccounted');
