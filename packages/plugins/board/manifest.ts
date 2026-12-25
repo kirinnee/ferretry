@@ -680,7 +680,10 @@ export default definePlugin({
           },
           { flag: '--kind <kind>', help: 'one of find-out | make | act | watch' },
           { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
-          { flag: '--risk <level>', help: 'one of low | medium | high; risk outranks size' },
+          {
+            flag: '--risk <level>',
+            help: 'one of low | medium | high; risk outranks size; the sign-in, money, deleting and going live are never low',
+          },
           {
             flag: '--tag <tag>',
             help: 'a risk tag: data | security | money | prod | contract | hard-to-undo | multi-repo (repeatable) (default: [])',

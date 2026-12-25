@@ -615,6 +615,33 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
     }
   });
 
+  it('should refuse a plan no loop can read for what always gets a second look, and say one plain sentence on the item of the next', async () => {
+    const topic = { ferret: 'lead', id: 'A7' };
+    const paid = { askedBy: 'person', title: 'Set it to 6 dollars' } as const;
+    const worldWith = (decision: LoopDecision) => {
+      const loops = new MemoryLoopDecisions('on');
+      loops.rows.set('F12', decision);
+      return workWorld([fresh({ stage: 'spec', triage: small, topic }, paid)], { loops, roundsInUse: true });
+    };
+    const world = worldWith(ferretSaid('yes'));
+    const answer = await refusalOf(world.spec.write(F12, { markdown: merged }, LEAD));
+    should(answer.message).startWith('&F12 is about money ("6 dollars"), which always gets a second look');
+    should(world.raised.approvals).have.length(0);
+    const readable = merged
+      .replace(/## Done when\n[\s\S]*?(?=\n## |$)/u, '## Done when\n- G1: it is so\n')
+      .replace('merged green', '- run: bun test packages/x (proves G1)');
+    await world.spec.write(F12, { markdown: readable }, LEAD);
+    should(world.raised.approvals[0]?.loop).equal(
+      'This is about money, so I show you the plan first, and another ferret checks it.',
+    );
+    // The owner's own no loop wins: the merge may finish it.
+    const his = worldWith(ownerSaid('no', 'no loop'));
+    await his.spec.write(F12, { markdown: merged }, LEAD);
+    should(his.raised.approvals[0]?.loop).equal(
+      'This is about money, so I show you the plan first. Loop: no. You said: "no loop".',
+    );
+  });
+
   it('should tell the ferret, not the owner, when the owner wants a loop while a plan no loop can read waits', async () => {
     const topic = { ferret: 'lead', id: 'A7' };
     // Whatever its ferret had answered: a yes of the ferret's is no reason to leave "press Change" before an owner who said it.
