@@ -1,6 +1,7 @@
-import { formWords } from '../../contract/snapshot/agenda-form.ts';
-import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
-import { type AnswerInput, isOwner } from '../../contract/v2/index.ts';
+import { formWords } from '../snapshot/agenda-form.ts';
+import type { AgendaFormField } from '../snapshot/agenda.ts';
+import { isOwner } from './authority.ts';
+import type { AnswerInput } from './input.ts';
 
 /**
  * What a ferret is told when its ask is acted on: one short message, typed into its terminal once (the send id is the

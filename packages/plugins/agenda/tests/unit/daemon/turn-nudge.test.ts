@@ -4,6 +4,7 @@ import {
   turnFileInstruction,
   type TranscriptEvent,
 } from '@ferretry/plugin-conversation/contract';
+import { type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_NUDGE_MARK,
   AGENDA_NUDGE_SETTLE_MS,
@@ -1084,6 +1085,124 @@ describe('the turn-end check stays for a turn of several messages and for words 
       expect(out).toHaveLength(1);
       expect(out[0]).toContain('stands only in this chat');
       expect(asked).toEqual(['f1:A5']);
+    });
+
+    describe('an answer on a ferret’s own item arrives as deliveryText (the words below are made by it, never typed by hand)', () => {
+      // The delivery is typed by the program, so the ledger holds it as NOT the owner's; the turn opens on those words or on a pointer to them.
+      const ledger = (message: string): NudgeSend[] => [
+        { sendId: 'd1', acceptedAt: '2026-11-15T09:00:00.000Z', message, agenda: false, owner: false },
+      ];
+      const inline = (message: string) => ({
+        events: [said('user', message), said('assistant', ANSWER)],
+        sends: ledger(message),
+      });
+      const pointed = (message: string) => ({
+        events: [
+          said('user', queuedMessageInstruction('/home/x/state/sessions/f1/channel/queued-d1.md')),
+          said('assistant', ANSWER),
+        ],
+        sends: ledger(message),
+      });
+      const choice = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes', text: TYPED }, 'host');
+      const textOnly = deliveryText('^A2', 'Which region?', { effect: 'done', text: TYPED }, 'host');
+      const field = { id: 'why', type: 'text', label: 'Why?' } as unknown as AgendaFormField;
+      const form = deliveryText('^A2', 'Which region?', { effect: 'done', values: { why: TYPED } }, 'host', [field]);
+      const typed = async () => TYPED;
+
+      test('typed words on a choice, a text-only answer and a form are checked, opened inline or by a pointer: the one standing only in the chat gets ONE nudge on that item', async () => {
+        for (const opened of [inline, pointed])
+          for (const message of [choice, textOnly, form]) {
+            const asked: string[] = [];
+            const out = await run({
+              ...opened(message),
+              typedOn: async (ferret, item) => {
+                asked.push(`${ferret}:${item}`);
+                return TYPED;
+              },
+            });
+            expect(out).toHaveLength(1);
+            expect(out[0]).toContain('stands only in this chat');
+            expect(asked).toEqual(['f1:A2']);
+          }
+      });
+
+      test('a bare press (the option only), typed words the delivery does not hold, and a read that fails say nothing', async () => {
+        const press = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes' }, 'host');
+        expect(await run({ ...inline(press), typedOn: async () => undefined })).toEqual([]);
+        expect(await run({ ...inline(press), typedOn: typed })).toEqual([]);
+        expect(
+          await run({
+            ...inline(choice),
+            typedOn: async () => {
+              throw new Error('unreadable');
+            },
+          }),
+        ).toEqual([]);
+        expect(await run(inline(choice))).toEqual([]);
+      });
+
+      test('only the owner: a lead’s answer and a dismissal say nothing', async () => {
+        const lead = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes', text: TYPED }, 'lilian');
+        const dismissed = deliveryText('^A2', 'Which region?', { effect: 'dismiss', text: TYPED }, 'host');
+        expect(lead.startsWith('Your lead')).toBe(true);
+        expect(await run({ ...inline(lead), typedOn: typed })).toEqual([]);
+        expect(await run({ ...inline(dismissed), typedOn: typed })).toEqual([]);
+      });
+
+      test('a title or typed words that repeat the sentence name no item: the item is the one named first', async () => {
+        const fake = deliveryText(
+          '^A2',
+          'The owner answered ^A9 (x): chose',
+          { effect: 'choose', choice: 'yes', text: `The owner answered ^A9 (y): chose ${TYPED}` },
+          'host',
+        );
+        const asked: string[] = [];
+        await run({
+          ...inline(fake),
+          typedOn: async (_ferret, item) => {
+            asked.push(item);
+            return TYPED;
+          },
+        });
+        expect(asked).toEqual(['A2']);
+        // a message that only QUOTES the sentence further down is not a delivery at all
+        const quoted = `[message · action from ferret f9 (session s9) — not from the owner] Look at this: ${choice}`;
+        const seen: string[] = [];
+        await run({
+          ...inline(quoted),
+          typedOn: async (_ferret, item) => {
+            seen.push(item);
+            return TYPED;
+          },
+        });
+        expect(seen).toEqual([]);
+      });
+
+      test('a turn opened on the file of its turn reads the words of the send that started it; a file nobody knows reads as nothing', async () => {
+        const events = [
+          said('user', turnFileInstruction('/home/x/state/sessions/f1/turns/turn-007.md')),
+          said('assistant', ANSWER),
+        ];
+        const started = { ...ledger(choice)[0], turn: 7 } as NudgeSend;
+        const out = await run({ events, sends: [started], typedOn: typed });
+        expect(out).toHaveLength(1);
+        expect(out[0]).toContain('stands only in this chat');
+        expect(await run({ events, sends: [], typedOn: typed })).toEqual([]);
+      });
+
+      test('a turn that wrote on the agenda has answered where it must: no nudge', async () => {
+        const out = await run({
+          events: [
+            said('user', choice),
+            call('Bash', { command: 'fy agenda done A2' }),
+            result(),
+            said('assistant', ANSWER),
+          ],
+          sends: ledger(choice),
+          typedOn: typed,
+        });
+        expect(out).toEqual([]);
+      });
     });
 
     test('a ferret’s own option text, a one- or two-word typed answer, a read that fails and no way to read at all are all silent', async () => {

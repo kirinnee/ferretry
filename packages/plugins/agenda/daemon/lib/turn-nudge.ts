@@ -301,6 +301,31 @@ export const answerNudgeMessage = (binary: string): string =>
   `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, and they read the agenda, not the chat. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to, or \`${binary} agenda add --file f\`. A decision or an order of theirs goes on its topic. If your reply holds no answer, result or question, do nothing.`;
 
 /**
+ * The other way an answer reaches a ferret: the ask's own delivery (`The owner answered ^A2 (title): chose\n<option>\n<typed words>`, made by
+ * `deliveryText`), which an answer on a ferret's own item takes instead of the board's `[answer to ^A5 «title»]` opener. It reads ONLY at the
+ * start of the words, so a title or typed words that repeat the sentence name no item; the item is the one named FIRST. Only the owner's reads
+ * (a lead's says `Your lead …`, a dismissal `dismissed`); the words after the first line are the option and what was typed.
+ */
+const DELIVERED_ANSWER = /^\s*The owner answered \^([A-Za-z][0-9]+) \(.*\): [^\n]*([\s\S]*)$/u;
+
+/**
+ * The words a turn was opened with. A turn that opens on a pointer ("Read the queued message file …", "Read the file …/turn-NNN.md") holds its
+ * words in the ledger (or the turn's document), not in the opener; anything else is the opener itself. A pointer that names nothing known is the
+ * opener, which reads as nothing.
+ */
+function turnWords(opener: string, sends: readonly NudgeSend[], documents: readonly NudgeTurnDocument[]): string {
+  const pointer = parseHandoffPointer(opener);
+  if (pointer?.kind === 'queued') return sends.find(send => send.sendId === pointer.sendId)?.message ?? opener;
+  if (pointer?.kind === 'turn')
+    return (
+      sends.find(send => send.turn === pointer.turn)?.message ??
+      documents.find(document => document.turn === pointer.turn)?.text ??
+      opener
+    );
+  return opener;
+}
+
+/**
  * An owner's ANSWER ON AN ITEM that is the owner's own words. The board delivers every answer as `[answer to ^A5 «title»] <answer>`, whoever
  * wrote the answer: a picked option, a form's labels and the item's own title are the ferret's words, so a bare button press says nothing. Only an
  * answer whose text stands, whole and at least {@link HELD_WORDS_MIN} words long, in what the owner TYPED on that item (Asks' own record:
@@ -311,6 +336,11 @@ async function answeredWithTypedWords(
   opener: string,
   typedOn: (item: string) => Promise<string | undefined>,
 ): Promise<boolean> {
+  const delivered = DELIVERED_ANSWER.exec(opener);
+  if (delivered?.[1] !== undefined) {
+    const typed = squeezed((await typedOn(delivered[1]).catch(() => undefined)) ?? '');
+    if (typed.split(' ').length >= HELD_WORDS_MIN && borderHeld(squeezed(delivered[2] ?? ''), typed)) return true;
+  }
   for (const part of parseAgendaMessage(opener)?.parts ?? []) {
     const [item] = part.items;
     if (part.kind !== 'answer' || item === undefined) continue;
@@ -545,7 +575,8 @@ export class AgendaTurnNudge {
     const typedOn = this.ports.typedOn;
     const byOwner =
       openedByOwner(finished.opener, sends, subject.mode, documents) ||
-      (typedOn !== undefined && (await answeredWithTypedWords(finished.opener, item => typedOn(ferret, item))));
+      (typedOn !== undefined &&
+        (await answeredWithTypedWords(turnWords(finished.opener, sends, documents), item => typedOn(ferret, item))));
     const nudge = attentionNudge(finished, subject, this.binary, own.newest, byOwner);
     if (nudge === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);
