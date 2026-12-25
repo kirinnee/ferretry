@@ -43,6 +43,7 @@ import {
 } from './liveness.ts';
 import type { StuckVerdict } from './stuck-judge.ts';
 import { waitingOnOwner } from './sus.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import type { InterruptPhase } from './state.ts';
 import { growingBlessingMs } from './bless.ts';
 import { instantMs } from './time.ts';
@@ -437,7 +438,13 @@ export class WardenLivenessMonitor {
         watch !== undefined ||
         (!waitingOnOwner(target.turnState, false) &&
           (this.lastQuiet.get(target.id) ?? 0) >= WHOLE_LOOK_AFTER_QUIET_SECONDS);
-      const sample = await this.ports.sample(target, { whole }).catch((): LivenessSample => ({}));
+      const taken = await this.ports.sample(target, { whole }).catch((): LivenessSample => ({}));
+      // A ferret the owner drives is watched for no sign of life, and tells only (`no-sign-of-life`): its own work is the clock, never the
+      // owner's typing. The transcript digest moves with every line the owner sends, so for such a ferret the model's own newest event stands
+      // in for it: a person who writes every few minutes to a turn that never answers does not keep it "alive".
+      const driven = target.mode === 'interactive';
+      const drivenWatched = driven && drivenMayRun('no-sign-of-life', target.mode);
+      const sample: LivenessSample = drivenWatched ? { ...taken, transcriptHash: taken.model?.at } : taken;
       const launchMs = this.launchedAt.get(target.id);
       this.launchedAt.delete(target.id);
       let previous = this.tracks.get(target.id);
@@ -467,7 +474,10 @@ export class WardenLivenessMonitor {
           : lagged;
       // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
       // their conversation. (Its helpers used to look like a live subprocess and hid this.)
-      const handedBack = target.waiting || target.mode === 'interactive';
+      // Mid-turn only: a ferret at its prompt or on a question is never judged. A driven ferret is judged only where the table says so.
+      const handedBack = target.waiting || (driven && !drivenWatched);
+      // Never a message, a key or an Escape into a ferret the owner drives: it is only SEEN (a frozen mark the sweep tells).
+      const mayNudge = options.nudgeAllowed && !driven;
       let grace = this.inGrace(target.id);
       const lookWall = this.ports.nowMs() - nowMs;
       const lookMono = (this.ports.monotonicMs?.() ?? this.ports.nowMs()) - mono;
@@ -539,7 +549,7 @@ export class WardenLivenessMonitor {
         ? { ...anchored, ledger: { ...anchored.ledger, lastMeaningfulPaneAt: new Date(nowMs).toISOString() } }
         : anchored;
       const step = reflexStep(working, nowMs, this.settings(target), {
-        nudgeAllowed: options.nudgeAllowed,
+        nudgeAllowed: mayNudge,
         suspended,
       });
       this.tracks.set(target.id, step.track);
@@ -553,7 +563,7 @@ export class WardenLivenessMonitor {
       // (the same `suspended` test as every other verdict), and nothing is asked when nothing could be done with the answer.
       const quietQuestion =
         !suspended &&
-        options.nudgeAllowed &&
+        mayNudge &&
         !step.nudge &&
         step.track.nudgedAt === undefined &&
         step.assessment.quietSeconds >= JUDGE_AFTER_QUIET_SECONDS &&
@@ -615,7 +625,7 @@ export class WardenLivenessMonitor {
           const frozenMs = instantMs(settled.track.frozenAt);
           const read = sample.paneHash !== undefined && sample.model !== undefined;
           const due =
-            options.nudgeAllowed &&
+            mayNudge &&
             !suspended &&
             read &&
             deliveredAt !== undefined &&
@@ -634,7 +644,11 @@ export class WardenLivenessMonitor {
           // After a CONFIRMED Escape the ferret is judged only on what it does next. A turn that is over is no reason to let it go:
           // only a declared wait, an interactive pane (the owner's), a question, or a relaunch since is.
           const pressedMs = Date.parse(watch.pressedAt);
-          const left = handedBack || target.turnState === 'needs-input' || this.launchedSince(target.id, pressedMs);
+          const left =
+            target.waiting ||
+            target.mode === 'interactive' ||
+            target.turnState === 'needs-input' ||
+            this.launchedSince(target.id, pressedMs);
           // Silence is observed time only: an unreadable look, a late tick or a first look adds none (and starts the count again).
           // Only time after the resume words were DELIVERED, and never time the owner held it (a hold, or one that cannot be read, restarts it).
           const before = this.silent.get(target.id);

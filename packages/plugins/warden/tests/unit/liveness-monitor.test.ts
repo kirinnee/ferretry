@@ -130,14 +130,10 @@ describe('the liveness monitor', () => {
     should(monitor.ledger('s1')).be.undefined();
   });
 
-  it('should never nudge or freeze a waiting or interactive ferret, and never nudge when it may not', async () => {
+  it('should never nudge or freeze a waiting ferret, and never nudge when it may not', async () => {
     // Arrange
     const { monitor, advance } = subject({
-      targets: () => [
-        target({ id: 'parked', waiting: true }),
-        target({ id: 'chat', mode: 'interactive' }),
-        target({ id: 'plain' }),
-      ],
+      targets: () => [target({ id: 'parked', waiting: true }), target({ id: 'plain' })],
     });
     const events: string[] = [];
 
@@ -149,6 +145,98 @@ describe('the liveness monitor', () => {
 
     // Assert
     should(events).deepEqual(['plain:frozen']);
+  });
+
+  describe('a ferret the owner drives, in the middle of a turn', () => {
+    const driven = (overrides: Partial<LivenessTarget> = {}): LivenessTarget =>
+      target({ id: 'chat', mode: 'interactive', ...overrides });
+    /** Ticks for `minutes` and returns what each tick said, as `tick:kind`. */
+    async function run(
+      monitor: WardenLivenessMonitor,
+      advance: (ms: number) => void,
+      minutes: number,
+      nudgeAllowed = true,
+    ): Promise<string[]> {
+      const said: string[] = [];
+      for (let tick = 0; tick <= minutes * 2; tick += 1) {
+        said.push(...(await monitor.tick({ nudgeAllowed })).map(event => `${tick}:${event.kind}`));
+        advance(TICK_MS);
+      }
+      return said;
+    }
+
+    it('should only SEE a ferret with no sign of life: a frozen mark after the frozen time, never a nudge, even where nudging is allowed', async () => {
+      // Arrange
+      const { monitor, advance } = subject({ targets: () => [driven()] });
+      monitor.arm();
+
+      // Act: twenty minutes of total silence
+      const said = await run(monitor, advance, 20);
+
+      // Assert
+      should(said.filter(entry => entry.endsWith(':nudge'))).deepEqual([]);
+      should(said.filter(entry => entry.endsWith(':frozen'))).have.length(1);
+      should(monitor.frozenAt('chat')).not.be.undefined();
+    });
+
+    it("should not let the owner's own typing keep it alive: only the ferret's own work is the clock", async () => {
+      // Arrange: the first turn is never answered, and a person sends a line every four minutes (the transcript grows, the model writes nothing)
+      let lines = 0;
+      let tick = 0;
+      const { monitor, advance } = subject({
+        targets: () => [driven()],
+        sample: () => {
+          tick += 1;
+          if (tick % 8 === 0) lines += 1;
+          return { paneHash: 'same', transcriptHash: `person-${lines}` };
+        },
+      });
+      monitor.arm();
+
+      // Act
+      const said = await run(monitor, advance, 20);
+
+      // Assert
+      should(said.filter(entry => entry.endsWith(':frozen'))).have.length(1);
+    });
+
+    it("should read the ferret's own model lines, a counter or a program of its own as life", async () => {
+      // Arrange: the model writes a line every five minutes
+      let tick = 0;
+      const { monitor, advance } = subject({
+        targets: () => [driven()],
+        sample: () => {
+          tick += 1;
+          return {
+            paneHash: 'same',
+            transcriptHash: `all-${Math.floor(tick / 10)}`,
+            model: { at: new Date(NOW + Math.floor(tick / 10) * 300_000).toISOString() },
+          };
+        },
+      });
+      monitor.arm();
+
+      // Act
+      const said = await run(monitor, advance, 30);
+
+      // Assert
+      should(said).deepEqual([]);
+      should(monitor.frozenAt('chat')).be.undefined();
+    });
+
+    it('should judge nothing of a ferret that waits on its owner or is at its prompt', async () => {
+      // Arrange
+      const { monitor, advance } = subject({
+        targets: () => [driven({ turnState: 'your-turn' }), driven({ id: 'parked', waiting: true })],
+      });
+      monitor.arm();
+
+      // Act
+      const said = await run(monitor, advance, 25);
+
+      // Assert
+      should(said).deepEqual([]);
+    });
   });
 
   it('should discount a tick that ran long after it was due, starting the silence again', async () => {
