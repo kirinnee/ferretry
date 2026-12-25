@@ -145,17 +145,20 @@ describe('what a switch is refused for, before anything is read or written', () 
     ]);
   });
 
-  test('topics cannot be turned off yet: a 409 with one sentence, nothing read or written, even when confirmed', async () => {
-    const w = world();
-    for (const confirmed of [{}, { withDependents: true, withNeeds: true }]) {
-      const refused = await refusal(() => w.post({ id: 'topics', to: 'off', ...confirmed }));
-      expect([refused.status, refused.code, refused.message]).toEqual([
-        409,
-        'plugin_off_not_yet',
-        'Topics cannot be turned off yet: Agenda and Board still read them, and this switch opens once they work without them.',
-      ]);
-    }
-    expect(w.asked).toEqual([]);
+  test('topics ride the work switch: off writes only their own line, on writes work: on and says all three', async () => {
+    const off = world({ running: { topics: true } });
+    await off.files.reload();
+    await off.files.write('kernel', PluginsConfig, undefined, 'work: on\n', { confirmedLoosening: true });
+    const done = json(await off.post({ id: 'topics', to: 'off' }));
+    expect(done).toMatchObject({ outcome: 'applied', ids: ['topics'], shown: ['topics'], restartNeeded: true });
+    expect(off.fs.snapshot().get(PLUGINS) ?? '').toContain('topics: off');
+    const on = world({ running: { board: false, agenda: false, topics: false } });
+    await on.files.reload();
+    expect(json(await on.post({ id: 'topics', to: 'on' }))).toMatchObject({
+      ids: ['topics'],
+      shown: ['board', 'agenda', 'topics'],
+    });
+    expect(on.fs.snapshot().get(PLUGINS) ?? '').toContain('work: on');
   });
 
   test('turning one off names what needs it and writes nothing until it is confirmed; the confirmation takes them along', async () => {
@@ -289,7 +292,12 @@ describe('what a switch writes', () => {
       running: { board: false, agenda: false },
     });
     const done = json(await w.post({ id: 'board', to: 'on' }));
-    expect(done).toMatchObject({ outcome: 'applied', ids: ['board'], shown: ['board', 'agenda'], restartNeeded: true });
+    expect(done).toMatchObject({
+      outcome: 'applied',
+      ids: ['board'],
+      shown: ['board', 'agenda', 'topics'],
+      restartNeeded: true,
+    });
     expect(claims).toBe(1);
     expect(w.fs.snapshot().get(PLUGINS)).toContain('work: on');
   });
@@ -323,7 +331,7 @@ describe('what a switch writes', () => {
     proof.held = true;
     expect(json(await w.post({ id: 'board', to: 'on' }))).toMatchObject({
       outcome: 'applied',
-      shown: ['board', 'agenda'],
+      shown: ['board', 'agenda', 'topics'],
       restartNeeded: true,
     });
     expect(w.files.writer().held()).toEqual([]);
@@ -349,7 +357,7 @@ describe('what a switch writes', () => {
     expect(w.files.writer().held()).toHaveLength(1);
     const answer = json(await w.post({ id: 'board', to: 'on' }));
     expect(answer).toMatchObject({ outcome: 'pending', restartNeeded: false });
-    expect(answer.changes).toEqual(['turns work on (Board and Agenda start)', 'turns speaker on']);
+    expect(answer.changes).toEqual(['turns work on (Board, Agenda and Topics start)', 'turns speaker on']);
     // Neither the press nor the hand edit is in effect, and the proof is still there for the Confirm.
     expect(w.files.port('kernel').file(PluginsConfig)).toEqual({ plugins: { speaker: 'off' } });
     expect(proof.held).toBe(true);
@@ -437,7 +445,7 @@ describe('what a switch writes', () => {
     });
     expect(json(await w.post({ id: 'board', to: 'on' }))).toMatchObject({
       outcome: 'unchanged',
-      shown: ['board', 'agenda'],
+      shown: ['board', 'topics'],
       restartNeeded: false,
     });
   });

@@ -22,8 +22,6 @@ export default definePlugin({
   api: 5,
   core: false,
   kinds: [],
-  // In the chat set while topics cannot be switched off (data rule 6): simple mode keeps them, so `fy agenda all` works there. STEP 7 TAKES THIS OUT AGAIN.
-  chatSet: true,
 
   needs: { asks: AsksPortV2 },
   provides: { served: TopicsServedPortV2 },

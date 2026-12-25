@@ -4,9 +4,8 @@
  * Pure: no file, no daemon, no words a command or a screen would say (each side words a refusal its own way).
  *
  * - Core pieces are never switched.
- * - Topics cannot be turned OFF until the rest of the system works without them (`OFF_NOT_YET`; STEP 7 of the topics plugin removes it).
  * - Turning one off names what NEEDS it first; turning one on names what it needs that is off.
- * - Board and Agenda ride one `work` switch: turning either on turns `work` on, so both start.
+ * - Board, Agenda and Topics ride one `work` switch: turning any of them on turns `work` on, so all three start.
  * - A plugin that starts off (`Manifest.startsOff`) is off without a line, so turning it on writes one.
  * - `plugins.yaml` is edited key by key, so a person's comments stay.
  */
@@ -90,17 +89,6 @@ export function buildPluginGraph(plugins: readonly GraphSubject[]): PluginGraph 
   };
 }
 
-/**
- * Plugins that cannot be turned off YET: items with no topic are not handled everywhere, so a home with topics off would lose a
- * question (the topics plugin's step 4 to 6). Step 7 empties this list and the switch then works.
- */
-export const OFF_NOT_YET: readonly string[] = ['topics'];
-
-/** The one sentence a person is told when they turn off a plugin of `OFF_NOT_YET` (the CLI and the route say it the same). */
-export function offNotYetSentence(title: string): string {
-  return `${title} cannot be turned off yet: Agenda and Board still read them, and this switch opens once they work without them.`;
-}
-
 /** The plugin a switch is asked of. */
 export interface SwitchSubject {
   readonly id: string;
@@ -111,8 +99,6 @@ export interface SwitchSubject {
 export type SwitchRefusal =
   /** A core piece: never switched. */
   | { readonly kind: 'core'; readonly title: string }
-  /** Cannot be turned off yet (`OFF_NOT_YET`). */
-  | { readonly kind: 'not-yet'; readonly title: string }
   /** Turning it off stops these running plugins too; they were not confirmed. */
   | { readonly kind: 'needed-by'; readonly title: string; readonly ids: readonly string[] }
   /** Turning it on needs these, which are off; they were not confirmed. */
@@ -146,8 +132,6 @@ export interface SwitchRequest {
 export function planSwitch(request: SwitchRequest): SwitchPlan {
   const { subject, to, graph } = request;
   if (subject.core) return { kind: 'refused', refusal: { kind: 'core', title: subject.title } };
-  if (to === 'off' && OFF_NOT_YET.includes(subject.id))
-    return { kind: 'refused', refusal: { kind: 'not-yet', title: subject.title } };
   const ids = [subject.id];
   if (to === 'off') {
     const running = graph.dependentsOf(subject.id).filter(plugin => request.running(plugin) === true);
@@ -162,6 +146,18 @@ export function planSwitch(request: SwitchRequest): SwitchPlan {
   }
   const together = to === 'on' && ids.some(id => WORK_PLUGINS.includes(id));
   return { kind: 'ok', ids, shown: together ? [...new Set([...WORK_PLUGINS, ...ids])] : ids, together };
+}
+
+/**
+ * What is said to start or stop: the plan's `shown` without a work plugin its OWN `off` line keeps off (turning Board on with
+ * `topics: off` in the file starts Board and Agenda, not Topics). What the switch itself writes (`ids`) is always said.
+ */
+export function shownOnSwitch(
+  plan: { readonly ids: readonly string[]; readonly shown: readonly string[] },
+  fileText: string,
+): readonly string[] {
+  const own = parsePluginsFile(fileText)?.plugins ?? {};
+  return plan.shown.filter(id => plan.ids.includes(id) || own[id] !== 'off');
 }
 
 /**
