@@ -320,6 +320,48 @@ function noticeDialog(lines: readonly string[], footerAt: number, footer: string
 }
 
 /**
+ * A full page with one answer, "Enter to continue" (Claude Code 2.1.353's auto-mode notice for a login that is not
+ * Anthropic's own: it blocks at the first command it must check). There is no list and no cursor: the page is its words
+ * under the full-width rule and a footer that is, WHOLE, `enter to continue` and perhaps `· esc to cancel` (or `close`). It
+ * is read by its SHAPE, strictly: the footer is the frame's last line and exactly that line, the nearest full-width rule
+ * sits above it, and between them are at least two lines of words with no composer glyph, cursor row or numbered row. A
+ * message that only quotes the footer is never it (a live conversation has its composer under any quote), and an editor
+ * or help frame that borrows the footer shows a list or a composer. The words are joined on single spaces, so the same
+ * page wrapped at 80 or 120 columns is the same dialog; the title is its first sentence, the body the rest.
+ *
+ * Its one answer is Continue: Enter, which is where the cursor already is (`selected` 1). A person decides, because
+ * the page speaks about billing: no Warden rule names it (`dialog-rules.ts`).
+ */
+const CONTINUE_FOOTER = /^\s*enter to continue(?:\s\u00B7\s(?:esc to (?:cancel|close)))?\s*$/iu;
+
+function fullPageNotice(lines: readonly string[], footerAt: number, footer: string): HarnessDialog | undefined {
+  if (!CONTINUE_FOOTER.test(footer)) return undefined;
+  let rule = -1;
+  for (let index = footerAt - 1; rule < 0 && index >= Math.max(0, footerAt - HEADER_REACH_LINES); index -= 1)
+    if (RULE.test(lines[index] as string)) rule = index;
+  if (rule < 0) return undefined;
+  const under = lines.slice(rule + 1, footerAt);
+  const words = under.filter(line => !blank(line)).map(line => line.trim());
+  if (words.length < 2) return undefined;
+  if (under.some(line => COMPOSER_GLYPH.test(line) || rowOf(line)?.cursor === true || rowOf(line)?.digit === true))
+    return undefined;
+  const text = words.join(' ').replace(/\s+/gu, ' ');
+  const end = /[.!?](?=\s|$)/u.exec(text);
+  const title = end === null ? text : text.slice(0, end.index + 1);
+  const rest = text.slice(title.length).trim();
+  const closer = ESCAPE_WORD.exec(footer)?.[1]?.toLowerCase();
+  const dialog = {
+    harness: 'claude-code' as const,
+    kind: 'other' as const,
+    title: clip(title, LIMITS.title),
+    ...(rest === '' ? {} : { body: clip(rest, LIMITS.body) }),
+    options: [{ number: 1, label: 'Continue', grantsTrust: false }],
+    ...(closer === undefined ? {} : { escape: closer }),
+  };
+  return { id: promptDigest(JSON.stringify(dialog)), ...dialog, selected: 1 };
+}
+
+/**
  * A dialog a frame is parked on, and whether its cursor was positively read.
  *
  * `cursorRead` is false for a RECOGNISED dialog whose cursor is on no row or on several (a redraw, a stale marker):
@@ -453,6 +495,8 @@ export function readHarnessDialogFrame(pane: string): HarnessDialogFrame | undef
 
   const info = noticeDialog(lines, footerAt, footer);
   if (info !== undefined) return { dialog: info, cursorRead: true, names: namesOf(info) };
+  const page = fullPageNotice(lines, footerAt, footer);
+  if (page !== undefined) return { dialog: page, cursorRead: true, names: namesOf(page) };
 
   const found = dialogRows(lines, 0, footerAt);
   if (found === undefined) return undefined;
