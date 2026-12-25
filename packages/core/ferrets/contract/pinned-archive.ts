@@ -156,6 +156,7 @@ const takesFiles = (root: RootHandle): root is FileRoot =>
  * name. One place for every program and version, so what a killed install left is found by the next one even when the pin moved on.
  */
 const STAGES = '.unpacking';
+const STAGE_NAME = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
 /** The private folders of the installs that run in this process now. */
 const running = new Set<string>();
@@ -164,20 +165,34 @@ const running = new Set<string>();
  * Removes what a daemon that was killed while it unpacked left behind: every folder but the ones of installs running in THIS
  * process, which remove their own. One daemon owns a home, so any other belongs to a process that is gone; no clock is asked, since
  * a file's time against the process's start would judge wrong once the machine's clock is set. Best effort: a leftover only costs disk.
+ *
+ * Only a real folder with a name this installer makes is ever removed. Answers whether an install may unpack here: a link (or a
+ * file) at the folder's own name would send the sweep and the unpacking into another folder of the root, the installed program's say.
+ *
+ * Declared gap: the look and the removal are separate calls, so another program of the SAME user could swap the folder for a link in
+ * between. The removal stays inside this root and takes only names of this shape, and that program could delete them itself.
  */
-async function sweepStages(root: FileRoot, stages: FencedPath): Promise<void> {
+async function sweepStages(root: FileRoot, stages: FencedPath): Promise<boolean> {
+  const folder = await root.lstat(stages).catch(() => 'unknown' as const);
+  if (folder === undefined) return true;
+  if (folder === 'unknown' || folder.kind !== 'directory') return false;
   for (const name of await root.list(stages).catch(() => [] as readonly string[])) {
     const left = `${stages}/${name}` as FencedPath;
-    if (!running.has(left)) await root.remove(left).catch(() => undefined);
+    if (!STAGE_NAME.test(name) || running.has(left)) continue;
+    if ((await root.lstat(left).catch(() => undefined))?.kind === 'directory')
+      await root.remove(left).catch(() => undefined);
   }
+  return true;
 }
 
 /**
- * What `tar` (asked for English, `LC_ALL=C`) and the system's own errors say when the disk ran out. GNU tar names a write that got
+ * What `tar` (asked for English, `LC_ALL=C`) says when the disk ran out. GNU tar names a write that got
  * only partly through, which is how a disk fills up, by its counts alone (measured).
  */
 const DISK_FULL = /no space left on device|disk quota exceeded|wrote only \d+ of \d+ bytes/iu;
-const isDiskFull = (error: unknown): boolean => error instanceof Error && DISK_FULL.test(error.message);
+/** The same of an error the system threw: its code alone counts, since the C library's own calls (macOS) carry no such words. */
+const isDiskFull = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && (error.code === 'ENOSPC' || error.code === 'EDQUOT');
 
 /**
  * Moves the held file to `to` with `publishFile`. A throw can come AFTER the one rename (a folder sync): the move is made when the
@@ -218,8 +233,7 @@ async function installThroughDisk(
     sentence: `${label} could not be installed: the disk is full. It needs ${Math.ceil(size / 1_000_000)} MB of free space.`,
   } as const;
   const stages = root.resolve(STAGES);
-  if (!stages.ok) return refused;
-  await sweepStages(root, stages.value);
+  if (!stages.ok || !(await sweepStages(root, stages.value))) return refused;
   const stage = `${stages.value}/${globalThis.crypto.randomUUID()}` as FencedPath;
   const unpackedAt = `${stage}/unpacked` as FencedPath;
   let held: RootOpenedBytes | undefined;

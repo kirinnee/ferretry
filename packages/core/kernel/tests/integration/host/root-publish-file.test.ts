@@ -17,9 +17,9 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FencedPath, RootHandle, RootName, RootOpenedBytes } from '../../../contract/index.ts';
-import { type HostFs, nodeFs } from '../../../host/index.ts';
-import { type DescriptorCalls, loadDescriptorCalls } from '../../../host/adapters/pinned/descriptor-calls.ts';
+import type { HostFs } from '../../../host/index.ts';
 import { type RootsOptions, rootsPortFor } from '../../../host/roots.ts';
+import { renameSeamFs } from '../../../testing/rename-seam.ts';
 
 /**
  * `RootHandle.publishFile` over the real disk: a file already in `downloads`, held open, is moved onto a name in one step. Every
@@ -42,32 +42,10 @@ let renameFails: Error | undefined;
 beforeEach(() => {
   renameFails = undefined;
 });
-const hostFs = (): HostFs => {
-  if (!descriptorCallsOnly) {
-    const fs = nodeFs(() => crypto.randomUUID());
-    return {
-      ...fs,
-      rename: async (from, to) => {
-        if (renameFails !== undefined) throw renameFails;
-        await fs.rename(from, to);
-      },
-    };
-  }
-  const calls = (): DescriptorCalls => {
-    const real = loadDescriptorCalls();
-    return {
-      ...real,
-      renameat: (from, fromName, to, toName) => {
-        if (renameFails !== undefined) throw renameFails;
-        real.renameat(from, fromName, to, toName);
-      },
-    };
-  };
-  return nodeFs(() => crypto.randomUUID(), {
-    descriptorFolder: '/nonexistent-descriptor-folder',
-    descriptorCalls: calls,
-  });
-};
+const hostFs = (): HostFs =>
+  renameSeamFs(() => {
+    if (renameFails !== undefined) throw renameFails;
+  }, descriptorCallsOnly);
 
 async function world(
   wrap: (fs: HostFs) => HostFs = fs => fs,

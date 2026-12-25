@@ -7,6 +7,7 @@ import { milliseconds } from '@ferretry/std';
 import { nodeFs, type HostFs } from '../../../kernel/host/index.ts';
 import { bunSpawn } from '../../../kernel/host/adapters/process.ts';
 import { rootsPortFor } from '../../../kernel/host/roots.ts';
+import { renameSeamFs } from '../../../kernel/testing/rename-seam.ts';
 import { installPinnedArchive, unpackPinnedArchive } from '../../contract/index.ts';
 
 const parents: string[] = [];
@@ -201,19 +202,18 @@ describe('the pinned-archive install against real tar and the production downloa
     const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
     const eio = Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
     const renamed: string[] = [];
-    const w = await world(archive, fs => ({
-      ...fs,
-      rename: async (_from, to) => {
-        renamed.push(to);
+    const w = await world(archive, () =>
+      renameSeamFs(leaf => {
+        renamed.push(leaf);
         throw eio;
-      },
-    }));
+      }),
+    );
     await writeFile(w.path, 'real program');
     await chmod(w.path, 0o600);
     const done = await installPinnedArchive(w.kernel, await w.options());
     expect(done.installed).toBe(false);
     expect((await stat(w.path)).mode & 0o777).toBe(0o600);
-    expect(renamed.map(to => to.split('/').at(-1))).toEqual(['tool']);
+    expect(renamed).toEqual(['tool']);
   });
 });
 
@@ -277,6 +277,29 @@ describe('the program never passes through the daemon', () => {
     expect(await left(w)).toEqual(['tool']);
   });
 
+  test.each([
+    ['ENOSPC', false],
+    ['ENOSPC', true],
+    ['EDQUOT', true],
+  ])(
+    'a rename that meets a full disk (%s, descriptor calls only: %p) says so by its code alone',
+    async (code, callsOnly) => {
+      const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+      // The words of the C library's own calls: the code and the step, no sentence.
+      const w = await world(archive, () =>
+        renameSeamFs(() => {
+          throw Object.assign(new Error(`${code}: rename`), { code });
+        }, callsOnly),
+      );
+      expect(await installPinnedArchive(w.kernel, await w.options())).toEqual({
+        installed: false,
+        sentence: 'Tool could not be installed: the disk is full. It needs 1 MB of free space.',
+      });
+      expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+      expect(await left(w)).toEqual(['tool']);
+    },
+  );
+
   test('a file that is not the size the listing said, or a tar that fails, is refused and the old install stays', async () => {
     for (const after of ['grown', 'failed']) {
       const w = await planted();
@@ -298,22 +321,24 @@ describe('the program never passes through the daemon', () => {
 
   test('a program that is changed while it is checked is not the one that was checked: the old install stays', async () => {
     const w = await planted();
-    const place = w.kernel.roots.root('downloads').resolve('tool/1.0/candidate/bin/tool');
-    if (!place.ok) throw new Error('unplaceable');
+    const seen: string[] = [];
     const done = await installPinnedArchive(w.kernel, {
       ...(await w.options()),
       candidate: {
-        path: place.value,
+        path: w.path as FencedPath,
         refusal: 'refused',
         accept: async path => {
+          seen.push(await readFile(path, 'utf8'));
           await writeFile(path, 'evil program');
+          seen.push(await readFile(path, 'utf8'));
           return true;
         },
       },
     });
+    expect(seen).toEqual(['real program', 'evil program']);
     expect(done).toEqual({ installed: false, sentence: 'Tool could not be installed. Try again.' });
     expect(await readFile(w.path, 'utf8')).toBe('the existing install');
-    expect(await stat(place.value).catch(() => undefined)).toBeUndefined();
+    expect(await left(w)).toEqual(['tool']);
   });
 
   test('a program that hangs in its version check is ended by the time limit of the check, and the old install stays', async () => {
@@ -347,19 +372,53 @@ describe('the program never passes through the daemon', () => {
     expect(await stat(place.value).catch(() => undefined)).toBeUndefined();
   });
 
+  const DEAD = '0e2d6f0a-1111-4222-8333-444455556666';
+  test('a link at the folder installs unpack in is not followed: nothing in the folder it names is swept, and nothing is unpacked', async () => {
+    const w = await planted();
+    // The worst case: it names the very folder the installed program lies in, and that holds a folder with a stage's name.
+    const installed = join(w.path, '..');
+    await mkdir(join(installed, DEAD));
+    await symlink(installed, stagesOf(w));
+    expect(await installPinnedArchive(w.kernel, await w.options())).toEqual({
+      installed: false,
+      sentence: expect.stringContaining(UNPACKED),
+    });
+    expect((await readdir(installed)).toSorted()).toEqual([DEAD, 'tool']);
+    expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+  });
+
+  test('the sweep takes only folders with a name an install makes: anything else in there is not its own', async () => {
+    const w = await planted();
+    await mkdir(join(stagesOf(w), 'notes'), { recursive: true });
+    await writeFile(join(stagesOf(w), DEAD), 'a file');
+    const other = DEAD.replace('0e', '1e');
+    await symlink(join(w.path, '..'), join(stagesOf(w), other));
+    await mkdir(join(stagesOf(w), DEAD.replace('0e', '2e')));
+    expect(await installPinnedArchive(w.kernel, await w.options())).toEqual({ installed: true });
+    expect((await readdir(stagesOf(w))).toSorted()).toEqual([DEAD, other, 'notes']);
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+  });
+
   test('what a dead process left is swept, but never the folder of an install that is running, however old its time says it is', async () => {
     const w = await planted();
-    await mkdir(join(stagesOf(w), 'dead'), { recursive: true });
+    // The dead one is as young as a folder can be, the running one as old: only whose it is may count.
+    await mkdir(join(stagesOf(w), DEAD), { recursive: true });
+    let met: readonly string[] = [];
     let second: unknown;
     const kernel = over(w, async (program, args, options) => {
       if (args[0] === '-xzf') {
-        await utimes(args[3] as string, new Date(0), new Date(0));
+        const stage = join(args[3] as string, '..');
+        await mkdir(join(stagesOf(w), DEAD), { recursive: true });
+        await utimes(stage, new Date(0), new Date(0));
         second = await installPinnedArchive(w.kernel, await w.options());
+        met = (await readdir(stagesOf(w))).map(name => join(stagesOf(w), name));
+        expect(met).toEqual([stage]);
       }
       return await real(program, args, options);
     });
     expect(await installPinnedArchive(kernel, await w.options())).toEqual({ installed: true });
     expect(second).toEqual({ installed: true });
+    expect(met).toHaveLength(1);
     expect(await left(w)).toEqual(['tool']);
   });
 
