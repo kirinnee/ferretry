@@ -55,6 +55,17 @@ async function waitFor<T>(what: string, read: () => Promise<T>, done: (value: T)
     await Bun.sleep(300);
     value = await read();
   }
+  if (!done(value) || what === 'nothing waits any more') {
+    const log = await readFile(path.join(daemon.home, 'logs/fyd.log'), 'utf8').catch(() => 'no log');
+    for (const line of log.split('\n')) if (!done(value) || /repo files:/u.test(line)) console.log(`PROBE LOG ${line.slice(0, 420)}`);
+    for (const id of ferrets) {
+      const state = JSON.parse(await readFile(await stateFile(id), 'utf8').catch(() => '{}')) as Record<string, unknown>;
+      console.log(`PROBE STATE ${id} status=${String(state.status)} reason=${String(state.reason)}`);
+      const seen = await daemon.call('GET', `/v1/ferrets/${id}`);
+      console.log(`PROBE FERRET ${JSON.stringify({ state: seen.json?.state, stateAt: seen.json?.stateAt, cause: seen.json?.cause, launchCount: seen.json?.launchCount })}`);
+    }
+    console.log(`PROBE WAITING ${JSON.stringify(await waitingRows())} done=${String(done(value))} what=${what} now=${new Date().toISOString()}`);
+  }
   expect(done(value), `${what}: ${JSON.stringify(value)}\n${daemon.logs().slice(-3000)}`).toBe(true);
   return value;
 }
@@ -166,7 +177,22 @@ describe('an approval right after a daemon restart starts the waiting ferrets by
   });
 
   it('opens the gate (the stops read as confirmed again): both start by themselves, and each is typed the first task exactly once', async () => {
-    for (const [id, original] of documents) await writeFile(await stateFile(id), original);
+    {
+      const seen = new Map<string, string>();
+      const from = Date.now();
+      while (Date.now() - from < 4_000) {
+        for (const id of ferrets) {
+          const file = await stateFile(id);
+          const facts = await import('node:fs/promises').then(fs => fs.stat(file));
+          const mark = `${facts.ino} ${facts.mtimeMs}`;
+          if (seen.get(id) !== mark) console.log(`PROBE WRITE ${id} at +${Date.now() - from} ms ${mark}`);
+          seen.set(id, mark);
+        }
+        await Bun.sleep(4);
+      }
+    }
+    console.log(`PROBE GATE ${new Date().toISOString()}`);
+  for (const [id, original] of documents) await writeFile(await stateFile(id), original);
     await waitFor('both are typed the first task', firstTaskLines, count => count >= 2);
     await waitFor('nothing waits any more', waitingRows, rows => rows.length === 0);
     // Nothing more arrives: two lines in all while the harness settles, and no ferret was tried a second time.
