@@ -58,6 +58,11 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
   reading of them (`transcriptUsageLimit`, `transcriptLoginEnded`) is not exposed to the Warden, so the proof does not exist
   yet. The first try (commits `09f59b384f` and `64724390e5`) is reverted in this branch; `quietSinceCut` proved only that
   nobody wrote since, which is not a cut.
+  **Seen on a real Claude (2.1.353, a made-up login at its 5-hour limit, 25 Dec walk on `d5d4f96650`):** at the reset Claude
+  itself wrote "Usage limit reset · Continuing automatically" and finished its turn alone, with nothing typed by Ferretry. So
+  a go-on at the reset must first look whether Claude already did it (a new turn since the reset); its use is an older
+  Claude, a restarted ferret or Codex. The sign-in half is built first when it comes; the reset half only once a case is
+  shown where Claude does not go on.
 - **No line in the ferret's own chat yet.** Every key is in Activity; the chat line is its own piece, for everything the Warden
   types, driven or not.
 - **No per-ferret switch yet** ("I drive this one alone"); it needs a contract and comes with that piece.
