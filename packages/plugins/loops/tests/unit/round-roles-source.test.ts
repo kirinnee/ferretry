@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { UNENDED_ROLES_MAX } from '../../daemon/lib/round-store.ts';
+import { runtimeNames } from '../../daemon/lib/rounds/adapters.ts';
 import { roundRolesSource } from '../../daemon/lib/rounds/round-roles-source.ts';
 import { world } from '../support/world.ts';
 
@@ -11,6 +12,17 @@ const role = (task: string, ferret: string, project = 'P') => ({
   lead: 'lead',
   startedAt: 1,
   project,
+});
+
+test('the runtimes of the machine are read by their names, and Runtimes being off is an error, never "none"', async () => {
+  expect(await runtimeNames(() => ({ list: async () => [{ id: 'one' }, { id: 'two' }] }) as never)).toEqual([
+    'one',
+    'two',
+  ]);
+  await runtimeNames(() => undefined).then(
+    () => expect.unreachable('Runtimes is off'),
+    (error: unknown) => expect(String(error)).toContain('Runtimes is not running'),
+  );
 });
 
 describe('the round roles Loops gives the board', () => {

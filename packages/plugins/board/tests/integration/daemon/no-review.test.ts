@@ -107,6 +107,8 @@ describe('a task no review can run for', () => {
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
     expect(item?.title).toBe('Built, not reviewed: Badge colour');
+    // Each fact on a line of its own.
+    expect(item?.context).toMatch(/^- Committed in its folder since the task began/mu);
     expect(item?.why).toContain('nobody else has looked. No review can run here: only one runtime is set up');
     expect(item?.context).toContain('4 lines in 1 file (`src/badge.ts`), commit `aaaaaaaaaa`');
     expect(item?.context).toContain('add a second runtime in Settings');
