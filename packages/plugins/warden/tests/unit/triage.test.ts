@@ -106,7 +106,7 @@ describe('today’s spend', () => {
     });
   });
 
-  it('should gate an unpriced investigation at the average priced one', () => {
+  it('should gate an unpriced investigation at the dearest priced one, never at the average', () => {
     // Arrange
     const records = [record({ id: 'a', costUsd: 1.5 }), record({ id: 'b' })];
 
@@ -116,6 +116,72 @@ describe('today’s spend', () => {
     // Assert
     should(actual.capsHit).deepEqual(['investigation']);
     should(actual.investigationUsd).equal(1.5);
+  });
+
+  it('should count an investigation that never got a price as a dollar at the least, from the first one on', () => {
+    // Arrange: nothing was ever priced, so there is no average to lean on (the old rule counted it as nothing).
+    const caps = { ...CAPS, investigationUsdPerDay: 2 };
+    const old = { startedAt: at(-120) };
+
+    // Act
+    const one = wardenSpend({ caps, today: TODAY, records: [record({ id: 'a', ...old })], nowMs: NOW });
+    const two = wardenSpend({
+      caps,
+      today: TODAY,
+      records: [record({ id: 'a', ...old }), record({ id: 'b', ...old })],
+      nowMs: NOW,
+    });
+
+    // Assert: shown as no spend, gated as a dollar each
+    should(one.investigationUsd).equal(0);
+    should(one.pendingInvestigations).equal(1);
+    should(one.capsHit).deepEqual([]);
+    should(two.investigationUsd).equal(0);
+    should(two.capsHit).deepEqual(['investigation']);
+  });
+
+  it('should count an unpriced investigation at the dearest one ever priced, kept in the stored maximum', () => {
+    // Arrange: a $1.40 look was priced long ago (it is no longer in the list), the average is $0.20.
+    const caps = { ...CAPS, investigationUsdPerDay: 2 };
+    const average = { count: 5, totalUsd: 1, maxUsd: 1.4 };
+    const unpriced = (id: string) => record({ id, startedAt: at(-120) });
+
+    // Act
+    const one = wardenSpend({ caps, today: TODAY, records: [unpriced('a')], average, nowMs: NOW });
+    const two = wardenSpend({ caps, today: TODAY, records: [unpriced('a'), unpriced('b')], average, nowMs: NOW });
+
+    // Assert: one at $1.40 is under the $2 day, two at $1.40 are over it
+    should(one.capsHit).deepEqual([]);
+    should(two.capsHit).deepEqual(['investigation']);
+  });
+
+  it('should replace the estimate with the real price the moment it lands', () => {
+    // Arrange
+    const caps = { ...CAPS, investigationUsdPerDay: 2 };
+    const records = [record({ id: 'a', startedAt: at(-120) }), record({ id: 'b', startedAt: at(-120) })];
+    const priced = [{ ...records[0] as WardenInvestigationRecord, costUsd: 0.1 }, { ...records[1] as WardenInvestigationRecord, costUsd: 0.1 }];
+
+    // Act
+    const before = wardenSpend({ caps, today: TODAY, records, nowMs: NOW });
+    const after = wardenSpend({ caps, today: TODAY, records: priced, nowMs: NOW });
+
+    // Assert
+    should(before.capsHit).deepEqual(['investigation']);
+    should(after.capsHit).deepEqual([]);
+    should(after.investigationUsd).be.approximately(0.2, 1e-9);
+  });
+
+  it('should hold the hour when the first look of it has no price: a dollar against the quarter of the day', () => {
+    // Arrange: $2 a day has a $0.50 hour; the only look of this hour has no price yet.
+    const caps = { ...CAPS, investigationUsdPerDay: 2 };
+
+    // Act
+    const actual = wardenSpend({ caps, today: TODAY, records: [record({ startedAt: at(0) })], nowMs: NOW });
+
+    // Assert: the next ones wait for the next hour; the day is not reached
+    should(actual.capsPaced).deepEqual(['investigation']);
+    should(actual.capsHit).deepEqual(['investigation']);
+    should(actual.investigationUsd).equal(0);
   });
 
   it('should report both caps when both are reached: each stops its own layer', () => {
@@ -310,6 +376,19 @@ describe('the savings line', () => {
     should(actual).match({ day: '2026-10-16', flags: 3, jevSkips: 37, investigations: 1 });
     should(actual.averageInvestigationUsd).be.approximately(0.3, 1e-9);
     should(actual.savedUsd).be.approximately(11.07, 1e-9);
+  });
+
+  it('should keep the honest average on the savings line, whatever an unpriced look is gated at', () => {
+    // Act
+    const actual = wardenSavings(
+      { ...TODAY, jevSkips: 10, jevUsd: 0 },
+      [record({ costUsd: 0.3 }), record({ id: 'unpriced' })],
+      { count: 4, totalUsd: 1.2, maxUsd: 2.5 },
+    );
+
+    // Assert: the average of the priced ones (0.30), not the dearest (2.50) and not the dollar
+    should(actual.averageInvestigationUsd).be.approximately(0.3, 1e-9);
+    should(actual.savedUsd).be.approximately(3, 1e-9);
   });
 
   it('should never invent a saving before any investigation was priced', () => {
