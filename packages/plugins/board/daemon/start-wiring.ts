@@ -64,7 +64,7 @@ export const startWiring = (needs: StartWiringNeeds) => {
       await service.requireHandOver(task.id);
       // The task's title is the session's TITLE (free-form, cut to its 120): no callsign is asked for, so the ferret gets a free name
       // and a title with a space, an emoji or a twin on another task starts.
-      const started = await ferrets.start(ferretStartOf({ folder, prompt, title }), PERSON_ORIGIN);
+      const started = await ferrets.start(ferretStartOf({ folder, prompt, title, task: task.id }), PERSON_ORIGIN);
       if (!started.ok) {
         // ONE line for the log: the task and the reason, never its title.
         log.warn(`no ferret started on ${task.id}: ${started.error.reason}`);

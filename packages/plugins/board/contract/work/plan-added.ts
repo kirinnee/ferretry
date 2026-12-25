@@ -5,7 +5,8 @@ import type { PlacePlanLine } from '@ferretry/core-asks/contract';
  * is stored. So it needs no field of its own, and every reader has it: the owner reads it in the plan, the yes covers it, a reviewer reads it.
  * It never changes afterwards: a plugin that is switched off or says something else later is heard at the next version.
  *
- * The section belongs to the plugins. When they answer for a new version, what stood under this heading in the text is replaced.
+ * The section belongs to the plugins. For each new version it is taken out of the text and written anew from what they say then: with nothing to say
+ * it is gone, so no plan asks the owner about something that no longer holds.
  */
 export const ADDED_SECTION = 'Also in this plan';
 
@@ -25,13 +26,13 @@ const withoutAdded = (markdown: string): string => {
   if (from < 0) return markdown;
   let to = from + 1;
   while (to < lines.length && isOwnLine(lines[to])) to += 1;
-  return [...lines.slice(0, from), ...lines.slice(to)].join('\n').trimEnd();
+  return `${[...lines.slice(0, from), ...lines.slice(to)].join('\n').trimEnd()}\n`;
 };
 
-/** The plan with these lines at its end; with none, the text as it was handed in, to the letter. */
+/** The plan with these lines at its end and no older ones; a plan that never had any, and gets none, stays the same to the letter. */
 export const withAdded = (markdown: string, lines: readonly PlacePlanLine[]): string =>
   lines.length === 0
-    ? markdown
+    ? withoutAdded(markdown)
     : [
         withoutAdded(markdown).trimEnd(),
         '',

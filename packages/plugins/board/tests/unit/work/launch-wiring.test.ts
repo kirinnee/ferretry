@@ -6,7 +6,12 @@ import { PLANNING_SKILL_TEXT } from '../../../daemon/lib/work/planning-skill/tex
 
 const FILE = { name: 'planning-skill' } as unknown as StateFileDef;
 /** No ferret has a task here, so no plugin is asked. */
-const BORDERS = { focusOf: async () => null, get: async () => undefined, places: { border: async () => 'never' } };
+const BORDERS = {
+  focusOf: async () => null,
+  startingOn: () => undefined,
+  get: async () => undefined,
+  places: { border: async () => 'never' },
+};
 const SHARED = { shared: 'ferretry-planning' };
 
 function kernel(warned: string[], share: () => Promise<unknown> = async () => SHARED) {

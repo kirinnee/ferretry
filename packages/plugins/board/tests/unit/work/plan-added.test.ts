@@ -17,8 +17,7 @@ const REACHES = { text: 'Reaches into Coffee: needs the free jars', decision: tr
 
 describe('what other plugins add to a plan', () => {
   it('should leave a plan nobody adds to as it was, to the letter', () => {
-    for (const text of [PLAN, '', 'no heading\r\n\n\n', withAdded(PLAN, [STAYS])])
-      should(withAdded(text, [])).equal(text);
+    for (const text of [PLAN, '', 'no heading\r\n\n\n']) should(withAdded(text, [])).equal(text);
     should(addedIn(PLAN)).eql([]);
     should(newDecisionsIn(PLAN)).eql([]);
   });
@@ -37,6 +36,12 @@ describe('what other plugins add to a plan', () => {
     should(withAdded(moved, [STAYS])).equal(
       `## Intent\n\nA\n\n## Done when\n\n- G1: b\n\n## ${ADDED_SECTION}\n\n- ${STAYS.text}\n`,
     );
+  });
+
+  it('should be gone from the next version when nobody has anything to say any more', () => {
+    const text = withAdded(withAdded(PLAN, [STAYS, REACHES]), []);
+    should(text).equal(PLAN);
+    should(newDecisionsIn(text)).eql([]);
   });
 
   it('should count a decision among the ones the owner has not made, and a plain line not', () => {
