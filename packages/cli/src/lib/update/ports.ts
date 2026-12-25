@@ -153,7 +153,9 @@ export interface IUpdateLifecyclePort {
   probe(
     launched?: DaemonStartHandle,
     at?: RecordedBind,
-  ): Promise<{ readonly version: string; readonly pid?: number | undefined } | undefined>;
+  ): Promise<
+    { readonly version: string; readonly pid?: number | undefined; readonly refusedStores?: number | undefined } | undefined
+  >;
   /** Prove a stopped standalone install serves in a disposable home; never start the owner's daemon. */
   verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
 }

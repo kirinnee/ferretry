@@ -26,6 +26,8 @@ export interface CopyDisk {
   fileSize(path: string): Promise<number | undefined>;
   /** Whether `path` exists (a link counts as there). */
   exists(path: string): Promise<boolean>;
+  /** What `path` itself is, never following a link: `missing` when there is nothing. */
+  kind(path: string): Promise<'file' | 'directory' | 'link' | 'other' | 'missing'>;
   readText(path: string, maxBytes: number): Promise<string | undefined>;
   /** The first `bytes` bytes of a regular file as text (less when it is shorter), or `undefined` when there is none. */
   readHead(path: string, bytes: number): Promise<string | undefined>;
