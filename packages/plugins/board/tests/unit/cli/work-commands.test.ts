@@ -157,9 +157,24 @@ describe('WorkController.triage', () => {
       { performance: { params: ['latency'], mode: 'felt' } },
     ];
     for (const over of kept) should(await said({ triage: triage(over) })).equal(plan + next);
-    // Another kind, or another next step, has its own rules.
-    should(await said({ kind: 'find-out', triage: triage() })).equal(next);
+    // Whatever the kind, the plan comes first, with the template of that kind; only a make task is offered the tiny way out.
+    const planOf = (kind: string): string => plan.replace('--template make', `--template ${kind}`);
+    for (const kind of ['act', 'find-out', 'watch'])
+      should(await said({ kind, triage: triage() })).equal(planOf(kind) + next);
+    // Another next step has its own rules.
     should(await said({ triage: triage() }, {}, { route: 'discovery' })).startWith('&F7 triaged — next: discovery');
+  });
+
+  it('should name the plan as the next command when a task still at triage is moved to done', async () => {
+    const { gateway, work } = controller();
+    gateway.failure = Object.assign(new Error('a task at triage cannot move to done'), { code: 'blocked-by' });
+    const said = await refusal(work.stage('F7', 'done', STAGE_FLAGS));
+    should(said).containEql('a task at triage cannot move to done');
+    should(said).containEql('fy task stage F7 spec --reason "the plan comes before the code"');
+    should(said).containEql('fy task spec F7 --file /tmp/plan-F7.md');
+    // A refusal that is not this one stays as it was.
+    gateway.failure = Object.assign(new Error('a make task is built first, then done'), { code: 'blocked-by' });
+    should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).not.containEql('Write it now');
   });
 
   it('should say a tiny ask went to work, not "next: spec", when the answer stands at work', async () => {
