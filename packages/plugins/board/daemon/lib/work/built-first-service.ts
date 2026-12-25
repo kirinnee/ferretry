@@ -28,6 +28,7 @@ import {
   turnWrites,
 } from './built-first.ts';
 import { type ItemApplied, type ItemState, LEAVE_OPEN, type OpenItem } from './no-review-service.ts';
+import type { HisPress } from './his-press.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import type { ReviewStanding } from './review-gate.ts';
 import { BoardError } from '../board/errors.ts';
@@ -78,6 +79,8 @@ export interface BuiltFirstPorts {
   };
   /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
   readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
+  /** His "Build it" that is the yes to the plan of this task already. */
+  readonly hisPress: (ferret: string, task: Task) => Promise<HisPress | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -168,7 +171,16 @@ export class BuiltFirstService {
       if ((await this.ports.started(task.id)) !== false) return undefined;
     }
     const noRounds = here === undefined ? 'off' : here.kind === 'none' ? here.why : undefined;
-    return { ...(noRounds === undefined ? {} : { noRounds }), roundStart: await this.ports.roundStart(task, who) };
+    // Not read is not there: the steps then end with his yes, and `fy task spec` looks again.
+    const press =
+      kind === 'before'
+        ? await this.ports.hisPress(task.assignee ?? task.owner, task).catch(() => undefined)
+        : undefined;
+    return {
+      ...(noRounds === undefined ? {} : { noRounds }),
+      ...(press === undefined ? {} : { press }),
+      roundStart: await this.ports.roundStart(task, who),
+    };
   }
 
   private async askOwner(task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void> {

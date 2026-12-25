@@ -8,6 +8,7 @@ import {
   builtFirstEntry,
   type TurnFerret,
 } from '../../../daemon/lib/work/built-first-service.ts';
+import type { HisPress } from '../../../daemon/lib/work/his-press.ts';
 import { LEAVE_OPEN, REVIEW_IT, type ItemState } from '../../../daemon/lib/work/no-review-service.ts';
 import type { RoundsHere } from '../../../daemon/lib/work/no-rounds.ts';
 import type { ReviewStanding } from '../../../daemon/lib/work/review-gate.ts';
@@ -45,6 +46,18 @@ const told = (kind: BuiltFirst, times: number, at = '2026-12-24T09:00:00.000Z'):
     text: toldNote(kind, index + 1),
   })) as unknown as Task['history'];
 
+const PRESS: HisPress = {
+  item: 'A9',
+  topic: 'A8',
+  names: [],
+  raisedAt: START,
+  words: 'Build it',
+  at: START,
+  shown: 'The time stands first on small cards. Large cards stay as they are.',
+  option: 'The time stands first on small cards.',
+  unchanged: true,
+};
+
 const PLANNED: Partial<WorkBlock> = { stage: 'work', triage: triage(), spec: APPROVED_SPEC };
 
 const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Task> = {}) => {
@@ -62,6 +75,8 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     item: 'none' as ItemState,
     open: [] as string[],
     his: [] as readonly string[],
+    press: undefined as HisPress | undefined,
+    pressFails: false,
     fails: false,
   };
   const heard = { notes: [] as string[], told: [] as string[], raised: [] as string[], closed: [] as string[] };
@@ -87,6 +102,10 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
         if (now.fails) throw new Error('Asks is down');
         return now.open.map(entry => ({ entry, close: async () => void heard.closed.push(entry) }));
       },
+    },
+    hisPress: async () => {
+      if (now.pressFails) throw new Error('Asks is down');
+      return now.press;
     },
     ownerOn: async () => {
       if (now.fails) throw new Error('the conversation is not here');
@@ -141,6 +160,20 @@ describe('when it is sent back', () => {
     expect(w.heard.told).toHaveLength(1);
     expect(w.heard.told[0]).toStartWith('You changed files, but &F1 has no plan');
     expect(w.keys).toEqual(['built-first-F1-before-1']);
+  });
+
+  test('his “Build it” is named with the steps, and a read of it that fails leaves them as ever', async () => {
+    const pressed = world();
+    pressed.now.press = PRESS;
+    await pressed.service.turnEnded('f1');
+    expect(pressed.heard.told[0]).toContain('He said "Build it" on ^A9');
+    expect(pressed.heard.told[0]).toContain('If the answer says approved, go on at once');
+
+    const unread = world();
+    unread.now.press = PRESS;
+    unread.now.pressFails = true;
+    await unread.service.turnEnded('f1');
+    expect(unread.heard.told[0]).toContain("Wait for the owner's yes.");
   });
 
   test('a shell command counts when git says the file it names was changed; a turn that only reads does not', async () => {
