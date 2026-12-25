@@ -12935,37 +12935,67 @@ async function s110(rig: Rig, w: World): Promise<void> {
         else api.broken(`helper ${key} did not start`);
       };
       const t0 = Date.now();
-      await make(
-        'h-err',
-        'turn ended in an error, sent nothing: ONE push with the error named, then (it answers) nothing more',
-        'ERROR-NOW',
-      );
-      await make(
-        'h-dead',
-        'turn ended in an error and every push is refused too: ONE push, then 10 min later its LEAD told once',
-        'ERROR-NOW ERROR-ALWAYS',
-      );
-      await make(
-        'h-401',
-        'turn ended with the 401 of an ended login (another rule): NOT pushed by the idle rule',
-        'ERROR-401',
-      );
+      // MW_IA_SET=rest: only ferrets that HAVE reported (done / waiting / asked its lead / wrote its lead) + the plain silent one as control
+      const rest = process.env.MW_IA_SET === 'rest';
+      if (!rest)
+        await make(
+          'h-err',
+          'turn ended in an error, sent nothing: ONE push with the error named, then (it answers) nothing more',
+          'ERROR-NOW',
+        );
+      if (!rest)
+        await make(
+          'h-dead',
+          'turn ended in an error and every push is refused too: ONE push, then 10 min later its LEAD told once',
+          'ERROR-NOW ERROR-ALWAYS',
+        );
+      if (!rest)
+        await make(
+          'h-401',
+          'turn ended with the 401 of an ended login (another rule): NOT pushed by the idle rule',
+          'ERROR-401',
+        );
       await make('h-silent', 'stopped with nothing sent: ONE push (no error words)', 'SAY: finished, nothing to send');
-      await make(
-        'h-quiet',
-        'sent its lead a report after its last input, then rests: NEVER a word',
-        `PERMIT: fy send ${lead} 'report: my part is done'`,
-      );
-      await make(
-        'h-other',
-        'a plain helper that asks h-giver a question (not the lead of h-giver)',
-        'SAY: other standing by',
-      );
-      await make(
-        'h-giver',
-        'asked by a ferret that is NOT its lead, it answers THAT ferret (not its lead): quiet, never pushed',
-        'SAY: ready',
-      );
+      if (rest) {
+        await make(
+          'h-done',
+          'said done (fy signal done): NEVER pushed',
+          'PERMIT: fy signal done "my part is finished" ## sd1',
+        );
+        await make(
+          'h-wait',
+          'waits (fy signal waiting): NEVER pushed',
+          'PERMIT: fy signal waiting "waiting for the lead to decide" ## sw1',
+        );
+        await make(
+          'h-ask',
+          'asked its lead an open question and rests: NEVER pushed',
+          `PERMIT: fy send ${lead} 'Question: do you want A or B for the next step?' ## sq1`,
+        );
+        await make(
+          'h-reported',
+          'wrote its lead a message after its last order: NEVER pushed',
+          `PERMIT: fy send ${lead} 'report: step one is finished' ## sr1`,
+        );
+      }
+      if (!rest)
+        await make(
+          'h-quiet',
+          'sent its lead a report after its last input, then rests: NEVER a word',
+          `PERMIT: fy send ${lead} 'report: my part is done'`,
+        );
+      if (!rest)
+        await make(
+          'h-other',
+          'a plain helper that asks h-giver a question (not the lead of h-giver)',
+          'SAY: other standing by',
+        );
+      if (!rest)
+        await make(
+          'h-giver',
+          'asked by a ferret that is NOT its lead, it answers THAT ferret (not its lead): quiet, never pushed',
+          'SAY: ready',
+        );
       const hOther = made['h-other']?.id;
       const hGiver = made['h-giver']?.id;
       const hQuiet = made['h-quiet']?.id;
