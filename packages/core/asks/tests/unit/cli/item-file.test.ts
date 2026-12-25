@@ -143,6 +143,21 @@ describe('fy agenda show --yaml of an item', () => {
   };
   const asksDocument = new Error('A13 is an agenda: read it with `fy agenda show A13 --yaml` (an item)');
 
+  test('an item with no topic (its topic is its own id) is printed with no topic line, so a copy of the file for a new item is not refused', async () => {
+    const t = rig({
+      fail: route => (route === 'GET /v1/ferrets/:ferretId/agenda/:id/document' ? asksDocument : undefined),
+      reply: route => (route === 'GET /v1/agendas/:id' ? { ...read, topic: 'A13' } : undefined),
+    });
+    expect(await t.verb('agenda show <id>', ['A13'], { yaml: true })).toBe(0);
+    expect(t.out.join('')).not.toMatch(/^topic:/mu);
+    const named = rig({
+      fail: route => (route === 'GET /v1/ferrets/:ferretId/agenda/:id/document' ? asksDocument : undefined),
+      reply: route => (route === 'GET /v1/agendas/:id' ? read : undefined),
+    });
+    expect(await named.verb('agenda show <id>', ['A13'], { yaml: true })).toBe(0);
+    expect(named.out.join('')).toMatch(/^topic: A12$/mu);
+  });
+
   test("the ferret gets the item file with his ticks as a comment, when today's document read refuses an agenda", async () => {
     const t = rig({
       fail: route => (route === 'GET /v1/ferrets/:ferretId/agenda/:id/document' ? asksDocument : undefined),

@@ -241,6 +241,7 @@ export {
   useAppHook,
   useCompiledPlugins,
   useDeviceSync,
+  usePluginOff,
   usePluginOffered,
 } from './shell/app-hooks.ts';
 /** @public `fy setting` (docs/chat-settings.md): a plugin binds the settings it declares, and Conversation's card reads them. */

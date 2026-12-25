@@ -1,0 +1,23 @@
+{
+  "name": "@ferretry/plugin-topics",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Topics: what stays true across a subject's items, as a plugin of its own",
+  "type": "module",
+  "ferretry": {
+    "id": "topics",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/core-asks": "workspace:*",
+    "@ferretry/kernel": "workspace:*"
+  },
+  "sideEffects": false
+}

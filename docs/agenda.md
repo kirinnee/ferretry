@@ -70,6 +70,10 @@ Nothing is stored twice: every place reads what the daemon already holds.
   say `n+` (and `99+` past 99), never an exact-looking number.
 - **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
   own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
+  With the Topics plugin switched off there is no such place: no tab, no chip on a row, no topic filter and no archived topics in the Log; an
+  old link to a topic says that topics are switched off, and so does a page of a topic inside an item; the Inbox row of such an item says Open,
+  never a one-tap answer. Nothing is deleted. Only a
+  machine that SAYS the plugin is off counts: an older machine that does not know it keeps its topics (`usePluginOff`).
 - **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
   is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is a
   source too: what happened to tasks, newest first, read through the board's project-wide history read (`GET /v1/board/history`).
@@ -1086,7 +1090,7 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
   a single long paragraph) warn on a put the same way; they never block it.
 - **Tabs are edited in the document:** add, remove, reorder or rename one by editing the `tabs` list; the list written is the list kept.
 - **Retry is safe:** a put is applied once per request id.
-- **`topic agenda new` and `topic agenda put`** carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
+- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: they belong to the Agenda plugin, and `fy topic` is Topics’, so they stay when Topics is off) carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
 - **Merge** is two steps, no verb: `fy agenda done <from> --reason "merged into ^A<to>"` closes the duplicate (the reason shows in its
   history and it reads as withdrawn), then `put` the target with what the duplicate held.
 - **Splitting** a topic is `add` for the new item and `put` for the old one.

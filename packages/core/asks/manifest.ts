@@ -11,6 +11,8 @@ import {
   AsksPortV2,
   OwnerWordsReads,
   TopicActivity,
+  TopicsLive,
+  TopicsServedPortV2,
 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
@@ -43,6 +45,7 @@ export default definePlugin({
     { word: 'answer', means: 'your reply to an ask', insteadOf: ['response'] },
   ],
   needs: { gate: GatePort },
+  uses: { topicsServed: TopicsServedPortV2 },
   provides: { asksV2: AsksPortV2 },
   workers: ['asks-db'],
   ui,
@@ -52,7 +55,13 @@ export default definePlugin({
   },
   hooks: {
     // `topic.activity`: what still runs on a topic, provided by Board (open tasks; Loops joins with its watches); read when a topic is pruned.
-    offers: [{ hook: AskDeliveries }, { hook: OwnerWordsReads }, { hook: AgendaContext }, { hook: TopicActivity }],
+    offers: [
+      { hook: AskDeliveries },
+      { hook: OwnerWordsReads },
+      { hook: AgendaContext },
+      { hook: TopicActivity },
+      { hook: TopicsLive },
+    ],
     takes: [{ hook: SyncObjects }],
   },
   actions: {
@@ -86,18 +95,7 @@ export default definePlugin({
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions/:version', read),
       // The two objects (Work wiring E7a): a topic and an agenda are written WHOLE (PUT with the etag read); no append route exists.
-      route('POST /v1/topics', {
-        ...read,
-        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics' },
-      }),
-      route('GET /v1/topics', read),
-      route('GET /v1/topics/:id', read),
-      // The version a topic's last whole write replaced (E20b): the same read, the same grants.
-      route('GET /v1/topics/:id/previous', read),
-      route('PUT /v1/topics/:id', {
-        ...read,
-        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
-      }),
+      // The topic object's own five routes (`/v1/topics…`) are the Topics plugin's: it declares and mounts them.
       route('POST /v1/agendas', {
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas' },
