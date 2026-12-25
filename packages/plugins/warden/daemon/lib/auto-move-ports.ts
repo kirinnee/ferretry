@@ -162,7 +162,9 @@ export interface WardenAutoMoveResult {
  * ferrets each login has been given so far, which is what spreads them.
  */
 export interface Wave {
-  readonly facts: PackFleetFacts;
+  /** The look's facts: replaced when a ferret's ask brought fresher numbers, so every later ferret of the look judges on them. */
+  facts: PackFleetFacts;
+  /** The look's counts of ferrets sent to each login (the ten minutes before it included): ONE map for every trigger. */
   readonly placed: Map<string, number>;
 }
 

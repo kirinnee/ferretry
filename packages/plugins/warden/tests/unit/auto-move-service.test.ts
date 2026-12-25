@@ -3946,6 +3946,18 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(rig.recorded.proposed).have.length(0);
   });
 
+  it('should spread two looks over two equal logins, also with the ended-login trigger on: A then B', async () => {
+    const rig = subject({ facts: async () => aging(NOW, NOW - 5_000, 10) });
+    for (const id of ['f1', 'f2']) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    const both = config({ when: ['rate_limited', 'login_ended'] });
+    await rig.sweep(NOW, both, [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    await rig.sweep(NOW + 15_000, both, [limited('f2', 'rate_limited', 'claude-a-wrapper')]);
+    const targets = rig.recorded.moves.map(move => String((move as { agent?: unknown }).agent));
+    should(rig.recorded.moves).have.length(2);
+    should(new Set(targets).size).equal(2);
+    should(rig.recorded.proposed).have.length(0);
+  });
+
   it('should ask no question in two hours at a limit when the numbers said none has room, and ask at most three times', async () => {
     let t = NOW;
     let readAt = NOW - 5 * MINUTE;

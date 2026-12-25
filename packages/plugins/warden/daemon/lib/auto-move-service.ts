@@ -260,7 +260,8 @@ export class WardenAutoMoveService {
     try {
       const facts = await this.ports.facts();
       this.unavailableJournalled = false;
-      return { wave: { facts, placed: new Map() }, unread: false };
+      this.lookFacts = facts;
+      return { wave: { facts, placed: this.lookPlaced }, unread: false };
     } catch (error) {
       if (!this.unavailableJournalled) {
         this.unavailableJournalled = true;
@@ -859,6 +860,7 @@ export class WardenAutoMoveService {
         facts = asked.facts;
         ranked = rank(facts);
         this.lookFacts = asked.facts;
+        if (wave !== undefined) wave.facts = asked.facts;
       }
       const ready =
         subject.near === undefined ? ranked.ready : nearTargets(ranked.ready, facts, subject, config, this.nearPlaced);
@@ -872,6 +874,17 @@ export class WardenAutoMoveService {
         // A login that took another ferret in this sweep is a wait for the next sweep's fresh reading, not "no room".
         if (subject.near !== undefined) {
           if (nearTargets(ranked.ready, facts, subject, config, new Set()).length > 0) return { memory, moved: false };
+          // The number of a marked login is only too old because the ask is paused for a minute: say nothing, the next look asks.
+          if (
+            asked.paused === 'minute' &&
+            ranked.ready.some(
+              runtime =>
+                !isTerminalLogin(runtime, facts) &&
+                facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true &&
+                nearNumberOld(runtime, facts) === true,
+            )
+          )
+            return { memory, moved: false };
           // The terminal's own sign-in is never read before a move, so without a number that is there it is no target: no move, and
           // ONE line to the lead (no question to the owner) that says why.
           const terminal = ranked.ready.find(
@@ -928,11 +941,10 @@ export class WardenAutoMoveService {
     if (allowed === undefined) {
       // ONE question per login before anything is cut: the owner's answer holds for every ferret on it.
       if (subject.near !== undefined && nearAsked(memory, subject)) return { memory, moved: false };
-      return await this.propose(subject, config, target, memory, nowMs, because, wave, reading);
+      return await this.propose(subject, config, target, memory, nowMs, because, reading);
     }
     const result = await this.carryOut(subject, config, memory, nowMs, target, because);
     if (!result.moved) return result;
-    wave?.placed.set(target.wrapper, (wave.placed.get(target.wrapper) ?? 0) + 1);
     this.lookPlaced.set(target.wrapper, (this.lookPlaced.get(target.wrapper) ?? 0) + 1);
     this.limiter.take(target.wrapper);
     this.placedLog.push({ at: nowMs, target: target.wrapper });
@@ -1087,7 +1099,6 @@ export class WardenAutoMoveService {
     memory: AutoMoveMemory,
     nowMs: number,
     because: string,
-    wave?: Wave,
     reading?: string,
   ): Promise<Considered> {
     // Asked already for this ferret on this login, by whichever trigger saw it first: one approval, not two.
@@ -1138,8 +1149,6 @@ export class WardenAutoMoveService {
     if (subject.trigger !== 'login_ended') this.limiter.asking(subject.agent);
     this.lookPlaced.set(target.wrapper, (this.lookPlaced.get(target.wrapper) ?? 0) + 1);
     await this.ports.proposed?.(subject.id).catch(() => undefined);
-    // The next ferret of the wave is spread as if this one had gone: proposals do not all pile onto the same login.
-    wave?.placed.set(target.wrapper, (wave.placed.get(target.wrapper) ?? 0) + 1);
     this.ports.journal.record('fleet.warden_move_proposed', {
       sessionId: subject.id,
       from: subject.agent,
@@ -1657,7 +1666,7 @@ export class WardenAutoMoveService {
     target = gate.target;
     if (gate.kind === 'propose') {
       if (subject.near !== undefined && nearAsked(memory, subject)) return { memory, moved: false };
-      return await this.propose(subject, config, target, memory, nowMs, because, undefined, gate.reading);
+      return await this.propose(subject, config, target, memory, nowMs, because, gate.reading);
     }
     const allowed = gate.allowed;
 
