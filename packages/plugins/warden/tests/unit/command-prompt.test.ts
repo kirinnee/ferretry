@@ -2956,3 +2956,57 @@ describe('the hint key holds the moment: the same command refused again later is
     should(second.nudgeKeys[0]).match(new RegExp(`-${answeredAt}$`, 'u'));
   });
 });
+
+describe('a key sent while the ferret goes away with its question: told only as far as it is known', () => {
+  const gonePair = async (extra: Record<string, unknown>, command: string) => {
+    const run = stand({ stuck: true, command }, extra as never);
+    await run.prompts.handle([watched()]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    return run;
+  };
+
+  it('the ferret is stopped when the question is seen gone: the late line, never "Declined", and no hint', async () => {
+    const run = await gonePair({ alive: async () => false }, 'rm -rf x');
+    should(run.acts.filter(each => /went away later/u.test(each.detail))).have.length(1);
+    should(run.acts.filter(each => /^Declined/u.test(each.detail))).have.length(0);
+    should(run.events.filter(each => each.type === 'fleet.warden_command_refused')).have.length(0);
+    should(run.nudges).eql([]);
+  });
+
+  it('the ferret is alive: the ordinary row and the one hint, as before', async () => {
+    const run = await gonePair({ alive: async () => true }, 'rm -rf x');
+    should(run.acts.filter(each => /^Declined/u.test(each.detail))).have.length(1);
+    should(run.nudges).have.length(1);
+  });
+
+  it('its state is not known: the ordinary row, as before', async () => {
+    const run = await gonePair({ alive: async () => undefined }, 'rm -rf x');
+    should(run.acts.filter(each => /^Declined/u.test(each.detail))).have.length(1);
+  });
+
+  it('a Yes sent to a ferret that went away is told the same way', async () => {
+    const run = await gonePair({ alive: async () => false }, 'ls');
+    should(run.acts.filter(each => /went away later/u.test(each.detail))).have.length(1);
+    should(run.acts.filter(each => /^Pressed Yes/u.test(each.detail))).have.length(0);
+  });
+});
+
+describe('the Declined row says the ferret was told only when a hint was handed to the send', () => {
+  it('a stopped ferret: the row says it was not told, and no hint is handed over', async () => {
+    const run = stand({ command: 'rm -rf x' }, { alive: async () => false } as never);
+    await run.prompts.handle([watched()]);
+    should(run.nudges).eql([]);
+    should(run.acts.filter(each => /^Declined/u.test(each.detail))).have.length(1);
+    should(run.acts[0]?.detail).not.match(/told the ferret/u);
+    should(run.acts[0]?.detail).match(/was not told/u);
+  });
+
+  it('a running ferret: the hint is handed over and the row says so', async () => {
+    const run = stand({ command: 'rm -rf x' }, { alive: async () => true } as never);
+    await run.prompts.handle([watched()]);
+    should(run.nudges).have.length(1);
+    should(run.acts[0]?.detail).match(/told the ferret how to send it again/u);
+  });
+});
