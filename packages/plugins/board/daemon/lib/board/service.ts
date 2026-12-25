@@ -88,6 +88,7 @@ import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneNote } from './signal-done.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
 import { linkThread, requireThread } from '../work/threads.ts';
+import type { ReviewMarks } from '../work/review-marks.ts';
 import {
   closedScopeOf,
   daemonStamp,
@@ -129,6 +130,10 @@ export interface BoardServiceDependencies {
    */
   readonly liveness?: FerretLivenessGuard;
   readonly asks: TaskAskLinkSource;
+  /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
+  readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
+  /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
   readonly clock: BoardClock;
   readonly diagnostics: BoardDiagnostics;
@@ -1221,6 +1226,22 @@ export class BoardService {
         .catch((error: unknown) => this.warn(`could not publish board.changed for ${formatTaskRef(task)}`, error));
     }
     await this.recorded.settled(task);
+  }
+
+  /**
+   * The task's row is written again unchanged, so the change counter moves and a reader of the board's changes (the page) reads the card afresh: the
+   * line of its loop changed. The fleet hears `board.changed`. A task that is gone is left alone.
+   */
+  async relane(id: TaskId): Promise<void> {
+    const held = await this.ports.store.write(
+      id,
+      async current => ({ task: current ?? null, result: current }),
+      undefined,
+      {
+        archived: 'maintain',
+      },
+    );
+    if (held !== undefined) await this.afterWrite({ kind: 'daemon' }, held, [held.projectId]);
   }
 
   /** A daemon write named by its cause `key`: the same event twice is ONE write (the second answers `ifReplayed`). */
