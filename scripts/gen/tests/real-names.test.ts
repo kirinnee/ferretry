@@ -24,10 +24,20 @@ afterAll(async () => {
 const HASHES = new Set([hashWord('zorblax'), hashWord('quillon')]);
 const lists = (allow: Record<string, number> = {}) => ({ hashes: HASHES, allow: new Map(Object.entries(allow)) });
 
-async function planted(files: Record<string, string>, words: string[] = ['zorblax']): Promise<string> {
+async function planted(
+  files: Record<string, string>,
+  words: string[] = ['zorblax'],
+  extra: Record<string, string> = {},
+): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'real-names-'));
   temps.push(root);
-  const all = { ...files, 'scripts/validate/real-names.hashes.json': JSON.stringify({ hashes: words.map(hashWord) }) };
+  const all: Record<string, string> = {
+    ...files,
+    'scripts/validate/real-names.hashes.json': JSON.stringify({ hashes: words.map(hashWord) }),
+    'scripts/validate/real-names.allow.json': JSON.stringify({ allow: {} }),
+    ...extra,
+  };
+  for (const [path, text] of Object.entries(all)) if (text === '') delete all[path]; // an empty text plants a MISSING file
   for (const [path, text] of Object.entries(all)) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), text);
@@ -73,6 +83,19 @@ describe('real-names: what it finds', () => {
     expect(judge(files, lists({ 'b.ts': 3 }))).toEqual([]);
     expect(judge(files, lists({ 'b.ts': 2 })).map(f => f.where)).toEqual(['b.ts:3']);
   });
+
+  test('should be red when a file keeps fewer hits than its allowance, so the allowance only goes down', () => {
+    const files = new Map([['c.ts', 'zorblax\nplain']]);
+    const found = judge(files, lists({ 'c.ts': 2 }));
+    expect(found.map(f => f.where)).toEqual(['c.ts']);
+    expect(found[0]?.message).toContain('lower the number');
+    expect(JSON.stringify(found).toLowerCase()).not.toContain('zorblax');
+  });
+
+  test('should be red when an allowance names a file that is not judged', () => {
+    const found = judge(new Map([['d.ts', 'plain']]), lists({ 'gone.ts': 1 }));
+    expect(found.map(f => f.where)).toEqual(['gone.ts']);
+  });
 });
 
 describe('real-names: the red output never prints the word', () => {
@@ -105,6 +128,27 @@ describe('real-names: the red output never prints the word', () => {
     const root = await planted({ 'src/clean.ts': 'export const a = "acme";\n' });
     expect(await check.run(contextFor(root))).toEqual([]);
   });
+});
+
+describe('real-names: no list is RED, never green', () => {
+  const clean = { 'src/clean.ts': 'export const a = 1;\n' };
+  const redWith = async (extra: Record<string, string>) => {
+    const found = await check.run(contextFor(await planted(clean, ['zorblax'], extra)));
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.every(f => f.message.includes('no-list'))).toBe(true);
+  };
+
+  test('should be red when the hash list is missing', () => redWith({ 'scripts/validate/real-names.hashes.json': '' }));
+  test('should be red when the hash list is empty', () =>
+    redWith({ 'scripts/validate/real-names.hashes.json': '{"hashes":[]}' }));
+  test('should be red when the hash list is not JSON', () =>
+    redWith({ 'scripts/validate/real-names.hashes.json': 'nope' }));
+  test('should be red when the hash list holds something that is not a hash', () =>
+    redWith({ 'scripts/validate/real-names.hashes.json': '{"hashes":["zorblax"]}' }));
+  test('should be red when the allowance file is missing', () =>
+    redWith({ 'scripts/validate/real-names.allow.json': '' }));
+  test('should be red when the allowance file is broken', () =>
+    redWith({ 'scripts/validate/real-names.allow.json': '{"allow":[1]}' }));
 });
 
 describe('real-names: the lists in this repository', () => {

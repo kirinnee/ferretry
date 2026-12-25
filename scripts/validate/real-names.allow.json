@@ -18,8 +18,6 @@
     "docs/design/split-proposal.md": 2,
     "docs/standards/ci-cd/index.md": 2,
     "docs/standards/ci-cd/merge-train.md": 3,
-    "packages/app/src/styles/tokens/base-palette.css": 1,
-    "packages/app/src/theme/packs/palette/studio/palette.ts": 1,
     "packages/cli/tests/support/package-artifact-cases.ts": 1,
     "packages/cli/tests/unit/update/updater.test.ts": 1,
     "packages/core/ferrets/daemon/lib/names/callsigns.txt": 1,
