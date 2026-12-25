@@ -6,6 +6,7 @@ import {
   promptEntry,
   promptSubject,
   promptWait,
+  questionStands,
   readPrompt,
   promptKey,
   promptRefOfKey,
@@ -127,7 +128,8 @@ describe('the card’s subject and the entry it is kept under on the Agenda', ()
   });
 
   test('the why is one short sentence of what to do; how to resolve adds, never repeats, it (fy agenda prints both)', () => {
-    expect(PROMPT_WHY).toBe('Answer it in its terminal. Then this closes by itself.');
+    expect(PROMPT_WHY).toBe('It cannot go on until it gets an answer.');
+    expect(PROMPT_HOW_TO_RESOLVE).toBe('Open its chat and answer there. Then this closes by itself.');
     expect(PROMPT_WHY).not.toContain('waiting');
     expect(PROMPT_HOW_TO_RESOLVE).not.toContain(PROMPT_WHY.replace('.', ''));
     expect(PROMPT_HOW_TO_RESOLVE).not.toBe(PROMPT_WHY);
@@ -156,5 +158,24 @@ describe('promptRefOfKey', () => {
 
   test('is nothing for a key that names no wait', () => {
     for (const key of ['nonsense', 'unknown:x', 'permission:', ':x', '']) expect(promptRefOfKey(key)).toBeUndefined();
+  });
+});
+
+describe('whether a structured question still stands', () => {
+  const stored = { ok: true, value: { toolUseId: 'toolu_1' } } as const;
+  const none = { ok: true, value: undefined } as const;
+
+  test('is yes while one is stored and not stamped answered, no when none is stored or the stored one was answered', () => {
+    expect(questionStands(stored, none)).toBe(true);
+    expect(questionStands(stored, { ok: true, value: { toolUseId: 'toolu_0' } })).toBe(true);
+    expect(questionStands(none, none)).toBe(false);
+    expect(questionStands(none, stored)).toBe(false);
+    // Answered but not yet cleared: it must not hide an unreadable dialog after it.
+    expect(questionStands(stored, { ok: true, value: { toolUseId: 'toolu_1' } })).toBe(false);
+  });
+
+  test('is yes when either read failed: nothing is told twice on a guess', () => {
+    expect(questionStands({ ok: false }, none)).toBe(true);
+    expect(questionStands(none, { ok: false })).toBe(true);
   });
 });
