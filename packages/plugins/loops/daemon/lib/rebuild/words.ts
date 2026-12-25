@@ -4,7 +4,14 @@
  * with nothing but its seat's words must do the right thing, so each names its work, its exact command and one filled example of
  * the JSON it sends. Nothing here reads the clock, a file or the network; the owner's words come in through the one port below.
  */
-import type { Finding, OpenNeed, RedesignRequest, WeighRequest } from '../../../contract/index.ts';
+import {
+  type Finding,
+  type OpenNeed,
+  type RedesignRequest,
+  type RoundRole,
+  STORED_ROLE,
+  type WeighRequest,
+} from '../../../contract/index.ts';
 import type { RedCheck, RoundStory, SeatFacts, SeatWords } from './ports.ts';
 
 const bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
@@ -80,10 +87,6 @@ const goalsBlock = (facts: SeatFacts): string =>
     `THE GOALS of "${facts.plan.title}" (every one must be shown to hold):`,
     quote(facts.plan.goals.map(goal => `${goal.id}: ${goal.text}`).join('\n') || '(none given)', ITEM_BYTES, wholeOf(facts.task)),
   );
-const ownerBlock = (task: string, words: string | undefined): string =>
-  words === undefined || words.trim() === ''
-    ? ''
-    : section("THE OWNER'S OWN WORDS about this task (what was asked, in their own sentences):", quote(words, ITEM_BYTES, wholeOf(task)));
 const planBlock = (facts: SeatFacts): string =>
   facts.plan.markdown === undefined ? '' : section('THE PLAN:', quote(facts.plan.markdown, 20_000, wholeOf(facts.task)));
 
@@ -92,7 +95,7 @@ const opening = (facts: SeatFacts, role: string): string =>
 
 /** What every seat starts from: who it is, the goals, the owner's words. */
 const start = (facts: SeatFacts, role: string, owner: string | undefined): string =>
-  join([opening(facts, role), goalsBlock(facts), ownerBlock(facts.task, owner)]);
+  join([opening(facts, role), goalsBlock(facts), owner ?? '']);
 
 const checkNames = (facts: SeatFacts): string =>
   facts.plan.checks.length === 0
@@ -162,14 +165,14 @@ const designBlock = (design: RedesignRequest | undefined): string =>
   design?.answer === 'new' ? section('THE DESIGN the builders were told to follow:', quote(design.page, 10_000)) : '';
 
 export interface OwnerWordsPort {
-  /** The owner's own words about the task, or none. */
-  ownerWords(task: string): Promise<string | undefined>;
+  /** The owner's own words about the task as a finished block, every line of theirs quoted already, with what this role does with them. */
+  ownerWords(task: string, role: RoundRole): Promise<string | undefined>;
 }
 
 export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
   builder: async facts =>
     join([
-      start(facts, 'builder', await owner.ownerWords(facts.task)),
+      start(facts, 'builder', await owner.ownerWords(facts.task, STORED_ROLE.builder)),
       'Build the WHOLE piece, every goal above, from the base in your folder. No earlier try is there and none is to be patched: build it fresh, and build it right.',
       planBlock(facts),
       facts.review === undefined
@@ -186,7 +189,7 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
 
   sentBack: async facts =>
     join([
-      start(facts, 'builder (sent back)', await owner.ownerWords(facts.task)),
+      start(facts, 'builder (sent back)', await owner.ownerWords(facts.task, STORED_ROLE.builder)),
       'The build of this round stands in your folder, and the program ran its checks on it: they are RED, so the round is not finished. You may be the ferret that wrote it or one that takes it over: either way it is yours now. Go on in the same folder.',
       planBlock(facts),
       facts.review === undefined
@@ -208,7 +211,7 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
     const lenses = facts.seat.lenses;
     const old = facts.needs.filter(need => lenses.includes(need.finding.lens));
     return join([
-      start(facts, `reviewer (seat ${facts.seat.slot})`, await owner.ownerWords(facts.task)),
+      start(facts, `reviewer (seat ${facts.seat.slot})`, await owner.ownerWords(facts.task, STORED_ROLE.reviewer)),
       `Read commit ${facts.sha} in your folder: it is the whole build, and \`git diff ${facts.base}..${facts.sha}\` is its change. Do NOT edit files or push. Look through exactly these areas, others look at the rest: ${lenses.join(', ')}.`,
       planBlock(facts),
       'A finding BLOCKS only when it shows a concrete failure: `--evidence test:<a failing test>`, `input:<exact input and the wrong result>`, `goal:<the goal it misses, quoted>` or `rule:<the written rule it breaks, quoted>`. Reading the code alone (`code-reading:`) makes a small note. A problem in code this build did not touch counts when you say how it reaches it (`--outside-diff --reach "..."`).',
@@ -230,7 +233,9 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
 
   dampener: async facts =>
     join([
-      start(facts, 'dampener', await owner.ownerWords(facts.task)),
+      start(facts, 'dampener', await owner.ownerWords(facts.task, STORED_ROLE.dampener)),
+      // The words above are written for a role that answers in its `signal done`; nobody reads that of this one.
+      'Your answer is your weighing (`fy round weigh`): what you see against the words of the owner goes into its `why`, never only into your `signal done`.',
       `The reviewers read commit ${facts.sha}. Say of EVERY finding below where it goes, and write what the next builder is told. A program holds your answer to four rules and, if it breaks one, sends back ALL the problems at once so you can fix the file and send it again. Do not edit code and do not push.`,
       findings(facts.task, 'THE FINDINGS of this round:', facts.findings),
       facts.unsettled.length === 0
@@ -253,7 +258,7 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
 
   checkpointer: async facts =>
     join([
-      start(facts, 'checkpointer', await owner.ownerWords(facts.task)),
+      start(facts, 'checkpointer', await owner.ownerWords(facts.task, STORED_ROLE.checkpointer)),
       `${String(facts.rounds.length)} rounds have been built. Answer ONE question about the GOALS, not about the code (you read none): can they still be reached, and is it still worth it?`,
       stories(facts.task, 'WHAT EACH ROUND CAME TO:', facts.rounds, false),
       'Answer with one of: `go-on` (the goals can be reached and are worth it), `cannot-be-reached` (as asked they cannot be met), `not-worth-it` (going on costs more than the goals give). The last two stop the loop and ask the owner, and the owner reads your words: write them plainly, in one or two sentences, no jargon.',
@@ -262,7 +267,7 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
 
   redesign: async facts =>
     join([
-      start(facts, 'design check', await owner.ownerWords(facts.task)),
+      start(facts, 'design check', await owner.ownerWords(facts.task, STORED_ROLE.redesign)),
       `Answer ONE question: is the APPROACH wrong, so that another build by it will fail again? Read the whole change with \`git diff ${facts.base}..${facts.sha}\` in your folder, and what every round came to below. Do not edit code and do not push.`,
       planBlock(facts),
       designBlock(facts.design),
