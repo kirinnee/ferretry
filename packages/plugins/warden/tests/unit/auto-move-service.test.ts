@@ -1908,6 +1908,32 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
         should(recorded.said).deepEqual([]);
       });
 
+      it('should wait for a LATER limit too, when the ferret was started again between two limits: the launch kept belongs to its own reset', async () => {
+        // Arrange: limited on Monday (launch-1), started again on Tuesday, limited again on Wednesday (launch-2)
+        let launch = 'launch-1';
+        let seen: 'moved' | 'waiting' = 'moved';
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => seen,
+          launchKeyOf: () => launch,
+        });
+        const NEXT = RESET + 48 * 60 * MINUTE;
+        await sweep(NOW, config(), [driven(RESET)]);
+        await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+        launch = 'launch-2';
+        seen = 'waiting';
+        await sweep(NEXT - 20 * MINUTE, config(), [driven(NEXT)]);
+
+        // Act
+        await sweep(NEXT + MINUTE, config(), [driven(NEXT)]);
+        const before = recorded.said.length;
+        await sweep(NEXT + 5 * MINUTE, config(), [driven(NEXT)]);
+
+        // Assert: nothing at one minute, one at five
+        should(before).equal(0);
+        should(recorded.said).have.length(1);
+      });
+
       it('should not wait for a ferret that was started again while it was limited: one message a minute after the reset, as before', async () => {
         // Arrange: seen waiting on one launch, started again before the reset
         let launch = 'launch-1';

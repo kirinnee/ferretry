@@ -112,6 +112,16 @@ describe('the cancel of the automatic continue, over records through the real Cl
     timestamp,
     uuid: `s-${timestamp}`,
   });
+  /** A real line of the model (not the harness's limit message). */
+  const worked = (timestamp: string) => ({
+    type: 'assistant',
+    message: { role: 'assistant', model: 'made-up-model', content: [{ type: 'text', text: 'Done with that part.' }] },
+    timestamp,
+    uuid: `w-${timestamp}`,
+  });
+  /** A slash command the person types: Claude writes its name as a user record. */
+  const command = (name: string, timestamp: string) =>
+    user(`<command-name>${name}</command-name>\n<command-message>${name.slice(1)}</command-message>`, timestamp);
   const WAITING = 'Usage limit reached · set to continue automatically at 4:27pm';
   const CANCELLED = 'Automatic continue cancelled · /rate-limit-options to wait again';
   /** What Warden's port hands over: the events the real reader makes of these records, oldest first. */
@@ -165,6 +175,63 @@ describe('the cancel of the automatic continue, over records through the real Cl
 
     // Act / Assert
     should(movedAfterReset(read(records), RESET_AT)).equal('waiting');
+  });
+
+  it('should still read cancelled after the person types a slash command (/rate-limit-options is the one the cancel line offers)', () => {
+    // Arrange
+    const records = [...first, note(CANCELLED, at('16:23:03.002')), command('/rate-limit-options', at('16:23:30.000'))];
+
+    // Act / Assert
+    should(movedAfterReset(read(records), RESET_AT)).equal('cancelled');
+  });
+
+  it('should still read cancelled after the person types a word and gets the limit line back', () => {
+    // Arrange
+    const records = [
+      ...first,
+      note(CANCELLED, at('16:23:03.002')),
+      user('hello?', at('16:24:00.000')),
+      limited(at('16:24:00.500')),
+    ];
+
+    // Act / Assert
+    should(movedAfterReset(read(records), RESET_AT)).equal('cancelled');
+  });
+
+  it("should still read Claude's own waiting after a slash command or another system note", () => {
+    // Arrange
+    const records = [...first, command('/status', at('16:23:30.000')), note('Status: all fine', at('16:23:31.000'))];
+
+    // Act / Assert
+    should(movedAfterReset(read(records), RESET_AT)).equal('waiting');
+  });
+
+  it('should read waiting again when the person cancelled, the model worked, and a new limit wrote its own waiting note', () => {
+    // Arrange
+    const records = [
+      ...first,
+      note(CANCELLED, at('16:23:03.002')),
+      user('go on', at('16:24:00.000')),
+      worked(at('16:24:05.000')),
+      limited(at('16:25:00.000')),
+      note(WAITING, at('16:25:00.001')),
+    ];
+
+    // Act / Assert
+    should(movedAfterReset(read(records), RESET_AT)).equal('waiting');
+  });
+
+  it('should read quiet, not cancelled, when the model worked after the cancel and no new limit followed', () => {
+    // Arrange: the person went on by hand before the reset
+    const records = [
+      ...first,
+      note(CANCELLED, at('16:23:03.002')),
+      user('go on', at('16:24:00.000')),
+      worked(at('16:24:05.000')),
+    ];
+
+    // Act / Assert
+    should(movedAfterReset(read(records), RESET_AT)).equal('quiet');
   });
 
   it('should read moved, not cancelled, when anything was written after the reset', () => {

@@ -32,8 +32,20 @@ export interface TranscriptNote {
   readonly kind: string;
   readonly role?: string;
   readonly text?: unknown;
+  /** `harness`: a line the harness wrote (Claude's own limit message), not something the model said. */
+  readonly inputSource?: string;
   readonly timestamp?: string | undefined;
 }
+
+/** A line of the MODEL itself: a message of the assistant that is not the harness's own, a tool call or its result. */
+const isModelWork = (event: TranscriptNote): boolean =>
+  event.kind === 'tool-call' ||
+  event.kind === 'tool-result' ||
+  (event.kind === 'message' && event.role === 'assistant' && event.inputSource !== 'harness');
+
+/** The words of a system note, or undefined when the event is not one. */
+const noteWords = (event: TranscriptNote): string | undefined =>
+  event.kind === 'message' && event.role === 'system' && typeof event.text === 'string' ? event.text.trim() : undefined;
 
 export function movedAfterReset(events: readonly TranscriptNote[], resetMs: number): MovedAfterReset {
   const newest = events.findLast(event => WORK.has(event.kind));
@@ -41,11 +53,15 @@ export function movedAfterReset(events: readonly TranscriptNote[], resetMs: numb
   const at = instantMs(newest.timestamp);
   if (at === undefined) return 'unread';
   if (at > resetMs) return 'moved';
-  // The NEWEST of the limit's own notes decides: a person's cancel is the newest work of the transcript, so no later line (the ferret's
-  // waiting again after a restart, or work) has replaced it. An old cancel of an EARLIER limit has a later limit note after it.
-  if (newest.kind !== 'message' || newest.role !== 'system' || typeof newest.text !== 'string') return 'quiet';
-  const words = newest.text.trim();
-  if (CANCELLED_NOTE.test(words)) return 'cancelled';
-  // Claude's own waiting stands newest: it goes on by itself (often within thirty seconds, but not always: one real run still waited at +62 s), so the Warden gives it time.
-  return WAITING_NOTE.test(words) ? 'waiting' : 'quiet';
+  // The NEWEST of the limit's own TWO notes decides, and it stands until a real line of the model comes after it: the person may do anything
+  // small after pressing Esc (a slash command, a typed word that gets the limit line back, another system note) and it is still their cancel.
+  // A later limit writes its own waiting note after any cancel of an earlier one, and real work after the note ends it.
+  const at2 = events.findLastIndex(event => {
+    const words = noteWords(event);
+    return words !== undefined && (CANCELLED_NOTE.test(words) || WAITING_NOTE.test(words));
+  });
+  if (at2 < 0) return 'quiet';
+  if (events.slice(at2 + 1).some(isModelWork)) return 'quiet';
+  // Claude's own waiting stands: it goes on by itself (often within thirty seconds, but not always: one real run still waited at +62 s), so the Warden gives it time.
+  return CANCELLED_NOTE.test(noteWords(events[at2] as TranscriptNote) ?? '') ? 'cancelled' : 'waiting';
 }

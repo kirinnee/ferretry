@@ -198,8 +198,11 @@ export class WardenAutoMoveService {
 
   /** The logins a driven ferret was gone on for in this look: one per login, the rest are told in the next look (never all in one second). */
   private readonly wentOn = new Set<string>();
-  /** The launch each ferret was on when its limit was first seen waiting for its reset (this run only: an unknown one is taken as the same launch). */
-  private readonly waitingLaunch = new Map<string, string>();
+  /**
+   * The launch each ferret was on when THIS reset was first seen waiting (this run only: an unknown one is taken as the same launch). It is kept
+   * with its reset: a later limit is a new entry, and it is dropped when the reset is used.
+   */
+  private readonly waitingLaunch = new Map<string, { readonly reset: string; readonly launch: string }>();
 
   /** The facts one look reads ONCE for every ferret at a usage limit, and how many of them each login was given so far. */
   private lookFacts: PackFleetFacts | undefined;
@@ -441,9 +444,10 @@ export class WardenAutoMoveService {
     const reset = isoFromMs(resetAt);
     if (resetAt > nowMs) {
       // Still waiting: remember for which reset, so the ferret is found again when Ferrets stops showing its limit.
-      if (driven && this.ports.launchKeyOf !== undefined && !this.waitingLaunch.has(subject.id)) {
-        const key = await this.ports.launchKeyOf(subject.id).catch(() => undefined);
-        if (key !== undefined) this.waitingLaunch.set(subject.id, key);
+      if (driven && this.ports.launchKeyOf !== undefined && this.waitingLaunch.get(subject.id)?.reset !== reset) {
+        const launch = await this.ports.launchKeyOf(subject.id).catch(() => undefined);
+        if (launch !== undefined) this.waitingLaunch.set(subject.id, { reset, launch });
+        else this.waitingLaunch.delete(subject.id);
       }
       if (sessionMemory(memory, subject.id).waiting === reset) return none;
       return { memory: withSession(memory, subject.id, entry => ({ ...entry, waiting: reset })), resumed: false };
@@ -465,12 +469,17 @@ export class WardenAutoMoveService {
         const seen = await this.ports.movedSince?.(subject.id, resetAt);
         if (seen === 'unread' || seen === undefined) return none;
         // The person pressed Esc on "Continuing automatically": nothing is typed for this limit, ever; the reset counts as used.
-        if (seen === 'moved' || seen === 'cancelled') return { memory: next, resumed: false };
+        if (seen === 'moved' || seen === 'cancelled') {
+          this.waitingLaunch.delete(subject.id);
+          return { memory: next, resumed: false };
+        }
         // Claude's own "set to continue automatically" still stands: it does it itself, so nothing is typed before five minutes after the reset, and
         // then only if no new turn came (the next look reads `moved`). A ferret STARTED AGAIN since it was seen waiting (a restart while limited) has
         // no wait of its own to give: as before, a minute after the reset. A launch not known is taken as the same one.
         if (seen === 'waiting' && nowMs < resetAt + DRIVEN_GO_ON_OWN_WAIT_MS) {
-          const was = this.waitingLaunch.get(subject.id);
+          const entry = this.waitingLaunch.get(subject.id);
+          // Only the launch seen for THIS reset counts; one seen for another limit says nothing of this one.
+          const was = entry?.reset === reset ? entry.launch : undefined;
           const now = await this.ports.launchKeyOf?.(subject.id).catch(() => undefined);
           if (was === undefined || now === undefined || was === now) return none;
         }
@@ -483,6 +492,8 @@ export class WardenAutoMoveService {
         actor: 'auto' as const,
         fromAgent: subject.agent,
       };
+      // The reset is used from here on: the launch seen for it is no longer needed.
+      this.waitingLaunch.delete(subject.id);
       let withdrawn = false;
       try {
         if (driven && this.ports.say !== undefined) {
