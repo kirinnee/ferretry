@@ -105,15 +105,28 @@ const panelOf = (w: World): FunctionComponent<PanelProps> => {
   return made;
 };
 
-const element = (w: World, props: Record<string, unknown>, daemon = 'daemon/laptop'): ReactElement =>
+/** What this device may change on the machine the view is drawn for: nothing known unless a row says. */
+type Change = { readonly kind: string; readonly refusal?: string };
+
+const element = (
+  w: World,
+  props: Record<string, unknown>,
+  daemon = 'daemon/laptop',
+  change: Change = { kind: 'unknown' },
+): ReactElement =>
   createElement(
     WithViewPlace as never,
-    { place: { daemon, machine: 'Durian' } },
+    { place: { daemon, machine: 'Durian', authority: () => change } },
     createElement(panelOf(w), { subject: 'A1', item: 'A1', stamp: 's1', ...props } as PanelProps),
   );
 
-const show = async (w: World, props: Record<string, unknown>, daemon?: string): Promise<HTMLElement> => {
-  view = await mount(element(w, props, daemon));
+const show = async (
+  w: World,
+  props: Record<string, unknown>,
+  daemon?: string,
+  change?: Change,
+): Promise<HTMLElement> => {
+  view = await mount(element(w, props, daemon, change));
   await interact(() => flush());
   await interact(() => flush());
   return view.container as HTMLElement;
@@ -166,6 +179,26 @@ describe('the spec tab', () => {
     const other = await show(world([findOut]), { task: 'F1', kind: 'spec' });
     expect(approve(other)).not.toBeNull();
     expect(other.querySelector('.fy-work-approve__note')).toBeNull();
+  });
+
+  it('draws no Approve on a LIMITED device, one line instead (a real paired id, not the board’s own "this"), and keeps it for a full and an unknown one', async () => {
+    const limited = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' }, 'fy_daemon_paired_1', {
+      kind: 'refused',
+      refusal: 'device-not-granted',
+    });
+    expect(approve(limited)).toBeNull();
+    expect(limited.querySelector('[data-ask-limited]')?.textContent).toBe(
+      'This device can read and chat. Answer on another one, or at the computer.',
+    );
+    expect(limited.textContent).toContain('A round lid.');
+    await view?.unmount();
+    const full = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' }, 'fy_daemon_paired_1', {
+      kind: 'open',
+    });
+    expect(approve(full)).not.toBeNull();
+    await view?.unmount();
+    const unknown = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
+    expect(approve(unknown)).not.toBeNull();
   });
 
   it('draws no Approve when the daemon says this caller’s yes would not be taken', async () => {

@@ -1,5 +1,5 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
-import { CAPABILITIES, callerIsAgent, parseActor } from '@ferretry/core-gate/contract';
+import { CAPABILITIES, callerIsAgent, LIMITED_DEVICE_WORDS, parseActor } from '@ferretry/core-gate/contract';
 import type { ZodType } from 'zod';
 import { BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
 import { BoardSwitchUnavailableError } from '../lib/projects/index.ts';
@@ -44,8 +44,18 @@ export async function parseBody<T>(call: Pick<CallContext, 'request'>, schema: Z
  * Whether a governed device holds `fleet.configure`, the capability that starts ferrets (as `POST /v1/rounds/:task/start` asks). A caller Gate does
  * not govern, or one whose governance is not known, is recorded as before: only a device PROVED to lack it is marked (Work E6h item 6).
  */
-const mayStartFerrets = (governance: CallContext['governance']): boolean =>
-  governance?.governed !== true || governance.decide({ capability: CAPABILITIES.fleet, axis: 'configure' }).allowed;
+const mayStartFerrets = (governance: CallContext['governance']): boolean => {
+  if (governance?.governed !== true) return true;
+  const decision = governance.decide({ capability: CAPABILITIES.fleet, axis: 'configure' });
+  // A device that HOLDS the grant but has no fresh passkey is a full device (the passkey is asked where it is asked), not a limited one.
+  return decision.allowed || decision.refusal === 'step-up-required';
+};
+
+/** Refuses a device that only reads and chats: used where the Board's own handler decides, because the route's demand cannot name it. */
+export const refuseLimitedDevice = (caller: BoardCaller): void => {
+  if (caller.kind === 'owner' && caller.via === 'limited-device')
+    throw new ApiError(403, LIMITED_DEVICE_WORDS, 'forbidden');
+};
 
 /**
  * Who is writing, from the SERVER-DERIVED actor and credential, never from the body.

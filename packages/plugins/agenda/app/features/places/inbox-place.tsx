@@ -25,6 +25,7 @@ import {
   requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
+import { answersRefused, useChangeAuthority } from '../../shell.ts';
 import { InboxRow } from './inbox-row.tsx';
 import { PlaceStatus } from './place-status.tsx';
 import { SortButton } from './sort-button.tsx';
@@ -84,6 +85,8 @@ export function InboxPlace({
   // A row leaves the list the moment it is answered, so what the machine refused lives here, by the row's id.
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(new Map());
   const sending = useRef(new Set<string>());
+  /** A limited device reads and chats and answers nothing: a row draws no answer button (the row still opens the item, which says why). */
+  const limited = answersRefused(useChangeAuthority(runtime.client));
 
   /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
@@ -96,6 +99,10 @@ export function InboxPlace({
     const opens = opensInstead(row, shown !== undefined);
     return opens === undefined ? undefined : { key: 'open', label: opens };
   };
+
+  /** What a limited device is offered on a row: only the way to open it, never an answer. */
+  const limitedOffer = (offer: { readonly key: string; readonly label: string } | undefined) =>
+    limited && offer?.key !== 'open' ? undefined : offer;
 
   const answer = useCallback(
     (row: AskRow) => {
@@ -169,7 +176,7 @@ export function InboxPlace({
       <ul className="fy-asks__rows">
         {rows.map(row => (
           <InboxRow
-            answer={filter === 'done' ? undefined : offered(row)}
+            answer={filter === 'done' ? undefined : limitedOffer(offered(row))}
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}

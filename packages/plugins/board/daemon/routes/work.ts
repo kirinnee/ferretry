@@ -20,7 +20,7 @@ import {
   workWire,
 } from '../../contract/index.ts';
 import type { BoardCaller } from '../lib/board/index.ts';
-import { answer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter } from './http.ts';
+import { answer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter, refuseLimitedDevice } from './http.ts';
 import { ApiError } from '@ferretry/kernel/contract';
 
 /** The Work writes of a task over HTTP: triage and stage moves (E2), and its spec, its yes and a change of mind (E3'). */
@@ -102,6 +102,7 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
     },
     'POST /v1/board/tasks/:taskId/hold': async call => {
       const caller = boardCaller(call);
+      refuseLimitedDevice(caller);
       const id = pathTaskId(call);
       const request = await parseBody(call, WorkHoldRequestSchema);
       return await answer(async () => workWire(await work.hold(id, request, caller, requestIdOf(call))));
@@ -119,6 +120,7 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
     },
     'POST /v1/board/tasks/:taskId/spec/approve': async call => {
       const caller = boardCaller(call);
+      refuseLimitedDevice(caller);
       const id = pathTaskId(call);
       const request = await parseBody(call, WorkApproveRequestSchema);
       return await answer(async () => workWire(await work.approve(id, request, caller, requestIdOf(call))));

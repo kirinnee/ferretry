@@ -45,6 +45,7 @@ export function AsksList({ view, asks, ferretLink, empty }: AsksListProps) {
           <AskCard
             answer={view.answer}
             ask={ask}
+            limited={view.limited}
             key={`${ask.ferret.id}/${ask.item.id}`}
             {...(ferretLink === undefined ? {} : { ferretLink: ferretLink(ask) })}
           />

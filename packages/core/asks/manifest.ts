@@ -1,4 +1,4 @@
-import { GatePort } from '@ferretry/core-gate/contract';
+import { cap, GatePort } from '@ferretry/core-gate/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { AgendaContext, AskDeliveries } from './contract/index.ts';
@@ -27,6 +27,8 @@ const AGENDA_GUARD = {
   none: 'ask words a ferret, the daemon or the owner wrote; an input holds its prompt, never the value typed',
 } as const;
 const read = { minimum: 'operator', caller: 'any', noStore: true, audit: AGENDA_AUDIT, guard: AGENDA_GUARD } as const;
+/** The doors that ANSWER or decide on the agenda: a device that only reads and chats is refused by the grant alone, nobody else is asked more (see `grantOnly`). */
+const ANSWERS = cap('fleet', 'configure', { grantOnly: true });
 
 export default definePlugin({
   id: 'asks',
@@ -66,6 +68,7 @@ export default definePlugin({
       // effect; `409 outcome_unknown` means read the board.
       route('POST /v1/ferrets/:ferretId/agenda', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/document', read),
@@ -80,6 +83,7 @@ export default definePlugin({
       // The two objects (Work wiring E7a): a topic and an agenda are written WHOLE (PUT with the etag read); no append route exists.
       route('POST /v1/topics', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics' },
       }),
       route('GET /v1/topics', read),
@@ -88,6 +92,7 @@ export default definePlugin({
       route('GET /v1/topics/:id/previous', read),
       route('PUT /v1/topics/:id', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
       }),
       route('POST /v1/agendas', {
@@ -109,6 +114,7 @@ export default definePlugin({
       // The owner's (or a lead's) reply to the current round: the asks service's exactly-once answer, after the check that it fits the round.
       route('POST /v1/agendas/:id/answer', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
       // Requests (Work wiring E24): the stack (the owner's), a lead's one-time promotion of a ferret's raise, and the end of a Request whose cause ended.

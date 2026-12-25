@@ -18,6 +18,11 @@ import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app
 
 ensureDom();
 
+/** One frozen reading, as the shell's grants cache hands one back: a stub that made a new object per read would never settle. */
+const UNKNOWN_AUTHORITY = Object.freeze({ kind: 'unknown' });
+/** What the cache says of a LIMITED device: it may not change the machine. */
+const REFUSED_AUTHORITY = Object.freeze({ kind: 'refused', refusal: 'device-not-granted' });
+
 let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
@@ -28,12 +33,18 @@ afterEach(async () => {
  * A shell in which Vault owns the renderer key `ask:input` and draws a probe: what `RendererView` finds when Vault is installed.
  * `drawn` collects the value each draw was handed.
  */
-const shellWithInputOwner = (drawn: Record<string, unknown>[], plugin = 'vault', key = 'ask:input') =>
+const shellWithInputOwner = (
+  drawn: Record<string, unknown>[],
+  plugin = 'vault',
+  key = 'ask:input',
+  authority: unknown = UNKNOWN_AUTHORITY,
+) =>
   ({
     runtime: {
       surfaces: [{ id: plugin, manifest: { ui: { renderers: [{ key }] } } }],
       uiHidden: () => false,
       appHook: (): unknown => undefined,
+      authority: (): unknown => authority,
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
@@ -506,6 +517,27 @@ describe('Loops’ cards on the page', () => {
     await spin();
     return { root: mounted.container, drawn };
   };
+
+  it('on a LIMITED device draws no live card of another plugin (More rounds, Drop it, Approve, Reject): the words stay, one line says why', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = loopsAsk();
+    const table = tableOf(world);
+    const drawn: Record<string, unknown>[] = [];
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner(drawn, 'loops', 'ask:loops', REFUSED_AUTHORITY)}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    expect(mounted.container.querySelector('[data-probe-input-form]')).toBeNull();
+    expect(drawn).toEqual([]);
+    expect(mounted.container.querySelector('[data-ask-limited]')?.textContent).toBe(
+      'This device can read and chat. Answer on another one, or at the computer.',
+    );
+    expect(posts(table)).toEqual([]);
+  });
 
   it('draws the card for an item that names no ferret (Loops raises as the daemon), with the raise key', async () => {
     const { root, drawn } = await drawLoops(loopsAsk());

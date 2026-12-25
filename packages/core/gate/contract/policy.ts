@@ -521,6 +521,7 @@ export function cap(
   options: {
     readonly narrowing?: true;
     readonly promptsAsUse?: true;
+    readonly grantOnly?: true;
     readonly boundProof?: true;
     readonly act?: StepUpActRef;
   } = {},
@@ -529,6 +530,7 @@ export function cap(
   readonly axis: CapabilityAxis;
   readonly narrowing?: true;
   readonly promptsAsUse?: true;
+  readonly grantOnly?: true;
   readonly boundProof?: true;
   readonly act?: StepUpActRef;
 } {
