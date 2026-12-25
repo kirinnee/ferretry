@@ -27,7 +27,7 @@ import {
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
 import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
-import type { LiveRuntimesClient } from '../lib/client.ts';
+import { callFailure, type LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
 import { readRuntimeSessionView, runtimeControlApi } from '../lib/runtime-switch.ts';
 import {
@@ -76,13 +76,38 @@ type RunsOn = { readonly kind: 'found'; readonly name: string } | { readonly kin
 export const goneRuntimeSentence = (runtime: string): string =>
   `Runtime ${runtime} is not on this machine any more. This ferret keeps running; a restart will ask you to pick a runtime.`;
 
-export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<PanelProps> => {
+/** A first read that failed. Its identity is one failed ask; `times` counts them for this ferret. */
+interface FirstReadFailure {
+  readonly words: string;
+  readonly times: number;
+  /** The daemon answered no: asking again after a while brings the same answer. */
+  readonly refused: boolean;
+}
+
+const failedAgain = (cause: unknown, before: FirstReadFailure | null): FirstReadFailure => {
+  const { status, carrier } = callFailure(cause) ?? {};
+  return {
+    words: cause instanceof Error ? cause.message : String(cause),
+    times: (before?.times ?? 0) + 1,
+    refused: carrier !== true && typeof status === 'number' && status >= 400 && status < 500,
+  };
+};
+
+/** The waits before a first read that got no answer is asked again; the last one repeats. */
+const ASK_AGAIN_MS: readonly number[] = [3_000, 6_000, 12_000, 30_000];
+
+export const createRuntimePicker = (
+  client: LiveRuntimesClient,
+  waits: readonly number[] = ASK_AGAIN_MS,
+): AppComponent<PanelProps> => {
   const api = runtimeControlApi(client);
   const store = new DaemonRuntimeModelCatalogStore();
   const catalogs = { load: (sessionId: string) => store.load(client, sessionId) };
   return function RuntimePicker({ subject }: PanelProps): ReactNode {
     const [view, setView] = useState<RuntimeSessionView | null>(null);
-    const [failure, setFailure] = useState<string | null>(null);
+    const [failure, setFailure] = useState<FirstReadFailure | null>(null);
+    // Counts the first read's asks: one more starts it again, and the sentence of the last one stays until it answers.
+    const [ask, setAsk] = useState(0);
     // The runtime this ferret runs on, as the roster read it: its words ("Claude · signed in on this machine"), or "gone" when
     // the roster was read and has no row for it (a login removed, renamed or needing sign-in). Null until the roster is read,
     // and when it cannot be: an unread roster is never taken for a missing runtime, and nothing is guessed.
@@ -112,9 +137,8 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       if (view === null || chosen === undefined || chosen.settled !== undefined || !answersChoice(view, chosen)) return;
       setChosen({ ...chosen, settled: view.state.observedModel });
     }, [view, chosen]);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: another ferret starts from nothing
     useEffect(() => {
-      if (subject === undefined) return;
-      let live = true;
       setView(null);
       setFailure(null);
       setRunsOn(null);
@@ -122,9 +146,15 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       setSection(null);
       setSent({});
       setChosen(undefined);
+    }, [subject]);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `ask` starts the read again
+    useEffect(() => {
+      if (subject === undefined) return;
+      let live = true;
       readRuntimeSessionView(client, subject).then(
         read => {
           if (!live) return;
+          setFailure(null);
           setView(read);
           // A harness this build has no behaviour for has no model list to ask for.
           if (isSupportedHarnessKey(read.config.harness))
@@ -148,13 +178,39 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
           );
         },
         cause => {
-          if (live) setFailure(cause instanceof Error ? cause.message : String(cause));
+          if (live) setFailure(before => failedAgain(cause, before));
         },
       );
       return () => {
         live = false;
       };
-    }, [subject]);
+    }, [subject, ask]);
+
+    // A chat opened while the machine was away must not keep that sentence once it is back: the first read is asked again
+    // when the event feed goes live, when the daemon says the ferret changed, and, if nothing answered it, after a wait. No
+    // wait runs while the feed is down: its return is told, and asking until then only spends the relay's dials. One ask at a time.
+    useEffect(() => {
+      if (failure === null) return;
+      let asked = false;
+      const again = (): void => {
+        if (!asked) setAsk(count => count + 1);
+        asked = true;
+      };
+      const stopLive = client.feed?.subscribeLive(live => {
+        if (live) again();
+      });
+      const stopChanged = client.subscribe?.(FerretsChanged, changed => {
+        if (changed.ferret === subject) again();
+      });
+      const wait = waits[Math.min(failure.times, waits.length) - 1];
+      const timer =
+        failure.refused || client.feed?.isLive() === false || wait === undefined ? undefined : setTimeout(again, wait);
+      return () => {
+        stopLive?.();
+        stopChanged?.();
+        clearTimeout(timer);
+      };
+    }, [failure, subject]);
 
     // Every list reads the ferret's CURRENT state, not the one read when the page opened: it is read again after each
     // change this picker sends, when the popover opens, and when the daemon says the ferret changed state (a ferret that
@@ -287,7 +343,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       [close],
     );
     if (subject === undefined) return null;
-    if (failure !== null) return <p role="alert">{failure}</p>;
+    if (failure !== null) return <p role="alert">{failure.words}</p>;
     if (view === null) return null;
     viewRef.current = view;
     const readout = modelReadout(view, chosen);
