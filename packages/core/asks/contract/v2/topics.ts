@@ -291,8 +291,8 @@ export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
 
 /**
  * What a fixed daemon part raises when work has stopped and only the owner can unblock it (Warden, the board, logins, detected prompts,
- * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on a small topic of its own
- * (D19; while topics are off, on no topic). One per problem: a raise with a problem key an open Request already holds joins it.
+ * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on no
+ * topic. One per problem: a raise with a problem key an open Request already holds joins it.
  */
 export const RequestRaiseSchema = z.strictObject({
   title: oneLine(MAX_TITLE),
@@ -330,7 +330,8 @@ export const LATER_DEFAULT_DAYS = 14;
 export const MAX_ONE_OFF_KEY = 185;
 
 /**
- * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) gets its OWN small topic and one agenda on it,
+ * WHAT AN OLDER BUILD MADE; a request is said once now and no producer makes this (`closeTwin` ends one that is left).
+ * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) got its OWN small topic and one agenda on it,
  * pruned like any other: `oneOff` makes both, once per `key`. The request itself stays with whoever owns it (a Vault input is
  * still typed on its own form): the agenda only says it is waiting, and the owner's `got-it` on it is that owner's to apply.
  */

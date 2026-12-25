@@ -45,7 +45,7 @@ Nothing is stored twice: every place reads what the daemon already holds.
   when it is open, on your turn, and carries `request`: the machine marks a row it raised itself as an approval, a code or password, a
   sign-in (a login that ended is always one), a command to allow or a held setting. The one table is
   `packages/core/asks/contract/v2/request-rows.ts` (kind, or raiser and raise key); a ferret's words, a `request` block it wrote or its
-  urgency never make one. `own` is the Request, `twin` the small agenda or topic made beside it, shown only when the Request itself is
+  urgency never make one. `own` is the Request, `twin` the small agenda or topic an older build made beside it, shown only when the Request itself is
   gone. A list asks for `requests=only` or `requests=none`. Nothing is stored for it.
   **Declared gap:** the modal lists only the kinds registered with it (today the vault input), and no agenda Request kind exists
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
