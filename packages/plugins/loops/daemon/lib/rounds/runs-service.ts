@@ -5,6 +5,7 @@
  * with an APPROVED, readable spec, and a loop gate that is open (no halt, no broken settings file).
  */
 import { ApiError } from '@ferretry/kernel/contract';
+import type { ZodError } from 'zod';
 import {
   type RoundRunRow,
   RoundStartRequestSchema,
@@ -31,6 +32,8 @@ export interface RunsServiceDeps {
   readonly commands: Pick<RoundCommands, 'reaches'>;
   /** Who makes each reviewer runtime: two reviewers of one maker are refused. */
   readonly makers: RoundMakers;
+  /** The runtimes that are set up and signed in right now (what `fy runtime ls` shows as ready); it throws when they cannot be read. */
+  readonly ready?: () => Promise<readonly string[]>;
   readonly runner: RoundRunner;
   readonly nowMs: () => number;
   /** Asks the job to look now instead of at its next tick. Never throws. */
@@ -41,6 +44,28 @@ const forbidden = (reason: string): ApiError => new ApiError(403, reason, 'forbi
 
 export class RunsService {
   constructor(private readonly deps: RunsServiceDeps) {}
+
+  /**
+   * "Only one here?" is a guess the contract cannot check: it does not know the machine. When the builder is also the reviewer and
+   * another runtime IS ready, the refusal names it and gives the whole command, and says nothing of Settings; with none it stays as the
+   * contract worded it. Any other refusal is returned as it is (`undefined`).
+   */
+  private async sameRuntimeRefusal(task: string, request: RoundStartRequest, error: ZodError): Promise<ApiError | undefined> {
+    const issue = error.issues.find(each => each.path[0] === 'reviewers' && each.message.includes('is also the builder'));
+    const builder = request.runtimes.builder;
+    if (issue === undefined || builder === undefined || this.deps.ready === undefined) return undefined;
+    const others = (await this.deps.ready().catch(() => [] as readonly string[])).filter(name => name !== builder);
+    const first = others[0];
+    if (first === undefined) return undefined;
+    const keep = (request.runtimes.reviewers).filter(name => name !== builder);
+    const reviewers = [...keep, ...others.filter(name => !keep.includes(name))].slice(0, Math.max(1, request.runtimes.reviewers.length));
+    const flags = reviewers.map(name => `--reviewer ${name}`).join(' ');
+    return new ApiError(
+      422,
+      `reviewer ${builder} is also the builder (${builder}): a reviewer runs on another runtime. Ready here: ${others.join(', ')}. Run: fy round start ${task} --folder ${request.folder} --builder ${builder} ${flags}`,
+      'invalid',
+    );
+  }
 
   private task(raw: string): string {
     const parsed = RoundTaskSchema.safeParse(raw.startsWith('&') ? raw.slice(1) : raw);
@@ -55,7 +80,9 @@ export class RunsService {
     request: RoundStartRequest,
   ): Promise<RoundRunRow> {
     const task = this.task(rawTask);
-    const parsed = RoundStartRequestSchema.parse(request);
+    const checked = RoundStartRequestSchema.safeParse(request);
+    if (!checked.success) throw (await this.sameRuntimeRefusal(task, request, checked.error)) ?? checked.error;
+    const parsed = checked.data;
     const facts = await this.deps.board.facts(task).catch((error: unknown) => {
       throw new ApiError(503, `the Board could not be read: ${String(error)}`, 'unavailable');
     });
