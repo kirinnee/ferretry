@@ -7,7 +7,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
 import { LoopNowBoard } from './lib/work/loop-now.ts';
-import { sayLoopsStand } from './lib/work/loop-stands.ts';
+import { markLoop, sayLoopsStand } from './lib/work/loop-stands.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -280,9 +280,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   const projectBoards = new ProjectBoardService(registry, ferretProjects);
   // Which tasks have a round run now, as Loops last said: a task at work with one stands under Doing (`round-runs.ts`).
-  // Whether Loops is on: the ONE fact behind every word of a loop, a round or a second look.
-  const loopsOn = (): boolean => needs.roundRoles().length > 0;
-  const rounds = new RoundRuns(loopsOn);
+  // A task knows no loop: nothing asks for one, no word names one and the lack of one holds nothing. Whoever wants a loop starts it, and
+  // what a running one means for a task it says itself (`board.course`). Only which tasks have a run now is read of it here.
+  const loopsOn = (): boolean => false;
+  const rounds = new RoundRuns(() => needs.roundRoles().length > 0);
   const course = readCourse(needs.course, async (ms, stop) => await kernel.clock.sleep(milliseconds(ms), stop));
   const store = new SqliteTaskStore({
     db: cardsDb,
@@ -372,7 +373,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asks: askLinks,
     reviews,
     unseen,
-    loopsOn,
     rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
@@ -414,7 +414,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     course,
     rounds,
     loops,
-    loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
+    markLoop: async (task: TaskId, runs: boolean) =>
+      await markLoop(
+        { get: async (id, options) => await store.get(id, options), note, warn: diagnostics.warn },
+        task,
+        runs,
+      ),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
@@ -452,7 +457,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async (task, holder, sentence) =>
       await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false }),
     async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
-    async (id, caller, write) => await specs.service.turnLoop(id, caller, write),
   );
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
@@ -677,7 +681,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     tell: tellFerret,
     reviews,
     course,
-    loopsOn,
     unreviewed: unreviewed.afterDone,
   });
   const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
@@ -814,7 +817,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     drainAnswers: async signal => await drainWithoutHalting(signal),
     loopsStand: async () =>
       await sayLoopsStand({
-        ...{ loopsOn, decisions: loops, note, tell: tellFerret, warn: diagnostics.warn },
+        ...{ decisions: loops, note, tell: tellFerret, warn: diagnostics.warn },
+        loopsOn: () => needs.roundRoles().length > 0,
         atWork: async () => await store.workAt(['work']),
         get: async (id, options) => await store.get(id, options),
       }),

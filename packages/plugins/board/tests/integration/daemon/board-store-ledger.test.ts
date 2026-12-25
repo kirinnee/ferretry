@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { StoreDamagedError } from '@ferretry/kernel/worker-db';
 import type { Clock, WorkersPort } from '@ferretry/kernel/contract';
 import type { DbFailure } from '@ferretry/kernel/worker-db';
-import { type Task, type TaskId } from '../../../contract/index.ts';
+import type { Task, TaskId } from '../../../contract/index.ts';
 import { clipBytes } from '../../../daemon/adapters/store/card-rows.ts';
 import { type BoardDb, lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore, refusalOf } from '../../../daemon/adapters/store/sqlite-task-store.ts';

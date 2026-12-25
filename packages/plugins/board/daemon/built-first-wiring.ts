@@ -240,7 +240,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
-    loopsOff: () => needs.roundRoles().length === 0,
+    loopsOff: () => true,
     ...(needs.ownerAskedLoop === undefined ? {} : { ownerAskedLoop: needs.ownerAskedLoop }),
     ...(needs.whyNoRounds === undefined ? {} : { whyNoRounds: needs.whyNoRounds }),
   });

@@ -60,20 +60,11 @@ import { isQuick, isUntriaged, quickStart, quickStartRefusal } from './quick-pat
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
-import { builtByMerge } from './github-moves.ts';
-import {
-  type LoopDecisions,
-  LOOP_ASKED_WORDS,
-  LOOPS_OFF_WORDS,
-  loopChange,
-  OWNER_WANTS_LOOP,
-} from './loop-decisions.ts';
-import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
-import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
+import type { LoopDecisions } from './loop-decisions.ts';
+import { neverTinyRefusal } from './never-tiny.ts';
 import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
-import { planBeforeOwner } from './spec-rules.ts';
 import {
   NEEDS_UNBLOCKED,
   stagedWork,
@@ -123,14 +114,11 @@ export type WorkPorts = Pick<
   readonly course?: Pick<CourseRead, 'hold'>;
   /** Which tasks have a round run now (`round-runs.ts`): the lane of a task at work. Absent in a board with no Loops. */
   readonly rounds?: RoundRuns;
-  /** Loop or no loop (`loops.json`): asked at the triage of a make task while Loops is live. Absent: no such question (tests, Loops off). */
+  /** Loop or no loop as an older build kept it (`loops.json`): nothing asks for it any more. */
   readonly loops?: LoopDecisions;
-  /** Says a line in a task's history (a loop decision turned round): by the board, as a note. */
-  readonly loopNote?: (task: TaskId, text: string, requestId: string) => Promise<void>;
+  /** Writes into the task's history that a loop took it, or that its loop ended (`loop-stands.ts`). Absent: nothing is written. */
+  readonly markLoop?: (task: TaskId, runs: boolean) => Promise<void>;
 };
-
-/** The stages of a make task in which loop or no loop may still be decided: every one before built. */
-const LOOP_STAGES: readonly string[] = ['triage', 'discovery', 'spec', 'plans', 'work', 'stalled'];
 
 /** What each choice on a stop the rounds made is called in the task's history. */
 const HOLD_LABELS: Readonly<Record<WorkHoldChoice, string>> = {
@@ -169,12 +157,6 @@ export class WorkService {
       request: WorkStageRequest,
       caller: BoardCaller,
     ) => Promise<((task: Task) => Promise<void>) | undefined>,
-    /** Runs the write of a loop answer that turns round, so that the owner's open plan item never goes on saying the old one. Absent: the write alone. */
-    private readonly turnLoop?: (
-      id: TaskId,
-      caller: BoardCaller,
-      write: () => Promise<void>,
-    ) => Promise<{ readonly notAsked?: 'write-again' | 'needs-check' }>,
   ) {}
 
   /**
@@ -192,8 +174,6 @@ export class WorkService {
     requestId?: string,
   ): Promise<WorkMoveResponse> {
     const record = request.triage;
-    // The loop answer alone (`fy task loop`): a make task past triage; the task's own record is never written.
-    if (record === undefined) return await this.loopAlone(id, request, caller);
     let replayed = false;
     const stamp =
       requestId === undefined
@@ -213,21 +193,16 @@ export class WorkService {
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
-        const never = neverTinyRefusal(task, record, this.ports.loops?.asked() === true, request.title);
+        const never = neverTinyRefusal(task, record, request.title);
         if (never !== undefined) throw new BoardError('invalid', never);
       }
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
       return triageChildOf(task, (await this.judgedTriage(task, record)).route);
     });
     if ('twin' in planned) return planned.twin;
-    // Loop or no loop is decided BEFORE the task is written, so a task that reaches work is never seen without it.
-    const loop = await this.loopOf(id, record, request.loop, caller);
-    if (loop?.ok === true && loop.changed) await this.ports.loops?.decide(id, loop.decision);
     let queued = false;
     // A triage that may send his ask to work reads the STORED clash waits, as every move into work does: it takes the dependency section.
-    // A tiny task decided loop yes is not quick (quick means no loop): it takes the spec route, where its three-line plan is approved at once.
-    const looped = loop?.ok === true && loop.decision.loop === 'yes';
-    const promotable = record.size === 'tiny' && record.risk.level === 'low' && !looped;
+    const promotable = record.size === 'tiny' && record.risk.level === 'low';
     // archived: refuse (default) — a person's or a ferret's triage of a task on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
       this.host.write(
@@ -263,15 +238,13 @@ export class WorkService {
           // His own ask, triaged tiny / low risk / clear with no owner trigger, goes to work (the Board marks it quick).
           // A ferret that triages a task nobody holds holds it from then on, as a quick start does (it shows in Doing, not Ready).
           const claimer = held.assignee === null && caller.kind === 'ferret' ? caller.ferret : null;
-          const promotion = looped
-            ? null
-            : tinyAskPromotion(
-                claimer === null ? held : { ...held, assignee: claimer },
-                decided.value,
-                await this.topTask(held),
-                now,
-                await waitingOn(held, this.ports),
-              );
+          const promotion = tinyAskPromotion(
+            claimer === null ? held : { ...held, assignee: claimer },
+            decided.value,
+            await this.topTask(held),
+            now,
+            await waitingOn(held, this.ports),
+          );
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
@@ -311,7 +284,6 @@ export class WorkService {
           const response = await this.responseOf(stored, born, {
             route: decided.value.route,
             made: born.map(each => ({ id: each.id })),
-            ...this.stillOnRounds(held, loop?.decision),
           });
           return { task: stored, created: born, result: { task: stored, born, response }, answer: { response } };
         },
@@ -322,124 +294,11 @@ export class WorkService {
     const done = await admitted(this.ports, this.host, promotable, write);
     if (promotable && queued && !replayed) await this.host.settleAfterWrite();
     if (replayed || done === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
-    if (loop?.ok === true && loop.changed) await this.noteLoop(id, done.task, loop.decision, caller);
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
     // Whatever the size, the tasks a helper holds under his ask were waiting for this triage: they start now.
     if (isHisAsk(done.task)) await this.startHeldUnder(done.task);
     return done.response;
-  }
-
-  /**
-   * What the triage's loop answer comes to: the decision to write, a refusal, or `undefined` when nothing is asked (no port, a task that is not
-   * a make task, Loops off). A make task is triaged WITH the answer unless it already has one; the owner's word stands against a ferret's.
-   */
-  private async loopOf(id: TaskId, record: TriageRecord, answer: LoopAnswer | undefined, caller: BoardCaller) {
-    const loops = this.ports.loops;
-    // Loops off: nothing is asked, and an answer given all the same is not written.
-    if (loops === undefined || !loops.asked() || record.kind !== 'make') return undefined;
-    const prior = await loops.of(id);
-    // A file that cannot be read asks nothing and writes nothing: a review is asked for as before (the file's own promise).
-    if (prior === 'unreadable') return undefined;
-    if (answer === undefined) {
-      if (prior === undefined) throw new BoardError('invalid', LOOP_ASKED_WORDS);
-      return { ok: true, decision: prior, changed: false } as const;
-    }
-    const change = this.loopChanged(await this.requireTask(id), prior, answer, caller);
-    if (!change.ok) throw new BoardError('forbidden', change.words);
-    return change;
-  }
-
-  /** {@link loopChange} for `task`, and no ferret says no loop by itself for what is always reviewed. A run the breaker stopped is on the task itself; any other is known since the boot. */
-  private loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
-    const rounds = this.ports.rounds;
-    const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
-    const ran = !known && rounds?.settling() === true ? 'not-known' : known;
-    const who = caller.kind === 'owner' ? 'owner' : 'ferret';
-    const its = who === 'ferret' && answer.answer === 'no' && answer.said === undefined && prior?.by !== 'owner';
-    const never = its && this.ports.loops?.asked() === true ? neverTinyNoLoop(task) : undefined;
-    if (never !== undefined) return { ok: false, words: never } as const;
-    return loopChange(prior, answer, who, this.ports.clock.now(), ran, planBeforeOwner(task));
-  }
-
-  /**
-   * `fy task loop`: the loop answer alone, for a make task that is past triage but not yet built (the owner reads "Loop: yes" on the plan
-   * item and answers there). The same rights as the triage (a helper may not), the same rule for his word, and only the file and a note of
-   * the history are written: the task's own record is never touched.
-   */
-  private async loopAlone(id: TaskId, request: WorkTriageRequest, caller: BoardCaller): Promise<WorkMoveResponse> {
-    const answer = request.loop;
-    const loops = this.ports.loops;
-    if (answer === undefined || loops === undefined)
-      throw new BoardError('invalid', 'there is no loop decision to make here');
-    if (!loops.asked()) throw new BoardError('invalid', LOOPS_OFF_WORDS);
-    const task = await this.requireTask(id);
-    await this.requireMayMove(caller, task);
-    if (caller.kind === 'ferret') {
-      const refused = await helperRefusal(
-        this.ports.helpers ?? NO_HELPERS,
-        caller.ferret,
-        'decide loop or no loop of tasks',
-      );
-      if (refused !== null) throw new BoardError('forbidden', refused);
-    }
-    if (task.work.kind !== 'make' || !LOOP_STAGES.includes(task.work.stage))
-      throw new BoardError(
-        'invalid',
-        `${formatTaskRef(task)} is not a make task before built: loop or no loop is decided only there`,
-      );
-    const prior = await loops.of(id);
-    if (prior === 'unreadable')
-      throw new BoardError(
-        'invalid',
-        'the board file of the loop answers cannot be read, so nothing is written: ask the owner to look at state/board/loops.json',
-      );
-    const change = this.loopChanged(task, prior, answer, caller);
-    if (!change.ok) throw new BoardError('forbidden', change.words);
-    if (change.changed) {
-      const write = async (): Promise<void> => await loops.decide(id, change.decision);
-      // No answer yet reads as a yes, on the item too: only another answer changes what the item says. Or the owner's own yes to a
-      // loop, for a plan no loop can read.
-      const wantsLoop = change.decision.by === 'owner' && change.decision.loop === 'yes' && builtByMerge(task);
-      const turned =
-        this.turnLoop === undefined || (change.decision.loop === (prior?.loop ?? 'yes') && !wantsLoop)
-          ? await write()
-          : await this.turnLoop(id, caller, write);
-      await this.noteLoop(id, task, change.decision, caller);
-      // The answer IS written, so this is no refusal: the ferret is told what is left to do.
-      if (turned?.notAsked !== undefined)
-        return await this.responseOf(task, [], {
-          made: [],
-          next: `The answer is written, but its plan is not before the owner now: ${
-            turned.notAsked === 'needs-check'
-              ? OWNER_WANTS_LOOP
-              : `write it again with \`fy task spec ${task.id} --file <plan>\`, then it goes on, or the owner is asked if a yes is needed`
-          }.`,
-        });
-    }
-    return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });
-  }
-
-  /** What an answer "no loop" says beside itself when rounds of the task still run, or may: nothing else ends them. Loops says its runs
-   * every 15 s, so for a task at work "none that I know of" is never "none": a run started a moment ago would go on with nobody told. */
-  private stillOnRounds(task: Task, decision: LoopDecision | undefined): Pick<WorkMoveResponse, 'rounds'> {
-    const rounds = this.ports.rounds;
-    if (decision?.loop !== 'no' || rounds === undefined) return {};
-    if (rounds.has(task.id)) return { rounds: 'running' };
-    return rounds.live() && task.work.stage === 'work' ? { rounds: 'not-known' } : {};
-  }
-
-  /** The history line of a loop answer: who said it, and what is known (a ferret's report of the owner's words says so). */
-  private async noteLoop(id: TaskId, _task: Task, decision: LoopDecision, caller: BoardCaller): Promise<void> {
-    const actor = await this.ports.actorOf(caller);
-    const name = actor.kind === 'ferret' ? actor.name : undefined;
-    const how =
-      decision.by === 'owner'
-        ? caller.kind === 'owner'
-          ? `the owner: "${decision.words ?? decision.why}"`
-          : `${name ?? 'a ferret'} says the owner said: "${decision.words ?? decision.why}"`
-        : `${name ?? 'a ferret'}: ${decision.why}`;
-    await this.ports.loopNote?.(id, `Loop: ${decision.loop} (${how})`, `loop-${id}-${decision.at}`);
   }
 
   /**
@@ -731,7 +590,7 @@ export class WorkService {
   private async responseOf(
     written: Task,
     born: readonly Task[],
-    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'rounds' | 'next'>,
+    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'next'>,
   ): Promise<WorkMoveResponse> {
     return WorkMoveResponseSchema.parse({ ...(await this.host.view(written.id, [written, ...born])), ...extra });
   }

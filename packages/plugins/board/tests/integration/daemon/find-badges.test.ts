@@ -60,11 +60,11 @@ const world = async () => {
 };
 
 describe('GET /v1/board/find over the real wiring', () => {
-  test('answers the badge "not-reviewed" for a task built by hand that no round passed', async () => {
+  test('answers NO chip for a task built with no loop: nobody has to review it', async () => {
     const w = await world();
     const built = await w.seed('Badge colour', 'built', 'built');
     const page = await w.find(built, 'built');
-    expect(page.find(task => task.id === built)?.badges).toContain('not-reviewed');
+    expect(page.find(task => task.id === built)?.badges ?? []).not.toContain('not-reviewed');
     await w.host.stop();
   });
 

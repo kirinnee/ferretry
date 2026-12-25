@@ -14,7 +14,6 @@ export const SHOWN_COMMANDS = {
   roundStart: (task: string) =>
     `fy round start ${task} --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>`,
   taskStageWork: (task: string) => `fy task stage ${task} work`,
-  taskLoop: (task: string) => `fy task loop ${task} yes --why "<why>"`,
   taskDrop: (task: string) => `fy task drop ${task} --reason "<why>"`,
   taskSupersede: (task: string) => `fy task supersede ${task} --words "<what changed>"`,
   roundRule: (task: string) => `fy round rule ${task} <issue> --reason "<why>"`,
@@ -40,7 +39,6 @@ export const SHOWN_FOR = {
   roundStart: 'holder',
   roundRule: 'lead',
   taskStageWork: 'owner',
-  taskLoop: 'holder',
   taskDrop: 'owner',
   taskSupersede: 'owner-ferret',
   loopHalt: 'owner',
