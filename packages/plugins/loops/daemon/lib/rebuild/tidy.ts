@@ -7,7 +7,7 @@ import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { Squashed } from './ports.ts';
-import { keepCommit, snapshotTree, writeCommit, type GitHost, type TryGit } from './try-git.ts';
+import { keepCommit, resetTo, snapshotTree, writeCommit, type GitHost, type TryGit } from './try-git.ts';
 import { parseCommit, refRoot } from './tries.ts';
 
 const KEEP_TAIL_BYTES = 8 * 1024;
@@ -106,7 +106,7 @@ export const tidyFolder = async (input: {
   if (!text.ok) return err(`the commit ${sha.slice(0, 10)} is not in the repository`);
   const wanted = parseCommit(text.value);
 
-  const standing = await snapshotTree(git, sha);
+  const standing = await snapshotTree(git);
   if (!standing.ok) return standing;
   if (standing.value !== wanted.tree) {
     const shelf = await writeCommit(git, host, {
@@ -117,10 +117,8 @@ export const tidyFolder = async (input: {
     if (!shelf.ok) return shelf;
     const kept = await git.must(['update-ref', `${refRoot(run)}/shelf/${standing.value}`, shelf.value]);
     if (!kept.ok) return kept;
-    const back = await git.must(['reset', '--hard', sha]);
+    const back = await resetTo(git, sha);
     if (!back.ok) return back;
-    const clean = await git.must(['clean', '-ffd']);
-    if (!clean.ok) return clean;
   }
 
   for (const command of input.commands) {
@@ -128,7 +126,7 @@ export const tidyFolder = async (input: {
     if (!done.ok) return done;
   }
 
-  const tree = await snapshotTree(git, sha);
+  const tree = await snapshotTree(git);
   if (!tree.ok) return tree;
   if (tree.value === wanted.tree) return ok({ kind: 'nothing-changed' });
   const made = await keepCommit(git, host, run, { tree: tree.value, parents: wanted.parents, message: input.message });

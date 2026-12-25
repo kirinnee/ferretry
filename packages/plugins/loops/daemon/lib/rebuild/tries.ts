@@ -32,6 +32,11 @@ export const tryRef = (
   n: number,
   variant: number,
 ): string => `${refRoot(run)}/try-${String(n)}${variant > 1 ? `-${String(variant)}` : ''}`;
+/** The commit a run was begun on, kept so a close that meets only the folder still knows the parent of what it saves. */
+export const baseRef = (run: { readonly task: string; readonly generation: number }): string => `${refRoot(run)}/base`;
+/** What stood in the folder when the run ended; numbered like a try when the name already keeps other files. */
+export const endRef = (run: { readonly task: string; readonly generation: number }, variant: number): string =>
+  `${refRoot(run)}/try-end${variant > 1 ? `-${String(variant)}` : ''}`;
 export const commitRef = (run: { readonly task: string; readonly generation: number }, sha: string): string =>
   `${refRoot(run)}/commit/${sha}`;
 export const branchOf = (task: string): string => `loop/${task}`;
