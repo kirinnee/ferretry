@@ -263,10 +263,12 @@ const wayUpSentence = (view: WardenSessionView, ago: string, endedInError: boole
       : `${callsign(view)} stands still: its turn ended ${ago} ago, and it has not said that it is done or what it waits for. The Warden asked it once, and it did not go on.`;
 
 /** What a row of the Stuck work item says. */
-const rowWords = (view: WardenSessionView, ago: string, endedInError: boolean): string =>
-  endedInError
-    ? `${callsign(view)} stands still: an error of the service cut off its last turn ${ago} ago, and it did not go on when the Warden asked.`
-    : `${callsign(view)} stands still: its turn ended ${ago} ago, it has not said that it is done, and it did not go on when the Warden asked.`;
+const rowWords = (view: WardenSessionView, ago: string, endedInError: boolean, endedAfterPush: boolean): string =>
+  endedInError && endedAfterPush
+    ? `${callsign(view)} stands still: an error of the service cut off its last turn ${ago} ago, and the error came back when the Warden asked it to go on.`
+    : endedInError
+      ? `${callsign(view)} stands still: an error of the service cut off its last turn ${ago} ago, and it did not go on when the Warden asked.`
+      : `${callsign(view)} stands still: its turn ended ${ago} ago, it has not said that it is done, and it did not go on when the Warden asked.`;
 
 /** The choices a lead has: tell it, move it to another login, or stop it. Every command is one the CLI declares. */
 const wayUpChoices = (cli: string, child: WardenSessionView): readonly string[] => [
@@ -329,7 +331,7 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     if (lead === undefined) {
       rows.push({
         key: `idle:${id}`,
-        line: rowWords(child, sayAgo(overMinutes), reads.endedInError),
+        line: rowWords(child, sayAgo(overMinutes), reads.endedInError, endedMs !== undefined && endedMs > pushedMs),
         since: child.state.turnStateAt ?? isoFromMs(pushedMs),
       });
       continue;

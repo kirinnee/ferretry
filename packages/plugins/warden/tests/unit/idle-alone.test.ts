@@ -383,6 +383,16 @@ describe('step 2: the way up, only when the push woke nothing', () => {
     expect(row?.line).not.toContain('child');
   });
 
+  it('the row of a ferret whose error came back after the push does not say it did not go on', () => {
+    const gone = view('lead', { state: { status: 'completed' as never } });
+    const fleet = [gone, idle(8)];
+    const errored = new Map([['child', quietReads({ endedInError: true })]]);
+    const row = plan(candidatesOf(fleet), errored, fleet, { memory: pushed }).rows[0];
+    expect(row?.line).toBe(
+      ':rebecca stands still: an error of the service cut off its last turn 8 minutes ago, and the error came back when the Warden asked it to go on.',
+    );
+  });
+
   it('a row leaves the item when the ferret is no longer stuck (an input arrives, or it works)', () => {
     const gone = view('lead', { state: { status: 'completed' as never } });
     const fleet = [gone, idle(150)];
