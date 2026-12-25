@@ -284,7 +284,6 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
       books,
       seats,
       board: fakes.board,
-      choice: { loopOf: async task => await fakes.board.loopOf(task) },
       ferrets: fakes.loopFerrets,
       git: fakes.git,
       family,

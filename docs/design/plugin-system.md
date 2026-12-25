@@ -351,6 +351,9 @@ the same `fleet.configured` audit line. An eleventh capability would be a Gate c
   - turning one **off** names the running plugins that need it first (409 `plugin_needed_by`, with `ids`); `withDependents: true` confirms and they go
     along; turning one **on** names what it needs that is off (409 `plugin_needs_off`); `withNeeds: true` turns them on too;
   - Board and Agenda ride one `work` switch, so turning either on says both start (`shown`);
+  - a plugin that **starts off** (`startsOff: true` in its manifest) is off while `plugins.yaml` has no line for it, and turning it on
+    writes one. That first `on` line loosens like any other, in a press and in a hand edit. Ferretry never writes the line by itself, an update
+    included, and the last accepted set never brings such a plugin back. Nothing that starts on may need it (the `starts-off-closed` check);
   - `plugins.yaml` is edited key by key, so a person's comments stay; a file the person broke is refused (422) and left as it is.
 - **Turning one on from a paired device asks for the passkey first.** It loosens, and the unlock is no proof for that, so the route answers
   `403 grant_step_up_required` with the `loosen-config` act (the answer `POST /v1/config/confirm` gives) **before anything is written**. The shell shows

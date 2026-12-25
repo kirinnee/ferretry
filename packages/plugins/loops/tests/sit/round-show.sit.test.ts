@@ -29,7 +29,7 @@ beforeAll(async () => {
     JSON.stringify({ format: 1, createdBy: 'rounds-sit', createdAt: STAMP }),
   );
   await Bun.write(path.join(home, 'config/limits.yaml'), 'enabled: false\n');
-  await Bun.write(path.join(home, 'config/plugins.yaml'), 'work: on\n');
+  await Bun.write(path.join(home, 'config/plugins.yaml'), 'work: on\nplugins:\n  loops: on\n');
   const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
   const port = probe.port;
   await probe.stop(true);

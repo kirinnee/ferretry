@@ -527,6 +527,12 @@ export interface Manifest extends ManifestKernelFields {
    * meaningful with `chatSet: true`. Absent shows the plugin's UI as usual.
    */
   readonly simpleModeUi?: 'hidden';
+  /**
+   * Off until the owner turns it on: with no line of its own in `config/plugins.yaml` this plugin is OFF, every other one is on.
+   * Its `on` line is therefore a loosening (`PluginsConfig`). Never core, in the chat set or needed by a plugin that starts on
+   * (`scripts/validate/starts-off-closed.ts`). Absent is false.
+   */
+  readonly startsOff?: boolean;
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
 

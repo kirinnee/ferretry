@@ -49,7 +49,6 @@ import { type NeedFacts, designOf, needView, openNeeds } from './needs.ts';
 import { type ReadPlan, goalsShown, planOf } from './plan.ts';
 import type {
   LeadFolder,
-  LoopChoice,
   LoopFerrets,
   LoopParts,
   LoopResults,
@@ -70,7 +69,6 @@ export interface EngineDeps {
   readonly books: BookStore;
   readonly seats: SeatStore;
   readonly board: Pick<RoundBoard, 'facts'>;
-  readonly choice: LoopChoice;
   readonly ferrets: LoopFerrets;
   readonly git: RoundGit;
   readonly leadFolder: LeadFolder;
@@ -265,7 +263,7 @@ export class RebuildEngine {
   // ── one step ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   async step(run: RoundRunRow): Promise<Went> {
-    const { board, choice, ferrets, rounds, books, nowMs } = this.deps;
+    const { board, ferrets, rounds, books, nowMs } = this.deps;
     const round = await rounds.latestRound(run.task);
     // Asked before anything that may stop the loop: a build that passed is never lost to a deadline or a change while it is handed over.
     const passed = await this.passedOf(run, round);
@@ -280,8 +278,6 @@ export class RebuildEngine {
       return await this.end(run, 'completed', `${run.task} was moved to ${facts.stage} without this loop`);
     if (facts.stage !== 'work')
       return await this.end(run, 'stopped', `${run.task} is ${facts.stage ?? 'not on the board’s work lanes'}`);
-    if ((await choice.loopOf(run.task)) === 'no')
-      return await this.end(run, 'stopped', 'this task is built without a loop now');
     const settings = this.deps.settings(run.project);
     const plan = planOf(facts);
     if (!plan.ok) return await this.end(run, 'stopped', plan.error.join('; '));
@@ -318,13 +314,12 @@ export class RebuildEngine {
     }
   }
 
-  /** The one question before every effect. The Board and the owner's choice are asked afresh: a yes taken back stops the next start. */
+  /** The one question before every effect. The Board is asked afresh: a plan's yes taken back stops the next start. */
   private async holds(step: Step): Promise<boolean> {
     const facts = await this.deps.board.facts(step.run.task);
     if (facts === undefined) return false;
     const plan = planOf(facts);
     if (!plan.ok || plan.value.digest !== step.plan.digest) return false;
-    if ((await this.deps.choice.loopOf(step.run.task)) === 'no') return false;
     return await this.deps.ledger.holds(epochOf(step));
   }
 

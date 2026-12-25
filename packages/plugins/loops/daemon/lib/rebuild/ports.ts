@@ -15,6 +15,8 @@ import type { RunStore } from '../rounds/run-store.ts';
 
 /** What today's runner leaves to this loop: its runs, their stop, and the words of their pass (it still delivers them). */
 export interface LoopElsewhere {
+  /** What a run of the loop that is gone is ended with: said to its lead and kept as its reason. */
+  readonly gone: string;
   owns(run: Pick<RoundRunRow, 'config'>): boolean;
   stop(run: RoundRunRow, reason: string): Promise<void>;
   /** `undefined`: the pass is not one of this loop's. */
@@ -238,11 +240,6 @@ const LOOP_NOW_ROLES = [
   'redesign',
 ] as const;
 export type LoopNowRole = (typeof LOOP_NOW_ROLES)[number];
-
-/** Is a loop used for this task? `undefined`: the Board does not say, as today. */
-export interface LoopChoice {
-  loopOf(task: string): Promise<'yes' | 'no' | undefined>;
-}
 
 /** The result the owner reads, with its small notes. */
 export interface LoopResults {
