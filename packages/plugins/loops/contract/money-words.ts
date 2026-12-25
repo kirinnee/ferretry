@@ -117,6 +117,15 @@ export const moneyOldSpendStopSentence = spendStopWords;
 export const moneyPriceListStopSentence = (names: readonly string[]): string =>
   `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${names.length > 1 ? 'have' : 'has'} spent.`;
 
+/** The settings file of the loop limits cannot be read and no earlier good version is kept: the amounts are UNKNOWN, never the usual ones. */
+export const moneySettingsWaitSentence = (file: string): string =>
+  `The settings for the loop limits cannot be read (${file}), so no new ferret may start. Repair the file; it goes on by itself.`;
+export const moneySettingsStopSentence = (file: string): string =>
+  `Stopped: the settings for the loop limits could not be read for five minutes (${file}). Repair the file, then press Go on.`;
+export const SETTINGS_ITEM_TITLE = 'Loops wait: the settings for their limits cannot be read';
+export const settingsItemContext = (file: string): string =>
+  `${file} cannot be read and no earlier good version is kept, so the limits of the loops are not known. No new loop, seat or helper starts, and a run that is going on stops after five minutes. Repair the file (the app shows the line in Settings › Files); the item closes by itself when it reads well again.`;
+
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 
 /** Midnight is the device's (or the supplied Usage zone's); another day boundary names its local day and time. */

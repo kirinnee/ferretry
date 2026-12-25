@@ -11,9 +11,13 @@ import {
   moneyOldSpendSentence,
   moneyOldSpendStopSentence,
   moneyPriceListStopSentence,
+  moneySettingsStopSentence,
+  moneySettingsWaitSentence,
 } from '../../../contract/money-words.ts';
 import { ferretWho, spendNotReadWords, spendStopWords } from '../../../contract/ferret-words.ts';
 
+/** The id of the stand-in session that says the settings of the limits cannot be read (its `unknown` is the file's name). */
+export const SETTINGS_UNAVAILABLE = 'settings-unavailable';
 export const MONEY_UNKNOWN_GRACE_MS = 5 * 60_000;
 const MICROS = 1_000_000;
 
@@ -212,6 +216,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
     // reason to stop work). A figure over its limit never gets here: it stopped above, old or not.
     const oldOnes = blamed[0]?.stale === true ? blamed.filter(each => each.stale === true) : [];
     const names = oldOnes.map(each => ferretWho(each.name, each.id));
+    const settingsFile = blamed.find(each => each.id === SETTINGS_UNAVAILABLE)?.unknown;
     const graceOver = observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS;
     const stopNow = graceOver && (oldOnes.length === 0 || (input.staleLooks ?? 0) >= 2);
     return {
@@ -222,13 +227,17 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       refusal: stopNow ? { kind: 'unknown' } : { kind: 'unknown', passes: true },
       unknownForMs: input.unknownForMs,
       sentence:
-        oldOnes.length > 0
+        settingsFile !== undefined
           ? stopNow
-            ? oldOnes.some(each => each.incompleteBecause === 'price-list')
-              ? moneyPriceListStopSentence(names)
-              : moneyOldSpendStopSentence(names)
-            : moneyOldSpendSentence(names)
-          : unreadWords(blamed, stopNow),
+            ? moneySettingsStopSentence(settingsFile)
+            : moneySettingsWaitSentence(settingsFile)
+          : oldOnes.length > 0
+            ? stopNow
+              ? oldOnes.some(each => each.incompleteBecause === 'price-list')
+                ? moneyPriceListStopSentence(names)
+                : moneyOldSpendStopSentence(names)
+              : moneyOldSpendSentence(names)
+            : unreadWords(blamed, stopNow),
     };
   }
   if (!input.start) return { kind: 'allow', unknownForMs: 0 };

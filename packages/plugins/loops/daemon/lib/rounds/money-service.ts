@@ -7,6 +7,7 @@ import { runMoneyLimits, type EffectiveLimits, type MoneyRunLimits } from '../..
 import { ROUND_TIMES, type RoundRunRow } from '../../../contract/round-run.ts';
 import {
   decideMoney,
+  SETTINGS_UNAVAILABLE,
   MONEY_UNKNOWN_GRACE_MS,
   type MoneyDecision,
   type MoneyRun,
@@ -29,6 +30,15 @@ export interface RoundMoney {
 }
 
 export interface MoneyServiceDeps {
+  /**
+   * The name of the settings file that cannot be read with NO earlier good version (so the limits are unknown, never the usual amounts):
+   * the machine's file, or the project's when `project` is given. `undefined`: all read, or no file at all (the usual amounts then).
+   */
+  readonly settingsProblem?: (project?: string) => string | undefined;
+  /** Every such file of the projects the look knows. */
+  readonly settingsProblems?: (projects: readonly string[]) => readonly string[];
+  /** ONE item per file: raised while it cannot be read, closed by itself when it can. */
+  readonly settingsItem?: (files: readonly string[]) => Promise<void>;
   readonly home?: string;
   readonly store: MoneyStore;
   readonly runs: RunStore;
@@ -434,7 +444,8 @@ export class MoneyService implements RoundMoney {
     if (start && changed)
       return refused('The approved spec changed. Approve the new version before starting more work.');
     let limits = this.deps.limits(facts ?? { project: run.project, specMarkdown: undefined });
-    if ((changed || facts === undefined) && saved?.allowedLimits != null) {
+    const settingsFile = this.deps.settingsProblem?.(run.project);
+    if ((changed || facts === undefined || settingsFile !== undefined) && saved?.allowedLimits != null) {
       // A changed spec or an unreadable Board is judged by the amounts this run was allowed under, ALONE: today's settings read
       // without the approved spec would turn an approved $25 into the usual $3. A good read of the same spec refreshes them below.
       const allowed = JSON.parse(saved.allowedLimits) as MoneyRunLimits;
@@ -472,6 +483,22 @@ export class MoneyService implements RoundMoney {
             },
           ]
         : sessions;
+    const withSettings =
+      settingsFile === undefined
+        ? unknown
+        : [
+            ...unknown,
+            {
+              id: SETTINGS_UNAVAILABLE,
+              task: run.task,
+              generation: run.generation,
+              project: run.project,
+              startedAt: now,
+              endedAt: null,
+              live: false,
+              unknown: settingsFile,
+            },
+          ];
     const staleNow = sessions.some(session => session.stale === true && session.task === run.task);
     const staleSeen = this.#staleLooks.get(key);
     if (!staleNow) this.#staleLooks.delete(key);
@@ -483,7 +510,7 @@ export class MoneyService implements RoundMoney {
         staleLooks: this.#staleLooks.get(key)?.count ?? 0,
         run,
         runs: reading.runs,
-        sessions: unknown,
+        sessions: withSettings,
         limits,
         now,
         day,
@@ -864,6 +891,15 @@ export class MoneyService implements RoundMoney {
 
   private async tickOnce(): Promise<void> {
     const active = await this.deps.runs.active();
+    // Before the early return: with no run going the item must still close once the file reads well again.
+    await this.boundedSettlement('settings-item', {}, async () => {
+      try {
+        const files = this.deps.settingsProblems?.([...new Set(active.map(run => run.project))]) ?? [];
+        await this.deps.settingsItem?.(files);
+      } catch (error) {
+        this.deps.warn('the settings item could not be updated', { error: String(error) });
+      }
+    });
     if (active.length > 0) await this.one(async () => await this.seed());
     const held = await this.deps.store.heldRuns();
     if (active.length === 0 && held.length === 0 && !(await this.deps.store.hasUnclosedMembers())) return;
