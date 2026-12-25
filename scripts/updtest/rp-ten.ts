@@ -154,6 +154,12 @@ if (PROG === 'cx') {
   writeFileSync(join(codexHome, 'config.toml'), `model = "fake-model"\nmodel_provider = "fake"\ncheck_for_update_on_startup = false\n[model_providers.fake]\nname = "fake"\nbase_url = "http://127.0.0.1:${server.port}/v1"\nwire_api = "responses"\n[analytics]\nenabled = false\n`);
   writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
 }
+if (ROWS.includes('e34')) { // a made-up Jev needs a cert the daemon trusts for api.typesafe.ai (the host the Warden may send to); /etc/hosts of THIS mount namespace points it at the made-up server
+  const cd = join(ROOT_DIR, 'jevtls'); mkdirSync(cd, { recursive: true });
+  const g = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(cd, 'k.pem'), '-out', join(cd, 'c.pem'), '-days', '2', '-subj', '/CN=api.typesafe.ai', '-addext', 'subjectAltName=DNS:api.typesafe.ai'], { stdout: 'pipe', stderr: 'pipe' });
+  out('made-up cert for the made-up Jev: openssl exit ' + g.exitCode); process.env.UT_NODE_CA = join(cd, 'c.pem');
+  out('hosts check (api.typesafe.ai): ' + Bun.spawnSync(['getent', 'hosts', 'api.typesafe.ai'], { stdout: 'pipe' }).stdout.toString().trim().replace(/\s+/g, ' ').slice(0, 120));
+}
 const up = await startDaemon('rpten', TREE);
 if (!up.ready) { out('DAEMON DID NOT START'); process.exit(2); }
 if (OWNCOPY) { const pd = join(HOME, 'state/claude-code/downloads/claude-code/2.1.100/package'); mkdirSync(pd, { recursive: true, mode: 0o700 }); writeFileSync(join(pd, 'claude'), `#!/bin/sh\nexec ${real} "$@"\n`, { mode: 0o755 }); out('own copy placed at ' + pd + '/claude'); await stopDaemon('SIGTERM'); const upB = await startDaemon('rpten-own', TREE); out('daemon restarted with the copy in place: ready=' + upB.ready); await sleep(8000); }
@@ -372,6 +378,45 @@ if (ROWS.includes('e33') && PROG === 'cc') {
   try { const dir = join(HOME, 'logs'); for (const fl of readdirSync(dir)) if (/fyd/.test(fl)) { const t = readFileSync(join(dir, fl), 'utf8').split('\n').filter(l => /liveness|nudge|escape|restart|jev|warden/i.test(l)); out('  daemon log ' + fl + ': ' + t.length + ' warden lines; first 60:'); for (const l of t.slice(0, 60)) out('    ' + l.slice(0, 260)); } } catch (e) { out('  log read failed ' + String(e)); }
   out('  summary first-nudge seconds: ' + JSON.stringify(firstNudge));
   for (const nm of ['hang', 'tick', 'spin', 'sleep']) if (ids3[nm]) out('  final status ' + nm + ': ' + (fy(TREE, ['status', ids3[nm] as string]).out.split('\n')[0] ?? '').slice(0, 160));
+}
+if (ROWS.includes('e34') && PROG === 'cc') {
+  const MODE = process.env.UT_JEV_MODE ?? 'stuck'; const WAIT4 = Number(process.env.UT_WAIT ?? '1800'); const JPORT = Number(process.env.UT_JEV_PORT ?? '7795');
+  const tmx = (sock: string, a: string[]): string => Bun.spawnSync(['tmux', '-S', sock, ...a], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString();
+  const paneC = (id: string): { sock: string; target: string } | undefined => { const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== ''); for (const sock of socks) for (const line of tmx(sock, ['list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}']).split('\n').filter(l => l !== '')) { const [target, pid] = line.split(' '); try { if (readFileSync('/proc/' + pid + '/environ', 'utf8').split('\0').includes('FY_SESSION_ID=' + id)) return { sock, target: target as string }; } catch { /* next */ } } return undefined; };
+  const FREEZE = process.env.UT_FREEZE === '1'; let frozenPid = 0; let lastPid = ''; let lastTail = 0;
+  const here4 = import.meta.dir; const stamp = (): string => new Date().toISOString().slice(11, 19) + 'Z';
+  out('--- Warden hang row WITH a made-up judge (Jev says "' + MODE + '"): real Claude, honest model, real times, wait ' + WAIT4 + ' s');
+  const modeFile = join(ROOT_DIR, 'jev-mode'); writeFileSync(modeFile, MODE); const jlog = join(ROOT_DIR, 'jev-calls.jsonl'); writeFileSync(jlog, '');
+  const jev = Bun.spawn([process.execPath, join(here4, 'jev-standin.ts')], { env: { ...process.env, JEV_PORT: String(JPORT), JEV_TLS_CERT: join(ROOT_DIR, 'jevtls/c.pem'), JEV_TLS_KEY: join(ROOT_DIR, 'jevtls/k.pem'), JEV_MODE_FILE: modeFile, JEV_LOG: jlog }, stdout: Bun.file(join(ROOT_DIR, 'jev-standin.out')), stderr: Bun.file(join(ROOT_DIR, 'jev-standin.out')), stdin: 'ignore' });
+  await sleep(1500);
+  const sec = await call('POST', '/v1/secrets', { name: 'JEV_API_KEY', value: 'made-up-jev-key-' + crypto.randomUUID() }); out('  made-up JEV_API_KEY stored: HTTP ' + sec.status);
+  mkdirSync(join(HOME, 'config'), { recursive: true });
+  writeFileSync(join(HOME, 'config/warden.yaml'), 'jev:\n  key: ${secret:JEV_API_KEY}\ndecisionApi:\n  enabled: true\n  endpoint: https://api.typesafe.ai:' + JPORT + '/v1/systemone\nlayers:\n  jev: true\n  llm: false\n'); await sleep(4000);
+  { const stt = (await call('GET', '/v1/config/status')).json; const pend: any[] = Array.isArray(stt?.pending) ? stt.pending : []; out('  config pending: ' + pend.map(p => p.path).join(',')); for (const pnd of pend) { const c = await call('POST', '/v1/config/confirm', { path: pnd.path, etag: pnd.etag }); out('  confirm ' + String(pnd.path) + ': HTTP ' + c.status); } await sleep(3000); const st2 = (await call('GET', '/v1/config/status')).json; out('  config status after: ' + JSON.stringify(st2).slice(0, 400)); }
+  const lead4 = String((await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Lead34', prompt: 'MK-WLEAD wait for helpers' })).json?.id ?? ''); out('  lead ' + lead4); await sleep(15000);
+  const h4 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'W34hang', prompt: 'W33HANG', parent: lead4 }); const hid = String(h4.json?.id ?? ''); out('  hang ' + hid + ' HTTP ' + h4.status + ' started at ' + new Date().toISOString());
+  const t4 = Date.now(); const first: Record<string, number> = {}; let lastSt = ''; let jevSeen = 0; const seenL = new Set<string>(); let lastBeat = 0;
+  const grepAll = (pat: string, dirs: string[]): string[] => Bun.spawnSync(['grep', '-rlaE', pat, ...dirs], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+  const mark = (k: string, el: number, note: string): void => { if (first[k] === undefined) { first[k] = el; out('  [+' + el + 's ' + stamp() + '] FIRST ' + k + ': ' + note); } };
+  while ((Date.now() - t4) / 1000 < WAIT4) {
+    await sleep(10000); const el = Math.round((Date.now() - t4) / 1000);
+    const st = fy(TREE, ['status', hid]).out.split('\n').slice(0, 3).join(' / ').slice(0, 260); if (st !== lastSt) { lastSt = st; out('  [+' + el + 's ' + stamp() + '] hang status: ' + st); }
+    { const p = paneC(hid); if (p !== undefined) { const pid = tmx(p.sock, ['display-message', '-p', '-t', p.target, '#{pane_pid}']).trim(); if (lastPid !== '' && pid !== lastPid) mark('restart-new-process', el, 'pane process ' + lastPid + ' -> ' + pid); lastPid = pid;
+      const tx = tmx(p.sock, ['capture-pane', '-p', '-S', '-80', '-t', p.target]);
+      if (FREEZE && frozenPid === 0 && /did-work-/.test(tx)) { frozenPid = Number(pid); try { process.kill(frozenPid, 'SIGSTOP'); mark('program-frozen-by-me', el, 'SIGSTOP to its own pane process ' + pid + ' (a real hang: the screen stands still)'); } catch (e) { out('  freeze failed ' + String(e)); } }
+      if (/Liveness check|are you alive|If you are alive|still working\?/i.test(tx)) mark('nudge-on-screen', el, (tx.split('\n').find(l => /Liveness|alive|working\?/i.test(l)) ?? '').trim().slice(0, 160));
+      if (/Interrupted|interrupted by user|\[Request interrupted/i.test(tx)) mark('interrupted-on-screen', el, (tx.split('\n').find(l => /nterrupted/.test(l)) ?? '').trim().slice(0, 160));
+      if (el - lastTail >= 60) { lastTail = el; out('  [+' + el + 's ' + stamp() + '] screen tail: ' + tx.split('\n').filter(l => l.trim() !== '' && !/^[─\u2500\uFFFD ]+$/.test(l)).slice(-4).join(' | ').replace(/\s+/g, ' ').slice(0, 330)); } } }
+    const jl = readFileSync(jlog, 'utf8').split('\n').filter(l => l !== ''); for (const l of jl.slice(jevSeen)) { try { const o = JSON.parse(l); out('  [+' + el + 's] JEV ASKED (' + o.mode + ') ' + String(o.t).slice(11, 19) + 'Z ids=' + (o.questionIds ?? []).join(',')); } catch { out('  JEV line ' + l.slice(0, 120)); } mark('jev-asked', el, jl.length + ' call(s) so far'); } jevSeen = jl.length;
+    if (grepAll('Liveness check|nudge', [join(HOME, 'state/claude-code'), join(USER_HOME, '.claude/projects')]).length > 0) mark('nudge-text-in-transcript', el, 'the words reached the ferret');
+    if (grepAll('Request interrupted|interrupted by user', [join(HOME, 'state/claude-code'), join(USER_HOME, '.claude/projects')]).length > 0) mark('escape-interrupted-in-transcript', el, 'the turn was interrupted');
+    const g = Bun.spawnSync(['grep', '-rhaiE', 'warden|liveness|stuck|restart|checking', join(HOME, 'state/conversation', lead4)], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l.trim() !== ''); for (const l of g) if (!seenL.has(l)) { seenL.add(l); out('  [+' + el + 's ' + stamp() + '] LEAD INBOX: ' + l.slice(0, 320)); mark('lead-told', el, l.slice(0, 120)); }
+    if (el - lastBeat >= 120) { lastBeat = el; const sj = (() => { try { return JSON.parse(readFileSync(join(HOME, 'state/warden/state.json'), 'utf8')); } catch { return {}; } })(); out('  [+' + el + 's] beat: jev calls ' + jevSeen + ' | warden daily ' + JSON.stringify(sj.daily?.[0] ?? {}).slice(0, 260)); }
+  }
+  try { jev.kill(); } catch { /* ended */ }
+  out('  summary first-seen seconds: ' + JSON.stringify(first));
+  out('  jev calls total ' + jevSeen + '; final status: ' + fy(TREE, ['status', hid]).out.split('\n')[0]?.slice(0, 200));
+  try { out('  jev-standin out: ' + readFileSync(join(ROOT_DIR, 'jev-standin.out'), 'utf8').slice(0, 300)); } catch { /* none */ }
 }
 if (ROWS.includes('e32') && PROG === 'cc') {
   mkdirSync(join(PROJ, '.claude'), { recursive: true }); writeFileSync(join(PROJ, '.claude/settings.json'), JSON.stringify({ env: { BASH_DEFAULT_TIMEOUT_MS: '3600000', BASH_MAX_TIMEOUT_MS: '3600000' } })); out('  project settings: Bash timeout 1 h (Claude Code stops a Bash call after 2 min otherwise)');
