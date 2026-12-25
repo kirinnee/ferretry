@@ -70,7 +70,9 @@ Everything the owner reads follows their writing prompt, in Durian Markdown. \`f
 
   test('names no verb or word the work switch (Board, Agenda, Loops) can turn off, and still teaches the core Asks verb', () => {
     // Core Asks is always on, so its words are what a ferret reads with the work switch off: a task and a spec are Board's words.
-    expect(ASKS_RULE).not.toMatch(/\bfy (?:task|board)\b|&F<n>|\b(?:task|spec)s?\b/iu);
+    // One clause names a spec, and it says when: "with a board" (a ferret without a board has no spec to name).
+    const withoutBoardClause = ASKS_RULE.replace('; with a board its spec is that item', '');
+    expect(withoutBoardClause).not.toMatch(/\bfy (?:task|board)\b|&F<n>|\b(?:task|spec)s?\b/iu);
     expect(ASKS_RULE).toContain('`fy agenda add --file f`');
   });
 
@@ -127,7 +129,7 @@ Everything the owner reads follows their writing prompt, in Durian Markdown. \`f
   });
 
   test('says a header (about, premise, context) is one short line, what this is and never the news', () => {
-    expect(ASKS_RULE).toContain("`about` and a topic's `premise` and `context` are headers: one short line each");
+    expect(ASKS_RULE).toContain("A topic's `premise` and `context` are headers too: one short line each");
     expect(ASKS_RULE).toContain('never the news or the answer');
   });
 
