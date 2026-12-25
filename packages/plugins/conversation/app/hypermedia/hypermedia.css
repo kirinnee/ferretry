@@ -88,6 +88,12 @@
   border-radius: 0;
 }
 
+/* The number of an entry of the references list stands in its first line, so it is not blown up to a button's size on a phone. */
+.fy-hm .dh-doc .refs-num {
+  min-height: 24px;
+  min-width: 24px;
+}
+
 /* A word's other names are its plurals, there so that they are found: its card does not list them. */
 .fy-hm .dh-doc .glossary-card .dh-pop-meta {
   display: none;

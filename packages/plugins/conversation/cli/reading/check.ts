@@ -217,9 +217,10 @@ function scanFences(text: string): FenceScan {
 /**
  * What Durian says about what the app reads itself: marks drawn as the words they are (`app/hypermedia/with-references.ts`: a formula, a
  * spark line, a `[[type:name]]`, and a citation of a text with no list; "$5 and $10" is not a problem of a chat message), and the steps
- * of a mermaid diagram, which this file explains in its own words.
+ * of a mermaid diagram, which this file explains in its own words. And a references list is its own text for another agent, so the size
+ * Durian allows a part's text (400 tokens, some fifteen sources) is not asked of it.
  */
-const UNDRAWN_MARK = /^(?:math|spark): |^\[\[|\bmermaid takes no @step lines/u;
+const UNDRAWN_MARK = /^(?:math|spark): |^\[\[|\bmermaid takes no @step lines|^\[LLM text present\] references /u;
 const CITATION = /^references: /u;
 
 /**
