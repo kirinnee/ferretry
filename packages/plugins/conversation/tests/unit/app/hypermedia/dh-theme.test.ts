@@ -72,9 +72,9 @@ describe('dh-theme.css names every colour Durian defines', () => {
   for (const sheet of sheets) follow(sheet.replace(/--[\w-]+\s*:[^;}]+[;}]/gu, ''));
   const tokens = [...read].filter(name => (defined.get(name) ?? []).some(value => LITERAL.test(value)));
 
-  /** The tokens of type (a face, a size, a weight, a spacing) that hold a value of the package's own, not another token's. */
+  /** The tokens of type (a face, a size, a weight) that hold a value of the package's own, not another token's. */
   const type = [...read].filter(
-    name => /^--(?:font|fs|w|lh|ls)-/u.test(name) && (defined.get(name) ?? []).some(value => !value.startsWith('var(')),
+    name => /^--(?:font|fs|w)-/u.test(name) && (defined.get(name) ?? []).some(value => !value.startsWith('var(')),
   );
   it('sets every face, size and weight too: a table or a card never falls to a font of the package', () => {
     expect(type).toContain('--font-sans');

@@ -218,11 +218,11 @@ describe('fy render check: a cited list of references', () => {
       '`'.repeat(3),
     ].join('\n');
 
-  it('a long list the app draws is no error here', () => {
+  test('a long list the app draws is no error here', () => {
     expect(checkMessage(list(90)).filter(({ level }) => level === 'error')).toEqual([]);
   });
 
-  it('a list the app shows as code is not read as one, and our own fence word is in no finding', () => {
+  test('a list the app shows as code is not read as one, and our own fence word is in no finding', () => {
     const said = checkMessage(
       [list(2).replace('[@r1]', 'here'), '', `${'`'.repeat(3)}diff`, '- never closed'].join('\n'),
     );

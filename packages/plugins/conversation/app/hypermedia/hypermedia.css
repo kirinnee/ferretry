@@ -75,6 +75,24 @@
   border-top: 0;
 }
 
+/* THE ROW OF STEP BUTTONS keeps the size a finger had until Durian 0.12 made it a row of small chips, and its slider is a drawn track, so
+   the frame every text field of the app wears is not its. */
+.fy-hm .dh-doc .ctl[data-dh-selector] .btn {
+  min-height: 40px;
+}
+.fy-hm .dh-doc .ctl[data-dh-selector] {
+  padding-block: 8px;
+}
+.fy-hm .dh-doc .ctl-range {
+  border: 0;
+  border-radius: 0;
+}
+
+/* A word's other names are its plurals, there so that they are found: its card does not list them. */
+.fy-hm .dh-doc .glossary-card .dh-pop-meta {
+  display: none;
+}
+
 /* Where a word came from is a line of its own under its meaning (`prose-words.ts`). */
 .fy-hm .dh-doc .glossary-def {
   white-space: pre-line;
