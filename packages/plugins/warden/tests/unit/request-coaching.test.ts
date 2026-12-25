@@ -138,4 +138,11 @@ describe('coachMessage', () => {
     should(message).not.containEql('Raise an ask now');
     should(message).not.containEql('the owner has been told');
   });
+
+  it('should send a notice and name no item while the agenda is off', () => {
+    const message = coachMessage(false);
+    should(message).containEql('fy notify');
+    should(message).not.containEql('agenda');
+    should(message).not.containEql('got-it');
+  });
 });
