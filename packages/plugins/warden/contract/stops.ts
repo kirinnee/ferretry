@@ -19,9 +19,16 @@
  * parent's ack never starts anything by itself. A Warden "No" to a command is NOT a stop and has no ack. A stop of FINISHED
  * work is told once, needs no ack and never climbs to the owner.
  *
- * Every text in here is ONE LINE (no line break, no hidden character): a ferret reads a message as numbered lines and
- * commands, and a title with a line break must not be able to write its own "2. ..." or its own answer line. Words that come
- * from a ferret are put in quotes where they are said.
+ * Every text in here is ONE LINE: a ferret reads a message as numbered lines and commands, and a title with a line break must
+ * not be able to write its own "2. ..." or its own answer line. What a PLUGIN reports (a name, a task, a sentence, what can be done)
+ * comes from an error message or a card title, so it is NEVER refused: a line break or tab becomes one space, a hidden character
+ * is dropped, and it is clipped at a word; a text with nothing left gets a sentence of its own put in its place ("stopped, no
+ * reason given"), because a stop that could never be reported would leave nobody told, which is what this is against. Only the
+ * keys (`key`, `by`) stay exact and refused. What a FERRET answers (the words of an ack) stays refused with a clear sentence: it
+ * reads it and answers again. Words that come from a ferret are put in quotes where they are said.
+ *
+ * A stop reported LATE (the Warden was off, the computer slept) can be over its hard end before anybody was asked
+ * ({@link stopIsLate}): it goes to the owner AT ONCE, and as ONE item for all of them, not one each.
  */
 import { defineEvent, definePort, visibleControls } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
@@ -44,6 +51,12 @@ export const STOP_OWNER_CARD_LOOKS = 2;
 /** The hard end of an open point: {@link STOP_REACHES_OWNER_WITHIN_MS} after the stop (`at`), whatever the steps did. */
 export const stopHardEndMs = (stopAtMs: number): number => stopAtMs + STOP_REACHES_OWNER_WITHIN_MS;
 
+/**
+ * Whether a stop is already over its hard end when it is first looked at (the Warden was off, the computer slept): nobody is asked,
+ * it goes to the owner AT ONCE, and all such stops are ONE item for the owner, not one each.
+ */
+export const stopIsLate = (stopAtMs: number, nowMs: number): boolean => nowMs >= stopHardEndMs(stopAtMs);
+
 /** Whether the parent asked at `askedAtMs` has run out of its step: counted from the ASKING. */
 export const stopStepIsOver = (askedAtMs: number, nowMs: number): boolean => nowMs - askedAtMs >= STOP_STEP_MS;
 
@@ -53,7 +66,7 @@ export const stopStepIsOver = (askedAtMs: number, nowMs: number): boolean => now
  * decided by the caller, not here.
  */
 export function stopOwnerDue(stopAtMs: number, askedAtMs: readonly number[], nowMs: number): boolean {
-  if (nowMs >= stopHardEndMs(stopAtMs)) return true;
+  if (stopIsLate(stopAtMs, nowMs)) return true;
   const last = askedAtMs.at(-1);
   return askedAtMs.length >= STOP_MAX_STEPS && last !== undefined && stopStepIsOver(last, nowMs);
 }
@@ -86,17 +99,35 @@ export function clipAtWord(text: string, max: number): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-/** A name or sentence a stop carries: ONE line, refused if it has a line break or a hidden character, CLIPPED at a word if long. */
-const oneLine = (max: number) =>
-  z
-    .string()
-    .trim()
-    .min(1)
-    .refine(isOneLine, { message: 'one line, no line break and no hidden character' })
-    .transform(text => clipAtWord(text, max));
+const LINE_BREAKS = /[\n\r\t\u2028\u2029]+/gu;
+
+/** A text made ONE line: line breaks and tabs become one space, hidden characters are dropped, runs of spaces become one. */
+export function foldLine(text: string): string {
+  let out = '';
+  for (const char of text.slice(0, 5000).replace(LINE_BREAKS, ' ')) out += visibleControls(char) === char ? char : '';
+  return out.replace(/ {2,}/gu, ' ').trim();
+}
+
+/**
+ * A name or sentence a stop carries: made ONE line ({@link foldLine}), CLIPPED at a word if long, and NEVER refused for what it
+ * holds; a text with nothing left becomes `fallback`.
+ */
+const folded = (max: number, fallback = 'no words given') =>
+  z.string().transform(text => clipAtWord(foldLine(text) || fallback, max));
 /** A key or an id: one line, never clipped (a clipped key would name another thing). */
-const oneLineExact = (max: number) =>
+const exactLine = (max: number) =>
   z.string().min(1).max(max).refine(isOneLine, { message: 'one line, no line break and no hidden character' });
+
+/** At most this many ferrets and what-can-be-done lines are kept in a stop; the rest are counted ("and N more"), never refused. */
+export const STOP_MAX_FERRETS = 50;
+export const STOP_MAX_CAN_DO = 6;
+
+/** What can be done: empty lines dropped; more than {@link STOP_MAX_CAN_DO}: the first ones and "and N more". */
+function keepCanDo(lines: readonly string[]): string[] {
+  const kept = lines.filter(line => line !== '');
+  if (kept.length <= STOP_MAX_CAN_DO) return kept;
+  return [...kept.slice(0, STOP_MAX_CAN_DO - 1), `and ${String(kept.length - (STOP_MAX_CAN_DO - 1))} more`];
+}
 
 /** Words that came from a ferret, in quotes, so they cannot pass for the contract's own sentence. */
 export const quoted = (words: string): string => `"${words.replaceAll('"', "'")}"`;
@@ -111,12 +142,12 @@ export type StopKind = z.infer<typeof StopKindSchema>;
  * The plugin's own stable key for one stop: for money `loops.money:<stop key>`. Reporting twice with it changes nothing, and a
  * key that is already ACKED or SETTLED stays so: a plugin that reports again after every restart never reopens it.
  */
-export const StopKeySchema = oneLineExact(200);
+export const StopKeySchema = exactLine(200);
 
 export const StopFerretSchema = z.strictObject({
   id: FerretIdSchema,
-  name: oneLine(80),
-  task: oneLine(200).optional(),
+  name: folded(80, 'unnamed ferret'),
+  task: folded(200, 'untitled').optional(),
   generation: z.number().int().nonnegative().optional(),
 });
 export type StopFerret = z.infer<typeof StopFerretSchema>;
@@ -126,19 +157,24 @@ export type StopFerret = z.infer<typeof StopFerretSchema>;
  * may be empty (a paused loop); then `lead` names whom to ask first, and with neither there is no parent: the owner at once.
  * A sentence that is too long is CLIPPED at a word, never refused: a report must not fail for ever over its length.
  */
-export const StopSchema = z.strictObject({
+export const StopSchema = z
+  .strictObject({
   key: StopKeySchema,
   kind: StopKindSchema,
   /** Which plugin reports it (its id). */
-  by: oneLineExact(64),
+  by: exactLine(64),
   at: InstantSchema,
-  ferrets: z.array(StopFerretSchema).max(50),
+  ferrets: z.array(StopFerretSchema),
+  /** How many ferrets were left out of `ferrets` (the first 50 are kept, see STOP_MAX_FERRETS); the question says "and N more". */
+  moreFerrets: z.number().int().positive().optional(),
+  /** What it is about when no ferret is named (a loop's task, a run): one line. */
+  subject: folded(120, 'something').optional(),
   /** Whom to ask first; absent = the parent of the ferrets, from their records. */
   lead: FerretIdSchema.optional(),
   /** What happened and why: one plain line. */
-  sentence: oneLine(400),
+  sentence: folded(400, 'stopped, no reason given'),
   /** What can be done now: each a short line, a command where there is one. */
-  canDo: z.array(oneLine(200)).max(6),
+  canDo: z.array(folded(200, '')).transform(keepCanDo),
   /**
    * The work was FINISHED (the ferret was not stuck): the stop is told once, needs no ack, and NEVER climbs to the owner, so no
    * item is raised for a closed helper.
@@ -156,9 +192,18 @@ export const StopSchema = z.strictObject({
    * raises a plain item under the same key, so no stop ends with nobody told; the plugin's card then takes its place, never a
    * second one. Today only money has one, so a stop with an `ownerCard` is "about money" for the words of its question.
    */
-  ownerCard: oneLineExact(200).optional(),
-});
+  ownerCard: exactLine(200).optional(),
+  })
+  .transform(stop => ({
+    ...stop,
+    ferrets: stop.ferrets.slice(0, STOP_MAX_FERRETS),
+    ...(stop.ferrets.length > STOP_MAX_FERRETS || stop.moreFerrets !== undefined
+      ? { moreFerrets: Math.max(0, stop.ferrets.length - STOP_MAX_FERRETS) + (stop.moreFerrets ?? 0) }
+      : {}),
+  }));
 export type Stop = z.infer<typeof StopSchema>;
+/** What a plugin hands to `report`: its own words as they are; the Warden makes them one line and keeps the first ones. */
+export type StopInput = z.input<typeof StopSchema>;
 
 /**
  * The number the Warden gives an open point; the command answers by it. Numbers are never used again, also not after a
@@ -174,15 +219,15 @@ export const NeedsOwnerWhySchema = z.discriminatedUnion('by', [
   z.strictObject({
     by: z.literal('asked'),
     ferret: FerretIdSchema,
-    name: oneLine(80),
-    words: oneLine(500),
+    name: folded(80),
+    words: folded(500),
     /** What the ferret ASKS for (never a set amount): every page says "asks for". */
     amountUsd: z.number().positive().finite().optional(),
   }),
-  z.strictObject({ by: z.literal('nobody-acked'), asked: z.array(oneLine(80)).max(STOP_MAX_STEPS) }),
+  z.strictObject({ by: z.literal('nobody-acked'), asked: z.array(folded(80)).max(STOP_MAX_STEPS) }),
   z.strictObject({
     by: z.literal('nobody-can'),
-    passedOver: z.array(z.strictObject({ name: oneLine(80), state: StopParentStateSchema.exclude(['ready']) })).max(10),
+    passedOver: z.array(z.strictObject({ name: folded(80), state: StopParentStateSchema.exclude(['ready']) })).max(10),
   }),
   z.strictObject({ by: z.literal('no-parent') }),
 ]);
@@ -195,7 +240,12 @@ export type StopOutcome = z.infer<typeof StopOutcomeSchema>;
 /** Who took it over: the ferret asked (its id) or the owner. */
 export const StopTakerSchema = z.union([FerretIdSchema, z.literal('owner')]);
 
-export const StopStateSchema = z.enum(['open', 'acked', 'settled']);
+/**
+ * `open`: asked, nobody has answered yet. `needs-owner`: nobody TOOK it; it WAITS FOR THE OWNER (a parent said so, nobody up
+ * the line acked, nobody could be asked, or there is no parent): it ends when the owner answers it (`acked`, by the owner) or the
+ * plugin settles it. `acked`: somebody took it over. `settled`: over.
+ */
+export const StopStateSchema = z.enum(['open', 'needs-owner', 'acked', 'settled']);
 export type StopState = z.infer<typeof StopStateSchema>;
 
 /** What `read` says about one key. Unknown keys are simply absent from the answer. */
@@ -207,13 +257,13 @@ export const StopReadSchema = z.strictObject({
   /** When the open point was opened (the page draws it in the reader's own time). */
   openedAt: InstantSchema,
   /** The names asked so far, in order ("asked: A, B"). */
-  asked: z.array(oneLine(80)).max(STOP_MAX_STEPS),
+  asked: z.array(folded(80)).max(STOP_MAX_STEPS),
   /** Who took it over, with which words and when (state `acked`). */
   by: StopTakerSchema.optional(),
   /** The name of who took it over, for the page ("taken over by <name>: <words>"). */
-  byName: oneLine(80).optional(),
-  words: oneLine(500).optional(),
-  /** When it was acked (state `acked`), or when the owner was found to be needed. */
+  byName: folded(80).optional(),
+  words: folded(500).optional(),
+  /** When it was acked (state `acked`), or when the owner was found to be needed (state `needs-owner`). */
   at: InstantSchema.optional(),
   outcome: StopOutcomeSchema.optional(),
   /** What the ferret asked for (never a set amount). */
@@ -223,7 +273,7 @@ export const StopReadSchema = z.strictObject({
   /** The stop is `ownerOnly`: a `handled` ack on it settles the ladder only, see {@link ownerStillNeeded}. */
   ownerOnly: z.literal(true).optional(),
   /** How a settled point ended: by the plugin, or "did not happen". */
-  settled: oneLine(200).optional(),
+  settled: folded(200).optional(),
 });
 export type StopRead = z.infer<typeof StopReadSchema>;
 
@@ -232,8 +282,7 @@ export type StopRead = z.infer<typeof StopReadSchema>;
  * parent, but only the owner can lift the cause, so the plugin's own card for the owner stays open.
  */
 export const ownerStillNeeded = (read: StopRead): boolean =>
-  read.state !== 'settled' &&
-  (read.outcome === 'needs-owner' || (read.ownerOnly === true && read.outcome === 'handled'));
+  read.state === 'needs-owner' || (read.state === 'acked' && read.ownerOnly === true && read.by !== 'owner');
 
 // ── the command: fy warden ack ────────────────────────────────────────────────────────────────────────────────────
 
@@ -253,7 +302,7 @@ export const WardenAckBodySchema = z
       .trim()
       .min(1)
       .max(500)
-      .refine(isOneLine, { message: 'one line, no line break and no hidden character' }),
+      .refine(isOneLine, { message: 'say it in ONE line: no line break and no hidden character, then answer again' }),
     amountUsd: z.number().positive().finite().optional(),
   })
   .refine(ack => ack.amountUsd === undefined || ack.outcome === 'needs-owner', {
@@ -265,7 +314,7 @@ export type WardenAckBody = z.infer<typeof WardenAckBodySchema>;
 /** What the ack answers: which numbers it took, and which it did not (not asked of this ferret, unknown, already taken). */
 export const WardenAckAnswerSchema = z.strictObject({
   taken: z.array(StopNumberSchema),
-  refused: z.array(z.strictObject({ id: StopNumberSchema, why: oneLine(200) })),
+  refused: z.array(z.strictObject({ id: StopNumberSchema, why: folded(200) })),
 });
 export type WardenAckAnswer = z.infer<typeof WardenAckAnswerSchema>;
 
@@ -302,6 +351,10 @@ export interface StopQuestionItem {
   readonly by: string;
   /** The names of the ferrets it is about; none for a paused loop. */
   readonly ferrets: readonly string[];
+  /** How many more ferrets there were than the names say. */
+  readonly moreFerrets?: number;
+  /** What it is about when no ferret is named (a loop's task). */
+  readonly subject?: string;
   readonly sentence: string;
   readonly canDo: readonly string[];
   /** Finished work: told once, no answer needed. */
@@ -310,6 +363,12 @@ export interface StopQuestionItem {
   /** The stop has an `ownerCard` (money): the owner line then asks for `--usd`. */
   readonly aboutMoney?: boolean;
 }
+
+/** A plugin id as a person reads it: `loops` is "Loops", `claude-code` is "Claude code". */
+export const pluginName = (id: string): string => {
+  const words = id.replaceAll('-', ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 const WAS: Readonly<Record<StopKind, string>> = { stopped: 'was stopped', paused: 'was paused', closed: 'was closed' };
 
@@ -321,9 +380,10 @@ export function stopQuestion(items: readonly StopQuestionItem[], parentName: str
   const open = items.filter(item => item.finished !== true);
   const lines = [`${parentName}: ${items.length === 1 ? 'a stop' : `${String(items.length)} stops`} to take over.`];
   for (const item of items) {
-    const subject = item.ferrets.length === 0 ? 'A loop' : item.ferrets.join(', ');
+    const more = item.moreFerrets === undefined ? '' : ` and ${String(item.moreFerrets)} more`;
+    const subject = item.ferrets.length === 0 ? (item.subject ?? 'Something') : `${item.ferrets.join(', ')}${more}`;
     lines.push(
-      `${String(item.id)}. ${subject} ${WAS[item.kind]} by ${item.by}${item.finished === true ? ' (finished work)' : ''}: ${item.sentence}`,
+      `${String(item.id)}. ${subject} ${WAS[item.kind]} by ${pluginName(item.by)}${item.finished === true ? ' (finished work)' : ''}: ${item.sentence}`,
       ...item.canDo.map(line => `   - ${line}`),
       ...(item.ownerOnly === true
         ? [
@@ -363,11 +423,13 @@ export function needsOwnerWords(why: NeedsOwnerWhy): string {
 }
 
 /**
- * The line of a stop on a page: taken over by whom with which words, or open and whom it asked. It carries NO time: the page draws
- * `openedAt` and `at` in the reader's own zone.
+ * The line of a stop on a page: taken over by whom with which words, open and whom it asked, or WAITING FOR THE OWNER and why (never
+ * "taken over": nobody did). It carries NO time: the page draws `openedAt` and `at` in the reader's own zone.
  */
 export function stopReadWords(read: StopRead): string {
   if (read.state === 'settled') return `settled: ${read.settled ?? 'it is over'}`;
+  if (read.state === 'needs-owner')
+    return `waits for you: ${read.needsOwner === undefined ? 'it needs you' : needsOwnerWords(read.needsOwner)}; it ends when you answer it or the one that reported it settles it`;
   if (read.state === 'acked')
     return `taken over by ${read.by === 'owner' ? 'you' : (read.byName ?? 'its parent')}: ${quoted(read.words ?? '')}`;
   return `open, asked: ${read.asked.length === 0 ? 'nobody yet' : read.asked.join(', ')}`;
@@ -384,7 +446,7 @@ export interface WardenOpenStopsApi {
    * Idempotent by `stop.key`: reporting twice changes nothing and answers the same id. A key that is already ACKED or SETTLED
    * stays so (a plugin reports again after every restart): no second event, never reopened.
    */
-  report(stop: Stop): Promise<{ readonly id: number }>;
+  report(stop: StopInput): Promise<{ readonly id: number }>;
   /** The plugin says it is over by itself (all runs settled, the limit raised). Unknown or settled keys: nothing. */
   settle(key: string, why: string): Promise<void>;
   /** The state of each key; a key never reported is absent. */
@@ -400,7 +462,7 @@ export const WardenStopAcked = defineEvent(
   z.strictObject({
     key: StopKeySchema,
     by: StopTakerSchema,
-    words: oneLine(500),
+    words: folded(500),
     at: InstantSchema,
     outcome: StopOutcomeSchema,
   }),
@@ -417,11 +479,11 @@ export const WardenStopNeedsOwner = defineEvent(
     key: StopKeySchema,
     at: InstantSchema,
     /** The parent's words, or a sentence of `why` when nobody gave any. */
-    words: oneLine(500),
+    words: folded(500),
     why: NeedsOwnerWhySchema,
     /** What the ferret ASKS for, never a set amount. */
     amountUsd: z.number().positive().finite().optional(),
     /** The stop's own card key, when it named one. */
-    ownerCard: oneLineExact(200).optional(),
+    ownerCard: exactLine(200).optional(),
   }),
 );
