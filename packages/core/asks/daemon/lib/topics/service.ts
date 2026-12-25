@@ -1,4 +1,4 @@
-import { InMemoryReceipts } from '../../../contract/v2/index.ts';
+import { type AgendaRaise, InMemoryReceipts, type RaiseMeta } from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
@@ -47,8 +47,9 @@ export class TopicsService {
     return agendaWrites.createAgenda(this.#ctx, ...args);
   }
 
-  raiseAgenda(...args: Rest<typeof agendaWrites.raiseAgenda>) {
-    return agendaWrites.raiseAgenda(this.#ctx, ...args);
+  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta) {
+    // Through this class's own `createAgenda`, as before the cut: a case that wraps it sees this raise.
+    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args));
   }
 
   oneOff(...args: Rest<typeof agendaWrites.oneOff>) {
