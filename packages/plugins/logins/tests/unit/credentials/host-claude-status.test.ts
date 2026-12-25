@@ -272,3 +272,84 @@ describe('what is left on a sign-in kept in the terminal', () => {
     should(usageStillRunning(undefined, NOW)).be.undefined();
   });
 });
+
+describe('a login read just before a move (the Warden asks for a target\u2019s number)', () => {
+  const MINUTE = 60_000;
+  const reading = (usedPercent: number) => ({
+    source: 'anthropic-usage' as const,
+    at: NOW,
+    fiveHour: { usedPercent },
+  });
+  const hostSubject = (id: string, harness: 'claude' | 'codex' = 'claude') =>
+    ({ id, resolution: { harness, store: 'host', unavailable: 'x' } }) as const;
+  const keptSubject = (id: string) =>
+    ({
+      id,
+      resolution: {
+        harness: 'claude',
+        store: 'ferretry',
+        secureStorage: `/fy/credentials/${id}`,
+        storageDirectory: `/fy/credentials/${id}`,
+        credentialFile: `/fy/credentials/${id}/.credentials.json`,
+        ownedDirectory: `/fy/credentials/${id}`,
+      },
+    }) as const;
+  const world = () => {
+    let now = NOW;
+    const asked: string[] = [];
+    const service = new CredentialStatusService({
+      local: async () => localCredentialFacts('claude', { outcome: 'absent' }, undefined),
+      passiveUsage: async () => undefined,
+      activeUsage: async resolution => {
+        asked.push(`free:${'storageDirectory' in resolution ? resolution.storageDirectory : '?'}`);
+        return {
+          result: { usageBased: true, ok: true, credentialSignal: 'ok', usage: reading(77) },
+          local: localCredentialFacts('claude', { outcome: 'absent' }, undefined),
+        } as never;
+      },
+      hostUsage: async harness => {
+        asked.push(`host:${harness}`);
+        return reading(55);
+      },
+      refresh: {
+        refresh: async () => {
+          asked.push('REFRESH');
+          return { outcome: 'unavailable', reason: 'no' };
+        },
+      },
+      heads: new InMemoryCredentialStatusStore(),
+      now: () => now,
+      usageIntervalMs: 60_000,
+    });
+    return { service, asked, at: (next: number) => (now = next) };
+  };
+
+  it('should never read the terminal\u2019s own sign-in, whoever asks and however long since, and refresh nothing', async () => {
+    const { service, asked, at } = world();
+    for (const id of ['one', 'two'])
+      should((await service.readForMove(hostSubject(id))).usage).eql({ fiveHour: {}, weekly: {} });
+    at(NOW + 24 * 60 * MINUTE);
+    await service.readForMove(hostSubject('one', 'codex'));
+    should(asked).eql([]);
+  });
+
+  it('should read one of Ferretry\u2019s own logins once a minute with the free read only, and never refresh a token', async () => {
+    const { service, asked, at } = world();
+    await service.readForMove(keptSubject('claude-b'));
+    await Promise.all([service.readForMove(keptSubject('claude-b')), service.readForMove(keptSubject('claude-b'))]);
+    should(asked).eql(['free:/fy/credentials/claude-b']);
+    await service.readForMove(keptSubject('claude-c'));
+    should(asked).eql(['free:/fy/credentials/claude-b', 'free:/fy/credentials/claude-c']);
+    at(NOW + MINUTE);
+    await service.readForMove(keptSubject('claude-b'));
+    should(asked).have.length(3);
+    should(asked).not.containEql('REFRESH');
+  });
+
+  it('should be asked for by nothing else: the usage pass and Check now never read the terminal\u2019s sign-in', async () => {
+    const { service, asked } = world();
+    await service.observe(hostSubject('one'));
+    await service.checkNow(hostSubject('one'));
+    should(asked).eql([]);
+  });
+});

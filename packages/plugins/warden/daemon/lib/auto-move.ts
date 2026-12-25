@@ -46,6 +46,7 @@ import {
   type WardenConfig,
 } from './protocol.ts';
 import { z } from 'zod';
+import type { NearLimit } from './auto-move-near.ts';
 import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
@@ -82,10 +83,12 @@ export interface AutoMoveSubject {
   /** `login_ended` only: the login that ended, and the sign-in counter it ended at (the key of every effect). */
   readonly loginId?: string;
   readonly signIn?: number;
+  /** `rate_limited` only, before the cut: its login is NEAR its limit (`auto-move-near.ts`). Absent: it sits on a limit. */
+  readonly near?: NearLimit;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
-function isWardenWork(view: WardenSessionView): boolean {
+export function isWardenWork(view: WardenSessionView): boolean {
   return view.config.label?.trim() === WARDEN_LABEL || view.config.wardenLineage === true;
 }
 

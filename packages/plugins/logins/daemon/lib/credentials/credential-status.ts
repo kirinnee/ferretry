@@ -751,6 +751,13 @@ export function chooseCredentialUsage(readings: readonly (CredentialUsageReading
 /** How long a login FILE that appears waits after the last read of the same tool's terminal sign-in, by anybody. */
 export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
 
+/**
+ * How often one login's usage may be read on behalf of a move (the Warden, just before it moves a ferret off a login near its
+ * limit, wants the target's number): at most once a minute for each login. Never by a timer; the caller asks, the read is the one
+ * free usage read, and nothing but the number is kept. The terminal's own sign-in is never read for it.
+ */
+const MOVE_READ_MS = 60 * 1_000;
+
 /** How long each window lasts, for a reading whose company named no reset. */
 const WINDOW_MS = { fiveHour: 5 * 60 * 60 * 1_000, weekly: 7 * 24 * 60 * 60 * 1_000 } as const;
 
@@ -1008,6 +1015,28 @@ export class CredentialStatusService {
         else this.#hostRead.set(harness, reading);
       }
       return await this.#view(subject, false);
+    });
+  }
+
+  /** When each login was last read on behalf of a move: what {@link readForMove} limits a login by. */
+  readonly #moveAskedAt = new Map<string, number>();
+
+  /**
+   * The free usage read of one login, asked for by a move that is about to be made (the number of a target). On demand only,
+   * at most once a minute for each login. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
+   * the number. The terminal's own sign-in is NEVER read here: the owner allowed that read for a login added, signed in or checked
+   * by a person, and for nothing else.
+   */
+  async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
+    if (subject.resolution.store === 'host') return await this.#view(subject, false);
+    const asked = this.#moveAskedAt.get(subject.id);
+    if (asked !== undefined && this.ports.now() - asked < MOVE_READ_MS) return await this.#view(subject, false);
+    // Marked before anything waits, so two asks together are one read.
+    this.#moveAskedAt.set(subject.id, this.ports.now());
+    return await this.#flight.run(subject.id, async () => {
+      const resolution = stored(subject.resolution);
+      const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+      return await this.#view(subject, false, local);
     });
   }
 

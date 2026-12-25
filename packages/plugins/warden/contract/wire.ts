@@ -128,6 +128,8 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
   waitMinutes: z.number().int().min(1).max(60),
   maxMovesPerHour: z.number().int().min(1).max(6),
   minHeadroomPercent: z.number().int().min(0).max(90),
+  /** A login whose tightest fresh window is used this much has its idle ferrets moved at turn end; 100 = off (only a usage limit moves one). */
+  nearLimitPercent: z.number().int().min(50).max(100),
 });
 /**
  * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens is moved to a login with
@@ -143,6 +145,7 @@ export const DEFAULT_WARDEN_AUTO_MOVE = {
   waitMinutes: 10,
   maxMovesPerHour: 1,
   minHeadroomPercent: 20,
+  nearLimitPercent: 95,
 } as const;
 
 /**
@@ -454,6 +457,12 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
       .map(target => `The Warden may move ferrets onto ${target}`),
     ...(before.targets.length > 0 && after.targets.length === 0
       ? ['The Warden may move ferrets onto any ready login of the same kind']
+      : []),
+    // A lower number moves ferrets off a login earlier, and more often: more authority, so the owner confirms it. Raising it, or 100, is a tightening.
+    ...(after.nearLimitPercent < before.nearLimitPercent
+      ? [
+          `A ferret is moved off a login once it is ${String(after.nearLimitPercent)}% used (was ${String(before.nearLimitPercent)}%)`,
+        ]
       : []),
     ...(after.minHeadroomPercent < before.minHeadroomPercent
       ? [
