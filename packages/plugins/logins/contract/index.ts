@@ -20,6 +20,7 @@ import { configDef } from './config-def.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
 import { budgetNote, budgetRefusal } from './budget-place.ts';
+import { keyRouteSentences } from './key-routes.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
@@ -68,6 +69,7 @@ export * from './wire.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
 export * from './codex-provider.ts';
+export { keyRouteSentences } from './key-routes.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
@@ -429,12 +431,20 @@ export function loginLoosening(
   return [...marked, ...removed];
 }
 
-/** The `loosens` of the collection: the file's name is the login's id. */
+/**
+ * The `loosens` of the collection: the file's name is the login's id. It holds the mark "allowed for automatic moves", the whole file
+ * going away (`loginLoosening`) AND every edit that would send the login's key somewhere it did not go before (`keyRouteSentences`),
+ * in the same words (`login "work"`, or "this login" where the name is not known). A removal says nothing in the second rule, so nobody is
+ * asked twice; a NEW file asks nothing in it either, which is why the removal above is held.
+ */
 export const loginFileLoosens = (
   before: LoginFile | undefined,
   after: LoginFile | undefined,
   place?: LooseningPlace,
-): readonly string[] => loginLoosening(place?.name, before, after);
+): readonly string[] => [
+  ...loginLoosening(place?.name, before, after),
+  ...keyRouteSentences(place?.name === undefined ? 'this login' : `login "${place.name}"`, before, after),
+];
 
 /** `config/logins/<id>.yaml`. `configure`-axis: a remote editor needs `fleet.configure`. */
 export const LOGINS_CONFIG = configDef(
