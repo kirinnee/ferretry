@@ -1082,15 +1082,18 @@ export class AsksService {
    */
   static waitsLine = (name: string | undefined): string =>
     name === undefined
-      ? 'The ferret is stopped, so your answer waits. It arrives when it runs again.'
-      : `${name} is stopped, so your answer waits. It arrives when ${name} runs again.`;
+      ? 'The ferret is stopped, so your answer waits. Start it and your answer arrives.'
+      : `${name} is stopped, so your answer waits. Start it and your answer arrives.`;
   static goneLine = (name: string | undefined): string =>
     `${name ?? 'The ferret'} is gone, so your answer did not arrive.`;
+  static lostLine = (name: string | undefined): string =>
+    `${name ?? 'The ferret'} may not have your answer: it was typed, but not confirmed. Look in its chat.`;
   static arrivedLine = (name: string | undefined): string => `${name ?? 'The ferret'} has your answer now.`;
   /** The FIXED part of each line: whether a line stands compares only this, so a rename between two looks (or a name that appears later) never doubles a line. */
   static readonly WAITS_FIXED = ' is stopped, so your answer waits.';
   static readonly GONE_FIXED = ' is gone, so your answer did not arrive.';
   static readonly ARRIVED_FIXED = ' has your answer now.';
+  static readonly LOST_FIXED = ' may not have your answer:';
 
   /** The ask and the messages of the item that came AFTER this answer (`deliver:<answerId>`); `undefined` for an effect with no act (a `tell`, a notice). */
   async #afterAnswer(effectId: string): Promise<{ askId: number; texts: readonly string[] } | undefined> {
@@ -1135,6 +1138,17 @@ export class AsksService {
     if (after === undefined) return;
     if (after.texts.some(text => text.includes(AsksService.GONE_FIXED))) return;
     await this.#sayOnItem(after.askId, `never-arrived:${effectId}`, AsksService.goneLine(name));
+  }
+
+  /**
+   * The answer was TYPED but never confirmed (the tracker gave up, or could not prove it): its row ends, and it is not typed again (it may have landed).
+   * The item says so, once.
+   */
+  async answerNotConfirmed(effectId: string, name: string | undefined): Promise<void> {
+    const after = await this.#afterAnswer(effectId);
+    if (after === undefined) return;
+    if (after.texts.some(text => text.includes(AsksService.LOST_FIXED))) return;
+    await this.#sayOnItem(after.askId, `not-confirmed:${effectId}`, AsksService.lostLine(name));
   }
 
   /**

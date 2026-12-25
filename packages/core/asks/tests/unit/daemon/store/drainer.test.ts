@@ -490,3 +490,101 @@ describe('an answer whose time cannot be read may not start the ferret this try'
     expect(await tries(async () => undefined, 'tell:vault:x')).toEqual([{ mayStart: true }]);
   });
 });
+
+describe('an accepted answer ends its row only on proof (the receipt), never on "accepted" alone', () => {
+  const run = async (
+    receipt: (() => Promise<unknown>) | undefined,
+    over: { hold?: boolean; lostFails?: boolean } = {},
+  ) => {
+    const calls: string[] = [];
+    const told: string[] = [];
+    const warned: string[] = [];
+    const payload = JSON.stringify({ ferret: 'f1', text: 'hello', ...(over.hold === true ? { hold: true } : {}) });
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: [{ ...effect(1, 3, payload) }], dead: 0 } }),
+      complete: async () => {
+        calls.push('complete');
+        return { ok: true as const, value: null };
+      },
+      release: async () => {
+        calls.push('release');
+        return { ok: true as const, value: { dead: false, deadTotal: 0 } };
+      },
+    };
+    const drainer = new OutboxDrainer({
+      store: { db, one: async () => ({ at: '2026-12-24T12:00:00.000Z' }) } as unknown as AsksStore,
+      nowMs: () => 1_000,
+      warn: message => warned.push(message),
+      delivery: () => ({
+        send: async () => undefined,
+        ...(receipt === undefined ? {} : { receipt: receipt as never }),
+      }),
+      arrived: async () => {
+        told.push('arrived');
+        calls.push('arrived');
+      },
+      lost: async () => {
+        if (over.lostFails === true) throw new Error('the item is locked');
+        told.push('lost');
+      },
+    });
+    await drainer.drain();
+    return { calls, told, warned };
+  };
+
+  test('delivered: the item is told FIRST (a crash between the two leaves nothing to repair), then the row ends', async () => {
+    const r = await run(async () => ({ state: 'delivered' }));
+    expect(r).toEqual({ calls: ['arrived', 'complete'], told: ['arrived'], warned: [] });
+  });
+
+  test('no receipt to ask: an accepted send counts as delivered (today)', async () => {
+    const r = await run(undefined);
+    expect(r).toEqual({ calls: ['arrived', 'complete'], told: ['arrived'], warned: [] });
+  });
+
+  test('pending (waiting in the queue, or not readable): the row stays, is asked again later, nothing is said, no warning', async () => {
+    expect(await run(async () => ({ state: 'pending' }))).toEqual({ calls: ['release'], told: [], warned: [] });
+    expect(
+      await run(async () => {
+        throw new Error('unreadable');
+      }),
+    ).toEqual({ calls: ['release'], told: [], warned: [] });
+  });
+
+  test('typed but never confirmed: the row ends with ONE warning, the item is told it may not have arrived, and it never says "arrived"', async () => {
+    const r = await run(async () => ({ state: 'failed', reason: 'timed_out' }));
+    expect(r.calls).toEqual(['complete']);
+    expect(r.told).toEqual(['lost']);
+    expect(r.warned).toHaveLength(1);
+    expect(r.warned[0]).toContain('timed_out');
+  });
+
+  test('cancelled (the owner took the message back): the row ends quietly, the item is told NOTHING, and the warning does not say it was typed', async () => {
+    const r = await run(async () => ({ state: 'failed', reason: 'cancelled' }));
+    expect(r.calls).toEqual(['complete']);
+    expect(r.told).toEqual([]);
+    expect(r.warned).toHaveLength(1);
+    expect(r.warned[0]).not.toContain('typed but');
+    expect(r.warned[0]).toContain('cancelled');
+  });
+
+  test('timed_out and an unproven landing: the row ends with ONE warning and the item is told it may not have arrived (never "arrived")', async () => {
+    for (const reason of ['timed_out', 'ferret_ended']) {
+      const r = await run(async () => ({ state: 'failed', reason }));
+      expect(r).toMatchObject({ calls: ['complete'], told: ['lost'] });
+      expect(r.warned).toHaveLength(1);
+    }
+  });
+
+  test('when the item cannot be told it may not have arrived, the row STAYS (released, as gone does) and the next try tells again', async () => {
+    const r = await run(async () => ({ state: 'failed', reason: 'timed_out' }), { lostFails: true });
+    expect(r.calls).toEqual(['release']);
+    expect(r.told).toEqual([]);
+    expect(r.warned.some(line => line.includes('could not be marked as not confirmed'))).toBe(true);
+  });
+
+  test('a held notice says nothing on an item either way', async () => {
+    expect((await run(async () => ({ state: 'delivered' }), { hold: true })).told).toEqual([]);
+    expect((await run(async () => ({ state: 'failed', reason: 'x' }), { hold: true })).told).toEqual([]);
+  });
+});

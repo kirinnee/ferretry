@@ -13,10 +13,10 @@ import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 const T0 = Date.parse('2026-12-24T12:00:00.000Z');
 const MINUTE = 60_000;
 const ID = 'my0abc-12';
-const WAITS = 'wren is stopped, so your answer waits. It arrives when wren runs again.';
+const WAITS = 'wren is stopped, so your answer waits. Start it and your answer arrives.';
 const ARRIVED = 'wren has your answer now.';
 const GONE = 'wren is gone, so your answer did not arrive.';
-const WAITS_ANON = 'The ferret is stopped, so your answer waits. It arrives when it runs again.';
+const WAITS_ANON = 'The ferret is stopped, so your answer waits. Start it and your answer arrives.';
 const ARRIVED_ANON = 'The ferret has your answer now.';
 
 const rigs: AsksRig[] = [];
@@ -34,6 +34,8 @@ async function world() {
     mode: 'stopped' as 'stopped' | 'start-fails' | 'gone' | 'ok',
     calls: 0,
     hooks: { waits: 0, arrived: 0 },
+    /** What the delivery can prove about an accepted answer: absent = delivered. */
+    receipt: undefined as { state: 'delivered' | 'pending' } | { state: 'failed'; reason: string } | undefined,
   };
   const typed: string[] = [];
   const delivery = {
@@ -46,6 +48,7 @@ async function world() {
         throw new AskFerretStoppedError('the ferret is stopped, so the answer waits until it runs');
       typed.push(sendId);
     },
+    receipt: async () => state.receipt ?? { state: 'delivered' as const },
   };
   /** As `daemon/index.ts` does: the name, or `undefined` when there is none (empty, or the id itself). */
   const callName = async (ferret: string): Promise<string | undefined> => {
@@ -69,6 +72,7 @@ async function world() {
         state.hooks.arrived += 1;
         await rig.service().answerArrived(effectId, await callName(ferret));
       },
+      lost: async ({ effectId, ferret }) => await rig.service().answerNotConfirmed(effectId, await callName(ferret)),
     });
   let drainer = make();
   const passes = async (ms: number, step = 5 * MINUTE): Promise<void> => {
@@ -253,3 +257,46 @@ test('the ferret is deleted while the answer waits: the gone line is the LAST (w
   await w.rig.service().answerArrived(`deliver:${id ?? ''}`, 'wren');
   expect(await w.lines()).toEqual([WAITS, GONE]);
 }, 60_000);
+
+const LOST = 'wren may not have your answer: it was typed, but not confirmed. Look in its chat.';
+
+test('accepted is not arrived: while the receipt is pending the item says nothing new (no "has your answer now"); when it is delivered, it does, once', async () => {
+  const w = await world();
+  await w.answered();
+  await w.passes(10 * MINUTE);
+  expect(await w.lines()).toEqual([WAITS]);
+  w.state.mode = 'ok';
+  w.state.receipt = { state: 'pending' };
+  await w.passes(30 * MINUTE);
+  expect(await w.lines()).toEqual([WAITS]);
+  expect(await w.outbox()).toBe(1);
+  w.state.receipt = { state: 'delivered' };
+  await w.passes(10 * MINUTE);
+  expect(await w.lines()).toEqual([WAITS, ARRIVED]);
+  expect(await w.outbox()).toBe(0);
+});
+
+test('the owner CANCELLED the waiting message: the row ends and the item says NOTHING (nothing was typed, so no "never confirmed" and no "has your answer")', async () => {
+  const w = await world();
+  await w.answered();
+  w.state.mode = 'ok';
+  w.state.receipt = { state: 'failed', reason: 'cancelled' };
+  await w.passes(10 * MINUTE);
+  expect(await w.lines()).toEqual([]);
+  expect(await w.outbox()).toBe(0);
+  expect(w.state.hooks.arrived).toBe(0);
+});
+
+test('typed and never confirmed (timed out): the row ends, the item says it MAY NOT have arrived, once, and never "has your answer now"', async () => {
+  const w = await world();
+  await w.answered();
+  await w.passes(10 * MINUTE);
+  w.state.mode = 'ok';
+  w.state.receipt = { state: 'failed', reason: 'timed_out' };
+  await w.passes(10 * MINUTE);
+  const lines = await w.lines();
+  expect(lines).toEqual([WAITS, LOST]);
+  expect(lines.join('\n')).not.toContain(ID);
+  expect(w.state.hooks.arrived).toBe(0);
+  expect(await w.outbox()).toBe(0);
+});

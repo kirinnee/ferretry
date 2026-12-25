@@ -1,6 +1,7 @@
 import type { LeasedEffect } from '@ferretry/kernel/worker-db';
 import {
   type AskDelivery,
+  type AskReceipt,
   AskFerretGoneError,
   AskFerretStoppedError,
   AskNotTypedError,
@@ -26,10 +27,14 @@ export interface DrainerDeps {
    */
   readonly waits?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
   /**
-   * Told after an answer was DELIVERED (the row completed), for an answer that is not a held notice: the item says "<ferret> has your answer now." when it had said
+   * Told once an answer is proven DELIVERED, just BEFORE its row completes, for an answer that is not a held notice: the item says "<ferret> has your answer now." when it had said
    * the answer waits. The service decides from the item's own messages (an ordinary answer writes nothing). A throw is warned with the effect id and never blocks the complete.
    */
   readonly arrived?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
+  /**
+   * Told when an answer was TYPED and not confirmed (the row is ended, nothing is typed again): the item says it may not have arrived. A throw is warned and the row STAYS (as `gone` does): the next try tells again.
+   */
+  readonly lost?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
 }
 
 /** How long a claimed effect is this drainer's: past it, another claim may take the effect (a crash mid-send). */
@@ -144,13 +149,58 @@ export class OutboxDrainer {
       await this.#release(effect, nowMs() + retryAfterMs(effect.attempts));
       return false;
     }
+    // `send` resolving means ACCEPTED, not arrived. A message that waits in the harness's own queue can still fail there (a money stop, a refused start), so
+    // the row ends on what the delivery can PROVE: delivered (or no receipt to ask), or typed and never confirmed. Pending is asked again, quietly.
+    const receipt = await this.#receipt(delivery, effect, target);
+    if (receipt.state === 'pending') {
+      this.#goneLooks.delete(effect.effectId);
+      await this.#release(effect, nowMs() + retryAfterMs(effect.attempts));
+      return false;
+    }
+    // A message the owner CANCELLED (took back) was never typed: the row ends quietly, nothing is said on the item, and the warning does not say "typed".
+    const cancelled = receipt.state === 'failed' && receipt.reason === 'cancelled';
+    if (receipt.state === 'failed' && this.#due(effect.effectId, nowMs()))
+      warn(
+        cancelled
+          ? `asks: ${effect.effectId} was taken back (cancelled), so it was ended; nothing was typed`
+          : `asks: ${effect.effectId} was typed but never confirmed (${receipt.reason}), so it was ended; it is not typed again`,
+      );
+    // The item is told BEFORE the row ends. When it cannot be told the row stays (as #gone keeps it) and the next try tells it again: the sentence is never lost.
+    if (receipt.state === 'failed' && !cancelled && !target.hold && !(await this.#lost(effect, target))) {
+      await this.#release(effect, nowMs() + retryAfterMs(effect.attempts));
+      return false;
+    }
     this.#goneLooks.delete(effect.effectId);
     this.#warnedAt.delete(effect.effectId);
     this.#waitsTold.delete(effect.effectId);
+    // The item is told BEFORE the row ends (the line is idempotent: its fixed part is compared and its request id is the effect's), so a crash between the
+    // two leaves a retry that says nothing new, never an item that says "waits" for ever.
+    if (!target.hold && receipt.state === 'delivered') await this.#arrived(effect, target);
     const completed = await store.db.complete(effect.effectId, effect.attempts);
-    if (completed.ok && !target.hold) await this.#arrived(effect, target);
     // `lease-lost`: another holder owns it now and its send carries the same id, so nothing more to do here.
     return completed.ok;
+  }
+
+  /** The answer was typed but not confirmed: the item says so (once; the service reads its own lines). False when it could not be told. */
+  async #lost(effect: LeasedEffect, target: Delivered): Promise<boolean> {
+    if (this.deps.lost === undefined) return true;
+    try {
+      await this.deps.lost({ effectId: effect.effectId, ferret: target.ferret });
+      return true;
+    } catch (failure) {
+      this.deps.warn(`asks: ${effect.effectId} could not be marked as not confirmed: ${String(failure)}`);
+      return false;
+    }
+  }
+
+  /** What the delivery proves about an accepted answer; no receipt to ask counts as delivered, a receipt that cannot be read as pending. */
+  async #receipt(delivery: AskDelivery, effect: LeasedEffect, target: Delivered): Promise<AskReceipt> {
+    if (delivery.receipt === undefined) return { state: 'delivered' };
+    try {
+      return await delivery.receipt(target.ferret, effect.effectId);
+    } catch {
+      return { state: 'pending' };
+    }
   }
 
   /** The ferret was reported gone: true when this was the last look and the row is ended (the item told first). */
