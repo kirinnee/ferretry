@@ -35,6 +35,8 @@ import {
   type WorkSpecState,
   type OpenWorkWire,
   type WorkSupersedeRequest,
+  ADDED_SECTION_SENTENCE,
+  hasOwnRows,
   MAX_EARLIER_MILESTONES,
   MAX_WORK_SPEC_BYTES,
   WorkSpecResponseSchema,
@@ -366,6 +368,7 @@ export class SpecService {
 
   /** The plan with what other plugins add to it, in the text that is stored and approved. Lines that no longer fit into a plan are left out. */
   private async added(task: Task, version: number, markdown: string): Promise<string> {
+    if (hasOwnRows(markdown, task.work?.spec?.markdown ?? '')) throw new BoardError('invalid', ADDED_SECTION_SENTENCE);
     const lines = (await this.effects.planLines?.(task, version, markdown)) ?? [];
     const text = withAdded(markdown, lines);
     return specBytes(text) <= MAX_WORK_SPEC_BYTES ? text : withAdded(markdown, []);

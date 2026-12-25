@@ -2,7 +2,13 @@ import { describe, it } from 'bun:test';
 import type { PlacePlan, PlacePlanLine, PlaceSaid } from '@ferretry/core-asks/contract';
 import should from 'should';
 import type { TaskId, TriageRecord } from '../../../contract/index.ts';
-import { ADDED_SECTION, MAX_WORK_SPEC_BYTES, requiredSections, triageDepth } from '../../../contract/index.ts';
+import {
+  ADDED_SECTION,
+  ADDED_SECTION_SENTENCE,
+  MAX_WORK_SPEC_BYTES,
+  requiredSections,
+  triageDepth,
+} from '../../../contract/index.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
@@ -99,6 +105,18 @@ describe('what other plugins add to a plan, at the moment it is written', () => 
     const answer = await wiring.service.write(F1, { markdown: markdown() }, OWNER);
     should(markdown()).not.containEql(REACHES.text);
     should(answer.approval.reasons.map(reason => reason.code)).not.containEql('new-decision');
+  });
+
+  it('should not take a row the ferret wrote there itself: it says so and stores nothing', async () => {
+    const { wiring, record, markdown } = rig([STAYS]);
+    const own = `${spec(record)}\n## ${ADDED_SECTION}\n\n- Mine\n`;
+    await should(wiring.service.write(F1, { markdown: own }, OWNER)).be.rejectedWith(ADDED_SECTION_SENTENCE);
+    should(markdown()).equal('');
+    await wiring.service.write(F1, { markdown: spec(record) }, OWNER);
+    await should(wiring.service.write(F1, { markdown: `${markdown()}- Mine\n` }, OWNER)).be.rejectedWith(
+      ADDED_SECTION_SENTENCE,
+    );
+    should(markdown()).not.containEql('Mine');
   });
 
   it('should leave the stored text as it was written when no plugin adds a line', async () => {

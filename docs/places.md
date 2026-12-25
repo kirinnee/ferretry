@@ -17,6 +17,9 @@ The contract, with every limit, is `packages/core/asks/contract/places.ts`. Asks
 2. Answer only the methods you have something for. Nothing to say is `undefined`.
 3. Keep your own facts in your own file, by the id of the thing (`F12`, `A3`). A task, a topic and an item get no field of yours.
 
+Everybody who may read Asks' other pages may read a tag and a segment, and nobody checks the thing it stands on. So a tag must never say more
+than the page of its thing does.
+
 Hold your answer ready: a source is asked at each read and must not read the network for it. `planLines` is asked while the task itself is being
 written, so never write to the Board from there.
 
@@ -31,7 +34,8 @@ shape has nothing to say, and the log names it. So a place is **no lock**: a rul
   `## Also in this plan`. The owner reads them there, the yes covers them, and a reviewer reads them. A line with `decision: true` ends in
   `(new)`: it counts as a new decision, so the plan goes to the owner (after the owner's "Build it" it is noted as decided on the way, like a decision the
   plan makes itself). The lines are fixed from then on. For the next version the section is written anew: a plugin with nothing to say takes its
-  old lines back. A plan with no room for them is stored without them.
+  old lines back. A plan with no room for them is stored without them. A ferret's own rows under that
+  heading are refused with a sentence, never dropped.
 - **A start.** A ferret that works on a task gets `border(task, 'work')` as an instruction of its own beside its start text, at each launch and
   from the first one on: a start names its task to Ferrets (`options.card`), so the launch knows it before the task is the ferret's own.
 - **A verb.** `fy task triage`, `spec`, `stage … built` and `… done` print the sentences after their own answer; they are never stored. After

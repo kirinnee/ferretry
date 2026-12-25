@@ -56,3 +56,12 @@ export const addedIn = (markdown: string): readonly PlacePlanLine[] => {
   }
   return rows;
 };
+
+/** What the write of a plan says to rows under the heading that no plugin wrote: they would be gone without a word. */
+export const ADDED_SECTION_SENTENCE = `\`## ${ADDED_SECTION}\` is written by plugins only: move your own lines to another section, such as \`## Decisions\`, and take an old line of a plugin out, it is written anew`;
+
+/** Whether `markdown` has rows in the section that did not stand in the version before (`before`): a ferret wrote them itself. */
+export const hasOwnRows = (markdown: string, before: string): boolean => {
+  const known = new Set(addedIn(before).map(line => line.text));
+  return addedIn(markdown).some(line => !known.has(line.text));
+};
