@@ -1,0 +1,1 @@
+**Before you end a turn:** what you leave undone, also a wish for later, goes on a topic first, in the owner's exact words, unless it has a better place; none fits: a new one. Then answer. After a compaction you no longer know this chat.
