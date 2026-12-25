@@ -1352,6 +1352,23 @@ describe('instructions with one line a write rule refuses', () => {
     should(JSON.stringify(plan)).not.containEql(KEY);
   });
 
+  it('should say a refused ask entry means the ferret no longer asks, and a whole deny list means none is blocked', () => {
+    const settings = JSON.stringify({
+      permissions: { allow: ['Bash(ls)'], ask: [`Bash(API_TOKEN=${KEY} ls)`], deny: ['-u', `acme:${KEY}`] },
+    });
+    const plan = planImport([claude({ settings: text('/h/.claude/settings.json', settings) }), codex()], {
+      kits: IMPORT_KITS,
+      digest,
+      starters: TEST_STARTERS,
+    });
+    should(plan.notes.find(item => item.text.includes('permissions.ask, entry 1'))?.text).containEql(
+      'Ferrets no longer ask before this command.',
+    );
+    const whole = plan.notes.find(item => item.text.includes('permissions.deny.'));
+    should(whole?.text).containEql('None of the commands in this list is blocked any more.');
+    should(JSON.stringify(plan)).not.containEql(KEY);
+  });
+
   it('should import a text whose lines are only ordinary words, hotkeys and cache keys', () => {
     const fine = rules('# Rules', 'cache-key: node-modules-v2', 'hotkey: Ctrl+Shift+K', 'token: Sha256Digest');
     const plan = planImport([claude({ instructions: text('/h/.claude/CLAUDE.md', fine) }), codex()], {

@@ -907,10 +907,25 @@ export interface Candidate {
   readonly without?: (omit: ReadonlySet<string>) => Candidate;
 }
 
+/**
+ * What leaving this out MEANS when it sat in a permission list: a deny entry no longer blocks, an ask entry no longer asks
+ * (a whole list gone says so for every command in it). Nothing for any other place.
+ */
+function consequenceOf(what: string): string {
+  const whole = !/, entry \d+$/u.test(what);
+  if (/(?:^|[.\s])deny\b/u.test(what))
+    return whole ? ' None of the commands in this list is blocked any more.' : ' This command is no longer blocked.';
+  if (/(?:^|[.\s])ask\b/u.test(what))
+    return whole
+      ? ' Ferrets no longer ask before any command in this list.'
+      : ' Ferrets no longer ask before this command.';
+  return '';
+}
+
 /** What an import left out of a file because a write rule refuses it: the place and the NAME beside the value, never the value. */
 const leftOutNote = (what: string, name: string | undefined, scope: string): LeftBehind => ({
   what,
-  why: `${name === undefined ? 'It looks like a key or a secret' : `It looks like a key beside the name “${name}”`}, so ${scope}.${/(?:^|[.\s])deny\b/u.test(what) ? ' This command is no longer blocked.' : ''} Take the key out of it, or store it with \`fy secret set NAME\` and write \${secret:NAME}, then import again.`,
+  why: `${name === undefined ? 'It looks like a key or a secret' : `It looks like a key beside the name “${name}”`}, so ${scope}.${consequenceOf(what)} Take the key out of it, or store it with \`fy secret set NAME\` and write \${secret:NAME}, then import again.`,
 });
 
 /**
