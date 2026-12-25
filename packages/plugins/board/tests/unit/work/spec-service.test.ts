@@ -16,6 +16,7 @@ import { needsRounds } from '../../../daemon/lib/work/needs-rounds.ts';
 import type { HisPress } from '../../../daemon/lib/work/his-press.ts';
 import { specEntry } from '../../../daemon/lib/work/spec-service.ts';
 import { boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
+import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -36,6 +37,10 @@ const spec = (record: TriageRecord, over: Readonly<Record<string, string>> = {})
       over[name] ?? (name === 'Decisions' ? '- keep it as it is [rule]' : 'something said'),
       '',
     ]),
+    // A make plan says how it fits the open work: these tasks stand beside others that have nothing to do with them.
+    '## Fits with the open work',
+    '- nothing fits: the other tasks here are about other things',
+    '',
   ].join('\n');
 
 /** A stored spec: its text with the size the schema wants, at a version, with its yes if it has one. */
@@ -87,6 +92,21 @@ describe('SpecService.write', () => {
     should(task.worldBlocks?.[0]).containEql({ kind: 'decision', on: null, freedBy: 'spec-approval' });
     should(task.worldBlocks?.[0]?.freedAt).equal(undefined);
     should(task.worldBlocks?.[0]?.note).containEql('spec:F1:v1');
+  });
+
+  it('should tell the owner’s item the loop decision, and "no loop" as a fact of its own', async () => {
+    const record = triage();
+    for (const loop of ['yes', 'no'] as const) {
+      const loops = new MemoryLoopDecisions('on');
+      loops.rows.set('F1', { loop, why: 'easy to see', by: 'ferret', at: NOW });
+      const world = workWorld([atSpec(record)], { loops });
+      await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+      should(world.raised.approvals[0]?.loop).equal(`Loop: ${loop}. easy to see.`);
+      should(world.raised.approvals[0]?.noLoop).equal(loop === 'no' ? true : undefined);
+    }
+    const damaged = workWorld([atSpec(record)], { loops: new MemoryLoopDecisions('unreadable') });
+    await damaged.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(damaged.raised.approvals[0]).not.have.any.keys('loop', 'noLoop');
   });
 
   it('should refuse a spec that lacks a section, naming it, and one written at the wrong stage or before triage', async () => {
@@ -1528,6 +1548,41 @@ describe('SpecService.write with his “Build it” behind it', () => {
     const notes = task.history.flatMap(event => (event.type === 'note' ? [event.text] : []));
     should(notes[0]).containEql('the board put the spec in the form the rounds read');
     should(notes[1]).containEql('"Build it" on ^A9');
+  });
+
+  it('should tell him of a new detail in the history and in the answer, and ask nothing', async () => {
+    const { world } = looked(PRESS);
+    const decisions = '- the date is short (new)\n- the time is bold (new)';
+
+    const answer = await world.spec.write(F1, { markdown: spec(small, { Decisions: decisions }) }, LEAD);
+
+    const told = 'Decided on the way: the date is short; the time is bold.';
+    const notes = stored(world, F1).history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+    should(notes.filter(text => text.includes(told))).have.length(1);
+    should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['his-press']);
+    should(answer.approval.reasons[0]?.text).containEql(`where: "Being built. ${told}"`);
+    should(world.raised.approvals).be.empty();
+  });
+
+  it('should ask him about a new detail with no press, and about one that hides his pinned suggestion', async () => {
+    const decisions = '- the date is short (new)';
+    const { world: bare } = looked(undefined);
+    const alone = await bare.spec.write(F1, { markdown: spec(small, { Decisions: decisions }) }, LEAD);
+    should(alone.approval.reasons.map(reason => reason.code)).deepEqual(['new-decision']);
+    should(bare.raised.approvals).have.length(1);
+
+    // Without the new line the reason would be the pinned suggestion; a new decision is named first and hides it.
+    const world = workWorld([atSpec(small, { askedBy: 'agent' }, { topic: TOPIC })], {
+      topics: { A7: { autonomy: 'own', pinned: [{ id: 'dark', text: 'dark mode first' }] } },
+      hisPress: async () => PRESS,
+    });
+    const hidden = await world.spec.write(
+      F1,
+      { markdown: spec(small, { Goal: 'ship dark mode first', Decisions: decisions }) },
+      LEAD,
+    );
+    should(hidden.approval.reasons.map(reason => reason.code)).deepEqual(['new-decision']);
+    should(world.raised.approvals).have.length(1);
   });
 
   it('should ask him as ever when there is no press, or it cannot be read', async () => {

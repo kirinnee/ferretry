@@ -30,7 +30,11 @@ import {
 import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
+import { leadEndedItems } from '../items/lead-ended-items.ts';
+import { stuckRunItems } from '../items/stuck-run-items.ts';
+import { endedLeads, leadNow } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
+import { LoopNow } from './loop-now.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
@@ -38,6 +42,8 @@ import { RunsService } from './runs-service.ts';
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
 const ROUNDS_JOB = 'loops-rounds';
+/** Tells the Board where each loop is. Its own job: a step of the runner may take minutes, and the cards go on meanwhile. */
+const LOOP_NOW_JOB = 'loops-now';
 
 export interface RoundsWiring {
   readonly service: RunsService;
@@ -47,6 +53,8 @@ export interface RoundsWiring {
   readonly judged: (task: string, head: string) => Promise<boolean>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
+  /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
+  readonly loopNow: LoopNow;
 }
 
 export function buildRounds(input: {
@@ -69,7 +77,10 @@ export function buildRounds(input: {
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
   const board = boardAdapter(input.board);
-  const ferrets = ferretsAdapter(input.ferrets);
+  const ferrets = ferretsAdapter(input.ferrets, {
+    nowMs: () => kernel.clock.nowMs(),
+    isMember: ferret => input.rounds.isActiveMember(ferret),
+  });
   const limits = limitsAdapter({
     reconciler: input.reconciler,
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
@@ -85,6 +96,12 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(input.pulls);
+  const endedItems = leadEndedItems({
+    asks: input.asks,
+    leadNow: async lead => await leadNow(input.ferrets, lead),
+    warn,
+  });
+  const stuckItems = stuckRunItems({ asks: input.asks, warn });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -111,12 +128,45 @@ export function buildRounds(input: {
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),
   });
+  let itemsRunning = false;
   kernel.jobs.add({
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
       await runner.tick();
+      kernel.jobs.kick(LOOP_NOW_JOB);
+      // The owner's items never stand in the way of the rounds: one pass at a time, not awaited by the tick.
+      if (itemsRunning) return;
+      itemsRunning = true;
+      void (async () => {
+        try {
+          await endedItems.reconcile(await endedLeads({ ledger, ferrets: input.ferrets }));
+          const { stuck, recovered } = runner.stuckRuns();
+          const active = await runs.active().then(
+            list => new Set(list.map(each => each.task)),
+            () => undefined,
+          );
+          await stuckItems.reconcile({ stuck, recovered, active });
+        } catch (error) {
+          warn('the owner items of the rounds could not be updated', { error: String(error) });
+        } finally {
+          itemsRunning = false;
+        }
+      })();
     },
+  });
+  const loopNow = new LoopNow({
+    runs,
+    rounds: input.rounds,
+    ferrets,
+    limits,
+    nowMs: () => kernel.clock.nowMs(),
+    warn,
+  });
+  kernel.jobs.add({
+    id: LOOP_NOW_JOB,
+    schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
+    run: async () => await loopNow.look(),
   });
   const detail = new RoundDetailService({
     rounds: input.rounds,
@@ -133,5 +183,12 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  return {
+    service,
+    runner,
+    detail,
+    runs,
+    loopNow,
+    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
+  };
 }

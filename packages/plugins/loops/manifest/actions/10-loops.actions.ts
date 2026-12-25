@@ -195,8 +195,14 @@ export default manifestFragment({
       summary: "show or change a project's loop limits (or `machine`): the owner's; a raise waits for the owner",
       args: [{ name: 'scope', help: 'a project id, `unfiled`, or `machine`' }],
       options: [
-        { flag: '--set <key=value>', help: 'set a number, e.g. run.minutes=15 (repeatable)' },
-        { flag: '--unset <key>', help: 'drop an optional cap, e.g. usdPerDay (repeatable)' },
+        {
+          flag: '--set <key=value>',
+          help: 'set a number, e.g. run.minutes=15: it then bounds every role of the rounds (a project that sets none gives a builder 90 minutes and a reviewer 45) (repeatable)',
+        },
+        {
+          flag: '--unset <key>',
+          help: 'drop an optional cap, e.g. usdPerDay or run.minutes (dropping run.minutes gives a role more time: it waits for the owner) (repeatable)',
+        },
         { flag: '--json', help: 'print the protocol payload' },
       ],
     }),
