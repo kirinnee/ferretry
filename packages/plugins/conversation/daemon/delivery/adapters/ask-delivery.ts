@@ -29,9 +29,6 @@ const GONE_CODE = 'not_found';
 type Record_ = NonNullable<Awaited<ReturnType<ConversationApi['sendRecord']>>>;
 type Queued = Awaited<ReturnType<ConversationApi['queue']>>['messages'][number];
 
-/** The most ids one answer can have had (`<id>`, `<id>~2`, ...): a bound, so a damaged queue can never spin a try. */
-const MAX_IDS = 1_000;
-
 /** What the mailbox holds for one answer: the id it stands under NOW, its ledger row and its queued message. */
 interface Standing {
   readonly id: string;
@@ -57,7 +54,7 @@ const typedOf = (standing: Standing): boolean =>
  * The id an answer stands under in the mailbox, READ FROM THE MAILBOX (so a restart counts the same): the owner's `sendId` is the first, and every
  * message that FAILED with nothing typed (its ledger row taken back or never written) is final under its id, so the answer goes again under the
  * next one (`<id>~2`, `<id>~3`, ...). A message that typed anything, waits, was delivered inside a combined turn (the ledger answers it by
- * `deliveredAs`), or was cancelled never gets a new id: that is "exactly once". A typed answer the owner RETRIED from the chat stands under the retry.
+ * `deliveredAs`), or was cancelled never gets a new id: that is "exactly once".
  */
 async function standing(
   api: Pick<ConversationApi, 'sendRecord' | 'queue'>,
@@ -66,7 +63,8 @@ async function standing(
 ): Promise<Standing> {
   const queued = (await api.queue(ferret as never)).messages;
   const byId = new Map(queued.map(message => [message.id, message] as const));
-  for (let k = 1; k <= MAX_IDS; k += 1) {
+  // The queue is finite and every id past the last failed message has none, so the walk ends by itself.
+  for (let k = 1; ; k += 1) {
     const id = k === 1 ? sendId : `${sendId}~${k}`;
     const record = await api.sendRecord(ferret as never, id);
     const message = byId.get(id);
@@ -77,23 +75,12 @@ async function standing(
       ...(record === undefined ? {} : { record }),
       ...(message === undefined ? {} : { message }),
     };
-    if (typedOf(here)) {
-      // Typed but not proven (timed out, or unaccounted): the owner's own Retry made a CHILD of it, and what the child is, the answer is.
-      if (record?.fate === 'timed_out' || record?.fate === 'unaccounted') {
-        const child = queued.find(entry => entry.retryOf === id);
-        if (child !== undefined) {
-          const childRecord = await api.sendRecord(ferret as never, child.id);
-          return { id: child.id, ...(childRecord === undefined ? {} : { record: childRecord }), message: child };
-        }
-      }
-      return here;
-    }
+    if (typedOf(here)) return here;
     // Nothing under this id yet (or a row taken back, the message gone from the queue): it starts here.
     if (message === undefined) return here;
     // Waiting, typing, delivered, read, unconfirmed, cancelled: the message is alive or ended by a person. Only `failed` leaves a new id.
     if (message.state !== 'failed') return here;
   }
-  throw new Error('the answer has too many failed tries in the queue, so it waits');
 }
 
 /** What the ledger and the queue prove about the answer as it stands now. */

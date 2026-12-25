@@ -402,19 +402,6 @@ describe("the mailbox's next id (the queue and the ledger are the memory)", () =
     expect(sentIds(sent)).toEqual(['s~2']);
   });
 
-  test('a typed answer the owner RETRIED from the chat stands under the retry: what the child is, the answer is', async () => {
-    const queue = { messages: [message('s', 'failed'), message('child', 'delivered', { retryOf: 's' })] };
-    const records: Record<string, unknown> = { s: { fate: 'timed_out' }, child: { fate: 'delivered' } };
-    const { api, sent } = apiOf({
-      queue: async () => queue,
-      sendRecord: async (_f: unknown, id: string) => records[id],
-    });
-    const delivery = askDeliveryOf(api);
-    await delivery.send(FERRET, 'x', 's');
-    expect(sent).toEqual([]);
-    expect(await delivery.receipt?.(FERRET, 's')).toEqual({ state: 'delivered' });
-  });
-
   test('a queue that cannot be read: the first id is tried (as before), and the receipt says only "pending"', async () => {
     const { api, sent } = apiOf({
       queue: async () => {
