@@ -89,6 +89,8 @@ function serviceOver(
     hostTimeZone: () => 'UTC',
     meter,
     nowMs: () => world.now,
+    // These rows never wait out a time limit: a wait that is not answered here is simply not ended (service-hang.test.ts runs a clock).
+    sleep: async (_ms, signal) => await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), { once: true })),
     republish: async () => {
       if (world.publishFails === true) throw new Error('fleet_change_refused: another runtime is broken');
       world.republished += 1;

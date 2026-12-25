@@ -56,7 +56,7 @@ import { BudgetService, type BudgetNotice } from './lib/budget/service.ts';
 import { SpendMeter, type SpendMeterPorts } from './lib/budget/meter.ts';
 import { budgetAlternative, budgetedLogins } from './lib/budget/state.ts';
 import { budgetNoticeText } from './lib/budget/notice.ts';
-import { budgetNoticesOnAsks } from './lib/budget/notices-asks.ts';
+import { budgetNoticesOnAsks, itemStands } from './lib/budget/notices-asks.ts';
 import { serialExecutor, type TurnUsageSource } from './lib/ports.ts';
 import { PerformanceProfiler } from './lib/performance/profiler.ts';
 import { PerformanceRecorder } from './lib/performance/recorder.ts';
@@ -249,6 +249,7 @@ export default implementDaemon(manifest, {
       hostTimeZone,
       meter,
       nowMs,
+      sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
       republish: async () => {
         const holds = budget.holds();
         for (const [login, pause] of Object.entries(holds)) {
@@ -280,16 +281,19 @@ export default implementDaemon(manifest, {
         // THE OWNER'S ONE NOTICE: an Asks notice kept under the ref for life, so a retry or a restart never says it twice
         // (a failed raise throws: nothing is told yet, and the next tick tries again). Asks is a core piece: only a bare test
         // host has none, and then there is no agenda to put it on.
-        await uses.asks.current()?.raise(
-          {
-            kind: 'notice',
-            title: limitTitle(text.title, notice.login, notice.period),
-            ...noticeWords(text.body),
-            urgency: NOTICE_BUZZ_URGENCY,
-            about: { kind: 'machine' },
-            raisedBy: 'daemon',
-          },
-          { requestId: `usage.budget:${text.ref}`, raiseKey: RaiseKeySchema.parse(text.ref) },
+        await itemStands(
+          async () =>
+            await uses.asks.current()?.raise(
+              {
+                kind: 'notice',
+                title: limitTitle(text.title, notice.login, notice.period),
+                ...noticeWords(text.body),
+                urgency: NOTICE_BUZZ_URGENCY,
+                about: { kind: 'machine' },
+                raisedBy: 'daemon',
+              },
+              { requestId: `usage.budget:${text.ref}`, raiseKey: RaiseKeySchema.parse(text.ref) },
+            ),
         );
         kernel.events.publish(BudgetReached, {
           ref: text.ref,
