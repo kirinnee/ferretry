@@ -99,7 +99,28 @@ describe('the list', () => {
     expect(byId.late?.client).toBeUndefined();
   });
 
-  test('carries each built-in package’s description, a security path and one with no half included', () => {
+  test('the list of fifty built-in packages with a half stays small, however much the inventory describes', () => {
+    // The inventory describes every package with its routes, sockets and events (as the compiled daemon's does); the list the
+    // app fetches on every open and every reconnect must not carry them. Each entry is 292 bytes of JSON with a client half, so
+    // fifty are about 14.6 KB; the limit is that plus a fifth. With the descriptions in the entries, this list is far over it.
+    const described = Array.from({ length: 50 }, (_, index) => ({
+      id: `plugin-${String(index).padStart(2, '0')}`,
+      version: '5.0.0',
+      core: false,
+      on: true,
+      clientHash: 'a'.repeat(64),
+      bridges: {
+        consumes: ['kernel', 'board'],
+        routes: Array.from({ length: 20 }, (_unused, route) => `GET /v1/plugin-${index}/some-route-${route}`),
+        sockets: ['GET /v1/stream'],
+        events: ['x.moved', 'x.changed'],
+      },
+    }));
+    const bytes = JSON.stringify(listEntries(described, [])).length;
+    expect(bytes).toBeLessThan(17_600);
+  });
+
+  test('lists each built-in package, a security path and one with no half included, WITHOUT its bridges', () => {
     const bridges = { consumes: ['board'], routes: ['GET /v1/x'], sockets: ['GET /v1/x/stream'], events: ['x.moved'] };
     const entries = listEntries(
       [
@@ -110,9 +131,11 @@ describe('the list', () => {
       [{ id: 'standup', version: '1.0.0', state: 'running', reason: undefined, clientHash: 'c'.repeat(64) }],
     );
     const byId = Object.fromEntries(entries.map(entry => [entry.id, entry]));
-    expect(byId.access?.bridges).toEqual(bridges);
-    expect(byId.voice?.bridges).toEqual(bridges);
+    // The inventory describes them (the kernel keeps that); the list does not send them.
+    expect(byId.access?.bridges).toBeUndefined();
+    expect(byId.voice?.bridges).toBeUndefined();
     expect(byId.board?.bridges).toBeUndefined();
+    expect(JSON.stringify(entries)).not.toContain('bridges');
     expect(byId.standup?.bridges).toBeUndefined();
     for (const entry of entries) expect(PluginListEntrySchema.parse(entry)).toEqual(entry);
   });
