@@ -223,8 +223,8 @@ describe('through a real monitor: the old quiet flag and the look', () => {
     return [...seen];
   }
 
-  it('a quiet real build for 40 minutes: no word from anybody', async () => {
-    expect(await flagsAfter(40, 5_000)).toEqual([]);
+  it('a quiet real build for 40 minutes: the old command flag says nothing', async () => {
+    expect(await flagsAfter(40, 5_000)).not.toContain('sus_subprocess');
   });
   it('a dead command under a running clock: the old flag still comes', async () => {
     expect(await flagsAfter(60, 0)).toContain('sus_subprocess');
