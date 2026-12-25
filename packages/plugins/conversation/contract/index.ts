@@ -6,6 +6,7 @@
 export * from '@ferretry/core-mailbox/contract';
 export * from './consumer.ts';
 export * from './events.ts';
+export * from './face/index.ts';
 export * from './hooks.ts';
 export * from './launch-record.ts';
 export * from './lines.ts';
