@@ -537,7 +537,7 @@ describe('renderCard', () => {
       .and.containEql('  commit  abc123')
       .and.containEql('  doc     docs/a.md');
     should(lines).containEql('Files').and.containEql('  src/a.ts').and.containEql('  src/b.ts');
-    should(lines).containEql('On the agenda').and.containEql('  ^A1, ^A2');
+    should(lines).containEql('For the owner').and.containEql('  ^A1, ^A2');
     should(lines.some(line => line.includes('waiting on you'))).be.false();
   });
 

@@ -1,0 +1,200 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
+import type { AskId, FerretQuestions, OpenQuestions } from '../../../contract/v2/index.ts';
+import { type QuestionReads, questionRoutes } from '../../../daemon/lib/routes/question-routes.ts';
+import { asksHalf } from '../../support/daemon/asks-half.ts';
+
+const halves: { close(): Promise<void> }[] = [];
+afterEach(async () => {
+  for (const half of halves.splice(0)) await half.close();
+});
+
+/** Board's questions about F12 (the plan) and F13 (a result), and the ferrets of a task. */
+const world = async (ferretsOf?: (task: string) => Promise<readonly string[]>) => {
+  const half = await asksHalf({
+    'agenda.context:board': { focusOf: async () => null, ...(ferretsOf === undefined ? {} : { ferretsOf }) },
+  } as never);
+  halves.push(half);
+  const asks = half.asksV2For('board');
+  const topic = (await asks.standingTopic?.({ key: 'shop', title: 'Shop', premise: 'The made-up shop.' })) as AskId;
+  const ask = async (title: string, task: string) =>
+    (await asks.raiseAgenda?.(
+      {
+        agenda: {
+          title,
+          topic,
+          premise: `Why ${title}.`,
+          context: '',
+          whereWeAre: 'It waits.',
+          rounds: [{ action: { type: 'got-it' }, after: 'It is put away.' }],
+          links: { tasks: [task], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      { requestId: `r-${task}`, raiseKey: `board.test:${task}` },
+    )) as AskId;
+  const two = async (title: string, tasks: string[]) =>
+    await asks.raiseAgenda?.(
+      {
+        agenda: {
+          title,
+          topic,
+          premise: `Why ${title}.`,
+          context: '',
+          whereWeAre: 'It waits.',
+          rounds: [{ action: { type: 'got-it' }, after: 'It is put away.' }],
+          links: { tasks, artifacts: [] },
+        },
+        urgency: 1,
+      },
+      { requestId: `r-${title}`, raiseKey: `board.test:${title}` },
+    );
+  const list = async (query: Record<string, string> = {}, standing?: Parameters<typeof half.call>[3]) =>
+    await half.call('GET /v1/questions', {}, undefined, standing, undefined, query);
+  const titles = async (query?: Record<string, string>) =>
+    (await list(query)).json<OpenQuestions>().questions.map(each => each.read.agenda.title);
+  return { half, asks, ask, two, list, titles };
+};
+
+describe('GET /v1/questions', () => {
+  it('gives the owner every open agenda that waits on them, whole, and none that was answered', async () => {
+    const w = await world();
+    const plan = await w.ask('the plan', 'F12');
+    await w.ask('the result', 'F13');
+    expect((await w.titles()).toSorted()).toEqual(['the plan', 'the result']);
+    const body = (await w.list()).json<OpenQuestions>();
+    expect(body.more).toBe(false);
+    expect(body.questions.every(each => each.read.etag !== '' && each.at !== '')).toBe(true);
+    await w.asks.close(plan, { reason: 'withdrawn' }, { requestId: 'c1' });
+    expect(await w.titles()).toEqual(['the result']);
+  });
+
+  it('narrows to a task, and to the tasks a ferret holds or works on', async () => {
+    const w = await world(async task => (task === 'F13' ? ['f1', 'f3'] : ['f3']));
+    await w.ask('the plan', 'F12');
+    await w.ask('the result', 'F13');
+    expect(await w.titles({ task: 'F12' })).toEqual(['the plan']);
+    expect(await w.titles({ ferret: 'f1' })).toEqual(['the result']);
+    expect((await w.titles({ ferret: 'f3' })).toSorted()).toEqual(['the plan', 'the result']);
+    expect(await w.titles({ ferret: 'f2' })).toEqual([]);
+  });
+
+  it('leaves out the small agenda of a sign-in whose own question is drawn, and keeps the one that is said nowhere else', async () => {
+    const w = await world();
+    const accounts = w.half.asksV2For('accounts');
+    const raise = async (kind: 'task' | 'notice', title: string) => {
+      const key = `accounts.test:${kind}`;
+      const id = await accounts.raise(
+        {
+          kind,
+          title,
+          why: `Why ${title}.`,
+          howToResolve: `Do this for ${title}.`,
+          urgency: 2,
+          about: { kind: 'ferret', ref: 'f1' },
+          raisedBy: 'daemon',
+        },
+        { requestId: `raise-${kind}`, raiseKey: key },
+      );
+      await accounts.oneOff?.({
+        key,
+        title,
+        premise: `Why ${title}.`,
+        context: 'It waits.',
+        after: 'It closes by itself.',
+      });
+      return id;
+    };
+    const approval = await raise('task', 'a sign-in to approve');
+    await raise('notice', 'a prompt on the phone');
+    expect(await w.titles()).toEqual(['a prompt on the phone']);
+    const [notice] = (await w.list()).json<OpenQuestions>().questions;
+    expect(notice?.howTo).toBe('Do this for a prompt on the phone.');
+    // Once the question itself is gone, what is left of it is said again rather than lost.
+    await accounts.close(approval, { reason: 'withdrawn' }, { requestId: 'close-it' });
+    expect((await w.titles()).toSorted()).toEqual(['a prompt on the phone', 'a sign-in to approve']);
+  });
+
+  it('leaves out a held change, which has its own box and takes no answer here, and only the kernel’s', async () => {
+    const w = await world();
+    for (const raiser of ['kernel', 'board']) {
+      const asks = w.half.asksV2For(raiser);
+      const topic = (await asks.standingTopic?.({ key: raiser, title: raiser, premise: 'Made up.' })) as AskId;
+      const agenda = {
+        title: `a change from ${raiser}`,
+        topic,
+        premise: 'Why it waits.',
+        context: '',
+        whereWeAre: 'It waits.',
+        rounds: [{ action: { type: 'got-it' as const }, after: 'It is put away.' }],
+        links: { tasks: [], artifacts: [] },
+      };
+      const meta = { requestId: `h-${raiser}`, raiseKey: 'config-held:0a1b2c' };
+      expect(await asks.raiseAgenda?.({ agenda, urgency: 1 }, meta)).toBeString();
+    }
+    expect(await w.titles()).toEqual(['a change from board']);
+  });
+
+  it('a machine that cannot say whose a task is still answers', async () => {
+    const w = await world(async () => {
+      throw new Error('tasks are not there');
+    });
+    await w.ask('the plan', 'F12');
+    expect(await w.titles({ ferret: 'f1' })).toEqual([]);
+    const older = await world();
+    await older.ask('the plan', 'F12');
+    expect(await older.titles({ ferret: 'f1' })).toEqual([]);
+  });
+
+  it('an item that cannot be looked up whole stays for the owner, and is left out for a ferret', async () => {
+    const reads = {
+      find: async () => ({ rows: [{ id: 'A2', at: '2026-12-25T12:00:00.000Z', raiser: 'board' }], next: null }),
+      show: async () => {
+        throw new Error('the item cannot be looked up');
+      },
+      readAgenda: async () => ({
+        ...{ id: 'A2', state: 'open' },
+        agenda: { title: 'the plan', links: { tasks: ['F12'], artifacts: [] } },
+      }),
+      ferretsOf: async () => ['f1'],
+    } as unknown as QuestionReads;
+    const count = async (standing: object, query: Readonly<Record<string, string>>) => {
+      const request = { query: new Map(Object.entries(query).map(([name, value]) => [name, [value]])) };
+      const answer = await questionRoutes(reads)['GET /v1/questions']({ request, ...standing } as never);
+      return (JSON.parse(answer.body) as OpenQuestions).questions.length;
+    };
+    expect(await count(ownerStanding(), {})).toBe(1);
+    expect(await count(ferretStanding('f1' as never), { ferret: 'f1' })).toBe(0);
+  });
+
+  it('reads more questions than it takes at once, and still gives them all, newest first', async () => {
+    const w = await world();
+    for (let at = 0; at < 14; at += 1) await w.ask(`q${String(at)}`, `F${String(100 + at)}`);
+    const titles = await w.titles();
+    expect(titles).toHaveLength(14);
+    expect([...titles].toSorted()).toEqual(Array.from({ length: 14 }, (_, at) => `q${String(at)}`).toSorted());
+  });
+
+  it('is the owner’s, and a ferret’s only for its own tasks: any other asking is told it is not there', async () => {
+    const w = await world(async task => (task === 'F12' ? ['f1'] : ['f3']));
+    await w.ask('the plan', 'F12');
+    await w.ask('the result', 'F13');
+    expect((await w.list({}, ferretStanding('f1' as never))).status).toBe(404);
+    expect((await w.list({ ferret: 'f3' }, ferretStanding('f1' as never))).status).toBe(404);
+    expect((await w.list({ task: 'F12' }, ferretStanding('f1' as never))).status).toBe(404);
+    const own = await w.list({ ferret: 'f1' }, ferretStanding('f1' as never));
+    expect(own.status).toBe(200);
+    // What a ferret reads of its own: the title and the task, and no word of the question or of what the owner answered.
+    const body = own.json<FerretQuestions>();
+    expect(body.questions.map(each => ({ title: each.title, tasks: each.tasks }))).toEqual([
+      { title: 'the plan', tasks: ['F12'] },
+    ]);
+    expect(Object.keys(body.questions[0] ?? {}).toSorted()).toEqual(['id', 'tasks', 'title']);
+    expect(JSON.stringify(body)).not.toContain('Why the plan');
+    expect(JSON.stringify(body)).not.toContain('rounds');
+    // An item on two tasks names only the one that is its own.
+    await w.two('both', ['F12', 'F13']);
+    const two = (await w.list({ ferret: 'f1' }, ferretStanding('f1' as never))).json<FerretQuestions>();
+    expect(two.questions.find(each => each.title === 'both')?.tasks).toEqual(['F12']);
+  });
+});

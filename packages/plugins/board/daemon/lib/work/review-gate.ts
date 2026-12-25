@@ -52,11 +52,11 @@ const mergeBuildsWords = (id: string): string =>
 
 /** The refusal when it is KNOWN that no review can run: the owner gets an item, the ferret raises none. */
 const noRoundsWords = (id: string, why: NoRoundsWhy): string =>
-  `nobody else has looked at &${id} yet and no review can run here: ${NO_ROUNDS_REASON[why]}. The owner gets an item to accept it without a review: raise none`;
+  `nobody else has looked at &${id} yet and no review can run here: ${NO_ROUNDS_REASON[why]}. The owner is asked by itself to accept it without a review: ask nothing about it yourself`;
 
 /** One of the four, and nobody else has looked: no word of a loop here, there is none. */
 const unseenWords = (id: string): string =>
-  `nobody else has looked at &${id} yet, so only the owner finishes it. The owner gets an item to accept it: raise none`;
+  `nobody else has looked at &${id} yet, so only the owner finishes it. The owner is asked by itself to accept it: ask nothing about it yourself`;
 const isUnseen = (standing: ReviewStanding): boolean => standing.kind === 'none' && standing.noRounds === 'unseen';
 
 /** Whether this task is one a ferret must not build alone: a make task at work that rounds build (`needsRounds`: every make task but a quick one). */
@@ -85,7 +85,7 @@ export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStandin
  * its ferret moves it. The done says that, so the job never stands still unsaid.
  */
 const needsNoReviewWords = (id: string): string =>
-  `no review can run here and it needs none: finish it with \`fy task stage ${id} built --reason "<what you checked>"\`. If the owner asked for a loop, say on your result item why none could run: "You asked for a loop. None could run: <why>."`;
+  `no review can run here and it needs none: finish it with \`fy task stage ${id} built --reason "<what you checked>"\`. If the owner asked for a loop, tell the owner why none could run: "You asked for a loop. None could run: <why>."`;
 
 /** What a done said by a ferret leaves unsaid on `task` at work (it moves nothing), or `null` when the rule does not apply. */
 export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): string | null => {

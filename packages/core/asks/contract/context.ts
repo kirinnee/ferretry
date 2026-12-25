@@ -39,10 +39,12 @@ export interface AgendaFerretsContext {
   all(): Promise<readonly string[]>;
 }
 
-/** Board's half (key `board`): a ferret's focus card. */
+/** Board's half (key `board`): a ferret's focus card, and the ferrets of a task. */
 export interface AgendaBoardContext {
   /** The card the ferret works on (`config.focusTask`); `null` for none. */
   focusOf(ferret: string): Promise<TaskRef | null>;
+  /** The ferrets of a task: the one that holds it and the one that works on it. What is asked about the task shows in their chats. */
+  ferretsOf?(task: string): Promise<readonly string[]>;
 }
 
 export interface AgendaContextSources {
@@ -94,4 +96,20 @@ export const TopicActivity = defineHook('topic.activity', {
   key: z.enum(TOPIC_ACTIVITY_KEYS),
   value: z.custom<TopicActivitySource | WatchActivitySource>(),
   takers: ['board', 'loops'],
+});
+
+/**
+ * Whether the Topics plugin is on. It takes this hook while it runs and gives nothing to look at; Asks asks at EACH call and, while no
+ * one answers, reads no topic permission: a stored `own` then counts as `ask` (a merge or a plan is asked about, never let through),
+ * and the owner's autonomy answer is not applied. The rows stay as they were; on again, they are all there.
+ */
+export interface TopicsLiveSource {
+  readonly live: true;
+}
+
+export const TopicsLive = defineHook('topics.live', {
+  mode: 'provide',
+  key: z.literal('topics'),
+  value: z.custom<TopicsLiveSource>(),
+  takers: ['topics'],
 });

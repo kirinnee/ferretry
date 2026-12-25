@@ -17,13 +17,13 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 setDefaultTimeout(180_000);
 
 const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/agenda.md');
-const WITH_TOPICS = join(import.meta.dir, '../../../core/asks/instructions/agenda-topics.md');
+const WITH_TOPICS = join(import.meta.dir, '../../../plugins/topics/instructions/agenda-topics.md');
 
 let daemon: RealDaemon;
 let scratch: string;
 
 beforeAll(async () => {
-  daemon = await bootRealDaemon([{ id: 'sm-lead', mode: 'auto' }]);
+  daemon = await bootRealDaemon([{ id: 'sm-lead', mode: 'auto' }], {}, { workOn: true });
   scratch = await mkdtemp(join(tmpdir(), 'fy-small-questions-'));
 });
 afterAll(async () => {
@@ -84,6 +84,8 @@ describe('small answers on one topic, with the real CLI and a real daemon', () =
     expect(firstId).not.toBe('');
     const shown = await fy('sm-lead', ['agenda', 'show', firstId, '--yaml']);
     expect([shown.code, shown.err], 'show the first').toEqual([0, '']);
+    // Copied from the text as it stands, the answer starts with the owner's own question as a quote, and the item takes it.
+    expect(shown.out).toContain('> how does the bus go?');
     const topic = /^topic: (A[1-9][0-9]*)/mu.exec(shown.out)?.[1] ?? '';
     expect(topic, shown.out).not.toBe('');
 
@@ -111,10 +113,7 @@ describe('small answers on one topic, with the real CLI and a real daemon', () =
     // A later answer goes into `where` of the open item, by put, with the parts that still hold named.
     const yaml = await fy('sm-lead', ['agenda', 'show', firstId, '--yaml']);
     expect([yaml.code, yaml.err], 'show for put').toEqual([0, '']);
-    const later = yaml.out.replace(
-      'Bus 12, every 20 minutes from the station.',
-      'Bus 12, every 15 minutes from the station.',
-    );
+    const later = yaml.out.replace('Bus 12, every 20 minutes.', 'Bus 12, every 15 minutes.');
     expect(later).not.toBe(yaml.out);
     const put = await fy('sm-lead', [
       'agenda',

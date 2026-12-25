@@ -8,6 +8,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
 import { useJustAsked } from '../../hooks/use-just-asked.ts';
+import { useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { agendaInPlace, opensFirst, replyToAgenda, ROUND_CHANGED } from '../../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
@@ -77,6 +78,7 @@ export function InboxPlace({
   const rows = filter === 'done' ? doneOf(closed.list.rows) : inboxRows(open.list.rows, filter);
   const counts = inboxCounts(open.list.rows);
   const daemon = runtime.connection.daemonId;
+  const topicsOff = useTopicsOff(daemon);
   // Asked only when "All done" is about to be said: a list that is read to its end and holds nothing for you.
   const clear = filter === 'needs' && rows.length === 0 && open.list.complete && !open.list.held && !open.list.failed;
   const justAsked = useJustAsked(runtime, clear);
@@ -117,7 +119,7 @@ export function InboxPlace({
               runtime.store.settle(daemon, row.id);
               try {
                 // An agenda is answered with the round its button was drawn for, never the one it is at when the tap lands.
-                await replyToAgenda(runtime.client, row.id, topics.shown.get(row.id));
+                await replyToAgenda(runtime.client, row.id, topics.shown.get(row.id), topicsOff);
                 runtime.store.confirm(daemon, row.id);
                 await runtime.store.refresh(daemon, runtime.client);
               } catch (failure) {
@@ -135,7 +137,7 @@ export function InboxPlace({
         )
         .finally(() => sending.current.delete(row.id));
     },
-    [runtime, daemon, topics, onStale],
+    [runtime, daemon, topics, topicsOff, onStale],
   );
 
   return (

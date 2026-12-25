@@ -143,7 +143,7 @@ export const BADGE_TEXT: Readonly<
     tone: 'err',
   },
   stalled: { text: 'waiting for a slot', title: 'Over capacity: it keeps its place in the queue', tone: 'pend' },
-  'needs-you': { text: 'needs you', title: 'An open ask waits for you', tone: 'accent' },
+  'needs-you': { text: 'needs you', title: 'A question waits for you', tone: 'accent' },
   deadline: { text: 'deadline', title: 'It has a deadline and fails when it passes', tone: 'warn' },
   'not-reviewed': {
     text: 'Built, not reviewed',

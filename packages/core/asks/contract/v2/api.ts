@@ -1,4 +1,4 @@
-import { definePort } from '@ferretry/kernel/contract';
+import { definePort, type RouteHandler } from '@ferretry/kernel/contract';
 import type {
   AskChild,
   AskChildQuery,
@@ -14,6 +14,7 @@ import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { Deadline } from '@ferretry/std';
 import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
 import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
+import type { RulesRead } from '../rules.ts';
 import type { AgendaRaise } from './item-page.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
@@ -27,6 +28,19 @@ import type {
   StandingTopicInput,
   TopicRead,
 } from './topics.ts';
+
+/**
+ * The five routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
+ * (they act through the one service that holds the stored rows), so they reach the plugin through the view {@link AsksApiV2.topicRoutes}.
+ */
+export const TOPIC_ROUTE_KEYS = [
+  'POST /v1/topics',
+  'GET /v1/topics',
+  'GET /v1/topics/:id',
+  'GET /v1/topics/:id/previous',
+  'PUT /v1/topics/:id',
+] as const;
+export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
@@ -128,13 +142,13 @@ export interface AsksApiV2 {
   /**
    * A one-off request's own small topic and its agenda (a code, a sign-in, a full disk), made once per `key` (a repeat answers the same
    * two ids). The agenda is found again by `find({ key: oneOffKey(key) })` and closed with `close` when the request ends.
-   * Absent on a build with no topics.
+   * While topics are off it makes the agenda alone, with no topic.
    */
   oneOff?(input: OneOffInput): Promise<OneOffRef>;
   /**
    * ONLY a fixed daemon part (Warden, the board, logins, detected prompts, held changes, health checks) raises a Request: an agenda that
    * blocks work, with its expiry and default (never an implicit yes). One per problem: a raise with the key an open Request holds JOINS it
-   * (`joined`; `covered` when a yes already given covers the late joiner). Any other caller is refused. Absent on a build with no topics.
+   * (`joined`; `covered` when a yes already given covers the late joiner). Any other caller is refused. While topics are off it has no topic.
    */
   raiseRequest?(input: RequestRaiseInput, meta: RequestMeta): Promise<RequestRaised>;
   /** A Request ends because its cause did (a reset, a signed-in-elsewhere): closed by its raiser with the reason written on it. */
@@ -149,14 +163,21 @@ export interface AsksApiV2 {
     { readonly push: true } | { readonly push: false; readonly reason: 'ended' | 'capped'; readonly again?: string }
   >;
   /**
-   * A STANDING topic (a project's owner approvals): made once per `key`, the same topic back on every later call. Absent on a build with no topics.
+   * The rules in force the owner gave this ferret (`contract/rules.ts`), whether the agenda is on or off: Ferrets hands them to a ferret that lost its
+   * context. Read-only.
    */
-  standingTopic?(input: StandingTopicInput): Promise<AskId>;
+  rulesOf?(ferret: string): Promise<RulesRead>;
+  /**
+   * A STANDING topic (a project's owner approvals): made once per `key`, the same topic back on every later call. ABSENT while topics are off
+   * (asked at each call): the caller then raises with no topic.
+   */
+  standingTopic?: ((input: StandingTopicInput) => Promise<AskId>) | undefined;
   /**
    * An AGENDA on a topic (a question for the owner with its options, linked to the tasks it is about), raised ONCE per `meta.raiseKey`:
    * a second raise under the same key answers the agenda the first made, so the same question is never asked twice. The owner's reply
    * reaches this caller's `apply` and `answers` like any ask's. `tabs` hold the long words (a whole plan) as pages of the item, and its
-   * `context` is then what the item needs from the owner. Absent on a build with no topics.
+   * `context` is then what the item needs from the owner. An agenda that names no topic has none, whether topics are on or off: a plugin's
+   * question is never refused for it.
    */
   raiseAgenda?(agenda: AgendaRaise, meta: RaiseMeta): Promise<AskId>;
   /**
@@ -177,6 +198,8 @@ export interface AsksApiV2 {
    * answered otherwise, dismissed, or a Request. `false`: nothing was written. ONLY the Board's view has this. Absent on a build with no topics.
    */
   addFact?(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
+  /** The handlers of {@link TOPIC_ROUTE_KEYS}: ONLY the Topics plugin's view has them (it mounts them under its own manifest). */
+  topicRoutes?: { readonly [K in TopicRouteKey]: RouteHandler };
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(
     topic: AskRef,
@@ -184,12 +207,9 @@ export interface AsksApiV2 {
     { autonomy: 'own' | 'ask' | undefined; pinned: readonly { id: string; text: string }[]; title: string } | undefined
   >;
   /** Applies the owner's matching board.autonomy answer once by answerId; a caller cannot assert a grant. */
-  setTopicAutonomy?(
-    topic: AskRef,
-    autonomy: 'own' | 'ask',
-    proof: { answerId: string },
-    meta: RequestMeta,
-  ): Promise<void>;
+  setTopicAutonomy?:
+    | ((topic: AskRef, autonomy: 'own' | 'ask', proof: { answerId: string }, meta: RequestMeta) => Promise<void>)
+    | undefined;
   /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */
