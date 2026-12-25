@@ -90,15 +90,15 @@ describe('the card of one held change', () => {
       severity: 'warning' as const,
       path: 'voice.yaml',
       message:
-        'Not in effect yet, so a change does nothing: how many lesson miners one run may start (maxMinersPerRun).',
-      fix: 'They change nothing today, so do not rely on them.',
+        'Not in effect yet: how many lesson miners one run may start (maxMinersPerRun). This version does not use it; a later update may, with the value that stands here.',
+      fix: 'Do not rely on it today. Write only a value that may hold later, or take it out.',
     };
     const withWarning = await mount(card(() => ({}), pending, { warnings: [warning] }).element);
     const text = withWarning.container.textContent ?? '';
     expect(text).toContain(
-      'Not in effect yet, so a change does nothing: how many lesson miners one run may start (maxMinersPerRun).',
+      'Not in effect yet: how many lesson miners one run may start (maxMinersPerRun). This version does not use it; a later update may, with the value that stands here.',
     );
-    expect(text).toContain('do not rely on them');
+    expect(text).toContain('Do not rely on it today');
     expect(withWarning.container.querySelectorAll('[data-config-issue="warning"]')).toHaveLength(1);
     await withWarning.unmount();
     const bare = await mount(card(() => ({})).element);

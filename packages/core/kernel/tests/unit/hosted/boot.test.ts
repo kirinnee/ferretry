@@ -97,7 +97,8 @@ describe('the Tail host at boot', () => {
     );
     booted.start();
     await settle();
-    expect(warned).toEqual([]);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('ended and is started again');
     const states: string[] = [];
     booted.registry.portFor('ferrets' as never).onState('tails', state => states.push(state));
     expect(states).toEqual(['restarting']);
@@ -126,9 +127,13 @@ describe('the Tail host at boot', () => {
     }
     expect(booted.lines()).toMatchObject([{ plugin: 'ferrets', state: 'fail', name: 'replies reader (fyd tails)' }]);
     expect(booted.lines()[0]?.detail).toContain('refused to start (64)');
-    expect(warned).toHaveLength(1);
-    expect(warned[0]).toContain('chats show no new replies');
-    expect(warned[0]).toContain('tried again in 5 minutes');
+    expect(warned).toHaveLength(3);
+    for (const line of warned.slice(0, 2)) {
+      expect(line).toContain('ended and is started again');
+      expect(line).toContain('refused to start (64)');
+    }
+    expect(warned[2]).toContain('chats show no new replies');
+    expect(warned[2]).toContain('tried again in 5 minutes');
     await booted.stop();
   });
 

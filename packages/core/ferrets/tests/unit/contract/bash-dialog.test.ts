@@ -264,7 +264,7 @@ describe('a character nobody sees is not sure', () => {
   test('control, C1, direction, zero width, separators and spaces that are none: raw rows, for Claude and for Codex', () => {
     for (const code of [
       0x07, 0x1b, 0x7f, 0x85, 0x9b, 0xa0, 0xad, 0x200b, 0x200d, 0x200f, 0x202e, 0x2028, 0x2029, 0x2066, 0x2069, 0x3000,
-      0x3164, 0xfeff,
+      0x3164, 0xfeff, 0x2800,
     ]) {
       const hidden = String.fromCodePoint(code);
       expect(hasHidden(`a${hidden}b`)).toBe(true);
@@ -283,6 +283,25 @@ describe('a character nobody sees is not sure', () => {
   test('in what the model wrote about the command too: it could turn the lines around it', () => {
     expect(readBashDialog(dialogB({ description: ['say \u202Eko'] })).sure).toBe(false);
     expect(readCodexCommand(['Reason: \u202Eko', '$ ls']).sure).toBe(false);
+  });
+});
+
+describe('a carriage return inside a row is not sure', () => {
+  test('one INSIDE a row of the command, the title or the hint: raw rows; one at the END of a row is only how a pane ends a line', () => {
+    expect(readBashDialog(dialog({ block: ['echo safe\rrm -rf x'] })).sure).toBe(false);
+    expect(readBashDialog(dialog({ block: ['echo safe\r\r'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [' echo safe\rrm -rf x'] })).sure).toBe(false);
+    const withTitle = dialog().map(line => (line === ' Bash command' ? ' Bash\rcommand' : line));
+    expect(readBashDialog(withTitle).sure).toBe(false);
+    const ends = dialog({ block: ['echo safe'] }).map(line => (line.startsWith('   echo') ? `${line}\r` : line));
+    expect(readBashDialog(ends)).toMatchObject({ sure: true, command: 'echo safe' });
+  });
+
+  test('the braille blank draws as an empty cell: hidden, so a command with one is raw rows (Claude and Codex)', () => {
+    expect(hasHidden('a\u2800b')).toBe(true);
+    expect(hasHidden('a\u2801b')).toBe(false);
+    expect(readBashDialog(dialog({ block: ['echo a\u2800b'] })).sure).toBe(false);
+    expect(readCodexCommand(['$ echo a\u2800b']).sure).toBe(false);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   PERMISSION_PROMPT_GONE,
   PermissionPromptGone,
   answerPermissionRequest,
+  hasNoAllowRow,
   offeredOptions,
   permissionOptionWords,
   permissionPhrase,
@@ -214,11 +215,50 @@ describe('the plain words for a permission prompt', () => {
     expect(permissionOptionWords({ number: 1, label: 'No, and switch to auto mode', kind: 'deny' }).label).toBe('Deny');
   });
 
+  test('what a request carries besides its input is drawn even when the input was not found, and the runner’s "also sent" line of a run is a note', () => {
+    expect(permissionWords('Hadi', request({ action: 'use', what: undefined, detail: 'Tool: Save the note' }))).toEqual(
+      {
+        lead: expect.any(String),
+        note: 'Tool: Save the note',
+      },
+    );
+    // The runner's line stands in the reason slot (an empty first paragraph): drawn plain, by position and not by its first words.
+    expect(
+      permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: '\n\nalso sent: a terminal (not shown)' })),
+    ).toEqual({ lead: 'Hadi wants to run', what: 'ls', reason: 'also sent: a terminal (not shown)' });
+    // A description the pane read that happens to begin with those words is still what the agent said.
+    expect(permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'also sent: a terminal' }))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      says: 'also sent: a terminal',
+    });
+    // The pane's own detail of a run is still what the agent said, and nothing else.
+    expect(permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'rig work' }))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      says: 'rig work',
+    });
+  });
+
   test('a command not known whole offers only Deny', () => {
     const unread = request({ action: 'run', what: undefined, detail: 'rm -rf x' });
     expect(offeredOptions(unread).map(option => option.kind)).toEqual(['deny']);
     expect(offeredOptions(request()).map(option => option.kind)).toEqual(['allow', 'allow-always', 'deny']);
     expect(offeredOptions(request({ action: 'run', what: 'ls' })).length).toBe(3);
+  });
+
+  test('a request the runner made deny-only (no allow row) offers one Deny, the two refusals on the wire being one answer', () => {
+    const held = request({
+      action: 'other',
+      what: 'echo a…',
+      options: [
+        { number: 1, label: 'Reject once', kind: 'deny' },
+        { number: 2, label: 'Cancel', kind: 'deny' },
+      ],
+    });
+    expect(hasNoAllowRow(held)).toBe(true);
+    expect(offeredOptions(held).map(option => option.number)).toEqual([1]);
+    expect(hasNoAllowRow(request())).toBe(false);
   });
 
   test('what the agent wrote and what the harness says stand apart from the command, never as it', () => {
@@ -241,9 +281,11 @@ describe('the plain words for a permission prompt', () => {
       reason: 'Rule x applies.',
     });
     expect(permissionWords('Hadi', run())).toEqual({ lead: 'Hadi wants to run', what: 'ls' });
+    // What a path request carries besides its path (the short fields of an edit, the length of the text not shown) is drawn apart.
     expect(permissionWords('Hadi', request({ action: 'edit', detail: 'a note' }))).toEqual({
       lead: 'Hadi wants to edit',
       what: '/etc/hostname',
+      note: 'a note',
     });
   });
 });

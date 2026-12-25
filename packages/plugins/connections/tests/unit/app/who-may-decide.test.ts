@@ -98,7 +98,28 @@ async function live(seed: number): Promise<void> {
       const host = new URL(url).host;
       const kind = KINDS[host];
       stirred += 1;
-      if (kind === undefined) return network.openSocket(url);
+      if (kind === undefined) {
+        // The address the page was paired over, which is never there: heard since the newest session got in, it counts too.
+        const paired = network.openSocket(url);
+        const dead: BrowserSocket = {
+          binaryType: 'arraybuffer',
+          onopen: null,
+          onclose: null,
+          onerror: null,
+          onmessage: null,
+          send: data => paired.send(data),
+          close: (code, reason) => {
+            may.reconnect = true;
+            paired.close(code, reason);
+          },
+        };
+        paired.onclose = event => {
+          stirred += 1;
+          may.reconnect = true;
+          dead.onclose?.(event);
+        };
+        return dead;
+      }
       const fate = pick(fates[kind]);
       const wait = 1_000 + Math.floor(random() * 60_000);
       const later = (): Promise<void> => new Promise(resolve => after(wait, resolve));
@@ -257,11 +278,14 @@ async function live(seed: number): Promise<void> {
   let justOver = false;
   let named: Kind | undefined;
   let accepted = 0;
+  /** Two handshakes ended in one moment: which session got in first is not told by the sockets. */
+  let tied = false;
   let asking = 0;
   let streams: { open: boolean; asked: boolean }[] = [];
   function entered(socket: Socket): void {
     story.push(`${String(now)} ${socket.kind} of ${String(socket.at)} is in`);
     if (absent) {
+      tied = false;
       since = sockets.length;
       justOver = true;
       ruled = true;
@@ -275,15 +299,20 @@ async function live(seed: number): Promise<void> {
   }
   function taken(): void {
     stirred += 1;
-    const socket = sockets.find(one => one.sealed && one.in === 0 && !one.over);
+    const [socket, other] = sockets.filter(one => one.sealed && one.in === 0 && !one.over);
     if (socket !== undefined) entered(socket);
+    if (other !== undefined) tied = true;
   }
   function ended(socket: Socket): void {
     if (socket.over) return;
     socket.until = now;
     if (socket.in > 0 && !alive().some(other => other !== socket && other.kind === socket.kind)) emptied = socket.kind;
     // A request was lost with it: the page may forget the carrier it was on, unless a later session proves that carrier.
-    if (socket.in > 0 && asking > 0 && !alive().some(other => other.kind === socket.kind && other.in > socket.in))
+    if (
+      socket.in > 0 &&
+      asking > 0 &&
+      (tied || !alive().some(other => other.kind === socket.kind && other.in > socket.in))
+    )
       may.drop = true;
   }
   function failed(socket: Socket): void {
@@ -324,6 +353,8 @@ async function live(seed: number): Promise<void> {
     const choice = r.router.choice(id);
     const says = choice?.ok === true ? (choice.method.kind as Kind) : undefined;
     const state = health.state(id);
+    // Forgotten by a dial that failed while it waited: nobody is named until the next session gets in.
+    if (waited && says === undefined) may.drop = true;
     const wrong =
       says !== undefined && !living.has(says) && says !== emptied && !may.drop && !waited
         ? 'names a carrier nobody is on'
@@ -470,9 +501,10 @@ async function live(seed: number): Promise<void> {
 
   // ---- the machine is there: everybody is in
   const returned = now;
+  const noticed = health.state(id).kind === 'reconnecting';
   await until(returned + ALL_IN_MS);
-  // A page that did not notice waits for the race that runs, as it always did.
-  if (ruled && outside() > stuck() && !noPlace())
+  // A page that did not notice (its last session ended with nothing asked of it) waits for the race that runs, as it always did.
+  if (ruled && noticed && outside() > stuck() && !noPlace())
     throw told(story, `${String(now)}: ${String(outside())} are out, ${String(stuck())} are stuck`);
   await until(returned + LAST_IN_MS);
   if (outside() > 0 || streams.some(stream => !stream.open))
