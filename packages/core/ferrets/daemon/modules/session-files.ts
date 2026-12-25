@@ -46,6 +46,7 @@ import type { SessionSpawnRequest } from '../lib/session/provenance/types.ts';
 import { SessionConfigSchema, SessionStateSchema } from '../lib/protocol/session.ts';
 import { currentLaunchFast } from '../lib/session/launch/index.ts';
 import { launchFacts } from '../lib/ferrets/launch-facts.ts';
+import { clearedByClock } from '../lib/session/signal/wait-clearing.ts';
 import { markedHealth } from '../lib/ferrets/health-mark.ts';
 import { endedDocument, restoredDocument } from '../lib/ferrets/login-ended.ts';
 import { MEDIA_FOLDER, QUESTION_ASKED_FILE } from '../lib/ferrets/session-stores/pane-files.ts';
@@ -448,7 +449,10 @@ export class SessionFiles {
       for (let index = at - 1; index >= 0; index -= 1) {
         const type = records[index]?.type;
         if (type === 'session.waiting') return true;
-        if (type === 'session.waiting_cleared' || (type !== undefined && AFTER_AN_EXIT.has(type))) return false;
+        // The clock ended it (the monitor's expiry): its wake may never have reached the ferret, so the wait is still owed. Anybody
+        // else's clearing, a return and a stop close it; a line from before the mark existed counts as closed, as it always did.
+        if (type === 'session.waiting_cleared') return clearedByClock(records[index]?.data);
+        if (type !== undefined && AFTER_AN_EXIT.has(type)) return false;
       }
       if (fromStart) return false;
     }

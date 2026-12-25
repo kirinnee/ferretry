@@ -1,5 +1,6 @@
 import type { ClockPort, SerialExecutor } from '../../ports.ts';
 import type { SessionId } from '../../session-id.ts';
+import { clearingMark } from './wait-clearing.ts';
 import { composeWait, composeWork, creditedSeconds, parseDeadline, parseWorkingFor, waitDetail } from './policy.ts';
 import {
   PROTECTED_SIGNAL_STATUSES,
@@ -127,7 +128,7 @@ export class SessionSignalService {
       if (target === undefined || waiting === undefined) return undefined;
       const deadline = deadlineMs(waiting);
       if (deadline !== undefined && nowMs < deadline) return undefined;
-      await this.clearWait(target, waiting, reason);
+      await this.clearWait(target, waiting, reason, true);
       return waiting;
     });
   }
@@ -299,7 +300,12 @@ export class SessionSignalService {
    * The status is only restored to `running` when the session is not in a protected one: a park that
    * outlived its session must not resurrect a stopped or failed record just because the wait ended.
    */
-  private async clearWait(target: SignalTarget, waiting: DeclaredWait, reason: string): Promise<SignalTarget> {
+  private async clearWait(
+    target: SignalTarget,
+    waiting: DeclaredWait,
+    reason: string,
+    byClock = false,
+  ): Promise<SignalTarget> {
     const nowIso = this.ports.clock.now();
     const credited = creditedSeconds(target, waiting, Date.parse(nowIso));
     return await this.ports.repository.transition(target.id, {
@@ -309,7 +315,12 @@ export class SessionSignalService {
       waiting: 'clear',
       waitingCreditSeconds: credited,
       reanchorActivity: true,
-      data: { reason, parkedSeconds: credited - (target.waitingCreditSeconds ?? 0), waitingCreditSeconds: credited },
+      data: {
+        reason,
+        parkedSeconds: credited - (target.waitingCreditSeconds ?? 0),
+        waitingCreditSeconds: credited,
+        ...clearingMark(byClock),
+      },
     });
   }
 
