@@ -180,6 +180,8 @@ function subject(
     ) => Promise<'raised'> | 'raised' | { readonly refused: string };
     readonly readLedger?: () => unknown;
     readonly facts?: () => Promise<typeof fleetFacts>;
+    /** The call that asks Logins for a fresh number of these logins. Left out: the port is absent. */
+    readonly refresh?: (loginIds: readonly string[]) => Promise<void> | void;
     readonly launchOf?: () => Promise<{ readonly model: string; readonly effort?: string } | undefined>;
     readonly ledger?: unknown;
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
@@ -229,6 +231,13 @@ function subject(
     },
     ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => fleetFacts),
+    ...(options.refresh === undefined
+      ? {}
+      : {
+          refreshNumbers: async (loginIds: readonly string[]) => {
+            await options.refresh?.(loginIds);
+          },
+        }),
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
@@ -3734,5 +3743,114 @@ describe('a ferret Ferrets will not move to another account (unresumable: nothin
     // Said once to the lead, with the refusal's own words.
     should(rig.recorded.leads).have.length(1);
     should(JSON.stringify(rig.recorded.leads[0]?.cause)).containEql('subagent');
+  });
+});
+
+describe('the ferrets that wait behind one question, and the placed counts a look hands on', () => {
+  const IDS = Array.from({ length: 12 }, (_, index) => `f${String(index + 1)}`);
+
+  it('should tell each waiting ferret’s lead ONE line per limit, and ask the owner once', async () => {
+    const holder: { rig?: ReturnType<typeof subject> } = {};
+    const rig = subject({
+      approvals: sessionId => {
+        const row = holder.rig?.recorded.proposed.find(proposal => proposal.sessionId === sessionId);
+        const at = holder.rig?.ledger().sessions[sessionId]?.proposed?.at ?? new Date(NOW).toISOString();
+        return row === undefined
+          ? { open: 0, rejected: false }
+          : {
+              open: 1,
+              rejected: false,
+              approval: { askId: `A-${sessionId}`, at, from: row.from, trigger: row.trigger },
+            };
+      },
+    });
+    holder.rig = rig;
+    for (const id of IDS) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    const fleet = IDS.map(id => limited(id, 'rate_limited', 'claude-a-wrapper'));
+    await rig.sweep(NOW, config(), fleet);
+    should(rig.recorded.proposed).have.length(1);
+    const keys = () => new Set(rig.recorded.leads.map(lead => lead.causeKey).filter(key => key.includes(':waits:')));
+    should(keys().size).equal(11);
+    for (const lead of rig.recorded.leads.filter(each => each.causeKey.includes(':waits:')))
+      should(JSON.stringify(lead.cause)).containEql('has a question about');
+    await rig.sweep(NOW + MINUTE, config(), fleet);
+    await rig.sweep(NOW + 2 * MINUTE, config(), fleet);
+    should(rig.recorded.proposed).have.length(1);
+    // Later looks hand the lead the SAME eleven keys: its own dedupe makes them one line each, never twice.
+    should(keys().size).equal(11);
+  });
+
+  it('should keep the ferrets sent to a login in mind for ten minutes, so the next look does not pile onto the same one', async () => {
+    const holder: { rig?: ReturnType<typeof subject> } = {};
+    const marked = (id: string) => credential(`${id}-login`, { allowAutoMove: true });
+    const full = (id: string) =>
+      credential(`${id}-login`, { allowAutoMove: true, usage: { fiveHour: { usedPercent: 20 }, weekly: {} } });
+    const rig = subject({
+      facts: async () =>
+        facts({
+          runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+          credentials: [marked('claude-a'), full('claude-b'), full('claude-c')],
+          tools: [tool('claude', true)],
+        }),
+    });
+    holder.rig = rig;
+    for (const id of IDS) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    const atLimit = () =>
+      IDS.filter(id => rig.recorded.agents.get(id) === 'claude-a-wrapper').map(id =>
+        limited(id, 'rate_limited', 'claude-a-wrapper'),
+      );
+    const onLogin = (wrapper: string) => IDS.filter(id => rig.recorded.agents.get(id) === wrapper).length;
+    // Two looks a minute apart, and the logins' own numbers do not move yet: six ferrets are split evenly, not four and two.
+    await rig.sweep(NOW, config({ maxMovesPerHour: 1 }), atLimit());
+    await rig.sweep(NOW + MINUTE, config({ maxMovesPerHour: 1 }), atLimit());
+    should(onLogin('claude-b-wrapper')).equal(3);
+    should(onLogin('claude-c-wrapper')).equal(3);
+  });
+});
+
+describe('the fresh number a move to a marked login is judged on', () => {
+  const marked = (name: string, at: Date, host = false) =>
+    credential(`${name}-login`, {
+      allowAutoMove: true,
+      ...(host ? { store: 'host' } : {}),
+      usage: { at: at.toISOString(), fiveHour: { usedPercent: 10 }, weekly: {} },
+    });
+  const world = (at: Date) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [marked('claude-a', new Date(NOW - 5_000)), marked('claude-b', at), marked('claude-c', at, true)],
+      tools: [tool('claude', true)],
+      now: new Date(NOW).toISOString(),
+    });
+
+  it("should ask Logins ONCE per look for the old number of a marked, own-store login, never the terminal's own, then move on the fresh one", async () => {
+    let fresh = false;
+    const asked: (readonly string[])[] = [];
+    const rig = subject({
+      facts: async () => world(fresh ? new Date(NOW - 5_000) : new Date(NOW - 5 * MINUTE)),
+      refresh: ids => {
+        asked.push(ids);
+        fresh = true;
+      },
+    });
+    for (const id of ['f1', 'f2', 'f3']) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    await rig.sweep(NOW, config(), [
+      limited('f1', 'rate_limited', 'claude-a-wrapper'),
+      limited('f2', 'rate_limited', 'claude-a-wrapper'),
+      limited('f3', 'rate_limited', 'claude-a-wrapper'),
+    ]);
+    should(asked).have.length(1);
+    should(asked[0]).containEql('claude-b-login');
+    should(asked[0]).not.containEql('claude-c-login');
+    should(rig.recorded.moves.length).be.above(0);
+    should(rig.recorded.journal).containEql('fleet.warden_move_number_read');
+  });
+
+  it('should ask nothing when every number is already fresh', async () => {
+    const asked: (readonly string[])[] = [];
+    const rig = subject({ facts: async () => world(new Date(NOW - 5_000)), refresh: ids => void asked.push(ids) });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    await rig.sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(asked).deepEqual([]);
   });
 });
