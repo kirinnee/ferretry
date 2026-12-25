@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_ROUTING_PROMPT_CHARS, type PackModelOption } from '../../../contract/index.ts';
-import { autoSentence, chooseModel, unreadSentence } from '../../../daemon/lib/choose.ts';
+import { autoSentence, checkModel, chooseModel, unreadSentence } from '../../../daemon/lib/choose.ts';
 
 /** `start.choose`: which runtime, model and effort `fy new --auto` starts on. Invented names only. */
 const option = (model: string, extra: Partial<PackModelOption> = {}): PackModelOption => ({
@@ -158,5 +158,94 @@ describe('which model --auto starts on', () => {
       const available = [option('a', { named: 1 }), option('b', { named: 2 })];
       expect(autoSentence(available, { by: 'owner', model: 'b' }, none).sentence).toBe('Auto will use B.');
     });
+  });
+});
+
+/** The model check of a ferret's start: the recommendation is advice; a reason goes past it, a "never" does not. */
+describe('the model check of a ferret’s start', () => {
+  const rows = [
+    option('a', { named: 1, command: 'fy new --runtime a-rt --model a' }),
+    option('b', { named: 2, command: 'fy new --runtime b-rt --model b' }),
+    option('c', {
+      named: 3,
+      ready: false,
+      refusal: { code: 'no-quota', message: 'its login is out of quota' } as never,
+    }),
+    option('z', { command: 'fy new --runtime z-rt --model z' }),
+    option('astra', { forbidden: true }),
+  ];
+  const check = (input: Parameters<typeof checkModel>[1]) => checkModel(rows, input, 'fy');
+
+  test('a model the rule names and that is ready fits, by id or label and in any case; --auto-ready ones all fit, not only the first', () => {
+    expect(check({ by: 'ferret', model: 'a' })).toEqual({ ok: true });
+    expect(check({ by: 'ferret', model: 'B' })).toEqual({ ok: true });
+    expect(check({ by: 'ferret', model: 'b', runtime: 'b-rt' })).toEqual({ ok: true });
+  });
+
+  test('a start that names no model is answered with the recommended command, ready to run, and how to go past it', () => {
+    const verdict = check({ by: 'ferret' });
+    expect(verdict.ok).toBe(false);
+    if (verdict.ok) return;
+    expect(verdict.sentence).toContain('names no model');
+    expect(verdict.sentence).toContain('fy new --runtime a-rt --model a');
+    expect(verdict.sentence).toContain('--bypass "<reason>"');
+  });
+
+  test('a model the rule does not name says so, and WHY the other one is recommended', () => {
+    const verdict = check({ by: 'ferret', model: 'z' });
+    expect(verdict.ok).toBe(false);
+    if (verdict.ok) return;
+    expect(verdict.sentence).toContain('Z is not a model the routing rule recommends');
+    expect(verdict.sentence).toContain('Recommended: A');
+    expect(verdict.sentence).toContain('the rule as it stands');
+  });
+
+  test('a model the rule names but whose login is empty says that is the reason', () => {
+    const verdict = check({ by: 'ferret', model: 'c' });
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.sentence).toContain('its login is out of quota');
+  });
+
+  test('with a reason it goes on at once and the reason is kept as typed (trimmed): asked, recommended and why', () => {
+    expect(check({ by: 'ferret', model: 'z', bypass: '  the small ones cannot read images  ' })).toEqual({
+      ok: true,
+      bypassed: { asked: 'Z', recommended: 'A', reason: 'the small ones cannot read images' },
+    });
+    expect(check({ by: 'ferret', bypass: 'I need none of them' })).toEqual({
+      ok: true,
+      bypassed: { recommended: 'A', reason: 'I need none of them' },
+    });
+  });
+
+  test('an empty reason, or spaces, is asked again and says so', () => {
+    for (const bypass of ['', '   ']) {
+      const verdict = check({ by: 'ferret', model: 'z', bypass });
+      expect(verdict.ok).toBe(false);
+      if (!verdict.ok) expect(verdict.sentence).toContain('needs a reason in words');
+    }
+  });
+
+  test('a model the rule forbids is NOT opened by a reason: the answer names what is allowed', () => {
+    const verdict = check({ by: 'ferret', model: 'astra', bypass: 'I really want it' });
+    expect(verdict.ok).toBe(false);
+    if (verdict.ok) return;
+    expect(verdict.sentence).toContain('--bypass does not open that');
+    expect(verdict.sentence).toContain('Allowed now: A, B');
+  });
+
+  test('when nothing the rule names is ready the answer says so and a reason is the way on', () => {
+    const none = [option('a', { named: 1, ready: false }), option('z')];
+    const stopped = checkModel(none, { by: 'ferret', model: 'z' }, 'fy');
+    expect(stopped.ok).toBe(false);
+    if (!stopped.ok) expect(stopped.sentence).toContain('no model the rule names is ready now');
+    expect(checkModel(none, { by: 'ferret', model: 'z', bypass: 'only this one has the tool' }, 'fy')).toEqual({
+      ok: true,
+      bypassed: { asked: 'Z', reason: 'only this one has the tool' },
+    });
+  });
+
+  test('a rule that names no model checks nothing', () => {
+    expect(checkModel([option('a'), option('z')], { by: 'ferret', model: 'z' }, 'fy')).toEqual({ ok: true });
+    expect(checkModel([option('a'), option('z')], { by: 'ferret' }, 'fy')).toEqual({ ok: true });
   });
 });

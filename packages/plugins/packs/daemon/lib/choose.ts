@@ -8,7 +8,7 @@
  * Pure: the rows `recommend` lists, and who runs on which login, in; one answer out. The order itself is written once,
  * in `recommend.ts`.
  */
-import type { StartChoice, StartChooseInput } from '@ferretry/core-ferrets/contract';
+import type { StartCheckInput, StartChoice, StartChooseInput, StartVerdict } from '@ferretry/core-ferrets/contract';
 import type { PackModelOption, PromptBans } from '../../contract/index.ts';
 import { MAX_ROUTING_PROMPT_CHARS } from '../../contract/index.ts';
 import { automaticOrder } from './recommend.ts';
@@ -105,6 +105,78 @@ export function autoSentence(
   return {
     ready: true,
     sentence: `Auto will use ${order.map(option => option.modelLabel).join(', then ')}.${never}${yes}${lost}${cut}`,
+  };
+}
+
+/** The offers a start that named a model (and maybe a runtime or harness) means: every row of that model. */
+function namedBy(available: readonly PackModelOption[], input: StartCheckInput): readonly PackModelOption[] {
+  if (input.model === undefined) return [];
+  return available.filter(
+    option =>
+      (same(option.model, input.model ?? '') || same(option.modelLabel, input.model ?? '')) &&
+      (input.harness === undefined || same(option.harness, input.harness)) &&
+      (input.runtime === undefined || same(option.runtime, input.runtime)),
+  );
+}
+
+/** The start command to run, as the rows give it. */
+const commandOf = (option: PackModelOption): string => option.command ?? '';
+
+/**
+ * THE MODEL CHECK of a ferret's start (`start.choose` → `check`): the recommendation is ADVICE. What fits is what `--auto` may take (the
+ * ready models the rule names and does not hold back, `automaticOrder`), nothing narrower. A start that names no model, or a model that
+ * does not fit, stops with the recommended command and the one line why; with `--bypass "<reason>"` it goes on at once and the reason is
+ * kept. A blank reason is asked again. A model the rule says never to use (or only with the owner's yes) is NOT opened by a reason.
+ * A rule that names no model, or Pack mode off, checks nothing. Pure: the rows in, one verdict out.
+ */
+export function checkModel(available: readonly PackModelOption[], input: StartCheckInput, bin: string): StartVerdict {
+  // The rule names no model (and holds none back): there is nothing to check against.
+  if (!available.some(option => option.named !== undefined || option.forbidden === true)) return { ok: true };
+  const { order } = readAuto(available);
+  const asked = namedBy(available, input);
+  const fits = asked.some(option => order.some(fit => fit.model === option.model && fit.runtime === option.runtime));
+  if (fits) return { ok: true };
+  const reason = input.bypass?.trim();
+  const best = order[0];
+  const askedLabel = asked[0]?.modelLabel ?? input.model;
+  const allowed = order.map(option => option.modelLabel).join(', ');
+  // "Never" is the owner's: a reason does not open it. The answer names what is allowed.
+  const held = asked.find(option => option.forbidden === true);
+  if (held !== undefined)
+    return {
+      ok: false,
+      sentence: `${held.modelLabel} is a model the routing rule says not to use (never, or only with the owner's yes), and --bypass does not open that. ${
+        best === undefined
+          ? 'No model the rule names is ready now.'
+          : `Allowed now: ${allowed}. Run: ${commandOf(best)}`
+      }`,
+    };
+  const why =
+    asked.length === 0 || asked.every(option => option.named === undefined)
+      ? 'the rule as it stands names it differently'
+      : `${askedLabel} is not ready now: ${asked.find(option => option.refusal !== undefined)?.refusal?.message ?? 'that login is empty'}`;
+  if (reason !== undefined && reason !== '')
+    return {
+      ok: true,
+      bypassed: {
+        ...(askedLabel === undefined ? {} : { asked: askedLabel }),
+        ...(best === undefined ? {} : { recommended: best.modelLabel }),
+        reason,
+      },
+    };
+  const blank = input.bypass === undefined ? '' : ' --bypass needs a reason in words; a blank one is asked again.';
+  const what =
+    input.model === undefined
+      ? 'This start names no model'
+      : `${askedLabel} is not a model the routing rule recommends`;
+  if (best === undefined)
+    return {
+      ok: false,
+      sentence: `${what}, and no model the rule names is ready now (${bin} recommend lists every model). If you have a good reason, run it again with --bypass "<reason>".${blank}`,
+    };
+  return {
+    ok: false,
+    sentence: `${what}, so nothing was started. Recommended: ${best.modelLabel} (${why}). Run: ${commandOf(best)} If you have a good reason, run it again with --bypass "<reason>".${blank}`,
   };
 }
 

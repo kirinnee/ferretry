@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "options": { "model": "claude-sonnet-5-5", "effort": "high" },
+  "title": "Fix the login page",
+  "titleSource": "auto"
+}

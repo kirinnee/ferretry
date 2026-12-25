@@ -68,7 +68,7 @@ create:spend-decisions.jsonl	jsonl	1	0	0c0beae67e55cb947b0de77e1976315b2e4206a5e
 feed:feed/held.json	json	1	0	7d0cd0c767e5bdbc39abed738a287b2303d325c31e2c234995b42c7d521a328c	initial
 ferrets:*/causes.jsonl	jsonl	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/config.json	json	1	0	7da3ee9d65cae8abd514e880f6f2992d70b22446c7c73915a81f42d0b8e0ff92	initial
-ferrets:*/details.json	json	1	0	408c0c5fdfee2378cecccb3e1e26a7562f41a3e70bc4ea119efba0b65001487e	initial
+ferrets:*/details.json	json	2	0	36f7957d0fb4aa60447a9628cfced61d936a49f7a7153de551108ad994263877	step 1→2
 ferrets:*/ferret.json	json	1	0	7673a52c85a357d238fb8215037c72df45c41f43a4e0b2e1199d334f907e9a85	initial
 ferrets:*/history.jsonl	jsonl	1	0	f35642e251f44a93d57ed82c64e6ff84f65f7eac10dc81cb6491f762d95d70f8	initial
 ferrets:*/launch-basis.json	json	1	0	716f327034f51bbb6e480ffd2e429d2634ce2399eb1de6f1a06d84795299163a	initial
@@ -77,7 +77,7 @@ ferrets:*/launch-record.json	json	1	0	d0f1e11061bfab4cc923de1f7b23ef81c78f25bdd1
 ferrets:*/launch-references.json	json	1	0	e1685309752b1099b4ef7360133bb9ffb7d3c2faf816df3b53020c09509bf0d6	initial
 ferrets:*/owner-stop.json	json	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/pins.json	json	1	0	6f86fe1f2f41c6f6f1fc2dd752e43e343cba79e020506ae5ff75424b3738f6bd	initial
-ferrets:*/start-queue.json	json	1	0	251c9062e1a1f1741709052c8da01dcfb03fb688f31cd23aff88d4bc28b6de1d	initial
+ferrets:*/start-queue.json	json	2	0	2dee34610ce8d929ea0fdcc66be6ee47cfde04da8f8e2a523cb7e9e4cf03f950	step 1→2
 ferrets:*/state.json	json	1	0	5de4c255a0ddd2a9ac015bb506e577a3a485cb420eeca1f62e018a40b297039c	initial
 ferrets:*/waiting.json	json	1	0	db7e5fb6264c889521a94fd7fa2a7b54f8cebc2c663c1ce0da6b7202d6993c88	initial
 ferrets:agent-pins.json	json	1	0	59e3fd5f17bd31119f379345c981c1c88a900812510200ee3f98bd03b6315ca8	initial

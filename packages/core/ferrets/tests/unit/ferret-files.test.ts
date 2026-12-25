@@ -37,8 +37,9 @@ const FILES = [
 const keysOf = (schema: { readonly shape: Record<string, unknown> }): string[] => Object.keys(schema.shape).sort();
 
 describe('the per-ferret file definitions', () => {
-  test.each(FILES)('%s is format 1 and a json file', (_name, file) => {
-    expect(file.format).toBe(1);
+  test.each(FILES)('%s is the format it is meant to be and a json file', (name, file) => {
+    // details is at 2 (the model check's note); the step is in state-upgrade.test.ts.
+    expect(file.format).toBe(name === 'details' ? 2 : 1);
     expect(file.store).toBe('json');
   });
 
@@ -51,7 +52,7 @@ describe('the per-ferret file definitions', () => {
       const name = def.path.includes('*') ? 'f1' : undefined;
       folder.plant(def, JSON.stringify({ pins: [] }), name);
       expect((await port.read(def, name)).ok).toBe(false);
-      folder.plant(def, JSON.stringify({ format: 2, pins: [] }), name);
+      folder.plant(def, JSON.stringify({ format: def.format + 1, pins: [] }), name);
       expect((await port.read(def, name)).ok).toBe(false);
     },
   );
@@ -189,7 +190,7 @@ describe('the per-ferret file definitions', () => {
   test('FINAL KEY LIST pins.json, agent-pins.json and details.json', () => {
     expect(keysOf(FerretPinsDocumentSchema)).toEqual(['pins']);
     expect(keysOf(AgentPinsDocumentSchema)).toEqual(['pins']);
-    expect(keysOf(FerretDetailsSchema)).toEqual(['notice', 'options', 'title', 'titleSource']);
+    expect(keysOf(FerretDetailsSchema)).toEqual(['modelCheck', 'notice', 'options', 'title', 'titleSource']);
   });
 });
 

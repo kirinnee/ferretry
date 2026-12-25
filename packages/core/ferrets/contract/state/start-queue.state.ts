@@ -4,6 +4,7 @@ import { InstantSchema } from '@ferretry/std';
 import { FerretIdSchema, FerretRoleSchema, PackIdSchema } from '../ids.ts';
 import { LaunchOriginSchema } from '../launch-origin.ts';
 import { StartOptionsSchema } from '../port.ts';
+import { upgradeStartQueueToFormat2 } from './start-queue.upgrade.ts';
 
 /** What a queued start waits for, in the words the machine's own hold gives (`MachineHold.reason`), never a number someone typed. */
 export const QUEUE_WAITING_FOR = ['memory', 'disk', 'load', 'daemon', 'delay'] as const;
@@ -52,7 +53,9 @@ export const FerretStartQueueFile = defineState({
   name: 'start-queue',
   path: '*/start-queue.json',
   store: 'json',
-  format: 1,
+  // 2: the start options gained `bypass` and `modelCheck` (a queued start keeps what the model check decided). Old files lack both: an identity step.
+  format: 2,
+  upgrade: { from: 1, run: upgradeStartQueueToFormat2 },
   schema: QueuedStartSchema,
   mode: 0o600,
   // One request: the brief, the start options and at most the opening attachments (the attachment owner bounds those).
