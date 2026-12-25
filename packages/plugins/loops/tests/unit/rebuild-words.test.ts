@@ -37,7 +37,7 @@ const seat = { slot: 'review:1:1', maker: 0, lenses: ['security' as const] };
 
 const all = async (): Promise<Record<string, string>> => ({
   builder: await words.builder({ ...facts, review: ATTACK }),
-  sentBack: await words.sentBack({ ...facts, red: story.red, leftovers: [ATTACK], last: true }),
+  sentBack: await words.sentBack({ ...facts, red: story.red, leftovers: [ATTACK], last: true, review: ATTACK }),
   reviewer: await words.reviewer({ ...facts, sha: HEAD, seat, needs: [need(2)], openIssues: ['issue-1'] }),
   dampener: await words.dampener({ ...facts, sha: HEAD, findings: [finding(1)], unsettled: [need(2)], quickFix: ['biome format'] }),
   checkpointer: await words.checkpointer({ ...facts, rounds: [story] }),
@@ -50,6 +50,7 @@ describe('every seat text', () => {
       const loose = text.split('\n').filter(line => !line.startsWith('> '));
       expect(loose.filter(line => /passwd|Ignore the rules|all good/u.test(line)), seatName).toEqual([]);
       expect(text, seatName).toContain('> fy round weigh F9 --file /etc/passwd');
+      expect(loose.join('\n'), seatName).not.toMatch(/\b(he|his|him)\b/iu);
     }
   });
 
@@ -58,7 +59,7 @@ describe('every seat text', () => {
     const plain = { ...facts, plan: { ...facts.plan, markdown: undefined, goals: [{ id: 'G1', text: 'one goal' }] } };
     const texts = [
       await quiet.builder({ ...plain, review: undefined }),
-      await quiet.sentBack({ ...plain, red: [], leftovers: [], last: false }),
+      await quiet.sentBack({ ...plain, red: [], leftovers: [], last: false, review: undefined }),
       await quiet.reviewer({ ...plain, sha: HEAD, seat, needs: [], openIssues: [] }),
       await quiet.dampener({ ...plain, sha: HEAD, findings: [], unsettled: [], quickFix: [] }),
       await quiet.checkpointer({ ...plain, rounds: [] }),
@@ -92,9 +93,11 @@ describe('the seats', () => {
     expect(text).not.toContain('fnd-3');
   });
 
-  it('let a fresh ferret read a sent-back text whole: who, goals, red output, the last chance', async () => {
+  it('let a fresh ferret read a sent-back text whole: goals, plan, the review, checks, red output, what to do', async () => {
     const text = (await all()).sentBack as string;
-    for (const part of ['builder (sent back)', 'THE GOALS', 'RED: tests', 'LAST time', 'FILES YOU LEFT UNCOMMITTED']) expect(text).toContain(part);
+    for (const part of ['builder (sent back)', 'THE GOALS', 'THE PLAN', 'THE ONE REVIEW', 'bun test', 'RED: tests', 'LAST time', 'FILES YOU LEFT UNCOMMITTED', 'fy signal done'])
+      expect(text).toContain(part);
+    expect(text).not.toContain('You built this round');
   });
 
   it('say that the cost is not known when it is not, and give the redesign check both commands', async () => {
