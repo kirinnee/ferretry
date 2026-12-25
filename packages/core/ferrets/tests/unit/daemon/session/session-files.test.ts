@@ -1118,6 +1118,39 @@ describe('the last state a ferret reported before it ended (the journal event se
     expect(await exitedWith([exited('awaiting_user'), resumed, ...filler(3)])).toBe(NOTHING);
   });
 
+  /** Whether a declared wait stood open at the last exit, with the journal written as the program writes it. */
+  const waitedWith = async (events: readonly Written[]) => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    for (const event of events)
+      if (event.viaIndex === true) await storage.append(FERRET, event.type, event.data);
+      else await storage.appendHistory(FERRET, event.type, event.data);
+    return await subject.port.waitingAtEnd?.(ferretId(FERRET));
+  };
+  const waiting: Written = { type: 'session.waiting', data: { reason: 'a long test run' } };
+  const cleared: Written = { type: 'session.waiting_cleared', data: {} };
+
+  test('a declared wait with no clearing before the last exit is open at the end', async () => {
+    expect(await waitedWith([waiting, exited('awaiting_user')])).toBe(true);
+    expect(await waitedWith([waiting, ...filler(300), exited('awaiting_user')])).toBe(true);
+  });
+
+  test('a wait that was cleared, or none at all, is not open at the end', async () => {
+    expect(await waitedWith([waiting, cleared, exited('awaiting_user')])).toBe(false);
+    expect(await waitedWith([exited('awaiting_user')])).toBe(false);
+  });
+
+  test('a wait from before the ferret was brought back and ended again without a new wait is not open', async () => {
+    expect(await waitedWith([waiting, exited('awaiting_user'), resumed, exited('awaiting_user')])).toBe(false);
+    expect(await waitedWith([waiting, { type: 'session.stopped', data: {} }, resumed, exited('awaiting_user')])).toBe(false);
+  });
+
+  test('says nothing when there is no exit, or a line after it shows the exit is an older death\'s', async () => {
+    expect(await waitedWith([waiting])).toBe(NOTHING);
+    expect(await waitedWith([waiting, exited('awaiting_user'), resumed])).toBe(NOTHING);
+  });
+
   /** The time of the latest resume line, written as the program writes it (appendHistory, behind the index). */
   const resumedWith = async (events: readonly Written[]) => {
     const kernel = await wired();
