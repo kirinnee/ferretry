@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { type BoardCountsResponse, boardErr, boardOk, type FindPage } from '../../../contract/index.ts';
+import { type BoardCountsResponse, type BoardProject, boardErr, boardOk, type FindPage } from '../../../contract/index.ts';
 import { NO_BOARD_FILTERS, toServerQuery, unitKey } from '../../../app/lib/board-model.ts';
 import { laneKeyOf } from '../../../app/lib/board-model.ts';
 import { BOARD_DERIVE_MS, DaemonBoardStore } from '../../../app/lib/board-store.ts';
@@ -248,6 +248,19 @@ describe('DaemonBoardStore reads', () => {
     expect(slice?.status).toBe('ready');
     expect(slice?.heldAt).toBeNull();
     expect([...(slice?.projects ?? [])]).not.toContain('gone-project');
+  });
+
+  it('names the projects from what the device kept until the machine says its list', async () => {
+    const answered = deferred<readonly BoardProject[]>();
+    const kept = { id: PROJECT, name: 'atlas' } as const;
+    const port = fakePort({ projects: async () => await answered.promise, peekProjectNames: async () => [kept] });
+    const { store } = open(port);
+    store.watchProjects(laptop);
+    await flush();
+    expect(store.projectsState(laptop.daemonId)).toMatchObject({ status: 'loading', projects: null, keptNames: [kept] });
+    answered.resolve([]);
+    await flush();
+    expect(store.projectsState(laptop.daemonId)).toMatchObject({ status: 'ready', projects: [], keptNames: [] });
   });
 
   /** When the kept device last heard its answers. */
