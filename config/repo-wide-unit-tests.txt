@@ -49,6 +49,7 @@ packages/core/gate/tests/unit/daemon/ferret-reads-fleet-use.test.ts
 packages/core/gate/tests/unit/daemon/ferret-writes-fleet-limit.test.ts
 packages/core/gate/tests/unit/daemon/inventory-surfaces.test.ts
 packages/core/gate/tests/unit/daemon/launch-roots-caller.test.ts
+packages/core/gate/tests/unit/daemon/limited-reads-and-chats.test.ts
 packages/core/gate/tests/unit/daemon/policy/config-access.test.ts
 packages/core/gate/tests/unit/daemon/policy/config-judge.test.ts
 packages/core/gate/tests/unit/daemon/policy/config-routes-wiring.test.ts

@@ -135,3 +135,50 @@ describe('workSubsystem', () => {
     should(made[5]).endWith(',r5');
   });
 });
+
+describe('a device that only reads and chats decides nothing on the Board', () => {
+  const device = (decide: () => { allowed: boolean; refusal: string }, body: unknown = { version: 2 }) =>
+    ({
+      ...(call('F1', body) as object),
+      credential: { tokenClass: 'device' },
+      actor: 'device:d1',
+      governance: { governed: true, decide },
+    }) as never;
+  const limited = () => ({ allowed: false, refusal: 'device-not-granted' });
+  const needsPasskey = () => ({ allowed: false, refusal: 'step-up-required' });
+  const held = () => ({ allowed: true, refusal: 'granted' });
+
+  it('should refuse the yes and More rounds from a limited device with the words it can read, and write nothing', async () => {
+    for (const key of ['POST /v1/board/tasks/:taskId/spec/approve', 'POST /v1/board/tasks/:taskId/hold'] as const) {
+      calls.length = 0;
+      await should(
+        routes[key](
+          device(
+            limited,
+            key.endsWith('/hold') ? { ask: 'loops.trip:F1:g1:2', choice: 'more-rounds' } : { version: 2 },
+          ),
+        ),
+      ).rejectedWith({
+        status: 403,
+        message: 'This device can read and chat. Answer on another one, or at the computer.',
+      });
+      should(calls).have.length(0);
+    }
+  });
+
+  it('should let a full device through, also one that holds fleet.configure but has no fresh passkey yet', async () => {
+    for (const decide of [held, needsPasskey]) {
+      calls.length = 0;
+      const response = await routes['POST /v1/board/tasks/:taskId/spec/approve'](device(decide));
+      should(response.status).equal(200);
+      should(calls.map(made => made.args[2])).eql([{ kind: 'owner' }]);
+    }
+  });
+
+  it('should leave the other Board moves as they were: a limited device is still recorded, not refused, there', async () => {
+    calls.length = 0;
+    const response = await routes['POST /v1/board/tasks/:taskId/stage'](device(limited, { stage: 'spec' }));
+    should(response.status).equal(200);
+    should(calls.map(made => made.args[2])).eql([{ kind: 'owner', via: 'limited-device' }]);
+  });
+});

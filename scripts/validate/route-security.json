@@ -6846,8 +6846,17 @@
       "key": "POST /v1/agendas/:id/answer",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -7602,8 +7611,17 @@
       "key": "POST /v1/ferrets/:ferretId/agenda",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -9057,8 +9075,17 @@
       "key": "POST /v1/machine/agenda",
       "minimum": "operator",
       "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -11434,8 +11461,17 @@
       "key": "POST /v1/topics",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -12424,8 +12460,17 @@
       "key": "PUT /v1/topics/:id",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",

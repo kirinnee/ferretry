@@ -28,6 +28,13 @@ export interface CapabilityDemand {
    */
   readonly promptsAsUse?: true;
   /**
+   * The grant must be HELD (daemon-wide and the device's own), and nothing else: never a passkey, and the handler is given no
+   * grants. It is how a door says "a device that only reads and chats may not" without changing what the owner's full device or
+   * the host is asked: the call looks to the handler exactly as it did before the demand was there. Only the agenda's answer
+   * doors say so; one test pins the exact list of routes.
+   */
+  readonly grantOnly?: true;
+  /**
    * THE HANDLER ASKS THE PASSKEY ITSELF, bound to one staged subject (the owner's value reveal): admission asks and spends
    * NO generic step-up for it, so the browser's first and only prompt is the subject-bound one. The grants (daemon-wide and
    * the device's own), the device and the unlock are still asked, and a caller with no device is still refused. It never
