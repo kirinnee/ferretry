@@ -64,9 +64,13 @@ function harness(
     moveLogin?: () => Promise<WardenMoveAttempt>;
     /** The ferret's cause record as the Ferrets read answers it; absent: the service has no cause read at all. */
     causes?: () => RebootRead;
+    /** Records what the notice of ferrets left stopped is told; absent: the service has none. */
+    leftList?: boolean;
   } = {},
 ) {
   const told: LeadRequest[] = [];
+  const listed: string[] = [];
+  const reconciled: string[][] = [];
   const resumed: string[] = [];
   const service = new WardenReviveService({
     events: { read: async id => events[id] ?? [], emit: async () => {} },
@@ -79,6 +83,18 @@ function harness(
     sleep: async () => {},
     notifyOwner: async () => {},
     journal: { record: () => {} },
+    ...(options.leftList === true
+      ? {
+          leftList: {
+            note: async (cause, sessionId, name, since) => {
+              listed.push(`${cause}|${sessionId}|${name}|${since}`);
+            },
+            reconcile: async down => {
+              reconciled.push([...down].sort());
+            },
+          },
+        }
+      : {}),
     ...(options.moveLogin === undefined ? {} : { moveLogin: options.moveLogin }),
     ...(options.causes === undefined
       ? {}
@@ -101,11 +117,60 @@ function harness(
     const persist = async () => {};
     return await service.run({ fleet, config: settings, revive, nowMs }, persist);
   };
-  return { run, told, resumed };
+  return { run, told, resumed, listed, reconciled };
 }
 
 const outcomeOf = (request: LeadRequest | undefined) =>
   request?.cause.kind === 'died' ? request.cause.outcome : undefined;
+
+describe('the ferrets left stopped are listed on one notice per cause', () => {
+  const named = (id: string, teammate: string, finishedAt: string): WardenSessionView => {
+    const base = view(id, { finishedAt });
+    return { ...base, config: { ...base.config, teammate } } as WardenSessionView;
+  };
+
+  it('should list a ferret that died too long ago, by callsign and death time, and leave it no owner card of its own', async () => {
+    // Arrange
+    const h = harness({ a: [gone(ago(1200))] }, { leftList: true });
+
+    // Act
+    await h.run([named('a', 'wren', ago(1200))]);
+
+    // Assert
+    should(h.listed).eql([`too_old|a|wren|${ago(1200)}`]);
+    should(h.told[0]?.ownerFallback).equal(false);
+    should(h.resumed).eql([]);
+  });
+
+  it('should list a ferret left at the hourly cap, and tell the live ones that are no longer stopped to the list each sweep', async () => {
+    // Arrange
+    const h = harness({ a: [gone()], b: [gone()] }, { leftList: true });
+    const previous: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(1000), attempts: 3, crashRevives: 0, recent: [ago(3000), ago(2000), ago(1000)] },
+      },
+    };
+
+    // Act
+    await h.run([view('a'), view('b', { status: 'running' })], previous);
+
+    // Assert: a is listed for the cap with no callsign; only the failed one is still down
+    should(h.listed).eql([`hourly_cap|a||${ago(60)}`]);
+    should(h.reconciled).eql([['a']]);
+  });
+
+  it('should keep the owner card of a ferret left too long ago when no list exists', async () => {
+    // Arrange
+    const h = harness({ a: [gone(ago(1200))] });
+
+    // Act
+    await h.run([view('a', { finishedAt: ago(1200) })]);
+
+    // Assert
+    should(h.told[0]?.ownerFallback).equal(undefined);
+  });
+});
 
 describe('a revive that worked is reported', () => {
   it('should tell once, with the death as its key and a quiet owner fallback', async () => {
