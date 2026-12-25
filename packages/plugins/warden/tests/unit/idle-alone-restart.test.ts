@@ -252,6 +252,32 @@ describe('every road that starts a ferret again after a restart is read as broug
     expect([...world.pushes]).toEqual([['h9', 1]]);
   });
 
+  it('same boot, 40 handed to the core, each with a revive record from yesterday and an order from three hours ago: 0 (the later instant counts)', async () => {
+    const forty = Array.from({ length: 40 }, (_, index) => summary(`y${String(index)}`));
+    const world = worldOf(forty, T0 - 24 * 60 * MINUTE);
+    await look(world, {
+      from: T0 + 3 * MINUTE,
+      minutes: 60,
+      orderAt: old,
+      restart: boot(
+        'boot-now',
+        forty.map(f => f.id as string),
+      ),
+    });
+    expect(total(world)).toBe(0);
+  });
+
+  it('a revive record from AFTER this daemon start stays as it is (the later one)', async () => {
+    const world = worldOf([summary('z1')], T0 + 30 * MINUTE);
+    await look(world, {
+      from: T0 + 40 * MINUTE,
+      minutes: 5,
+      orderAt: () => T0 + 10 * MINUTE,
+      restart: boot('boot-now', ['z1']),
+    });
+    expect(total(world)).toBe(0);
+  });
+
   it('the daemon alone restarted (same boot id) and nobody was handed over: a cut turn is pushed once, as today', async () => {
     const world = worldOf([summary('s1')]);
     world.state = { bootSeen: 'boot-now' };

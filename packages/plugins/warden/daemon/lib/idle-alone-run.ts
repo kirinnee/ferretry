@@ -177,7 +177,15 @@ export async function runIdleAlone<S extends IdleAloneState>(
   const revivedAt: Record<string, string> = Object.fromEntries(
     Object.entries(input.state.revive?.sessions ?? {}).map(([id, record]) => [id, record.revivedAt]),
   );
-  for (const id of seen?.broughtBack ?? []) revivedAt[id] ??= isoFromMs(input.watchSinceMs);
+  // Handed to the core at this start: brought back NOW, or when the Warden revived it, whichever is LATER (an old revive record must
+  // not make a ferret the core brings back today look as if it was brought back days ago).
+  for (const id of seen?.broughtBack ?? []) {
+    const before = Date.parse(revivedAt[id] ?? '');
+    revivedAt[id] =
+      Number.isFinite(before) && before > input.watchSinceMs
+        ? (revivedAt[id] as string)
+        : isoFromMs(input.watchSinceMs);
+  }
   const plan = planIdleAlone({
     candidates,
     reads,
