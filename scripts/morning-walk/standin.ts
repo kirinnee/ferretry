@@ -107,6 +107,7 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
   let authCalls = 0;
   let errorNowFired = false;
   let errWindowStart: number | undefined;
+  let errAlways = false;
   const limitAbbrev =
     limitKind === 'five_hour'
       ? '5h'
@@ -128,37 +129,6 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       if (process.env.MW_AUTH_FAIL_AT !== undefined && url.pathname.endsWith('/messages')) {
         authCalls += 1;
         if (authCalls >= Number(process.env.MW_AUTH_FAIL_AT)) {
-          return new Response(
-            JSON.stringify({
-              type: 'error',
-              error: {
-                type: 'authentication_error',
-                message: 'OAuth token has been revoked. Please obtain a new token or refresh your existing token.',
-              },
-            }),
-            { status: 401, headers: { 'content-type': 'application/json' } },
-          );
-        }
-      }
-      // ERROR-NOW (in the ferret's brief or a message to it): from that message on, for MW_ERR_S seconds (default 300, longer than Claude's own
-      // retries), every call is answered with Anthropic's 529 "overloaded_error" (an error of the SERVICE): Claude tries again a number of times and then writes
-      // its error record, the turn ends in an error; after the window the model answers normally again.
-      // ERROR-ALWAYS: every call from then on gets the 529 (a push that wakes nothing). ERROR-401: ONE call gets the 401 of an ended login (another rule).
-      if (url.pathname.endsWith('/messages')) {
-        if (errWindowStart === undefined && text.includes('ERROR-NOW')) errWindowStart = Date.now();
-        const inWindow =
-          errWindowStart !== undefined && Date.now() - errWindowStart < Number(process.env.MW_ERR_S ?? '300') * 1000;
-        if (inWindow || text.includes('ERROR-ALWAYS')) {
-          return new Response(
-            JSON.stringify({
-              type: 'error',
-              error: { type: 'overloaded_error', message: 'Overloaded (made up for the walk)' },
-            }),
-            { status: 529, headers: { 'content-type': 'application/json' } },
-          );
-        }
-        if (!errorNowFired && text.includes('ERROR-401')) {
-          errorNowFired = true;
           return new Response(
             JSON.stringify({
               type: 'error',
@@ -260,6 +230,37 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
         } catch {
           // none
         }
+      }
+      // The brief of a helper (the first line of its task, read from its turn file) can ask for an error of the service, once, at its FIRST call:
+      //  ERROR-NOW: for MW_ERR_S seconds (default 300, longer than Claude's own retries) every call is answered with Anthropic's 529 "overloaded_error";
+      //             Claude tries again a number of times and then writes its error record (a turn that ends in an error); later the model answers again
+      //  ERROR-NOW ERROR-ALWAYS: the 529 for ever (a push that wakes nothing)     ERROR-401: ONE call gets the 401 of an ended login (another rule)
+      // Only a LINE THAT STARTS with the word counts (a lead that runs "fy new ... ERROR-NOW" must not break itself). Made-up words only.
+      if (/^ERROR-NOW/mu.test(prompt) && errWindowStart === undefined) errWindowStart = Date.now();
+      if (/^ERROR-NOW ERROR-ALWAYS/mu.test(prompt)) errAlways = true;
+      const inErrWindow =
+        errWindowStart !== undefined && Date.now() - errWindowStart < Number(process.env.MW_ERR_S ?? '300') * 1000;
+      if (inErrWindow || errAlways) {
+        return new Response(
+          JSON.stringify({
+            type: 'error',
+            error: { type: 'overloaded_error', message: 'Overloaded (made up for the walk)' },
+          }),
+          { status: 529, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (!errorNowFired && /^ERROR-401/mu.test(prompt)) {
+        errorNowFired = true;
+        return new Response(
+          JSON.stringify({
+            type: 'error',
+            error: {
+              type: 'authentication_error',
+              message: 'OAuth token has been revoked. Please obtain a new token or refresh your existing token.',
+            },
+          }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        );
       }
       const permitLine = k === 0 ? (/^PERMIT: (.+)$/mu.exec(prompt)?.[1]?.trim() ?? '') : '';
       // "PERMIT-TOOL: <ToolName> ## <json input>" asks for ONE call of that tool instead of Bash (web fetch, write, an MCP tool)
