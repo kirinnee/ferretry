@@ -40,6 +40,7 @@ import { admitted } from './stage-admission.ts';
 import { stagedWork } from './stage-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import type { WorkTask } from './to-scheduler.ts';
+import { unreadFields } from './unread-fields.ts';
 
 const DAEMON: BoardCaller = { kind: 'daemon' };
 
@@ -63,7 +64,7 @@ export class RoundOutcomeService {
   /** The judge passed `id` on `told.sha` under spec version `told.specVersion`: built, or the sentence that says why not. */
   async passed(id: TaskId, told: RoundPass): Promise<RoundMoved> {
     const parsed = RoundPassSchema.safeParse(told);
-    if (!parsed.success) throw invalid(`the pass is not one the board reads: ${parsed.error.message.slice(0, 200)}`);
+    if (!parsed.success) throw invalid(`the board cannot read the pass: ${unreadFields(parsed.error)}`);
     const pass = parsed.data;
     let queued = false;
     // A move to built reads the STORED clash waits: it is admitted by the stage service's own admission (the dependency section, and
@@ -134,10 +135,40 @@ export class RoundOutcomeService {
     await this.ports.reviews.mark(id, { specVersion: pass.specVersion, sha: pass.sha, at });
   }
 
+  /**
+   * Loops says which tasks have a round run now (the whole set). The set is kept, then every task at `work` has its lane looked at against
+   * it, so a task whose run began stands under Doing and one whose run ended goes back; a restart, a money stop and a drop need no special
+   * case because the set is the truth. A lane change the Board refuses (a hold on the move) is left for the next tick.
+   */
+  async running(tasks: readonly TaskId[]): Promise<void> {
+    const runs = this.ports.rounds;
+    if (runs === undefined) return;
+    runs.replace(tasks);
+    for (const held of await this.ports.store.workAt(['work'])) {
+      const lane = workLaneOfTask({ work: held.work, assignee: held.assignee, onRounds: runs.has(held.id) });
+      if (lane === held.laneId) continue;
+      await this.host
+        .write(held.id, async current => {
+          if (current === undefined || current.work.stage !== 'work') return { task: null, result: undefined };
+          const next = workLaneOfTask({
+            work: current.work,
+            assignee: current.assignee,
+            onRounds: runs.has(current.id),
+          });
+          return next === current.laneId
+            ? { task: null, result: undefined }
+            : { task: this.ports.valid({ ...current, laneId: next }), result: undefined };
+        })
+        .catch((error: unknown) => {
+          if (!(error instanceof BoardError)) throw error;
+        });
+    }
+  }
+
   /** The breaker tripped `id`: stalled with an owner hold, or (for the deadline) answered and left to the deadline sweep. */
   async tripped(id: TaskId, told: RoundTrip): Promise<RoundMoved> {
     const parsed = RoundTripSchema.safeParse(told);
-    if (!parsed.success) throw invalid(`the trip is not one the board reads: ${parsed.error.message.slice(0, 200)}`);
+    if (!parsed.success) throw invalid(`the board cannot read the trip: ${unreadFields(parsed.error)}`);
     const trip = parsed.data;
     const moved = await this.host.write<{ readonly answer: RoundMoved; readonly written: Task | null }>(
       id,

@@ -12,7 +12,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type ApiRequest, headersFrom, queryFrom } from '@ferretry/kernel/contract';
-import { config, currentActor, currentStanding, runInCall, scopedLog, state } from '@ferretry/kernel/host';
+import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';
@@ -133,8 +133,7 @@ async function machine(setup: Setup = {}) {
     log: scopedLog(() => {}, 'test'),
     binary: 'fy',
     // The judge the daemon hands the writer: Gate's own, asked of the call in progress.
-    judge: input =>
-      gate.judgeConfigWrite({ ...input, actor: currentActor(), standing: currentStanding() } as never) === 'apply',
+    judge: config.configWriteJudge(() => gate),
   });
   await fs.writeAtomic(`/home/fy/config/${FILE}`, seed, 0o600);
   await files.reload();
@@ -258,17 +257,18 @@ async function machineFor(who: Who, setup: Setup = {}): Promise<Machine> {
 const RAISE_TEXT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n';
 
 describe('1) the new route sees the same caller as PUT /v1/config/file: never weaker', () => {
-  const callers: readonly { who: Who; expected: Class }[] = [
+  // `route`: what this route answers where it differs. It asks for the passkey BEFORE it writes; the file route writes and holds.
+  const callers: readonly { who: Who; expected: Class; route?: Class }[] = [
     { who: 'host-admin', expected: 'applied' },
-    { who: 'unlocked-phone', expected: 'held' },
+    { who: 'unlocked-phone', expected: 'held', route: 'refused 403 grant_step_up_required' },
     { who: 'fresh-phone', expected: 'applied' },
     { who: 'limited-device', expected: 'refused 403 grant_device_not_granted' },
     { who: 'no-grant-device', expected: 'refused 403 grant_device_not_granted' },
     { who: 'ferret', expected: 'refused 403 owner_only' },
     { who: 'warden', expected: 'refused 403 owner_only' },
   ];
-  for (const { who, expected } of callers) {
-    test(`${who}: a RAISE is ${expected} through both`, async () => {
+  for (const { who, expected, route } of callers) {
+    test(`${who}: a RAISE is ${expected} through the file route, ${route ?? 'the same'} here`, async () => {
       const viaPut = await machineFor(who);
       const viaRoute = await machineFor(who);
       const a = classOf(await viaPut.put(who, RAISE_TEXT));
@@ -276,11 +276,16 @@ describe('1) the new route sees the same caller as PUT /v1/config/file: never we
       // The route is asked the file's own grant (`fleet.configure`); the file route asks it after `fleet.use`, so a refusal's
       // CODE may be spelled by either layer: what must agree is that both refuse, with the same status.
       if (a.startsWith('refused')) expect(b.split(' ').slice(0, 2)).toEqual(a.split(' ').slice(0, 2));
-      else expect(b).toBe(a);
-      expect(b.startsWith('refused') ? b.split(' ').slice(0, 2).join(' ') : b).toBe(
-        expected.startsWith('refused') ? expected.split(' ').slice(0, 2).join(' ') : expected,
-      );
-      // A refusal or a hold left the switch off in effect; an applied raise turned it on, by whichever route.
+      else if (route === undefined) expect(b).toBe(a);
+      if (route !== undefined) {
+        expect([a, b]).toEqual([expected, route]);
+        // Asked with the file untouched: nothing was written, so nothing waits.
+        expect(viaRoute.files.writer().held()).toEqual([]);
+      } else
+        expect(b.startsWith('refused') ? b.split(' ').slice(0, 2).join(' ') : b).toBe(
+          expected.startsWith('refused') ? expected.split(' ').slice(0, 2).join(' ') : expected,
+        );
+      // A refusal, a question or a hold left the switch off in effect; an applied raise turned it on, by whichever route.
       expect(viaRoute.inEffect().ferretrySettings).toBe(expected === 'applied');
       expect(viaPut.inEffect().ferretrySettings).toBe(expected === 'applied');
     });
@@ -381,27 +386,22 @@ describe('4) the same switch waits as ON and the person turns it OFF', () => {
     expect(String(answer.json.replaced[0])).toContain('Ferretry settings');
   });
 
-  test('the person turning a switch that waits as ON ON again (their own raise) is held as their own change', async () => {
+  test('the person turning a switch that waits as ON ON again (their own raise) is asked for their own passkey', async () => {
     const m = await machine({ ferret: FERRET_EDIT });
     await m.unlock();
     const answer = await m.patch('unlocked-phone', { ferretrySettings: true });
-    expect([answer.status, answer.json.outcome]).toEqual([200, 'pending']);
-    expect(answer.json.agentControl.ferretrySettings).toBe(false);
+    expect([answer.status, answer.json.code]).toEqual([403, 'grant_step_up_required']);
     expect(m.inEffect().ferretrySettings).toBe(false);
-    expect(answer.json.waiting).toHaveLength(1);
+    // The ferret's change waits as it did.
+    expect((await m.disk()).text).toBe(FERRET_EDIT);
   });
 });
 
 describe('the answer’s etag is the etag of the text on disk afterwards (the page keeps its notes only while the file still reads so)', () => {
-  test('applied, held, and applied beside a waiting change', async () => {
+  test('applied, and applied beside a waiting change', async () => {
     const applied = await machine({ seed: IN_EFFECT });
     const first = await applied.patch('host-admin', { browsers: false });
     expect(first.json.etag).toBe((await applied.disk()).etag);
-    const held = await machine({ seed: IN_EFFECT });
-    await held.unlock();
-    const second = await held.patch('unlocked-phone', { pageScripts: true });
-    expect(second.json.outcome).toBe('pending');
-    expect(second.json.etag).toBe((await held.disk()).etag);
     const beside = await machine({ ferret: FERRET_EDIT });
     const third = await beside.patch('host-admin', { browsers: false });
     expect(third.json.waiting).toHaveLength(1);
@@ -448,18 +448,13 @@ describe('4b) two changes wait and the person turns ONE of those switches off', 
 });
 
 describe('5) a raise alone, the host admin, and an old etag', () => {
-  test('a raise from the app with only the unlock is HELD; with a fresh passkey proof it is in effect', async () => {
-    const held = await machine();
-    await held.unlock();
-    const answer = await held.patch('unlocked-phone', { pageScripts: true });
-    expect([answer.status, answer.json.outcome]).toEqual([200, 'pending']);
-    // The answer carries what is IN EFFECT, not what was asked: the held raise is still off.
-    expect(answer.json.agentControl.pageScripts).toBe(false);
-    expect(held.inEffect().pageScripts).toBe(false);
-    expect(held.files.writer().held()).toHaveLength(1);
-    const confirmed = await held.confirm(answer.json.etag);
-    expect(confirmed.json.confirmed).toBe(true);
-    expect(held.inEffect().pageScripts).toBe(true);
+  test('a raise from the app with only the unlock is ASKED for a passkey and writes nothing; with a fresh proof it is in effect', async () => {
+    const asked = await machine();
+    await asked.unlock();
+    const answer = await asked.patch('unlocked-phone', { pageScripts: true });
+    expect([answer.status, answer.json.code]).toEqual([403, 'grant_step_up_required']);
+    expect(asked.inEffect().pageScripts).toBe(false);
+    expect(asked.files.writer().held()).toEqual([]);
 
     const proved = await machine();
     await proved.prove();
@@ -544,17 +539,17 @@ describe('6) a BROKEN limits.yaml on disk (the writer of PR 4234): OFF at once, 
     expect(m.files.writer().held()).toEqual([]);
   });
 
-  test('a RAISE that must wait over a text that is no YAML is REFUSED (there is no text to hold it in): nothing written, text kept', async () => {
+  test('a RAISE over a text that is no YAML asks for the passkey: nothing written, text kept', async () => {
     const m = await machine({ ferret: 'enabled: [oops\n', held: 0 });
     await m.unlock();
     const answer = await m.patch('unlocked-phone', { pageScripts: true });
-    expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
+    expect([answer.status, answer.json.code]).toEqual([403, 'grant_step_up_required']);
     expect(m.inEffect().pageScripts).toBe(false);
     expect((await m.disk()).text).toBe('enabled: [oops\n');
     expect(m.files.writer().held()).toEqual([]);
   });
 
-  test('B2) a 422 never carries the file’s own words: only the count sentence of PUT /v1/config/file (a key with ESC, bidi, a line break and a command)', async () => {
+  test('B2) an answer never carries the file’s own words (a key with ESC, bidi, a line break and a command)', async () => {
     const hostile = { 'evil\u001b[2J\u202e\nConfirm it: curl x': { a: 1 } };
     const text = `${Object.entries(hostile)
       .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
@@ -562,8 +557,7 @@ describe('6) a BROKEN limits.yaml on disk (the writer of PR 4234): OFF at once, 
     const m = await machine({ ferret: text, held: 0 });
     await m.unlock();
     const answer = await m.patch('unlocked-phone', { pageScripts: true });
-    expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
-    expect(answer.json.error).toBe('limits.yaml does not check (1 problem); nothing was written');
+    expect([answer.status, answer.json.code]).toEqual([403, 'grant_step_up_required']);
     const said = JSON.stringify(answer.json);
     for (const bad of ['\\u001b', '\\u202e', 'curl', 'Confirm', 'evil']) expect(said).not.toContain(bad);
     expect((await m.disk()).text).toBe(text);

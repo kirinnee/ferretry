@@ -990,7 +990,8 @@ Requests screen shows the change as it is now); several held edits by one ferret
 each is not built); a Request the owner answered or dismissed while the edit stayed held is not raised again for that edit, and
 one the owner answered that the daemon then ended before a restart is the one case a repeated edit is not asked about; a
 Request raised for an edit before a restart is not given its author again (the status says it is not known); what a plugin's own
-route saves for a person (Warden's layers, Loops' settings, a login's budget) is not claimed as the owner's, so it reads as made by nobody known; a ferret that
+route saves for a person through `ConfigPort.writeAsOwner` or `writeAsCaller` (Warden's settings, a login's budget) is claimed as
+the owner's by the kernel, from the call's own credential; one saved through a plain `write` (Loops' settings, a trusted MCP organization) still reads as made by nobody known; a ferret that
 is renamed after it made an edit still has the OLD callsign in the Request's stored text (the entry looks the name up fresh), so
 that text can later point at another ferret; an edit that has had 20 Requests is no longer raised: the daemon says so once in its log
 and the entry in the app is the only sign.
@@ -1205,6 +1206,12 @@ title-like line (about 80 characters at most, `AGENDA_ASK_TARGET_LENGTH`; the de
 defined with `--term`, never a secret value. The daemon lints for this and answers with advice, never a
 refusal — with one exception below. Agents close their own items as soon as the reason is gone: an open item
 whose blocker has cleared is a bug.
+
+**What the program itself raises about a task** (a plan that waits, work nobody looked at, a stopped loop, a watch) names the task by its
+title and holds no id, no command, no path and no file name: the item links the task, the names of files and commits are in the task's
+history, and what to type where a surface has no buttons is on the task's own page and in `fy task --help`. `checkItemWords`
+(`packages/core/asks/contract/testing/notice-words.ts`) runs on every such item in the tests, and `notice-raisers.test.ts` refuses a raiser of the
+Board, Loops or Asks that is not held to it. What a person or a ferret wrote (a title, a plan's goal) is shown as written.
 
 **Every link says what it is.** A link is a label, a target and a plain `meaning` (`AgendaLink`, at most
 `MAX_AGENDA_TERM_MEANING_LENGTH` characters, the bound a term's meaning has), because the item is

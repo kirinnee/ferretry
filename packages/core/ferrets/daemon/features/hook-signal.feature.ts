@@ -52,6 +52,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       return journal.ok && journalSaysHeld(journal.value, ferret, conversation);
     },
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+    typed: ferret => f.typedTexts.recent(ferret),
     warn: sentence => f.log.warn(sentence),
   });
   return {

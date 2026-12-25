@@ -538,7 +538,9 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
-      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
+      // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
+      const small = smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
+      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small);
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
@@ -590,6 +592,7 @@ export class RoundRunner {
     entry: PendingEntry,
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
+    small: number,
   ): string {
     return passWords({
       task: entry.task,
@@ -598,7 +601,7 @@ export class RoundRunner {
       ...(moved.reason === undefined ? {} : { reason: moved.reason }),
       pr: message.pr,
       prLinks: message.prLinks ?? 0,
-      notes: message.unverified + (message.small ?? 0),
+      notes: message.unverified + small,
     });
   }
 
@@ -1124,9 +1127,8 @@ export class RoundRunner {
     if (!after.ok) return await this.headUnreadable(step, checkpoint.visit, after.error);
     if (headWaitReason(after.value, head) !== undefined) return;
     const unverified = (judgement.round?.verify ?? []).length;
-    const small = smallNotesOf(ledger.rounds).length;
     const { outcome } = judgement;
-    if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified, small);
+    if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified);
     if (outcome.outcome === 'stop') return await this.tripped(step, checkpoint.visit, outcome.reason);
     // The 3rd CHANGES verdict in different code paths: a design review instead of the next fix round (the breaker, read first, did not trip).
     // The open-needs snapshot is stored with the move, in the same transaction.
@@ -1287,13 +1289,7 @@ export class RoundRunner {
 
   // ── how a round ends ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async passed(
-    step: Step,
-    visit: number,
-    head: string,
-    unverified: number,
-    small: number,
-  ): Promise<StepOutcome> {
+  private async passed(step: Step, visit: number, head: string, unverified: number): Promise<void> {
     const epoch = epochOf(step);
     // The guard, then the ONE transaction: the run's pass, the round's close and the outbox row that tells it (the Board's move
     // included, which is made from the outbox, after the spec is read once more).
@@ -1314,7 +1310,6 @@ export class RoundRunner {
             sha: head,
             spec: step.digest,
             unverified,
-            ...(small === 0 ? {} : { small }),
             ...passPull(step.facts.prs, step.run.config, head),
           },
         },

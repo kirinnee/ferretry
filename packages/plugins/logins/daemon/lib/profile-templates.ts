@@ -9,6 +9,7 @@
  * The VERSION IN EFFECT decides, never the file's own state: `files` holds, for each login, the version in effect (a
  * broken file keeps its last good one, a loosening edit that waits for the owner keeps the tighter one), so a login in either
  * state goes on giving that version, and one bad file never takes a launch, a change or a publish of its runtimes away. A login
+ * file that was taken away and whose REMOVAL waits for the owner is `held` too: the login gives its last version until the yes. A login
  * with NO version in effect is not in `files` at all. A login whose version in effect has a variable that holds something that
  * looks like a raw secret, or whose file is `absent`, is WITHHELD: its name and the NAMES of its variables, never a value, so
  * a value that should not be read is not reachable through this method whatever state the file is in.

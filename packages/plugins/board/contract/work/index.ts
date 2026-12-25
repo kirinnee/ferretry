@@ -2,6 +2,7 @@
 export * from './approval.ts';
 export * from './discovery.ts';
 export * from './done.ts';
+export * from './held-lines.ts';
 export * from './inquiry.ts';
 export * from './kinds.ts';
 export * from './phases.ts';
