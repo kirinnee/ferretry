@@ -82,7 +82,9 @@ export function buildRounds(input: {
   const { kernel } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
     kernel.log.warn(`loops: ${what}`, detail);
-  const runs = new RunStore(input.store, input.db);
+  const runs = new RunStore(input.store, input.db, run =>
+    warn('a run was written by a newer program and is left as it is', { ...run }),
+  );
   const board = boardAdapter(input.board);
   const ferrets = ferretsAdapter(input.ferrets, {
     nowMs: () => kernel.clock.nowMs(),
