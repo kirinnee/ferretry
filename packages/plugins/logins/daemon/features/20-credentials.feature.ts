@@ -5,7 +5,14 @@ import { readHostSignInUsage } from '../adapters/credentials/host-sign-in-usage.
 import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
 import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
 import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
-import { LOGINS_CONFIG, LoginChanged, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
+import {
+  LOGINS_CONFIG,
+  LoginChanged,
+  LoginsBudget,
+  LoginsHostAccount,
+  LoginsQuota,
+  LoginsUsedBy,
+} from '../../contract/index.ts';
 import type { LoginId } from '../../contract/index.ts';
 import { CREDENTIAL_LIST_FRESH_MS, FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
 import { CredentialStatusService } from '../lib/credentials/credential-status.ts';
@@ -73,6 +80,11 @@ export default {
       email: async source => await store.email(source),
       organizationType: async source => await store.organizationType(source),
       accountIds: async source => await store.accountIds(source),
+      // The terminal's own account: Runtimes answers (no provider: not known, and a move onto that login is refused as before).
+      hostAccountIds: async () => {
+        const source = hooks.provider(LoginsHostAccount, 'runtimes');
+        return source === 'unavailable' ? undefined : await source.ids();
+      },
       machineName: () => 'this machine',
       locate: harness => PROGRAMS[harness],
       program: harnessProgram(hooks),

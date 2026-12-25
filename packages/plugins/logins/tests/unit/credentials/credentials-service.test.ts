@@ -371,6 +371,56 @@ describe('FleetCredentialsService — a read just before a move', () => {
   });
 });
 
+describe('FleetCredentialsService — the account ids of a move target', () => {
+  const IDS = {
+    accountUuid: 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb',
+    organizationUuid: 'cccccccc-4444-5555-6666-dddddddddddd',
+  };
+
+  it('should take the terminal’s own Claude login’s ids from the one door for them, and read no file of its own for it', async () => {
+    let asked = 0;
+    const { service } = serviceOf({
+      accountIds: async () => {
+        throw new Error('the store must not be asked for a login of the terminal');
+      },
+      hostAccountIds: async () => {
+        asked += 1;
+        return IDS;
+      },
+    });
+
+    should(await service.accountIds('claude-you')).eql(IDS);
+    should(asked).equal(1);
+  });
+
+  it('should answer nothing for the terminal’s login when the door gives none or fails, and never reject', async () => {
+    should(await serviceOf({ hostAccountIds: async () => undefined }).service.accountIds('claude-you')).be.undefined();
+    should(await serviceOf({}).service.accountIds('claude-you')).be.undefined();
+    const failing = serviceOf({
+      hostAccountIds: async () => {
+        throw new Error('made-up failure with TOKEN-MARKER');
+      },
+    });
+    should(await failing.service.accountIds('claude-you')).be.undefined();
+  });
+
+  it('should leave a login Ferretry keeps, and a Codex login, to what they were: the door for the terminal is not asked', async () => {
+    let asked = 0;
+    const { service } = serviceOf({
+      hostAccountIds: async () => {
+        asked += 1;
+        return IDS;
+      },
+      // As the real store does: only a Claude account file has ids.
+      accountIds: async source => (source.harness === 'claude' ? IDS : undefined),
+    });
+
+    should(await service.accountIds('claude-work')).eql(IDS);
+    should(await service.accountIds('codex-team')).be.undefined();
+    should(asked).equal(0);
+  });
+});
+
 describe('FleetCredentialsService — listing', () => {
   it('should mark the runtime Runtimes made automatically, and never say no runtime uses a login it made one for', async () => {
     const { service } = serviceOf({
