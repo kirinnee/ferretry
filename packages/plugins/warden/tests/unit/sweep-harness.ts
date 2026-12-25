@@ -304,6 +304,8 @@ export function harness(
     readonly exchanges?: WardenExchangeReader;
     /** A ferret stuck on an unsent message of ours, when a test is about one. The harness wraps its `add`: the notice reaches the owner (it pings) once the port took it. */
     readonly stuckInput?: WardenStuckInputPort;
+    /** What the sweep hands over about the ferrets the owner drives, when a test is about them. */
+    readonly driven?: WardenSweepPorts['driven'];
     /** A ferret whose messages wait in Ferretry's queue far past due, when a test is about one. The harness wraps its `add` like `stuckInput`'s. */
     readonly stuckInbox?: WardenStuckInboxPort;
     /** The fix for the screen behind a stuck queue (`inbox-fix.ts`), built over fake ports by the test. */
@@ -586,6 +588,7 @@ export function harness(
     ...(autoMove === undefined ? {} : { autoMove }),
     ...(options.board === undefined ? {} : { board: () => options.board }),
     ...(options.exchanges === undefined ? {} : { exchanges: options.exchanges }),
+    ...(options.driven === undefined ? {} : { driven: options.driven }),
     ...(options.stuckInput === undefined
       ? {}
       : { stuckInput: noticed(options.stuckInput, 'warden:input-stuck', sink) }),
