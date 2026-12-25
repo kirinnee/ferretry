@@ -169,6 +169,11 @@ describe('SpecService.write', () => {
     ]);
     should(old.raised.approvals[0]?.loop).equal('This is about deleting something, so I show you the plan first.');
 
+    // The owner's own wish keeps its own reason.
+    const his = workWorld([atSpec(record, { askedBy: 'person', title: 'Delete the old accounts' })], own);
+    const wished = await his.spec.write(F1, { markdown: steps }, LEAD);
+    should(wished.approval.reasons.map(reason => reason.code)).deepEqual(['owner-idea']);
+
     const sorted = workWorld([atSpec(record, { askedBy: 'agent', title: 'Sort the old accounts' })], own);
     const free = await sorted.spec.write(F1, { markdown: steps }, LEAD);
     should(free.approval).containEql({ state: 'approved', approver: 'none' });
