@@ -44,6 +44,18 @@ const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
  * waiting. Here the page's own clock is moved on by the hold once the page has painted (two frames), so the button counts the press at once; the press
  * is still a real pointer press and the hold is still the product's. The clock runs on by itself (it is only installed, never paused).
  */
+/**
+ * Waits until `test` holds in the page, moving the page's clock on by 250 ms between looks, so a wait that is only the page's own poll interval
+ * (a device grant polled every few seconds) takes the time the work takes. A wait for something that is not the page's own timer ends the same way, only
+ * not sooner. Throws, like a Playwright wait, when `within` ms of real time pass first.
+ */
+const movingUntil = async (tab: Page, within: number, test: (arg: string) => boolean, arg: string): Promise<void> => {
+  const end = Date.now() + within;
+  while (!(await tab.evaluate(test, arg))) {
+    if (Date.now() > end) throw new Error(`the page did not get there within ${within} ms`);
+    await tab.clock.fastForward(250);
+  }
+};
 const pageSettled = async (tab: Page): Promise<void> => {
   await tab.waitForSelector('[data-step-page]', { state: 'attached' });
   await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -426,13 +438,15 @@ describe('the first run, end to end', () => {
         // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
         await tab.locator('[data-choice="codex"]').click();
         await tab.locator('[data-sign-in-way="sign-in"]').click();
-        await tab.waitForFunction(
+        // Codex's device grant is polled on the page's own clock: the clock is moved on while waiting, so the wait is the work, not the poll interval.
+        await movingUntil(
+          tab,
+          30_000,
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: string[] } } }).__fake.daemon(
-              machine as string,
+              machine,
             ).runtimesMade.length === 2,
           A,
-          { timeout: 30_000 },
         );
         await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
