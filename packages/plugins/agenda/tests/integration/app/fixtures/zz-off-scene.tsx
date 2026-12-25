@@ -1,10 +1,14 @@
 import { createRoot } from 'react-dom/client';
-import { ShellContext } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
 import '../../../../app/styles.css';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import type { Place } from '../../../../app/lib/places.ts';
-import { AGENDA_SCREENS, Shell, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { noteClientDaemon } from '../../../../../../app/src/connect/daemon-of.ts';
+import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
+import { createAgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
+import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
+import { AskStore } from '../../../../app/lib/ask-store.ts';
 import { full, row } from '../../../support/app/ask-world.ts';
 import { placesWorld } from '../../../support/app/places-world.ts';
 import { topicRead } from '../../../support/app/topic-world.ts';
@@ -49,7 +53,18 @@ world.daemon.agendas.A2 = item('A2', 'Which seeds for the spring?', CHOICE, { ty
 world.daemon.agendas.A3 = item('A3', 'The shed has a new lock', { type: 'got-it' }, { type: 'got-it', tabs: [] });
 world.daemon.asks.A1 = full(1, { ...base, title: 'Look at the new flower bed', at: ago(12) });
 world.daemon.asks.A40 = full(40, { type: 'topic', title: 'Garden plan', from: 'fern' });
-const { runtime } = tableOf(world);
+const base2 = world.client();
+const client = { ...base2, conditional: async (route: string, p: unknown, init?: unknown) =>
+  route === 'GET /v1/ferrets' ? { status: 200, etag: '"f"', body: [{ id: 'fern', name: 'fern' }] } : await (base2.conditional as (a: string, b: unknown, c?: unknown) => Promise<unknown>)(route, p, init) } as typeof base2;
+noteClientDaemon(client as never, 'fy_daemon_scene');
+const store = new AskStore();
+const answers = new AgendaAnswers(store, () => client, () => undefined, { backend: new MemoryAgendaOutboxBackend(), locks: null });
+const runtime = createAgendaRuntime(client, store, answers, { now: () => Date.now(), schedule: () => () => undefined });
+const AGENDA_SCREENS = [
+  { plugin: 'agenda', id: 'agenda', path: 'agenda', label: 'Agenda' },
+  { plugin: 'agenda', id: 'agenda-ask', path: 'agenda/:ferret/:ask', label: 'Ask' },
+  { plugin: 'agenda', id: 'agenda-topic', path: 'topic/:topic', label: 'Topic' },
+];
 const topics = { id: 'topics' };
 const shell = {
   runtime: {
@@ -66,4 +81,4 @@ const body = view === 'item' || view === 'topic'
   ? <AskPage ask={view === 'item' ? 'A1' : 'A40'} onBack={none} runtime={runtime} />
   : <PlacesPage onOpen={none} onOpenCard={none} onPlace={none} place={view as Place} runtime={runtime} />;
 const root = document.getElementById('root');
-if (root !== null) createRoot(root).render(<Shell screens={AGENDA_SCREENS}><ShellContext.Provider value={shell}>{body}</ShellContext.Provider></Shell>);
+if (root !== null) createRoot(root).render(<RouterProvider screens={AGENDA_SCREENS as never} shell={shell}>{body}</RouterProvider>);
