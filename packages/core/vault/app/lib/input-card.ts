@@ -234,7 +234,7 @@ export const OTHER_ACCOUNT_WORDS = 'Use another account…';
 /** Words for the same button while the hand-picked accounts are drawn below it. */
 export const HIDE_OTHER_ACCOUNTS_WORDS = 'Hide other accounts';
 
-/** The account as the owner named it, with the username it holds when it has one ("GitHub · kirinnee"). */
+/** The account as the owner named it, with the username it holds when it has one ("GitHub · sam-oss"). */
 export const offerWords = (offer: InputSavedOffer): string =>
   offer.username === undefined || offer.label.includes(`(${offer.username})`)
     ? offer.label
@@ -277,7 +277,7 @@ const PROVIDER_WORDS = { google: 'Google', github: 'GitHub', microsoft: 'Microso
 
 /**
  * How the account this target is for signs in, when it is not a plain password: the owner reads that the ferret should
- * be on the provider's page ("Sign in with Google via “Google · kirin”"). `undefined` for a password sign-in.
+ * be on the provider's page ("Sign in with Google via “Google · sam”"). `undefined` for a password sign-in.
  */
 export const signInNote = (request: InputRequest): string | undefined => {
   const signIn = request.saved?.signIn;

@@ -801,7 +801,7 @@ export class WardenCommandPrompts {
       return this.theOwners(sessionId, episode, next);
     // THE THREE ANSWERS for a ferret that works alone: Yes only on the short list, No (Esc and the hint) only on a command that is
     // dangerous by its program, and everything else stands: no key, nothing typed to the ferret, ONE row, and the question stays the
-    // notice's (the lead is told after three looks and Kirin sees it), as a question of the owner's does.
+    // notice's (the lead is told after three looks and Sam sees it), as a question of the owner's does.
     const answerKind =
       !driven && owner === undefined && !judged.safe
         ? answerOf(read.command, judgedDetail(frame, read), read.provenance)

@@ -42,6 +42,9 @@ export const RouteKeySchema = z
  * Each package lists only its OWN keys. A half's authority is its own package's keys plus those of every id in
  * `consumes`, each read from that id's entry in the same list; an id the list does not describe means no bridge at all.
  * It grants nothing on the daemon, which still checks the device's grants on every call. An added plugin never carries one.
+ *
+ * THIS DAEMON DOES NOT SEND IT in the list any more (no app code reads it, and it was most of the list's bytes). The field
+ * stays optional so a list from an older daemon is still read, and so the piece that needs it can ask for it separately.
  */
 export const ClientBridgesSchema = z.strictObject({
   /** The packages whose contracts this package consumes, by id. */
@@ -51,7 +54,6 @@ export const ClientBridgesSchema = z.strictObject({
   /** Names of the events it publishes or subscribes to. */
   events: z.array(z.string().min(1).max(128)).max(200),
 });
-export type ClientBridges = z.infer<typeof ClientBridgesSchema>;
 
 export const PluginListEntrySchema = z.strictObject({
   id: PluginHostIdSchema,
@@ -63,7 +65,7 @@ export const PluginListEntrySchema = z.strictObject({
   state: PluginStateSchema,
   reason: z.string().min(1).max(500).optional(),
   client: ClientHalfSchema.optional(),
-  /** Built-in packages only; absent for an added plugin, and for one this daemon cannot describe. */
+  /** Sent only by an older daemon (built-in packages); this daemon's list leaves it out. Absent for an added plugin. */
   bridges: ClientBridgesSchema.optional(),
 });
 export type PluginListEntry = z.infer<typeof PluginListEntrySchema>;

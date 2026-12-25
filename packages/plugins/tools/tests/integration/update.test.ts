@@ -26,7 +26,7 @@ import { LOCK, manifest, skill } from '../unit/support.ts';
 import { asksStandIn, ferretsStandIn, vaultStandIn } from './stand-ins.ts';
 
 const PROJECT = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
-const OTHER = { id: '22222222-2222-4222-8222-222222222222', name: 'liftoff', path: '/work/liftoff' };
+const OTHER = { id: '22222222-2222-4222-8222-222222222222', name: 'office', path: '/work/office' };
 const PIN = 'c'.repeat(40);
 const NEW_LOCK = `sha256-${'C'.repeat(43)}=`;
 const RELEASE = 'https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143916.23bf3288d87f/';
@@ -174,7 +174,7 @@ async function install(host: RunningHost) {
     flake: { ref: 'nixpkgs#aws', lock: LOCK },
   });
   for (const [project, source] of [
-    ['liftoff', { package: { manifest: pkg, skill: skill() } }],
+    ['office', { package: { manifest: pkg, skill: skill() } }],
     ['ferretry', { tool: 'aws' }],
   ] as const) {
     const added = await call(host, 'POST', '/v1/tools/installs', 'owner', {
@@ -332,7 +332,7 @@ describe('update and undo on a real host', () => {
     await until(async () => (await updates(host)).rows[0]?.build === undefined);
 
     // Removed from both projects, nothing is rooted any more.
-    for (const project of ['ferretry', 'liftoff'])
+    for (const project of ['ferretry', 'office'])
       await call(host, 'DELETE', '/v1/tools/installs/aws/work', 'owner', undefined, [['project', project]]);
     await until(async () => (await rooted(home)).length === 0);
     expect(await collect(home)).toEqual([]);

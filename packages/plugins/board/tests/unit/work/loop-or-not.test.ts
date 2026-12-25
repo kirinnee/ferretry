@@ -627,11 +627,9 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
       });
       await world.spec.write(F12, { markdown: merged }, LEAD);
       const said = { loop: { answer: 'yes', why: 'said so', said: 'use a loop' } } as const;
-      const refused = await refusalOf(world.work.triage(F12, said, LEAD));
-      should(refused.message).containEql(
-        'the loop answer of &F12 is written, but its plan is not before the owner now',
-      );
-      should(refused.message).containEql(OWNER_WANTS_LOOP);
+      const { next } = await world.work.triage(F12, said, LEAD);
+      should(next).containEql('The answer is written, but its plan is not before the owner now');
+      should(next).containEql(OWNER_WANTS_LOOP);
       should(loops.rows.get('F12')).containEql({ loop: 'yes', by: 'owner' });
       should(world.loopNotes).have.length(1);
       should(world.raised.approvals).have.length(1);
@@ -677,9 +675,9 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
     });
     await world.spec.write(F12, { markdown: plan }, LEAD);
     const said = { loop: { answer: 'yes', why: 'said so', said: 'loop it' } } as const;
-    const refused = await refusalOf(world.work.triage(F12, said, LEAD));
-    should(refused.message).containEql('is written, but its plan is not before the owner now');
-    should(refused.message).containEql('fy task spec');
+    const { next } = await world.work.triage(F12, said, LEAD);
+    should(next).containEql('is written, but its plan is not before the owner now');
+    should(next).containEql('fy task spec F12 --file');
     // The answer stands, its history line too, and no item is open.
     should(loops.rows.get('F12')?.loop).equal('yes');
     should(world.loopNotes).have.length(1);
@@ -701,9 +699,9 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
     // Meanwhile the topic may run on its own.
     topics.A7 = { autonomy: 'own', pinned: [] };
     const said = { loop: { answer: 'yes', why: 'said so', said: 'loop it' } } as const;
-    const refused = await refusalOf(world.work.triage(F12, said, LEAD));
-    should(refused.message).containEql('is written, but its plan is not before the owner now');
-    should(refused.message).containEql('then it goes on, or the owner is asked if a yes is needed');
+    const { next } = await world.work.triage(F12, said, LEAD);
+    should(next).containEql('is written, but its plan is not before the owner now');
+    should(next).containEql('then it goes on, or the owner is asked if a yes is needed');
     should(world.raised.approvals).have.length(1);
     // Written again as it is told, the plan goes on.
     await world.spec.write(F12, { markdown: plan }, LEAD);

@@ -9,7 +9,7 @@ type Api = NonNullable<Parameters<typeof budgetNoticesOnAsks>[0] extends () => i
 const DAY = Date.parse('2026-10-31T00:00:00Z');
 /** Noon of the day before the reset. */
 const NOW = DAY - 12 * 3_600_000;
-const REF = 'budget:liftoff:daily:2026-10-31T00:00:00.000Z';
+const REF = 'budget:office:daily:2026-10-31T00:00:00.000Z';
 
 function fakeAsks(rows: readonly { id: string; key: string | undefined }[], pages = 1) {
   const seen: { find: unknown[]; close: unknown[] } = { find: [], close: [] };
@@ -37,14 +37,14 @@ describe('budgetNoticesOnAsks', () => {
       [
         { id: 'A1', key: `${REF}:h6000` },
         { id: 'A2', key: undefined },
-        { id: 'A3', key: `${REF.replace('liftoff', 'home')}:h6000` },
+        { id: 'A3', key: `${REF.replace('office', 'home')}:h6000` },
       ],
       2,
     );
     const open = await budgetNoticesOnAsks(() => api).open();
     should(open).eql([
       { id: 'A1', ref: `${REF}:h6000` },
-      { id: 'A3', ref: `${REF.replace('liftoff', 'home')}:h6000` },
+      { id: 'A3', ref: `${REF.replace('office', 'home')}:h6000` },
     ]);
     should(seen.find[0]).match({ keyPrefix: 'budget:', state: ['open'] });
   });
@@ -67,8 +67,8 @@ describe('budgetNoticesOnAsks', () => {
 
 describe('parseNoticeRef', () => {
   it('should read the login, period, reset and limit, and a reference from before the limit was part of it', () => {
-    should(parseNoticeRef(`${REF}:h6000`)).eql({ login: 'liftoff', period: 'daily', resetsAtMs: DAY, hardCents: 6000 });
-    should(parseNoticeRef(REF)).eql({ login: 'liftoff', period: 'daily', resetsAtMs: DAY });
+    should(parseNoticeRef(`${REF}:h6000`)).eql({ login: 'office', period: 'daily', resetsAtMs: DAY, hardCents: 6000 });
+    should(parseNoticeRef(REF)).eql({ login: 'office', period: 'daily', resetsAtMs: DAY });
     should(parseNoticeRef('budget:a.b-c_d:weekly:2026-10-31T00:00:00.000Z:h50')).match({
       login: 'a.b-c_d',
       period: 'weekly',
@@ -76,9 +76,9 @@ describe('parseNoticeRef', () => {
   });
 
   it('should read nothing from a key that is not a limit notice', () => {
-    should(parseNoticeRef('budget:liftoff')).equal(undefined);
+    should(parseNoticeRef('budget:office')).equal(undefined);
     should(parseNoticeRef('standing:budget:x:daily:2026-10-31T00:00:00.000Z')).equal(undefined);
-    should(parseNoticeRef('budget:liftoff:monthly:2026-10-31T00:00:00.000Z:h1')).equal(undefined);
+    should(parseNoticeRef('budget:office:monthly:2026-10-31T00:00:00.000Z:h1')).equal(undefined);
   });
 });
 
@@ -86,8 +86,8 @@ const state = (
   over: Partial<LoginBudgetState['periods']['daily'] & object> & { partial?: boolean } = {},
 ): LoginBudgetState =>
   ({
-    id: 'liftoff',
-    agents: ['liftoff'],
+    id: 'office',
+    agents: ['office'],
     timeZone: 'UTC',
     timeZoneSet: false,
     level: 'ok',
@@ -108,7 +108,7 @@ const state = (
 describe('staleNoticeRefs', () => {
   it("should name a notice of a limit that is not the login's limit any more, and keep one that still holds", () => {
     const states = new Map([
-      ['liftoff', state({ level: 'over_hard', limit: { trigger: 80, hard: 100 }, spentUsd: 120 })],
+      ['office', state({ level: 'over_hard', limit: { trigger: 80, hard: 100 }, spentUsd: 120 })],
     ]);
     should(staleNoticeRefs([`${REF}:h10000`, `${REF}:h6000`], states, true, NOW)).eql([`${REF}:h6000`]);
   });
@@ -119,18 +119,18 @@ describe('staleNoticeRefs', () => {
       id,
     });
     const states = new Map([
-      ['liftoff', over('liftoff', 100)],
+      ['office', over('office', 100)],
       ['home', over('home', 60)],
     ]);
-    const home = REF.replace('liftoff', 'home');
-    // liftoff's limit was raised from 60 to 100 and is passed again (its 60 item is stale); home still holds its own 60.
+    const home = REF.replace('office', 'home');
+    // office's limit was raised from 60 to 100 and is passed again (its 60 item is stale); home still holds its own 60.
     should(staleNoticeRefs([`${REF}:h6000`, `${REF}:h10000`, `${home}:h6000`], states, true, NOW)).eql([
       `${REF}:h6000`,
     ]);
-    const weekly = 'budget:liftoff:weekly:2026-11-02T00:00:00.000Z:h50000';
+    const weekly = 'budget:office:weekly:2026-11-02T00:00:00.000Z:h50000';
     const both = new Map([
       [
-        'liftoff',
+        'office',
         {
           ...state({ level: 'ok' }),
           periods: {
@@ -149,15 +149,15 @@ describe('staleNoticeRefs', () => {
   });
 
   it('should keep every item when nothing has been measured, and when the reading is partial and not over the limit', () => {
-    const under = new Map([['liftoff', state()]]);
+    const under = new Map([['office', state()]]);
     should(staleNoticeRefs([`${REF}:h10000`], under, false, NOW)).eql([]);
-    const partial = new Map([['liftoff', state({ partial: true })]]);
+    const partial = new Map([['office', state({ partial: true })]]);
     should(staleNoticeRefs([`${REF}:h10000`], partial, true, NOW)).eql([]);
   });
 
   it('should close at the reset by the clock alone, and when the limit named is not the one in effect, whatever was measured', () => {
     const states = new Map([
-      ['liftoff', state({ level: 'over_hard', limit: { trigger: 80, hard: 100 }, spentUsd: 120, partial: true })],
+      ['office', state({ level: 'over_hard', limit: { trigger: 80, hard: 100 }, spentUsd: 120, partial: true })],
     ]);
     // Past its reset: closed with nothing measured at all.
     should(staleNoticeRefs([`${REF}:h10000`], states, false, DAY + 1)).eql([`${REF}:h10000`]);
@@ -168,12 +168,10 @@ describe('staleNoticeRefs', () => {
   });
 
   it('should close an item of an earlier build (no amount) only when one of this build stands for the same period, or the login is not past its limit', () => {
-    const over = new Map([
-      ['liftoff', state({ level: 'over_hard', limit: { trigger: 80, hard: 100 }, spentUsd: 120 })],
-    ]);
+    const over = new Map([['office', state({ level: 'over_hard', limit: { trigger: 80, hard: 100 }, spentUsd: 120 })]]);
     should(staleNoticeRefs([REF], over, true, NOW)).eql([]);
     should(staleNoticeRefs([REF, `${REF}:h10000`], over, true, NOW)).eql([REF]);
-    const under = new Map([['liftoff', state()]]);
+    const under = new Map([['office', state()]]);
     should(staleNoticeRefs([REF], under, true, NOW)).eql([REF]);
     should(staleNoticeRefs([REF], under, false, NOW)).eql([]);
   });

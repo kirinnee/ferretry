@@ -52,9 +52,9 @@ describe('MoveReplayGuard', () => {
     // The replay must not have started a second relaunch while the first is still running.
     expect(performed).toBe(1);
 
-    gate.settle(view('codex-auto-atomi'));
-    expect((await first).config.agent).toBe('codex-auto-atomi');
-    expect((await replay).config.agent).toBe('codex-auto-atomi');
+    gate.settle(view('codex-auto-acorn'));
+    expect((await first).config.agent).toBe('codex-auto-acorn');
+    expect((await replay).config.agent).toBe('codex-auto-acorn');
     expect(performed).toBe(1);
   });
 
@@ -63,11 +63,11 @@ describe('MoveReplayGuard', () => {
     let performed = 0;
     const perform = async () => {
       performed += 1;
-      return view('codex-auto-atomi');
+      return view('codex-auto-acorn');
     };
 
-    expect((await guard.run(key('r1'), 'target-a', perform)).config.agent).toBe('codex-auto-atomi');
-    expect((await guard.run(key('r1'), 'target-a', perform)).config.agent).toBe('codex-auto-atomi');
+    expect((await guard.run(key('r1'), 'target-a', perform)).config.agent).toBe('codex-auto-acorn');
+    expect((await guard.run(key('r1'), 'target-a', perform)).config.agent).toBe('codex-auto-acorn');
     expect(performed).toBe(1);
   });
 
@@ -79,7 +79,7 @@ describe('MoveReplayGuard', () => {
       async () => {
         throw new Error('in-flight work refuses this move');
       },
-      async () => view('codex-auto-atomi'),
+      async () => view('codex-auto-acorn'),
     ];
     let performed = 0;
     const perform = () => {
@@ -90,7 +90,7 @@ describe('MoveReplayGuard', () => {
     };
 
     await expect(guard.run(key('r1'), 'target-a', perform)).rejects.toThrow('in-flight work refuses');
-    expect((await guard.run(key('r1'), 'target-a', perform)).config.agent).toBe('codex-auto-atomi');
+    expect((await guard.run(key('r1'), 'target-a', perform)).config.agent).toBe('codex-auto-acorn');
     expect(performed).toBe(2);
   });
 
@@ -115,7 +115,7 @@ describe('MoveReplayGuard', () => {
     let performed = 0;
     const perform = async () => {
       performed += 1;
-      return view('codex-auto-atomi');
+      return view('codex-auto-acorn');
     };
 
     await guard.run(key('r1'), 'target-a', perform);
@@ -126,7 +126,7 @@ describe('MoveReplayGuard', () => {
     const gate = deferred();
     const running = guard.run(key('r2'), 'target-a', () => gate.promise);
     await expect(guard.run(key('r2'), 'target-b', perform)).rejects.toThrow('was already used for a different');
-    gate.settle(view('codex-auto-atomi'));
+    gate.settle(view('codex-auto-acorn'));
     await running;
     expect(performed).toBe(1);
   });
@@ -296,9 +296,9 @@ describe('MoveReplayGuard admission', () => {
     const replay = guard.run(key('r1'), 'target-a', perform);
     expect(performed).toBe(1);
 
-    gate.settle(view('codex-auto-atomi'));
-    expect((await first).config.agent).toBe('codex-auto-atomi');
-    expect((await replay).config.agent).toBe('codex-auto-atomi');
+    gate.settle(view('codex-auto-acorn'));
+    expect((await first).config.agent).toBe('codex-auto-acorn');
+    expect((await replay).config.agent).toBe('codex-auto-acorn');
     expect(performed).toBe(1);
   });
 

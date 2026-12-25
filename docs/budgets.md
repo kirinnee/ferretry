@@ -48,7 +48,7 @@ ever moves it (the next section's last paragraph).
 ```yaml
 # config/usage.yaml
 budgets:
-  claude-liftoff:
+  claude-office:
     daily: { trigger: 40, hard: 60 } # dollars; either level may be left out
     weekly: { trigger: 150, hard: 200 } # either period may be left out
 timeZone: America/Los_Angeles # IANA; absent: the host's own zone

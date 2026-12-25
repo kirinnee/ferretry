@@ -206,6 +206,8 @@ export interface BoardWorld {
   readonly ferretArchived: (payload: unknown) => Promise<number>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
+  /** When the sweep last reminded each open task's ferret (`BoardApi.remindedAt`). */
+  readonly remindedAt: () => Promise<Readonly<Record<string, string>>>;
   /** Every open orphaned task, from one snapshot (`BoardApi.orphanedCards`). */
   readonly orphanedCards: () => Promise<OrphanedTasks>;
   /** The task a ferret works on, when it is on this machine (`BoardApi.focusOf`). Not-found is `undefined`. */
@@ -420,6 +422,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
     ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),
+    noRounds: async task => (await unreviewed.rounds(task)).kind === 'none',
     effects: { hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret) },
     tell: leadLines.tell,
     lines: leadLines.lines,
@@ -612,6 +615,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
+    resultTold: async id => await service.resultTold(id),
     // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),
     ownerAskedLoop: async task => {
@@ -807,6 +811,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,
+    remindedAt: async () => (await sweepMemory.read()).nudged,
     orphanedCards: async () => {
       const { views } = await service.orphanedCards();
       return { cards: views };

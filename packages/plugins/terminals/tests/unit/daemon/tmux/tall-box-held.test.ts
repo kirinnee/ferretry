@@ -93,7 +93,7 @@ describe('only the last box on the screen counts', () => {
 });
 
 /**
- * Words typed IN FRONT of ours (Kirin types "wait, " in the moment between the empty box and our text) usually leave the
+ * Words typed IN FRONT of ours (Sam types "wait, " in the moment between the empty box and our text) usually leave the
  * row count as it was, because the last row has room. They move every break, so each shown row must be the row ours takes.
  */
 describe('words in front of ours are not ours', () => {

@@ -126,6 +126,7 @@ export interface BudgetServicePorts {
     /**
      * Whether what was SPENT is known whole (every ferret's record read). Absent or `false`: nothing is closed for being "no longer past
      * the limit", because a short list reads as nothing spent; what the clock and the configuration know (a reset, a changed limit) still closes.
+     * (Absent is "not whole": the safe side.)
      */
     complete?(): Promise<boolean>;
   };
@@ -243,20 +244,23 @@ export class BudgetService {
       }
     }
     // OUTSIDE the tick: a slow or stuck Asks must never hold the hard limit (the next tick would join it and stop nothing).
-    if (config.known !== false) this.#settleLater(states);
+    this.#configKnown = config.known !== false;
+    if (this.#configKnown) this.#settleLater();
   }
 
   /** The closing of notices that is running, if one is: only ONE at a time, and never awaited by a tick. */
   #settling: Promise<void> | undefined;
+  /** Whether the last tick read a configuration in effect (a `known: false` one closes nothing). */
+  #configKnown = false;
 
   /** Waits for the closing of notices that a tick started (tests, and a shutdown that wants it done). */
   async idle(): Promise<void> {
     await this.#settling;
   }
 
-  #settleLater(states: ReadonlyMap<string, LoginBudgetState>): void {
+  #settleLater(): void {
     if (this.ports.notices === undefined || this.#settling !== undefined) return;
-    this.#settling = this.#settleNotices(states)
+    this.#settling = this.#settleNotices()
       .catch(() => undefined)
       .finally(() => {
         this.#settling = undefined;
@@ -267,12 +271,16 @@ export class BudgetService {
    * Close the owner's limit notices that are no longer true. Read from the items themselves on every tick (not from an event), so a
    * restart between the raise and the close leaves nothing open; `staleNoticeRefs` names only what it KNOWS is over.
    */
-  async #settleNotices(states: ReadonlyMap<string, LoginBudgetState>): Promise<void> {
+  async #settleNotices(): Promise<void> {
     const notices = this.ports.notices;
     if (notices === undefined) return;
     const open = await notices.open();
     if (open.length === 0) return;
-    const whole = this.ports.meter.measured && (notices.complete === undefined ? true : await notices.complete());
+    const whole = this.ports.meter.measured && notices.complete !== undefined && (await notices.complete());
+    // Judged by what stands NOW, after the list has answered: Asks may answer minutes late, and a limit raised and hit meanwhile has a new,
+    // true item in the list that the states of the tick that asked would close. And nothing is closed while no configuration is in effect.
+    if (!this.#configKnown) return;
+    const states = this.#states;
     const stale = new Set(
       staleNoticeRefs(
         open.map(row => row.ref),

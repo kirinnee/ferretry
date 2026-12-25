@@ -678,6 +678,11 @@ export class BoardService {
     return outcome;
   }
 
+  /** The owner has the result of this tiny task and its ferret said no done (`tiny-done.ts`): it ends as with one. */
+  async resultTold(id: TaskId): Promise<void> {
+    await this.recorded.told(id);
+  }
+
   /** One action on one task. */
   async act(id: TaskId, request: TaskActionRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
     // An assign is judged inside the write: a helper that is the task's assignee may hand it down (`decide`).
@@ -991,7 +996,7 @@ export class BoardService {
       ) {
         throw new BoardError(
           error.code,
-          `${error.message}; your lead holds it: claim it first: fy task claim ${formatTaskRef(task)}`,
+          `${error.message}; your lead holds it: claim it first: fy task claim ${task.id}`,
           error.allowed,
         );
       }
@@ -1020,11 +1025,11 @@ export class BoardService {
     return await this.claimCommand(caller, task);
   }
 
-  /** `fy task claim &F12` when the caller may claim the task; `undefined` when it may not. */
+  /** `fy task claim F12` when the caller may claim the task; `undefined` when it may not. */
   private async claimCommand(caller: BoardCaller, task: Task): Promise<string | undefined> {
     if (caller.kind !== 'ferret') return undefined;
     const from = claimableFrom(caller, task, await ancestorsOf(caller.ferret, this.ports.parents));
-    return from === undefined ? undefined : `fy task claim ${formatTaskRef(task)}`;
+    return from === undefined ? undefined : `fy task claim ${task.id}`;
   }
 
   /**

@@ -235,8 +235,11 @@ describe('a folded box at other widths', () => {
   const wrapped = (words: readonly string[], width: number): readonly string[] => {
     const rows: string[] = [];
     let row = '';
+    // the space after a row filled exactly to the edge stands at the start of the next row and takes one place of its width
+    let carry = 0;
     for (const word of words) {
-      if (row !== '' && row.length + 1 + word.length > width) {
+      if (row !== '' && row.length + carry + 1 + word.length > width) {
+        carry = row.length + carry === width ? 1 : 0;
         rows.push(row);
         row = word;
       } else row = row === '' ? word : `${row} ${word}`;

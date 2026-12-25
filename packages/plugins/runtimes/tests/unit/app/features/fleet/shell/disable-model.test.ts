@@ -17,8 +17,8 @@ import {
 const at = (value: string): Instant => InstantSchema.parse(value);
 
 const NOW = Date.parse('2026-10-30T12:00:00.000Z');
-const LOGIN = { kind: 'login', id: 'liftoff' } as const;
-const RUNTIME = { kind: 'runtime', name: 'liftoff-agent' } as const;
+const LOGIN = { kind: 'login', id: 'office' } as const;
+const RUNTIME = { kind: 'runtime', name: 'office-agent' } as const;
 
 describe('untilFor', () => {
   it('should end at nothing for "until I turn it on"', () => {
@@ -53,19 +53,19 @@ describe('the changes', () => {
   it('should switch a login off with a trimmed reason and an end', () => {
     expect(disableChange(LOGIN, '  spend limit ', at('2026-11-01T00:00:00.000Z'))).toEqual({
       kind: 'credential.disable',
-      id: 'liftoff',
+      id: 'office',
       reason: 'spend limit',
       until: at('2026-11-01T00:00:00.000Z'),
     });
   });
 
   it('should leave out a blank reason and no end', () => {
-    expect(disableChange(RUNTIME, '   ', undefined)).toEqual({ kind: 'runtime.disable', name: 'liftoff-agent' });
+    expect(disableChange(RUNTIME, '   ', undefined)).toEqual({ kind: 'runtime.disable', name: 'office-agent' });
   });
 
   it('should switch either back on', () => {
-    expect(enableChange(LOGIN)).toEqual({ kind: 'credential.enable', id: 'liftoff' });
-    expect(enableChange(RUNTIME)).toEqual({ kind: 'runtime.enable', name: 'liftoff-agent' });
+    expect(enableChange(LOGIN)).toEqual({ kind: 'credential.enable', id: 'office' });
+    expect(enableChange(RUNTIME)).toEqual({ kind: 'runtime.enable', name: 'office-agent' });
   });
 });
 
@@ -104,7 +104,7 @@ describe('what an off switch says', () => {
 describe('whose block it is', () => {
   it('should hand a runtime held off by its login to the login', () => {
     expect(switchOwner(RUNTIME, { source: 'login' })).toBe('login');
-    expect(offHeadline(RUNTIME, { source: 'login' }, 'liftoff')).toBe('Off because its login liftoff is disabled');
+    expect(offHeadline(RUNTIME, { source: 'login' }, 'office')).toBe('Off because its login office is disabled');
   });
 
   it('should keep its own block, and a login’s, with the switch in front of you', () => {

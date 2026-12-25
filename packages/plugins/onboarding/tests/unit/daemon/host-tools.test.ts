@@ -76,6 +76,73 @@ describe('readHostTools', () => {
     expect(by.cloudflared?.needed).toBe('optional');
   });
 
+  test('git is optional on every system, and no sentence says projects or the board need it', async () => {
+    for (const platform of ['linux', 'darwin', 'other'] as const) {
+      const row = await rowOf({ platform, tools: 'absent' }, 'git');
+      expect(row).toMatchObject({ state: 'missing', needed: 'optional' });
+      expect(row?.line).toContain('Branches, worktrees and pull requests need git');
+      expect(row?.line).not.toMatch(/projects and the board/iu);
+    }
+    const here = await rowOf({ platform: 'linux', commands: { git: '/usr/bin/git' } }, 'git');
+    expect(here).toMatchObject({ state: 'present', needed: 'optional' });
+    expect(here?.line).not.toMatch(/projects and the board/iu);
+  });
+
+  test('the git row offers the line of the package manager that is THERE, from the one table the installer is held to', async () => {
+    const fixOf = async (machine: Machine): Promise<string | undefined> => (await rowOf(machine, 'git'))?.fix;
+    expect(await fixOf({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' } })).toBe(
+      'Install it with `sudo apt install git`.',
+    );
+    expect(await fixOf({ platform: 'linux', commands: { dnf: '/usr/bin/dnf' } })).toBe(
+      'Install it with `sudo dnf install git`.',
+    );
+    expect(await fixOf({ platform: 'linux', commands: { pacman: '/usr/bin/pacman' } })).toBe(
+      'Install it with `sudo pacman -S git`.',
+    );
+    expect(await fixOf({ platform: 'linux', commands: { zypper: '/usr/bin/zypper' } })).toBe(
+      'Install it with `sudo zypper install git`.',
+    );
+    expect(await fixOf({ platform: 'linux', commands: { apk: '/sbin/apk' } })).toBe(
+      'Install it with `sudo apk add git`.',
+    );
+    expect(await fixOf({ platform: 'linux', commands: { brew: '/home/linuxbrew/.linuxbrew/bin/brew' } })).toBe(
+      'Install it with `brew install git`.',
+    );
+    expect(await fixOf({ platform: 'linux', commands: { nix: '/nix/var/nix/profiles/default/bin/nix' } })).toBe(
+      'Install it with `nix profile install nixpkgs#git`.',
+    );
+    // The system's own manager wins over Homebrew and Nix, which come last.
+    expect(
+      await fixOf({
+        platform: 'linux',
+        commands: { nix: '/usr/bin/nix', 'apt-get': '/usr/bin/apt-get', brew: '/usr/bin/brew' },
+      }),
+    ).toBe('Install it with `sudo apt install git`.');
+  });
+
+  test('on a Mac the git row names Homebrew when it is there, then Nix, and Apple’s Command Line Tools last as what they are', async () => {
+    const fixOf = async (commands: Record<string, string>): Promise<string | undefined> =>
+      (await rowOf({ platform: 'darwin', commands, tools: 'absent' }, 'git'))?.fix;
+    expect(await fixOf({ brew: '/opt/homebrew/bin/brew' })).toBe(
+      'Install it with `brew install git`. Then check again.',
+    );
+    expect(await fixOf({ nix: '/nix/var/nix/profiles/default/bin/nix' })).toBe(
+      'Install it with `nix profile install nixpkgs#git`. Then check again.',
+    );
+    expect(await fixOf({})).toContain('several hundred megabytes');
+    // A Mac never reads a Linux manager.
+    expect(await fixOf({ 'apt-get': '/usr/bin/apt-get' })).not.toContain('apt');
+  });
+
+  test('no package manager is asked to run, and one the kernel refuses to look up counts as absent', async () => {
+    const probe = probeOf({ platform: 'linux', throws: ['apt-get'], commands: { dnf: '/usr/bin/dnf' } });
+    const view = await readHostTools(probe);
+    expect(view.tools.find(row => row.id === 'git')?.fix).toBe('Install it with `sudo dnf install git`.');
+    expect(probe.asked).toEqual(
+      expect.arrayContaining(['apt-get', 'dnf', 'yum', 'pacman', 'zypper', 'apk', 'brew', 'nix']),
+    );
+  });
+
   test('x11 names only the half that is missing', async () => {
     const row = await rowOf({ platform: 'linux', commands: { Xvfb: '/usr/bin/Xvfb' } }, 'x11');
     expect(row?.state).toBe('missing');
@@ -104,8 +171,8 @@ describe('readHostTools', () => {
     const row = await rowOf({ platform: 'darwin', commands: { git: '/usr/bin/git' }, tools: 'absent' }, 'git');
     expect(row).toMatchObject({
       state: 'missing',
-      needed: 'required',
-      fix: 'Run `xcode-select --install`, then check again.',
+      needed: 'optional',
+      fix: 'Install it with `xcode-select --install` (Apple’s Command Line Tools, several hundred megabytes), or get Homebrew from https://brew.sh and run `brew install git`. Then check again.',
     });
     expect(row?.line).toContain('stub');
   });
@@ -160,7 +227,7 @@ describe('the doctor rows', () => {
 
   test('a missing required tool is a failure; a missing optional one is a warning that names what is lost', async () => {
     const probe = probeOf({ platform: 'darwin', commands: { git: '/usr/bin/git' }, tools: 'absent' });
-    expect(await hostDoctor(probe, 'git')()).toMatchObject({ state: 'fail', requirement: 'required', name: 'git' });
+    expect(await hostDoctor(probe, 'git')()).toMatchObject({ state: 'warn', requirement: 'optional', name: 'git' });
     expect(await hostDoctor(probe, 'chrome')()).toMatchObject({ state: 'warn', requirement: 'optional' });
   });
 

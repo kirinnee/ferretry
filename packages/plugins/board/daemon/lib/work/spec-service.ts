@@ -156,6 +156,8 @@ export interface SpecEffects {
    * when the lead could not be told FOR NOW: the answer is then not finished and its caller tries it again.
    */
   told?(event: SpecTold): Promise<void>;
+  /** What `ferret` does now that its plan is taken and the task is at work: start the rounds, when a loop was decided and one can run. */
+  nextStep?(task: Task, ferret: string): Promise<string | undefined>;
   /**
    * What the rounds need to be asked at a write. Absent: no such check, as before.
    */
@@ -338,7 +340,18 @@ export class SpecService {
     if (done.version > 1)
       await this.asks.withdraw(specEntry(id, done.version - 1), 'superseded').catch(() => undefined);
     if (done.current) await this.ensureAsks(done.task, caller);
-    return done.response;
+    return await this.withNext(done, caller);
+  }
+
+  /** The answer with the next step in it, for a ferret whose plan was just taken: "at work" alone was read as "build it yourself". */
+  private async withNext(
+    done: { readonly task: Task; readonly response: WorkSpecResponse },
+    caller: BoardCaller,
+  ): Promise<WorkSpecResponse> {
+    if (caller.kind !== 'ferret' || done.response.approval.state !== 'approved' || done.task.work.stage !== 'work')
+      return done.response;
+    const next = await this.effects.nextStep?.(done.task, caller.ferret).catch(() => undefined);
+    return next === undefined ? done.response : { ...done.response, next };
   }
 
   /** The open-work list of a task: what its plan must say how it fits (`## Fits with the open work`); `undefined` when the plan is not asked. */
@@ -409,7 +422,7 @@ export class SpecService {
     // The topic's own word comes AFTER the owner's yes (and after the lead was told), as its own item, never before: only the owner's yes
     // to a plan that needed him can be the second one.
     if (caller.kind === 'owner' && neededOwner) await this.topicWord(done.task, caller);
-    return done.response;
+    return await this.withNext(done, caller);
   }
 
   /**

@@ -130,14 +130,10 @@ describe('the liveness monitor', () => {
     should(monitor.ledger('s1')).be.undefined();
   });
 
-  it('should never nudge or freeze a waiting or interactive ferret, and never nudge when it may not', async () => {
+  it('should never nudge or freeze a waiting ferret, and never nudge when it may not', async () => {
     // Arrange
     const { monitor, advance } = subject({
-      targets: () => [
-        target({ id: 'parked', waiting: true }),
-        target({ id: 'chat', mode: 'interactive' }),
-        target({ id: 'plain' }),
-      ],
+      targets: () => [target({ id: 'parked', waiting: true }), target({ id: 'plain' })],
     });
     const events: string[] = [];
 
@@ -149,6 +145,183 @@ describe('the liveness monitor', () => {
 
     // Assert
     should(events).deepEqual(['plain:frozen']);
+  });
+
+  describe('a ferret the owner drives, in the middle of a turn', () => {
+    const driven = (overrides: Partial<LivenessTarget> = {}): LivenessTarget =>
+      target({ id: 'chat', mode: 'interactive', turnState: 'working', ...overrides });
+    /** Ticks for `minutes` and returns what each tick said, as `tick:kind`. */
+    async function run(
+      monitor: WardenLivenessMonitor,
+      advance: (ms: number) => void,
+      minutes: number,
+      nudgeAllowed = true,
+    ): Promise<string[]> {
+      const said: string[] = [];
+      for (let tick = 0; tick <= minutes * 2; tick += 1) {
+        said.push(...(await monitor.tick({ nudgeAllowed })).map(event => `${tick}:${event.kind}`));
+        advance(TICK_MS);
+      }
+      return said;
+    }
+
+    it('should only SEE a ferret with no sign of life: a frozen mark after the frozen time, never a nudge, even where nudging is allowed', async () => {
+      // Arrange
+      const { monitor, advance } = subject({ targets: () => [driven()] });
+      monitor.arm();
+
+      // Act: twenty minutes of total silence
+      const said = await run(monitor, advance, 20);
+
+      // Assert
+      should(said.filter(entry => entry.endsWith(':nudge'))).deepEqual([]);
+      should(said.filter(entry => entry.endsWith(':frozen'))).have.length(1);
+      should(monitor.frozenAt('chat')).not.be.undefined();
+    });
+
+    it("should not let the owner's own typing keep it alive: only the ferret's own work is the clock", async () => {
+      // Arrange: the first turn is never answered, and a person sends a line every four minutes (the transcript grows, the model writes nothing)
+      let lines = 0;
+      let tick = 0;
+      const { monitor, advance } = subject({
+        targets: () => [driven()],
+        sample: () => {
+          tick += 1;
+          if (tick % 8 === 0) lines += 1;
+          // The model's lines WERE read and it has written none: `{}` (an unread transcript would have no `model` at all).
+          return { paneHash: 'same', transcriptHash: `person-${lines}`, model: {} };
+        },
+      });
+      monitor.arm();
+
+      // Act
+      const said = await run(monitor, advance, 20);
+
+      // Assert
+      should(said.filter(entry => entry.endsWith(':frozen'))).have.length(1);
+    });
+
+    it('should never read a transcript whose model lines could not be read as silence: the digest stays the life sign', async () => {
+      // Arrange: the model is unread (no model in the sample) while the transcript keeps growing
+      let tick = 0;
+      const { monitor, advance } = subject({
+        targets: () => [driven()],
+        sample: () => {
+          tick += 1;
+          return { paneHash: 'same', transcriptHash: `grows-${tick}` };
+        },
+      });
+      monitor.arm();
+
+      // Act
+      const said = await run(monitor, advance, 30);
+
+      // Assert
+      should(said).deepEqual([]);
+      should(monitor.frozenAt('chat')).be.undefined();
+    });
+
+    for (const [name, turnState] of [
+      ['the owner pressed Escape and the ferret is at its prompt', 'your-turn'],
+      ['the ferret asks a question', 'needs-input'],
+    ] as const)
+      it(`should close the mark at the next look when ${name}: told only while the turn is working`, async () => {
+        // Arrange: a turn that hangs for twenty minutes
+        let state: LivenessTarget['turnState'] = 'working';
+        const { monitor, advance } = subject({ targets: () => [driven({ turnState: state })] });
+        monitor.arm();
+        const first = await run(monitor, advance, 20);
+        should(first.filter(entry => entry.endsWith(':frozen'))).have.length(1);
+        should(monitor.frozenAt('chat')).not.be.undefined();
+
+        // Act: the turn ends (or turns into a question) with no line of the ferret's own
+        state = turnState;
+        const after = await run(monitor, advance, 10);
+
+        // Assert
+        should(after.filter(entry => entry.endsWith(':frozen'))).deepEqual([]);
+        should(monitor.frozenAt('chat')).be.undefined();
+      });
+
+    it('should keep an old mark through a look that read no screen: the same hang is never closed and told again under a new instant', async () => {
+      // Arrange: a hang told after fifteen minutes; then ONE look whose sample failed ({}), then the same silence again
+      let tick = 0;
+      let failAt = -1;
+      const { monitor, advance } = subject({
+        targets: () => [driven()],
+        sample: () => {
+          tick += 1;
+          return tick === failAt ? {} : { paneHash: 'same', transcriptHash: 'same', model: {} };
+        },
+      });
+      monitor.arm();
+      const first = await run(monitor, advance, 20);
+      const mark = monitor.frozenAt('chat');
+      should(first.filter(entry => entry.endsWith(':frozen'))).have.length(1);
+      should(mark).not.be.undefined();
+
+      // Act
+      failAt = tick + 1;
+      const after = await run(monitor, advance, 20);
+
+      // Assert: the same mark, and no second frozen verdict
+      should(monitor.frozenAt('chat')).equal(mark);
+      should(after.filter(entry => entry.endsWith(':frozen'))).deepEqual([]);
+    });
+
+    it('should say nothing of a ferret without a screen: a model line and no pane for thirty minutes is no verdict', async () => {
+      // Arrange: an ACP runner: no terminal text and no hash, only a model line (a tool call that runs for a long time)
+      const { monitor, advance } = subject({
+        targets: () => [driven()],
+        sample: () => ({ model: { at: new Date(NOW).toISOString() } }),
+      });
+      monitor.arm();
+
+      // Act
+      const said = await run(monitor, advance, 30);
+
+      // Assert
+      should(said).deepEqual([]);
+      should(monitor.frozenAt('chat')).be.undefined();
+    });
+
+    it("should read the ferret's own model lines, a counter or a program of its own as life", async () => {
+      // Arrange: the model writes a line every five minutes
+      let tick = 0;
+      const { monitor, advance } = subject({
+        targets: () => [driven()],
+        sample: () => {
+          tick += 1;
+          return {
+            paneHash: 'same',
+            transcriptHash: `all-${Math.floor(tick / 10)}`,
+            model: { at: new Date(NOW + Math.floor(tick / 10) * 300_000).toISOString() },
+          };
+        },
+      });
+      monitor.arm();
+
+      // Act
+      const said = await run(monitor, advance, 30);
+
+      // Assert
+      should(said).deepEqual([]);
+      should(monitor.frozenAt('chat')).be.undefined();
+    });
+
+    it('should judge nothing of a ferret that waits on its owner or is at its prompt', async () => {
+      // Arrange
+      const { monitor, advance } = subject({
+        targets: () => [driven({ turnState: 'your-turn' }), driven({ id: 'parked', waiting: true })],
+      });
+      monitor.arm();
+
+      // Act
+      const said = await run(monitor, advance, 25);
+
+      // Assert
+      should(said).deepEqual([]);
+    });
   });
 
   it('should discount a tick that ran long after it was due, starting the silence again', async () => {
