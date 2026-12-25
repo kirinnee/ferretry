@@ -457,6 +457,7 @@ export class WardenLivenessMonitor {
           });
         }
       }
+      const longReal = (await this.ports.longProcess?.(target, sample, nowMs, declaredLongWork(target, nowMs))) === true;
       const suspended =
         late ||
         !timely ||
@@ -464,11 +465,13 @@ export class WardenLivenessMonitor {
         waitingOnOwner(target.turnState, false) ||
         declaredLongWork(target, nowMs) ||
         grace ||
-        (await this.ports.longProcess?.(target, sample, nowMs, declaredLongWork(target, nowMs))) === true;
+        longReal;
       const normal =
         !suspended && !clockJumped && (sample.paneHash !== undefined || sample.transcriptHash !== undefined);
       this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn, normal));
-      const step = reflexStep(anchored, nowMs, this.settings(target), {
+      // A command the look reads as real work is movement: the old quiet flag (sus_subprocess) must not call it stuck.
+      const working = longReal ? { ...anchored, ledger: { ...anchored.ledger, lastMeaningfulPaneAt: new Date(nowMs).toISOString() } } : anchored;
+      const step = reflexStep(working, nowMs, this.settings(target), {
         nudgeAllowed: options.nudgeAllowed,
         suspended,
       });
