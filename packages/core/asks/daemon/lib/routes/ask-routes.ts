@@ -21,6 +21,8 @@ import {
   type AgendaItem,
   type AgendaResponse,
   type AgendaSnapshot,
+  type AgendaTerm,
+  type AgendaWords,
   isMachineAgendaId,
   MAX_AGENDA_TABS,
   readsAgendaHeaders,
@@ -67,6 +69,8 @@ export interface AskRouteContext {
   readonly subFerrets: SubFerretDirectory;
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   readonly reach: FerretReach;
+  /** Who keeps the meaning of an item's words, or `undefined` while that plugin is off. */
+  readonly words?: () => AgendaWords | undefined;
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
   /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
@@ -730,13 +734,29 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         ? { card: task, ...(request.newItem === undefined ? {} : { reason: request.newItem.reason }) }
         : undefined;
     const ref = await service.raise('asks', input, meta, near);
+    const explained = await explain(ref, request.terms);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
     const warnings =
       created === undefined || caller === undefined
         ? []
-        : lintAgendaWriting({ ...created, ...(request.links === undefined ? {} : { links: request.links }) });
+        : lintAgendaWriting({
+            ...created,
+            ...(request.links === undefined ? {} : { links: request.links }),
+            // A word counts as explained only where its meaning was kept: otherwise the owner never sees it.
+            ...(explained && request.terms !== undefined ? { terms: request.terms } : {}),
+          });
     return jsonResponse({ ...snapshot, ...(warnings.length === 0 ? {} : { warnings }) });
+  }
+
+  /** Hands the words the item is raised with to the plugin that keeps them. The item stands whatever becomes of its words. */
+  async function explain(item: string, terms: readonly AgendaTerm[] | undefined): Promise<boolean> {
+    const words = ctx.words?.();
+    if (words === undefined || terms === undefined) return false;
+    return await words.keep(item, terms).then(
+      () => true,
+      () => false,
+    );
   }
 
   /** The item as the one document its raiser or the owner edits: `fy agenda show --yaml`. */

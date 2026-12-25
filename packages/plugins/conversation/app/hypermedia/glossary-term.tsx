@@ -1,4 +1,4 @@
-import { type ProseTerm, useProseFocusTarget, WorkProse } from '@ferretry/app';
+import { type ProseTerm, ShownTextProvider, useProseFocusTarget, WorkProse } from '@ferretry/app';
 import type { InlineDef } from 'durian-hypermedia/react/strict';
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -156,7 +156,10 @@ export function GlossaryTerm({ text, data }: { readonly text: string; readonly d
               style={{ left: `${String(place.left)}px`, top: `${String(place.top)}px` }}
             >
               <strong>{node.term}</strong>
-              <WorkProse text={node.meaning} />
+              <ShownTextProvider shown={undefined}>
+                <WorkProse text={node.meaning} />
+              </ShownTextProvider>
+              {node.from === undefined ? null : <small className="fy-term__from">{node.from}</small>}
             </div>,
             frame,
           )

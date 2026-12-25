@@ -19,7 +19,9 @@ import { type Inline, mapProseRuns } from './with-references.ts';
 /** What a term node carries to its component: the term as the task spells it, and what it means. */
 export interface TermData {
   readonly term: string;
+  readonly aliases?: readonly string[];
   readonly meaning: string;
+  readonly from?: string;
 }
 
 /** What a term node carries to its component: the term, what it means, and the epoch of the document it was made for (`glossary-term.tsx`: a tip opened under another epoch is closed). */
@@ -40,13 +42,14 @@ const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g
 export function usableTerms(terms: readonly TermData[]): readonly TermData[] {
   const seen = new Set<string>();
   const kept: TermData[] = [];
-  for (const entry of terms) {
-    const term = entry.term.trim();
-    const key = term.toLowerCase();
-    if (term === '' || seen.has(key)) continue;
-    seen.add(key);
-    kept.push({ term, meaning: entry.meaning });
-  }
+  for (const entry of terms)
+    for (const name of [entry.term, ...(entry.aliases ?? [])]) {
+      const term = name.trim();
+      const key = term.toLowerCase();
+      if (term === '' || seen.has(key)) continue;
+      seen.add(key);
+      kept.push({ term, meaning: entry.meaning, ...(entry.from === undefined ? {} : { from: entry.from }) });
+    }
   return kept.sort((a, b) => b.term.length - a.term.length);
 }
 

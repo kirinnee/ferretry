@@ -87,6 +87,24 @@ export interface WatchActivitySource {
   active(): Promise<readonly string[]>;
 }
 
+/**
+ * What the uncommon words of an item mean, handed to the plugin that keeps words (UL) when an item is raised with them (`--term`). Asks
+ * keeps none itself: with nobody there the words are not kept, and the raiser is told to spell them out.
+ */
+export interface AgendaWords {
+  keep(item: string, words: readonly { readonly term: string; readonly meaning: string }[]): Promise<void>;
+}
+
+/** The one key `agenda.words` is provided under. */
+export const AGENDA_WORDS_KEY = 'ul' as const;
+
+export const AgendaWordsHook = defineHook('agenda.words', {
+  mode: 'provide',
+  key: z.literal(AGENDA_WORDS_KEY),
+  value: z.custom<AgendaWords>(),
+  takers: ['ul'],
+});
+
 export const TOPIC_ACTIVITY_KEYS = ['board', 'loops'] as const;
 
 export const TopicActivity = defineHook('topic.activity', {

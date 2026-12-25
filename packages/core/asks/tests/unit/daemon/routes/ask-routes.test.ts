@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../../../../contract/index.ts';
+import {
+  AgendaListSnapshotSchema,
+  AgendaSnapshotSchema,
+  type AgendaWords,
+  formWords,
+} from '../../../../contract/index.ts';
 import type { AskDocument } from '../../../../contract/v2/index.ts';
 import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
@@ -456,6 +461,51 @@ describe('the brief, the focus and the ferret’s own words', () => {
     });
     expect(full.tabs).toHaveLength(6);
     expect(full.tabs[0]).toEqual(['Where we are', 'Two fences are down.\n\n- [Shed](<https://example.test/shed>)']);
+  });
+
+  test('the words an item is raised with go to whoever keeps them; the item stands when they are lost, and says so to its ferret', async () => {
+    const kept: unknown[] = [];
+    let words: AgendaWords | undefined = { keep: async (item, given) => void kept.push([item, given]) };
+    const post = routeDispatcher(
+      askRoutes(
+        rig.service(),
+        {
+          sessions: { has: async () => true },
+          subFerrets: NO_SUB_FERRETS,
+          focus: { focusOf: async () => null },
+          near: false,
+          reach: { mayTouch: async (caller, target) => caller === target, startedByWarden: async () => false },
+          words: () => words,
+        },
+        { now: () => NOW },
+      ),
+    );
+    const capitals = async (subject: string) => {
+      const answer = jsonBody(
+        await post({
+          method: 'POST',
+          path: path(GIVER),
+          headers: agentIn(GIVER) as never,
+          body: JSON.stringify({
+            ...ADD,
+            subject,
+            premise: 'The NAS is full.',
+            terms: [{ term: 'NAS', meaning: 'The disk' }],
+          }),
+        }),
+      ) as { items: { id: string; subject: string }[]; warnings?: string[] };
+      return {
+        id: answer.items.find(item => item.subject === subject)?.id,
+        told: (answer.warnings ?? []).some(line => line.startsWith('unexplained capitals')),
+      };
+    };
+    const first = await capitals('Do we buy a disk?');
+    expect([kept, first.told]).toEqual([[[first.id, [{ term: 'NAS', meaning: 'The disk' }]]], false]);
+    words = { keep: async () => await Promise.reject(new Error('damaged')) };
+    const lost = await capitals('Do we buy two disks?');
+    words = undefined;
+    const off = await capitals('Do we buy three disks?');
+    expect([typeof lost.id, lost.told, typeof off.id, off.told]).toEqual(['string', true, 'string', true]);
   });
 
   test('the situation and the facts land in the context, the full picture in a tab, and the ferret’s answer is a message', async () => {
