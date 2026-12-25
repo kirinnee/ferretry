@@ -62,7 +62,12 @@ interface Drive {
   readonly browserFrame: (pageId: string, jpegBase64: string, quarters?: number) => string;
   readonly pageViewport: () => { width: number; height: number; scale?: number };
 }
-const drive = (page: Page): Promise<Drive> => page.evaluate(() => (window as unknown as { __fy: Drive }).__fy);
+const snapOf = (page: Page, termId = '') =>
+  page.evaluate(id => {
+    const fy = (window as unknown as { __fy: Drive }).__fy;
+    return { sockets: fy.sockets(), unanswered: fy.unanswered(), termSize: id === '' ? null : fy.termSize(id), pageViewport: fy.pageViewport() };
+  }, termId);
+type Snap = Awaited<ReturnType<typeof snapOf>>;
 
 /** What the page says about itself, for the log: the look it wears, its size, anything drawn over it, its first words. */
 const look = (page: Page) =>
@@ -92,22 +97,22 @@ const open = async (page: Page, run: VisualRun, path: string, mode: Mode, ready:
 /** Keeps the picture and writes what the page says about itself to the log. */
 const shot = async (page: Page, run: VisualRun, name: string): Promise<void> => {
   await settled(page, { within: 8_000 }).catch((error: unknown) => console.log(`SETTLE ${name}: ${String(error).slice(0, 400)}`));
-  const fy = await drive(page);
+  const fy = await snapOf(page);
   const info = await look(page);
-  const report = { ...info, unanswered: fy.unanswered(), sockets: fy.sockets(), errors: run.errors };
+  const report = { ...info, unanswered: fy.unanswered, sockets: fy.sockets, errors: run.errors };
   console.log(`PIC ${name}: ${JSON.stringify(report)}`);
   await run.shot(page, name);
 };
 
 /** Waits until the page's own drive hook says `what`. */
-const until = (page: Page, what: string, read: (fy: Drive) => boolean, within = 40_000): Promise<void> =>
+const until = (page: Page, what: string, read: (snap: Snap) => boolean, within = 40_000, termId = ''): Promise<void> =>
   waitFor(
-    async () => (read(await drive(page)) ? true : undefined),
+    async () => (read(await snapOf(page, termId)) ? true : undefined),
     what,
-    { within, pollMs: 200, evidence: async () => (await drive(page)).sockets().join(' | ') },
+    { within, pollMs: 200, evidence: async () => (await snapOf(page)).sockets.join(' | ') },
   );
 
-const streamOpen = (part: string) => (fy: Drive): boolean => fy.sockets().some(line => line.startsWith('o ') && line.includes(part));
+const streamOpen = (part: string) => (snap: Snap): boolean => snap.sockets.some(line => line.startsWith('o ') && line.includes(part));
 
 /** The made-up docs page, drawn by this browser at the size the pane's viewer asked the machine for. */
 const docsJpeg = async (browser: Browser, width: number, height: number, scale: number): Promise<string> => {
@@ -138,8 +143,8 @@ const tab = (page: Page, shape: Shape, name: RegExp) =>
 const showTerminal = async (page: Page, run: VisualRun, mode: Mode, shape: Shape): Promise<void> => {
   await mika(page, run, mode, shape, shape === 'phone' ? '&terms=1' : '');
   await tab(page, shape, /dev server/).click();
-  await until(page, 'the terminal to say its size', fy => fy.termSize(DEV_SERVER_ID) !== null);
-  const size = (await drive(page)).termSize(DEV_SERVER_ID);
+  await until(page, 'the terminal to say its size', snap => snap.termSize !== null, 40_000, DEV_SERVER_ID);
+  const size = (await snapOf(page, DEV_SERVER_ID)).termSize;
   console.log(`TERMINAL ${shape}: ${JSON.stringify(size)}`);
   await page.evaluate(id => (window as unknown as { __fy: Drive }).__fy.devServerLog(id), DEV_SERVER_ID);
   // The terminal draws its rows on its own clock; give it a moment to put the log on screen.
@@ -151,10 +156,10 @@ const showBrowser = async (page: Page, run: VisualRun, mode: Mode, shape: Shape,
   await tab(page, shape, /Rate limits|Harbor/).click();
   await until(page, 'the browser stream to open', streamOpen('/browser/stream'));
   // The screen says the size it wants for the page; the machine keeps it (as a real one does).
-  await until(page, 'the page size the viewer asked for', fy => fy.pageViewport().width !== 720 || fy.pageViewport().height !== 900, 20_000).catch(
+  await until(page, 'the page size the viewer asked for', snap => snap.pageViewport.width !== 720 || snap.pageViewport.height !== 900, 20_000).catch(
     (error: unknown) => console.log(`VIEWPORT ${shape}: no size asked (${String(error).slice(0, 160)})`),
   );
-  const viewport = (await drive(page)).pageViewport();
+  const viewport = (await snapOf(page)).pageViewport;
   const scale = viewport.scale ?? 2;
   console.log(`VIEWPORT ${shape}: ${JSON.stringify(viewport)}`);
   const jpeg = await docsJpeg(browser, viewport.width, viewport.height, scale);
