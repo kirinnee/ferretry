@@ -96,6 +96,8 @@ export interface KernelHalfSources {
       readonly elapsedSeconds: number;
     };
     readonly eventLoop: EventLoopView;
+    /** How many stores this daemon refused to open or use (a number only: `fy update` compares it before and after an update). */
+    readonly refusedStores: number;
   };
   /** What the configuration-file routes act through (`./config/routes.ts`). */
   readonly config: ConfigRouteSources;

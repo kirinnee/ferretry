@@ -222,8 +222,8 @@ export function UpdatesView({ view, appVersion, standing, note, readError, onSta
           <p className="m-0 pb-3 pl-panel pr-1 text-cell leading-base text-muted">
             {view.plan.kind === 'self'
               ? view.plan.rollback === 'automatic'
-                ? 'If the new version does not come up, the old one is put back.'
-                : 'This install method keeps no previous version, so a failed update cannot be undone on its own.'
+                ? 'If the new version does not come up, the old programs are put back, and with them the copy of your data the new version made before it started. What it wrote since is kept aside, never deleted.'
+                : 'This install method keeps no previous version, so a failed update cannot be undone on its own. A copy of your data is made before the new version starts and kept in your Ferretry folder, under backups.'
               : 'This install is updated by hand, so there is nothing to install automatically.'}
           </p>
         </SettingRow>
