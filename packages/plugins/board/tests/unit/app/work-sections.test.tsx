@@ -113,9 +113,10 @@ describe('a Work task’s detail', () => {
 });
 
 describe('the owner’s yes on a spec', () => {
-  it('says beside the button, for a make task only, that rounds have no money limit yet (the agenda ask says the same words)', async () => {
+  it('says beside the button, for a make task only, the real stops of rounds and nothing about money (the agenda ask says the same words)', async () => {
     const make = await open(specTask());
     expect(make.querySelector('.fy-work-approve__note')?.textContent).toBe(ROUNDS_STOPS);
+    expect(make.querySelector('.fy-work-approve__note')?.textContent).not.toMatch(/money/u);
     expect(make.querySelector('.fy-work-approve')?.textContent).toContain('Approve version');
     await view?.unmount();
     const other = await open(specTask({}, { kind: 'find-out' }));
