@@ -261,12 +261,11 @@ describe('restart to apply', () => {
     expect(step(restarting, { kind: 'running', running: back }).phase).toBe('applied');
   });
 
-  it('drops the banner when someone restarted by hand, and goes back when a restart is refused', () => {
+  it('drops the banner when someone restarted by hand', () => {
     const waiting = run([{ kind: 'answered', plugin: 'streaming', answer: answer() }]);
     expect(bannerOf(step(waiting, { kind: 'running', running: new Map([['streaming', false]]) }))).toEqual({
       kind: 'none',
     });
-    expect(bannerOf(step(step(waiting, { kind: 'restarting' }), { kind: 'restart-refused' })).kind).toBe('restart');
     // With nothing waiting a read changes nothing worth saying.
     expect(step(FRESH, { kind: 'running', running: new Map() })).toEqual(FRESH);
   });

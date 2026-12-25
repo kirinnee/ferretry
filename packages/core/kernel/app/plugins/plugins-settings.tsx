@@ -68,6 +68,8 @@ export interface PluginsViewProps {
   readonly problem?: string;
   /** The refusal of a restart, in a sentence (it says how to restart by hand). */
   readonly restartProblem?: string;
+  /** "Restart now" was pressed and the machine has not answered yet: it may still ask for a passkey. */
+  readonly asking?: boolean;
   /** The restart has taken a long time. */
   readonly slow?: boolean;
   /** Where the Confirm of what waits stands. */
@@ -88,6 +90,7 @@ export function PluginsSettingsView({
   confirm,
   problem,
   restartProblem,
+  asking = false,
   slow = false,
   confirming = IDLE,
   onConfirmHeld,
@@ -120,7 +123,7 @@ export function PluginsSettingsView({
               {restartProblem}
             </p>
           )}
-          <Button type="button" variant="primary" className="min-h-[44px] self-start" onClick={onRestart}>
+          <Button type="button" variant="primary" className="min-h-[44px] self-start" busy={asking} onClick={onRestart}>
             Restart now
           </Button>
         </div>
@@ -210,7 +213,7 @@ export function PluginsSettingsView({
             key={row.id}
             row={row}
             state={state}
-            busy={busy === row.id || state.phase === 'restarting'}
+            busy={busy === row.id || asking || state.phase === 'restarting'}
             onSwitch={onSwitch}
           />
         ))}
@@ -299,6 +302,7 @@ export function PluginsSettings({
   const [confirm, setConfirm] = useState<NeedsConfirm | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [restartProblem, setRestartProblem] = useState<string | undefined>(undefined);
+  const [asking, setAsking] = useState(false);
   const [slow, setSlow] = useState(false);
   const [confirming, setConfirming] = useState<ConfirmState>(IDLE);
 
@@ -395,15 +399,18 @@ export function PluginsSettings({
     setSlow(false);
     // A question left open when the restart is pressed must not be answerable while the machine restarts.
     setConfirm(undefined);
-    session.dispatch({ kind: 'restarting' });
+    // "Restarting…" is said once the machine took the restart: until then the shell may be asking for a passkey.
+    setAsking(true);
     try {
       await client.call('POST /v1/daemon/restart');
+      session.dispatch({ kind: 'restarting' });
     } catch (cause) {
       // The machine may stop before its answer reaches this page: a call that died on the carrier is not a refusal. The
       // restart is on, and the poll below says when the machine is back.
-      if (isCarrierOutage(cause)) return;
-      session.dispatch({ kind: 'restart-refused' });
-      setRestartProblem(restartRefusal(cause));
+      if (isCarrierOutage(cause)) session.dispatch({ kind: 'restarting' });
+      else setRestartProblem(restartRefusal(cause));
+    } finally {
+      setAsking(false);
     }
   }, [client, session]);
 
@@ -420,6 +427,7 @@ export function PluginsSettings({
     <PluginsSettingsView
       rows={rows}
       state={state}
+      asking={asking}
       slow={slow}
       confirming={confirming}
       onConfirmHeld={() => void confirmWaiting()}

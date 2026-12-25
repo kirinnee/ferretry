@@ -38,6 +38,15 @@ function refuse(error: unknown): PlainApiResponse {
   return errorResponse(409, error.message, error.code);
 }
 
+/**
+ * The passkey for a restart: the one the plugin switch before it was given (Gate's `claimRestartFollowUp`: this copy of the
+ * app, a few minutes, one restart), else a fresh one of its own. A ferret is refused before either is asked.
+ */
+const restartRefused = (call: CallContext): PlainApiResponse | undefined =>
+  !isFerretCall(call) && call.governance?.governed === true && call.claimRestartFollowUp?.() === true
+    ? undefined
+    : claimOwnerOnly(call, 'restart this machine');
+
 const hostUnavailable = (): PlainApiResponse =>
   errorResponse(
     503,
@@ -79,12 +88,13 @@ export function updateRoutes(
 
     /**
      * Restarts the daemon (Settings › Plugins "Restart now"; docs/design/plugin-system.md). Admitted as an update is: an
-     * agent cannot, a governed device confirms with a fresh passkey claimed before the act. It restarts ONLY when the
+     * agent cannot, a governed device confirms with a fresh passkey claimed before the act, unless this is the restart of the
+     * plugin switch it just proved one for ({@link restartRefused}). It restarts ONLY when the
      * client's own restart can be started, because that is what hands the daemon back to whatever supervises it (or starts
      * it again): when it cannot, the daemon is left running and the sentence says how to restart by hand.
      */
     'POST /v1/daemon/restart': async (call: CallContext) => {
-      const refused = claimOwnerOnly(call, 'restart this machine');
+      const refused = restartRefused(call);
       if (refused !== undefined) return refused;
       const client = restarter?.clientName ?? 'fy';
       const launched = restarter === undefined ? undefined : await restarter.launch();

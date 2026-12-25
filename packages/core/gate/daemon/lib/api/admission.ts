@@ -81,6 +81,7 @@ import { recordedCallDraft, secretSentDraft } from '../audit/recorder.ts';
 import { judgeLooseningWrite } from '../policy/config-judge.ts';
 import { judgeConfigAccess } from '../policy/config-access.ts';
 import { judgeRootWrite } from '../policy/root-write.ts';
+import { RestartFollowUps } from '../step-up/restart-follow-up.ts';
 import type { FailClosedStepUps } from '../step-up/witness.ts';
 import { resolveApiActor } from './actor.ts';
 import {
@@ -168,6 +169,15 @@ function meetsMinimum(tokenClass: TokenClass, minimum: ScopedRoute['minimum']): 
   }
 }
 
+/** The copy of the app a device's credential speaks for; `undefined` for every other caller. */
+const subjectOf = (credential: AuthenticatedCredential | undefined): StepUpSubject | undefined =>
+  credential?.tokenClass !== 'device'
+    ? undefined
+    : {
+        deviceId: credential.principal.holder,
+        appSession: credential.principal.appSession ?? credential.principal.session,
+      };
+
 const refused = (response: ApiResponse): AdmissionDecision<never> => ({ outcome: 'refused', response });
 
 const forbidden = (request: ApiRequest, words = 'the request may not use'): AdmissionDecision<never> =>
@@ -208,8 +218,10 @@ type DeviceAnswer =
 export class GateAdmission implements Admission {
   readonly #guard: CapabilityGuard;
   readonly #listeners = new Set<() => void>();
+  readonly #restarts: RestartFollowUps;
 
   constructor(private readonly deps: GateAdmissionDeps) {
+    this.#restarts = new RestartFollowUps(deps.now);
     this.#guard = grantGuard(() => deps.policy()?.grants, deps.clientName);
   }
 
@@ -313,7 +325,7 @@ export class GateAdmission implements Admission {
 
   /** The kernel's config routes, asked per file: today's grants by file kind (`policy/config-access.ts`). */
   judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVerdict {
-    return judgeConfigAccess(input);
+    return this.#restarts.following(input, judgeConfigAccess(input), subjectOf(input.standing?.credential));
   }
 
   judgeRootWrite(input: RootWriteJudgement): boolean {
@@ -628,13 +640,7 @@ export class GateAdmission implements Admission {
         return worker ? workerNotAdmitted(request) : workerOnly(request);
     }
     const policy = this.deps.policy();
-    const subject: StepUpSubject | undefined =
-      authentication.tokenClass === 'device'
-        ? {
-            deviceId: authentication.principal.holder,
-            appSession: authentication.principal.appSession ?? authentication.principal.session,
-          }
-        : undefined;
+    const subject = subjectOf(authentication);
     const now = this.deps.now();
     // A test build has no passkey, so a paired device counts as unlocked (`FailClosedStepUps.skipsPasskey`).
     const unlocked =
@@ -765,6 +771,7 @@ export class GateAdmission implements Admission {
       claimStoredProof: this.#claimStored(subject, act =>
         this.#proofSkipped(authentication, act, `${request.method} ${request.path}`),
       ),
+      claimRestartFollowUp: () => this.#restarts.claim(subject),
     };
     if (authentication.tokenClass === 'device' && governance !== undefined) {
       // A long-lived caller may lose grants, never acquire any beyond this admission's snapshot.

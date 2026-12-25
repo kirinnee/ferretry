@@ -462,10 +462,25 @@ describe('restarting the daemon (POST /v1/daemon/restart)', () => {
     expect([done.status, phone.state.spent, started.length]).toEqual([202, 1, 1]);
   });
 
-  test('a ferret cannot restart the machine', async () => {
+  test('the restart that belongs to a plugin switch rides on the passkey of the switch, and the next one asks again', async () => {
+    const started: number[] = [];
+    const route = restartRoute({ kind: 'started' }, started);
+    const phone = remoteDevice(false);
+    let follows = 1;
+    const standing = { ...phone.standing(), claimRestartFollowUp: () => follows-- > 0 };
+    expect((await route(call(undefined, standing))).status).toBe(202);
+    const again = await route(call(undefined, standing));
+    expect([again.status, json(again).code, started.length]).toEqual([403, STEP_UP_REQUIRED_CODE, 1]);
+    expect(phone.state.spent).toBe(0);
+  });
+
+  test('a ferret cannot restart the machine, whatever its call claims', async () => {
     const started: number[] = [];
     await expect(
-      restartRoute({ kind: 'started' }, started)(call(undefined, ferretStanding('F1' as never))),
+      restartRoute(
+        { kind: 'started' },
+        started,
+      )(call(undefined, { ...ferretStanding('F1' as never), claimRestartFollowUp: () => true })),
     ).rejects.toMatchObject({
       status: 403,
     });

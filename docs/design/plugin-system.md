@@ -362,7 +362,8 @@ the same `fleet.configured` audit line. An eleventh capability would be a Gate c
   and `restartNeeded` is false until it is confirmed) or **`unchanged`** (the file already said so), and **`restartNeeded`**: the daemon picks its plugins
   at boot, so it is true when what the daemon runs now differs from what the file says.
 - **`POST /v1/daemon/restart`** (the Updates plugin, `fleet.configure`, recorded `security.changed`; a ferret cannot; a governed device claims a fresh
-  passkey as for an update) starts the client's own `fy daemon restart`, detached, through the kernel's update host. That verb is what hands the daemon
+  passkey as for an update, except for the ONE restart that belongs to a plugin switch: within 5 minutes of the passkey Gate took for `plugins.yaml`, from
+  the same copy of the app, it rides on that one, `daemon/lib/step-up/restart-follow-up.ts`) starts the client's own `fy daemon restart`, detached, through the kernel's update host. That verb is what hands the daemon
   back to whatever supervises it (systemd, launchd) or starts it again, and ferrets keep running through it. **It never restarts the daemon by itself**: when
   the client cannot be started (no `fy` beside the daemon, as in a source run) the daemon is left running and the answer (409 `daemon_restart_unavailable`)
   says how to restart by hand. With Updates off the route is not there and the screen says the same.
@@ -380,7 +381,7 @@ built with. A manifest carries no summary, so the purpose lines are a table by i
   Declared gap: a plugin the file does not name (on by default) and that does not run is not offered a restart after such a reading, because it may have
   failed to start.
 - **A switch changes nothing until a restart**, so a written switch shows a banner, "Restart to apply", naming what starts and stops, and **Restart now**
-  (`POST /v1/daemon/restart`). It is never silent: Restarting…, then the page asks what the machine runs until what was PRESSED runs, then Applied. Another plugin the file turns on that
+  (`POST /v1/daemon/restart`). It is never silent: the button works while the machine has not answered (it may ask for a passkey), then Restarting…, then the page asks what the machine runs until what was PRESSED runs, then Applied. Another plugin the file turns on that
   does not start is never waited for, and not offered again until the page is loaded anew. A refused
   restart shows the machine's own sentence (it says how to restart by hand); with Updates off the page says "Restart it on the machine: fy daemon restart".
   The state of the banner lives outside the screen, per machine, so the app redrawing its views mid-restart does not lose it.

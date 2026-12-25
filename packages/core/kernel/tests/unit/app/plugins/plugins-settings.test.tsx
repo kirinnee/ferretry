@@ -472,6 +472,34 @@ describe('Settings › General › Plugins', () => {
     view.unmount();
   });
 
+  it('says "Restarting…" only once the machine took the restart: while it may ask for a passkey the button works', async () => {
+    let take: (answer: unknown) => void = () => undefined;
+    const { client, calls } = recordingClient(route => {
+      if (route === 'GET /v1/plugins') return inventory({ streaming: true });
+      if (route === 'POST /v1/plugins/switch') return applied('off', ['streaming']);
+      if (route === 'POST /v1/daemon/restart')
+        return new Promise(resolve => {
+          take = resolve;
+        });
+      return new Error(`no route ${route}`);
+    });
+    clock = installManualClock();
+    const view = await mount(screen(client, { pollMs: 5 }));
+    await settle();
+    await press(switchFor(view.container, 'streaming'));
+    await press(buttonNamed(view.container, 'Restart now'));
+    expect(view.container.textContent).not.toContain('Restarting…');
+    expect(view.container.querySelector('[data-plugins-banner="restart"]')?.textContent).toContain('Restart to apply');
+    // A second press and a switch do nothing while it is asked.
+    await press(buttonNamed(view.container, 'Restart now'));
+    expect(calls.filter(call => call.route === 'POST /v1/daemon/restart')).toHaveLength(1);
+    expect(switchFor(view.container, 'streaming').disabled).toBe(true);
+    take({ restarting: true });
+    await settle();
+    expect(view.container.querySelector('[data-plugins-banner="restarting"]')?.textContent).toContain('Restarting…');
+    view.unmount();
+  });
+
   it('keeps asking while the machine is down, and says when it takes long', async () => {
     let restarted = false;
     const { client } = recordingClient(route => {

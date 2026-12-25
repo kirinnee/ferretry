@@ -224,6 +224,8 @@ declare module '@ferretry/kernel/contract' {
     readonly spendFreshStepUp?: () => void;
     readonly claimFreshStepUp?: ClaimFreshStepUp;
     readonly claimStoredProof?: ClaimStoredProof;
+    /** Takes the ONE restart that rides on the passkey of a plugin switch from this copy of the app; read by the restart route alone. */
+    readonly claimRestartFollowUp?: () => boolean;
   }
   /** Gate's standing on every admitted member call (today's `SharedRouteContext` fields). */
   interface MemberStanding {

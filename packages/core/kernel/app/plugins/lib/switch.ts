@@ -141,7 +141,6 @@ export const FRESH: SwitchState = { waiting: {}, phase: 'idle' };
 export type Action =
   | { readonly kind: 'answered'; readonly plugin: string; readonly answer: PluginSwitchAnswer }
   | { readonly kind: 'restarting' }
-  | { readonly kind: 'restart-refused' }
   | { readonly kind: 'running'; readonly running: ReadonlyMap<string, boolean> }
   /** What the file says, read again: `says` is absent while something waits in it (its text is then not in effect). */
   | {
@@ -178,8 +177,6 @@ export function step(state: SwitchState, action: Action): SwitchState {
     }
     case 'restarting':
       return { ...state, phase: 'restarting' };
-    case 'restart-refused':
-      return { ...state, phase: 'idle' };
     case 'running': {
       const entries = Object.entries(state.waiting);
       const runs = ([id, to]: readonly [string, Direction]): boolean => action.running.get(id) === (to === 'on');
