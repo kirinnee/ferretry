@@ -68,6 +68,7 @@ describe('the words a waiting ferret shows', () => {
   test.each([
     ['memory', 0, 'waits for memory, it is next, starts by itself'],
     ['memory', 2, 'waits for memory, 2 ahead of it, starts by itself'],
+    // Loops reads what is waited for back from these words (`rounds/step-failing.ts`): change them there and in its test too.
     ['disk', 1, 'waits for disk space, 1 ahead of it, starts by itself'],
     ['load', 3, 'waits for the machine to be less busy, 3 ahead of it, starts by itself'],
     ['daemon', 0, 'waits for Ferretry to free its memory, it is next, starts by itself'],

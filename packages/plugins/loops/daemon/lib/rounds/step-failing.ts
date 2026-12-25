@@ -24,7 +24,7 @@ type Run = Pick<RoundRunRow, 'task' | 'generation'>;
 /** Why a start finds no room: the four reasons of the machine's own hold (`machine-start-hold.ts`). */
 export type BusyCause = 'disk' | 'memory' | 'daemon-memory' | 'load';
 
-/** What a ferret in the start line is said to stand in line for (Ferrets' `start-line.ts`); a test reads the words from there. */
+/** What a ferret in the start line is said to stand in line for (Ferrets' `start-line.ts`, whose test names this reader). */
 const LINES: readonly (readonly [string, BusyCause])[] = [
   ['memory', 'memory'],
   ['disk space', 'disk'],
