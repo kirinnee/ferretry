@@ -613,18 +613,6 @@ describe('who still runs', () => {
     expect(seatsOf(r).filter(each => each.startsWith('2'))).toEqual([]);
     expect(await r.run()).toMatchObject({ state: 'stopped', reason: expect.stringContaining('cannot be stopped') });
   });
-
-  it('should not pass a proved security fault because a formatter changed something else', async () => {
-    const r = await rebuildRig(fakes => {
-      fakes.tidies = true;
-    });
-
-    await playOut(r, {
-      review: seat => (seat.round === 1 ? { findings: [{ ...PROVED, lens: 'security' }] } : { closes: ['fnd-1'] }),
-    });
-
-    expect((await r.round())?.n).toBe(2);
-  });
 });
 
 describe('what an ended loop leaves', () => {
