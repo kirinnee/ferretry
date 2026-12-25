@@ -9,8 +9,11 @@ import { workSpecOf } from '../../../board/contract/index.ts';
 import { boardTask, NOW } from '../../../board/tests/support/board.ts';
 import { roundWork, workWorld } from '../../../board/tests/support/work.ts';
 import { triage } from '../../../board/tests/unit/work/fixtures.ts';
+import { heldAskKey, loopsAskCardOf } from '../../contract/index.ts';
 import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
+import { tripKey } from '../../daemon/lib/rounds/breaker.ts';
 import { judgePassedOn } from '../../daemon/lib/rounds/judged.ts';
+import { itemsRig } from '../support/items-rig.ts';
 import { HEAD_A, HEAD_B, HEAD_C, SPEC } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
@@ -112,6 +115,49 @@ describe('a breaker trip stalls the task and keeps it stalled', () => {
     expect(await adapter.stage('F12', words)).toEqual({ moved: true });
     expect(await adapter.stage('F12', words)).toEqual({ moved: true });
     expect(world.store.cards.get('F12' as never)?.history.filter(event => event.type === 'staged')).toHaveLength(1);
+  });
+});
+
+describe('a loop that broke reaches the owner for every kind of task', () => {
+  const KINDS = [
+    ['F12', 'feature'],
+    ['B12', 'bug'],
+    ['I12', 'infra'],
+    ['C12', 'chore'],
+  ] as const;
+  for (const [id, kind] of KINDS)
+    test(`${id}: from the trip to the item to the owner's answer`, async () => {
+      const { adapter, world } = await composed({ id, kind });
+      const ask = tripKey(id, 1, 2);
+      expect(await adapter.stage(id, { stage: 'stalled', words: 'Two rounds did not finish.', ask })).toEqual({
+        moved: true,
+      });
+
+      const { items, itemsList, told, world: played } = itemsRig();
+      const look = async () => {
+        const hold = await adapter.hold(id);
+        if (hold !== undefined) played.holds.set(id, hold);
+        await items.reconcile();
+      };
+      played.tripped = [{ task: id, generation: 1, lead: 'fy-lead' }];
+      played.leads.set(id, 'fy-lead');
+      await look();
+      const [item] = itemsList();
+      expect(item).toMatchObject({ key: heldAskKey(id, 1, 2), state: 'open' });
+      const card = loopsAskCardOf(item?.key);
+      if (card?.kind !== 'held') throw new Error('the item draws no buttons');
+
+      await world.work.hold(id as never, { ask: card.hold, choice: 'more-rounds' }, { kind: 'owner' });
+      await look();
+      expect(world.store.cards.get(id as never)?.work).toMatchObject({ stage: 'work' });
+      expect(itemsList().map(each => each.state)).toEqual(['answered']);
+      expect(told.map(each => each.ferret)).toEqual(['fy-lead']);
+    });
+
+  test('a trip the board cannot read is refused in words, never with the schema of it', async () => {
+    const { adapter } = await composed();
+    const refused = await adapter.stage('F12', { stage: 'stalled', words: 'same needs', ask: 'loops.trip:X12:g1:2' });
+    expect(refused).toEqual({ moved: false, reason: 'the board cannot read the trip: it does not know this ask' });
   });
 });
 
