@@ -149,7 +149,6 @@ export class GitChangeRead {
         others: named.length === 0 ? [] : own.filter(sha => !named.includes(sha)),
       };
     } catch (error) {
-      if (error instanceof NotNow) return { kind: 'later', why: error.message };
       return { kind: 'later', why: error instanceof Error ? error.message : String(error) };
     }
   }
