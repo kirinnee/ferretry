@@ -8,7 +8,8 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
  * WORK THAT STANDS STILL UNTIL THE OWNER DECIDES REACHES HIS PHONE, once, on a real daemon with the real `fy` and one made-up phone: a plan
- * that waits for his yes, with the Agenda off and with it on. The first row is the control: this phone is reached at all.
+ * that waits for his yes, with the Agenda off and with it on, and not again when the daemon restarts. A plan its ferret
+ * writes again is a new item, and has its own. The first row is the control: this phone is reached at all.
  */
 
 setDefaultTimeout(240_000);
@@ -27,7 +28,11 @@ describe.each([
   let dir: string;
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), 'fy-decision-'));
-    daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], await enrolment(), { preload: PRELOAD, workOn });
+    daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], await enrolment(), {
+      preload: PRELOAD,
+      workOn,
+      restartable: true,
+    });
   });
   afterAll(async () => {
     await daemon?.dispose();
@@ -51,7 +56,7 @@ describe.each([
     expect(await settled(1)).toBe(1);
   });
 
-  it('buzzes once for a plan that waits for the yes', async () => {
+  it('buzzes once for a plan that waits for the yes, and not again after a restart', async () => {
     const before = await pushes(daemon);
     const wish = ['--kind', 'feature', '--assignee', 'f1', '--ask-source', 'https://example.test/chat/1'];
     const made = await fy('owner', [
@@ -71,11 +76,24 @@ describe.each([
     await writeFile(plan, lines.join('\n'));
     await fy('f1', ['task', 'spec', id, '--file', plan]);
     // The plan does wait for him: without this a missing push would prove nothing.
-    const read = await daemon.call('GET', `/v1/questions?task=${id}`);
-    expect((JSON.parse(read.text) as OpenQuestions).questions, read.text).toHaveLength(1);
+    const waits = async (): Promise<void> => {
+      const read = await daemon.call('GET', `/v1/questions?task=${id}`);
+      expect((JSON.parse(read.text) as OpenQuestions).questions, read.text).toHaveLength(1);
+    };
+    await waits();
     expect(await settled(before + 1)).toBe(before + 1);
+    // It still waits after a restart, and says nothing again.
+    await fy('owner', ['daemon', 'restart']);
+    await waits();
+    expect(await settled(before + 1)).toBe(before + 1);
+    // The ferret writes its plan again while it waits: the old item is closed and a new one stands in its place, so the tap of the
+    // first message leads to no button any more. The new item has its own message, one.
+    await writeFile(plan, lines.join('\n').replace('the lamp is warmer', 'the lamp is warmer and dimmer'));
+    await fy('f1', ['task', 'spec', id, '--file', plan]);
+    await waits();
+    expect(await settled(before + 2)).toBe(before + 2);
     // His yes ends it: the work that starts now sends nothing.
     await fy('owner', ['task', 'approve', id]);
-    expect(await settled(before + 1)).toBe(before + 1);
+    expect(await settled(before + 2)).toBe(before + 2);
   });
 });
