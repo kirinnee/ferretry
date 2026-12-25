@@ -92,7 +92,9 @@ export const projectLoopRead = (facts: LoopReadFacts): LoopRead => {
     const weighing = here(weighings).at(-1)?.weighing;
     if (weighing !== undefined) {
       const of = (place: string) => weighing.places.filter(each => each.place === place).length;
-      decided.push(`Weighed: ${String(of('need'))} must be fixed, ${plural(of('note'), 'small note')}, ${String(of('merged'))} merged.`);
+      decided.push(
+        `Weighed: ${String(of('need'))} must be fixed, ${plural(of('note'), 'small note')}, ${String(of('merged'))} merged.`,
+      );
     }
     const checkpoint = here(mine(book.checkpoints)).at(-1);
     if (checkpoint !== undefined)
@@ -108,7 +110,8 @@ export const projectLoopRead = (facts: LoopReadFacts): LoopRead => {
         return seat === undefined ? [] : [{ role, seat }];
       })
       .sort(
-        (a, b) => ORDER.indexOf(a.seat) - ORDER.indexOf(b.seat) || slotKey(a.role.slot).localeCompare(slotKey(b.role.slot)),
+        (a, b) =>
+          ORDER.indexOf(a.seat) - ORDER.indexOf(b.seat) || slotKey(a.role.slot).localeCompare(slotKey(b.role.slot)),
       )
       .map(({ role, seat }) => seatRead(role, seat, facts));
     return { n: meta.n, state: meta.state, head: meta.headSha, seats, decided };

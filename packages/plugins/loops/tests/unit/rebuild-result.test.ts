@@ -2,7 +2,13 @@ import { describe, expect, it } from 'bun:test';
 import { type Book, EMPTY_BOOK, type RoundRunRow } from '../../contract/index.ts';
 import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
 import { REPAIR_TROUBLE_MS, RepairAll, type RepairDeps, repairWords } from '../../daemon/lib/rebuild/repair.ts';
-import { RebuildResults, type ResultRecordOut, handedIn, passSentence, roundsOf } from '../../daemon/lib/rebuild/results.ts';
+import {
+  RebuildResults,
+  type ResultRecordOut,
+  handedIn,
+  passSentence,
+  roundsOf,
+} from '../../daemon/lib/rebuild/results.ts';
 import { passedAt, passedSha, smallNotes } from '../../daemon/lib/rebuild/small-notes.ts';
 
 const SHA = 'c'.repeat(40);
@@ -20,14 +26,24 @@ const run = (over: Partial<RoundRunRow> = {}): RoundRunRow => ({
   ...over,
 });
 /** A weighing written at `at` (ms): the book's own time, the one the Board's item is keyed by. */
-const weighing = (generation: number, round: number, lines: string[], at = round * 1_000): Book['weighings'][number] => ({
+const weighing = (
+  generation: number,
+  round: number,
+  lines: string[],
+  at = round * 1_000,
+): Book['weighings'][number] => ({
   generation,
   round,
   at,
   by: 'f-d',
   weighing: {
     sha: SHA,
-    places: lines.map((line, index) => ({ place: 'note' as const, finding: `fnd-${String(index + 1)}`, why: 'x', line })),
+    places: lines.map((line, index) => ({
+      place: 'note' as const,
+      finding: `fnd-${String(index + 1)}`,
+      why: 'x',
+      line,
+    })),
     earlier: [],
     keep: [],
   },
@@ -56,7 +72,10 @@ describe('the small notes of a pass', () => {
 
 describe('the time and the commit of a pass, as the book holds them', () => {
   it('is the time of the run’s last weighing, and the same on every reading', () => {
-    const rows = book([weighing(2, 1, ['x'], 5_000), weighing(2, 2, ['y'], 9_000), weighing(1, 9, ['z'], 99_000)], [attempt(2, 2, SHA, 12_000)]);
+    const rows = book(
+      [weighing(2, 1, ['x'], 5_000), weighing(2, 2, ['y'], 9_000), weighing(1, 9, ['z'], 99_000)],
+      [attempt(2, 2, SHA, 12_000)],
+    );
     expect(passedAt(rows, 2)).toBe(9_000);
     expect(passedAt(structuredClone(rows), 2)).toBe(9_000);
   });
@@ -97,7 +116,9 @@ describe('the result the loop hands the board', () => {
   it('carries the time of the pass, the words, the checks and the small notes, and no title', async () => {
     const seen: ResultRecordOut[] = [];
     await make(seen).passed(run(), SHA);
-    expect(seen).toEqual([{ at: 2_000, words: 'Built and reviewed.', checks: ['unit', 'lint'], notes: ['rename the helper'] }]);
+    expect(seen).toEqual([
+      { at: 2_000, words: 'Built and reviewed.', checks: ['unit', 'lint'], notes: ['rename the helper'] },
+    ]);
     expect(seen[0]).not.toHaveProperty('title');
   });
 
@@ -116,7 +137,11 @@ describe('the result the loop hands the board', () => {
 
   it('keeps every line within what the Board takes, so a long one never stops a pass', () => {
     const long = 'x'.repeat(900);
-    const record = handedIn(7, { words: long.repeat(5), checks: Array.from({ length: 40 }, () => long) }, Array.from({ length: 60 }, () => long));
+    const record = handedIn(
+      7,
+      { words: long.repeat(5), checks: Array.from({ length: 40 }, () => long) },
+      Array.from({ length: 60 }, () => long),
+    );
     expect(record.words.length).toBe(2_000);
     expect(record.checks).toHaveLength(30);
     expect(record.checks.every(check => check.length <= 300)).toBe(true);
@@ -201,7 +226,9 @@ describe('"Repair them all"', () => {
             value: {
               path: '/home-worktrees/loops/F1-repair-2000',
               squash: async () =>
-                world.squashError ? { ok: false as const, error: 'git said no' } : { ok: true as const, value: world.squash },
+                world.squashError
+                  ? { ok: false as const, error: 'git said no' }
+                  : { ok: true as const, value: world.squash },
             } as never,
           };
         },
@@ -229,7 +256,9 @@ describe('"Repair them all"', () => {
         open: async () => ({
           ok: true as const,
           value: {
-            run: async ({ command }) => (seen.ranOn.push(command), { exitCode: world.redChecks ? 1 : 0, timedOut: false, tail: '' }),
+            run: async ({ command }) => (
+              seen.ranOn.push(command), { exitCode: world.redChecks ? 1 : 0, timedOut: false, tail: '' }
+            ),
             close: async () => undefined,
           },
         }),
@@ -241,7 +270,7 @@ describe('"Repair them all"', () => {
         },
       },
       tellLead: async (_run, kind, text) => void seen.told.push({ kind, text }),
-      endedTasks: async () => (seen.endedAsked += 1, ['F1']),
+      endedTasks: async () => ((seen.endedAsked += 1), ['F1']),
       nowMs: () => world.now,
       kick: () => void (seen.kicked += 1),
       warn: what => void seen.warned.push(what),
@@ -266,7 +295,11 @@ describe('"Repair them all"', () => {
     const { seen, make } = rig();
     await begun(make());
     expect(seen.opened).toEqual([{ generation: 2, repair: 2_000, base: SHA }]);
-    expect(seen.started[0]).toMatchObject({ lead: 'lead-1', folder: '/home-worktrees/loops/F1-repair-2000', runtime: 'fx' });
+    expect(seen.started[0]).toMatchObject({
+      lead: 'lead-1',
+      folder: '/home-worktrees/loops/F1-repair-2000',
+      runtime: 'fx',
+    });
     expect(seen.started[0]?.folder).not.toBe('/w/x');
   });
 
@@ -392,7 +425,11 @@ describe('"Repair them all"', () => {
   });
 
   it('does nothing when there is no note, no passed run, or no commit', async () => {
-    expect(await rig(book([], [attempt(2, 1, SHA)])).make().press('F1', 1_000)).toEqual({
+    expect(
+      await rig(book([], [attempt(2, 1, SHA)]))
+        .make()
+        .press('F1', 1_000),
+    ).toEqual({
       kind: 'nothing',
       why: 'there are no small notes',
     });
@@ -402,7 +439,11 @@ describe('"Repair them all"', () => {
     const none = rig();
     none.world.run = undefined;
     expect(await none.make().press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'the loop has not passed' });
-    expect(await rig(book([weighing(2, 2, ['n'])])).make().press('F1', 2_000)).toEqual({
+    expect(
+      await rig(book([weighing(2, 2, ['n'])]))
+        .make()
+        .press('F1', 2_000),
+    ).toEqual({
       kind: 'nothing',
       why: 'the passed commit cannot be read',
     });

@@ -124,7 +124,11 @@ export function resultWiring(needs: ResultNeeds) {
       const { effect, text, choice } = answer.answer;
       // Asked BEFORE the answer is recorded: refused now, the item stays open and the press can be made again. Recorded, it would be gone.
       if (!committed && choice === REPAIR_ALL && needs.repairer?.() === undefined)
-        return { refused: 'nobody repairs small notes on this machine now, so nothing was started: the item stays, press again later', kind: 'transient' };
+        return {
+          refused:
+            'nobody repairs small notes on this machine now, so nothing was started: the item stays, press again later',
+          kind: 'transient',
+        };
       if (committed && effect !== 'dismiss' && text !== undefined) await service.wrote(task, text, answer.answerId);
       // The press is given on to the repairer whose request is the pass's own, so a press again, or one replayed after a restart, starts nothing.
       if (committed && choice === REPAIR_ALL) {

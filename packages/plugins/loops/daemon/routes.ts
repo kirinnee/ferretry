@@ -19,13 +19,7 @@ import {
   type RunRow,
 } from '../contract/index.ts';
 import type { Brake } from './lib/brake.ts';
-import {
-  type AnswerPorts,
-  answerReceipt,
-  takeCheckpoint,
-  takeRedesign,
-  takeWeighing,
-} from './lib/rebuild/answers.ts';
+import { type AnswerPorts, answerReceipt, takeCheckpoint, takeRedesign, takeWeighing } from './lib/rebuild/answers.ts';
 import { loopCaller } from './lib/caller.ts';
 import type { RoundsService } from './lib/rounds-service.ts';
 import type { LoopReadService } from './lib/rebuild/loop-read-service.ts';
@@ -185,8 +179,11 @@ export function loopRoutes(deps: LoopRouteDeps) {
       },
       roundDetail: async ({ params }) => {
         const detail = await deps.detail.show(params.task);
-        const words = detail.run === null ? undefined : await told(await roundRuns.show(params.task).catch(() => undefined));
-        return words === undefined || detail.run === null ? detail : { ...detail, run: { ...detail.run, reason: words } };
+        const words =
+          detail.run === null ? undefined : await told(await roundRuns.show(params.task).catch(() => undefined));
+        return words === undefined || detail.run === null
+          ? detail
+          : { ...detail, run: { ...detail.run, reason: words } };
       },
       roundLoop: async ({ params }) => await deps.loopRead.show(params.task),
 

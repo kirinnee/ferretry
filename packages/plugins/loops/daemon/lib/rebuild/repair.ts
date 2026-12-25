@@ -10,13 +10,7 @@
  * A repair is no run generation: its folder and refs have names of their own (`TryRun.repair`), so the look at an ended run's folder never
  * takes it, and it takes no run's.
  */
-import {
-  type Book,
-  type BuiltCheck,
-  ROUND_TIMES,
-  type Repair,
-  type RoundRunRow,
-} from '../../../contract/index.ts';
+import { type Book, type BuiltCheck, ROUND_TIMES, type Repair, type RoundRunRow } from '../../../contract/index.ts';
 import type { RoundCommands } from '../rounds/ports.ts';
 import { runCheckpoint } from '../rounds/checkpoint.ts';
 import type { BookStore } from './book-store.ts';
@@ -81,7 +75,8 @@ export interface RepairDeps {
 export const REPAIR_TROUBLE_MS = 10 * 60_000;
 
 const nothing = (why: string): Pressed => ({ kind: 'nothing', why });
-const keyOf = (task: string, row: Pick<Repair, 'generation' | 'at'>): string => `${task}:${String(row.generation)}:${String(row.at)}`;
+const keyOf = (task: string, row: Pick<Repair, 'generation' | 'at'>): string =>
+  `${task}:${String(row.generation)}:${String(row.at)}`;
 const short = (sha: string): string => sha.slice(0, 12);
 const tryRunOf = (run: RoundRunRow, row: Pick<Repair, 'generation' | 'at'>): TryRun => ({
   task: run.task,
@@ -113,7 +108,8 @@ export class RepairAll {
     if (run === undefined) return nothing('the loop has not passed');
     const book = await this.deps.books.read(task);
     // The item is shown as soon as the program judged the build good, while the loop may still wait for its branch: that press counts.
-    if (run.state !== 'passed' && !(run.state === 'active' && judgedGood(book, run.generation))) return nothing('the loop has not passed');
+    if (run.state !== 'passed' && !(run.state === 'active' && judgedGood(book, run.generation)))
+      return nothing('the loop has not passed');
     if (passedAt(book, run.generation) !== at) return nothing('a newer result has replaced this one');
     if (smallNotes(book, run.generation).length === 0) return nothing('there are no small notes');
     const sha = passedSha(book, run.generation);
@@ -236,7 +232,12 @@ export class RepairAll {
       folder: folder.value.path,
       runtime: run.config.runtimes.fixer ?? run.config.runtimes.builder,
       title: `Repair the small notes of ${run.task}`,
-      prompt: repairWords({ task: run.task, title: facts.title, notes: smallNotes(book, row.generation), checks: facts.checks }),
+      prompt: repairWords({
+        task: run.task,
+        title: facts.title,
+        notes: smallNotes(book, row.generation),
+        checks: facts.checks,
+      }),
     };
     const started = await ferrets.start(request);
     if (!started.ok) {
@@ -352,7 +353,13 @@ export class RepairAll {
   // ── ending ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** What the program decided is written down, and the result is handed in at once (or at the next look). */
-  private async settled(run: RoundRunRow, row: Repair, state: Repair['state'], why?: string, made?: string): Promise<void> {
+  private async settled(
+    run: RoundRunRow,
+    row: Repair,
+    state: Repair['state'],
+    why?: string,
+    made?: string,
+  ): Promise<void> {
     const key = keyOf(run.task, row);
     this.troubles.delete(key);
     if (why !== undefined) this.reasons.set(key, why);
@@ -377,7 +384,8 @@ export class RepairAll {
   /** Ends a repair whose ferret may still run: it is stopped first, and one that will not stop has the same ten minutes as any trouble. */
   private async giveUp(run: RoundRunRow, row: Repair, state: 'stuck' | 'timed-out', why: string): Promise<void> {
     const left = await this.stopped(row);
-    if (left > 0) await this.trouble(run, row, `${why}, and its ferret could not be stopped`, `${String(left)} still run`);
+    if (left > 0)
+      await this.trouble(run, row, `${why}, and its ferret could not be stopped`, `${String(left)} still run`);
     else await this.settled(run, row, state, why);
   }
 
@@ -397,7 +405,8 @@ export class RepairAll {
     const key = keyOf(run.task, row);
     const reason = this.reasons.get(key) ?? 'a step did not work for ten minutes';
     // No ferret ever worked on it, so nobody has touched the notes: the press goes to the lead rather than to nobody.
-    const isLeadAsked = row.state === 'stuck' && row.ferret === null && (await this.deps.ferrets.leadStanding(run.lead)) !== 'gone';
+    const isLeadAsked =
+      row.state === 'stuck' && row.ferret === null && (await this.deps.ferrets.leadStanding(run.lead)) !== 'gone';
     const kept =
       closed === undefined
         ? ' A ferret of it still runs and could not be stopped, so its folder stays where it is.'
@@ -437,7 +446,10 @@ export class RepairAll {
         `Repair the small notes yourself: the owner pressed "Repair them all", but no ferret could be started for it. They are in the notes of ${run.task}. Why: ${reason}`,
       );
     // Its own time (never the pass's: the Board keeps one item for a time, and a repair's must be a new one), the same on every telling.
-    await board.loopResult(run.task, handedIn(row.at + 1, { words, checks }, [], row.state === 'landed' ? 'landed' : 'not-landed'));
+    await board.loopResult(
+      run.task,
+      handedIn(row.at + 1, { words, checks }, [], row.state === 'landed' ? 'landed' : 'not-landed'),
+    );
     await this.deps.books.changeRepair(run.task, row, { state: 'done' });
     this.reasons.delete(key);
     this.quiet.delete(key);

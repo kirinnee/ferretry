@@ -258,7 +258,10 @@ describe('telling the Board at once', () => {
   test('the daemon half answers board.loop-now with a source for each loop, and a run is named by its own alone', async () => {
     const w = await world();
     const sources = w.contribution('board.loop-now') as { id: string; item: LoopNow }[];
-    const named = async () => await Promise.all(sources.map(async ({ id, item }) => [id, (await item.all()).map(row => `${row.task} ${row.loop}`)]));
+    const named = async () =>
+      await Promise.all(
+        sources.map(async ({ id, item }) => [id, (await item.all()).map(row => `${row.task} ${row.loop}`)]),
+      );
     expect(await named()).toEqual([
       ['loops', []],
       ['rebuild', []],

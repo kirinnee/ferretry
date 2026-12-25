@@ -21,7 +21,8 @@ export default manifestFragment({
   ],
   cli: [
     verb('round weigh', {
-      summary: 'the dampener places every finding of the round (need, small note or merged) from a JSON file; every problem comes back at once',
+      summary:
+        'the dampener places every finding of the round (need, small note or merged) from a JSON file; every problem comes back at once',
       args: [{ name: 'task', help: 'the task, for example F12' }],
       options: [{ flag: '--file <path>', help: 'the weighing as JSON', required: true }],
     }),

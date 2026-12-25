@@ -35,7 +35,11 @@ const said = (receipt: AnswerReceipt, what: string): string =>
  * `fy round weigh | checkpoint | redesign`: what the seats of the rebuild loop answer with. A file is read here and its words sent;
  * the daemon decides who may answer and holds a weighing to its rules, and says every problem at once.
  */
-export function buildRebuildVerbs(client: PluginClient, io: TerminalIo, readText: ReadText): Record<RebuildVerb, VerbHandler> {
+export function buildRebuildVerbs(
+  client: PluginClient,
+  io: TerminalIo,
+  readText: ReadText,
+): Record<RebuildVerb, VerbHandler> {
   const api = endpointsClient(LoopsEndpoints, client);
   const usage = (message: string): number => {
     io.err(`${message}\n`);
@@ -62,7 +66,8 @@ export function buildRebuildVerbs(client: PluginClient, io: TerminalIo, readText
     'round weigh': async invocation => {
       const task = taskOf(invocation);
       const path = first(invocation, 'file');
-      if (task === undefined || path === undefined) return usage('name the task and the file: fy round weigh <task> --file <json>');
+      if (task === undefined || path === undefined)
+        return usage('name the task and the file: fy round weigh <task> --file <json>');
       const file = await fileText(path, 'the weighing');
       if ('problem' in file) return usage(file.problem);
       let raw: unknown;
@@ -86,7 +91,15 @@ export function buildRebuildVerbs(client: PluginClient, io: TerminalIo, readText
       const why = first(invocation, 'why');
       if (answer === undefined || !(CHECKPOINT_ANSWERS as readonly string[]).includes(answer) || why === undefined)
         return usage(`--answer ${CHECKPOINT_ANSWERS.join('|')} and --why "<your reasons>" are both required`);
-      io.out(said(await api.checkpoint({ params: { task }, body: { answer: answer as (typeof CHECKPOINT_ANSWERS)[number], why } }), 'the answer'));
+      io.out(
+        said(
+          await api.checkpoint({
+            params: { task },
+            body: { answer: answer as (typeof CHECKPOINT_ANSWERS)[number], why },
+          }),
+          'the answer',
+        ),
+      );
       return OK;
     },
     'round redesign': async invocation => {

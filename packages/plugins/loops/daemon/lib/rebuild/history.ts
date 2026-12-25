@@ -31,7 +31,9 @@ export class History {
   async facts(run: Pick<RoundRunRow, 'task' | 'generation'>, digest: string, upTo: number): Promise<NeedFacts> {
     const { task } = run;
     const book = await this.books.read(task);
-    const generations = [...new Set([...book.tries.map(each => each.generation), run.generation])].sort((a, b) => a - b);
+    const generations = [...new Set([...book.tries.map(each => each.generation), run.generation])].sort(
+      (a, b) => a - b,
+    );
     const rounds: RoundFindings[] = [];
     for (const generation of generations)
       for (const { n, specDigest } of await this.rounds.roundsOf(task, generation))
@@ -100,10 +102,11 @@ export class History {
   }
 
   /** The finished rounds of THIS run: how many were judged and failed, and in how many somebody never came back. */
-  async played(run: Pick<RoundRunRow, 'task' | 'generation'>): Promise<{ readonly failed: number; readonly unfinished: number }> {
+  async played(
+    run: Pick<RoundRunRow, 'task' | 'generation'>,
+  ): Promise<{ readonly failed: number; readonly unfinished: number }> {
     const closed = (await this.rounds.roundsOf(run.task, run.generation)).filter(round => round.state === 'closed');
     const unfinished = closed.filter(round => round.missed).length;
     return { failed: closed.length - unfinished, unfinished };
   }
 }
-

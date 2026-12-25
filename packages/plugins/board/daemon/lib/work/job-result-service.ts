@@ -32,14 +32,19 @@ import {
 } from './job-result.ts';
 
 /** What the task says of a press that started no ferret yet, before the reason. */
-const NOT_STARTED = { waits: 'waits and starts by itself', nothing: 'did nothing', refused: 'could not start' } as const;
+const NOT_STARTED = {
+  waits: 'waits and starts by itself',
+  nothing: 'did nothing',
+  refused: 'could not start',
+} as const;
 
 /** The small notes as notes of the task: whole lines, as many to a note as it holds. The item shows only the first of them. */
 const noteTexts = (notes: readonly string[]): readonly string[] => {
   const texts: string[] = [];
   for (const note of notes) {
     const last = texts.at(-1);
-    if (last !== undefined && last.length + note.length + 3 <= MAX_TASK_NOTE_LENGTH) texts[texts.length - 1] = `${last}\n- ${note}`;
+    if (last !== undefined && last.length + note.length + 3 <= MAX_TASK_NOTE_LENGTH)
+      texts[texts.length - 1] = `${last}\n- ${note}`;
     else texts.push(`Small notes of the loop:\n- ${note}`);
   }
   return texts;
@@ -173,9 +178,11 @@ export class ResultService {
     if (!(await this.ports.items.known(entry))) {
       // Before the item: whoever is told to repair them reads them here, also when Loops is off by then.
       for (const [index, text] of noteTexts(result.notes).entries())
-        await this.ports.note(id, text, `result-notes-${id}-${String(result.at)}-${String(index)}`).catch((error: unknown) => {
-          this.ports.warn(`the small notes of ${id} could not be written on the task: ${String(error)}`);
-        });
+        await this.ports
+          .note(id, text, `result-notes-${id}-${String(result.at)}-${String(index)}`)
+          .catch((error: unknown) => {
+            this.ports.warn(`the small notes of ${id} could not be written on the task: ${String(error)}`);
+          });
       await this.ports.items.raise(
         entry,
         {
@@ -220,7 +227,10 @@ export class ResultService {
         ? { pressed: { kind: 'nothing', why: 'nobody repairs small notes on this machine' }, isTaken: false }
         : { pressed, isTaken: true };
     } catch (error) {
-      return { pressed: { kind: 'refused', why: error instanceof Error ? error.message : String(error) }, isTaken: false };
+      return {
+        pressed: { kind: 'refused', why: error instanceof Error ? error.message : String(error) },
+        isTaken: false,
+      };
     }
   }
 

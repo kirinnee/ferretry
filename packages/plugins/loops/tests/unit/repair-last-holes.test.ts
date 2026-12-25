@@ -42,7 +42,12 @@ const NOTED: Book = {
       round: 1,
       at: 2_000,
       by: 'f-d',
-      weighing: { sha: SHA, places: [{ place: 'note', finding: 'fnd-1', why: 'x', line: 'rename the helper' }], earlier: [], keep: [] },
+      weighing: {
+        sha: SHA,
+        places: [{ place: 'note', finding: 'fnd-1', why: 'x', line: 'rename the helper' }],
+        earlier: [],
+        keep: [],
+      },
     },
   ],
 };
@@ -93,11 +98,15 @@ const small = (book: Book = NOTED) => {
               value: {
                 path: '/home-worktrees/loops/F1-repair-2000',
                 squash: async () =>
-                  world.squashError ? { ok: false as const, error: 'git said no' } : { ok: true as const, value: { kind: 'commit' as const, sha: MADE } },
+                  world.squashError
+                    ? { ok: false as const, error: 'git said no' }
+                    : { ok: true as const, value: { kind: 'commit' as const, sha: MADE } },
               } as never,
             },
       land: async (_run, sha) =>
-        world.landRefused ? { ok: false as const, error: 'the branch is locked' } : (seen.landed.push(sha), { ok: true as const, value: { branch: 'loop/F1' } }),
+        world.landRefused
+          ? { ok: false as const, error: 'the branch is locked' }
+          : (seen.landed.push(sha), { ok: true as const, value: { branch: 'loop/F1' } }),
       close: async () => (seen.closed++, { ok: true as const, value: {} }),
     },
     ferrets: {
@@ -281,7 +290,10 @@ describe('a press while the loop still waits for its branch', () => {
   });
 
   it('is still refused for a build that the program did not judge good', async () => {
-    const unjudged = small({ ...NOTED, tries: [{ generation: 2, round: 1, at: 1_000, base: 'a'.repeat(40), sha: SHA, sentBack: 0 }] });
+    const unjudged = small({
+      ...NOTED,
+      tries: [{ generation: 2, round: 1, at: 1_000, base: 'a'.repeat(40), sha: SHA, sentBack: 0 }],
+    });
     unjudged.world.run = runRow({ state: 'active' });
     expect(await unjudged.repair.press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'the loop has not passed' });
   });
@@ -302,20 +314,30 @@ describe('a press while the loop still waits for its branch', () => {
 
 // ── the real rows: a restart, a newer run, a Board that is not there ───────────────────────────────────────────────────
 
-const started = (r: RebuildRig, over: { readonly duringChecks?: () => Promise<void>; readonly nobody?: boolean; readonly board?: boolean } = {}) => {
+const started = (
+  r: RebuildRig,
+  over: { readonly duringChecks?: () => Promise<void>; readonly nobody?: boolean; readonly board?: boolean } = {},
+) => {
   const seen = { handed: [] as ResultRecordOut[], landed: [] as string[], stopped: [] as string[], started: 0 };
   const jobs: { run: () => Promise<void> }[] = [];
   const { repair } = resultsWiring({
-    kernel: { jobs: { add: (job: { run: () => Promise<void> }) => void jobs.push(job), kick: () => undefined } } as never,
+    kernel: {
+      jobs: { add: (job: { run: () => Promise<void> }) => void jobs.push(job), kick: () => undefined },
+    } as never,
     board: () =>
       over.board === false
         ? undefined
-        : ({ work: { loopResult: async (_task: string, record: ResultRecordOut) => (seen.handed.push(record), { ok: true }) } } as never),
+        : ({
+            work: {
+              loopResult: async (_task: string, record: ResultRecordOut) => (seen.handed.push(record), { ok: true }),
+            },
+          } as never),
     parts: { runs: r.runs, board: { facts: async () => facts() }, limits: r.fakes.limits } as never,
     books: r.books,
     seats: r.seats,
     tries: {
-      open: async () => ok({ path: '/loops/F12-repair-5', squash: async () => ok({ kind: 'commit', sha: MADE }) } as never),
+      open: async () =>
+        ok({ path: '/loops/F12-repair-5', squash: async () => ok({ kind: 'commit', sha: MADE }) } as never),
       land: async (_run, commit) => (seen.landed.push(commit), ok({ branch: 'loop/F12' })),
       close: async () => ok({}),
     },
@@ -329,7 +351,9 @@ const started = (r: RebuildRig, over: { readonly duringChecks?: () => Promise<vo
       reaches: () => true,
       open: async () =>
         ok({
-          run: async () => (await over.duringChecks?.(), { exitCode: over.nobody === true ? null : 0, timedOut: false, tail: '' }),
+          run: async () => (
+            await over.duringChecks?.(), { exitCode: over.nobody === true ? null : 0, timedOut: false, tail: '' }
+          ),
           close: async () => undefined,
         }),
     },
@@ -346,7 +370,14 @@ const repaired = async (): Promise<{ readonly r: RebuildRig; readonly run: Round
   await playOut(r, {});
   const run = await r.run();
   if (run?.state !== 'passed') throw new Error('the loop did not pass');
-  await r.books.beginRepair('F12', { generation: run.generation, at: 5, sha: PASSED, ferret: 'fy-repair', startedAt: 1, state: 'working' });
+  await r.books.beginRepair('F12', {
+    generation: run.generation,
+    at: 5,
+    sha: PASSED,
+    ferret: 'fy-repair',
+    startedAt: 1,
+    state: 'working',
+  });
   return { r, run };
 };
 
@@ -368,7 +399,12 @@ describe('a repair on the real rows', () => {
       await act(r, {
         review: () => ({ findings: [{ ...PROVED, lens: 'rules' }] }),
         weigh: found => ({
-          places: found.map(each => ({ place: 'note', finding: each.id, why: 'nobody meets it', line: 'a small thing' })),
+          places: found.map(each => ({
+            place: 'note',
+            finding: each.id,
+            why: 'nobody meets it',
+            line: 'a small thing',
+          })),
           earlier: [],
           keep: [],
         }),

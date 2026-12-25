@@ -28,7 +28,9 @@ export interface LoopReadDeps {
   };
   readonly book: (task: string) => Promise<Book>;
   readonly ferrets: {
-    get(ferret: string): Promise<{ readonly model?: string | undefined; readonly observedModel?: string | undefined } | undefined>;
+    get(
+      ferret: string,
+    ): Promise<{ readonly model?: string | undefined; readonly observedModel?: string | undefined } | undefined>;
   };
   /** What a ferret in the start line waits for, in a person's words. */
   readonly waiting: (ferret: string) => Promise<string | undefined>;
@@ -101,5 +103,4 @@ export class LoopReadService {
       areaOf: slot => `area ${slot.split(':')[2] ?? '1'}`,
     });
   }
-
 }

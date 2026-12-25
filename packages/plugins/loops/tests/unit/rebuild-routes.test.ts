@@ -22,7 +22,14 @@ describe('the rebuild loop’s answer routes, over the daemon half as it is wire
 describe('which loop a start begins', () => {
   // A task neither loop takes: each refuses it in its own words, which shows who was asked.
   const board = {
-    card: async () => ({ id: 'F12', title: 'x', projectId: 'unfiled', history: [], links: { prs: [] }, work: { stage: 'work', kind: 'act' } }),
+    card: async () => ({
+      id: 'F12',
+      title: 'x',
+      projectId: 'unfiled',
+      history: [],
+      links: { prs: [] },
+      work: { stage: 'work', kind: 'act' },
+    }),
   };
   test.each([
     ['today', 'rounds are for make tasks'],

@@ -49,7 +49,11 @@ const section = (title: string, body: string): string => `${title}\n${body}`;
 const join = (parts: readonly string[]): string => parts.filter(part => part !== '').join('\n\n');
 
 /** The items, each quoted whole while the budget lasts, and named after it. */
-const listed = (title: string, items: readonly { readonly name: string; readonly text: string }[], task: string): string => {
+const listed = (
+  title: string,
+  items: readonly { readonly name: string; readonly text: string }[],
+  task: string,
+): string => {
   let used = 0;
   const lines = items.map(item => {
     const full = quote(item.text);
@@ -60,7 +64,9 @@ const listed = (title: string, items: readonly { readonly name: string; readonly
 };
 
 const place = (finding: Finding): string =>
-  finding.file === undefined ? '' : ` at ${finding.file}${finding.line === undefined ? '' : `:${String(finding.line)}`}`;
+  finding.file === undefined
+    ? ''
+    : ` at ${finding.file}${finding.line === undefined ? '' : `:${String(finding.line)}`}`;
 
 const findingText = (finding: Finding): string =>
   [
@@ -78,17 +84,31 @@ const needText = (need: OpenNeed): string =>
   ].join('\n');
 
 const findings = (task: string, title: string, list: readonly Finding[]): string =>
-  listed(title, list.map(each => ({ name: `${each.id} (issue ${each.issue})`, text: findingText(each) })), task);
+  listed(
+    title,
+    list.map(each => ({ name: `${each.id} (issue ${each.issue})`, text: findingText(each) })),
+    task,
+  );
 const needs = (task: string, title: string, list: readonly OpenNeed[]): string =>
-  listed(title, list.map(each => ({ name: `${each.finding.id} (issue ${each.finding.issue})`, text: needText(each) })), task);
+  listed(
+    title,
+    list.map(each => ({ name: `${each.finding.id} (issue ${each.finding.issue})`, text: needText(each) })),
+    task,
+  );
 
 const goalsBlock = (facts: SeatFacts): string =>
   section(
     `THE GOALS of "${facts.plan.title}" (every one must be shown to hold):`,
-    quote(facts.plan.goals.map(goal => `${goal.id}: ${goal.text}`).join('\n') || '(none given)', ITEM_BYTES, wholeOf(facts.task)),
+    quote(
+      facts.plan.goals.map(goal => `${goal.id}: ${goal.text}`).join('\n') || '(none given)',
+      ITEM_BYTES,
+      wholeOf(facts.task),
+    ),
   );
 const planBlock = (facts: SeatFacts): string =>
-  facts.plan.markdown === undefined ? '' : section('THE PLAN:', quote(facts.plan.markdown, 20_000, wholeOf(facts.task)));
+  facts.plan.markdown === undefined
+    ? ''
+    : section('THE PLAN:', quote(facts.plan.markdown, 20_000, wholeOf(facts.task)));
 
 const opening = (facts: SeatFacts, role: string): string =>
   `You are the ${role} of round ${String(facts.round)} (at most ${String(facts.of)} failed rounds are allowed) of task ${facts.task}. Ferretry runs this build loop and your lead started you; you finish with \`fy signal done "<what you did>"\`. Your folder holds the project at commit ${facts.base}. ${LEGEND}`;
@@ -100,7 +120,10 @@ const start = (facts: SeatFacts, role: string, owner: string | undefined): strin
 const checkNames = (facts: SeatFacts): string =>
   facts.plan.checks.length === 0
     ? 'No check is named: run the project’s own tests that cover what you touched.'
-    : section('THE CHECKS the program runs on your result (run them yourself first):', facts.plan.checks.map(check => `- ${check.command}`).join('\n'));
+    : section(
+        'THE CHECKS the program runs on your result (run them yourself first):',
+        facts.plan.checks.map(check => `- ${check.command}`).join('\n'),
+      );
 
 const redBlock = (red: readonly RedCheck[]): string =>
   red.map(check => section(`RED: ${check.name} (the end of what it said)`, quote(check.tail))).join('\n\n');
@@ -159,7 +182,11 @@ const storyText = (story: RoundStory, withDetail: boolean): string => {
   ].join('\n');
 };
 const stories = (task: string, title: string, rounds: readonly RoundStory[], withDetail: boolean): string =>
-  listed(title, rounds.map(story => ({ name: `round ${String(story.round)}`, text: storyText(story, withDetail) })), task);
+  listed(
+    title,
+    rounds.map(story => ({ name: `round ${String(story.round)}`, text: storyText(story, withDetail) })),
+    task,
+  );
 
 const designBlock = (design: RedesignRequest | undefined): string =>
   design?.answer === 'new' ? section('THE DESIGN the builders were told to follow:', quote(design.page, 10_000)) : '';
@@ -199,7 +226,10 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
       redBlock(facts.red),
       facts.leftovers.length === 0
         ? ''
-        : section('FILES YOU LEFT UNCOMMITTED (the build has them all the same: commit or delete each):', quote(facts.leftovers.join('\n'))),
+        : section(
+            'FILES YOU LEFT UNCOMMITTED (the build has them all the same: commit or delete each):',
+            quote(facts.leftovers.join('\n')),
+          ),
       facts.last
         ? 'This is the LAST time you are sent back: if the checks are red once more, the round fails without any review.'
         : 'Fix what the output shows, run the checks yourself, and finish again.',
@@ -247,7 +277,9 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
           ),
       'Each finding gets ONE place: `need` (it becomes a test in the next build: say why it matters and what must hold), `note` (a small note the owner reads: ONE line in plain words for a person, saying what they would see or what is untidy, with no file name, path, command, code name or id in it: the details stay in the finding), or `merged` into another finding of this round that is a need or a note.',
       `THE FOUR RULES: 1. every finding is placed once, and every earlier need above is settled. 2. A need stands on proof: the reviewer's, or your own \`proof\` ({"kind": "test" or "input", "detail": ...}) for one that was only read in the code; with none it is a note. 3. A finding that is proved and about a goal, security or data is never a note and never lost inside one. 4. \`merged\` points only at a need or a note. List the needs in the order they matter: the first is read first. \`mechanical: true\` only when ${
-        facts.quickFix.length === 0 ? 'a formatter or an import sorter' : `one of these tools (${facts.quickFix.join('; ')})`
+        facts.quickFix.length === 0
+          ? 'a formatter or an import sorter'
+          : `one of these tools (${facts.quickFix.join('; ')})`
       } makes it right.`,
       section(
         `Write the JSON in a file in your temporary folder and send it with \`fy round weigh ${facts.task} --file <path>\`. Filled in:`,

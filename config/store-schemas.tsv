@@ -132,7 +132,7 @@ logins:models.json	json	1	0	b77490e5cefd8d643ece9feb459c7019c057b7138b6eb64f27b7
 logins:notices.json	json	1	0	c16a8e484be11a1c194bb2e371bead643008efe66fccf6f57ab75e49de722d2b	initial
 logins:passive-assignments.json	json	1	0	feed8d6d7749e96cb51aa3142bfc01a6b9f19dec26ea1c815df2721109e0fc6b	initial
 loops:loops.sqlite	sqlite	1	56	8b8e911aaf9666045474b34210635f4d83cb0de5fd512f4e3cacc986a3466179	earlier
-loops:rebuild/*.json	json	1	0	42a910067a8c0831d4e370818dbb5e06f80cf4b922f202bcc176d71cb3ee773f	initial
+loops:rebuild/*.json	json	1	0	a0ee892686d0517a4e92c24f1de5ccae937c9e115c916160421e63cea6f439fa	initial
 mailbox:*/attempts.jsonl	jsonl	1	0	c72e7c0bed94ae1a902881e2c464644662f33a8b372b9a6504b11165abb74df5	initial
 mcp:catalog.json	json	1	0	0b14c946696f1fb66cccab72c316e82bcfd9222188f95b7b9527c9478442bdb0	initial
 mcp:evening.json	json	1	0	15d8febfbb0d14228ddd0f657b2eafc8cd80748dc9090230cfdbeaf54f5d5982	initial
@@ -202,5 +202,5 @@ warden:jev-checks/*.json	json	1	0	d109f9ba4c6104f7b7ceaa8068cd041680735a07b8bd47
 warden:outages.json	json	1	0	007e263db880efab88c93ab15adf97c6cd6ea4d657d0e4eeb433cf4075376dae	initial
 warden:remembered.json	json	1	0	4efcc4a3831888709a07a5b8cb29446d3c12dd55250b3e1d064740bd46177e5e	initial
 warden:state.json	json	1	0	69014cdd8aef207438e238fe9a159020199308e39273f01e4084d007780547d0	initial
-warden:stuck-work.json	json	1	0	727d18b7e4c30a9c03a8034d714911ac37439a53e380f97b77188a6a51f6652a	initial
 warden:stops.json	json	1	0	e4b8eeb0b28f02f50aebdc6c4dd89ef35514b2ff5fac40aa0bdc8f253ffc582a	initial
+warden:stuck-work.json	json	1	0	727d18b7e4c30a9c03a8034d714911ac37439a53e380f97b77188a6a51f6652a	initial

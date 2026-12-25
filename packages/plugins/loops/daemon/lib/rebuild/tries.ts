@@ -40,18 +40,14 @@ export const folderName = (run: RunName): string =>
 export const refRoot = (run: RunName): string =>
   `refs/ferretry/loops/${run.task}/${run.repair === undefined ? `g${String(run.generation)}` : `repair-${String(run.repair)}`}`;
 /** The ref of try `n`; `variant` 1 is the plain name, more are used when the name already keeps other files. */
-export const tryRef = (
-  run: RunName,
-  n: number,
-  variant: number,
-): string => `${refRoot(run)}/try-${String(n)}${variant > 1 ? `-${String(variant)}` : ''}`;
+export const tryRef = (run: RunName, n: number, variant: number): string =>
+  `${refRoot(run)}/try-${String(n)}${variant > 1 ? `-${String(variant)}` : ''}`;
 /** The commit a run was begun on, kept so a close that meets only the folder still knows the parent of what it saves. */
 export const baseRef = (run: RunName): string => `${refRoot(run)}/base`;
 /** What stood in the folder when the run ended; numbered like a try when the name already keeps other files. */
 export const endRef = (run: RunName, variant: number): string =>
   `${refRoot(run)}/try-end${variant > 1 ? `-${String(variant)}` : ''}`;
-export const commitRef = (run: RunName, sha: string): string =>
-  `${refRoot(run)}/commit/${sha}`;
+export const commitRef = (run: RunName, sha: string): string => `${refRoot(run)}/commit/${sha}`;
 export const branchOf = (task: string): string => `loop/${task}`;
 
 /** The paths `git status --porcelain=v1 -z` names (a rename lists both ends). */

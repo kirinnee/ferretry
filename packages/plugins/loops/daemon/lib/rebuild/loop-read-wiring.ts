@@ -44,7 +44,9 @@ export const buildLoopRead = (parts: LoopReadParts): LoopReadService => {
       return usage === undefined ? new Map() : await usage.sessionSpend(ferrets);
     },
     roundLimit: run =>
-      readRebuild(kernel.config.file(LOOP_CEILING_CONFIG), kernel.config.collection(LOOP_PROJECTS_CONFIG).get(run.project))
-        .rounds,
+      readRebuild(
+        kernel.config.file(LOOP_CEILING_CONFIG),
+        kernel.config.collection(LOOP_PROJECTS_CONFIG).get(run.project),
+      ).rounds,
   });
 };

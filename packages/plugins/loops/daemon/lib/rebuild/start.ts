@@ -65,13 +65,21 @@ export class RebuildStart {
     if (caller.kind === 'ferret' && request.lead !== undefined && request.lead !== caller.ferret)
       throw refused(403, 'forbidden', 'a ferret starts a loop only under itself: leave --lead out');
     if (caller.kind === 'ferret' && facts.holder !== caller.ferret)
-      throw refused(403, 'forbidden', `${task} is held by ${facts.holder ?? 'nobody'}: only its holder starts its loop`);
+      throw refused(
+        403,
+        'forbidden',
+        `${task} is held by ${facts.holder ?? 'nobody'}: only its holder starts its loop`,
+      );
     const standing = await ferrets.leadStanding(lead);
     if (standing === 'unknown')
       throw refused(503, 'unavailable', 'the daemon is still loading its ferrets: try again in a few seconds');
     if (standing === 'gone') throw refused(422, 'invalid', `the lead ${lead} does not exist`);
     if (facts.kind !== 'make')
-      throw refused(422, 'invalid', `${task} is a ${facts.kind ?? 'task the board’s work lanes do not know'}: a loop builds make tasks`);
+      throw refused(
+        422,
+        'invalid',
+        `${task} is a ${facts.kind ?? 'task the board’s work lanes do not know'}: a loop builds make tasks`,
+      );
     if (facts.stage !== 'work')
       throw refused(422, 'invalid', `${task} is in ${facts.stage ?? 'no stage'}: a loop runs in the work stage`);
     // Asked also for a run that goes on: a no ends that one at its next look, so to answer "it runs" would be untrue.
@@ -148,12 +156,19 @@ export const passWords =
     // Twelve letters are enough for git, and the 28 saved leave room for what GitHub still has to show.
     const pick = `\`git cherry-pick ${sha.slice(0, 12)}\``;
     const [take, where] = !landed.ok
-      ? [pick, ` It could not be put on its own branch (${landed.error}): it is kept under \`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`.`]
+      ? [
+          pick,
+          ` It could not be put on its own branch (${landed.error}): it is kept under \`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`.`,
+        ]
       : landed.value.standsElsewhere !== undefined
-        ? [pick, ` The branch ${landed.value.branch} has gone on past it already and is left as it is: it is kept under \`${landed.value.standsElsewhere.ref}\`.`]
+        ? [
+            pick,
+            ` The branch ${landed.value.branch} has gone on past it already and is left as it is: it is kept under \`${landed.value.standsElsewhere.ref}\`.`,
+          ]
         : [`\`git merge --ff-only ${landed.value.branch}\` or ${pick}`, ''];
     // Only that somebody read it: whoever takes this commit must know that nothing ran on it.
-    const unchecked = plan?.ok === true && plan.value.checks.length === 0 ? ' No check was run on it, a reviewer only read it.' : '';
+    const unchecked =
+      plan?.ok === true && plan.value.checks.length === 0 ? ' No check was run on it, a reviewer only read it.' : '';
     const planless = plan?.ok === true && plan.value.markdown === undefined;
     const moved = board.moved
       ? 'The task is built.'

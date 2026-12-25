@@ -98,7 +98,13 @@ export class NowSource implements LoopNowSource {
   }
 
   private async of(run: RoundRunRow, at: string): Promise<LoopNow> {
-    return { task: run.task as LoopNow['task'], generation: run.generation, loop: 'rebuild', at, now: await this.state(run) };
+    return {
+      task: run.task as LoopNow['task'],
+      generation: run.generation,
+      loop: 'rebuild',
+      at,
+      now: await this.state(run),
+    };
   }
 
   private async state(run: RoundRunRow): Promise<LoopNowState> {
@@ -122,7 +128,9 @@ export class NowSource implements LoopNowSource {
       switch (round.state) {
         case 'building':
           // Between two ferrets of the building state only the program works.
-          return seated.length === 0 || live('builder').length > 0 || seated.at(-1)?.ferret === null ? 'builder' : 'checks';
+          return seated.length === 0 || live('builder').length > 0 || seated.at(-1)?.ferret === null
+            ? 'builder'
+            : 'checks';
         case 'reviewing': {
           const book = await this.deps.books.read(run.task);
           const weighed = book.weighings.some(each => each.generation === run.generation && each.round === round.n);
@@ -139,7 +147,9 @@ export class NowSource implements LoopNowSource {
     // One in the start line does not work yet: it is told as a wait, not as a worker. The card says "Waits for <these words>".
     const works = here.filter(seat => seat.look?.waitsFor === undefined);
     const inLine = here.find(seat => seat.look?.waitsFor !== undefined)?.look?.waitsFor;
-    const putOff = seated.some(seat => seat.role === role && seat.ferret === null) ? this.deps.whyWaits(run) : undefined;
+    const putOff = seated.some(seat => seat.role === role && seat.ferret === null)
+      ? this.deps.whyWaits(run)
+      : undefined;
     const waitsFor = inLine ?? (putOff === undefined ? undefined : `its start (${putOff})`);
     // This run's own count: a restart counts from 1 again, and a round somebody never came back from costs none.
     const { failed } = await this.history.played(run);

@@ -53,7 +53,9 @@ export const handedIn = (
 /** The sentence of a pass: how many rounds it took, in plain words. Nothing of the plan's names comes into it. */
 export const passSentence = (rounds: number, onGitHub: number): string =>
   `The loop passed it after ${rounds === 1 ? 'one round' : `${String(rounds)} rounds`}, and other ferrets reviewed it.${
-    onGitHub === 0 ? '' : ` ${onGitHub === 1 ? 'One more check' : `${String(onGitHub)} more checks`} can only run on GitHub once you push: nothing here has shown ${onGitHub === 1 ? 'it' : 'them'} yet.`
+    onGitHub === 0
+      ? ''
+      : ` ${onGitHub === 1 ? 'One more check' : `${String(onGitHub)} more checks`} can only run on GitHub once you push: nothing here has shown ${onGitHub === 1 ? 'it' : 'them'} yet.`
   }`;
 
 /** How many rounds this run built: the highest round of its tries. */

@@ -50,7 +50,9 @@ export type LoopRoundRead = z.infer<typeof LoopRoundReadSchema>;
 export const LoopReadSchema = z.strictObject({
   task: RoundTaskSchema,
   /** `null`: no run of the rebuild loop is on this task. */
-  run: z.strictObject({ state: RoundRunStateSchema, reason: z.string().nullable(), of: z.number().int().positive() }).nullable(),
+  run: z
+    .strictObject({ state: RoundRunStateSchema, reason: z.string().nullable(), of: z.number().int().positive() })
+    .nullable(),
   rounds: z.array(LoopRoundReadSchema),
   /** The small notes of the last weighing, one line each. */
   notes: z.array(z.string()),

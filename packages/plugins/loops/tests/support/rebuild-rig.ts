@@ -100,7 +100,10 @@ export class LoopFakes extends Fakes {
   helpers = new Map<string, { readonly parent: string; state: 'live' | 'ended' }>();
   override family: RoundFamily = {
     living: async () =>
-      [...this.seated.map(each => [each.ferret, each.state] as const), ...[...this.helpers].map(([id, { state }]) => [id, state] as const)]
+      [
+        ...this.seated.map(each => [each.ferret, each.state] as const),
+        ...[...this.helpers].map(([id, { state }]) => [id, state] as const),
+      ]
         .filter(([, state]) => state === 'live')
         .map(([id]) => ({ id, name: id, folder: `/work/${id}`, person: this.persons.has(id) })),
     below: (root, ferret) => root === ferret || this.helpers.get(ferret)?.parent === root,
@@ -190,14 +193,21 @@ export class LoopFakes extends Fakes {
         },
         tidy: async commit =>
           this.after(
-            this.tidies ? ok({ kind: 'commit' as const, sha: `${commit.slice(0, 2)}${'d'.repeat(38)}` }) : ok({ kind: 'nothing-changed' as const }),
+            this.tidies
+              ? ok({ kind: 'commit' as const, sha: `${commit.slice(0, 2)}${'d'.repeat(38)}` })
+              : ok({ kind: 'nothing-changed' as const }),
           ),
       });
     },
     land: async (run, commit) => {
       if (this.landError !== undefined) return err(this.landError);
       if (this.landed.at(-1) !== commit) this.landed.push(commit);
-      return this.after(ok({ branch: `loop/${run.task}`, ...(this.landedElsewhere === undefined ? {} : { standsElsewhere: { ref: this.landedElsewhere } }) }));
+      return this.after(
+        ok({
+          branch: `loop/${run.task}`,
+          ...(this.landedElsewhere === undefined ? {} : { standsElsewhere: { ref: this.landedElsewhere } }),
+        }),
+      );
     },
     stands: async run => this.folders.has(`/loops/${run.task}-g${String(run.generation)}`),
     close: async run => {
@@ -243,7 +253,17 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
   const warn = (what: string, detail: object) => void fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
   const settings = () => fakes.settings;
   const whyWaits: NowDeps['whyWaits'] = run => engine.whyWaits(run);
-  const now = new NowSource({ runs, rounds, seats, books, ferrets: fakes.loopFerrets, settings, whyWaits, nowMs, warn });
+  const now = new NowSource({
+    runs,
+    rounds,
+    seats,
+    books,
+    ferrets: fakes.loopFerrets,
+    settings,
+    whyWaits,
+    nowMs,
+    warn,
+  });
   const family = new RunFamily({
     ended: new EndedRuns(db),
     active: async () => await runs.active(),
@@ -336,7 +356,9 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
     book: async () => await books.read('F12'),
     /** What the lead was told, in order. */
     told: async () =>
-      (await ledger.outboxOf('F12')).map(entry => (entry.message.type === 'pass' ? `pass ${entry.message.sha}` : entry.message.text)),
+      (await ledger.outboxOf('F12')).map(entry =>
+        entry.message.type === 'pass' ? `pass ${entry.message.sha}` : entry.message.text,
+      ),
   };
 }
 export type RebuildRig = Awaited<ReturnType<typeof rebuildRig>>;
@@ -354,14 +376,25 @@ export interface Play {
   /** `false`: the builder of this round is not finished yet. */
   readonly build?: (seat: Seated) => boolean;
   /** The findings one review seat sends; `undefined`: it never comes back. */
-  readonly review?: (seat: Seated) => { readonly findings?: readonly object[]; readonly closes?: readonly string[] } | undefined;
-  readonly weigh?: (findings: readonly Finding[], unsettled: readonly string[], round: number) => Omit<WeighRequest, 'sha'> | undefined;
+  readonly review?: (
+    seat: Seated,
+  ) => { readonly findings?: readonly object[]; readonly closes?: readonly string[] } | undefined;
+  readonly weigh?: (
+    findings: readonly Finding[],
+    unsettled: readonly string[],
+    round: number,
+  ) => Omit<WeighRequest, 'sha'> | undefined;
   readonly checkpoint?: 'go-on' | 'cannot-be-reached' | 'not-worth-it';
   readonly redesign?: 'keep' | 'new';
 }
 
 const everyNeed: NonNullable<Play['weigh']> = (findings, unsettled) => ({
-  places: findings.map(finding => ({ place: 'need', finding: finding.id, why: 'it hurts a person', mustHold: `gone: ${finding.text}` })),
+  places: findings.map(finding => ({
+    place: 'need',
+    finding: finding.id,
+    why: 'it hurts a person',
+    mustHold: `gone: ${finding.text}`,
+  })),
   earlier: unsettled.map(finding => ({ finding, gone: false, how: 'it is still there' })),
   keep: ['the retry keeps its delay'],
 });
@@ -382,26 +415,43 @@ export const act = async (r: RebuildRig, play: Play): Promise<void> => {
       if (said === undefined || round.headSha === null) continue;
       const by = { caller: seat.ferret, requestId: `f-${seat.ferret}` };
       if ((said.findings ?? []).length > 0)
-        await rounds.submitFindings(by, { task: 'F12', round: round.n, sha: round.headSha, findings: said.findings as never });
+        await rounds.submitFindings(by, {
+          task: 'F12',
+          round: round.n,
+          sha: round.headSha,
+          findings: said.findings as never,
+        });
       await rounds.recordVerdict(
         { caller: seat.ferret, requestId: `v-${seat.ferret}` },
         {
           task: 'F12',
           round: round.n,
-          verdict: { reviewer: seat.ferret, sha: round.headSha, verdict: (said.findings ?? []).length > 0 ? 'blocked' : 'ready' },
+          verdict: {
+            reviewer: seat.ferret,
+            sha: round.headSha,
+            verdict: (said.findings ?? []).length > 0 ? 'blocked' : 'ready',
+          },
           addresses: (said.closes ?? []).map(finding => ({ finding, outcome: 'resolved' as const })),
         },
       );
       seat.state = 'ended';
     } else if (seat.slot === 'dampener') {
       const { findings, unsettled } = await r.history.toWeigh(run, round);
-      const said = (play.weigh ?? everyNeed)(findings, unsettled.map(need => need.finding.id), round.n);
+      const said = (play.weigh ?? everyNeed)(
+        findings,
+        unsettled.map(need => need.finding.id),
+        round.n,
+      );
       if (said === undefined || round.headSha === null) continue;
       await books.record('F12', at, { kind: 'weighing', by: seat.ferret, answer: { ...said, sha: round.headSha } });
       seat.state = 'ended';
     } else if (seat.slot === 'checkpointer') {
       const answer = play.checkpoint ?? 'go-on';
-      await books.record('F12', at, { kind: 'checkpoint', by: seat.ferret, answer: { answer, why: 'the library cannot do it' } });
+      await books.record('F12', at, {
+        kind: 'checkpoint',
+        by: seat.ferret,
+        answer: { answer, why: 'the library cannot do it' },
+      });
       seat.state = 'ended';
     } else {
       await books.record('F12', at, {

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { isDeepStrictEqual } from 'node:util';
-import { type Book, type CheckpointRequest, EMPTY_BOOK, type Finding, type WeighRequest } from '../../contract/index.ts';
+import {
+  type Book,
+  type CheckpointRequest,
+  EMPTY_BOOK,
+  type Finding,
+  type WeighRequest,
+} from '../../contract/index.ts';
 import {
   type AnswerPorts,
   type SeatOfCaller,
@@ -54,7 +60,8 @@ const world = (seats: Record<string, SeatOfCaller>, findings: Finding[] = [findi
         const mine = held as unknown as Record<string, unknown> | undefined;
         if (mine !== undefined && kept in mine)
           return mine.by === answer.by && isDeepStrictEqual(mine[kept], answer.answer) ? 'same' : 'other';
-        if (answer.kind === 'weighing') book = { ...book, weighings: [...book.weighings, { ...row, weighing: answer.answer }] };
+        if (answer.kind === 'weighing')
+          book = { ...book, weighings: [...book.weighings, { ...row, weighing: answer.answer }] };
         else if (answer.kind === 'checkpoint')
           book = { ...book, checkpoints: [...book.checkpoints, { ...row, answer: answer.answer }] };
         else book = { ...book, redesigns: [...book.redesigns, { ...row, answer: answer.answer }] };

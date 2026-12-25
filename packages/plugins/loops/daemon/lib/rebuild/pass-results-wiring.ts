@@ -102,7 +102,10 @@ export function resultsWiring(input: {
     tellLead: async (run, kind, text) => await input.seats.tellAfter(run, kind, text, input.nowMs()),
     // Runs that ended or were followed by a newer run, and runs that still go on: one whose build passed may wait for its branch and already show its item.
     endedTasks: async () => [
-      ...new Set([...(await input.seats.finishedSince(0)).map(each => each.task), ...(await parts.runs.active()).map(each => each.task)]),
+      ...new Set([
+        ...(await input.seats.finishedSince(0)).map(each => each.task),
+        ...(await parts.runs.active()).map(each => each.task),
+      ]),
     ],
     nowMs: input.nowMs,
     warn,

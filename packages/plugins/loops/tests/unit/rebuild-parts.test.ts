@@ -62,7 +62,10 @@ describe('putting a task on the rebuild loop', () => {
   it('should take a plan with a check only GitHub runs, and one named reviewer', async () => {
     const { start } = await starting();
 
-    const row = await start.start(LEAD, 'a', 'F12', { folder: '/work/lead', runtimes: { builder: 'b', reviewers: ['one'] } });
+    const row = await start.start(LEAD, 'a', 'F12', {
+      folder: '/work/lead',
+      runtimes: { builder: 'b', reviewers: ['one'] },
+    });
 
     expect(row.state).toBe('active');
   });
@@ -88,7 +91,12 @@ describe('putting a task on the rebuild loop', () => {
     ['a task of another kind', f => void (f.task = facts({ kind: 'act' })), 422, 'a loop builds make tasks'],
     ['a task that is not in work', f => void (f.task = facts({ stage: 'spec' })), 422, 'work stage'],
     ['a plan without a yes', f => void (f.task = facts({ specApproved: false })), 422, 'no yes'],
-    ['a task with no plan', f => void (f.task = facts({ specMarkdown: undefined, specDigest: undefined })), 422, 'no plan'],
+    [
+      'a task with no plan',
+      f => void (f.task = facts({ specMarkdown: undefined, specDigest: undefined })),
+      422,
+      'no plan',
+    ],
     ['a plan that cannot be read', f => void (f.task = facts({ specMarkdown: '# nothing' })), 422, 'Done when'],
     ['a task that is not there', f => void (f.task = undefined), 404, 'no task'],
     ['a task the owner wants built without a loop', f => void (f.loop = 'no'), 422, 'fy task loop F12 yes'],
@@ -96,7 +104,15 @@ describe('putting a task on the rebuild loop', () => {
     ['the brake', f => void (f.gateRefusal = 'all loops are halted'), 409, 'all loops are halted'],
     ['a lead that is gone', f => void f.leads.clear(), 422, 'does not exist'],
     ['a task somebody else holds', f => void (f.task = facts({ holder: undefined })), 403, 'held by nobody'],
-    ['ferrets that are still loading', f => { f.leads.clear(); f.rosterComplete = false; }, 503, 'still loading'],
+    [
+      'ferrets that are still loading',
+      f => {
+        f.leads.clear();
+        f.rosterComplete = false;
+      },
+      503,
+      'still loading',
+    ],
   ])('should refuse %s in a sentence', async (_name, setup, status, words) => {
     const { start, kicks } = await starting(setup);
 
@@ -131,8 +147,13 @@ describe('putting a task on the rebuild loop', () => {
     await start.start(LEAD, 'a', 'F12', REQUEST);
 
     expect((await start.start(LEAD, 'b', 'F12', REQUEST)).generation).toBe(1);
-    expect((await refusal(start.start({ kind: 'owner' }, 'c', 'F12', { ...REQUEST, lead: 'fy-second' }))).message).toContain('fy-lead');
-    expect((await refusal(start.start(LEAD, 'a', 'F12', { ...REQUEST, runtimes: { builder: 'x', reviewers: ['y'] } }))).status).toBe(409);
+    expect(
+      (await refusal(start.start({ kind: 'owner' }, 'c', 'F12', { ...REQUEST, lead: 'fy-second' }))).message,
+    ).toContain('fy-lead');
+    expect(
+      (await refusal(start.start(LEAD, 'a', 'F12', { ...REQUEST, runtimes: { builder: 'x', reviewers: ['y'] } })))
+        .status,
+    ).toBe(409);
   });
 });
 
@@ -140,7 +161,13 @@ describe('the words of a pass', () => {
   const passed = async (setup?: Parameters<typeof rebuildRig>[0]) => {
     const r = await rebuildRig(setup);
     await playOut(r, {});
-    const words = passWords({ runs: r.runs, books: r.books, board: r.fakes.board, tries: r.fakes.tries, settings: () => r.fakes.settings });
+    const words = passWords({
+      runs: r.runs,
+      books: r.books,
+      board: r.fakes.board,
+      tries: r.fakes.tries,
+      settings: () => r.fakes.settings,
+    });
     return { r, words };
   };
   const ENTRY = { task: 'F12', generation: 1, round: 1 };
@@ -159,12 +186,24 @@ describe('the words of a pass', () => {
 
   it('should fit the plain case with three checks on GitHub whole into what is sent', async () => {
     const { r } = await passed();
-    const three = SPEC.replace('- check: lint (proves G2)', ['- run: tidy (proves G2)', ...['publish', 'lint', 'build-linux'].map(name => `- check: ${name} (proves G2)`)].join('\n'));
+    const three = SPEC.replace(
+      '- check: lint (proves G2)',
+      [
+        '- run: tidy (proves G2)',
+        ...['publish', 'lint', 'build-linux'].map(name => `- check: ${name} (proves G2)`),
+      ].join('\n'),
+    );
     const facts = async (task: string) => {
       const read = await r.fakes.board.facts(task);
       return read === undefined ? undefined : { ...read, specMarkdown: three };
     };
-    const words = passWords({ runs: r.runs, books: r.books, board: { facts }, tries: r.fakes.tries, settings: () => r.fakes.settings });
+    const words = passWords({
+      runs: r.runs,
+      books: r.books,
+      board: { facts },
+      tries: r.fakes.tries,
+      settings: () => r.fakes.settings,
+    });
 
     const said = (await words(ENTRY, sha(1, 1), { moved: true })) ?? '';
 
@@ -174,15 +213,27 @@ describe('the words of a pass', () => {
 
   it('should say what the lead must do in the part of it that is sent, whatever else there is to say', async () => {
     const { r, words } = await passed();
-    const typed = async (moved: Parameters<typeof words>[2]) => forLead('F12', (await words(ENTRY, sha(1, 1), moved)) ?? '');
+    const typed = async (moved: Parameters<typeof words>[2]) =>
+      forLead('F12', (await words(ENTRY, sha(1, 1), moved)) ?? '');
 
     const said = await typed({ moved: true });
-    for (const needed of ['git merge --ff-only loop/F12', `git cherry-pick ${sha(1, 1).slice(0, 12)}`, 'The task is built', 'push ONCE', 'on GitHub after the push: lint'])
+    for (const needed of [
+      'git merge --ff-only loop/F12',
+      `git cherry-pick ${sha(1, 1).slice(0, 12)}`,
+      'The task is built',
+      'push ONCE',
+      'on GitHub after the push: lint',
+    ])
       expect(said).toContain(needed);
 
     r.fakes.landError = 'a long error of git '.repeat(20);
     const kept = await typed({ moved: false, reason: 'a wait is open' });
-    for (const needed of [`git cherry-pick ${sha(1, 1).slice(0, 12)}`, 'NOT built (a wait is open): move it yourself', 'push ONCE']) expect(kept).toContain(needed);
+    for (const needed of [
+      `git cherry-pick ${sha(1, 1).slice(0, 12)}`,
+      'NOT built (a wait is open): move it yourself',
+      'push ONCE',
+    ])
+      expect(kept).toContain(needed);
   });
 
   it('should name where the commit is kept when it could not be put on its branch', async () => {
@@ -219,10 +270,19 @@ describe('the words of a pass', () => {
 
   it('should not say "built" of a tiny task without a plan: the lead moves it', async () => {
     const { words } = await passed(fakes => {
-      fakes.task = facts({ size: 'tiny', specMarkdown: undefined, specDigest: undefined, specApproved: false, title: 'Say hello' });
+      fakes.task = facts({
+        size: 'tiny',
+        specMarkdown: undefined,
+        specDigest: undefined,
+        specApproved: false,
+        title: 'Say hello',
+      });
     });
 
-    const said = await words(ENTRY, sha(1, 1), { moved: false, reason: 'the approved spec changed after the rounds passed' });
+    const said = await words(ENTRY, sha(1, 1), {
+      moved: false,
+      reason: 'the approved spec changed after the rounds passed',
+    });
 
     expect(said).toContain('you move it on');
     expect(said).not.toContain('built');
@@ -297,7 +357,13 @@ describe('the engine’s ferrets', () => {
     };
     const missing = async (names: readonly string[]) => names.filter(name => name === 'gone');
     const today = { standing: async () => 'ended' as const, leadStanding: async () => 'live' as const };
-    return { calls, states, loop: loopFerrets(ferrets as never, today, missing), withToday: (standing: 'ended' | 'live') => loopFerrets(ferrets as never, { ...today, standing: async () => standing }, missing) };
+    return {
+      calls,
+      states,
+      loop: loopFerrets(ferrets as never, today, missing),
+      withToday: (standing: 'ended' | 'live') =>
+        loopFerrets(ferrets as never, { ...today, standing: async () => standing }, missing),
+    };
   };
   const REQ = { requestId: 'x', lead: 'l', folder: '/f', runtime: 'r', title: 't', prompt: 'p' };
 
@@ -330,7 +396,10 @@ describe('the engine’s ferrets', () => {
 
   it('should see who waits in the line, who ended, who is gone and who is only not loaded yet', async () => {
     const { states, loop, withToday } = port();
-    states.set('waits', { state: 'starting', waiting: { condition: 'waits for memory, 2 ahead of it, starts by itself' } });
+    states.set('waits', {
+      state: 'starting',
+      waiting: { condition: 'waits for memory, 2 ahead of it, starts by itself' },
+    });
     states.set('runs', { state: 'working', waiting: { condition: 'its own CI' } });
     states.set('over', { state: 'stopped' });
 
@@ -372,7 +441,9 @@ describe('the engine’s ferrets', () => {
     const { calls, loop } = port();
     expect(await loop.wake('a', 'go on')).toEqual(ok(undefined));
     expect(calls).toEqual(['resume a go on']);
-    expect(await port({ resume: async () => err({ code: 'refused', reason: 'cut off' }) }).loop.wake('a', 'x')).toEqual(err('cut off'));
+    expect(await port({ resume: async () => err({ code: 'refused', reason: 'cut off' }) }).loop.wake('a', 'x')).toEqual(
+      err('cut off'),
+    );
     expect(await loop.leadStanding('l')).toBe('live');
   });
 });
@@ -414,7 +485,9 @@ describe('the place of the checks', () => {
       placement: () => undefined,
       spawn: {
         run: async (_git: string, args: readonly string[], { cwd }: { cwd: string }) => {
-          git.push(`${cwd}: ${args.slice(0, 2).join(' ')} ${args.at(-2) === '--force' ? args.at(-1) : (args[3]?.replace(/-[0-9a-f]{8}$/u, '') ?? '')}`.trim());
+          git.push(
+            `${cwd}: ${args.slice(0, 2).join(' ')} ${args.at(-2) === '--force' ? args.at(-1) : (args[3]?.replace(/-[0-9a-f]{8}$/u, '') ?? '')}`.trim(),
+          );
           return { exitCode: 0, signal: null, stdout: '', stderr: '' };
         },
       } as never,
@@ -440,7 +513,10 @@ describe('the place of the checks', () => {
     expect((await place().checks.open('l', '/work/lead', HEAD_A)).ok).toBe(false);
     expect((await place().checks.open('l', '/wt/..', HEAD_A)).ok).toBe(false);
     const full = place([], { writeText: async () => await Promise.reject(new Error('the disk is full')) });
-    expect(await full.checks.open('l', '/wt/loops/x', HEAD_A)).toMatchObject({ ok: false, error: expect.stringContaining('the disk is full') });
+    expect(await full.checks.open('l', '/wt/loops/x', HEAD_A)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('the disk is full'),
+    });
   });
 });
 
@@ -491,7 +567,13 @@ describe('what the Board shows', () => {
     });
     if (builder !== undefined) builder.waitsFor = undefined;
     r.fakes.line = undefined;
-    expect((await r.now.all())[0]?.now).toEqual({ kind: 'working', round: 1, of: 6, role: 'builder', ferrets: [builder?.ferret ?? ''] });
+    expect((await r.now.all())[0]?.now).toEqual({
+      kind: 'working',
+      round: 1,
+      of: 6,
+      role: 'builder',
+      ferrets: [builder?.ferret ?? ''],
+    });
     const roles: string[] = [];
     for (let look = 0; look < 12 && (await r.run())?.state === 'active'; look += 1) {
       await act(r, { review: seat => (seat.round === 1 ? { findings: [PROVED] } : { closes: ['fnd-1'] }) });
@@ -513,7 +595,11 @@ describe('what the Board shows', () => {
       fakes.refusal = { kind: 'waits', why: 'the login has nothing left' };
     });
     await r.tick();
-    expect((await r.now.all())[0]?.now).toMatchObject({ role: 'builder', ferrets: [], waitsFor: 'its start (the login has nothing left)' });
+    expect((await r.now.all())[0]?.now).toMatchObject({
+      role: 'builder',
+      ferrets: [],
+      waitsFor: 'its start (the login has nothing left)',
+    });
 
     r.fakes.refusal = undefined;
     await r.tick();
@@ -571,7 +657,13 @@ describe('the plan', () => {
 
 describe('which need stands', () => {
   const finding = (id: string, issue: string, over: object = {}) => ({ ...PROVED, id, issue, ...over }) as never;
-  const place = (id: string, over: object = {}) => ({ place: 'need', finding: id, why: 'w', mustHold: `hold ${id}`, ...over });
+  const place = (id: string, over: object = {}) => ({
+    place: 'need',
+    finding: id,
+    why: 'w',
+    mustHold: `hold ${id}`,
+    ...over,
+  });
   const weighing = (round: number, places: object[], earlier: object[] = []) => ({
     generation: 1,
     round,
@@ -584,7 +676,10 @@ describe('which need stands', () => {
   const ids = (needs: readonly { finding: { id: string } }[]): string[] => needs.map(need => need.finding.id);
 
   it('should give its place to a newer need on the same issue, and keep an older one nobody spoke about', () => {
-    const book = { ...EMPTY_BOOK, weighings: [weighing(1, [place('fnd-1'), place('fnd-2')]), weighing(2, [place('fnd-3')])] } as never;
+    const book = {
+      ...EMPTY_BOOK,
+      weighings: [weighing(1, [place('fnd-1'), place('fnd-2')]), weighing(2, [place('fnd-3')])],
+    } as never;
     const rounds = [at(1, finding('fnd-1', 'i1'), finding('fnd-2', 'i2')), at(2, finding('fnd-3', 'i1'))];
 
     const open = openNeeds({ ...base, book, rounds });
@@ -594,7 +689,13 @@ describe('which need stands', () => {
   });
 
   it('should count a proved finding nobody weighed, and not one that was only read in the code', () => {
-    const rounds = [at(1, finding('fnd-1', 'i1'), finding('fnd-2', 'i2', { evidence: [{ kind: 'code-reading', detail: 'looks odd' }] }))];
+    const rounds = [
+      at(
+        1,
+        finding('fnd-1', 'i1'),
+        finding('fnd-2', 'i2', { evidence: [{ kind: 'code-reading', detail: 'looks odd' }] }),
+      ),
+    ];
 
     expect(ids(openNeeds({ ...base, book: EMPTY_BOOK, rounds }))).toEqual(['fnd-1']);
   });
@@ -604,13 +705,19 @@ describe('which need stands', () => {
     const goal = finding('fnd-3', 'i3', { severity: 'low', evidence: [{ kind: 'goal', detail: 'G1 is missed' }] });
     const book = { ...EMPTY_BOOK, weighings: [weighing(1, [place('fnd-1')])] } as never;
 
-    expect(ids(openNeeds({ ...base, book, rounds: [at(1, finding('fnd-1', 'i1')), at(2, small, goal)] }))).toEqual(['fnd-3', 'fnd-1']);
+    expect(ids(openNeeds({ ...base, book, rounds: [at(1, finding('fnd-1', 'i1')), at(2, small, goal)] }))).toEqual([
+      'fnd-3',
+      'fnd-1',
+    ]);
   });
 
   it('should be over by a verdict, by a later weighing and by a ruling, and stay right afterwards', () => {
     const book = {
       ...EMPTY_BOOK,
-      weighings: [weighing(1, [place('fnd-1'), place('fnd-2'), place('fnd-3')]), weighing(2, [], [{ finding: 'fnd-2', gone: true, how: 'seen' }])],
+      weighings: [
+        weighing(1, [place('fnd-1'), place('fnd-2'), place('fnd-3')]),
+        weighing(2, [], [{ finding: 'fnd-2', gone: true, how: 'seen' }]),
+      ],
     } as never;
     const rounds = [at(1, finding('fnd-1', 'i1'), finding('fnd-2', 'i2'), finding('fnd-3', 'i3')), at(2)];
     const rulings = [{ finding: finding('fnd-3', 'i3'), round: 1, evidenceSeen: [...PROVED.evidence] }] as never;
@@ -621,7 +728,10 @@ describe('which need stands', () => {
   });
 
   it('should let a reviewer close a finding that was merged into an open need', () => {
-    const book = { ...EMPTY_BOOK, weighings: [weighing(1, [place('fnd-1'), { place: 'merged', finding: 'fnd-2', into: 'fnd-1' }])] } as never;
+    const book = {
+      ...EMPTY_BOOK,
+      weighings: [weighing(1, [place('fnd-1'), { place: 'merged', finding: 'fnd-2', into: 'fnd-1' }])],
+    } as never;
     const open = openNeeds({ ...base, book, rounds: [at(1, finding('fnd-1', 'i1'), finding('fnd-2', 'i2'))] });
 
     expect(needView(book, open)).toEqual([
@@ -644,7 +754,11 @@ describe('the book', () => {
   it('should keep the first answer, know the same again, and refuse another', async () => {
     const { books } = await rebuildRig();
     const at = { generation: 1, round: 1, at: 5 };
-    const answer = (why: string) => ({ kind: 'checkpoint' as const, by: 'fy-c', answer: { answer: 'go-on' as const, why } });
+    const answer = (why: string) => ({
+      kind: 'checkpoint' as const,
+      by: 'fy-c',
+      answer: { answer: 'go-on' as const, why },
+    });
 
     expect(await books.record('F12', at, answer('a'))).toBe('first');
     expect(await books.record('F12', { ...at, at: 9 }, answer('a'))).toBe('same');
@@ -653,7 +767,19 @@ describe('the book', () => {
   });
 
   it('should make room with rows of earlier runs only', async () => {
-    const held = { current: { ...EMPTY_BOOK, tries: Array.from({ length: 200 }, (_, index) => ({ generation: index === 7 ? 1 : 2, round: index + 1, at: 1, base: HEAD_A, sha: null, sentBack: 0 })) } };
+    const held = {
+      current: {
+        ...EMPTY_BOOK,
+        tries: Array.from({ length: 200 }, (_, index) => ({
+          generation: index === 7 ? 1 : 2,
+          round: index + 1,
+          at: 1,
+          base: HEAD_A,
+          sha: null,
+          sentBack: 0,
+        })),
+      },
+    };
     const books = new BookStore({
       read: async () => ok(held.current) as never,
       update: async (_file: unknown, next: (book: never) => never) => {
@@ -666,7 +792,9 @@ describe('the book', () => {
 
     expect(held.current.tries).toHaveLength(200);
     expect(held.current.tries.every(each => each.generation === 2)).toBe(true);
-    expect(await books.putTry('F12', { generation: 2, round: 300 }, { sha: HEAD_A }, 1).catch(String)).toContain('no try to change');
+    expect(await books.putTry('F12', { generation: 2, round: 300 }, { sha: HEAD_A }, 1).catch(String)).toContain(
+      'no try to change',
+    );
   });
 });
 

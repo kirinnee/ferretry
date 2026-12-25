@@ -15,13 +15,13 @@ export default implementCli(manifest, {
   build: context => {
     const { client, io } = context;
     return {
-    verbs: {
-      ...buildLoopVerbs(client, io),
-      ...buildRoundVerbs(client, io),
-      ...buildRebuildVerbs(client, io, context.readText?.bind(context)),
-      ...buildRunVerbs(client, io),
-      ...buildWatchVerbs(client, io),
-    },
+      verbs: {
+        ...buildLoopVerbs(client, io),
+        ...buildRoundVerbs(client, io),
+        ...buildRebuildVerbs(client, io, context.readText?.bind(context)),
+        ...buildRunVerbs(client, io),
+        ...buildWatchVerbs(client, io),
+      },
     };
   },
 });

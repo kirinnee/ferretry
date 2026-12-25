@@ -74,7 +74,10 @@ const valueAt = (block: unknown, path: string): unknown =>
   path
     .split('.')
     .slice(1)
-    .reduce<unknown>((at, key) => (typeof at === 'object' && at !== null ? (at as Record<string, unknown>)[key] : undefined), block);
+    .reduce<unknown>(
+      (at, key) => (typeof at === 'object' && at !== null ? (at as Record<string, unknown>)[key] : undefined),
+      block,
+    );
 
 /**
  * A project file's block, judged on that file alone: a key that is new, changed or dropped is held; only a number that goes down
@@ -99,7 +102,9 @@ export const readRebuild = (
   project: { readonly build?: RebuildWritten | undefined } | undefined,
 ): RebuildSettings => resolveRebuild(machine?.build, project?.build);
 
-const withoutBlock = <Doc extends { readonly build?: unknown }>(doc: Doc | undefined): Omit<Doc, 'build'> | undefined => {
+const withoutBlock = <Doc extends { readonly build?: unknown }>(
+  doc: Doc | undefined,
+): Omit<Doc, 'build'> | undefined => {
   if (doc === undefined) return undefined;
   const { build: _block, ...rest } = doc;
   return rest;

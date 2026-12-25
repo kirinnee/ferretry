@@ -184,7 +184,8 @@ export function buildRounds(input: {
     },
   });
   // A run of the rebuild loop is told by that loop's own source: named by both, the card would change its words at every look.
-  const notElsewhere = (rows: readonly RoundRunRow[]): readonly RoundRunRow[] => rows.filter(row => !rebuild.elsewhere.owns(row));
+  const notElsewhere = (rows: readonly RoundRunRow[]): readonly RoundRunRow[] =>
+    rows.filter(row => !rebuild.elsewhere.owns(row));
   const loopNow = new LoopNow({
     runs: {
       active: async () => notElsewhere(await runs.active()),
@@ -213,8 +214,8 @@ export function buildRounds(input: {
     nowMs: () => kernel.clock.nowMs(),
     watch: task => input.watch.show(task),
     ask: async key =>
-      (await uses.asks.current()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
-        ?.ref ?? null,
+      (await uses.asks.current()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))
+        ?.rows[0]?.ref ?? null,
   });
   const loopRead = buildLoopRead({
     kernel,
@@ -224,5 +225,14 @@ export function buildRounds(input: {
     uses,
     waitsFor: rebuild.waitsFor,
   });
-  return { service, runner, detail, runs, rebuild, loopRead, loopNow, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  return {
+    service,
+    runner,
+    detail,
+    runs,
+    rebuild,
+    loopRead,
+    loopNow,
+    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
+  };
 }

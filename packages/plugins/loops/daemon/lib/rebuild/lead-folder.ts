@@ -11,10 +11,14 @@ export const leadFolder = (host: Pick<HostDeps, 'spawn' | 'work'>): LeadFolder =
     const root = host.work(lead as FerretId).resolve('');
     if (!root.ok || (folder !== root.value && !folder.startsWith(`${root.value}/`))) return 0;
     // `--no-optional-locks`: reading the state must not write the index of a folder that is not ours.
-    const read = await host.spawn.run('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'], {
-      cwd: folder as never,
-      sealed: true,
-    });
+    const read = await host.spawn.run(
+      'git',
+      ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'],
+      {
+        cwd: folder as never,
+        sealed: true,
+      },
+    );
     return read.exitCode === 0 ? read.stdout.split('\n').filter(line => line !== '').length : 0;
   },
 });

@@ -85,7 +85,15 @@ describe('the loop read of one task', () => {
   it('never turns a fact it does not know into a 0', () => {
     const answer = read({ rounds: [{ meta: meta(1), roles: [role(1, 'builder', 'f-b', 5)] }] });
     const seat = answer.rounds[0]?.seats[0];
-    expect(seat).toMatchObject({ model: null, tokens: null, usdMicros: null, context: null, partial: false, to: null, waiting: null });
+    expect(seat).toMatchObject({
+      model: null,
+      tokens: null,
+      usdMicros: null,
+      context: null,
+      partial: false,
+      to: null,
+      waiting: null,
+    });
   });
 
   it('carries what is known: model, what it waits for, tokens, money and the fullest context', () => {

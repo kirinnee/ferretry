@@ -133,7 +133,8 @@ const epochOf = ({
   spec: plan.digest,
 });
 
-const keyOf = ({ task, generation }: Pick<RoundRunRow, 'task' | 'generation'>): string => `${task}:${String(generation)}`;
+const keyOf = ({ task, generation }: Pick<RoundRunRow, 'task' | 'generation'>): string =>
+  `${task}:${String(generation)}`;
 
 const tryRunOf = (run: Pick<RoundRunRow, 'task' | 'generation' | 'lead' | 'config'>): TryRun => ({
   task: run.task,
@@ -294,7 +295,15 @@ export class RebuildEngine {
       this.deps.changed(run.task);
       return 'on';
     }
-    const step: Step = { run, round, facts, plan: plan.value, settings, book: await books.read(run.task), of: (await this.history.before(run)) + settings.rounds };
+    const step: Step = {
+      run,
+      round,
+      facts,
+      plan: plan.value,
+      settings,
+      book: await books.read(run.task),
+      of: (await this.history.before(run)) + settings.rounds,
+    };
     switch (round.state) {
       case 'building':
         return await this.building(step);
@@ -352,7 +361,10 @@ export class RebuildEngine {
       return 'waits';
     }
     if (worked.overTime === true)
-      return await this.unfinished(step, `the builder was not finished after ${String(settings.minutes.builder)} minutes`);
+      return await this.unfinished(
+        step,
+        `the builder was not finished after ${String(settings.minutes.builder)} minutes`,
+      );
     // A helper it left running could still write into the folder while the commit is made.
     if ((await this.deps.ferrets.stopAll(worked.ferret, 'the builder has finished')) > 0)
       return await this.trouble(step, 'the end of the builder', 'a ferret it started still runs and cannot be stopped');
@@ -397,7 +409,8 @@ export class RebuildEngine {
     }
     if (!(await this.holds(step))) return ok(undefined);
     // A reviewer of the round before may still test in this folder: nothing is put back, and nobody builds, under its feet.
-    if (!(await this.stopLeft(run.task))) return err('a ferret of the round before still works in it and cannot be stopped');
+    if (!(await this.stopLeft(run.task)))
+      return err('a ferret of the round before still works in it and cannot be stopped');
     // Every try of a run starts from the same commit: the one the lead's folder was on when the run began.
     const first = book.tries.find(each => each.generation === run.generation)?.base;
     const base = first === undefined ? await this.deps.git.head(run.lead, run.config.folder) : ok(first);
@@ -424,7 +437,12 @@ export class RebuildEngine {
     const { run, round, settings } = step;
     const mine = rows.filter(row => row.slot === BUILDER_SEAT);
     const place = this.place(step, folder.path);
-    const seat = { slot: BUILDER_SEAT, role: 'builder', runtime: run.config.runtimes.builder, sha: attempt.base } as const;
+    const seat = {
+      slot: BUILDER_SEAT,
+      role: 'builder',
+      runtime: run.config.runtimes.builder,
+      sha: attempt.base,
+    } as const;
     let row = mine.find(each => each.visit === turn);
     if (row === undefined) {
       const facts = {
@@ -466,12 +484,7 @@ export class RebuildEngine {
   }
 
   /** The plan's commands on exactly this commit, in a clean copy of it. `undefined`: the round moved on while they ran. */
-  private async check(
-    step: Step,
-    folder: TryFolder,
-    sha: string,
-    visit: number,
-  ): Promise<Checkpoint | undefined> {
+  private async check(step: Step, folder: TryFolder, sha: string, visit: number): Promise<Checkpoint | undefined> {
     return await runCheckpoint({
       checks: step.plan.checks,
       lead: step.run.lead,
@@ -493,7 +506,8 @@ export class RebuildEngine {
     const stood = await this.standing(step);
     if (!stood.ok) return await this.trouble(step, 'the work folder', stood.error);
     const sha = round.headSha;
-    if (stood.value === undefined || sha === null) return await this.unfinished(step, 'the build is not there any more');
+    if (stood.value === undefined || sha === null)
+      return await this.unfinished(step, 'the build is not there any more');
     if (weighed(step) === undefined) {
       const reviewed = await this.reviews(step, stood.value, sha);
       if (reviewed !== undefined) return reviewed;
@@ -557,7 +571,11 @@ export class RebuildEngine {
     const { findings, unsettled: left } = await this.history.toWeigh(run, round);
     if (findings.length === 0 && left.length === 0) {
       const nothing = { sha, places: [], earlier: [], keep: [] };
-      await this.deps.books.record(run.task, { ...at(step), at: this.deps.nowMs() }, { kind: 'weighing', by: null, answer: nothing });
+      await this.deps.books.record(
+        run.task,
+        { ...at(step), at: this.deps.nowMs() },
+        { kind: 'weighing', by: null, answer: nothing },
+      );
       return 'on';
     }
     return await this.ask(step, folder, {
@@ -578,7 +596,11 @@ export class RebuildEngine {
     let green: Checkpoint | undefined;
     if (attempt.tidiedFrom === undefined && mechanical && settings.quickFix.length > 0) {
       if (!(await this.holds(step))) return 'waits';
-      const tidy = await folder.tidy(sha, settings.quickFix, `${plan.title}\n\nBuilt for ${run.task} in round ${String(round.n)}.`);
+      const tidy = await folder.tidy(
+        sha,
+        settings.quickFix,
+        `${plan.title}\n\nBuilt for ${run.task} in round ${String(round.n)}.`,
+      );
       if (!tidy.ok) this.deps.warn('the named tools could not run', { task: run.task, error: tidy.error });
       else if (tidy.value.kind === 'commit') {
         const checkpoint = await this.check(step, folder, tidy.value.sha, round.visit);
@@ -715,7 +737,8 @@ export class RebuildEngine {
     const sha = round.headSha;
     const stood = await this.standing(step);
     if (!stood.ok) return await this.trouble(step, 'the work folder', stood.error);
-    if (sha === null || stood.value === undefined) return await this.unfinished(step, 'the build is not there any more');
+    if (sha === null || stood.value === undefined)
+      return await this.unfinished(step, 'the build is not there any more');
     const { folder } = stood.value;
     const facts = await this.needFacts(step, round.n);
     const rounds = await this.history.story(run.task, facts);
@@ -780,7 +803,11 @@ export class RebuildEngine {
       await this.deps.seats.seats(run.task, round.n),
     );
     if (state.kind === 'lost' && seat.optional === true) {
-      await this.tell(step, `lost:${seat.role}`, `Round ${String(round.n)}: the ${seat.role} never answered (${state.why}). The loop goes on without it.`);
+      await this.tell(
+        step,
+        `lost:${seat.role}`,
+        `Round ${String(round.n)}: the ${seat.role} never answered (${state.why}). The loop goes on without it.`,
+      );
       return undefined;
     }
     return (await this.settle(step, seat.role, [state])) ?? 'on';
@@ -860,7 +887,11 @@ export class RebuildEngine {
     const isNew = this.putOff.get(key) !== why;
     this.putOff.set(key, why);
     if (isNew) this.deps.changed(step.run.task);
-    await this.tell(step, `waits:${role}`, `Round ${String(step.round.n)}: the ${role} waits: ${why}. It goes on by itself, and the wait costs it no time.`);
+    await this.tell(
+      step,
+      `waits:${role}`,
+      `Round ${String(step.round.n)}: the ${role} waits: ${why}. It goes on by itself, and the wait costs it no time.`,
+    );
     return 'waits';
   }
 
@@ -1009,7 +1040,9 @@ export class RebuildEngine {
     const line = { round, visit, terminal: true, recipient: run.lead } as const;
     const names = helpers.map(each => each.name).join(', ');
     const text = `The loop is over, so the ferrets its workers started stop too: ${clip(names, 80)}. What they wrote is kept: see the notes of ${run.task}. To go on with one: ${SHOWN_COMMANDS.ferretResume()} (a message does not start it).`;
-    const named = helpers.map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`)).join(', ');
+    const named = helpers
+      .map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`))
+      .join(', ');
     const all = `The ferrets that stopped with the loop, and their folders: ${named}. What they wrote in the loop’s own folder is kept with the build; a folder of their own stays.`;
     return [
       { ...line, kind: HELPERS_LINE, message: { type: 'text', text, note: false, wake: true } },
@@ -1057,7 +1090,9 @@ export class RebuildEngine {
     await this.stopLeft();
     // The first look of a daemon goes back to the beginning: it may have been off for days since the end it did not finish clearing.
     const since = this.lookedBack ? nowMs() - FOLDER_LOOK_MS : 0;
-    const finished = [...(await seats.finishedSince(since)), ...this.later.values()].map(run => [keyOf(run), run] as const);
+    const finished = [...(await seats.finishedSince(since)), ...this.later.values()].map(
+      run => [keyOf(run), run] as const,
+    );
     for (const [key, { task, generation }] of new Map(finished)) {
       // A step of this very run may still be at work in its folder, also when a newer run has begun.
       if (this.driving.get(task)?.generation === generation || this.emptied.has(key)) continue;
@@ -1074,7 +1109,10 @@ export class RebuildEngine {
   private async isEmptied(run: RoundRunRow, generation: number): Promise<boolean> {
     // How an earlier run ended is not known any more, only whether its folder is there.
     if (generation !== run.generation)
-      return !(await this.deps.tries.stands(tryRunOf({ ...run, generation }))) || (await this.givesBack({ ...run, generation }, true));
+      return (
+        !(await this.deps.tries.stands(tryRunOf({ ...run, generation }))) ||
+        (await this.givesBack({ ...run, generation }, true))
+      );
     return run.state === 'active' || !RebuildEngine.owns(run) || (await this.givesBack(run, false));
   }
 
@@ -1083,17 +1121,26 @@ export class RebuildEngine {
     const { tries, seats, ferrets, nowMs, warn } = this.deps;
     const key = keyOf(run);
     const stuck = this.stays.get(key);
-    if (stuck !== undefined && nowMs() - stuck.since > FOLDER_LOOK_MS && nowMs() - stuck.tried < STAYS_LOOK_MS) return false;
+    if (stuck !== undefined && nowMs() - stuck.since > FOLDER_LOOK_MS && nowMs() - stuck.tried < STAYS_LOOK_MS)
+      return false;
     // One that could not be stopped, or that somebody woke again after the end, still works in it.
-    for (const ferret of await seats.ferretsOf(run.task, run.generation)) if ((await ferrets.living(ferret)) > 0) return false;
+    for (const ferret of await seats.ferretsOf(run.task, run.generation))
+      if ((await ferrets.living(ferret)) > 0) return false;
     const closed = await tries.close(tryRunOf(run));
-    const isNews = isEarlier || (run.state !== 'passed' && (this.later.has(key) || nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS));
+    const isNews =
+      isEarlier || (run.state !== 'passed' && (this.later.has(key) || nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS));
     const whose = isEarlier ? 'From an earlier loop of this task: ' : '';
     if (!closed.ok) {
-      if (stuck === undefined) warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
+      if (stuck === undefined)
+        warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
       this.stays.set(key, { since: stuck?.since ?? nowMs(), tried: nowMs() });
       if (isNews)
-        await seats.tellAfter(run, 'stays', `${whose}What was built last could not be saved, so the loop’s folder stays where it is: ${closed.error}`, nowMs());
+        await seats.tellAfter(
+          run,
+          'stays',
+          `${whose}What was built last could not be saved, so the loop’s folder stays where it is: ${closed.error}`,
+          nowMs(),
+        );
     } else if (isNews && closed.value.kept !== undefined)
       await seats.tellAfter(run, 'kept', `${whose}What was built so far is kept: ${closed.value.kept}`, nowMs());
     return closed.ok;

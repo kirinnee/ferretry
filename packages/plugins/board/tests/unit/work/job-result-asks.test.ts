@@ -10,7 +10,9 @@ const T = (minute: number): string => `2026-12-24T10:${String(minute).padStart(2
 const asksWith = (rows: readonly { id: string; at: string; entry: string }[]) =>
   new UnreviewedAsks({
     find: async (query: { keyPrefix?: string }) => ({
-      rows: rows.filter(row => boardKeyOf(row.entry).startsWith(query.keyPrefix ?? '')).map(row => ({ id: row.id, at: row.at })),
+      rows: rows
+        .filter(row => boardKeyOf(row.entry).startsWith(query.keyPrefix ?? ''))
+        .map(row => ({ id: row.id, at: row.at })),
       next: null,
     }),
     show: async (id: string) => ({ raiseKey: boardKeyOf(rows.find(row => row.id === id)?.entry ?? '') }),
@@ -36,7 +38,12 @@ describe('what a loop hands the board', () => {
   it('should be words, checks and notes in lines, with the time of the pass', () => {
     const ok = { at: 5, words: 'It passed.', checks: ['unit tests'], notes: ['one unused import'] };
     should(LoopResultSchema.safeParse(ok).success).be.true();
-    for (const bad of [{ ...ok, at: 0 }, { ...ok, words: '' }, { ...ok, notes: [''] }, { ...ok, extra: 1 }])
+    for (const bad of [
+      { ...ok, at: 0 },
+      { ...ok, words: '' },
+      { ...ok, notes: [''] },
+      { ...ok, extra: 1 },
+    ])
       should(LoopResultSchema.safeParse(bad).success).be.false();
   });
   it('should name a hook Loops contributes to', () => {

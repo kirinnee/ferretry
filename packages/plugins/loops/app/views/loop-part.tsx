@@ -70,7 +70,13 @@ export function LoopPart({ read, now }: { readonly read: LoopRead; readonly now:
           <ul aria-label={`${group.title} ferrets`} className="fy-loop-part__rows">
             <li aria-hidden="true" className="fy-loop-part__row fy-loop-part__head">
               {HEAD.map(([name, cell]) => (
-                <span className={cell.split(' ').map(part => (part === 'r' ? 'r' : `fy-loop-part__${part}`)).join(' ')} key={name}>
+                <span
+                  className={cell
+                    .split(' ')
+                    .map(part => (part === 'r' ? 'r' : `fy-loop-part__${part}`))
+                    .join(' ')}
+                  key={name}
+                >
                   {name}
                 </span>
               ))}

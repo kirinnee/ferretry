@@ -38,7 +38,8 @@ describe('fy round weigh', () => {
 
   test('refuses a file that is missing, not JSON or not a weighing, and sends nothing', async () => {
     const r = rig({ 'bad.json': '{nope', 'odd.json': '{"sha":"x"}' });
-    for (const file of ['gone.json', 'bad.json', 'odd.json']) expect(await r.run('round weigh', ['F12'], { file })).toBe(2);
+    for (const file of ['gone.json', 'bad.json', 'odd.json'])
+      expect(await r.run('round weigh', ['F12'], { file })).toBe(2);
     expect(await r.run('round weigh', ['F12'])).toBe(2);
     expect(r.sent).toEqual([]);
     expect(r.err.join('')).toContain('is not JSON');

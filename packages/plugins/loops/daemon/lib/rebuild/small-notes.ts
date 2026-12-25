@@ -1,8 +1,10 @@
 /** The small notes of a pass, and the time that names it. Both are read from the book, so they are the same after a restart. */
 import type { Book } from '../../../contract/index.ts';
 
-const ofGeneration = <Row extends { readonly generation: number }>(rows: readonly Row[], generation: number): readonly Row[] =>
-  rows.filter(row => row.generation === generation);
+const ofGeneration = <Row extends { readonly generation: number }>(
+  rows: readonly Row[],
+  generation: number,
+): readonly Row[] => rows.filter(row => row.generation === generation);
 
 /** The small notes of a pass: the last weighing of the run that passed, one line each, in the dampener's order. */
 export const smallNotes = (book: Book, generation: number): readonly string[] => {

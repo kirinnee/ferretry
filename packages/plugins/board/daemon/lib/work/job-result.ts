@@ -46,7 +46,8 @@ const clipped = (words: string): string => (words.length > MAX_WORDS ? clipAtWor
 
 /** The first line: what happened, and never a review that did not take place. */
 const premiseOf = (record: ResultRecord): string => {
-  if (record.repair === 'landed') return 'The loop passed it. Then one ferret went through the small notes. No other ferret reviewed the repair.';
+  if (record.repair === 'landed')
+    return 'The loop passed it. Then one ferret went through the small notes. No other ferret reviewed the repair.';
   if (record.repair === 'not-landed')
     return 'The loop passed it. The repair of the small notes added nothing. No other ferret reviewed it.';
   if (record.byLoop) return 'The loop passed it: other ferrets reviewed it.';
@@ -55,7 +56,8 @@ const premiseOf = (record: ResultRecord): string => {
 
 /** What the owner reads under the title. */
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => {
-  const said = record.words === '' ? '' : record.byLoop ? clipped(record.words) : `${record.by} says: ${clipped(record.words)}`;
+  const said =
+    record.words === '' ? '' : record.byLoop ? clipped(record.words) : `${record.by} says: ${clipped(record.words)}`;
   // Only the count: the names of the checks are commands and files, and they stay on the task.
   const count = record.checks.length;
   const checks = count === 0 ? '' : `Its ${count === 1 ? 'check' : `${String(count)} checks`} passed.`;
@@ -64,7 +66,11 @@ export const resultWords = (record: ResultRecord): { readonly premise: string; r
   const notes =
     record.notes.length === 0
       ? ''
-      : [`Small notes (${String(record.notes.length)}):`, ...shown, ...(more > 0 ? [`...and ${String(more)} more.`] : [])].join('\n');
+      : [
+          `Small notes (${String(record.notes.length)}):`,
+          ...shown,
+          ...(more > 0 ? [`...and ${String(more)} more.`] : []),
+        ].join('\n');
   return {
     premise: premiseOf(record),
     context: [said, checks, notes].filter(part => part !== '').join('\n\n'),
@@ -84,7 +90,13 @@ export const resultPresses = (
   { id: GOT_IT, label: 'Got it', detail: 'You have read it.' },
   ...(record.notes.length === 0 || !canRepair
     ? []
-    : [{ id: REPAIR_ALL, label: 'Repair them all', detail: 'One ferret fixes every small note, with no loop, and you are shown a new result.' }]),
+    : [
+        {
+          id: REPAIR_ALL,
+          label: 'Repair them all',
+          detail: 'One ferret fixes every small note, with no loop, and you are shown a new result.',
+        },
+      ]),
 ];
 
 /** When its last work began and when that was finished; `undefined` while it is not. */

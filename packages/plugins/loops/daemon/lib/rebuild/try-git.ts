@@ -5,7 +5,16 @@
  */
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
-import { CHECKS_EXCLUDE, commitRef, identityEnv, parseCommit, refRoot, sameCommit, type CommitFacts, type RunName } from './tries.ts';
+import {
+  CHECKS_EXCLUDE,
+  commitRef,
+  identityEnv,
+  parseCommit,
+  refRoot,
+  sameCommit,
+  type CommitFacts,
+  type RunName,
+} from './tries.ts';
 
 const SAFE = [
   '-c',
@@ -71,7 +80,8 @@ export const tryGit = (host: GitHost, cwd: string): TryGit => {
     cwd,
     call,
     forget: async (path, when) => {
-      const remove = when === undefined ? 'rm -f -- "$1"' : 'find "$1" -maxdepth 0 -type f -mmin +1 -exec rm -f -- {} \\;';
+      const remove =
+        when === undefined ? 'rm -f -- "$1"' : 'find "$1" -maxdepth 0 -type f -mmin +1 -exec rm -f -- {} \\;';
       try {
         await host.spawn.run('sh', ['-c', remove, 'sh', path], { cwd: cwd as never, sealed: true });
       } catch {

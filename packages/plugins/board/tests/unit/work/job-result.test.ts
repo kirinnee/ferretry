@@ -1,6 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type LoopResult, MAX_TASK_NOTE_LENGTH, type RepairPressed, type Task, type TaskId } from '../../../contract/index.ts';
+import {
+  type LoopResult,
+  MAX_TASK_NOTE_LENGTH,
+  type RepairPressed,
+  type Task,
+  type TaskId,
+} from '../../../contract/index.ts';
 import {
   closingWords,
   finishOf,
@@ -102,7 +108,13 @@ describe('the words', () => {
     should(closingWords(task, finish, undefined)).equal('');
   });
   it('should say who says it, and warn of nothing', () => {
-    const record: ResultRecord = { task: job(), by: 'Nova', words: 'Its checks ran: 3 of 3 passed.', reviewed: false, ...PLAIN };
+    const record: ResultRecord = {
+      task: job(),
+      by: 'Nova',
+      words: 'Its checks ran: 3 of 3 passed.',
+      reviewed: false,
+      ...PLAIN,
+    };
     should(resultWords(record)).eql({
       premise: 'Finished without a loop.',
       context: 'Nova says: Its checks ran: 3 of 3 passed.',
@@ -182,7 +194,9 @@ const rig = (task: Task | undefined = job()) => {
         raise: async (entry, record) => void world.raised.push({ entry, record }),
         known: async entry => world.raised.some(each => each.entry === entry),
         raisedSince: async (prefix, since) =>
-          world.raised.some(each => each.entry.startsWith(prefix) && Number(each.entry.split(':')[2]) >= Date.parse(since)),
+          world.raised.some(
+            each => each.entry.startsWith(prefix) && Number(each.entry.split(':')[2]) >= Date.parse(since),
+          ),
       },
       repair: async (task, at) => {
         world.repairs.push(`${task}@${String(at)}`);
@@ -402,7 +416,12 @@ describe('the one result item', () => {
 });
 
 const NOTES = ['the title wraps on a narrow phone', 'one unused import'];
-const PASS = { at: Date.parse(T(2)), words: 'The loop passed it in 2 rounds.', checks: ['unit tests', 'type check'], notes: NOTES };
+const PASS = {
+  at: Date.parse(T(2)),
+  words: 'The loop passed it in 2 rounds.',
+  checks: ['unit tests', 'type check'],
+  notes: NOTES,
+};
 
 describe('the words and presses of a loop’s result', () => {
   const record = (more: Partial<ResultRecord> = {}): ResultRecord => ({
@@ -454,7 +473,13 @@ describe('the words and presses of a loop’s result', () => {
 });
 
 describe('the result of a repair of the small notes', () => {
-  const REPAIRED: LoopResult = { at: PASS.at + 1, words: 'Its commit is on loop/F1.', checks: ['unit tests'], notes: [], repair: 'landed' };
+  const REPAIRED: LoopResult = {
+    at: PASS.at + 1,
+    words: 'Its commit is on loop/F1.',
+    checks: ['unit tests'],
+    notes: [],
+    repair: 'landed',
+  };
   const record = (more: Partial<ResultRecord> = {}): ResultRecord => ({
     task: job(),
     by: '',
@@ -473,7 +498,9 @@ describe('the result of a repair of the small notes', () => {
   });
   it('should claim no ferret and no review when the repair added nothing: it may never have started', () => {
     const { premise } = resultWords(record({ repair: 'not-landed', checks: [] }));
-    should(premise).equal('The loop passed it. The repair of the small notes added nothing. No other ferret reviewed it.');
+    should(premise).equal(
+      'The loop passed it. The repair of the small notes added nothing. No other ferret reviewed it.',
+    );
     should(premise).not.containEql('other ferrets reviewed');
   });
   it('should be a NEW item beside the pass, with the repair’s own time, and not marked as reviewed', async () => {
@@ -547,7 +574,13 @@ describe('a loop hands its result in', () => {
     const notes = Array.from({ length: 50 }, (_, index) => `${String(index)} ${'x'.repeat(390)}`);
     await service.handIn(ID, { ...PASS, notes });
     await service.handIn(ID, { ...PASS, notes });
-    should(world.noted.map(each => each.text).join('\n').split('\n').filter(line => line.startsWith('- '))).eql(notes.map(note => `- ${note}`));
+    should(
+      world.noted
+        .map(each => each.text)
+        .join('\n')
+        .split('\n')
+        .filter(line => line.startsWith('- ')),
+    ).eql(notes.map(note => `- ${note}`));
     for (const each of world.noted) should(each.text.length).be.belowOrEqual(MAX_TASK_NOTE_LENGTH);
     should(new Set(world.noted.map(each => each.requestId)).size).equal(world.noted.length);
     // A note that cannot be written does not keep the result from the owner.

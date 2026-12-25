@@ -28,7 +28,11 @@ describe('the Loop part of a task', () => {
           expect(await page.locator('[data-loop-why]').textContent()).toBe(
             'At least, because the use of one reviewer is not known.',
           );
-          expect(await page.locator('details[data-round][open]').evaluateAll(all => all.map(each => each.getAttribute('data-round')))).toEqual(['3']);
+          expect(
+            await page
+              .locator('details[data-round][open]')
+              .evaluateAll(all => all.map(each => each.getAttribute('data-round'))),
+          ).toEqual(['3']);
 
           const text = (await page.locator('[data-section="loop"]').textContent()) ?? '';
           expect(text).toContain('not known');
@@ -39,7 +43,9 @@ describe('the Loop part of a task', () => {
           expect(/\bneeds?\b/iu.test(text)).toBe(false);
 
           // The picture is the whole card: the page does not clip what is below the window (it did, which looked like a cut card).
-          expect(await page.evaluate(() => document.body.scrollHeight - document.body.clientHeight)).toBeLessThanOrEqual(1);
+          expect(
+            await page.evaluate(() => document.body.scrollHeight - document.body.clientHeight),
+          ).toBeLessThanOrEqual(1);
           // Every figure is on the screen: nothing hides behind a sideways scroll.
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
@@ -67,7 +73,12 @@ describe('the Loop part of a task', () => {
               return box === undefined ? -1 : box.top + box.height / 2;
             };
             return {
-              columns: ['.fy-loop-part__model', '.fy-loop-part__min', '.fy-loop-part__money', '.fy-loop-part__track'].map(left),
+              columns: [
+                '.fy-loop-part__model',
+                '.fy-loop-part__min',
+                '.fy-loop-part__money',
+                '.fy-loop-part__track',
+              ].map(left),
               modelsOnOneLine: [...document.querySelectorAll('.fy-loop-part__row .fy-loop-part__model')].every(oneLine),
               sameLine: [...document.querySelectorAll('li[data-ferret]')].map(row => {
                 const marks = [
@@ -81,7 +92,9 @@ describe('the Loop part of a task', () => {
               outside: [...document.querySelectorAll('[data-section="loop"] [data-cell]')].filter(
                 cell => cell.getBoundingClientRect().right > document.documentElement.clientWidth + 1,
               ).length,
-              rounds: [...document.querySelectorAll('details[data-round]')].map(round => round.getAttribute('data-round')),
+              rounds: [...document.querySelectorAll('details[data-round]')].map(round =>
+                round.getAttribute('data-round'),
+              ),
             };
           });
           for (const column of facts.columns) expect(new Set(column).size).toBe(1);

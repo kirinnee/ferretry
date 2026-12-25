@@ -79,7 +79,8 @@ export const contextText = (context: Context | null): string => {
 const waits = (seat: LoopSeatRead): boolean => seat.waiting !== null && seat.to === null;
 
 /** Minutes a seat has used: a seat in the start line has used none, and one still running counts up to now. */
-const usedMs = (seat: LoopSeatRead, now: number): number => (waits(seat) ? 0 : Math.max(0, (seat.to ?? now) - seat.from));
+const usedMs = (seat: LoopSeatRead, now: number): number =>
+  waits(seat) ? 0 : Math.max(0, (seat.to ?? now) - seat.from);
 const minutesWhole = (seat: LoopSeatRead, now: number): number => Math.round(usedMs(seat, now) / MINUTE_MS);
 
 const minutesLabel = (minutes: number, anyUse: boolean): string =>
@@ -237,11 +238,18 @@ export const loopPartModel = (read: LoopRead, now: number): LoopPartModel => {
   );
   const partial = counted.filter(seat => seat.partial);
   const reasons = [
-    ...(unknown.length === 0 ? [] : [`the use of ${namesOf(unknown)} ${unknown.length === 1 ? 'is' : 'are'} not known`]),
-    ...(partial.length === 0 ? [] : [`the use of ${namesOf(partial)} ${partial.length === 1 ? 'was' : 'were'} read only in part`]),
+    ...(unknown.length === 0
+      ? []
+      : [`the use of ${namesOf(unknown)} ${unknown.length === 1 ? 'is' : 'are'} not known`]),
+    ...(partial.length === 0
+      ? []
+      : [`the use of ${namesOf(partial)} ${partial.length === 1 ? 'was' : 'were'} read only in part`]),
   ];
   const totals: LoopPartTotals = {
-    time: minutesLabel(minutes, counted.some(seat => usedMs(seat, now) > 0)),
+    time: minutesLabel(
+      minutes,
+      counted.some(seat => usedMs(seat, now) > 0),
+    ),
     tokens:
       knownTokens.length === 0
         ? NOT_KNOWN

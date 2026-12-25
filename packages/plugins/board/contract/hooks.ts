@@ -114,4 +114,7 @@ export interface ResultRepairTaker {
   repair(task: string, at: number): Promise<RepairPressed>;
 }
 
-export const ResultRepair = defineHook('board.result-repair', { mode: 'contribute', item: z.custom<ResultRepairTaker>() });
+export const ResultRepair = defineHook('board.result-repair', {
+  mode: 'contribute',
+  item: z.custom<ResultRepairTaker>(),
+});

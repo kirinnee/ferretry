@@ -70,7 +70,12 @@ describe('the model of the Loop part', () => {
 
   it('two reviewers of one area read apart', () => {
     const model = view(
-      [[seat({ role: 'reviewer', area: 'area 1', ferret: 'f-1' }), seat({ role: 'reviewer', area: 'area 1', ferret: 'f-2' })]],
+      [
+        [
+          seat({ role: 'reviewer', area: 'area 1', ferret: 'f-1' }),
+          seat({ role: 'reviewer', area: 'area 1', ferret: 'f-2' }),
+        ],
+      ],
       20 * MIN,
     );
     expect(model.groups[0]?.rows.map(row => row.role)).toEqual(['Reviewer 1 · area 1', 'Reviewer 2 · area 1']);
@@ -92,7 +97,22 @@ describe('the model of the Loop part', () => {
 
   it('a ferret in the start line has used nothing: it is neither unknown nor counted', () => {
     const model = view(
-      [[seat(), seat({ ferret: 'f-w', role: 'reviewer', area: 'area 1', from: 10 * MIN, to: null, waiting: 'a free place', tokens: null, usdMicros: null, context: null })]],
+      [
+        [
+          seat(),
+          seat({
+            ferret: 'f-w',
+            role: 'reviewer',
+            area: 'area 1',
+            from: 10 * MIN,
+            to: null,
+            waiting: 'a free place',
+            tokens: null,
+            usdMicros: null,
+            context: null,
+          }),
+        ],
+      ],
       20 * MIN,
     );
     expect(model.groups[0]?.rows[1]).toMatchObject({ status: 'waits', minutes: 'waiting', tokens: '—', money: '—' });
@@ -117,7 +137,10 @@ describe('the model of the Loop part', () => {
   });
 
   it('draws each ferret as a stretch of one shared time line', () => {
-    const model = view([[seat({ from: 0, to: 10 * MIN }), seat({ ferret: 'f-2', from: 10 * MIN, to: 40 * MIN })]], 40 * MIN);
+    const model = view(
+      [[seat({ from: 0, to: 10 * MIN }), seat({ ferret: 'f-2', from: 10 * MIN, to: 40 * MIN })]],
+      40 * MIN,
+    );
     expect(model.groups[0]?.rows.map(row => [row.left, row.width])).toEqual([
       [0, 25],
       [25, 75],

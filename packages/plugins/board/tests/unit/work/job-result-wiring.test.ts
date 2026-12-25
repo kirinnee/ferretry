@@ -27,7 +27,10 @@ const job: Task = workTask(
     parent: null,
     askedBy: 'person',
     createdAt: at(0),
-    history: [{ type: 'triaged', at: at(0), actor: ACTOR, seq: 0 }, { type: 'staged', to: 'work', at: at(1), actor: ACTOR, seq: 1 }] as never,
+    history: [
+      { type: 'triaged', at: at(0), actor: ACTOR, seq: 0 },
+      { type: 'staged', to: 'work', at: at(1), actor: ACTOR, seq: 1 },
+    ] as never,
   },
 );
 const PASS = { at: 5_000, words: 'It passed.', checks: ['unit tests'], notes: ['one unused import'] };
@@ -100,7 +103,10 @@ describe('the result item of a loop, as the board wires it', () => {
 
   it('should refuse the press before it is recorded while nobody repairs, so the item stays and no press is lost', async () => {
     const { seen, wiring } = rig();
-    should(await wiring.apply('result:F1:5000', choose('repair-all'), false)).match({ refused: /press again/u, kind: 'transient' });
+    should(await wiring.apply('result:F1:5000', choose('repair-all'), false)).match({
+      refused: /press again/u,
+      kind: 'transient',
+    });
     should(await wiring.apply('result:F1:5000', choose('got-it'), false)).equal('applied');
     seen.repairs = async () => ({ kind: 'started', ferret: 'fixer' });
     should(await wiring.apply('result:F1:5000', choose('repair-all'), false)).equal('applied');
@@ -108,9 +114,12 @@ describe('the result item of a loop, as the board wires it', () => {
 
   it('should hand a recorded press nobody took to the task’s ferret, once, and never throw', async () => {
     const broken = rig(async () => await Promise.reject(new Error('the book is locked')));
-    for (const _time of [1, 2]) should(await broken.wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
+    for (const _time of [1, 2])
+      should(await broken.wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
     should([...broken.seen.told.keys()]).eql(['result-repair-a1']);
-    should(broken.seen.told.get('result-repair-a1')).match(/^nova: Repair the small notes of &F1 yourself: .*fy task show F1.*Why: the book is locked$/u);
+    should(broken.seen.told.get('result-repair-a1')).match(
+      /^nova: Repair the small notes of &F1 yourself: .*fy task show F1.*Why: the book is locked$/u,
+    );
     should(new Set(broken.seen.noted.map(each => each.requestId))).eql(new Set(['repair-a1']));
     should(broken.seen.noted[0]?.text).match(/could not start: .*the book is locked.*Its ferret was asked/u);
 
@@ -151,7 +160,14 @@ describe('the result item of a loop, as the board wires it', () => {
 
   it('should not hold the answer behind it back: a press that breaks and the next answer go through in one drain', async () => {
     const { seen, wiring } = rig(async () => await Promise.reject(new Error('the book is locked')));
-    const row = (sequence: number, answer: object) => ({ answerId: `an_${String(sequence)}`, ask: `A${String(sequence)}`, by: 'host', sequence, answer, at: at(5) });
+    const row = (sequence: number, answer: object) => ({
+      answerId: `an_${String(sequence)}`,
+      ask: `A${String(sequence)}`,
+      by: 'host',
+      sequence,
+      answer,
+      at: at(5),
+    });
     const rows = [row(1, { effect: 'choose', choice: 'repair-all' }), row(2, { effect: 'clarify', text: 'Thank you' })];
     let state: AnswersFile = { format: 1, cursor: null, retrying: null };
     const feed = new AnswerFeed(
@@ -159,7 +175,9 @@ describe('the result item of a loop, as the board wires it', () => {
       { read: async () => state, write: async (next: AnswersFile) => void (state = next) } as never,
       // As the Board's own feed reads it: a throw is a refusal that is tried again, and it would stop the drain here.
       async answer => {
-        const applied = await wiring.apply('result:F1:5000', answer, true).catch((error: unknown) => ({ refused: String(error) }));
+        const applied = await wiring
+          .apply('result:F1:5000', answer, true)
+          .catch((error: unknown) => ({ refused: String(error) }));
         return applied === 'applied' ? 'applied' : { refused: JSON.stringify(applied), retry: true };
       },
       async () => undefined,

@@ -443,7 +443,9 @@ describe('what goes wrong', () => {
 describe('nothing may be lost in git', () => {
   /** Every blob path kept by any ref of the run. */
   const keptPaths = (folder: string): string[] =>
-    refs(folder, 'refs/ferretry/loops/F12').flatMap(ref => git(folder, 'ls-tree', '-r', '--name-only', ref).split('\n'));
+    refs(folder, 'refs/ferretry/loops/F12').flatMap(ref =>
+      git(folder, 'ls-tree', '-r', '--name-only', ref).split('\n'),
+    );
 
   test('a run that ends while its builder works keeps what stood in the folder, and says where', async () => {
     const f = fixture();

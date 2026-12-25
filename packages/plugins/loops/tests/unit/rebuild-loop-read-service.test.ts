@@ -42,7 +42,10 @@ const roleRow = (ferret: string, slot: string) => ({
 
 const deps = (over: Partial<LoopReadDeps> = {}): LoopReadDeps => ({
   runs: { get: async () => run },
-  rounds: { roundsOf: async () => [meta], roles: async () => [roleRow('f-b', 'builder'), roleRow('f-r', 'review:1:1')] },
+  rounds: {
+    roundsOf: async () => [meta],
+    roles: async () => [roleRow('f-b', 'builder'), roleRow('f-r', 'review:1:1')],
+  },
   book: async () => EMPTY_BOOK,
   ferrets: { get: async ferret => (ferret === 'f-b' ? { model: 'made-up-model' } : undefined) },
   waiting: async ferret => (ferret === 'f-r' ? 'a free place' : undefined),
@@ -76,7 +79,13 @@ describe('the loop read service', () => {
       usdMicros: 2_000_000,
       context: { tokens: 5_000, window: 200_000 },
     });
-    expect(reviewer).toMatchObject({ model: null, waiting: 'a free place', tokens: null, usdMicros: null, context: null });
+    expect(reviewer).toMatchObject({
+      model: null,
+      waiting: 'a free place',
+      tokens: null,
+      usdMicros: null,
+      context: null,
+    });
     expect(answer.run).toEqual({ state: 'active', reason: null, of: 6 });
   });
 
@@ -120,7 +129,11 @@ describe('the loop read service', () => {
           ]),
       }),
     ).show('F1');
-    expect(answer.rounds[0]?.seats[0]).toMatchObject({ tokens: { input: 10, cached: 0, output: 2 }, usdMicros: 500_000, partial: true });
+    expect(answer.rounds[0]?.seats[0]).toMatchObject({
+      tokens: { input: 10, cached: 0, output: 2 },
+      usdMicros: 500_000,
+      partial: true,
+    });
     expect(answer.rounds[0]?.seats[1]).toMatchObject({ partial: false });
   });
 

@@ -42,7 +42,10 @@ export const reviewText = (input: {
   );
   const red = input.red.map(check => `- ${check.name}\n${check.tail}`);
   const hold = [...input.keep, ...input.settled].map(each => `- ${each}`);
-  const goOn = input.goOn === undefined ? [] : [`THE GOALS CAN STILL BE REACHED, as another ferret judged after the last round: ${input.goOn}`];
+  const goOn =
+    input.goOn === undefined
+      ? []
+      : [`THE GOALS CAN STILL BE REACHED, as another ferret judged after the last round: ${input.goOn}`];
   let left = REVIEW_BUDGET - design.length - goOn.join('').length;
   let cut = 0;
   /** Needs first, then red checks, then what must stay: when room runs out, the least weighty is what is only counted. */

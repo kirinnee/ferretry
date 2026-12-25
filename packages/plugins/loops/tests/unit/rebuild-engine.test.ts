@@ -32,7 +32,12 @@ describe('a round that passes', () => {
     await playOut(r, {
       ...faultIn(1),
       weigh: findings => ({
-        places: findings.map(each => ({ place: 'note', finding: each.id, why: 'nobody meets it', line: 'a small thing' })),
+        places: findings.map(each => ({
+          place: 'note',
+          finding: each.id,
+          why: 'nobody meets it',
+          line: 'a small thing',
+        })),
         earlier: [],
         keep: [],
       }),
@@ -224,11 +229,15 @@ describe('the late checks', () => {
       fakes.settings = { ...DEFAULT_REBUILD, rounds: 5 };
     });
 
-    await playOut(r, { ...faultIn(1, 2, 3), redesign: 'new', weigh: (findings, old) => ({
-      places: findings.map(each => ({ place: 'need', finding: each.id, why: 'w', mustHold: 'm' })),
-      earlier: old.map(finding => ({ finding, gone: true, how: 'seen' })),
-      keep: [],
-    }) });
+    await playOut(r, {
+      ...faultIn(1, 2, 3),
+      redesign: 'new',
+      weigh: (findings, old) => ({
+        places: findings.map(each => ({ place: 'need', finding: each.id, why: 'w', mustHold: 'm' })),
+        earlier: old.map(finding => ({ finding, gone: true, how: 'seen' })),
+        keep: [],
+      }),
+    });
 
     expect(seatsOf(r).filter(each => /checkpointer|redesign/u.test(each))).toEqual(['3 checkpointer', '3 redesign']);
     const fourth = r.fakes.seated.find(each => each.round === 4 && each.slot === 'builder');
@@ -409,9 +418,21 @@ describe('an error that waiting does not cure', () => {
   };
 
   it.each([
-    ['the work folder', (r: RebuildRig) => void (r.fakes.folderError = 'the disk is full'), 'the work folder: the disk is full'],
-    ['the base', (r: RebuildRig) => void (r.fakes.head = { ok: false, error: 'no commit' }), 'the work folder: no commit'],
-    ['a start', (r: RebuildRig) => void (r.fakes.refusal = { kind: 'error', why: 'no such program' }), 'the start of the builder: no such program'],
+    [
+      'the work folder',
+      (r: RebuildRig) => void (r.fakes.folderError = 'the disk is full'),
+      'the work folder: the disk is full',
+    ],
+    [
+      'the base',
+      (r: RebuildRig) => void (r.fakes.head = { ok: false, error: 'no commit' }),
+      'the work folder: no commit',
+    ],
+    [
+      'a start',
+      (r: RebuildRig) => void (r.fakes.refusal = { kind: 'error', why: 'no such program' }),
+      'the start of the builder: no such program',
+    ],
   ])('should say %s once and stop the loop after ten minutes', async (_name, breakIt, words) => {
     const r = await rebuildRig();
     breakIt(r);
@@ -535,7 +556,9 @@ describe('the result of a pass', () => {
 
     expect((await r.run())?.state).toBe('passed');
     expect((await r.told()).filter(text => text.includes('the loop passes without it'))).toHaveLength(1);
-    expect((await r.told()).filter(text => text.includes('the result item could not be shown'))).toEqual([expect.stringContaining('the Board is damaged')]);
+    expect((await r.told()).filter(text => text.includes('the result item could not be shown'))).toEqual([
+      expect.stringContaining('the Board is damaged'),
+    ]);
   });
 });
 
@@ -568,7 +591,10 @@ describe('a build that passed', () => {
 
   it.each<[string, (r: RebuildRig) => unknown]>([
     ['the deadline passes', r => (r.fakes.task = facts({ deadlineMs: 1 }))],
-    ['the plan changes', r => (r.fakes.task = facts({ specMarkdown: `${SPEC}\nmore`, specDigest: digestOf(`${SPEC}\nmore`) }))],
+    [
+      'the plan changes',
+      r => (r.fakes.task = facts({ specMarkdown: `${SPEC}\nmore`, specDigest: digestOf(`${SPEC}\nmore`) })),
+    ],
     ['the yes is taken back', r => (r.fakes.task = facts({ specApproved: false }))],
     ['the task is moved', r => (r.fakes.task = facts({ stage: 'built' }))],
     ['the task is gone', r => (r.fakes.task = undefined)],
@@ -618,7 +644,11 @@ describe('the lead’s folder', () => {
 describe('an end from outside', () => {
   it.each<[string, (r: RebuildRig) => Promise<unknown> | unknown, string]>([
     ['the lead stops it', async r => await r.stop('enough'), 'stopped'],
-    ['the plan changes', r => void (r.fakes.task = facts({ specMarkdown: `${SPEC}\nmore`, specDigest: digestOf(`${SPEC}\nmore`) })), 'stopped'],
+    [
+      'the plan changes',
+      r => void (r.fakes.task = facts({ specMarkdown: `${SPEC}\nmore`, specDigest: digestOf(`${SPEC}\nmore`) })),
+      'stopped',
+    ],
     ['the yes is taken back', r => void (r.fakes.task = facts({ specApproved: false })), 'stopped'],
     ['the owner wants no loop', r => void (r.fakes.loop = 'no'), 'stopped'],
     ['the task is built elsewhere', r => void (r.fakes.task = facts({ stage: 'built' })), 'completed'],
@@ -853,7 +883,9 @@ describe('what an ended loop leaves', () => {
 
     expect(await r.run()).toMatchObject({ state: 'active', generation: 2 });
     expect(r.fakes.closedFolders).toEqual(['F12-g1']);
-    expect((await r.told()).filter(text => text.includes(KEPT))).toEqual([`From an earlier loop of this task: What was built so far is kept: ${KEPT}`]);
+    expect((await r.told()).filter(text => text.includes(KEPT))).toEqual([
+      `From an earlier loop of this task: What was built so far is kept: ${KEPT}`,
+    ]);
   });
 
   it('should come back for the folder when the ferret that kept it is done after more than a day', async () => {
@@ -924,7 +956,8 @@ describe('what an ended loop leaves', () => {
 
 describe('a daemon that dies', () => {
   const story: Play = {
-    review: seat => (seat.round === 1 ? { findings: seat.slot === 'review:1:1' ? [PROVED] : [] } : { closes: ['fnd-1'] }),
+    review: seat =>
+      seat.round === 1 ? { findings: seat.slot === 'review:1:1' ? [PROVED] : [] } : { closes: ['fnd-1'] },
   };
   const setup = (fakes: { task: unknown; red: (commit: string) => boolean; settings: unknown }): void => {
     fakes.task = facts({ size: 'medium' });
@@ -987,8 +1020,15 @@ describe('a daemon that dies', () => {
       const at = `cut after step ${String(cutAt + 1)} of ${String(steps)}`;
       expect({ at, state: (await r.run())?.state }).toEqual({ at, state: 'passed' });
       expect({ at, seats: seatsOf(r).toSorted() }).toEqual({ at, seats });
-      expect({ at, live: r.fakes.live().length, closed: r.fakes.closedFolders.length > 0 }).toEqual({ at, live: 0, closed: true });
-      expect({ at, passes: (await r.told()).filter(text => text.startsWith('pass ')).length }).toEqual({ at, passes: 1 });
+      expect({ at, live: r.fakes.live().length, closed: r.fakes.closedFolders.length > 0 }).toEqual({
+        at,
+        live: 0,
+        closed: true,
+      });
+      expect({ at, passes: (await r.told()).filter(text => text.startsWith('pass ')).length }).toEqual({
+        at,
+        passes: 1,
+      });
     }
   });
 });

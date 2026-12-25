@@ -3,7 +3,16 @@
  * real book and rows, the real answer routes' rules and the real delivery. Only the model is made up: a script that sits in the seats.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { lstat, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +38,12 @@ afterEach(() => {
 const PATH = process.env.PATH ?? '/usr/bin:/bin';
 
 const git = (cwd: string, ...args: string[]): string => {
-  const who = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@example.invalid', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@example.invalid' };
+  const who = {
+    GIT_AUTHOR_NAME: 'a',
+    GIT_AUTHOR_EMAIL: 'a@example.invalid',
+    GIT_COMMITTER_NAME: 'a',
+    GIT_COMMITTER_EMAIL: 'a@example.invalid',
+  };
   const env = { PATH, HOME: cwd, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...who };
   const answer = Bun.spawnSync(['git', ...args], { cwd, env });
   if (answer.exitCode !== 0) throw new Error(new TextDecoder().decode(answer.stderr));
@@ -111,7 +125,10 @@ async function whole(isTold = false) {
     state: new MemoryStateFolder(() => now).port([REBUILD_BOOKS]),
     roots: { root: (name: string) => rootOf(name === 'work' ? lead : wt) },
     config: { file: () => ({ build: { engine: 'rebuild' } }), collection: () => ({ get: () => undefined }) },
-    jobs: { add: (job: { id: string; run: () => Promise<unknown> }) => void jobs.set(job.id, job.run), kick: () => undefined },
+    jobs: {
+      add: (job: { id: string; run: () => Promise<unknown> }) => void jobs.set(job.id, job.run),
+      kick: () => undefined,
+    },
     log: { warn: (what: string, detail: object) => void warnings.push(`${what} ${JSON.stringify(detail)}`) },
   };
   const warnings: string[] = [];
@@ -133,16 +150,33 @@ async function whole(isTold = false) {
     },
     children: () => [],
     // What the look at the ferrets of ended runs reads: everybody was started by the lead, long before any end.
-    list: async () => players.filter(each => each.state === 'running').map(({ id, folder }) => ({ id, name: id, folder, birth: 'agent' })),
+    list: async () =>
+      players
+        .filter(each => each.state === 'running')
+        .map(({ id, folder }) => ({ id, name: id, folder, birth: 'agent' })),
     mayTouch: (root: string, id: string) => root === id || root === 'fy-lead',
-    causes: async () => ({ kind: 'read', causes: [{ act: 'start', at: '2020-01-01T00:00:00Z', actor: { kind: 'ferret', id: 'fy-lead' } }] }),
+    causes: async () => ({
+      kind: 'read',
+      causes: [{ act: 'start', at: '2020-01-01T00:00:00Z', actor: { kind: 'ferret', id: 'fy-lead' } }],
+    }),
     handle: async () => undefined,
-    start: async (request: { folder: string; prompt: string }, _origin: unknown, { requestId }: { requestId: string }) => {
+    start: async (
+      request: { folder: string; prompt: string },
+      _origin: unknown,
+      { requestId }: { requestId: string },
+    ) => {
       const id = `fy-${requestId.replaceAll(':', '-')}`;
       const [, , , round, ...slot] = requestId.split(':');
       if (!players.some(each => each.id === id)) {
         say(`round ${String(round)}: ${slot.slice(0, -1).join(':')} starts`);
-        players.push({ id, slot: slot.slice(0, -1).join(':'), round: Number(round), folder: request.folder, prompts: [request.prompt], state: 'running' });
+        players.push({
+          id,
+          slot: slot.slice(0, -1).join(':'),
+          round: Number(round),
+          folder: request.folder,
+          prompts: [request.prompt],
+          state: 'running',
+        });
       }
       return ok(id);
     },
@@ -169,7 +203,9 @@ async function whole(isTold = false) {
       links: { prs: [] },
       work: {
         // As the Board holds a task whose loop stopped, until its owner decides.
-        ...(trips[0] === undefined ? { stage: 'work' } : { stage: trips[0].stage, ownerHold: { ask: trips[0].ask, words: trips[0].words } }),
+        ...(trips[0] === undefined
+          ? { stage: 'work' }
+          : { stage: trips[0].stage, ownerHold: { ask: trips[0].ask, words: trips[0].words } }),
         kind: 'make',
         triage: { size: 'small', risk: { level: 'low', tags: [] } },
         spec: { markdown: PLAN, version: 1, approved: { at: now } },
@@ -282,12 +318,16 @@ const sit = async (w: Whole, build: (player: Player) => void, isFault: Fault, th
       await w.records.service.submitVerdict(caller as never, `v-${player.id}`, 'F12', {
         sha: head,
         verdict: hasFault ? 'blocked' : 'ready',
-        ...(hasFault || open.length === 0 ? {} : { addresses: open.map(finding => ({ finding, outcome: 'resolved' })) }),
+        ...(hasFault || open.length === 0
+          ? {}
+          : { addresses: open.map(finding => ({ finding, outcome: 'resolved' })) }),
       } as never);
       w.say(`round ${String(player.round)}: the review ${hasFault ? 'found a fault and proved it' : 'found nothing'}`);
     } else if (player.slot === 'checkpointer') {
       if (think === undefined) throw new Error('nobody expected a checkpointer');
-      expect(await takeCheckpoint(w.wiring.rebuild.answers, caller, 'F12', think.checkpoint)).toMatchObject({ ok: true });
+      expect(await takeCheckpoint(w.wiring.rebuild.answers, caller, 'F12', think.checkpoint)).toMatchObject({
+        ok: true,
+      });
       w.say(`round ${String(player.round)}: the checkpointer says ${think.checkpoint.answer}: ${think.checkpoint.why}`);
     } else if (player.slot === 'redesign') {
       if (think?.redesign === undefined) throw new Error('nobody expected a redesign check');
@@ -314,7 +354,13 @@ const sit = async (w: Whole, build: (player: Player) => void, isFault: Fault, th
   }
 };
 
-const play = async (w: Whole, build: (player: Player) => void, isFault: Fault, think?: Think, looks = 30): Promise<void> => {
+const play = async (
+  w: Whole,
+  build: (player: Player) => void,
+  isFault: Fault,
+  think?: Think,
+  looks = 30,
+): Promise<void> => {
   const before = w.picture();
   const { start } = w.wiring.rebuild;
   expect(await start.wanted('F12')).toBe(true);
@@ -352,7 +398,11 @@ describe('a whole loop with its real parts', () => {
     expect((await w.wiring.runs.get('F12'))?.state).toBe('passed');
     const commit = git(w.lead, 'rev-parse', 'loop/F12');
     expect(git(w.lead, 'rev-parse', 'loop/F12^')).toBe(git(w.lead, 'rev-parse', 'HEAD'));
-    expect(git(w.lead, 'ls-tree', '-r', '--name-only', commit).split('\n')).toEqual(['forgotten.txt', 'greeting.txt', 'read.me']);
+    expect(git(w.lead, 'ls-tree', '-r', '--name-only', commit).split('\n')).toEqual([
+      'forgotten.txt',
+      'greeting.txt',
+      'read.me',
+    ]);
     expect(w.passed).toEqual([{ sha: commit, specVersion: 1 }] as never);
     expect(w.results).toEqual([expect.objectContaining({ words: expect.stringContaining('one round'), notes: [] })]);
     expect(existsSync(join(w.wt, 'loops', 'F12-g1'))).toBe(false);
@@ -389,7 +439,9 @@ describe('a whole loop with its real parts', () => {
     expect(git(w.lead, 'show', 'loop/F12:greeting.txt')).toBe('hello reader');
     expect(git(w.lead, 'rev-list', '--count', 'HEAD..loop/F12')).toBe('1');
     // The first build is kept, so nothing anybody made is lost.
-    expect(git(w.lead, 'for-each-ref', '--format=%(refname)', 'refs/ferretry/loops/F12').split('\n').length).toBeGreaterThan(1);
+    expect(
+      git(w.lead, 'for-each-ref', '--format=%(refname)', 'refs/ferretry/loops/F12').split('\n').length,
+    ).toBeGreaterThan(1);
     expect((await w.wiring.runs.get('F12'))?.state).toBe('passed');
   });
 
@@ -412,16 +464,24 @@ describe('a whole loop with its real parts', () => {
 
   // ── three rounds that really fail, with the settings nobody touched ─────────────────────────────────────────────────
 
-  const DESIGN = { answer: 'new', why: 'every build greets nobody in particular', page: 'The greeting takes the name of who reads it.' } as const;
+  const DESIGN = {
+    answer: 'new',
+    why: 'every build greets nobody in particular',
+    page: 'The greeting takes the name of who reads it.',
+  } as const;
   /** Builds from an empty folder every time, and names the reader only when a design told it to: so three rounds fail for one real reason. */
   const byTheDesign = (player: Player): void => {
     expect(existsSync(join(player.folder, 'greeting.txt'))).toBe(false);
     const isTold = player.prompts[0]?.includes(DESIGN.page) === true;
-    writeFileSync(join(player.folder, 'greeting.txt'), isTold ? 'hello reader\n' : `hello, try ${String(player.round)}\n`);
+    writeFileSync(
+      join(player.folder, 'greeting.txt'),
+      isTold ? 'hello reader\n' : `hello, try ${String(player.round)}\n`,
+    );
   };
   const namesNobody: Fault = (_round, greeting) => !greeting.includes('reader');
   const order = (w: Whole): readonly string[] => w.players.map(each => `${String(each.round)} ${each.slot}`);
-  const FAILED = (round: number): readonly string[] => ['builder', 'review:1:1', 'dampener'].map(slot => `${String(round)} ${slot}`);
+  const FAILED = (round: number): readonly string[] =>
+    ['builder', 'review:1:1', 'dampener'].map(slot => `${String(round)} ${slot}`);
 
   it('should ask the two late checks after the THIRD failed round and not before, and build round 4 by what they said', async () => {
     const w = await whole(true);
@@ -429,7 +489,15 @@ describe('a whole loop with its real parts', () => {
 
     await play(w, byTheDesign, namesNobody, { checkpoint, redesign: DESIGN }, 60);
 
-    expect(order(w)).toEqual([...FAILED(1), ...FAILED(2), ...FAILED(3), '3 checkpointer', '3 redesign', '4 builder', '4 review:1:1']);
+    expect(order(w)).toEqual([
+      ...FAILED(1),
+      ...FAILED(2),
+      ...FAILED(3),
+      '3 checkpointer',
+      '3 redesign',
+      '4 builder',
+      '4 review:1:1',
+    ]);
     // Two ferrets, two different questions.
     const asked = (slot: string): string => w.players.find(each => each.slot === slot)?.prompts.join('\n') ?? '';
     expect(asked('checkpointer')).toContain('ONE question about the GOALS');
@@ -480,10 +548,23 @@ describe('a whole loop with its real parts', () => {
   it('should build an ordinary fresh round 4 when the design is right, and ask both again after every later failed round until the limit', async () => {
     const w = await whole(true);
 
-    await play(w, byTheDesign, namesNobody, { checkpoint: { answer: 'go-on', why: 'one word is missing' }, redesign: { answer: 'keep', why: 'the way is right' } }, 90);
+    await play(
+      w,
+      byTheDesign,
+      namesNobody,
+      {
+        checkpoint: { answer: 'go-on', why: 'one word is missing' },
+        redesign: { answer: 'keep', why: 'the way is right' },
+      },
+      90,
+    );
 
     // As DESIGN.md has it: "failed round 3 and each later one"; six failed rounds are the limit nobody changed, and then the owner is asked.
-    const late = (round: number): readonly string[] => [...FAILED(round), `${String(round)} checkpointer`, `${String(round)} redesign`];
+    const late = (round: number): readonly string[] => [
+      ...FAILED(round),
+      `${String(round)} checkpointer`,
+      `${String(round)} redesign`,
+    ];
     expect(order(w)).toEqual([...FAILED(1), ...FAILED(2), ...late(3), ...late(4), ...late(5), ...FAILED(6)]);
     const fourth = w.players.find(each => each.round === 4 && each.slot === 'builder')?.prompts[0];
     expect(fourth).toContain('The approach stays as the plan has it.');

@@ -116,8 +116,7 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
-  /** The rebuild loop (`../rebuild/`): it steps and stops the runs it owns; this runner only delivers their lines. */
-  readonly elsewhere?: LoopElsewhere | undefined;
+  readonly elsewhere?: LoopElsewhere | undefined; // the rebuild loop: it steps and stops the runs it owns
   /** Stops what an ended run leaves behind: its roles and everybody started below them (`run-family.ts`). */
   readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
   readonly nowMs: () => number;
@@ -549,10 +548,11 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
-      const moved = JSON.parse(built) as { moved: boolean; reason?: string };
+      const move = JSON.parse(built) as { moved: boolean; reason?: string };
       // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
       const small = async () => smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
-      text = (await this.deps.elsewhere?.passWords(entry, message.sha, moved)) ?? this.passText(entry, moved, message, await small());
+      const told = await this.deps.elsewhere?.passWords(entry, message.sha, move);
+      text = told ?? this.passText(entry, move, message, await small());
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board

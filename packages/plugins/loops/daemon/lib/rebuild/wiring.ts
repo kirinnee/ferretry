@@ -94,10 +94,7 @@ export function buildRebuild(input: {
     placement: () => uses.placement.current(),
   };
   const settings = (project: string): RebuildSettings =>
-    readRebuild(
-      kernel.config.file(LOOP_CEILING_CONFIG),
-      kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project),
-    );
+    readRebuild(kernel.config.file(LOOP_CEILING_CONFIG), kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project));
   // With or without a loop is the Board's own answer; a Board that cannot say leaves it open.
   const choice: LoopChoice = parts.board;
   const tries = triesAdapter(host);
@@ -107,7 +104,11 @@ export function buildRebuild(input: {
   const kick = (): void => kernel.jobs.kick(REBUILD_JOB);
   const books = new BookStore(kernel.state);
   const seats = new SeatStore(input.store, input.db);
-  const ferrets = loopFerrets(input.needs.ferrets, parts.ferrets, missingRuntimes(() => uses.runtimes.current()));
+  const ferrets = loopFerrets(
+    input.needs.ferrets,
+    parts.ferrets,
+    missingRuntimes(() => uses.runtimes.current()),
+  );
   const history = new History(rounds, books);
   const shared = { ...parts, rounds, books, seats, ferrets, choice, settings, nowMs, warn };
   const now = new NowSource({ ...shared, whyWaits: run => engine.whyWaits(run) });
@@ -130,7 +131,9 @@ export function buildRebuild(input: {
     commands,
     leadFolder: leadFolder(host),
     tries,
-    words: createSeatWords({ ownerWords: async (task, role) => ownerWordsBlock(role, task, await parts.board.words(task)) }),
+    words: createSeatWords({
+      ownerWords: async (task, role) => ownerWordsBlock(role, task, await parts.board.words(task)),
+    }),
     results,
     changed: task => now.changed(task),
   });

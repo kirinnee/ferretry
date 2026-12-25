@@ -4,7 +4,14 @@ import { resultsWiring } from '../../daemon/lib/rebuild/pass-results-wiring.ts';
 import type { ResultRecordOut } from '../../daemon/lib/rebuild/results.ts';
 
 const SHA = 'c'.repeat(40);
-const run = { task: 'F1', project: 'unfiled', lead: 'lead-1', state: 'passed', config: { folder: '/w', runtimes: { builder: 'b', reviewers: ['r'] } }, generation: 1 } as unknown as RoundRunRow;
+const run = {
+  task: 'F1',
+  project: 'unfiled',
+  lead: 'lead-1',
+  state: 'passed',
+  config: { folder: '/w', runtimes: { builder: 'b', reviewers: ['r'] } },
+  generation: 1,
+} as unknown as RoundRunRow;
 const book: Book = {
   ...EMPTY_BOOK,
   tries: [{ generation: 1, round: 1, at: 4_000, base: 'a'.repeat(40), sha: SHA, sentBack: 0 }],
@@ -14,7 +21,12 @@ const book: Book = {
       round: 1,
       at: 4_500,
       by: 'f',
-      weighing: { sha: SHA, places: [{ place: 'note', finding: 'fnd-1', why: 'x', line: 'one unused import' }], earlier: [], keep: [] },
+      weighing: {
+        sha: SHA,
+        places: [{ place: 'note', finding: 'fnd-1', why: 'x', line: 'one unused import' }],
+        earlier: [],
+        keep: [],
+      },
     },
   ],
 };
@@ -24,13 +36,28 @@ const rig = (work: unknown, isBookLocked = false) => {
   const kicked: string[] = [];
   const warned: string[] = [];
   const wiring = resultsWiring({
-    kernel: { jobs: { add: (job: { id: string }) => void jobs.push(job), kick: (id: string) => void kicked.push(id) } } as never,
+    kernel: {
+      jobs: { add: (job: { id: string }) => void jobs.push(job), kick: (id: string) => void kicked.push(id) },
+    } as never,
     board: () => (work === undefined ? undefined : ({ work } as never)),
     parts: {
       runs: { get: async () => run },
-      board: { facts: async () => ({ task: 'F1', title: 'Add the switch', project: 'unfiled', size: 'tiny', specMarkdown: undefined }) },
+      board: {
+        facts: async () => ({
+          task: 'F1',
+          title: 'Add the switch',
+          project: 'unfiled',
+          size: 'tiny',
+          specMarkdown: undefined,
+        }),
+      },
     } as never,
-    books: { read: async () => book, beginRepair: async (_task: string, row: unknown) => (isBookLocked ? await Promise.reject(new Error('the book is locked')) : row), changeRepair: async () => undefined } as never,
+    books: {
+      read: async () => book,
+      beginRepair: async (_task: string, row: unknown) =>
+        isBookLocked ? await Promise.reject(new Error('the book is locked')) : row,
+      changeRepair: async () => undefined,
+    } as never,
     seats: { finishedSince: async () => [], tellAfter: async () => undefined } as never,
     tries: {} as never,
     ferrets: {} as never,
@@ -52,7 +79,12 @@ describe('the result wiring of the rebuild loop', () => {
     expect(handed).toEqual([
       {
         task: 'F1',
-        record: { at: 4_500, words: 'The loop passed it after one round, and other ferrets reviewed it.', checks: ['bun test'], notes: ['one unused import'] },
+        record: {
+          at: 4_500,
+          words: 'The loop passed it after one round, and other ferrets reviewed it.',
+          checks: ['bun test'],
+          notes: ['one unused import'],
+        },
       },
     ]);
   });
@@ -80,7 +112,10 @@ describe('the result wiring of the rebuild loop', () => {
   it('registers one small job that finishes repairs, answers an old press in words, and throws only for one that was not written down', async () => {
     const { wiring, jobs, kicked } = rig({});
     expect(jobs.map(job => job.id)).toEqual(['loops-repair-results']);
-    expect(await wiring.repair.repair('F1', 1)).toMatchObject({ kind: 'nothing', why: 'a newer result has replaced this one' });
+    expect(await wiring.repair.repair('F1', 1)).toMatchObject({
+      kind: 'nothing',
+      why: 'a newer result has replaced this one',
+    });
     // Written down: an answer at once, whatever else is broken here, and the job is asked to go on with it.
     expect(await wiring.repair.repair('F1', 4_500)).toMatchObject({ kind: 'waits' });
     expect(kicked).toEqual(['loops-repair-results']);

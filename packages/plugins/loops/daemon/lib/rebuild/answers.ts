@@ -88,12 +88,17 @@ const take = async (
   // A retry of the answer that won is the same answer even when the round has moved on since.
   const held = heldIn(await ports.readBook(task), seat, answer);
   if (held !== undefined || !seat.open) {
-    if (held === undefined) return refuse(409, `round ${String(seat.round)} of ${task} is over: an answer of an old round is not taken`);
-    return result(await ports.sink.record(task, { generation: seat.generation, round: seat.round, at: ports.nowMs() }, answer));
+    if (held === undefined)
+      return refuse(409, `round ${String(seat.round)} of ${task} is over: an answer of an old round is not taken`);
+    return result(
+      await ports.sink.record(task, { generation: seat.generation, round: seat.round, at: ports.nowMs() }, answer),
+    );
   }
   const wrong = await problems(seat);
   if (wrong.length > 0) return refuse(422, wrong.join('\n'));
-  return result(await ports.sink.record(task, { generation: seat.generation, round: seat.round, at: ports.nowMs() }, answer));
+  return result(
+    await ports.sink.record(task, { generation: seat.generation, round: seat.round, at: ports.nowMs() }, answer),
+  );
 };
 
 export const takeWeighing = async (
@@ -122,7 +127,14 @@ export const takeCheckpoint = async (
   task: string,
   request: CheckpointRequest,
 ): Promise<AnswerOutcome> =>
-  await take(ports, caller, task, 'checkpointer', by => ({ kind: 'checkpoint', by, answer: request }), async () => []);
+  await take(
+    ports,
+    caller,
+    task,
+    'checkpointer',
+    by => ({ kind: 'checkpoint', by, answer: request }),
+    async () => [],
+  );
 
 export const takeRedesign = async (
   ports: AnswerPorts,
@@ -130,10 +142,21 @@ export const takeRedesign = async (
   task: string,
   request: RedesignRequest,
 ): Promise<AnswerOutcome> =>
-  await take(ports, caller, task, 'redesign', by => ({ kind: 'redesign', by, answer: request }), async () => []);
+  await take(
+    ports,
+    caller,
+    task,
+    'redesign',
+    by => ({ kind: 'redesign', by, answer: request }),
+    async () => [],
+  );
 
 /** The answer a route sends: the receipt, or the refusal as the sentence and status it was decided with. */
 export const answerReceipt = (task: string, outcome: AnswerOutcome): AnswerReceipt => {
   if (outcome.ok) return { task, round: outcome.round, same: outcome.same };
-  throw new ApiError(outcome.status, outcome.message, outcome.status === 403 ? 'forbidden' : outcome.status === 409 ? 'conflict' : 'invalid');
+  throw new ApiError(
+    outcome.status,
+    outcome.message,
+    outcome.status === 403 ? 'forbidden' : outcome.status === 409 ? 'conflict' : 'invalid',
+  );
 };

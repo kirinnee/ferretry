@@ -7,11 +7,7 @@
  *  - `config/loops.yaml`                 the machine safety ceiling (absent: the defaults in `limits.ts`)
  */
 import { defineConfig } from '@ferretry/kernel/contract';
-import {
-  DEFAULT_MACHINE_LOOP_CEILING,
-  DEFAULT_PROJECT_LOOP_SETTINGS,
-  DEFAULT_RUN_MINUTES,
-} from './limits.ts';
+import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, DEFAULT_RUN_MINUTES } from './limits.ts';
 import { type LoopFile, LoopFileSchema } from './loop-file.ts';
 import { loopFileNotes, machineCeilingNotes, projectSettingsNotes } from './not-in-effect.ts';
 import { loopFileLoosens, MACHINE_CEILING_RULES, PROJECT_SETTINGS_RULES } from './loosens.ts';
