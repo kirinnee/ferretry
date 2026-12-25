@@ -188,10 +188,11 @@ describe('WorkController.triage', () => {
     await work.triage('F7', { ...FLAGS, size: 'tiny' });
 
     should(output.lines[0]).containEql(
-      'then say the result in your last message, in plain words: it is shown to the owner on the task',
+      'then finish it with `fy task stage F7 done --reason "<the result in one line>"` and say the result in your last message, in plain words: the owner gets it from there',
     );
     should(output.lines[0]).containEql('say so in that message: "You asked for a loop.');
     should(output.lines[0]).not.match(/agenda|item/iu);
+    should(output.lines[0]).not.containEql('shown to the owner on the task');
   });
 
   it('should say no word of a loop there while Loops is off', async () => {

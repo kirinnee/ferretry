@@ -279,7 +279,7 @@ export function renderTask(task: TaskView, children: readonly TaskView[], names:
   if (linkRows.length > 0) lines.push(...section('Links', linkRows.join('\n')));
   if (task.files.length > 0) lines.push(...section('Files', task.files.join('\n')));
   // The agenda items that carry the task: its asks ride them, the task only names them.
-  if (task.openAsks.length > 0) lines.push(...section('Questions', questionList(task.openAsks)));
+  if (task.openAsks.length > 0) lines.push(...section('For the owner', questionList(task.openAsks)));
 
   const history = task.history.map(
     event =>

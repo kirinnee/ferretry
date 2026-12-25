@@ -152,7 +152,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
   return [
     ...(task.work.triage === undefined
       ? [
-          `\`fy task triage ${task.id} --kind make --size small --risk low${facts.noRounds === 'off' ? '' : ' --loop yes|no --loop-why "<one line>"'} --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low${facts.noRounds === 'off' ? '' : '; and whether a mistake here hurts: loop yes, else no'}). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then tell the owner the result: it is shown to him on the task.`,
+          `\`fy task triage ${task.id} --kind make --size small --risk low${facts.noRounds === 'off' ? '' : ' --loop yes|no --loop-why "<one line>"'} --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low${facts.noRounds === 'off' ? '' : '; and whether a mistake here hurts: loop yes, else no'}). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then tell the owner the result.`,
         ]
       : []),
     ...(task.work.stage === 'spec'
