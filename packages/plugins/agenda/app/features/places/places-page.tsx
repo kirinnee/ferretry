@@ -65,6 +65,7 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
     topicList,
     open.list.rows,
     topicsOff || topics.list.failed || (topics.list.next !== undefined && !topics.list.held),
+    topicsOff,
   );
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');

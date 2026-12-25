@@ -71,7 +71,7 @@ const draw = async (says: Says, view: ReactNode): Promise<HTMLElement> => {
 
 const TOPIC = row(40, { type: 'topic', title: 'Release', from: 'lead' });
 
-const places = async (says: Says, place: Place) => {
+const places = async (says: Says, place: Place, page?: unknown) => {
   const world = placesWorld({
     open: [row(1, { type: 'agenda', waiting: 'owner', title: 'Ship it' })],
     topics: [TOPIC],
@@ -90,6 +90,7 @@ const places = async (says: Says, place: Place) => {
     etag: 'e1',
     agenda: { title: 'Ship it', premise: 'p', whereWeAre: 'w', links: { tasks: [] }, rounds: [] },
     action: { type: 'got-it' },
+    ...(page === undefined ? {} : { page }),
   };
   const root = await draw(
     says,
@@ -122,6 +123,16 @@ describe('the places while topics are off', () => {
   it('keeps the answer on an Inbox row', async () => {
     const { root } = await places('off', 'inbox');
     expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
+  });
+
+  it('opens an item with a page of a topic instead of answering it on its row, where nothing says that a page is hidden', async () => {
+    const page = { type: 'got-it', tabs: [{ id: 'garden', fromTopic: 'status' }] };
+    const off = (await places('off', 'inbox', page)).root.querySelector('[data-ask="A1"]');
+    expect(off?.querySelector('[data-row-answer]')?.getAttribute('data-row-answer')).toBe('open');
+    expect(off?.querySelector('[data-row-answer]')?.textContent).toBe('Open');
+    await mounted?.unmount();
+    const on = (await places('on', 'inbox', page)).root.querySelector('[data-ask="A1"]');
+    expect(on?.querySelector('[data-row-answer]')?.textContent).toBe('Got it');
   });
 
   it('does not tell of topics in the Log or in the search box, and the Log still reads to its end', async () => {

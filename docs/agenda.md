@@ -71,7 +71,8 @@ Nothing is stored twice: every place reads what the daemon already holds.
 - **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
   own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
   With the Topics plugin switched off there is no such place: no tab, no chip on a row, no topic filter and no archived topics in the Log; an
-  old link to a topic says that topics are switched off, and so does a page of a topic inside an item. Nothing is deleted. Only a
+  old link to a topic says that topics are switched off, and so does a page of a topic inside an item; the Inbox row of such an item says Open,
+  never a one-tap answer. Nothing is deleted. Only a
   machine that SAYS the plugin is off counts: an older machine that does not know it keeps its topics (`usePluginOff`).
 - **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
   is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is a
