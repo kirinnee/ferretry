@@ -157,6 +157,8 @@ export interface Considered {
   readonly memory: AutoMoveMemory;
   readonly action?: WardenAction;
   readonly moved: boolean;
+  /** Not moved yet: it is waiting for the ferret's background jobs to end (`autoMove.waitMinutes`). */
+  readonly waiting?: true;
 }
 
 /** The wiring's `stopJobs` until forced stopping is built (declared GAP): it says so and stops nothing. `stopsJobs` is false, so the mover never reaches it. */

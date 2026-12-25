@@ -884,8 +884,8 @@ turning it back on from off is held for the owner); with it off the lead is only
 > below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit or ended login
 > (a hard spend-limit stop is not one: Usage stops that ferret and the Warden does not move it), and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
 > as "is moved once you approve". The approval is also when its background jobs are looked at: while
-> jobs that block the move are running, the ferret stays where it is, the notice names the jobs, and you approve again once they have
-> ended. `waitMinutes` does not delay an approved move, and `forceStopBackground` changes nothing about it today (see **Background jobs** below).
+> jobs that block the move are running, your approval is accepted and the ferret waits up to `waitMinutes` for them to end; the move is then
+> made without a second approval, and `forceStopBackground` changes nothing about that today (see **Background jobs** below).
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
@@ -955,11 +955,15 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   mover is wired in, the move is refused, never done unchecked.
 - **Background jobs.** The Warden does not stop a ferret's background jobs. While jobs that block the move are running, the move
   is not made; jobs Ferretry keeps running move along and block nothing. **A move the Warden makes by itself** (between two logins you
-  marked "Allow automatic moves") **waits `waitMinutes`** for those jobs to end: the wait starts at the first sweep that sees them
+  marked "Allow automatic moves"), and **a move you approved**, **wait `waitMinutes`** for those jobs to end: the wait starts at the first sweep that sees them
   (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
   once. When the wait has run out the ferret stays where it is, the lead is told once with the names of the jobs, and the Warden
-  checks again at later sweeps. The wait is read again at every sweep, and it is the same with `forceStopBackground` on or off. **A move you
-  approved does not wait:** if jobs are running when you approve it is refused at once, and you approve it again once they have ended.
+  checks again at later sweeps. The wait is read again at every sweep, and it is the same with `forceStopBackground` on or off. **An approved
+  move waits too:** your approval is accepted at once (one row under Recent actions says "Approved: it waits up to N minutes for its background jobs (…)"),
+  and the move is made without a second approval as soon as the jobs have ended. Before it is made everything is checked again: the ferret is still on its
+  limit and on the login it was approved from, nobody holds it, the login it goes to can still take it, the jobs. Anything that no longer holds — a person
+  stopped it, typed to it, moved it, it started a new turn or was restarted, the login is full — ends the approval, and one row says why. A restart of the
+  daemon does not end it. When the time runs out with jobs still there, the approval is over and the lead is told once.
   A ferret off its login, or at its limit, is not asked to end its jobs: it cannot answer. **Not in effect yet:**
   `forceStopBackground` is read but the part that stops a job is not built, so `true`
   and `false` give the same result (one warning says so when it is not at its default).
