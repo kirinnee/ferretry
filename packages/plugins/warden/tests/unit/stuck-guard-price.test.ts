@@ -53,9 +53,24 @@ const priced = (jevUsdPerDay: number) =>
     guard: { ...enabled().guard, usdPerMillionInputTokens: 100, model: 'jev-priced' },
   });
 
+/** What one stuck question is estimated at before it is sent (the length of what is sent, at the price of 100), measured with a stop that has room. */
+const stuckEstimate = async (): Promise<number> => {
+  const rig = wired(withoutUsage);
+  const subject = harness({ config: priced(1000), fleet: [session({ id: 's1' })], guardPort: rig.guard });
+  await new WardenStuckAsker(subject.ports).ask(look);
+  return (Math.ceil(JSON.stringify(rig.sent[0]?.body).length / 3) / 1_000_000) * 100;
+};
+
+/** The stop whose hour's share (a quarter) has exactly this much room: an ask of 1x fits once, of 2x never twice. */
+const stopWithHourRoom = (hourRoomUsd: number): number => hourRoomUsd / 0.25;
+
 const stuckRound = async (reply: Reply) => {
   const rig = wired(reply);
-  const subject = harness({ config: priced(0.001), fleet: [session({ id: 's1' })], guardPort: rig.guard });
+  const subject = harness({
+    config: priced(stopWithHourRoom(1.5 * (await stuckEstimate()))),
+    fleet: [session({ id: 's1' })],
+    guardPort: rig.guard,
+  });
   const asker = new WardenStuckAsker(subject.ports);
   const rounds: number[] = [];
   for (let index = 0; index < 3; index += 1) {
@@ -72,14 +87,14 @@ describe('the stuck question is charged at the price the settings name, and the 
     ['a reply with a token count', withUsage],
     ['a timeout', timeout],
   ] as const)(
-    'should count %s into the day’s dollars and send no second call over a cap of 0.001',
+    'should count %s into the day’s dollars and send no second call over a stop with room for one ask',
     async (_name, reply) => {
       // Act
       const { rig, subject, rounds } = await stuckRound(reply);
 
       // Assert
       expect(rounds).toEqual([1, 1, 1]);
-      expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.001);
+      expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0);
       expect(rig.sent[0]?.body.model).toBe('jev-priced');
     },
   );
@@ -94,14 +109,14 @@ describe('the stuck question is charged at the price the settings name, and the 
   });
 });
 
-describe('a cap of one cent', () => {
-  it('should stop the stuck question after the first reply without a count', async () => {
-    // Arrange: a price of 100 dollars per million tokens makes one call of this length cost more than the hour's share of a cent.
+describe('the first ask is no exception to the stop', () => {
+  it('should send nothing when one ask costs more than the hour’s share of the stop, and say so in the journal', async () => {
+    // Arrange: a price of 100 dollars per million tokens makes one call of this length cost far more than a quarter of a tenth of a cent.
     const rig = wired(withoutUsage);
     const subject = harness({
       config: enabled({
         layers: { jev: true, llm: true },
-        caps: { ...enabled().caps, jevUsdPerDay: 0.01 },
+        caps: { ...enabled().caps, jevUsdPerDay: 0.001 },
         guard: { ...enabled().guard, usdPerMillionInputTokens: 100 },
       }),
       fleet: [session({ id: 's1' })],
@@ -116,9 +131,62 @@ describe('a cap of one cent', () => {
     }
 
     // Assert
-    expect(rig.sent.length).toBeGreaterThan(0);
-    expect(rig.sent.length).toBeLessThan(10);
-    expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.01 * 0.5);
+    expect(rig.sent).toHaveLength(0);
+    expect(subject.state().triageDay?.jevUsd ?? 0).toBe(0);
+    expect(subject.journal.filter(entry => entry.data.why === 'too_big').length).toBeGreaterThan(0);
+  });
+
+  it('should send one when there is room for one, and not the second', async () => {
+    // Arrange
+    const rig = wired(withoutUsage);
+    const subject = harness({
+      config: priced(stopWithHourRoom(1.5 * (await stuckEstimate()))),
+      fleet: [session({ id: 's1' })],
+      guardPort: rig.guard,
+    });
+    const asker = new WardenStuckAsker(subject.ports);
+
+    // Act
+    for (let index = 0; index < 4; index += 1) {
+      const answer = await asker.ask(look);
+      if (answer.judgement !== undefined) await asker.note(answer.judgement);
+    }
+
+    // Assert
+    expect(rig.sent).toHaveLength(1);
+  });
+
+  it('should send one when two ask at the same moment with room for one', async () => {
+    // Arrange
+    const rig = wired(withoutUsage);
+    const subject = harness({
+      config: priced(stopWithHourRoom(1.5 * (await stuckEstimate()))),
+      fleet: [session({ id: 's1' })],
+      guardPort: rig.guard,
+    });
+    const asker = new WardenStuckAsker(subject.ports);
+
+    // Act
+    const answers = await Promise.all([asker.ask(look), asker.ask(look)]);
+    for (const answer of answers) if (answer.judgement !== undefined) await asker.note(answer.judgement);
+
+    // Assert
+    expect(rig.sent).toHaveLength(1);
+  });
+
+  it('should send nothing from the sweep’s own look when its ask costs more than the stop, and say so once on the page', async () => {
+    // Arrange
+    const rig = wired(unreadable);
+    const subject = harness({ config: priced(0.001), fleet: [triageable('s1')], guardPort: rig.guard });
+
+    // Act
+    await subject.service.run({ force: false });
+    await subject.service.run({ force: false });
+
+    // Assert
+    expect(rig.sent).toHaveLength(0);
+    expect(subject.state().triageDay?.jevUsd ?? 0).toBe(0);
+    expect(subject.state().jevCapSkips ?? []).toHaveLength(1);
   });
 
   it('should send to the endpoint and model the settings name, to that host only', async () => {
@@ -275,6 +343,14 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
     return { rig, subject, asker, sentByDecisions, ask, stop };
   };
 
+  /** What one decision is estimated at (the length of what is sent at the price of 100), measured with a stop that has room. */
+  const decisionEstimate = async (): Promise<number> => {
+    const probe = rigOneStop(1000);
+    await probe.ask();
+    await probe.stop.idle();
+    return (Math.ceil((probe.sentByDecisions[0]?.length ?? 0) / 3) / 1_000_000) * 100;
+  };
+
   it('should charge a decision at the price in effect: the length of what was sent, at that price', async () => {
     // Arrange
     const { subject, sentByDecisions, ask, stop } = rigOneStop(100);
@@ -289,9 +365,21 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
     expect(subject.state().triageDay?.jevUsd).toBeCloseTo((tokens / 1_000_000) * 100, 9);
   });
 
-  it('should stop the decision API at the day’s cap: one call, then none, with a cap of one cent', async () => {
+  it('should send no decision when one costs more than the hour’s share of the stop: stop of a tenth of a cent', async () => {
     // Arrange
-    const { sentByDecisions, ask } = rigOneStop(0.01);
+    const { sentByDecisions, ask } = rigOneStop(0.001);
+
+    // Act
+    const answer = await ask();
+
+    // Assert
+    expect(sentByDecisions).toHaveLength(0);
+    expect(answer).toBeNull();
+  });
+
+  it('should stop the decision API at the day’s cap: one call, then none, with room for one', async () => {
+    // Arrange
+    const { sentByDecisions, ask } = rigOneStop(stopWithHourRoom(1.5 * (await decisionEstimate())));
 
     // Act
     const answers = [await ask(), await ask(), await ask()];
@@ -304,7 +392,8 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
 
   it('should count a decision that timed out after sending, and stop the next one', async () => {
     // Arrange
-    const { subject, sentByDecisions, ask, stop } = rigOneStop(0.01, { kind: 'timeout' });
+    const estimate = await decisionEstimate();
+    const { subject, sentByDecisions, ask, stop } = rigOneStop(stopWithHourRoom(1.5 * estimate), { kind: 'timeout' });
 
     // Act
     await ask();
@@ -313,12 +402,13 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
 
     // Assert
     expect(sentByDecisions).toHaveLength(1);
-    expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.01 * 0.5);
+    expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(estimate * 0.9);
   });
 
   it('should stop the stuck question and the decisions together: what one spends the other cannot', async () => {
-    // Arrange: a cap that one call of either kind overspends
-    const { rig, asker, sentByDecisions, ask } = rigOneStop(0.01);
+    // Arrange: an hour's room for the stuck question and half of a decision: what one spends the other cannot
+    const room = (await stuckEstimate()) + 0.5 * (await decisionEstimate());
+    const { rig, asker, sentByDecisions, ask } = rigOneStop(stopWithHourRoom(room));
 
     // Act: the stuck question spends the day first
     const stuck = await asker.ask(look);
@@ -355,7 +445,8 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
     const held = new Promise<void>(resolve => {
       release = resolve;
     });
-    const { subject, sentByDecisions, ask, stop } = rigOneStop(0.01, decisionReply, {
+    const estimate = await decisionEstimate();
+    const { subject, sentByDecisions, ask, stop } = rigOneStop(stopWithHourRoom(1.5 * estimate), decisionReply, {
       exclusive: async work => {
         await held;
         return await work();
@@ -372,12 +463,12 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
     expect(subject.state().triageDay?.jevUsd ?? 0).toBe(0);
     release();
     await stop.idle();
-    expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.01 * 0.5);
+    expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(estimate * 0.9);
   });
 
   it('should keep the charge when the write fails, so the stop still bites', async () => {
     // Arrange
-    const { sentByDecisions, ask } = rigOneStop(0.01, decisionReply, {
+    const { sentByDecisions, ask } = rigOneStop(stopWithHourRoom(1.5 * (await decisionEstimate())), decisionReply, {
       exclusive: async () => {
         throw new Error('write refused');
       },
@@ -394,7 +485,7 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
 
   it('should make one call when five ask at the same moment with room for one', async () => {
     // Arrange
-    const { sentByDecisions, ask } = rigOneStop(0.01);
+    const { sentByDecisions, ask } = rigOneStop(stopWithHourRoom(1.5 * (await decisionEstimate())));
 
     // Act
     await Promise.all([ask(), ask(), ask(), ask(), ask()]);
