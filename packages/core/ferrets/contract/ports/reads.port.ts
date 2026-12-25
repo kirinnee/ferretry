@@ -153,6 +153,13 @@ export interface ReadsApi {
    */
   rosterComplete?(): Promise<boolean>;
   /**
+   * Additive (Loops' money door): the ids whose RECORD the roster load could not read or found missing, so that a caller blames only the ferret
+   * it asks about (`rosterComplete` is one answer for the whole computer, and one damaged ferret anywhere makes it `false` for everybody).
+   * `undefined` = nobody knows (the records are still loading, or the load failed): no id is blamed then. An id that is neither here nor in the
+   * set, with the set known, never had a record or was cleaned away.
+   */
+  unreadableRecords?(): Promise<ReadonlySet<string> | undefined>;
+  /**
    * Additive (Loops' money door): whether NO launch ever opened a pane for this ferret, proved POSITIVELY. `true` only when ALL
    * hold: the record is on this machine, has no launch counted or kept and names no conversation (a fork may name the one its `spendFrom` copied), AND its first-turn claim in
    * the effect ledger was never made (no turn document at all, or only the start's own turn 1 with its claim `unclaimed`). `false`: a record

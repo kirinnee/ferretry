@@ -137,7 +137,11 @@ export class MoneyService implements RoundMoney {
           const real = target.ferrets;
           let wrapped = ferrets.get(real);
           if (wrapped === undefined) {
-            wrapped = guarded(real, ['get', 'list', 'rosterComplete', 'neverLaunched', 'handle', 'reading'], bound);
+            wrapped = guarded(
+              real,
+              ['get', 'list', 'rosterComplete', 'unreadableRecords', 'neverLaunched', 'handle', 'reading'],
+              bound,
+            );
             ferrets.set(real, wrapped);
           }
           return wrapped;
@@ -264,7 +268,12 @@ export class MoneyService implements RoundMoney {
   private async members(dayStart: number | null, runs: readonly MoneyRun[]): Promise<readonly MoneyMember[]> {
     const members = await this.deps.store.members(dayStart, runs);
     const complete = (await this.deps.ferrets.rosterComplete?.().catch(() => false)) === true;
-    const roster = complete ? await this.deps.ferrets.list().catch(() => undefined) : undefined;
+    // The ids whose OWN record the load could not read. `rosterComplete` is one answer for the whole computer: one damaged ferret anywhere
+    // makes it false for everybody, so it never says that THIS member's record is the damaged one. `undefined` = nobody knows (still loading).
+    const unreadRecords = await this.deps.ferrets.unreadableRecords?.().catch(() => undefined);
+    // Once the load has settled the list is the truth for every id that is NOT among the unreadable ones (a port that cannot say: the old rule).
+    const roster =
+      complete || unreadRecords !== undefined ? await this.deps.ferrets.list().catch(() => undefined) : undefined;
     // Ferrets is asked about every open member SIDE BY SIDE, before the loop (each read has its own 5 s bound, so twelve members on a slow
     // disk cost five seconds, not a minute); the loop below only decides. Reads of the same record's launch proof start as soon as it is found.
     const reads = new Map(
@@ -314,8 +323,9 @@ export class MoneyService implements RoundMoney {
       }
       const read = await reads.get(member.id);
       const found = read?.record;
-      // A damaged record does not throw: Ferrets leaves it out, and its list is not whole. (A member whose launch is on its way has none yet.)
-      const leftOut = read?.record === undefined && !complete && !this.#inFlight.has(member.id);
+      // A damaged record does not throw: Ferrets leaves it out, and names its id among the records it could not read. Only THAT id is blamed;
+      // a seat that is only saved, a launch that waits and a member that was cleaned away have no record either, and are not damaged.
+      const leftOut = read?.record === undefined && unreadRecords?.has(member.id) === true;
       const readProblem: string | undefined =
         read?.problem === true || leftOut ? 'This ferret’s state could not be read.' : undefined;
       // What this look found, kept: settling asks no record once more.
@@ -738,12 +748,7 @@ export class MoneyService implements RoundMoney {
       if (!same(member, run) || member.detached) continue;
       const found = await this.deps.ferrets.get(member.id as FerretId);
       if (found?.state === 'stopped') continue;
-      if (
-        found === undefined &&
-        (await this.deps.ferrets.rosterComplete?.()) === true &&
-        !(await this.deps.ferrets.list()).some(each => each.id === member.id)
-      )
-        continue;
+      if (found === undefined && (await this.goneFor(member.id))) continue;
       return false;
     }
     return true;
@@ -1085,22 +1090,15 @@ export class MoneyService implements RoundMoney {
       const stopped = await this.deps.ferrets.get(member.id as FerretId);
       if (!member.closed && stopped?.state === 'stopped')
         await this.freezeMember(member, member.endedAt ?? Date.parse(stopped.stateAt));
-      else if (
-        !member.closed &&
-        stopped === undefined &&
-        member.endedAt !== null &&
-        (await this.deps.ferrets.rosterComplete?.()) === true &&
-        !(await this.deps.ferrets.list()).some(each => each.id === member.id)
-      )
+      else if (!member.closed && stopped === undefined && member.endedAt !== null && (await this.goneFor(member.id)))
         await this.freezeMember(member, member.endedAt);
       return;
     }
     if (member.closed) return await this.clearMemberStamp(member);
     if (
       member.endedAt !== null &&
-      (await this.deps.ferrets.rosterComplete?.()) === true &&
       (await this.deps.ferrets.get(member.id as FerretId)) === undefined &&
-      !(await this.deps.ferrets.list()).some(each => each.id === member.id)
+      (await this.goneFor(member.id))
     ) {
       await this.freezeMember(member, member.endedAt, true);
       return;
@@ -1121,14 +1119,30 @@ export class MoneyService implements RoundMoney {
    * ever. After five observed minutes (and only once its own run has its stop, or has ended, so that the run is never let off) it closes as
    * partial with the last known figure: no known figure leaves it unknown for its OWN run (never $0), and other tasks start again.
    */
-  /** Whether this member's ferret record cannot be read: a read that throws, or no record while the roster is not whole (a damaged file). */
+  /**
+   * Whether this member's ferret record cannot be read: a read that throws, or no record while Ferrets NAMES this id among the records it
+   * could not read. Another ferret's damaged record names nobody else, and a load that has not settled names nobody (no id is blamed then).
+   */
   private async recordUnreadable(member: MoneyMemberRow): Promise<boolean> {
     try {
       const found = await this.deps.ferrets.get(member.id as FerretId);
-      return found === undefined && (await this.deps.ferrets.rosterComplete?.()) !== true;
+      if (found !== undefined) return false;
+      return (await this.deps.ferrets.unreadableRecords?.())?.has(member.id) === true;
     } catch {
       return true;
     }
+  }
+
+  /**
+   * A member without a record is GONE (never ran, or cleaned away) once the load has settled, its id is not among the unreadable ones and the
+   * list does not hold it. One damaged ferret ANYWHERE makes `rosterComplete` false for everybody; it never decides about another id.
+   * A port that cannot name the unreadable ones keeps the old rule (the roster must be whole).
+   */
+  private async goneFor(id: string): Promise<boolean> {
+    const unread = await this.deps.ferrets.unreadableRecords?.().catch(() => undefined);
+    if (unread === undefined && (await this.deps.ferrets.rosterComplete?.()) !== true) return false;
+    if (unread?.has(id) === true) return false;
+    return !(await this.deps.ferrets.list()).some(each => each.id === id);
   }
 
   private async unreadableMember(member: MoneyMemberRow, key: string, error?: unknown): Promise<void> {

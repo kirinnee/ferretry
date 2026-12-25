@@ -163,6 +163,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     resolve: reference => service.resolve(reference),
     list: filter => service.list(filter),
     rosterComplete: () => service.rosterComplete(),
+    unreadableRecords: () => service.unreadableRecords(),
     neverLaunched: ferret => service.neverLaunched(ferret),
     mayTouch: (caller, target) => service.mayTouch(caller, target),
     children: ferret => service.children(ferret),

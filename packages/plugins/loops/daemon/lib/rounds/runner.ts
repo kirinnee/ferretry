@@ -98,7 +98,15 @@ import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-s
 import type { RunStore } from './run-store.ts';
 import type { RoundMoney } from './money-service.ts';
 import type { MoneyDecision } from './money.ts';
-import { DID, OVERTAKEN, ROUND_WAITS, type StepOutcome, type WaitReason, waits } from './round-waits.ts';
+import {
+  CERTAIN_REFUSAL_MS,
+  DID,
+  OVERTAKEN,
+  ROUND_WAITS,
+  type StepOutcome,
+  type WaitReason,
+  waits,
+} from './round-waits.ts';
 
 export interface RunnerDeps {
   readonly money: RoundMoney;
@@ -329,13 +337,13 @@ const moneyWaitReason = (money: Exclude<MoneyDecision, { readonly kind: 'allow' 
 export class RoundRunner {
   /** A start whose request id a failed launch burnt, by id: three answers of that kind make the round missed (memory only). */
   readonly #burnt = new Map<string, number>();
-  /** A refusal that cannot clear by waiting (certain), counted per request id: three looks and the round is missed. Memory only, as #burnt. */
-  readonly #certainRefusals = new Map<string, number>();
   /**
    * Observed time another refusal (a login or runner away, a pack limit, a timed-out money check) has stood, per request id: a look counts at
    * most 30 s (a sleeping computer is not time Ferretry watched), and another wait of the seat (the money says no) starts it again.
    */
   readonly #refusedSince = new Map<string, { readonly ms: number; readonly at: number }>();
+  /** The same arithmetic for a refusal that waiting never clears: its two minutes begin with ITS first look, never with minutes of another refusal. */
+  readonly #certainSince = new Map<string, { readonly ms: number; readonly at: number }>();
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -639,6 +647,7 @@ export class RoundRunner {
     const { run } = step;
     const refusal = await this.mayStart(run, intent.requestId);
     if (refusal !== undefined) {
+      this.#certainSince.delete(intent.requestId);
       this.#refusedSince.delete(intent.requestId); // the seat waits for something else: the 45 minutes of a refused start begin again
       // The record says who is told: a reason that is over in minutes, or that ends in a stop with its own item, is not told to the lead.
       if (ROUND_WAITS[refusal.reason].told === 'lead')
@@ -685,24 +694,21 @@ export class RoundRunner {
       // looks and the round is missed, for EVERY role. Any other refusal (a login or runner away for two minutes, a pack limit, a timed-out
       // money check) is told once and tried on every look; a round that has been refused for 45 minutes is missed.
       const certain = typeof started.error !== 'string' && 'certain' in started.error && started.error.certain === true;
-      if (certain) {
-        const refused = (this.#certainRefusals.get(intent.requestId) ?? 0) + 1;
-        this.#certainRefusals.set(intent.requestId, refused);
-        if (refused >= MAX_LAUNCH_FAILURES)
-          return await this.missed(
-            step,
-            `the ${intent.role} could not be started: ${refusal}`,
-            intent.role === 'design-reviewer',
-          );
-      } else {
+      {
+        // Observed time, never a count of looks: a look is at most 30 s. A harness that is being updated is "not installed" for a moment, so a
+        // certain refusal is missed only after two minutes of it, not after three looks (45 s).
         const now = this.deps.nowMs();
-        const seen = this.#refusedSince.get(intent.requestId);
+        const clock = certain ? this.#certainSince : this.#refusedSince;
+        const seen = clock.get(intent.requestId);
         const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(30_000, Math.max(0, now - seen.at)));
-        this.#refusedSince.set(intent.requestId, { ms, at: now });
-        if (ms >= ROUND_TIMES.reviewMs)
+        clock.set(intent.requestId, { ms, at: now });
+        const limit = certain ? CERTAIN_REFUSAL_MS : ROUND_TIMES.reviewMs;
+        if (ms >= limit)
           return await this.missed(
             step,
-            `the ${intent.role} could not be started for 45 minutes: ${refusal}`,
+            certain
+              ? `the ${intent.role} could not be started: ${refusal}`
+              : `the ${intent.role} could not be started for 45 minutes: ${refusal}`,
             intent.role === 'design-reviewer',
           );
       }
@@ -726,8 +732,8 @@ export class RoundRunner {
       );
       return waits(burnt ? 'launch-burnt' : certain ? 'start-refused-certain' : 'start-refused');
     }
-    this.#certainRefusals.delete(intent.requestId);
     this.#refusedSince.delete(intent.requestId);
+    this.#certainSince.delete(intent.requestId);
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
     const deadline =
       intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
