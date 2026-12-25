@@ -344,3 +344,43 @@ describe('the ended-lead item names its one task by its own title', () => {
       expect((await raisedFor(one, titleOf)).title).toBe('Nova has ended, and its task is waiting for it');
   });
 });
+
+describe('a title cut very short still says which task, and a callsign with no room for it says the plain sentence', () => {
+  const lead = (name: string): EndedLead => ({ lead: 'lead-1', name, tasks: ['F1'], stop: '1000' });
+  const raisedFor = async (name: string, title: string) => {
+    const a = agenda();
+    await leadEndedItems({
+      asks: () => a.asks as never,
+      leadNow: async () => ({ state: 'stopped', stop: '1000' }),
+      titleOf: async () => title,
+    }).reconcile({ leads: [lead(name)] });
+    return [...a.rows.values()][0]?.raised as { title: string; why: string; context: string };
+  };
+  const LONG = 'Rework the whole sign-in page so that a guest with a pass comes straight in';
+
+  test('the least room (12 characters for the title) keeps its first words and the whole sentence after them', async () => {
+    // ' waits: <callsign> has ended' leaves 12 characters of 50 for a callsign of 20 letters.
+    const name = 'Aurora-the-long-name';
+    expect(name).toHaveLength(20);
+    const raised = await raisedFor(name, LONG);
+    expect(raised.title).toBe(`Rework the… waits: ${name} has ended`);
+    expect(raised.title.length).toBeLessThanOrEqual(50);
+    checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+    checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
+  });
+
+  test('one letter more of callsign and the title would name nothing: the plain sentence, itself a whole sentence', async () => {
+    const name = 'Aurora-the-long-names';
+    const raised = await raisedFor(name, LONG);
+    expect(raised.title).toBe(`${name} has ended, and its task is…`);
+    expect(raised.title.length).toBeLessThanOrEqual(50);
+    checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+    checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
+  });
+
+  test('a single word as long as a line is cut where it stands, and the sentence after it is whole', async () => {
+    const raised = await raisedFor('Nova', 'Reconfiguration-of-the-sign-in-page-for-visiting-guests-and-their-passes');
+    expect(raised.title.length).toBeLessThanOrEqual(50);
+    expect(raised.title).toBe('Reconfiguration-of-the-sign… waits: Nova has ended');
+  });
+});

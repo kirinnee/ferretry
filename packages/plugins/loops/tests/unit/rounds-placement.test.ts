@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { HEAD_A, facts, pr } from '../support/rounds-facts.ts';
-import { review, rig, toReviewing, type Rig } from '../support/rounds-rig.ts';
+import { CONFIG, review, rig, toReviewing, type Rig } from '../support/rounds-rig.ts';
 import { renderRound } from '../../cli/lib/round-render.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
@@ -16,8 +16,8 @@ import { gitAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { LEAD_MESSAGE_MAX, forLead, passWords, placementWords } from '../../daemon/lib/rounds/lead-words.ts';
 import type { RoundsAnswer } from '../../contract/index.ts';
 
-const SHA = 'f758908d1234567890abcdef1234567890abcdef';
-const BRANCH = 'f1-shared-seed-reader';
+const SHA = '3c9d7e5a1b2f4096a8d7c6b5e4f3a2910b8c7d6e';
+const BRANCH = 'cache-warmup-reader';
 
 const green = (head: string) => ({
   kind: 'read' as const,
@@ -186,7 +186,7 @@ describe('what git says of a commit', () => {
 
   test('a remote branch holds the commit and main does not: pushed, and main does not have it', async () => {
     const { adapter } = gitOf({
-      'for-each-ref': { exitCode: 0, stdout: 'refs/remotes/origin/f1-shared-seed-reader\n' },
+      'for-each-ref': { exitCode: 0, stdout: 'refs/remotes/origin/cache-warmup-reader\n' },
       'rev-parse refs/remotes/origin/main^{commit}': { exitCode: 0 },
       'merge-base': { exitCode: 1 },
     });
@@ -335,5 +335,35 @@ describe('"main does not have it yet" is said at the pass, and not for ever afte
     const words = placementWords({ branch: BRANCH, pushed: false, mainHas: false });
     expect(words).toContain('not pushed from here');
     expect(words).not.toContain('NOT pushed');
+  });
+});
+
+describe('the branch a run was started with is told only when it is not the main one', () => {
+  const readWith = async (started: string | undefined, linked: string | undefined) => {
+    const { branch: _given, ...unnamed } = CONFIG;
+    const r = await rig(started === undefined ? unnamed : { ...unnamed, branch: started });
+    return await readPlacement(
+      {
+        runs: r.runs,
+        board: { facts: async () => facts({ branch: linked }) },
+        git: { head: r.fakes.git.head, placed: async () => ({ pushed: true, mainHas: false }) },
+      },
+      'F12',
+      HEAD_A,
+    );
+  };
+
+  test('nobody linked a branch and the run was given "main": no branch is told (it would say "On branch main ... Main does not have it")', async () => {
+    for (const name of ['main', 'master']) {
+      const placement = await readWith(name, undefined);
+      expect(placement).toEqual({ pushed: true, mainHas: false });
+      expect(placementWords(placement)).toBe('The commit is pushed. Main does not have it yet.');
+    }
+  });
+
+  test('another branch the run was given is told; a linked branch always is', async () => {
+    expect((await readWith('work/x', undefined))?.branch).toBe('work/x');
+    expect((await readWith('main', 'cache-warmup-reader'))?.branch).toBe('cache-warmup-reader');
+    expect((await readWith(undefined, undefined))?.branch).toBeUndefined();
   });
 });

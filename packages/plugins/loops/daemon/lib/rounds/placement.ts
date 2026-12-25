@@ -32,7 +32,10 @@ export const readPlacement = async (
     if (run === undefined) return undefined;
     // The task's own link first; the branch the run was started with is the same branch when the builder linked nothing.
     const facts = await deps.board.facts(task).catch(() => undefined);
-    const branch = facts?.branch ?? run.config.branch;
+    // The run's own branch is the name it was given to read branch protection with: a ferret may well have written "main" there, and "On
+    // branch main (pushed). Main does not have it yet." contradicts itself. Only a branch that is not the main one is told.
+    const started = run.config.branch === 'main' || run.config.branch === 'master' ? undefined : run.config.branch;
+    const branch = facts?.branch ?? started;
     const read = (await deps.git.placed?.(run.lead, run.config.folder, sha).catch(() => undefined)) ?? {};
     const merged = facts?.prs.some(pr => pr.state === 'merged') === true;
     const mainHas = !atPass && merged && read.mainHas === false ? undefined : read.mainHas;
