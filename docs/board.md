@@ -1315,9 +1315,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **The owner's yes is an AGENDA on the task's topic** (Asks' E7a objects): one agenda per spec version, linked to the task
   (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
-  For a **make** task the item (and the Approve button on the task page) also says that rounds have no money limit yet and names the real
-  stops: the loops contract's round cap and missed-round limit. No deadline is named: nothing can give a task one yet. The topic's word
-  ("How should this topic run?") recommends asking every time and says the same, because "on its own" lets an agent's make task run rounds
+  For a **make** task the item (and the Approve button on the task page) also names the real
+  stops of rounds: the loops contract's round cap and missed-round limit, and says nothing about money (a loop's only limit is its login's). No deadline is named: nothing can give a task one yet. The topic's word
+  ("How should this topic run?") recommends asking every time, because "on its own" lets an agent's make task run rounds
   without his yes.
   **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
   `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
