@@ -173,7 +173,12 @@ describe('warden.yaml refused or moved by the kernel', () => {
 });
 
 describe('warden.yaml as read', () => {
-  const storeHolding = (file: unknown) => new ConfigWardenConfigStore({ file: () => file } as unknown as ConfigPort);
+  /** A port holding `file` in effect (none: no `warden.yaml` at all). */
+  const storeHolding = (file: unknown) =>
+    new ConfigWardenConfigStore({
+      file: () => file,
+      fileState: () => ({ state: file === undefined ? 'absent' : 'valid', inEffect: file !== undefined, sentences: [] }),
+    } as unknown as ConfigPort);
 
   it('should read the defaults for a missing file, and the file’s keys laid over them', async () => {
     should(await storeHolding(undefined).read()).eql(DEFAULT_WARDEN_CONFIG);
