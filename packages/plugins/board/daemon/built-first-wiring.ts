@@ -23,6 +23,7 @@ import { AsksSpecAsks } from './adapters/spec-asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import { type AlertAbout, type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
 import { KeyedSerial } from './lib/projects/serial.ts';
+import { asksSomething } from './lib/work/asks-something.ts';
 import { BuiltFirstService, parseBuiltFirstEntry, type TurnFerret } from './lib/work/built-first-service.ts';
 import { type ItemApplied, LEAVE_OPEN, REVIEW_IT } from './lib/work/no-review-service.ts';
 import { leaveNote } from './lib/work/owner-go.ts';
@@ -170,22 +171,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         .then(found => found.some(ask => ask.cardId === task.id))
         .catch(() => true);
       if (named) return true;
-      // The agenda's form (`fy agenda add --file`) names no task: an open item of THIS ferret that asks something (not a Got it) is a question too.
-      const ferret = task.assignee ?? task.owner;
-      try {
-        const page = await needs.asks.find({ in: `ferret:${ferret}`, state: ['open'], sort: '-at', limit: 50 });
-        for (const row of page.rows) {
-          // Its topics and notices are no question (every item file names a topic the ferret made).
-          if (row.raiser !== ferret || row.type === 'topic' || row.type === 'notice') continue;
-          const read = await needs.asks.readAgenda?.(row.id);
-          // An item that cannot be read is an old-form question; a to-do is a Got it underneath, but the owner has something to do.
-          if (read === undefined || (read.page?.type ?? read.agenda.rounds.at(-1)?.action.type) !== 'got-it')
-            return true;
-        }
-        return false;
-      } catch {
-        return true;
-      }
+      // The agenda's form (`fy agenda add --file`) names no task: an open item of THIS ferret that asks something is a question too.
+      return await asksSomething(needs.asks, task.assignee ?? task.owner);
     },
     cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
