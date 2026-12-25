@@ -445,14 +445,21 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     workPorts,
     service,
     // A task a helper holds under his ask could not start after the triage: its holder is told why.
-    async (task, holder, sentence) =>
-      await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false }),
+    async (task, holder, sentence) => {
+      await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false });
+    },
     async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
     async (id, caller, write) => await specs.service.turnLoop(id, caller, write),
   );
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
+  const tellOutcome = async (
+    ferret: string,
+    message: string,
+    key: string,
+    about?: AlertAbout,
+  ): Promise<'stopped' | undefined> => await messages.send(ferret, message, `board-${key}`, about);
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
-    await messages.send(ferret, message, `board-${key}`, about);
+    await tellOutcome(ferret, message, key, about);
   };
   // Work nobody else has looked at and no review can run for: the owner's one item about it.
   const unreviewed = unreviewedWiring({
@@ -625,7 +632,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       tail: tailEvents,
       roundRoles: needs.roundRoles,
       openOn: course.open,
-      tell: tellFerret,
+      tell: tellOutcome,
       warn: diagnostics.warn,
     },
     unreviewed,
