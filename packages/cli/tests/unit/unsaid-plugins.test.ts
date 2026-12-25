@@ -82,9 +82,11 @@ describe('a plugin that is off is not talked about', () => {
   });
 
   it('should answer help about it as unknown, or that it is off', async () => {
+    // A group that is gone says that it is off; only a word nothing owns is "unknown verb".
     const group = await run(false, ['round', '--help']);
-    should(group.code).equal(2);
-    should(group.err).containEql('unknown verb');
+    should(group.code).equal(69);
+    should(group.err).containEql('Loops is turned off.');
+    should((await run(false, ['roundd', '--help'])).err).containEql('unknown verb');
     for (const words of [
       ['job', 'loop', '--help'],
       ['round', 'start', '--help'],

@@ -36,14 +36,20 @@ export async function offAmong(
 }
 
 /** The table as help lists it here. It asks only a daemon that already answers: help never starts one. */
-export async function helpTable(table: VerbTable, world: CliWorld, asOwner: boolean): Promise<VerbTable> {
+export async function helpTable(
+  table: VerbTable,
+  world: CliWorld,
+  asOwner: boolean,
+  /** A list counts the owners of its verbs; one verb's own help asks only for what it speaks of, as before. */
+  owners = true,
+): Promise<VerbTable> {
   const off = await offAmong(
     table.entries,
     async () => {
       if ((await world.probe()).state !== 'up') throw new Error('no daemon answers');
       return (await world.connect({ asOwner })).inventory;
     },
-    true,
+    owners,
   );
   if (off.size === 0) return table;
   const said = (plugin: string | undefined): boolean => plugin === undefined || !off.has(plugin);

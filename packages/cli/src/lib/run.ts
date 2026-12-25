@@ -164,12 +164,25 @@ function subverbRefusal(world: CliWorld, resolved: Subverb): number {
   return EXIT.usage;
 }
 
+/**
+ * The plugin whose absence took these verbs out of a list: the one every one of them speaks of, else the owner of the first. A verb
+ * of Work that only speaks of Loops stays with Work's group while Work is on, so a whole group that is gone is gone with its owner.
+ */
+function goneWith(
+  verbs: readonly { readonly owner: string; readonly withPlugin?: string | undefined }[],
+): string | undefined {
+  const [first] = verbs;
+  if (first === undefined) return undefined;
+  return first.withPlugin !== undefined && verbs.every(verb => verb.withPlugin === first.withPlugin)
+    ? first.withPlugin
+    : first.owner;
+}
+
 /** The plugin the words in a help request name a verb of, when they do (the list left it out because that plugin is off). */
 function whatIsOffAmong(table: VerbTable, words: readonly string[]): string | undefined {
   const typed = words.filter(word => !word.startsWith('-'));
   if (typed.length === 0) return undefined;
-  const hit = table.entries.find(entry => typed.every((word, at) => entry.words[at] === word));
-  return hit === undefined ? undefined : (hit.withPlugin ?? hit.owner);
+  return goneWith(table.entries.filter(entry => typed.every((word, at) => entry.words[at] === word)));
 }
 
 function unknownVerb(world: CliWorld, resolved: Unknown): number {
@@ -285,7 +298,7 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     );
     const [first] = resolved.subverbs;
     if (shown.length === 0 && first !== undefined) {
-      io.err(`${offSentence(world, surfaces, first.withPlugin ?? first.owner)}\n`);
+      io.err(`${offSentence(world, surfaces, goneWith(resolved.subverbs) ?? first.owner)}\n`);
       return EXIT.unavailable;
     }
     return subverbRefusal(world, { ...resolved, subverbs: shown });
@@ -293,7 +306,8 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
 
   const { entry } = resolved;
   if (asksForHelp(resolved.rest)) {
-    const listed = await helpTable(table, world, leading.asOwner);
+    // One verb's own help asks for what it speaks of, not for its owner: it lists no verbs, and it never reads the inventory for a verb of no plugin.
+    const listed = await helpTable(table, world, leading.asOwner, false);
     const here = listed.entries.find(each => each.line === entry.line && each.owner === entry.owner);
     if (here === undefined) {
       io.err(`${offSentence(world, surfaces, entry.withPlugin ?? entry.owner)}\n`);
