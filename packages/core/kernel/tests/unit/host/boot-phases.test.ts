@@ -67,7 +67,7 @@ describe('boot phase timings', () => {
     const phases = createBootPhases(steppedClock([0, 100, 200, 300, 400, 500, 600, 700]), []);
     for (const label of [
       'state:/home/kirin/.ferretry/fleet/homes/b52b4b30',
-      'build:kirin@durian.cloud',
+      'build:robin@example.com',
       'beforeListen:claude-llm2',
       'carrier:https://example.invalid/tunnel?token=abc',
       'config:/home/kirin/.claude-kirin/settings.json',
@@ -78,7 +78,7 @@ describe('boot phase timings', () => {
     expect(line).toBe(
       'boot phases: state 100ms, build 100ms, beforeListen 100ms, carrier 100ms, config 100ms, other 100ms; total 600ms',
     );
-    for (const leaked of ['/home', 'kirin', 'durian', 'claude', 'llm2', 'token', 'example', '@'])
+    for (const leaked of ['/home', 'kirin', 'robin', 'claude', 'llm2', 'token', 'example', '@'])
       expect(line).not.toContain(leaked);
   });
 
