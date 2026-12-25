@@ -2,11 +2,11 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   type AskedFact,
-  claimSpentByIdle,
   decideOver,
   mayAsk,
   type OverFacts,
   presentTurnOver,
+  wardenMayClaim,
 } from '../../../../../daemon/lib/over/judge.ts';
 
 /**
@@ -89,27 +89,59 @@ describe('when a helper is asked whether its turn is over without done', () => {
 });
 
 describe('a claim of the Warden', () => {
-  it('should stay quiet while the same idle goes on, and never be followed up', () => {
-    const asked: AskedFact = { by: 'warden', atMs: 95_000 };
+  it('should hold a new question back while the same idle goes on, and never be followed up', () => {
+    const asked: AskedFact = { warden: { atMs: 95_000 } };
     should(decideOver(facts({ asked, idleSinceMs: 90_000 }))).eql({ do: 'nothing', asked: true });
     should(decideOver(facts({ asked, idleSinceMs: undefined }))).eql({ do: 'nothing', asked: true });
   });
 
   it('should be spent as soon as the present idle began after it, and the judge may then ask its own', () => {
-    const asked: AskedFact = { by: 'warden', atMs: 80_000 };
+    const asked: AskedFact = { warden: { atMs: 80_000 } };
     should(decideOver(facts({ asked, idleSinceMs: 90_000 }))).eql({ do: 'ask', asked: false });
-    should(claimSpentByIdle(asked, 90_000)).equal(true);
-    should(claimSpentByIdle(asked, 80_000)).equal(false);
-    should(claimSpentByIdle(asked, undefined)).equal(false);
+    should(decideOver(facts({ asked, idleSinceMs: 80_000 }))).eql({ do: 'nothing', asked: true });
+  });
+
+  it('should leave the judge’s question to the judge: over is said whatever the Warden claimed after it', () => {
+    const asked: AskedFact = { over: { atMs: 86_000, deliveredAtMs: 86_500 }, warden: { atMs: 89_000 } };
+    should(decideOver(facts({ asked, ends: [end(85_000), end(88_000), end(91_000)], lastHandedAtMs: 89_500 }))).eql({
+      do: 'over',
+      asked: true,
+      sinceMs: 91_000,
+    });
+  });
+
+  it('should not ask a second question for the same work after the Warden asked in between', () => {
+    // The judge asked, the helper answered, the Warden asked and was answered without done: still the judge's one question.
+    const asked: AskedFact = { over: { atMs: 86_000, deliveredAtMs: 86_500 }, warden: { atMs: 89_000 } };
+    const after = decideOver(facts({ asked, ends: [end(85_000), end(88_000), end(91_000)], lastHandedAtMs: 89_500 }));
+    should(after.do).equal('over');
+  });
+});
+
+describe('when the Warden may claim', () => {
+  const claimed: AskedFact = { over: { atMs: 86_000 } };
+
+  it('should be free when the judge has no part', () => {
+    should(wardenMayClaim({}, 90_000)).equal(true);
+    should(wardenMayClaim({ warden: { atMs: 95_000 } }, undefined)).equal(true);
+  });
+
+  it('should wait for an idle that began after the judge’s question was delivered, else refused, else claimed', () => {
+    should(wardenMayClaim({ over: { atMs: 86_000, deliveredAtMs: 86_500 } }, 90_000)).equal(true);
+    should(wardenMayClaim({ over: { atMs: 86_000, deliveredAtMs: 86_500 } }, 86_500)).equal(false);
+    should(wardenMayClaim({ over: { atMs: 86_000, refusedAtMs: 86_200 } }, 90_000)).equal(true);
+    // A question nobody saw delivered (the wait was closed while it was queued) never blocks it for the whole launch.
+    should(wardenMayClaim(claimed, 90_000)).equal(true);
+    should(wardenMayClaim(claimed, 86_000)).equal(false);
+    should(wardenMayClaim(claimed, undefined)).equal(false);
   });
 });
 
 describe('what the judge does after its own question was claimed', () => {
-  const claimed: AskedFact = { by: 'over', atMs: 86_000 };
+  const claimed: AskedFact = { over: { atMs: 86_000 } };
   /** Delivered at 86.5 s; the answering turn ended at 88 s and the registry says idle since 90 s. */
-  const delivered: AskedFact = { ...claimed, deliveredAtMs: 86_500 };
+  const delivered: AskedFact = { over: { atMs: 86_000, deliveredAtMs: 86_500 } };
   const answered = { asked: delivered, ends: [end(85_000), end(88_000)], lastHandedAtMs: 86_400 };
-
   it('should hand the question over again until its delivery is known, only while somebody waits', () => {
     should(decideOver(facts({ asked: claimed }))).eql({ do: 'resend', asked: true });
     should(decideOver(facts({ asked: claimed, leased: false }))).eql({ do: 'nothing', asked: true });
@@ -170,7 +202,7 @@ describe('what the judge does after its own question was claimed', () => {
   });
 
   it('should never ask again, nor say over, for a question Mailbox refused, until an idle began after the refusal', () => {
-    const refused: AskedFact = { ...claimed, refusedAtMs: 86_200 };
+    const refused: AskedFact = { over: { atMs: 86_000, refusedAtMs: 86_200 } };
     should(decideOver(facts({ asked: refused, idleSinceMs: 86_000 }))).eql({ do: 'nothing', asked: false });
     should(decideOver(facts({ asked: refused, ends: [end(88_000), end(89_000)], idleSinceMs: 86_100 }))).eql({
       do: 'nothing',
@@ -178,11 +210,5 @@ describe('what the judge does after its own question was claimed', () => {
     });
     // One try for each idle: the present idle began after the refusal.
     should(decideOver(facts({ asked: refused, idleSinceMs: 90_000 }))).eql({ do: 'ask', asked: false });
-  });
-
-  it('should keep a claim not yet handed over from being spent by an idle', () => {
-    should(claimSpentByIdle(claimed, 90_000)).equal(false);
-    should(claimSpentByIdle(delivered, 90_000)).equal(true);
-    should(claimSpentByIdle({ ...claimed, refusedAtMs: 86_200 }, 90_000)).equal(true);
   });
 });

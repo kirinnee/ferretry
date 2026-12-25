@@ -13,14 +13,7 @@ import {
   type PendingFacts,
 } from '../../../contract/index.ts';
 import { freshReport } from './background.ts';
-import {
-  type AskedFact,
-  claimSpentByIdle,
-  decideOver,
-  type OverFacts,
-  type OverStep,
-  type ScreenFact,
-} from './judge.ts';
+import { type AskedFact, decideOver, type OverFacts, type OverStep, type ScreenFact, wardenMayClaim } from './judge.ts';
 import { TurnLedger } from './ledger.ts';
 
 /** What the judge reads of a ferret's record. */
@@ -103,6 +96,17 @@ export class OverService {
   turnEnded(ferret: string, background?: BackgroundReport): void {
     const record = this.ports.record(ferret);
     if (record !== undefined) this.#ledger.ended(ferret, record.launchCount ?? 0, this.ports.nowMs(), background);
+    this.#forgetEnded();
+  }
+
+  /** Forgets what is held of a ferret that was stopped or is gone: swept at each turn end, so the maps hold live ferrets only. */
+  #forgetEnded(): void {
+    for (const ferret of new Set([...this.#ledger.known(), ...this.#backgrounds.keys()])) {
+      const state = this.ports.record(ferret)?.state;
+      if (state !== undefined && state !== 'stopped') continue;
+      this.#ledger.forget(ferret);
+      this.#backgrounds.delete(ferret);
+    }
   }
 
   /** The harness reported that a turn began (a prompt was submitted): the last background word is old from here. */
@@ -119,34 +123,26 @@ export class OverService {
     return await this.ports.serial(ferret, async () => await this.#look(ferret));
   }
 
-  /** Claims this turn's one question for `by`: `taken` to the first caller only, written down before it is answered. */
+  /**
+   * Claims this idle's one question for the Warden (the judge claims its own inside): `taken` unless the judge's question of
+   * this idle is still out, and `taken` again to the Warden for its own earlier claim (a question that did not go out is tried
+   * again). It writes the Warden's part only; the judge's stays as it was.
+   */
   async claimTurnQuestion(ferret: string, by: TurnQuestionAsker): Promise<TurnQuestionClaim> {
-    return await this.ports.serial(ferret, async () => (await this.#claim(ferret, by))?.claim ?? 'unknown');
+    return await this.ports.serial(ferret, async () => {
+      const record = this.ports.record(ferret);
+      if (record === undefined || by !== 'warden') return 'unknown';
+      const launch = record.launchCount ?? 0;
+      const held = await this.#stored(ferret, launch);
+      if (held !== undefined && !wardenMayClaim(factOf(held), idleSince(record))) return 'held';
+      const next: OverAsked = { ...held, launch, warden: { at: iso(this.ports.nowMs()) } };
+      return (await this.ports.writeAsked(ferret, next)) ? 'taken' : 'unknown';
+    });
   }
 
   async #stored(ferret: string, launch: number): Promise<OverAsked | undefined> {
     const stored = await this.ports.readAsked(ferret);
     return stored !== undefined && stored.launch === launch ? stored : undefined;
-  }
-
-  async #claim(
-    ferret: string,
-    by: TurnQuestionAsker,
-    decided = false,
-  ): Promise<{ readonly claim: TurnQuestionClaim; readonly at?: Instant } | undefined> {
-    const record = this.ports.record(ferret);
-    if (record === undefined) return undefined;
-    const launch = record.launchCount ?? 0;
-    // The judge decided its own ask already (its claim was spent or none); the Warden's claim is held until the ferret's
-    // present idle began after the claim before it was handed over.
-    if (!decided) {
-      const held = await this.#stored(ferret, launch);
-      // The Warden's own earlier claim is its to take again (its question may not have gone out); the judge's is held until spent.
-      const own = by === 'warden' && held?.by === 'warden';
-      if (held !== undefined && !own && !claimSpentByIdle(factOf(held), idleSince(record))) return { claim: 'held' };
-    }
-    const at = iso(this.ports.nowMs());
-    return (await this.ports.writeAsked(ferret, { by, launch, at })) ? { claim: 'taken', at } : { claim: 'unknown' };
   }
 
   async #look(ferret: string): Promise<WaitedAnswer | undefined> {
@@ -164,12 +160,16 @@ export class OverService {
       const lastWords = await this.ports.lastWords(ferret);
       return { asked: true, over: { since: iso(step.sinceMs), ...(lastWords === undefined ? {} : { lastWords }) } };
     }
-    if (step.do === 'resend' && stored !== undefined) return { asked: await this.#send(ferret, stored), over: null };
+    const part = stored?.over;
+    if (step.do === 'resend' && stored !== undefined && part !== undefined)
+      return { asked: await this.#send(ferret, { ...stored, over: part }), over: null };
     if (step.do === 'ask') {
-      const claimed = await this.#claim(ferret, 'over', true);
-      if (claimed?.claim === 'taken' && claimed.at !== undefined)
-        return { asked: await this.#send(ferret, { by: 'over', launch, at: claimed.at }, true), over: null };
-      return { asked: false, over: null };
+      // The judge decided its own ask (its part was spent or none): a new part, the Warden's part kept as it was.
+      const next = { ...stored, launch, over: { at: iso(this.ports.nowMs()) } };
+      return {
+        asked: (await this.ports.writeAsked(ferret, next)) && (await this.#send(ferret, next, true)),
+        over: null,
+      };
     }
     return { asked: step.asked, over: null };
   }
@@ -244,17 +244,22 @@ export class OverService {
    * Hands the question over. Once Mailbox says delivered, that instant is written down (the count of the answering turn starts
    * there); once it refuses, that is written down too, and the question is never put again. Whether a question is out.
    */
-  async #send(ferret: string, claim: OverAsked, firstWake = false): Promise<boolean> {
-    const key = overQuestionKey(ferret, claim.launch, claim.at);
+  async #send(
+    ferret: string,
+    record: OverAsked & { readonly over: NonNullable<OverAsked['over']> },
+    firstWake = false,
+  ): Promise<boolean> {
+    const claim = record.over;
+    const key = overQuestionKey(ferret, record.launch, claim.at);
     const outcome = await this.ports.wake(ferret, key, overQuestionText(this.ports.binary));
     if (outcome.state === 'delivered' && claim.deliveredAt === undefined) {
       // The delivery's own instant (never this look's clock). With none: only the hand-over of the FIRST wake of this key (the
       // claim) stands for it; a delivery first learned at a later look with no instant counts no end, and the wait goes on.
       const at = outcome.at === undefined ? (firstWake ? claim.at : undefined) : maxInstant(outcome.at, claim.at);
-      if (at !== undefined) await this.ports.writeAsked(ferret, { ...claim, deliveredAt: at });
+      if (at !== undefined) await this.ports.writeAsked(ferret, { ...record, over: { ...claim, deliveredAt: at } });
     }
     if (outcome.state === 'refused' && claim.refusedAt === undefined)
-      await this.ports.writeAsked(ferret, { ...claim, refusedAt: iso(this.ports.nowMs()) });
+      await this.ports.writeAsked(ferret, { ...record, over: { ...claim, refusedAt: iso(this.ports.nowMs()) } });
     return outcome.state === 'delivered' || outcome.state === 'not-yet';
   }
 }
@@ -268,8 +273,14 @@ const idleSince = (record: OverRecord): number | undefined =>
   record.state === 'idle' ? msOf(record.stateAt) : undefined;
 
 const factOf = (stored: OverAsked): AskedFact => ({
-  by: stored.by,
-  atMs: msOf(stored.at),
-  ...(stored.deliveredAt === undefined ? {} : { deliveredAtMs: msOf(stored.deliveredAt) }),
-  ...(stored.refusedAt === undefined ? {} : { refusedAtMs: msOf(stored.refusedAt) }),
+  ...(stored.over === undefined
+    ? {}
+    : {
+        over: {
+          atMs: msOf(stored.over.at),
+          ...(stored.over.deliveredAt === undefined ? {} : { deliveredAtMs: msOf(stored.over.deliveredAt) }),
+          ...(stored.over.refusedAt === undefined ? {} : { refusedAtMs: msOf(stored.over.refusedAt) }),
+        },
+      }),
+  ...(stored.warden === undefined ? {} : { warden: { atMs: msOf(stored.warden.at) } }),
 });

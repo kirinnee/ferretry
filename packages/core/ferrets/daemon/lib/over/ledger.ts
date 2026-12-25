@@ -88,6 +88,17 @@ export class TurnLedger {
     };
   }
 
+  /** Every ferret something is held of. */
+  known(): readonly string[] {
+    return [...new Set([...this.#rows.keys(), ...this.#leases.keys()])];
+  }
+
+  /** Forgets all of one ferret: it was stopped or is gone. */
+  forget(ferret: string): void {
+    this.#rows.delete(ferret);
+    this.#leases.delete(ferret);
+  }
+
   /** Somebody waits for `ferret` until `nowMs + forMs`; a shorter ask never shortens a longer lease. */
   lease(ferret: string, nowMs: number, forMs: number): void {
     this.#leases.set(ferret, Math.max(this.#leases.get(ferret) ?? 0, nowMs + forMs));

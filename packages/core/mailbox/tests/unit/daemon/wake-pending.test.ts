@@ -3,6 +3,7 @@ import should from 'should';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { MailboxParts } from '../../../daemon/mailbox-api.ts';
 import { pendingFor, stillToType } from '../../../daemon/lib/wake-pending.ts';
+import { passiveReceipt } from '../../../daemon/lib/passive-lead.ts';
 import { wakeDelivery } from '../../../daemon/lib/wake.ts';
 
 /** Whether anything is still to be typed to a ferret: the answer the over-without-done judge asks Mailbox for. */
@@ -65,7 +66,7 @@ describe('is anything still to be typed to this ferret', () => {
     });
   });
 
-  it('should leave Ferretry’s own messages (the Warden, the monitor) out of the new work, and count one whose sender is not named', async () => {
+  it('should leave the Warden’s messages out of the new work, count a monitor’s wake as work, and count one whose sender is not named', async () => {
     const sends = [
       row({ sendId: 'lead', attemptAt: '2026-12-24T23:00:01.000Z', by: { kind: 'ferret', name: 'lead' } }),
       row({ sendId: 'warden', attemptAt: '2026-12-24T23:00:05.000Z', by: { kind: 'ferretry', feature: 'Warden' } }),
@@ -75,8 +76,20 @@ describe('is anything still to be typed to this ferret', () => {
     should(await pendingFor(parts([], sends), FERRET)).eql({
       pending: 'none',
       lastHandedAt: '2026-12-24T23:00:08.000Z',
-      lastWorkAt: '2026-12-24T23:00:01.000Z',
+      lastWorkAt: '2026-12-24T23:00:08.000Z',
     });
+    // Only the Warden's and the judge's own are no work: leave the monitor's and its wake out and the lead's stands alone.
+    should(
+      (
+        await pendingFor(
+          parts(
+            [],
+            sends.filter(send => send.sendId === 'lead' || send.sendId === 'warden'),
+          ),
+          FERRET,
+        )
+      ).lastWorkAt,
+    ).equal('2026-12-24T23:00:01.000Z');
     // The agenda is Ferretry too, but it is not named as one that is no work: it counts.
     should(
       (
@@ -98,6 +111,16 @@ describe('is anything still to be typed to this ferret', () => {
       (await pendingFor(parts([], [row({ attemptAt: undefined, fateAt: undefined })]), FERRET)).lastHandedAt,
     ).equal('2026-12-24T22:59:00.000Z');
     should((await pendingFor(parts([], [row({ attemptAt: 'not a time' })]), FERRET)).lastHandedAt).equal(undefined);
+  });
+
+  it('should count a passive notice as typed never: it is stored as delivered and no turn began for it', async () => {
+    const notice = passiveReceipt('notice-1', 'a helper ended', '2026-12-24T23:00:30.000Z');
+    should(await pendingFor(parts([], [row(), notice]), FERRET)).eql({
+      pending: 'none',
+      lastHandedAt: '2026-12-24T23:00:02.000Z',
+      lastWorkAt: '2026-12-24T23:00:02.000Z',
+    });
+    should(await pendingFor(parts([], [notice]), FERRET)).eql({ pending: 'none' });
   });
 
   it('should be what the wake delivery offers beside `wake`', async () => {

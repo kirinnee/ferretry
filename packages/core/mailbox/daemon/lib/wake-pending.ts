@@ -17,21 +17,30 @@ interface Row {
   readonly held?: boolean | undefined;
   readonly typedNotSent?: boolean | undefined;
   readonly acceptedAt: string;
+  /** A passive notice: written as delivered and never typed, so no turn began for it. */
+  readonly passive?: boolean | undefined;
   readonly attemptAt?: string | undefined;
   readonly fateAt?: string | undefined;
   readonly by?: { readonly kind: string; readonly feature?: string | undefined } | undefined;
 }
 
-/** The question the over-without-done judge itself put (`over:`), and the monitor's wakes (`wake:`): Ferretry speaking for itself. */
-const isOwnWake = (row: Row): boolean => row.sendId.startsWith('over:') || row.sendId.startsWith('wake:');
+/** The question the over-without-done judge itself put: not handed over by anybody else, and not new work. */
+const isOwnQuestion = (row: Row): boolean => row.sendId.startsWith('over:');
 
-/** From Ferretry itself, and no new work for the ferret: the Warden's question, the monitor's wake. A sender not named is work. */
+/**
+ * No new work for the ferret: the judge's own question and the Warden's. A monitor's wake IS work (it comes after a
+ * `fy signal waiting`, a right answer to the question: the next turn that ends without done is asked once more). A sender not
+ * named is work.
+ */
 const fromFerretry = (row: Row): boolean =>
-  isOwnWake(row) || (row.by?.kind === 'ferretry' && (row.by.feature === 'Warden' || row.by.feature === 'Monitor'));
+  isOwnQuestion(row) || (row.by?.kind === 'ferretry' && row.by.feature === 'Warden');
 
-/** A row that was typed into the pane, as far as its fate says (a proof may be missing or late, so an unproven one counts too). */
+/**
+ * A row that was typed into the pane, as far as its fate says (a proof may be missing or late, so an unproven one counts too).
+ * A passive notice is written as delivered and is never typed: no turn began for it, so it counts for nothing here.
+ */
 const wasTyped = (row: Row): boolean =>
-  row.fate === 'delivered' || row.fate === 'unaccounted' || row.fate === 'timed_out';
+  row.passive !== true && (row.fate === 'delivered' || row.fate === 'unaccounted' || row.fate === 'timed_out');
 
 /** When it was TYPED: the attempt, never the later proof (a short turn can be over before the proof). */
 const typedAt = (row: Row): number => Date.parse(row.attemptAt ?? row.fateAt ?? row.acceptedAt);
@@ -46,7 +55,7 @@ const newest = (instants: readonly number[]): Instant | undefined => {
  * `ferrets.wake`'s value): `pending` is `some` when its queue holds a message or any send is still to be typed, `none` when
  * both were read and say no, `unknown` when either could not be read (and then no instant is named). The two instants are
  * those of the newest message typed into it: any but the judge's own question (`lastHandedAt`), and of those only the ones
- * that are not Ferretry speaking for itself (`lastWorkAt`). Only `none` lets the over-without-done judge ask a helper anything.
+ * that are not the Warden's (`lastWorkAt`); a passive notice was never typed and counts for neither. Only `none` lets the over-without-done judge ask a helper anything.
  */
 export async function pendingFor(parts: () => MailboxParts, ferret: FerretId): Promise<PendingFacts> {
   try {
@@ -54,7 +63,7 @@ export async function pendingFor(parts: () => MailboxParts, ferret: FerretId): P
     const id = parseSessionId(ferret);
     const [queued, sends] = await Promise.all([queue.list(id), ledger.list(id)]);
     const typed = sends.filter(wasTyped);
-    const lastHandedAt = newest(typed.filter(row => !row.sendId.startsWith('over:')).map(typedAt));
+    const lastHandedAt = newest(typed.filter(row => !isOwnQuestion(row)).map(typedAt));
     const lastWorkAt = newest(typed.filter(row => !fromFerretry(row)).map(typedAt));
     return {
       pending: queued.length > 0 || sends.some(stillToType) ? 'some' : 'none',

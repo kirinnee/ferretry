@@ -183,7 +183,7 @@ describe('asking a helper whether its turn is over', () => {
     w.wake = 'not-yet';
     w.service.turnEnded('h', 'none');
     await w.service.waited('h', 20);
-    should(w.stored?.deliveredAt).equal(undefined);
+    should(w.stored?.over?.deliveredAt).equal(undefined);
     // The end that was on its way arrives; then the delivery is seen.
     w.advance(100);
     w.service.turnEnded('h', 'none');
@@ -191,7 +191,7 @@ describe('asking a helper whether its turn is over', () => {
     w.advance(100);
     w.wakeAt = new Date(w.nowMs).toISOString() as Instant;
     await w.service.waited('h', 20);
-    should(w.stored?.deliveredAt).not.equal(undefined);
+    should(w.stored?.over?.deliveredAt).not.equal(undefined);
     w.idleFor(10_000);
     should(await w.service.waited('h', 20)).eql({ asked: true, over: null });
     // The question was handed over again under the very same key: one message.
@@ -326,7 +326,7 @@ describe('what keeps the question from being asked', () => {
     w.wake = 'refused';
     w.service.turnEnded('h', 'none');
     should(await w.service.waited('h', 20)).eql({ asked: false, over: null });
-    should(w.stored?.refusedAt).not.equal(undefined);
+    should(w.stored?.over?.refusedAt).not.equal(undefined);
     // The same idle goes on: polls never put it again.
     for (const seconds of [5, 10, 15]) should(await poll(w, t0, seconds)).eql({ asked: false, over: null });
     should(w.sent).have.length(1);
@@ -661,15 +661,85 @@ describe('the one question of a piece of work, claimed by the judge or the Warde
     should(await w.service.claimTurnQuestion('h', 'warden')).equal('taken');
   });
 
-  it('should hold a judge’s question that was not delivered yet, whatever idle it is', async () => {
+  it('should hold a judge’s question whose delivery nobody saw only in its own idle, never for the whole launch', async () => {
     const w = world();
     const t0 = w.nowMs;
     registry(w, t0, 'idle', -30);
     w.wake = 'not-yet';
     w.service.turnEnded('h', 'none');
     await poll(w, t0, 0);
-    registry(w, t0, 'idle', 4);
+    // The wait was closed while the question was still queued: neither a delivery nor a refusal was ever written.
+    should(w.stored?.over?.deliveredAt).equal(undefined);
+    should(w.stored?.over?.refusedAt).equal(undefined);
+    registry(w, t0, 'working', 1);
     should(await w.service.claimTurnQuestion('h', 'warden')).equal('held');
+    registry(w, t0, 'idle', 4);
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('taken');
+  });
+
+  it('should write the Warden’s part only: the judge’s question is kept, so the same work is asked once', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    await poll(w, t0, 0);
+    const judges = w.stored?.over;
+    should(judges).not.equal(undefined);
+    registry(w, t0, 'working', 1);
+    registry(w, t0, 'idle', 4);
+    goto(w, t0, 5);
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('taken');
+    should(w.stored?.over).eql(judges);
+    should(w.stored?.warden).not.equal(undefined);
+    // The Warden asked "Are you done?" and the helper ended that turn without done: the judge's one question stands, over again.
+    goto(w, t0, 8);
+    w.service.turnBegan('h');
+    registry(w, t0, 'working', 8);
+    goto(w, t0, 20);
+    w.service.turnEnded('h', 'none');
+    registry(w, t0, 'idle', 22);
+    should(await poll(w, t0, 30)).eql({
+      asked: true,
+      over: { since: at(t0, 20), lastWords: 'All done, tests green.' },
+    });
+    should(w.sent).have.length(1);
+  });
+
+  it('should hold a new judge question back in the Warden’s idle, and ask in the next', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('taken');
+    w.service.turnEnded('h', 'none');
+    // The Warden's idle is still the present one: a new question is held back.
+    should(await poll(w, t0, 0)).eql({ asked: true, over: null });
+    should(w.sent).have.length(0);
+    registry(w, t0, 'working', 1);
+    registry(w, t0, 'idle', 4);
+    goto(w, t0, 5);
+    w.service.turnEnded('h', 'none');
+    should(await poll(w, t0, 10)).eql({ asked: true, over: null });
+    should(w.sent).have.length(1);
+    should(w.stored?.warden).not.equal(undefined);
+  });
+
+  it('should keep nothing of a ferret that was stopped or is gone, swept at the next turn end', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    // Stopped: its end is forgotten at the next report, so a ferret started again is judged from nothing.
+    w.record = { ...w.record, state: 'stopped' };
+    w.service.turnEnded('h', 'none');
+    registry(w, t0, 'idle', -20);
+    should(await poll(w, t0, 0)).eql({ asked: false, over: null });
+    // Gone from the registry: the same.
+    w.service.turnEnded('h', 'none');
+    w.known = false;
+    w.service.turnEnded('h', 'none');
+    w.known = true;
+    should(await poll(w, t0, 1)).eql({ asked: false, over: null });
+    should(w.sent).have.length(0);
   });
 
   it('should not claim for a ferret it does not know, or when the claim cannot be written', async () => {
@@ -684,8 +754,10 @@ describe('the one question of a piece of work, claimed by the judge or the Warde
     const w = world({ launchCount: undefined });
     w.service.turnEnded('h', 'none');
     w.service.turnBegan('h');
-    should(await w.service.claimTurnQuestion('h', 'over')).equal('taken');
+    should(await w.service.claimTurnQuestion('h', 'warden')).equal('taken');
     should(w.stored?.launch).equal(0);
+    // Only the Warden claims for itself; the judge claims its own inside.
+    should(await w.service.claimTurnQuestion('h', 'over')).equal('unknown');
   });
 
   it('should ignore a turn report for a ferret it does not know', () => {
@@ -735,7 +807,7 @@ describe('the turn of a helper as it really goes', () => {
     registry(w, t0, 'idle', 5);
     // The poll that first sees "delivered" comes after the end: the stored instant is the delivery's, not this poll's.
     should(await poll(w, t0, 5)).eql({ asked: true, over: null });
-    should(w.stored?.deliveredAt).equal(at(t0, 0.4));
+    should(w.stored?.over?.deliveredAt).equal(at(t0, 0.4));
     should((await poll(w, t0, 10))?.over).eql({ since: at(t0, 3.4), lastWords: 'All done, tests green.' });
   });
 
@@ -755,14 +827,14 @@ describe('the turn of a helper as it really goes', () => {
     w.service.turnEnded('h', 'none');
     registry(w, t0, 'idle', 4);
     for (const seconds of [5, 10, 20]) should((await poll(w, t0, seconds))?.over).equal(null);
-    should(w.stored?.deliveredAt).equal(undefined);
+    should(w.stored?.over?.deliveredAt).equal(undefined);
     // Delivered at the first hand-over with no instant: the hand-over stands for it.
     const q = world();
     const u0 = q.nowMs;
     registry(q, u0, 'idle', -30);
     q.service.turnEnded('h', 'none');
     await poll(q, u0, 0);
-    should(q.stored?.deliveredAt).equal(q.stored?.at);
+    should(q.stored?.over?.deliveredAt).equal(q.stored?.over?.at);
   });
 
   it('should do both for a helper that sends no background word and no begin report (Codex)', async () => {

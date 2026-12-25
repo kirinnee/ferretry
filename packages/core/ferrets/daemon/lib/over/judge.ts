@@ -1,4 +1,4 @@
-import { OVER_SETTLE_MS, type TurnQuestionAsker } from '../../../contract/index.ts';
+import { OVER_SETTLE_MS } from '../../../contract/index.ts';
 
 /**
  * THE ONE JUDGE OF "A HELPER'S TURN IS OVER AND IT NEVER SAID DONE". Pure: every fact arrives as an argument, read fresh by
@@ -15,10 +15,14 @@ import { OVER_SETTLE_MS, type TurnQuestionAsker } from '../../../contract/index.
  *   shows no `working` since. A turn somebody interrupted sends no report, a daemon that restarted has seen none, and a message
  *   typed since means a new turn is on its way: none of those is asked or over.
  * - ONE QUESTION FOR EACH PIECE OF NEW WORK, never a count of turn ends. A claim (the stored record) is spent when it was the
- *   judge's own and a message that is work (not Ferretry's own: the Warden, the monitor) was typed after it; when it was
+ *   judge's own and a message that is work (not the Warden's) was typed after it (a monitor's wake is work: it comes after a
+ *   `fy signal waiting`, which is a right answer); when it was
  *   refused and the ferret's present idle began after the refusal; or when the answer's end said the harness had something in
- *   the background and a later end came (it was waiting, and that is over now). A claim of the OTHER asker is spent as soon as
- *   the present idle BEGAN after it was handed over: no report is needed, and it survives a restart.
+ *   the background and a later end came (it was waiting, and that is over now). The record has TWO PARTS, one for each asker,
+ *   and each writes only its own: the judge's part alone decides asked and over; the Warden's part only holds a NEW question
+ *   back while the Warden's own idle has not ended (the present idle began after its claim). The Warden may claim again as soon
+ *   as the present idle began after the judge's part was handed over (its delivery, else its refusal, else its claim: a
+ *   question whose delivery nobody saw must not block it for a whole launch); no report is needed, and it survives a restart.
  * - OVER = the claim of the judge's own is delivered, its LAST turn end is later than its hand-over, the present turn is over
  *   and every fact above holds again. However many ends came: a Stop hook that blocks once changes nothing. No report = never
  *   over: the wait goes on. A message typed after that end takes the word away.
@@ -37,14 +41,20 @@ export interface TurnEnd {
   readonly some: boolean;
 }
 
-/** What was claimed for a ferret, as the stored record says (`over-asked.json`), in milliseconds. */
-export interface AskedFact {
-  readonly by: TurnQuestionAsker;
+/** The judge's own part of what was claimed (`over-asked.json`), in milliseconds. */
+interface OverPartFact {
   readonly atMs: number;
-  /** The judge's own question only: when Mailbox's receipt said it was typed. */
+  /** When Mailbox's receipt said the question was typed. */
   readonly deliveredAtMs?: number;
-  /** The judge's own question only: when Mailbox refused it, so it was never put. */
+  /** When Mailbox refused it, so it was never put. */
   readonly refusedAtMs?: number;
+}
+
+/** What was claimed for a ferret, as the stored record says, in milliseconds: one part for each asker, each writing only its own. */
+export interface AskedFact {
+  readonly over?: OverPartFact;
+  /** The Warden's claim: when it was made. */
+  readonly warden?: { readonly atMs: number };
 }
 
 export interface OverFacts {
@@ -85,23 +95,25 @@ export type OverStep =
   | { readonly do: 'resend'; readonly asked: true }
   | { readonly do: 'over'; readonly asked: true; readonly sinceMs: number };
 
-/** When a claim was handed over: the judge's own at its delivery (or refusal), the Warden's at its claim. */
-const handedAtMs = (asked: AskedFact): number | undefined =>
-  asked.by === 'warden' ? asked.atMs : (asked.deliveredAtMs ?? asked.refusedAtMs);
+/**
+ * Whether the ferret's present idle began after `handedAtMs`: that claim has had its turn. It needs no report of a turn's end,
+ * only the registry's own `stateAt`, which a restart keeps. Nothing handed over is never spent this way.
+ */
+const idleBeganAfter = (handedAtMs: number | undefined, idleSinceMs: number | undefined): boolean =>
+  handedAtMs !== undefined && idleSinceMs !== undefined && idleSinceMs > handedAtMs;
 
 /**
- * Whether the ferret's present idle began after a claim was handed over: that claim has had its turn. It needs no report of a
- * turn's end, only the registry's own `stateAt`, which a restart keeps. A claim not yet handed over is never spent this way.
+ * Whether the Warden may claim this idle's one question: the judge has no part, or the present idle began after the judge's part
+ * was handed over (delivered, else refused, else claimed: a question whose delivery nobody saw never blocks it for good).
  */
-export const claimSpentByIdle = (asked: AskedFact, idleSinceMs: number | undefined): boolean => {
-  const handed = handedAtMs(asked);
-  return handed !== undefined && idleSinceMs !== undefined && idleSinceMs > handed;
-};
+export const wardenMayClaim = (asked: AskedFact, idleSinceMs: number | undefined): boolean =>
+  asked.over === undefined ||
+  idleBeganAfter(asked.over.deliveredAtMs ?? asked.over.refusedAtMs ?? asked.over.atMs, idleSinceMs);
 
-/** The judge's own claim is spent: new work came, it was refused and an idle began since, or the answer was "something runs". */
-const ownClaimSpent = (facts: OverFacts, asked: AskedFact): boolean => {
+/** The judge's own part is spent: new work came, it was refused and an idle began since, or the answer was "something runs". */
+const ownClaimSpent = (facts: OverFacts, asked: OverPartFact): boolean => {
   if (facts.lastWorkAtMs !== undefined && facts.lastWorkAtMs > asked.atMs) return true;
-  if (asked.refusedAtMs !== undefined) return claimSpentByIdle(asked, facts.idleSinceMs);
+  if (asked.refusedAtMs !== undefined) return idleBeganAfter(asked.refusedAtMs, facts.idleSinceMs);
   const delivered = asked.deliveredAtMs;
   if (delivered === undefined) return false;
   const [answer, later] = facts.ends.filter(end => end.atMs > delivered);
@@ -134,14 +146,13 @@ export const presentTurnOver = (facts: OverFacts): boolean => {
 };
 
 export function decideOver(facts: OverFacts): OverStep {
-  const { asked } = facts;
-  const spent =
-    asked === undefined ||
-    (asked.by === 'over' ? ownClaimSpent(facts, asked) : claimSpentByIdle(asked, facts.idleSinceMs));
-  if (spent)
+  const { over, warden } = facts.asked ?? {};
+  if (over === undefined || ownClaimSpent(facts, over)) {
+    // The Warden's question of this idle holds a NEW one back; it is not ours to follow up: nothing is asked, nothing is over.
+    if (warden !== undefined && !idleBeganAfter(warden.atMs, facts.idleSinceMs)) return { do: 'nothing', asked: true };
     return mayAsk(facts) && presentTurnOver(facts) ? { do: 'ask', asked: false } : { do: 'nothing', asked: false };
-  // Somebody has this piece of work's question. The Warden's is not ours to follow up: nothing is asked, nothing is over.
-  if (asked.by !== 'over') return { do: 'nothing', asked: true };
+  }
+  const asked = over;
   // Mailbox refused it: it was never put, so there is nothing to answer, nothing to resend and nothing over.
   if (asked.refusedAtMs !== undefined) return { do: 'nothing', asked: false };
   if (asked.deliveredAtMs === undefined)

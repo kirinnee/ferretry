@@ -119,7 +119,8 @@ describe('the Stop report and the work inside Claude', () => {
     const command = claudeTurnDoneCommand();
     should(command).not.containEql(TOKEN);
     should(command).containEql('curl --disable -K -');
-    should(command).not.match(/curl[^|]*Authorization/u);
+    // The header is written into curl's own config on stdin (a printf inside the hook), never put on curl's command line.
+    should(command).not.match(/\bcurl\s[^\n|]*(?:\s-H\b|--header\b)/u);
     should(command).not.match(/\bjq\b|\bfy\b/u);
   });
 });

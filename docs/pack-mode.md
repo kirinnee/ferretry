@@ -492,16 +492,26 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   stamp, which lags the real begin by up to 2 s and counts as a later turn only when it is stamped more than 3 s after the end),
   and the registry says idle. A turn a person interrupted sends no report and is not over by itself, and neither is a helper
   after a daemon restart or in a launch without hooks.
-  **One question for each piece of new work.** The stored claim (`over-asked.json`) is spent when a message that is work (not
-  Ferretry's own: the Warden's question and the monitor's wake are not) was typed after it; when Mailbox refused it and the
+  **One question for each piece of new work.** The stored record (`over-asked.json`) has two parts, one for each asker, and each
+  writes only its own, so the Warden's claim never wipes the judge's question and the same work is never asked twice. The
+  judge's own part is spent when a message that is work (not the Warden's question; a monitor's wake IS work, it comes after
+  a `fy signal waiting`, which is a right answer, and the turn that follows is asked once more if it ends without done; a
+  passive notice was never typed and counts for nothing) was typed after it; when Mailbox refused it and the
   ferret's present idle began after the refusal (one try for each idle, never a storm); or when the answer's end said
   something ran in the background and a later end came. Nothing else spends it: no count of turn ends, so a Stop hook that
   blocks once changes nothing, and the answer to a question never leads to a second one. A stopped ferret is never asked and
   never started by it. The Warden's claim and this one are never both for the same idle: each claims first
   (`FerretsApi.claimTurnQuestion`, written down before it is answered), the one that comes second stays quiet (the Warden's own earlier
   claim is always its to take again, so a question that did not go out is tried at the next tick, and a done check told "not
-  yours this idle" writes nothing and looks again), and a claim of the other asker is spent as soon as the ferret's present idle BEGAN (the registry's `stateAt`, which survives a restart) after
-  that question was handed over.
+  yours this idle" writes nothing and looks again). The Warden may claim as soon as the ferret's present idle BEGAN (the registry's
+  `stateAt`, which survives a restart) after the judge's question was delivered, else refused, else claimed (a question whose
+  delivery nobody saw never blocks it for the whole launch); its part holds a new judge question back until an idle began after it.
+  What is kept in memory of a ferret (its turn ends, its background word) is dropped at the next turn end once it is stopped or gone.
+  **A Claude helper started before this change** still has the old `Stop` command in its launch settings: it sends no background
+  word, so nothing is ever asked of it (an unknown is never asked) until it is started again (Restart CLI). Every running Claude
+  ferret then differs from a new launch in the `fixed-layer` digest of its record, and the app shows **nothing** for that:
+  the fixed layer is Ferretry's own and never marks a ferret (`outdatedReasons` in `launch-basis.ts`), so there is
+  no "Restart needed" mark for it.
   **Over.** The turn that answers it ending without `signal done` is **over**: the LAST turn end after Mailbox's receipt said
   _delivered_ (an end between the claim and the delivery is the old turn's late report and counts for nothing), with every fact
   above true again. The wait then ends with **exit 4**: `<name>’s turn ended without done. Its last words: …` and the two
