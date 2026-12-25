@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { WardenApi } from '../port.ts';
-import type { NeedsOwnerWhy, Stop, StopRead, WardenOpenStopsApi } from '../stops.ts';
+import { StopSchema, type NeedsOwnerWhy, type Stop, type StopRead, type WardenOpenStopsApi } from '../stops.ts';
 import { DEFAULT_WARDEN_CONFIG, effectiveWardenConfig, type WardenBlessingView, type WardenFile } from '../wire.ts';
 
 const AT = '2026-11-07T09:00:00.000Z' as Instant;
@@ -74,7 +74,8 @@ export function fakeOpenStops(): WardenOpenStopsApi & {
     get reported() {
       return [...stops.values()].map(entry => entry.stop);
     },
-    report: async stop => {
+    report: async input => {
+      const stop = StopSchema.parse(input);
       const kept = stops.get(stop.key);
       if (kept !== undefined) return { id: kept.read.id };
       const id = stops.size + 1;
@@ -113,7 +114,7 @@ export function fakeOpenStops(): WardenOpenStopsApi & {
     needOwner: (key, why, at = AT) => {
       const kept = stops.get(key);
       if (kept === undefined) return;
-      kept.read = { ...kept.read, state: 'acked', outcome: 'needs-owner', needsOwner: why, at: at as Instant };
+      kept.read = { ...kept.read, state: 'needs-owner', outcome: 'needs-owner', needsOwner: why, at: at as Instant };
     },
   };
 }
