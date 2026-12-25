@@ -1,0 +1,85 @@
+import { Places } from '@ferretry/core-asks/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { BoardPort } from '@ferretry/plugin-board/contract';
+import { MARKS } from './contract/state.ts';
+
+const GUARD = {
+  none: 'the names, sentences and folders of a project’s own contexts file, which is refused when it looks as if it holds a secret',
+} as const;
+
+/**
+ * ddd (domain-driven design): a project's contexts, its parts with a meaning and a border of their own. A ferret names the one a task stands
+ * in; the tag, the page, the plan, the ferret's start and its reviewer's brief then say it, through the general places (`places`), so Board,
+ * Agenda and Topics know nothing of it. STARTS OFF: until the owner turns it on nothing is read and nobody is told a word (docs/ddd.md).
+ */
+export default definePlugin({
+  id: 'ddd',
+  title: 'DDD',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  startsOff: true,
+  kinds: ['command'],
+
+  // Who raised an item and what it is about; who leads whom.
+  needs: { asks: AsksPortV2, ferrets: FerretsPort },
+  // Who holds a task; with Board off there is none.
+  uses: { board: BoardPort },
+
+  actions: {
+    routes: [
+      route('GET /v1/ddd/contexts', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read' },
+        guard: GUARD,
+      }),
+      route('GET /v1/ddd/marks/:id', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read' },
+        guard: GUARD,
+      }),
+      route('PUT /v1/ddd/marks/:id', {
+        minimum: 'operator',
+        caller: 'any',
+        naturallyIdempotent: 'a thing is set to the contexts named, or to none: a repeat writes the same',
+        noStore: true,
+        audit: { skip: 'a word on a task, an item or a topic, which the plan shows to the owner' },
+        guard: GUARD,
+      }),
+    ],
+    cli: [
+      verb('ddd', {
+        summary: 'the contexts of the project you work in, or with a task, an item or a topic: the one it stands in',
+        args: [{ name: '[thing]', help: 'a task (F12), an item or a topic (A7)' }],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
+      verb('ddd set', {
+        summary: 'say which context a task, an item or a topic stands in, before its plan',
+        args: [
+          { name: 'thing', help: 'a task (F12), an item or a topic (A7)' },
+          { name: 'contexts...', help: 'one context, or two' },
+        ],
+        options: [
+          {
+            flag: '--cross <context=why...>',
+            help: 'a step into another context, and why: a new decision in the plan',
+          },
+        ],
+      }),
+      verb('ddd remove', {
+        summary: 'take the context off a task, an item or a topic',
+        args: [{ name: 'thing', help: 'a task (F12), an item or a topic (A7)' }],
+      }),
+    ],
+  },
+
+  data: { state: [MARKS] },
+  hooks: { takes: [{ hook: Places }] },
+  permissions: { roots: ['work'] },
+});
