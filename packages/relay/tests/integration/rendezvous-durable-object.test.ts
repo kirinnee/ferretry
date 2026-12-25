@@ -10,6 +10,7 @@ import {
   type RelayRuntime,
   RendezvousDurableObject,
   relayFetch,
+  WINDOW_SETTLE_MS,
   workersRuntime,
 } from '../../src/adapters/index.ts';
 import {
@@ -17,6 +18,7 @@ import {
   CONNECTION_RATE_LIMIT,
   CONNECTION_RATE_WINDOW_SECONDS,
   type ControlMessage,
+  CREDIT_WINDOW_FRAMES,
   claimContextForChallenge,
   DEFAULT_HOSTED_RELAY_LIMITS,
   decodeControlMessage,
@@ -223,10 +225,9 @@ describe('rendezvous durable object', () => {
     should(clientSocket.drain()).deepEqual([back]);
   });
 
-  it('should not hold a relayed frame behind a confirmed write, and still confirm what admits a session', async () => {
-    // On Cloudflare a message sent after an ordinary write waits until that write is durable. Every
-    // relayed frame moves a credit window, so every keystroke used to wait for one. A frame's write is
-    // made `allowUnconfirmed`; a claim and a session open are not.
+  it('should confirm the first write of a run and what admits a session, and hold no later frame behind a write', async () => {
+    // On Cloudflare a message sent after an ordinary write waits until that write is durable. The first frame
+    // of a run must wait: an object that ended before its mark was durable would leave old windows to trust.
     const harness = makeObject();
     const { identity, daemonSocket } = await claimRendezvous(harness);
     const claimWrites = [...harness.objectState.storage.writes];
@@ -248,12 +249,442 @@ describe('rendezvous durable object', () => {
     should(claimWrites.some(write => !write.unconfirmed)).be.true();
     should(openWrites.length).be.above(0);
     should(openWrites.every(write => !write.unconfirmed)).be.true();
-    should(harness.objectState.storage.writes).deepEqual([
-      { key: 'rendezvous', unconfirmed: true },
-      { key: 'rendezvous', unconfirmed: true },
-    ]);
+    should(harness.objectState.storage.writes).deepEqual([{ key: 'rendezvous', unconfirmed: false }]);
     should(daemonSocket.drain()).have.length(1);
     should(clientSocket.drain()).have.length(1);
+  });
+
+  describe('a run of relayed frames', () => {
+    const data = (sessionId: SessionId, sequence: number): RelayFrame => ({
+      kind: FRAME_KINDS.data,
+      sessionId,
+      sequence,
+      payload: new Uint8Array([sequence % 256]),
+    });
+    const stored = (harness: ReturnType<typeof makeObject>) =>
+      harness.objectState.storage.values.get('rendezvous') as RendezvousState & { readonly windowsHeld?: true };
+
+    /** A daemon and one client, with nothing sent yet and no write counted. */
+    async function chat() {
+      const harness = makeObject();
+      const { identity, daemonSocket } = await claimRendezvous(harness);
+      const { clientSocket, sessionId } = await joinClient(harness, identity.daemonId);
+      daemonSocket.drain();
+      harness.objectState.storage.writes.length = 0;
+      const send = async (from: number, to: number) => {
+        for (let sequence = from; sequence <= to; sequence += 1)
+          await harness.object.webSocketMessage(clientSocket, bytesOf(data(sessionId, sequence)));
+      };
+      return { harness, identity, daemonSocket, clientSocket, sessionId, send };
+    }
+
+    /** Let `ms` pass, and fire the object's one alarm whenever it falls due. */
+    async function pass(harness: ReturnType<typeof makeObject>, ms: number) {
+      const end = harness.runtime.clock + ms;
+      const { alarms } = harness.objectState.storage;
+      for (let fired = -1; alarms.length !== fired; ) {
+        const due = alarms.at(-1);
+        if (due === undefined || due > end) break;
+        fired = alarms.length;
+        harness.runtime.clock = Math.max(harness.runtime.clock, due);
+        await harness.object.alarm();
+      }
+      harness.runtime.clock = end;
+    }
+
+    /** The object's memory is gone, by a sleep or a reset; its storage and its sockets are not. */
+    function reborn(harness: ReturnType<typeof makeObject>) {
+      return new RendezvousDurableObject(harness.objectState, environment, harness.runtime);
+    }
+
+    it('should write twice, however many frames it has', async () => {
+      const { harness, daemonSocket, send } = await chat();
+      await send(1, CREDIT_WINDOW_FRAMES);
+      should(harness.objectState.storage.writes).have.length(1);
+      await pass(harness, WINDOW_SETTLE_MS);
+
+      should(harness.objectState.storage.writes).have.length(2);
+      should(daemonSocket.drain()).have.length(CREDIT_WINDOW_FRAMES);
+      should(stored(harness).sessions[0]?.fromClient.sent).equal(CREDIT_WINDOW_FRAMES);
+      should(stored(harness).windowsHeld).be.undefined();
+    });
+
+    it('should write a single frame after a pause at once', async () => {
+      const { harness, send } = await chat();
+      await send(1, 1);
+      should(harness.objectState.storage.writes).have.length(1);
+      should(stored(harness).sessions[0]?.fromClient.sent).equal(1);
+      await pass(harness, 20_000);
+      harness.objectState.storage.writes.length = 0;
+
+      await send(2, 2);
+      should(harness.objectState.storage.writes).have.length(1);
+      should(stored(harness).sessions[0]?.fromClient.sent).equal(2);
+    });
+
+    it('should keep one alarm pending while frames flow, never more than the settling time after the last one', async () => {
+      const { harness, send } = await chat();
+      const { alarms, writes } = harness.objectState.storage;
+      const before = alarms.length;
+      for (let sequence = 1; sequence <= 30; sequence += 1) {
+        await send(sequence, sequence);
+        should(alarms.at(-1)).be.above(harness.runtime.clock);
+        should(alarms.at(-1)).be.belowOrEqual(harness.runtime.clock + WINDOW_SETTLE_MS);
+        await pass(harness, 1_000);
+      }
+      should(writes).have.length(1);
+      should(alarms.length - before).be.belowOrEqual(9);
+      await pass(harness, WINDOW_SETTLE_MS - 1_000);
+      should(writes).have.length(2);
+      should(stored(harness).windowsHeld).be.undefined();
+    });
+
+    it('should keep the mark through an alarm that came for the sweep, and arm the next one for the windows', async () => {
+      const { harness, send } = await chat();
+      const { alarms, writes } = harness.objectState.storage;
+      const sweepAt = alarms.at(-1) ?? 0;
+      harness.runtime.clock = sweepAt - 2_000;
+      await send(1, 2);
+      should(alarms.at(-1)).equal(sweepAt);
+
+      harness.runtime.clock = sweepAt;
+      await harness.object.alarm();
+      should(stored(harness).windowsHeld).be.true();
+      should(writes).have.length(1);
+      should(alarms.at(-1)).equal(sweepAt - 2_000 + WINDOW_SETTLE_MS);
+
+      await pass(harness, WINDOW_SETTLE_MS);
+      should(stored(harness).windowsHeld).be.undefined();
+      should(stored(harness).sessions[0]?.fromClient.sent).equal(2);
+    });
+
+    it('should keep the mark through an alarm while frames still move, and survive one that comes twice', async () => {
+      const { harness, daemonSocket, clientSocket, send } = await chat();
+      await send(1, 1);
+      harness.runtime.clock += WINDOW_SETTLE_MS - 1;
+      await send(2, 2);
+      harness.runtime.clock += 1;
+      await harness.object.alarm();
+      await harness.object.alarm();
+      should(stored(harness).windowsHeld).be.true();
+      await send(3, 3);
+
+      await pass(harness, WINDOW_SETTLE_MS);
+      await harness.object.alarm();
+      should(stored(harness).windowsHeld).be.undefined();
+      should(stored(harness).sessions[0]?.fromClient.sent).equal(3);
+      harness.object = reborn(harness);
+      await send(4, 4);
+      should(daemonSocket.drain()).have.length(4);
+      should(clientSocket.closed).be.null();
+    });
+
+    it('should cost four billed writes for a run: the mark, its alarm, the windows, and the next sweep', async () => {
+      const { harness, send } = await chat();
+      const { alarms, writes } = harness.objectState.storage;
+      await pass(harness, 20_000);
+      const before = alarms.length;
+      await send(1, 1);
+      harness.runtime.clock += 900;
+      await send(2, 20);
+      should([writes.length, alarms.length - before]).deepEqual([1, 1]);
+      await pass(harness, WINDOW_SETTLE_MS);
+      should([writes.length, alarms.length - before]).deepEqual([2, 2]);
+      await pass(harness, 3_000);
+      should([writes.length, alarms.length - before]).deepEqual([2, 2]);
+    });
+
+    it('should arm the alarm again after one that the storage refused', async () => {
+      const { harness, clientSocket, send } = await chat();
+      const storage = harness.objectState.storage;
+      await send(1, 1);
+      harness.runtime.clock += WINDOW_SETTLE_MS - 1_000;
+      await send(2, 2);
+      harness.runtime.clock += 1_000;
+      storage.setAlarm = async () => Promise.reject(new Error('refused'));
+      await should(harness.object.alarm()).be.rejectedWith(/refused/u);
+      Reflect.deleteProperty(storage, 'setAlarm');
+      storage.alarms.length = 0;
+
+      await send(3, 3);
+      should(storage.alarms).have.length(1);
+      await pass(harness, WINDOW_SETTLE_MS);
+      should(stored(harness).windowsHeld).be.undefined();
+      should(clientSocket.closed).be.null();
+    });
+
+    it('should end the sessions once, loudly, when the alarm comes after the object slept', async () => {
+      const { harness, identity, daemonSocket, clientSocket, send } = await chat();
+      await send(1, CREDIT_WINDOW_FRAMES);
+      daemonSocket.drain();
+      harness.runtime.clock += 15_000;
+      harness.object = reborn(harness);
+      const warned: unknown[] = [];
+      const quiet = console.warn;
+      console.warn = (...line: unknown[]) => warned.push(...line);
+      try {
+        await harness.object.alarm();
+      } finally {
+        console.warn = quiet;
+      }
+      should(warned).deepEqual(['relay rendezvous lost its credit windows; ending 1 session(s)']);
+      should(clientSocket.closed?.code).equal(RELAY_CLOSE_CODES.flowViolation);
+      should(controlOf(daemonSocket.drain()[0])).match({ t: 'closed', code: RELAY_CLOSE_CODES.flowViolation });
+      should(stored(harness).windowsHeld).be.undefined();
+
+      await send(CREDIT_WINDOW_FRAMES + 1, CREDIT_WINDOW_FRAMES + 1);
+      should(daemonSocket.drain()).deepEqual([]);
+      const again = await joinClient(harness, identity.daemonId);
+      await pass(harness, WINDOW_SETTLE_MS);
+      should(again.clientSocket.closed).be.null();
+    });
+
+    it('should mark the state again for a frame that comes while the alarm writes', async () => {
+      const { harness, daemonSocket, clientSocket, send } = await chat();
+      const storage = harness.objectState.storage;
+      const put = storage.put.bind(storage);
+      await send(1, 2);
+      let during: Promise<void> | undefined;
+      storage.put = async (key, value, options) => {
+        storage.put = put;
+        during = send(3, 3);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        await put(key, value, options);
+      };
+      await pass(harness, WINDOW_SETTLE_MS);
+      await during;
+      should(daemonSocket.drain()).have.length(3);
+      should(stored(harness).windowsHeld).be.true();
+      await pass(harness, WINDOW_SETTLE_MS);
+      should(stored(harness).windowsHeld).be.undefined();
+      should(stored(harness).sessions[0]?.fromClient.sent).equal(3);
+      should(clientSocket.closed).be.null();
+    });
+
+    it('should store the mark before the first frame leaves', async () => {
+      const { harness, daemonSocket, send } = await chat();
+      const storage = harness.objectState.storage;
+      const put = storage.put.bind(storage);
+      const sentWhenWritten: number[] = [];
+      storage.put = async (key, value, options) => {
+        sentWhenWritten.push(daemonSocket.sent.length);
+        await put(key, value, options);
+      };
+      await send(1, 2);
+      should(sentWhenWritten).deepEqual([0]);
+      should(stored(harness).windowsHeld).be.true();
+      should(storage.writes).deepEqual([{ key: 'rendezvous', unconfirmed: false }]);
+      should(daemonSocket.drain()).have.length(2);
+    });
+
+    it('should write an open, a claim and a close in the middle at once, confirmed, and keep the mark', async () => {
+      const { harness, identity, clientSocket, send } = await chat();
+      await send(1, 5);
+      const second = await joinClient(harness, identity.daemonId);
+      should(harness.objectState.storage.writes.slice(1).length).be.above(0);
+      should(harness.objectState.storage.writes.slice(1).every(write => !write.unconfirmed)).be.true();
+      should(stored(harness).windowsHeld).be.true();
+      should(stored(harness).sessions.map(session => session.fromClient.sent)).deepEqual([5, 0]);
+
+      await send(6, 7);
+      harness.objectState.storage.writes.length = 0;
+      await harness.object.webSocketClose(second.clientSocket);
+      should(harness.objectState.storage.writes).deepEqual([{ key: 'rendezvous', unconfirmed: false }]);
+      should(stored(harness).sessions.map(session => session.fromClient.sent)).deepEqual([7]);
+      should(stored(harness).windowsHeld).be.true();
+
+      harness.objectState.storage.writes.length = 0;
+      await harness.object.fetch(socketRequest(identity.daemonId, 'daemon'));
+      should(harness.objectState.storage.writes.every(write => !write.unconfirmed)).be.true();
+      should(stored(harness).windowsHeld).be.true();
+
+      harness.objectState.storage.writes.length = 0;
+      await send(8, 9);
+      should(harness.objectState.storage.writes).deepEqual([]);
+      await pass(harness, WINDOW_SETTLE_MS);
+      should(harness.objectState.storage.writes).have.length(1);
+      should(stored(harness).windowsHeld).be.undefined();
+      should(stored(harness).sessions.map(session => session.fromClient.sent)).deepEqual([9]);
+      should(clientSocket.closed).be.null();
+    });
+
+    it('should write the windows after a departure that follows a failed last write', async () => {
+      const { harness, identity, clientSocket, send } = await chat();
+      const other = await joinClient(harness, identity.daemonId);
+      const storage = harness.objectState.storage;
+      const put = storage.put.bind(storage);
+      await send(1, 2);
+      storage.put = async () => Promise.reject(new Error('storage is unavailable'));
+      await should(pass(harness, WINDOW_SETTLE_MS)).be.rejectedWith(/storage is unavailable/u);
+      storage.put = put;
+      // The runtime runs a failed alarm again a few times and then gives up, so none is pending any more.
+      storage.alarms.length = 0;
+
+      await harness.object.webSocketClose(other.clientSocket);
+      should(stored(harness).windowsHeld).be.true();
+      should(storage.alarms).have.length(1);
+      await pass(harness, WINDOW_SETTLE_MS);
+      should(stored(harness).windowsHeld).be.undefined();
+      should(clientSocket.closed).be.null();
+    });
+
+    it('should write the windows after an open that follows a failed last write', async () => {
+      const { harness, identity, daemonSocket, clientSocket, send } = await chat();
+      const storage = harness.objectState.storage;
+      const put = storage.put.bind(storage);
+      await send(1, 2);
+      storage.put = async () => Promise.reject(new Error('storage is unavailable'));
+      await should(pass(harness, WINDOW_SETTLE_MS)).be.rejectedWith(/storage is unavailable/u);
+      storage.put = put;
+
+      await joinClient(harness, identity.daemonId);
+      should(stored(harness).windowsHeld).be.true();
+      await pass(harness, WINDOW_SETTLE_MS);
+      should(stored(harness).windowsHeld).be.undefined();
+
+      harness.object = reborn(harness);
+      await send(3, 3);
+      should(clientSocket.closed).be.null();
+      should(daemonSocket.drain().filter(frame => frame.kind === FRAME_KINDS.data)).have.length(3);
+    });
+
+    it('should read a second time before it gives up on the storage', async () => {
+      const { harness, daemonSocket, clientSocket, send } = await chat();
+      const storage = harness.objectState.storage;
+      const get = storage.get.bind(storage);
+      storage.get = async () => {
+        storage.get = get;
+        throw new Error('one moment');
+      };
+      await send(1, 1);
+      should(daemonSocket.drain()).have.length(1);
+      should(clientSocket.closed).be.null();
+    });
+
+    for (const refused of ['a read between runs', 'a write in the middle of a run'] as const) {
+      it(`should fail only the arrival when the storage refuses it ${refused}`, async () => {
+        const { harness, identity, daemonSocket, clientSocket, send } = await chat();
+        const storage = harness.objectState.storage;
+        const { get, put } = storage;
+        await send(1, 1);
+        const fail = async () => Promise.reject(new Error('refused'));
+        if (refused === 'a read between runs') {
+          await pass(harness, WINDOW_SETTLE_MS);
+          storage.get = fail;
+        } else storage.put = fail;
+        await should(harness.object.fetch(socketRequest(identity.daemonId, 'client'))).be.rejectedWith(
+          /storage is unavailable/u,
+        );
+
+        Object.assign(storage, { get, put });
+        await send(2, 2);
+        should(daemonSocket.drain().filter(frame => frame.kind === FRAME_KINDS.data)).have.length(2);
+        await pass(harness, WINDOW_SETTLE_MS);
+        should(stored(harness).sessions).have.length(1);
+        should(stored(harness).windowsHeld).be.undefined();
+        for (const socket of [clientSocket, daemonSocket]) should(socket.closed).be.null();
+      });
+    }
+
+    for (const refused of ['write', 'read'] as const) {
+      it(`should close every socket with 4500 when the storage refuses the first ${refused} of a run`, async () => {
+        const { harness, daemonSocket, clientSocket, send } = await chat();
+        const storage = harness.objectState.storage;
+        const fail = async () => Promise.reject(new Error('refused'));
+        if (refused === 'write') storage.put = fail;
+        else storage.get = fail;
+
+        await should(send(1, 1)).be.rejectedWith(/storage is unavailable/u);
+        for (const socket of [clientSocket, daemonSocket]) {
+          should(socket.drain().map(controlOf)).match([{ t: 'error', code: RELAY_CLOSE_CODES.relayInternal }]);
+          should(socket.closed).match({
+            code: RELAY_CLOSE_CODES.relayInternal,
+            reason: 'the rendezvous storage is unavailable',
+          });
+        }
+      });
+    }
+
+    it('should carry on after hibernating, because the windows were written first', async () => {
+      const { harness, daemonSocket, clientSocket, send } = await chat();
+      await send(1, 3);
+      await pass(harness, WINDOW_SETTLE_MS);
+      harness.object = reborn(harness);
+      await send(4, 4);
+      should(daemonSocket.drain()).have.length(4);
+      should(clientSocket.closed).be.null();
+      should(stored(harness).sessions[0]?.fromClient.sent).equal(4);
+    });
+
+    it('should end the session with 4430 when the object ended before writing the windows, and open a new one', async () => {
+      const { harness, identity, daemonSocket, clientSocket, sessionId, send } = await chat();
+      await send(1, CREDIT_WINDOW_FRAMES);
+      should(daemonSocket.drain()).have.length(CREDIT_WINDOW_FRAMES);
+      harness.object = reborn(harness);
+
+      // The sender has used its whole allowance. The stored window says it has 31 left.
+      await send(CREDIT_WINDOW_FRAMES + 1, CREDIT_WINDOW_FRAMES + 1);
+      const toDaemon = daemonSocket.drain();
+      should(toDaemon.map(frame => frame.kind)).deepEqual([FRAME_KINDS.control]);
+      should(controlOf(toDaemon[0])).match({ t: 'closed', code: RELAY_CLOSE_CODES.flowViolation });
+      should(toDaemon[0]?.sessionId.text).equal(sessionId.text);
+      should(controlOf(clientSocket.drain()[0])).match({ t: 'closed', code: RELAY_CLOSE_CODES.flowViolation });
+      should(clientSocket.closed).not.be.null();
+      should(daemonSocket.closed).be.null();
+
+      // A record the daemon had in flight for it is dropped, and the daemon keeps its socket.
+      await harness.object.webSocketMessage(daemonSocket, bytesOf(data(sessionId, 1)));
+      should(daemonSocket.closed).be.null();
+
+      const again = await joinClient(harness, identity.daemonId);
+      daemonSocket.drain();
+      await harness.object.webSocketMessage(again.clientSocket, bytesOf(data(again.sessionId, 1)));
+      should(daemonSocket.drain()).have.length(1);
+    });
+
+    it('should not trust old windows for an arrival, a departure or an alarm either', async () => {
+      const arrival = await chat();
+      await arrival.send(1, 2);
+      arrival.harness.object = reborn(arrival.harness);
+      const newcomer = await joinClient(arrival.harness, arrival.identity.daemonId);
+      should(arrival.clientSocket.closed?.code).equal(RELAY_CLOSE_CODES.flowViolation);
+      should(newcomer.ready).match({ t: 'ready' });
+      should(stored(arrival.harness).sessions.map(session => session.sessionId.text)).deepEqual([
+        newcomer.sessionId.text,
+      ]);
+
+      const alarmed = await chat();
+      await alarmed.send(1, 2);
+      alarmed.harness.object = reborn(alarmed.harness);
+      await alarmed.harness.object.alarm();
+      should(alarmed.clientSocket.closed?.code).equal(RELAY_CLOSE_CODES.flowViolation);
+      should(stored(alarmed.harness).sessions).deepEqual([]);
+      should(stored(alarmed.harness).windowsHeld).be.undefined();
+    });
+
+    it('should go on carrying frames when the settling write fails, and leave the mark behind', async () => {
+      const { harness, daemonSocket, clientSocket, send } = await chat();
+      const storage = harness.objectState.storage;
+      const put = storage.put.bind(storage);
+      await send(1, 2);
+      storage.put = async () => Promise.reject(new Error('storage is unavailable'));
+      await should(pass(harness, WINDOW_SETTLE_MS)).be.rejectedWith(/storage is unavailable/u);
+      await send(3, 3);
+      should(daemonSocket.drain()).have.length(3);
+      should(stored(harness).windowsHeld).be.true();
+      storage.setAlarm = async () => Promise.reject(new Error('storage is unavailable'));
+      harness.runtime.clock += WINDOW_SETTLE_MS;
+      await send(4, 4);
+      should(daemonSocket.drain()).have.length(1);
+
+      Reflect.deleteProperty(storage, 'setAlarm');
+      await send(5, 5);
+      storage.put = put;
+      await pass(harness, WINDOW_SETTLE_MS);
+      should(stored(harness).windowsHeld).be.undefined();
+      should(stored(harness).sessions[0]?.fromClient.sent).equal(5);
+      should(clientSocket.closed).be.null();
+    });
   });
 
   it('should close a socket that speaks text, or sends something that is not a frame', async () => {
@@ -627,11 +1058,18 @@ describe('hosted rendezvous enforcement', () => {
     harness.runtime.clock += HOSTED_METER_INTERVAL_MS;
     await harness.object.webSocketMessage(clientSocket, frame);
     await harness.object.metered();
-    should(harness.objectState.storage.alarms.at(-1)).equal(harness.runtime.clock + HOSTED_METER_RETRY_MS);
+    const { alarms } = harness.objectState.storage;
+    should(alarms.at(-1)).equal(harness.runtime.clock + WINDOW_SETTLE_MS);
 
-    // The object hibernated and was woken by that alarm once the meter was back: the batch is reported.
+    // The alarm for the credit windows comes first. The meter is still away, so the retry is armed after it.
+    harness.runtime.clock += WINDOW_SETTLE_MS;
+    await harness.object.alarm();
+    await harness.object.metered();
+    should(alarms.at(-1)).be.within(harness.runtime.clock + 1, harness.runtime.clock + HOSTED_METER_RETRY_MS);
+
+    // Woken by that alarm once the meter was back: the batch is reported.
     reachable = true;
-    harness.runtime.clock += HOSTED_METER_RETRY_MS;
+    harness.runtime.clock = alarms.at(-1) ?? 0;
     await harness.object.alarm();
     await harness.object.metered();
     should(meterInputs().at(-1)).deepEqual({ daemonId: identity.daemonId, bytes: frame.byteLength });
@@ -644,8 +1082,6 @@ describe('hosted rendezvous enforcement', () => {
     client.serializeAttachment({ socketId: 'client', reservationId: 'client_reservation' });
     harness.objectState.sockets.push(client);
     const first = liveSessionFrame(harness, 'client');
-    await harness.object.webSocketMessage(client, first);
-    await harness.object.metered();
     harness.objectState.storage.setAlarm = async () => {
       throw new Error('alarm storage is down');
     };
@@ -653,6 +1089,8 @@ describe('hosted rendezvous enforcement', () => {
     const quiet = console.warn;
     console.warn = (...line: unknown[]) => warned.push(line);
     try {
+      await harness.object.webSocketMessage(client, first);
+      await harness.object.metered();
       // A credit frame from the daemon: forwarded and counted, inside the interval, so held.
       const credit = bytesOf({
         kind: FRAME_KINDS.credit,

@@ -666,20 +666,30 @@ the two disagree. Before every arrival, frame and sweep the reference rendezvous
 - any other socket carrying a claim is refused `4410`, so its daemon claims again rather than waiting
   on a socket nobody can reach it through.
 
-**Forwarding does not wait for the write.** Every forwarded frame moves its session's credit window
-(§8), the window is part of the rendezvous's stored state, and so the reference rendezvous writes that
-state on every frame. On Cloudflare a Durable Object's outgoing messages are held until its storage
-writes are confirmed durable — the runtime's _output gate_ — so every relayed keystroke and every
-redraw used to leave the rendezvous only after a durable write. A step that changed nothing but a
-window is therefore written with `allowUnconfirmed`: the frame leaves at once and the counter is
-persisted behind it. A step that changed nothing at all — a claim probe's `held` — is not written,
-and every step that admits, ends or reshapes a session is still written and confirmed before anything
-it sends. What that gives up is bounded and stated: should the runtime fail to confirm such a write it
-resets the object, and a session that outlives the reset holding counters older than its traffic is
-ended (`4430`) by the first frame its restored window disagrees with, after at most the frames
-forwarded since the last confirmed write. Nothing about the end-to-end channel depends on the
-counters. How long Cloudflare takes to confirm a write is not measurable from this repository; the
-local benchmark models it (§14, "What a keystroke costs").
+**Forwarding does not wait for the write, except once.** Every forwarded frame moves
+its session's credit window (§8), and the window is part of the rendezvous's stored state. On Cloudflare a
+Durable Object's outgoing messages are held until its storage writes are confirmed durable — the runtime's
+_output gate_ — and every write is billed. So the reference rendezvous keeps the windows in memory while
+frames flow:
+
+- the first frame after a pause writes the state at once, marked as having its windows in memory, and the
+  output gate holds that frame until the write is confirmed;
+- the frames after it write nothing, so they wait for no write of their own;
+- **5 seconds** after the last frame (`WINDOW_SETTLE_MS`) the alarm writes the exact state and the mark is
+  gone. It is the alarm the meter uses too (§13). A `setTimeout` would keep the object awake, and awake
+  time is billed; an idle object that may hibernate is not.
+
+An object that ends in between, or that hibernates because its alarm came more than about 5 seconds late,
+leaves the mark behind. The next one then trusts none of the windows: it ends every session (`4430`, "the
+rendezvous lost its credit windows"), tells both sides, and clients open new sessions. A step that changed
+nothing at all — a claim probe's `held` — is not written, and every step that admits, ends or reshapes a
+session is still written and confirmed before anything it sends. Nothing about the end-to-end channel
+depends on the windows.
+
+**A frame the storage refuses is never lost in silence.** When the state cannot be read or written for a
+frame, the rendezvous closes every socket it holds with `4500`, "the rendezvous storage is unavailable".
+Otherwise both ends could wait for each other's credit on sockets that still answer `fy-ping`. A failed
+write at the end of a run loses nothing: the windows stay in memory, and the mark stays in storage.
 
 **Reconnection is normal, and it is not resumption.** A session is bound to its sockets. When either
 socket drops, the session ends and both sides are told. Frames in flight are lost — and _known_ to be
@@ -1115,7 +1125,8 @@ on its first dial after the deploy. The one thing an operator cannot express is 
 identical to a superseded default set; changing any one value is enough. A connection ceiling is checked before routing. **A byte ceiling is
 checked within one meter interval of the bytes that crossed it, never on a frame's path.** A
 rendezvous forwards a frame first and then counts it; it keeps at most one report to the control
-object in flight, starts no two reports less than **5 seconds** apart (`HOSTED_METER_INTERVAL_MS`), and
+object in flight, starts no two reports less than **5 seconds** apart (`HOSTED_METER_INTERVAL_MS`; an alarm
+that fires anyway may take a batch up to 1 second before its time), and
 every frame it forwards in between goes into the next one, as one batch of `events` and `bytes`. A
 batch still waiting when traffic stops is flushed by the rendezvous's alarm at its due time, and a batch the control object could not take is asked for again by an alarm 30 seconds on (`HOSTED_METER_RETRY_MS`), so hibernation does not lose it. The bytes a report names were relayed, so they are counted even
 when they cross a ceiling — the refusal stops what follows, not what already crossed. A refusal sends
@@ -2400,7 +2411,8 @@ printed with every result.
   emulator, and showing the tab again pays one complete redraw. A client also sends a resize only for a
   pane it can measure and never repeats the size it last sent on that stream.
 
-**The rendezvous does not hold a frame behind a write** (§9, "Forwarding does not wait for the write").
+**The rendezvous holds only the first frame after a pause of about 5 seconds behind a write** (§9, "Forwarding does
+not wait for the write"). The echo of a key is in the same run, so it waits for nothing.
 
 **Measured,** on one machine, `bun harness/relay-terminal-bench.ts` from `packages/pwa`, 30 keystrokes
 per case, p50 / p95 in milliseconds, before (`main` at `191a5634b`) and after this change. _WAN_ is
