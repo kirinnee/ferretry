@@ -26,7 +26,9 @@ const EARLIER = 'please start on the invented report';
 
 function world(options: {
   /** What the earlier message of ours is in the ledger. */
-  earlier?: 'delivered' | 'accepted';
+  earlier?: 'delivered' | 'accepted' | 'queued' | 'busyTyped';
+  /** The stop key is refused (no pane to press it in). */
+  stopRefuses?: boolean;
   /** The box before the stop (a person's words, or nothing). */
   before?: string;
   /** The box after the stop, when it is not what it was before. */
@@ -67,6 +69,7 @@ function world(options: {
       observe: async () => ({ ok: true, value: frame() }),
       stopActive: async () => {
         calls.push('stop');
+        if (options.stopRefuses === true) return { ok: false, error: { refused: 'no_pane' } };
         busy = false;
         if (options.after !== undefined) box = options.after;
         return { ok: true, value: frame() };
@@ -100,8 +103,9 @@ function world(options: {
     path: 'direct',
     message: EARLIER,
     matchText: EARLIER,
-    fate: options.earlier ?? 'delivered',
-    ...(options.earlier === 'accepted'
+    fate: options.earlier === 'busyTyped' ? 'accepted' : (options.earlier ?? 'delivered'),
+    ...(options.earlier === 'busyTyped' ? { busyTyped: true } : {}),
+    ...(options.earlier === 'accepted' || options.earlier === 'queued' || options.earlier === 'busyTyped'
       ? {}
       : {
           fateAt: at(-55),
@@ -174,7 +178,11 @@ function world(options: {
   };
   /** The queue looks once more. */
   const lookAgain = async (): Promise<void> => await send.deliverer.changed(ID);
-  return { interruptAndSend, queued, typed, calls, box: () => box, idle, lookAgain };
+  /** Words appear in the box (a rewind drawn late, an Enter that was swallowed). */
+  const appear = (text: string): void => {
+    box = text;
+  };
+  return { interruptAndSend, queued, typed, calls, box: () => box, idle, lookAgain, appear };
 }
 
 describe('Interrupt & send, through the real send half', () => {
@@ -227,6 +235,29 @@ describe('Interrupt & send, through the real send half', () => {
     should(w.calls).not.containEql('submitComposer');
     should(w.typed).not.containEql(EARLIER);
     should(w.queued()[0]?.state).equal('queued');
+  });
+
+  it('leaves a message that sat in Claude’s own queue alone: it was never started, so today’s Enter stays', async () => {
+    for (const earlier of ['queued', 'busyTyped'] as const) {
+      const w = world({ earlier, after: EARLIER });
+
+      await w.interruptAndSend('stop, do the real one');
+
+      should(w.calls).containEql('stop');
+      should(w.calls).containEql('submitComposer');
+    }
+  });
+
+  it('forgets a stop that was refused: an earlier message whose Enter was swallowed is still finished', async () => {
+    const w = world({ earlier: 'accepted', stopRefuses: true });
+
+    await w.interruptAndSend('stop, do the real one').catch(() => undefined);
+    should(w.calls).containEql('stop');
+    w.appear(EARLIER);
+    w.idle();
+    await w.lookAgain();
+
+    should(w.calls).containEql('submitComposer');
   });
 
   it('keeps today’s Enter for an earlier message that already stood in the box before the stop, once Claude has ended its turn', async () => {

@@ -675,8 +675,12 @@ export function buildSendHalf(deps: SendHalfDeps) {
     if (pane.startupParked === true) throw new SessionSendError('pending', startupParkedPending(ferret).message);
     if (!pane.activeWork || pane.blockingPrompt !== undefined) return;
     // A send-now is a person (or a ferret) choosing to stop the turn: what it rewinds is never finished for them.
-    stops.stopped(ferret, Date.parse(clock.now()), undefined, pane.draft === undefined);
-    await bound.stopActive();
+    const before = stops.stopped(ferret, Date.parse(clock.now()), undefined, pane.draft === undefined);
+    // A stop that was refused stopped nothing: it leaves no mark, or a message whose Enter was swallowed is never finished.
+    await bound.stopActive().catch((error: unknown) => {
+      stops.restore(ferret, before);
+      throw error;
+    });
   };
   /**
    * TODAY'S `authorizeSend` REFUSAL, for every send (plain or now): a ferret holding an unanswered structured question

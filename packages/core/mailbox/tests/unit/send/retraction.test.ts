@@ -307,6 +307,18 @@ describe('InterruptCauseLog: who stopped the turn since a send was typed', () =>
     should(log.stoppedSince(ID, 500)).equal('person');
   });
 
+  it('says a send-now stopped the turn only over an empty box, and only strictly after the instant', () => {
+    const log = new InterruptCauseLog();
+    should(log.sendNowStoppedSince(ID, 0)).equal(false);
+    log.stopped(ID, 2_000, undefined, true);
+    should(log.sendNowStoppedSince(ID, 1_999)).equal(true);
+    should(log.sendNowStoppedSince(ID, 2_000)).equal(false);
+    log.stopped(ID, 3_000, undefined, false);
+    should(log.sendNowStoppedSince(ID, 0)).equal(false);
+    log.stopped(ID, 4_000, undefined);
+    should(log.sendNowStoppedSince(ID, 0)).equal(false);
+  });
+
   it('puts the earlier stop back when a stop was refused, so a refused one never stands in for the one that rewound', () => {
     const log = new InterruptCauseLog();
     log.stopped(ID, 1_000, 'speech-wins');

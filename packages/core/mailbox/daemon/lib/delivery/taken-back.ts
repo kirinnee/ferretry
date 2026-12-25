@@ -51,7 +51,8 @@ export async function provablyStranded(ports: TakenBackPorts, id: SessionId, rec
   // A send-now cut this message off over an empty box: what the box holds is the message that was just stopped, which nothing
   // presses Enter on, not the queue, not the Warden (the new message is the one to go). A box that held it BEFORE the stop is
   // another case: that stop was not over an empty box, and today's Enter stays.
-  if (ports.interruptCauses?.sendNowStoppedSince?.(id, lastTypedMs(record)) === true) return false;
+  // A message that went to Claude's OWN queue (`queued`, or typed into a busy pane) was never started, so nobody stopped it: it keeps today's rule.
+  if (await cutOffBySendNow(ports, id, record)) return false;
   // A repaired retraction the tracker has not yet settled on its new user record is OPEN WITH EVIDENCE — no other
   // send ever is (`reopenedRetraction`). Nothing proves the box's text is still ours then, so no path presses it.
   if (record.evidence !== undefined && record.fate !== 'delivered') return false;
@@ -59,6 +60,15 @@ export async function provablyStranded(ports: TakenBackPorts, id: SessionId, rec
   // A BOUNDED repair PER SEND (`RETRACTION_REPAIR_LIMIT`, counted in `retractionRepairs` and nowhere else — the Enters an
   // earlier attempt needed are not repairs): taken back that often, it is escalated and never pressed again.
   return (record.retractionRepairs ?? 0) < RETRACTION_REPAIR_LIMIT && (await oursInTheBox(ports, id, record));
+}
+
+/** Whether a send-now stopped the turn this send was answering (over an empty box) after it was typed, and it was not in Claude's own queue. */
+export async function cutOffBySendNow(ports: TakenBackPorts, id: SessionId, record: SendRecord): Promise<boolean> {
+  return (
+    record.fate !== 'queued' &&
+    record.busyTyped !== true &&
+    ports.interruptCauses?.sendNowStoppedSince?.(id, lastTypedMs(record)) === true
+  );
 }
 
 /** One change to a send's {@link SendRecord.rewind} mark that a look at the box makes. */

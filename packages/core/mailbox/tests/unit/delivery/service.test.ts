@@ -415,6 +415,49 @@ function request(overrides: Partial<Parameters<SessionSendService['send']>[0]> =
   return { id: ID, sendId: 'send-1', message: 'ship it', ...overrides };
 }
 
+describe('a message a send-now cut off is never typed again by the tracker', () => {
+  const EARLIER_WORDS = 'please start on the invented report';
+  const cutOff = (overrides: Partial<SendRecord> = {}) => {
+    const stops = new InterruptCauseLog();
+    const built = parts(target(), [pane({ promptReady: true })], {}, undefined, undefined, stops);
+    built.ledger.records.set('send-0', {
+      sendId: 'send-0',
+      acceptedAt: at('2026-08-01T11:59:00.000Z'),
+      acceptedTurn: 3,
+      path: 'direct',
+      message: EARLIER_WORDS,
+      matchText: EARLIER_WORDS,
+      fate: 'accepted',
+      attempt: 1,
+      attemptAt: at('2026-08-01T11:59:00.000Z'),
+      ...overrides,
+    });
+    stops.stopped(ID, Date.parse('2026-08-01T11:59:30.000Z'), undefined, true);
+    return built;
+  };
+
+  it('withholds the retype, typing nothing, for the message the stop cut off', async () => {
+    const built = cutOff();
+
+    const withheld = await built.service
+      .reattempt(ID, 'send-0', { by: 'daemon', expected: { attempt: 1, attemptAt: at('2026-08-01T11:59:00.000Z') } })
+      .catch((error: unknown) => error);
+
+    should(withheld).be.instanceof(SendRetypeWithheld);
+    should(built.terminal.typed).be.empty();
+  });
+
+  it('still retypes a message that sat in Claude’s own queue, which nobody stopped', async () => {
+    const built = cutOff({ fate: 'queued' });
+
+    const outcome = await built.service
+      .reattempt(ID, 'send-0', { by: 'daemon', expected: { attempt: 1, attemptAt: at('2026-08-01T11:59:00.000Z') } })
+      .catch((error: unknown) => error);
+
+    should(outcome).not.be.instanceof(SendRetypeWithheld);
+  });
+});
+
 describe('port failures after acceptance and while choosing attribution', () => {
   it('keeps a delivered send when both the outbox write and its failure audit fail', async () => {
     const w = parts(target(), [pane({ promptReady: true })], {

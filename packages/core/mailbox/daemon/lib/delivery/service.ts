@@ -416,6 +416,12 @@ export class SessionSendService {
           `session ${id} is still starting; its agent is holding an earlier message until startup ends, so send ${sendId} is not typed yet`,
           'busy',
         );
+      // A message a send-now cut off is never typed again by itself: the tracker would call its rewound words "absent".
+      if (options.by === 'daemon' && (await takenBack.cutOffBySendNow(this.ports, id, current)))
+        throw new SendRetypeWithheld(
+          `send ${sendId} was cut off by a send-now and is not typed again by itself`,
+          'held',
+        );
       const author = options.by === 'person' ? 'human' : (current.senderKind ?? 'daemon');
       const sender = options.by === 'daemon' && current.untyped !== true && author === 'human' ? 'daemon' : author;
       if (heldForTyping(observed, sender)) throw new SendRetypeWithheld(`a person is typing in session ${id}`, 'busy');
