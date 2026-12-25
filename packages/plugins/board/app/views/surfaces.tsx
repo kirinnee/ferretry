@@ -5,6 +5,7 @@
  * owner answers in the Agenda; the ask renderer draws that answer row's one plain reference to the task.
  */
 
+import { daemonOfClient, daemonTitle, usePairedDaemons } from '@ferretry/app';
 import { Loading, RouteLink, useLayoutMode, useNow } from '@ferretry/app/ui';
 import type {
   AppComponent,
@@ -16,7 +17,7 @@ import type {
 } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { TASK_ID_PATTERN, formatTaskRef, writtenProgressParts } from '../../contract/index.ts';
-import { useBoardTask, useTaskReferenceProof } from '../hooks/use-board.ts';
+import { type BoardMachine, useBoardTask, useTaskReferenceProof } from '../hooks/use-board.ts';
 import { useChatTask } from '../hooks/use-chat-task.ts';
 import { embedSpecOf } from '../lib/embed-lanes.ts';
 import { readChatTasksUrl } from '../lib/board-chat-url.ts';
@@ -38,7 +39,14 @@ import { TaskReferences } from './task-references.tsx';
 import { type BoardRuntime, boardRuntimeOf, type FerretRow } from './runtime.ts';
 
 const MACHINE = { connection: THIS_MACHINE, name: 'This machine' } as const;
-const MACHINES = [MACHINE] as const;
+
+/** The one machine of this half under the name this device calls it by: a line about its age or its silence names it. */
+const useNamedMachines = (client: PluginClient): readonly BoardMachine[] => {
+  const daemon = daemonOfClient(client);
+  const paired = usePairedDaemons().find(entry => entry.daemon === daemon);
+  const name = paired === undefined ? MACHINE.name : daemonTitle(paired);
+  return useMemo(() => [{ connection: THIS_MACHINE, name }], [name]);
+};
 
 /** The ferrets' callsigns by id, read once from the daemon. */
 const useFerrets = (runtime: BoardRuntime): readonly FerretRow[] => {
@@ -78,11 +86,12 @@ const useProjectNames = (runtime: BoardRuntime): ((id: string) => string) => {
 };
 
 /** `/board/:project?` — the board; a task id in the address opens that task as a drawer (a page on a phone). */
-const boardScreen = (runtime: BoardRuntime): AppComponent<ScreenProps> =>
+const boardScreen = (runtime: BoardRuntime, client: PluginClient): AppComponent<ScreenProps> =>
   function BoardScreen({ params }: ScreenProps): ReactNode {
     const [search, setSearch] = useLocationSearch();
     const phone = useLayoutMode() === 'drawer';
     const callsigns = useCallsigns(useFerrets(runtime));
+    const machines = useNamedMachines(client);
     const named = params.project;
     const openTask = named !== undefined && TASK_ID_PATTERN.test(named.toUpperCase()) ? named.toUpperCase() : null;
     const withProject = useMemo(() => {
@@ -94,7 +103,7 @@ const boardScreen = (runtime: BoardRuntime): AppComponent<ScreenProps> =>
     const page = (
       <BoardPage
         callsigns={callsigns}
-        machines={MACHINES}
+        machines={machines}
         onNavigate={navigateTo}
         onSearch={setSearch}
         openCard={openTask === null ? null : { daemonId: THIS_MACHINE.daemonId, taskId: openTask }}
@@ -272,7 +281,7 @@ export interface BoardSurfaces {
 export const createSurfaces = (client: PluginClient): BoardSurfaces => {
   const runtime = boardRuntimeOf(client);
   return {
-    screens: { board: boardScreen(runtime), task: taskScreen(runtime), card: formerCardScreen(runtime) },
+    screens: { board: boardScreen(runtime, client), task: taskScreen(runtime), card: formerCardScreen(runtime) },
     panels: {
       'cards-of-ferret': tasksOfFerret(runtime),
       'card-progress': taskProgress(runtime),

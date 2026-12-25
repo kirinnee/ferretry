@@ -48,6 +48,56 @@ async function firstTaskLines(): Promise<number> {
   return found;
 }
 
+/** One line of a fact, cut so a log full of long lines still reads. */
+const cut = (line: string, at = 300): string => (line.length > at ? `${line.slice(0, at)}…` : line);
+
+/** Runs one reading of the facts; a reading that fails says so and never throws (the first failure stays the failure). */
+async function reading(name: string, read: () => Promise<string[]>): Promise<string[]> {
+  try {
+    return await read();
+  } catch (error) {
+    return [`(${name} could not be read: ${cut(error instanceof Error ? error.message : String(error))})`];
+  }
+}
+
+/**
+ * What the daemon itself said, for a wait that gave up: the "repo files:" lines and every warn or error line of its log (the
+ * last 60, each cut at 300 characters), and per ferret the status and reason of its state document and the state, cause and
+ * launch count the daemon answers for it. Read only when a wait fails; a green run reads none of it.
+ */
+async function facts(): Promise<string> {
+  const lines: string[] = [];
+  lines.push(
+    ...(await reading('the daemon log', async () => {
+      const log = (await readFile(path.join(daemon.home, 'logs/fyd.log'), 'utf8')).split('\n');
+      // Two lists, so a log full of slow-read warnings cannot push the daemon's own word about the retries out of the last 60.
+      const repoFiles = log.filter(line => line.includes('repo files:'));
+      const problems = log.filter(line => !line.includes('repo files:') && /\b(warn|warning|error)\b/iu.test(line));
+      return [
+        `daemon log, "repo files:" lines (last 60 of ${repoFiles.length}):`,
+        ...repoFiles.slice(-60).map(line => cut(line)),
+        `daemon log, warn and error lines (last 60 of ${problems.length}):`,
+        ...problems.slice(-60).map(line => cut(line)),
+      ];
+    })),
+  );
+  for (const id of ferrets) {
+    lines.push(
+      ...(await reading(`the state document of ${id}`, async () => {
+        const state = JSON.parse(await readFile(await stateFile(id), 'utf8')) as Record<string, unknown>;
+        return [`ferret ${id} state.json: status=${String(state.status)} reason=${cut(String(state.reason))}`];
+      })),
+      ...(await reading(`the daemon's answer for ${id}`, async () => {
+        const seen = await daemon.call('GET', `/v1/ferrets/${id}`);
+        if (seen.status !== 200) return [`ferret ${id} GET answered ${seen.status}: ${cut(seen.text)}`];
+        const { state, cause, launchCount } = seen.json ?? {};
+        return [`ferret ${id} GET: ${JSON.stringify({ state, cause, launchCount })}`];
+      })),
+    );
+  }
+  return lines.join('\n');
+}
+
 async function waitFor<T>(what: string, read: () => Promise<T>, done: (value: T) => boolean, ms = 120_000): Promise<T> {
   const until = Date.now() + ms;
   let value = await read();
@@ -55,7 +105,11 @@ async function waitFor<T>(what: string, read: () => Promise<T>, done: (value: T)
     await Bun.sleep(300);
     value = await read();
   }
-  expect(done(value), `${what}: ${JSON.stringify(value)}\n${daemon.logs().slice(-3000)}`).toBe(true);
+  const gaveUp = !done(value);
+  expect(
+    !gaveUp,
+    `${what}: ${JSON.stringify(value)}\n${gaveUp ? await facts() : ''}\n${daemon.logs().slice(-3000)}`,
+  ).toBe(true);
   return value;
 }
 

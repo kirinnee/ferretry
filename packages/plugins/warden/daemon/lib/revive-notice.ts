@@ -1,6 +1,6 @@
 import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { zonedWords } from '@ferretry/std';
-import { REVIVE_HOURLY_CAP } from './revive.ts';
+import { REVIVE_HOURLY_CAP, REVIVE_RESTART_CAP } from './revive.ts';
 import { instantMs } from './time.ts';
 
 /** The owner's zone: Warden shows every time in Pacific, with the day. */
@@ -16,7 +16,7 @@ export type WardenReviveFact =
       /** When auto-revive may start again (an ISO instant); unreadable: left out of the sentence. */
       readonly until: string;
     }
-  | { readonly kind: 'cap'; readonly sessionId: string; readonly times: number };
+  | { readonly kind: 'cap'; readonly sessionId: string; readonly times: number; readonly restart?: true };
 
 /** A notice's words, in the shape a ferret's board takes: the `subject` is the title. */
 export interface WardenReviveWords {
@@ -34,9 +34,14 @@ export function reviveNoticeWords(fact: WardenReviveFact, name: string | undefin
   if (fact.kind === 'cap') {
     return {
       subject: `${ferretInTitle(name)} was left stopped`,
-      why: `Warden brought it back ${fact.times} times in an hour and it died again, so it stays stopped. Resume it yourself once you know why.`,
+      why:
+        fact.restart === true
+          ? `Warden brought it back after a computer restart ${fact.times} times in an hour and the computer went down again, so it stays stopped. Resume it yourself once you know why.`
+          : `Warden brought it back ${fact.times} times in an hour and it died again, so it stays stopped. Resume it yourself once you know why.`,
       context: [
-        `Auto-revive brings one ferret back at most ${REVIVE_HOURLY_CAP} times an hour, so a crash cannot loop.`,
+        fact.restart === true
+          ? `Auto-revive brings one ferret back after a computer restart at most ${REVIVE_RESTART_CAP} times an hour, so a ferret that takes the computer down cannot loop.`
+          : `Auto-revive brings one ferret back at most ${REVIVE_HOURLY_CAP} times an hour, so a crash cannot loop.`,
         `Resume it with \`fy resume ${fact.sessionId}\`.`,
       ].join('\n'),
       howToResolve: 'Nothing to answer. Look at why it keeps dying, then resume it yourself.',
