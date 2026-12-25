@@ -43,6 +43,22 @@ describe('the round roles Loops gives the board', () => {
     await expect(down.oneRuntime?.() as Promise<boolean>).rejects.toThrow('Runtimes is off');
   });
 
+  test('says whether a round was ever started, a closed one too, and names the runtimes a round may use', async () => {
+    const known = new Map([['F1', { task: 'F1', n: 1, state: 'closed' }]]);
+    const source = roundRolesSource(
+      {
+        unendedRoles: async () => [] as never,
+        latestRoundMeta: async task => known.get(task) as never,
+      },
+      async () => ['claude-a', 'codex-b'],
+    );
+    expect(await source.started?.('F1')).toBe(true);
+    expect(await source.started?.('F2')).toBe(false);
+    expect(await source.runtimes?.()).toEqual(['claude-a', 'codex-b']);
+    // Nobody gave it the rounds: it does not guess.
+    expect(roundRolesSource({ unendedRoles: async () => [] as never }).started).toBeUndefined();
+  });
+
   test('lets a store failure through for the board to read as unknown capacity', async () => {
     const source = roundRolesSource({
       unendedRoles: async () => {

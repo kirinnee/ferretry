@@ -1,0 +1,232 @@
+/**
+ * SENT BACK, TWICE AT MOST, THEN THE OWNER (docs/board.md "Built before the task is at work"). At the end of a lead's turn that
+ * changed files of its project while its task has no plan, or a plan and no rounds, the lead reads one message with the next steps.
+ * A turn that such a message opened and that left the task where it was is the next time. After the second the OWNER gets ONE item:
+ * have it reviewed, or leave it. Nothing is ever taken back or deleted.
+ *
+ * THE COUNT IS THE TASK'S HISTORY: every message leaves a line there, written before it is sent, so a restart forgets nothing, the
+ * owner can read it, and one turn end seen twice is one message (a turn that began before the last line was judged already).
+ *
+ * NEVER for a helper or a round role: they have a lead, and their work is looked at there. Silence when unsure: whatever cannot be
+ * read says nothing.
+ */
+import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
+import type { TranscriptEvent } from '../board/transcript-events.ts';
+import { BOARD_CHECK_TAIL, lastTurn, type Turn } from '../board/turn-check.ts';
+import { claimedGo, messageWith, notHisWords } from './owner-go.ts';
+import {
+  type BuiltFirst,
+  builtFirstMessage,
+  builtFirstOf,
+  builtFirstSteps,
+  type CaseFacts,
+  MAX_TOLD,
+  namedByCommands,
+  openedByUs,
+  toldNote,
+  toldOf,
+  turnWrites,
+} from './built-first.ts';
+import { type ItemApplied, type ItemState, LEAVE_OPEN, type OpenItem, REVIEW_IT } from './no-review-service.ts';
+import type { RoundsHere } from './no-rounds.ts';
+import type { ReviewStanding } from './review-gate.ts';
+import { BoardError } from '../board/errors.ts';
+
+const BUILT_FIRST = 'built-first:';
+export const builtFirstEntry = (id: TaskId, kind: BuiltFirst): string => `${BUILT_FIRST}${id}:${kind}`;
+const ENTRY = /^built-first:([A-Za-z0-9]+):(before|work)$/u;
+export const parseBuiltFirstEntry = (entry: string): { readonly id: TaskId; readonly kind: BuiltFirst } | undefined => {
+  const [, id, kind] = ENTRY.exec(entry) ?? [];
+  return id === undefined || kind === undefined ? undefined : { id: id as TaskId, kind: kind as BuiltFirst };
+};
+
+/** A ferret as this rule reads it. */
+export interface TurnFerret {
+  readonly name: string;
+  readonly folder: string;
+  readonly runtime?: string;
+  /** A ferret with a lead: a helper, or a role of a round. */
+  readonly helper: boolean;
+}
+
+export interface BuiltFirstPorts {
+  /** `undefined`: it cannot be read, or its folder is not known. */
+  readonly ferret: (ferret: string) => Promise<TurnFerret | undefined>;
+  readonly boardOn: (ferret: string) => Promise<boolean>;
+  readonly skipped: (ferret: string) => Promise<boolean>;
+  readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
+  /** Whether Ferretry's own message (a notice, a reminder) opened the turn, and not a person or a ferret. */
+  readonly openedByFerretry: (ferret: string, opener: string) => Promise<boolean>;
+  /** The open task the ferret works on and holds itself, with enough of its history to count in. */
+  readonly leads: (ferret: string) => Promise<Task | undefined>;
+  readonly get: (id: TaskId) => Promise<Task | undefined>;
+  /** The files git says were changed in the ferret's folder since a moment; empty when it cannot say. */
+  readonly changedSince: (ferret: string, folder: string, since: string) => Promise<readonly string[]>;
+  readonly standing: (task: Task) => Promise<ReviewStanding>;
+  readonly rounds: (task: Task) => Promise<RoundsHere>;
+  /** Whether a round was ever started for the task; `undefined` when nobody can say. */
+  readonly started: (task: TaskId) => Promise<boolean | undefined>;
+  /** `fy round start …` for the task, with what is known filled in. */
+  readonly roundStart: (task: Task, ferret: TurnFerret) => Promise<string>;
+  readonly items: {
+    raise(entry: string, task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void>;
+    state(entry: string): Promise<ItemState>;
+    openUnder(prefix: string): Promise<readonly OpenItem[]>;
+  };
+  /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
+  readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
+  readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
+  readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
+  readonly warn: (message: string) => void;
+}
+
+const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export class BuiltFirstService {
+  constructor(private readonly ports: BuiltFirstPorts) {}
+
+  /** The end of a ferret's turn. Answers whether this rule has judged it: then no other turn-end check speaks. */
+  async turnEnded(ferret: string): Promise<boolean> {
+    const who = await this.ports.ferret(ferret);
+    // A helper's or a round role's turn is never checked, by nobody: a message about it would reach its lead, untrue.
+    if (who?.helper === true) return true;
+    if (who === undefined) return false;
+    const task = await this.ports.leads(ferret);
+    const kind = task === undefined ? undefined : builtFirstOf(task);
+    // HERE goes the end of a TINY task's turn (`isQuick`, at work, files changed): is it still without its item, it is told so. A tiny
+    // task never gets the messages below: `builtFirstOf` leaves out what carries the quick mark.
+    if (task === undefined) return false;
+    // It holds an open task, so "without a task" would not be true either.
+    if (kind === undefined) return true;
+    if (!(await this.ports.boardOn(ferret)) || (await this.ports.skipped(ferret))) return true;
+    const turn = lastTurn(await this.ports.tail(ferret, BOARD_CHECK_TAIL));
+    const told = toldOf(task, kind);
+    // This turn began before the last message: it is the one that message was about.
+    if (told.at !== undefined && !(Date.parse(turn.startedAt ?? '') > Date.parse(told.at))) return true;
+    // Our own message about it opened this turn, and the task still stands there: that is the next time, whatever was edited.
+    if (!openedByUs(turn, task)) {
+      if (!(await this.changedFiles(ferret, who.folder, turn))) return true;
+      if (await this.ports.openedByFerretry(ferret, turn.opener)) return true;
+    }
+    const facts = await this.factsOf(task, kind, who);
+    if (facts === undefined) return true;
+    // Where no review can run there is one thing to know at work, once; the item is `no-review-service.ts`'s, when it is built.
+    const most = kind === 'work' && facts.noRounds !== undefined ? 1 : MAX_TOLD;
+    if (told.times < most) {
+      const time = told.times + 1;
+      const key = `built-first-${task.id}-${kind}-${String(time)}`;
+      await this.ports.note(task.id, toldNote(kind, time), `board.${key}`);
+      await this.ports.tell(ferret, builtFirstMessage(kind, task, facts), key);
+    } else if (most === MAX_TOLD) await this.askOwner(task, kind, who.name, facts);
+    return true;
+  }
+
+  /**
+   * A ferret's move to work that quotes the owner's "no plan": `true` when the words are his. Refused when they are not, or when that
+   * cannot be read; `false` when it claims nothing (the ordinary rules decide).
+   */
+  async onHisWord(ferret: string, id: TaskId, stage: string, reason: string | undefined): Promise<boolean> {
+    const task = await this.ports.get(id);
+    const quote = task === undefined ? undefined : claimedGo(task, stage, reason);
+    if (task === undefined || quote === undefined) return false;
+    let messages: readonly string[];
+    try {
+      messages = await this.ports.ownerOn(ferret, task);
+    } catch (error) {
+      throw new BoardError(
+        'blocked-by',
+        `what the owner wrote to you cannot be read right now (${said(error)}), so ${formatTaskRef(task)} is not moved on his word: try again, or write the plan`,
+      );
+    }
+    if (messageWith(quote, messages) === undefined) throw new BoardError('blocked-by', notHisWords(task, quote));
+    return true;
+  }
+
+  private async changedFiles(ferret: string, folder: string, turn: Turn): Promise<boolean> {
+    const writes = turnWrites(turn, folder);
+    if (writes.files.length > 0) return true;
+    if (writes.commands.length === 0 || turn.startedAt === undefined) return false;
+    const changed = await this.ports.changedSince(ferret, folder, turn.startedAt);
+    return namedByCommands(changed, writes.commands).length > 0;
+  }
+
+  /** What the words need, or `undefined` when this is no case after all: it was reviewed, rounds were started, or nobody can say. */
+  private async factsOf(task: Task, kind: BuiltFirst, who: TurnFerret): Promise<CaseFacts | undefined> {
+    const standing = await this.ports.standing(task);
+    // The merge builds such a plan, a pass is a pass, and an unreadable file is the gate's to say.
+    if (kind === 'work' && standing.kind !== 'none') return undefined;
+    const here = standing.kind === 'off' ? undefined : await this.ports.rounds(task);
+    if (kind === 'work') {
+      if (here === undefined || here.kind === 'unknown') return undefined;
+      if ((await this.ports.started(task.id)) !== false) return undefined;
+    }
+    const noRounds = here === undefined ? 'off' : here.kind === 'none' ? here.why : undefined;
+    return { ...(noRounds === undefined ? {} : { noRounds }), roundStart: await this.ports.roundStart(task, who) };
+  }
+
+  private async askOwner(task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void> {
+    const entry = builtFirstEntry(task.id, kind);
+    if ((await this.ports.items.state(entry)) !== 'none') return;
+    await this.ports.items.raise(entry, task, kind, name, facts);
+  }
+
+  /** On the Board's clock: an open item whose task moved on closes itself. Never rejects. */
+  async tidy(): Promise<void> {
+    try {
+      for (const item of await this.ports.items.openUnder(BUILT_FIRST)) {
+        const asked = parseBuiltFirstEntry(item.entry);
+        if (asked === undefined) continue;
+        const task = await this.ports.get(asked.id);
+        if (task !== undefined && builtFirstOf(task) === asked.kind) {
+          if (asked.kind === 'before' || (await this.ports.started(asked.id)) !== true) continue;
+        }
+        await item.close('The task moved on, so this needs no answer any more.');
+      }
+    } catch (error) {
+      this.ports.warn(`the items about work nobody planned were not looked at: ${said(error)}`);
+    }
+  }
+
+  /** The owner pressed. Before it is recorded (`committed`) it is only checked. */
+  async answered(
+    asked: { readonly id: TaskId; readonly kind: BuiltFirst },
+    choice: string,
+    answerId: string,
+    committed: boolean,
+  ): Promise<ItemApplied> {
+    const task = await this.ports.get(asked.id);
+    if (task === undefined || task.dropped !== null) return { refused: 'that task is gone', kind: 'gone' };
+    if (!committed) return 'applied';
+    const ref = formatTaskRef(task);
+    const lead = task.assignee ?? task.owner;
+    const key = `built-first-${answerId}`;
+    if (choice === LEAVE_OPEN) {
+      await this.ports.note(task.id, 'the owner leaves it as it is: nobody else has looked at it', `board.${key}`);
+      await this.ports.tell(lead, `The owner leaves ${ref} as it is. Raise no item about it.`, key);
+      return 'applied';
+    }
+    await this.ports.note(task.id, 'the owner wants somebody else to look at it', `board.${key}`);
+    // Its yes came meanwhile, or its rounds did: then the ordinary way is on already.
+    if (builtFirstOf(task) !== asked.kind) return 'applied';
+    const who = await this.ports.ferret(lead);
+    const facts = who === undefined ? undefined : await this.factsOf(task, asked.kind, who);
+    if (facts !== undefined)
+      await this.ports.tell(
+        lead,
+        `The owner wants somebody else to look at ${ref}. Keep what you wrote, and do this now:\n${builtFirstSteps(asked.kind, task, facts)}`,
+        key,
+      );
+    return 'applied';
+  }
+
+  /** The owner wrote instead of pressing: his words reach the task's lead. */
+  async wrote(id: TaskId, words: string, answerId: string): Promise<void> {
+    const task = await this.ports.get(id);
+    if (task !== undefined)
+      await this.ports.tell(
+        task.assignee ?? task.owner,
+        `The owner wrote about ${formatTaskRef(task)}, which nobody else has looked at: ${words}`,
+        `built-first-${answerId}`,
+      );
+  }
+}

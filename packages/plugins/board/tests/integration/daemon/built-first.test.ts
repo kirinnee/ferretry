@@ -1,0 +1,376 @@
+import { describe, expect, test } from 'bun:test';
+import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import type { Instant } from '@ferretry/std';
+import { RoundRoles } from '../../../contract/index.ts';
+import { APPROVED_SPEC } from '../../support/work.ts';
+import { triage } from '../../unit/work/fixtures.ts';
+import { as, boot, makeTask } from './harness.ts';
+
+/**
+ * A lead that builds before its task is at work, or with no rounds, over the real Board half: a turn ends, and what the lead and the
+ * owner read is looked at. The transcript, git and whoever runs the rounds are made up.
+ */
+const LEAD = ferretId('f1');
+const HELPER = ferretId('h1');
+const FOLDER = '/work/f1';
+const TOPIC = { ferret: 'f1', id: 'A7' };
+
+type Event = Parameters<ReturnType<typeof fakeConversation>['setEvents']>[1][number];
+const edit = (path: string): Event =>
+  ({ kind: 'tool-call', role: 'assistant', call: { id: 'c1', name: 'Edit', input: { file_path: path } } }) as Event;
+const shell = (command: string): Event =>
+  ({ kind: 'tool-call', role: 'assistant', call: { id: 'c2', name: 'Bash', input: { command } } }) as Event;
+
+const world = async (work: Record<string, unknown> = { stage: 'triage' }) => {
+  const machine = { oneRuntime: false, started: false as boolean, changed: [] as string[] };
+  const rounds = implementDaemon(
+    definePlugin({
+      id: 'rounds',
+      title: 'Rounds (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: RoundRoles }] },
+    }),
+    {
+      build: () => ({
+        hooks: {
+          'board.round-roles': () => [
+            {
+              id: 'rounds',
+              item: {
+                liveRoles: async () => [],
+                oneRuntime: async () => machine.oneRuntime,
+                runtimes: async () => ['haiku-one', 'sonnet-two'],
+                started: async () => machine.started,
+              },
+            },
+          ],
+        },
+      }),
+    },
+  );
+  const ferrets = new FakeFerrets();
+  ferrets.add({ id: LEAD, name: 'nova', folder: FOLDER, runtime: 'haiku-one' as never });
+  ferrets.add({ id: HELPER, parent: LEAD, folder: FOLDER });
+  const time = { now: () => '2026-11-06T09:00:00.000Z' as Instant };
+  const talk = fakeConversation({ now: () => time.now() });
+  const base = await boot({
+    store: new StubAsksV2Store(),
+    through: withAgendas,
+    uses: { conversation: talk },
+    realFerrets: { plugins: [rounds] as never, fakes: { ferrets } },
+    spawn: (_program, args) => {
+      const said = (stdout: string) => ({ stdout, stderr: '', exitCode: 0, signal: null });
+      if (args.includes('--is-inside-work-tree')) return said('true\n');
+      if (args.includes('--show-prefix')) return said('\n');
+      if (args.includes('-g')) {
+        const now = String(Math.floor(Date.now() / 1000) + 60);
+        return said(`${'a'.repeat(40)}\0HEAD@{${now}}\0commit: the change\0${now}\n`);
+      }
+      if (args.includes('for-each-ref')) return said('refs/heads/main\n');
+      if (args.includes('rev-list')) return said(`${'a'.repeat(40)}\n`);
+      if (args.includes('diff')) return said(machine.changed.map(path => `3\t1\t${path}\0`).join(''));
+      return said(args.includes('HEAD') ? `${'a'.repeat(40)}\n` : '');
+    },
+  });
+  time.now = () => base.host.clock.now();
+  await base.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, headers: as('owner') });
+  const made = await makeTask(base.host);
+  await base.store.write(made.id as never, async current => ({
+    task: { ...(current as object), work: { kind: 'make', topic: TOPIC, ...work } } as never,
+    result: undefined,
+  }));
+  /** One turn of a ferret: what opened it, what it did, and its end. A second end of the same turn is `again`. */
+  const again = async (ferret = LEAD) => {
+    await base.observe('turn.ended', { ferret, turn: 't1', outcome: 'completed', endedAt: new Date().toISOString() });
+    await base.host.settle();
+  };
+  const turn = async (opener: string, events: readonly Event[], ferret = LEAD) => {
+    await base.host.clock.advance(1_000);
+    const timestamp = base.host.clock.now();
+    talk.setEvents(ferret, [{ kind: 'message', role: 'user', text: opener, timestamp } as Event, ...events]);
+    await base.host.clock.advance(1_000);
+    await again(ferret);
+  };
+  const read = async (ferret = LEAD) => (await talk.sends(ferret)).sends.map(sent => sent.message);
+  const items = () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.built-first:'));
+  const press = async (choice: string) => {
+    const open = items().find(ask => ask.state === 'open');
+    if (open === undefined) throw new Error('there is no open item');
+    await base.ownerAnswer(open.id, choice);
+    const answer = base.asks.answers.filter(each => each.ask === open.id).at(-1);
+    for (let twice = 0; twice < 2; twice += 1) {
+      base.host.emit(AskAnsweredV2, { ask: open.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+      await base.host.settle();
+    }
+  };
+  const put = async (block: Record<string, unknown>) =>
+    await base.store.write(made.id as never, async current => ({
+      task: { ...(current as object), work: { kind: 'make', topic: TOPIC, ...block } } as never,
+      result: undefined,
+    }));
+  return { ...base, id: made.id, machine, talk, turn, again, read, items, press, put, ferrets };
+};
+
+const WISH = 'On the small cards, show the time first.';
+
+describe('a lead that builds before its task is at work', () => {
+  test('the run’s own case: New, code in 24 seconds, no word of a plan — one message with the steps', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.turn(WISH, [edit(`${FOLDER}/src/card.ts`)]);
+    const [message, ...more] = await w.read();
+    expect(more).toEqual([]);
+    expect(message).toStartWith(`You changed files, but &${w.id} has no plan the owner said yes to`);
+    expect(message).toContain(`fy task stage &${w.id} spec --reason`);
+    expect(message).toContain(`fy task spec &${w.id} --file /tmp/plan-${w.id}.md`);
+    expect(message).toContain(`fy round start ${w.id} --folder ${FOLDER} --builder haiku-one --reviewer sonnet-two`);
+    // The same end told twice is one message.
+    await w.again();
+    expect(await w.read()).toHaveLength(1);
+    expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('once its plan is sent it is quiet: the owner has it', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.turn(WISH, [edit('src/card.ts')]);
+    const { approved: _yes, ...waiting } = APPROVED_SPEC;
+    await w.put({ stage: 'spec', triage: triage(), spec: waiting });
+    await w.turn((await w.read())[0] ?? '', [edit('src/card.ts')]);
+    expect(await w.read()).toHaveLength(1);
+    expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('two messages and nothing done, then ONE item for the owner, and never a third message', async () => {
+    const w = await world();
+    await w.turn(WISH, [edit('src/card.ts')]);
+    await w.turn((await w.read())[0] ?? '', []);
+    expect(await w.read()).toHaveLength(2);
+    expect(w.items()).toHaveLength(0);
+    await w.turn((await w.read())[1] ?? '', []);
+    await w.turn('and make it blue', [edit('src/card.ts')]);
+    expect(await w.read()).toHaveLength(2);
+    expect(w.items()).toHaveLength(1);
+    const [item] = w.items();
+    expect(JSON.stringify(item)).toContain('nova built something that nobody reviewed.');
+    expect(item?.options?.map(option => option.label)).toEqual(['review', 'leave-open']);
+
+    await w.press('review');
+    const told = (await w.read()).slice(2);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('The owner wants somebody else to look at');
+    expect(told[0]).toContain('fy task spec --template make');
+    await w.host.stop();
+  });
+
+  test('Leave it: nothing moves, the task says so, and nobody is asked again', async () => {
+    const w = await world();
+    await w.turn(WISH, [edit('src/card.ts')]);
+    await w.turn('go on', [edit('src/card.ts')]);
+    await w.turn('go on', [edit('src/card.ts')]);
+    await w.press('leave-open');
+    await w.turn('go on', [edit('src/card.ts')]);
+    expect(w.items()).toHaveLength(1);
+    const task = await w.store.get(w.id as never);
+    expect(task?.work.stage).toBe('triage');
+    expect(JSON.stringify(task?.history)).toContain('the owner leaves it as it is');
+    await w.host.stop();
+  });
+
+  test('the item closes itself once a plan is there', async () => {
+    const w = await world();
+    for (let turn = 0; turn < 3; turn += 1) await w.turn('go on', [edit('src/card.ts')]);
+    expect(w.items()[0]?.state).toBe('open');
+    await w.jobs.get('board-sweep')?.run(new AbortController().signal);
+    expect(w.items()[0]?.state).toBe('open');
+    await w.put({ stage: 'work', triage: triage(), spec: APPROVED_SPEC });
+    await w.jobs.get('board-sweep')?.run(new AbortController().signal);
+    expect(w.items()[0]?.state).not.toBe('open');
+    await w.host.stop();
+  });
+
+  test('a write through the shell counts when git saw the file change; a file of somebody else does not', async () => {
+    const w = await world();
+    w.machine.changed = ['src/his.ts'];
+    await w.turn(WISH, [shell("sed -i 's/a/b/' src/card.ts")]);
+    expect(await w.read()).toEqual([]);
+    w.machine.changed = ['src/card.ts'];
+    await w.turn(WISH, [shell("sed -i 's/a/b/' src/card.ts")]);
+    expect(await w.read()).toHaveLength(1);
+    await w.host.stop();
+  });
+});
+
+describe('a lead at work with no rounds', () => {
+  const AT_WORK = { stage: 'work', triage: triage(), spec: APPROVED_SPEC };
+  test('reads the start of its rounds, and nothing once they were started', async () => {
+    const w = await world(AT_WORK);
+    w.machine.started = true;
+    await w.turn('go', [edit('src/card.ts')]);
+    expect(await w.read()).toEqual([]);
+    w.machine.started = false;
+    await w.turn('go', [edit('src/card.ts')]);
+    const [message] = await w.read();
+    expect(message).toContain('its rounds were never started');
+    expect(message).toContain(`fy round start ${w.id} --folder ${FOLDER} --builder haiku-one --reviewer sonnet-two`);
+    await w.host.stop();
+  });
+
+  test('where no review can run it is told once how it ends, and the owner gets no item from here', async () => {
+    const w = await world(AT_WORK);
+    w.machine.oneRuntime = true;
+    for (let turn = 0; turn < 4; turn += 1) await w.turn('go', [edit('src/card.ts')]);
+    const told = await w.read();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain(`fy task stage &${w.id} built`);
+    expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+});
+
+describe('no false alarm', () => {
+  test('a question, a file outside the project, the plan’s own file, a skipped ferret', async () => {
+    const w = await world();
+    await w.turn('what does this file do?', [shell('cat src/card.ts 2>/dev/null')]);
+    await w.turn(WISH, [edit('/tmp/notes.md'), edit('/work/elsewhere/a.ts')]);
+    await w.turn(WISH, [shell(`fy task spec &${w.id} --file plan.md`), edit(`${FOLDER}/plan.md`)]);
+    expect(await w.read()).toEqual([]);
+    const skipped = await w.host.request('POST', '/v1/board/skip', {
+      body: { reason: 'he said not to' },
+      headers: as('ferret:f1'),
+    });
+    expect(skipped.status).toBe(200);
+    await w.turn(WISH, [edit('src/card.ts')]);
+    expect(await w.read()).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('a helper’s turn is checked by nobody: no message, not to it and not to its lead', async () => {
+    const w = await world();
+    await w.turn('build it', [edit('src/card.ts'), shell('git commit -m x')], HELPER);
+    expect(await w.read(HELPER)).toEqual([]);
+    expect(await w.read(LEAD)).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('a turn a notice of Ferretry’s opened is not checked', async () => {
+    const w = await world();
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: 'Your pull request was merged.', sendId: 'board-alert-1' });
+    await w.turn('Your pull request was merged.', [edit('src/card.ts')]);
+    expect(await w.read()).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('a lead with no task still reads the old reminder', async () => {
+    const w = await world();
+    await w.store.write(w.id as never, async current => ({
+      task: { ...(current as object), owner: 'somebody', assignee: 'somebody' } as never,
+      result: undefined,
+    }));
+    await w.turn(WISH, [edit('src/card.ts')]);
+    expect((await w.read())[0]).toStartWith('You changed code this turn without a task.');
+    await w.host.stop();
+  });
+});
+
+describe('the owner’s own "just do it, no plan"', () => {
+  const HIS = 'On the small cards, show the time first. Just do it, no plan.';
+  const begin = async (w: Awaited<ReturnType<typeof world>>, words = 'just do it, no plan') =>
+    await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'work', reason: `the owner said: "${words}"` },
+      headers: as('ferret:f1'),
+    });
+  const build = async (w: Awaited<ReturnType<typeof world>>) =>
+    await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'built', reason: 'it is done' },
+      headers: as('ferret:f1'),
+    });
+  const unreviewed = (w: Awaited<ReturnType<typeof world>>) =>
+    w.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.no-review:'));
+
+  test('his real words begin the work; built still asks him, and Have it reviewed leads back to a plan', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    expect((await begin(w)).status).toBe(200);
+    expect((await w.store.get(w.id as never))?.work.stage).toBe('work');
+
+    const refused = await build(w);
+    expect(`${String(refused.status)} ${refused.body}`).toStartWith('409');
+    expect(refused.body).toContain('begun without a plan');
+    const [item, ...more] = unreviewed(w);
+    expect(more).toEqual([]);
+    expect(item?.options?.map(option => option.label)).toEqual(['accept', 'review']);
+
+    await w.ownerAnswer(item?.id ?? '', 'review');
+    const answer = w.asks.answers.filter(each => each.ask === item?.id).at(-1);
+    w.host.emit(AskAnsweredV2, { ask: item?.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+    await w.host.settle();
+    const told = (await w.read()).at(-1);
+    expect(told).toContain('The owner wants somebody else to look at');
+    expect(told).toContain(`fy task stage &${w.id} spec --reason`);
+    // The same work said built once more is no second question: the refusal names the next step.
+    const again = await build(w);
+    expect(again.status).toBe(409);
+    expect(again.body).toContain('it needs a plan first');
+    expect(unreviewed(w)).toHaveLength(1);
+    const back = await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'spec', reason: 'the owner wants it reviewed' },
+      headers: as('ferret:f1'),
+    });
+    expect(back.status).toBe(200);
+    await w.host.stop();
+  });
+
+  test('Accept without a review builds it as his act', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    await begin(w);
+    await build(w);
+    const [item] = unreviewed(w);
+    await w.ownerAnswer(item?.id ?? '', 'accept');
+    const answer = w.asks.answers.filter(each => each.ask === item?.id).at(-1);
+    w.host.emit(AskAnsweredV2, { ask: item?.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+    await w.host.settle();
+    expect((await w.store.get(w.id as never))?.work.stage).toBe('built');
+    await w.host.stop();
+  });
+
+  test('words he wrote before this task was made, about something else, are no yes to it', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    await w.store.write(w.id as never, async current => ({
+      task: { ...(current as object), createdAt: new Date(w.host.clock.nowMs() + 60_000).toISOString() } as never,
+      result: undefined,
+    }));
+    expect((await begin(w)).status).toBe(409);
+    await w.host.stop();
+  });
+
+  test('invented words, another ferret’s words and a notice’s words are no yes', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    const invented = await begin(w);
+    expect(invented.status).toBe(409);
+    expect(invented.body).toContain('stands in no message the owner wrote to you');
+    await w.talk.send(LEAD, { kind: 'ferret', ferret: HELPER } as never, { message: 'just do it, no plan' });
+    expect((await begin(w)).status).toBe(409);
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: 'just do it, no plan', sendId: 'board-alert-9' });
+    expect((await begin(w)).status).toBe(409);
+    expect((await w.store.get(w.id as never))?.work.stage).toBe('triage');
+    await w.host.stop();
+  });
+
+  test('a reason with no such quote meets the ordinary rule', async () => {
+    const w = await world({ stage: 'spec', triage: triage() });
+    const refused = await begin(w, 'show the time first');
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain('has no approved spec');
+    await w.host.stop();
+  });
+});
