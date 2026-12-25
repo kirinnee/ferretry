@@ -141,3 +141,57 @@ describe('one agenda item for a run that stands still', () => {
     expect(states(a)).toEqual(['answered']);
   });
 });
+
+describe('the item names the task by its own title', () => {
+  const raisedFor = async (run: StuckRun, titleOf: ((task: string) => Promise<string | undefined>) | undefined) => {
+    agendaState = agenda();
+    const items = stuckRunItems({
+      asks: () => agendaState.asks as never,
+      ...(titleOf === undefined ? {} : { titleOf }),
+    });
+    await items.reconcile({ stuck: [run], recovered: [], active: new Set([run.task]) });
+    return [...agendaState.rows.values()][0]?.raised as { title: string; why: string; context: string };
+  };
+  const TITLE = 'Tidy the sign-in page';
+
+  test('each kind says which task: the title first, never the id, cut at a word', async () => {
+    const asked: string[] = [];
+    const titleOf = async (task: string) => {
+      asked.push(task);
+      return TITLE;
+    };
+    expect((await raisedFor(stuck(1000), titleOf)).title).toBe(`${TITLE} has stopped moving`);
+    expect((await raisedFor(stuck(1000, { kind: 'busy', cause: 'load' }), titleOf)).title).toBe(
+      `${TITLE} is waiting for this computer`,
+    );
+    // 19 characters are left for the title next to " waits: the disk is nearly full": cut at a word.
+    expect((await raisedFor(stuck(1000, { kind: 'busy', cause: 'disk' }), titleOf)).title).toBe(
+      'Tidy the sign-in… waits: the disk is nearly full',
+    );
+    expect(asked).toEqual(['F1', 'F1', 'F1']);
+    for (const run of [stuck(1000), stuck(1000, { kind: 'busy', cause: 'disk' })]) {
+      const long = 'Rework the whole sign-in page so that a guest with a pass from last month comes straight in';
+      const raised = await raisedFor({ ...run, task: 'F123456789' }, async () => long);
+      expect(raised.title.length).toBeLessThanOrEqual(50);
+      expect(raised.title).not.toContain('F123456789');
+      expect(raised.title).toMatch(/…(?: waits: the disk is nearly full| has stopped moving)$/u);
+      checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+      checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
+    }
+    const named = await raisedFor(stuck(1000), titleOf);
+    checkItemWords({ title: named.title, why: named.why, context: named.context });
+    checkNoticeWords({ title: named.title, why: named.why, context: named.context });
+  });
+
+  test('no title (none, blank, a Board that is off or throws) leaves the plain sentence', async () => {
+    for (const titleOf of [
+      undefined,
+      async () => undefined,
+      async () => '   ',
+      async () => {
+        throw new Error('the Board is off');
+      },
+    ])
+      expect((await raisedFor(stuck(1000), titleOf)).title).toBe('A task has stopped moving');
+  });
+});

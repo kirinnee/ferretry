@@ -50,6 +50,10 @@ export interface FinishedTurn {
   readonly discussed: readonly string[];
   /** Of those, the ones the turn's own tool calls answered, rested, edited, closed or surfaced. */
   readonly handled: readonly string[];
+  /** The turn ran at least one tool call: it did something, whatever it said. */
+  readonly worked: boolean;
+  /** A tool call of the turn moved a task to built or done: the Board tells the owner of that itself. */
+  readonly staged: boolean;
 }
 
 /**
@@ -88,6 +92,32 @@ const handles = (event: TranscriptEvent, id: string): boolean =>
     'u',
   ).test(JSON.stringify(event.call.input));
 
+/** A command that moves a task to built or done: the Board tells the owner of that result itself, so the check leaves a silent turn of it alone. */
+const STAGING_COMMAND = /\btask\s+stage\s+\S+\s+(?:built|done)\b/u;
+const stagesTask = (event: TranscriptEvent): boolean =>
+  event.kind === 'tool-call' && STAGING_COMMAND.test(JSON.stringify(event.call.input));
+
+/** The Board's own send-back about a task of the owner's (`built-first.ts`, `turn-check.ts`): a turn it opens is a part of the turn before it. */
+const BOARD_SEND_BACK =
+  /^(?:\[board\]\s*)?You changed (?:files, but &[A-Z]+\d+ |code this turn without a (?:task|card)\b)/u;
+/** The tags Claude Code wraps a long typed message in when it records it. */
+const PASTE_TAGS = /<\/?pasted_content(?:\s+id="[^"]*")?\s*>/giu;
+const sendBackWords = (text: string): boolean => BOARD_SEND_BACK.test(text.replace(PASTE_TAGS, '').trimStart());
+/**
+ * Whether the opener is the Board's send-back: its words, with the paste wrapper taken off, or, for a pointer ("Read the file …"), the words
+ * of the send it names. A ferret's own message begins with `[message` and stays an opener.
+ */
+const isBoardSendBack = (text: string, sends: readonly NudgeSend[]): boolean => {
+  const pointer = parseHandoffPointer(text);
+  const sent =
+    pointer?.kind === 'queued'
+      ? sends.find(send => !send.agenda && send.sendId === pointer.sendId)
+      : pointer?.kind === 'turn'
+        ? sends.findLast(send => !send.agenda && send.turn === pointer.turn)
+        : undefined;
+  return pointer === null ? sendBackWords(text) : sent !== undefined && sendBackWords(sent.message);
+};
+
 /** The items an owner chat message was about: the opener the daemon words for one, `[re ^A5 «title», ^A7 «title»] …`. */
 const discussedIn = (opener: string): string[] => {
   const [first] = parseAgendaMessage(opener)?.parts ?? [];
@@ -95,8 +125,9 @@ const discussedIn = (opener: string): string[] => {
 };
 
 /**
- * The last turn in a transcript tail, or `undefined` when there is none to check: no assistant reply after the turn's
- * last tool call (the turn ended on a tool, or was interrupted before it spoke). A turn starts at the last user-channel
+ * The last turn in a transcript tail, or `undefined` when there is none to check: one that ran no tool and said nothing. A turn
+ * that ran tools and ended with no word is a turn with an empty `reply` (the check runs only for a turn that completed: an
+ * interrupted one never reaches it). A turn starts at the last user-channel
  * message; the harness's own records (`inputSource: 'harness'`) and tool results are not openers.
  */
 export function finishedTurn(
@@ -105,13 +136,15 @@ export function finishedTurn(
 ): FinishedTurn | undefined {
   // A message Ferretry queues while the ferret is busy (the Board's triage line, a notice) arrives INSIDE the turn the owner's words opened: it
   // is not the opener, or the owner's first prompt would be hidden and the turn judged as no one's (wish 02 ended with no item). The
-  // owner's own queued words are still an opener.
+  // owner's own queued words are still an opener. The Board's send-back line ("You changed files, but &F5 has no plan") opens a turn of its own about
+  // the owner's task: that turn is a part of the owner's, so it is no opener either (a helper, an automatic ferret and a peer's message still are).
   const start = events.findLastIndex(
     event =>
       event.kind === 'message' &&
       event.role === 'user' &&
       event.inputSource !== 'harness' &&
-      !(event.inputSource === 'native-queue' && !queuedOpensTurn(event.text, sends)),
+      !(event.inputSource === 'native-queue' && !queuedOpensTurn(event.text, sends)) &&
+      !isBoardSendBack(event.text, sends),
   );
   const opening = events[start];
   const opener = opening?.kind === 'message' ? opening.text : '';
@@ -124,7 +157,9 @@ export function finishedTurn(
     )
     .join('\n')
     .trim();
-  if (reply === '') return undefined;
+  // A turn that did things and ended without a word is still a turn (an interrupted one never reaches this check): one that ran nothing is no one's.
+  const worked = turn.some(event => event.kind === 'tool-call');
+  if (reply === '' && !worked) return undefined;
   const discussed = discussedIn(opener);
   /** The calls whose result was an error: a write that was refused wrote nothing. */
   const refused = new Set(
@@ -138,6 +173,9 @@ export function finishedTurn(
       .length,
     discussed,
     handled: discussed.filter(id => turn.some(event => handles(event, id))),
+    worked,
+    // A call the harness refused (no plan, no review yet) moved nothing: the Board has no result to tell, so the owner needs the reminder.
+    staged: turn.some(event => stagesTask(event) && !refused.has(event.kind === 'tool-call' ? event.call.id : '')),
   };
 }
 
@@ -301,6 +339,10 @@ const terse = (opener: string, reply: string): boolean =>
 export const answerNudgeMessage = (binary: string): string =>
   `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, and they read the agenda, not the chat. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to, or \`${binary} agenda add --file f\`. A decision or an order of theirs goes on its topic. If your reply holds no answer, result or question, do nothing.`;
 
+/** The words for a turn that did its work and ended with no word and nothing on the agenda: the owner learns nothing of it. */
+export const silentNudgeMessage = (binary: string): string =>
+  `${AGENDA_NUDGE_MARK} Your turn ended with no word to the owner and nothing on the agenda, and they read the agenda, not the chat. If it produced a result, an answer or a question for them, put it there now: \`${binary} agenda add --file f\` (or \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to). If it holds nothing for them, do nothing.`;
+
 /**
  * The nudge for a finished turn, or `undefined` when there is nothing to say. Pure: a helper, a turn the nudge itself
  * started, a reply that asks nothing of the owner, and a turn that raised as many items as the reply asked for are all
@@ -321,6 +363,11 @@ export function attentionNudge(
   const asks = ownerAsks(turn.reply);
   const toRaise = asks.length > 0 && turn.raised < asks.length;
   const raise = toRaise ? agendaNudgeMessage(asks, turn.raised, subject, binary) : undefined;
+  if (left.length === 0 && raise === undefined && turn.reply === '')
+    // No word at all: only a turn the owner opened, that wrote nothing on the agenda and moved no task to built or done (then the Board's own item comes).
+    return byOwner && subject.agenda && turn.worked && turn.wrote === 0 && turn.raised === 0 && !turn.staged
+      ? { asks: [], message: silentNudgeMessage(binary) }
+      : undefined;
   if (left.length === 0 && raise === undefined)
     return byOwner &&
       subject.agenda &&
@@ -483,8 +530,15 @@ export class AgendaTurnNudge {
     const mark = await this.ports.mark(ferret);
     const sends = await this.ports.sends(ferret);
     if (nudgeSpent(mark, sends)) return false;
-    const finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
+    let finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
     if (finished === undefined) return false;
+    if (finished.reply === '') {
+      // On a busy computer the last words may reach the transcript later than the first wait: look once more before telling a ferret that
+      // its turn ended with no word. Words there are an ordinary turn.
+      await this.ports.pause(AGENDA_NUDGE_SETTLE_MS);
+      finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
+      if (finished === undefined) return false;
+    }
     const own = agendaSends(sends);
     const pointer = parseHandoffPointer(finished.opener);
     const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);

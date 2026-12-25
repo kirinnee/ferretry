@@ -257,6 +257,8 @@ export type ConfigJudge = (input: {
   readonly secretAdd?: true;
   /** Only a `ConfigPort.writeAsOwner` sets it: a passkey is asked for before the write instead of holding it. */
   readonly ownSave?: true;
+  /** Only a def's `heldForAgents` sets it: no passkey, only whether the ambient call is a person (`sentences` is empty). */
+  readonly agentCall?: true;
 }) => boolean;
 
 export interface HostAdapters {
