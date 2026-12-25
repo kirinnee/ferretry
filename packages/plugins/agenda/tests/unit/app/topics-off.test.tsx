@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, ShellContext } from '@ferretry/app/testing';
+import { ensureDom, installManualClock, interact, type Mounted, ShellContext } from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
@@ -170,8 +170,14 @@ describe('the search box while Tasks are off', () => {
       'GET /v1/search': () => ({ hits: [], total: 0, indexed: { cards: 0, asks: 0 } }),
     };
     const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
-    await typeInto(box, 'ship');
-    await new Promise(resolve => setTimeout(resolve, 600));
+    // The box waits until the typing pauses: that pause is a turn of the hand clock, never a real wait.
+    const clock = installManualClock();
+    try {
+      await typeInto(box, 'ship');
+      await interact(() => clock.advance(1_000));
+    } finally {
+      clock.restore();
+    }
     await spin();
     const asked = world.daemon.asked.filter(each => each.route === 'GET /v1/search').at(-1)?.query;
     return {
