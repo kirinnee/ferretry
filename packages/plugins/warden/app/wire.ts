@@ -409,6 +409,8 @@ export interface WardenStatusView {
   readonly notices?: readonly WardenOpenNotice[];
   /** The Warden's open notices about a ferret, newest first. Absent: not read (never "none"). */
   readonly ferretNotices?: readonly WardenFerretNotice[];
+  /** How many more open notices about ferrets the daemon left out of `ferretNotices`. Absent: none. */
+  readonly ferretNoticesMore?: number;
 }
 
 // ─── pure helpers ────────────────────────────────────────────────────────────────────────────────────────────────

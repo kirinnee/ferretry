@@ -93,7 +93,9 @@ export function createWardenNeedsPanel(client: PluginClient) {
           const to =
             need.kind === 'ferret' || need.kind === 'ferret-notice'
               ? (href(daemon, 'conversation', 'chat', { ferret: need.ferret }) ?? page)
-              : page;
+              : need.key === 'ferret-notices-more'
+                ? (href(daemon, 'agenda', 'agenda') ?? page)
+                : page;
           return (
             <NeedLine
               icon={

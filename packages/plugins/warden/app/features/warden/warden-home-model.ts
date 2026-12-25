@@ -169,9 +169,22 @@ export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now
   const shown = items.slice(0, WARDEN_HOME_MAX_LINES);
   const rest = items.length - shown.length;
   const self = selfTrouble(status);
+  // The daemon carries only the newest notices about ferrets and says how many more it left out: none goes missing without a word.
+  const leftOut = status.ferretNoticesMore ?? 0;
   return [
     // Never cut: the Warden page does not list these, and the page itself folds a long list.
     ...about,
+    ...(leftOut > 0
+      ? [
+          {
+            kind: 'more' as const,
+            key: 'ferret-notices-more',
+            tone: 'quiet' as const,
+            title: `${leftOut} more ${leftOut === 1 ? 'notice' : 'notices'} about ferrets`,
+            why: 'The Agenda lists every one of them.',
+          },
+        ]
+      : []),
     ...shown,
     ...(rest > 0
       ? [
